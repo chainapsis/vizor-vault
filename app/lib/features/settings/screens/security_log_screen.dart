@@ -8,10 +8,8 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
-import '../../../core/design/widgets/result_badge.dart';
-import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
-import '../../../core/design/widgets/vault_button.dart';
 import '../native/security_log_client.dart';
 
 /// Only the exact, still-open base vault can render these private local events.
@@ -70,14 +68,17 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
         return Semantics(
           identifier: VaultSemanticIds.screenSecurityLog,
           container: true,
-          child: ResultScaffold(
-            hero: const ResultBadge(tone: ResultTone.warn),
+          child: VaultResult(
+            variant: VaultResultVariant.retry,
             title: ScreenCopy.securityLogCouldNotBeLoaded,
             detail: 'Local events only. No amounts or addresses stored.',
             onClose: close,
-            actions: [
-              VaultButton(label: ScreenCopy.tryAgain, onPressed: _read),
-              ResultAction(
+            primaryAction: VaultResultAction(
+              label: ScreenCopy.tryAgain,
+              onPressed: _read,
+            ),
+            secondaryActions: [
+              VaultResultAction(
                 label: ScreenCopy.close,
                 onPressed: close,
                 identifier: VaultSemanticIds.actionPageClose,

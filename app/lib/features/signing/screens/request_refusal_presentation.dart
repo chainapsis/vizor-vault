@@ -4,15 +4,8 @@ import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/result_badge.dart';
-import '../../../core/design/widgets/vault_logo.dart';
-import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/widgets/step_scaffold.dart';
-import '../../../core/design/theme/vault_icons.dart';
-import '../../../core/design/theme/theme.dart';
-import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_result.dart';
 import '../../settings/screens/offline_update_screen.dart';
-import '../../../core/design/widgets/task_components.dart'
-    show VaultInlineDetails;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 enum RefusalAction { settings, update, scanAgain }
@@ -130,8 +123,7 @@ class RequestRefusalPage extends StatelessWidget {
     required this.presentation,
     required this.detail,
     required this.close,
-    required this.closeIdentifier,
-    required this.homeIdentifier,
+    required this.exitIdentifier,
     this.onPrimary,
     this.onUpdate,
     this.shellHandlesBack = false,
@@ -140,98 +132,32 @@ class RequestRefusalPage extends StatelessWidget {
   final RequestRefusalPresentation presentation;
   final String? detail;
   final VoidCallback close;
-  final String closeIdentifier;
-  final String homeIdentifier;
+  final String exitIdentifier;
   final VoidCallback? onPrimary;
   final VoidCallback? onUpdate;
   final bool shellHandlesBack;
 
   @override
   Widget build(BuildContext context) {
-    if (context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
-        null) {
-      return _currentBuild(context);
-    }
     final action = presentation.action;
-    final primary = action == RefusalAction.update
+    final correction = action == RefusalAction.update
         ? onUpdate ?? () => _showUpdateGuide(context)
         : onPrimary;
-    final primaryLabel = switch (action) {
-      RefusalAction.settings => ScreenCopy.refusalOpenSettings,
-      RefusalAction.update => ScreenCopy.howToUpdate,
-      RefusalAction.scanAgain => ScreenCopy.scanAgain,
-      null => '',
-    };
-    final primaryIdentifier = switch (action) {
-      RefusalAction.settings => VaultSemanticIds.settingsEntry,
-      RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
-      RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
-      null => null,
-    };
-    return ResultScaffold(
-      close: presentation.homeActions,
-      closeIdentifier: closeIdentifier,
-      onClose: close,
-      handlesSystemBack: !shellHandlesBack,
-      hero: action == RefusalAction.update
-          ? const VaultLogoMetal(size: 176)
-          : ResultBadge(tone: presentation.tone),
+    return VaultResult(
+      variant: VaultResultVariant.preSignRefusal,
       title: presentation.title,
       detail: detail ?? '',
       assurance: ScreenCopy.nothingWasSigned,
-      actions: [
-        if (action != null && primary != null)
-          if (presentation.homeActions)
-            VaultButton(
-              label: primaryLabel,
-              identifier: primaryIdentifier,
-              onPressed: primary,
-            )
-          else
-            ResultAction(
-              label: primaryLabel,
-              identifier: primaryIdentifier,
-              onPressed: primary,
-            ),
-        if (presentation.homeActions)
-          VaultButton.plain(
-            label: ScreenCopy.backToHome,
-            identifier: homeIdentifier,
-            onPressed: close,
-          )
-        else
-          VaultButton.secondary(
-            label: ScreenCopy.close,
-            identifier: homeIdentifier,
-            onPressed: close,
-          ),
-      ],
-    );
-  }
-
-  Widget _currentBuild(BuildContext context) {
-    final action = presentation.action;
-    final primary = action == RefusalAction.update
-        ? onUpdate ?? () => _showUpdateGuide(context)
-        : onPrimary;
-    return StepScaffold(
-      close: true,
-      closeIdentifier: closeIdentifier,
       onClose: close,
       handlesSystemBack: !shellHandlesBack,
-      centered: true,
-      hero: Padding(
-        padding: const EdgeInsets.only(top: 56),
-        child: action == RefusalAction.update
-            ? const VaultLogoMetal(size: 152)
-            : ResultBadge(tone: presentation.tone),
+      primaryAction: VaultResultAction(
+        label: ScreenCopy.close,
+        identifier: exitIdentifier,
+        onPressed: close,
       ),
-      title: presentation.title,
-      subtitle: detail,
-      content: const [UnsignedRequestNote()],
-      actions: [
-        if (action != null && primary != null)
-          VaultButton(
+      secondaryActions: [
+        if (action != null && correction != null)
+          VaultResultAction(
             label: switch (action) {
               RefusalAction.settings => ScreenCopy.refusalOpenSettings,
               RefusalAction.update => ScreenCopy.howToUpdate,
@@ -242,19 +168,7 @@ class RequestRefusalPage extends StatelessWidget {
               RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
               RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
             },
-            onPressed: primary,
-          ),
-        if (action == null || primary == null)
-          VaultButton(
-            label: ScreenCopy.backToHome,
-            identifier: homeIdentifier,
-            onPressed: close,
-          )
-        else
-          VaultButton.plain(
-            label: ScreenCopy.backToHome,
-            identifier: homeIdentifier,
-            onPressed: close,
+            onPressed: correction,
           ),
       ],
     );
@@ -272,38 +186,4 @@ class RequestRefusalPage extends StatelessWidget {
       ),
     );
   }
-}
-
-class UnsignedRequestNote extends StatelessWidget {
-  const UnsignedRequestNote({super.key});
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: DecoratedBox(
-      decoration: ShapeDecoration(
-        color: context.colors.surfaceSunken,
-        shape: const StadiumBorder(),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 9, 18, 9),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(VaultIcons.shield, size: 20, color: context.colors.ink),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                ScreenCopy.nothingWasSigned,
-                textAlign: TextAlign.center,
-                style: context.type.callout.copyWith(
-                  color: context.colors.ink,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }

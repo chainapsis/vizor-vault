@@ -158,19 +158,11 @@ void main() {
           presentation: presentation,
           detail: presentation.detail,
           close: _action,
-          closeIdentifier: 'test.refusal.close',
-          homeIdentifier: 'test.refusal.home',
+          exitIdentifier: 'test.refusal.home',
           onPrimary: _action,
         );
         await _mount(tester, inline ? VaultInlineDetails(child: page) : page);
-        await _revealControl(
-          tester,
-          find.text(
-            inline || presentation.homeActions
-                ? ScreenCopy.backToHome
-                : ScreenCopy.close,
-          ),
-        );
+        await _revealControl(tester, find.text(ScreenCopy.close));
         await expectIndependentControls(
           tester,
           screen: 'signing refusal ${code.name} inline=$inline',

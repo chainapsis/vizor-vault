@@ -1,6 +1,7 @@
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -122,7 +123,7 @@ void main() {
             findsOneWidget,
           );
           expect(find.byType(BottomSheet), findsOneWidget);
-          expect(find.byType(ConnectionSignalPanel), findsOneWidget);
+          expect(find.byType(ResultBadge), findsOneWidget);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,

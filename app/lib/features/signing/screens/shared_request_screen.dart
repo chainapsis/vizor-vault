@@ -23,8 +23,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
-import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../app/storage/vault_problem_details.dart'
     show VaultSupportEnvironmentDetails;
@@ -484,8 +483,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           detail:
               refusalPresentation.detail ?? _requestStatusMessage(controller),
           close: widget.onExit,
-          closeIdentifier: VaultSemanticIds.requestCancel,
-          homeIdentifier: VaultSemanticIds.actionCloseRequest,
+          exitIdentifier: VaultSemanticIds.actionCloseRequest,
           shellHandlesBack: true,
           onPrimary: action,
         ),
@@ -496,44 +494,41 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final support = _requestStatusShowsSupport(controller)
           ? _supportDetails(controller)
           : null;
-      final tone = _requestStatusTone(controller);
+      final canRetry = controller.canStart && !_needsNewPreparation(controller);
+      final close = VaultResultAction(
+        label: ScreenCopy.close,
+        identifier: VaultSemanticIds.actionCloseRequest,
+        onPressed: widget.onExit,
+      );
       return _ReviewPhaseSemantics(
         phase: controller.phase,
-        child: ResultScaffold(
-          hero: ResultBadge(
-            tone: tone,
-            icon: tone == ResultTone.neutral ? VaultIcons.close : null,
-          ),
+        child: VaultResult(
+          variant: controller.hasCleanupFault
+              ? VaultResultVariant.recoveryBlocked
+              : canRetry
+              ? VaultResultVariant.retry
+              : VaultResultVariant.closeOnly,
           title: status.title,
           detail: _requestStatusMessage(controller) ?? '',
           onClose: () => unawaited(widget.onExit()),
           handlesSystemBack: false,
-          actions: [
-            VaultSupportActions(
-              details: support,
-              actions: [
-                if (controller.canStart && !_needsNewPreparation(controller))
-                  ResultAction(
-                    label:
-                        controller.message ==
-                            SharedRequestController.expiredMessage
-                        ? ScreenCopy.scanNewRequest
-                        : ScreenCopy.tryAgain,
-                    identifier:
-                        controller.message ==
-                            SharedRequestController.expiredMessage
-                        ? VaultSemanticIds.actionScanNewRequest
-                        : VaultSemanticIds.actionRetry,
-                    onPressed: controller.start,
-                  ),
-                foundation.VaultButton.secondary(
-                  label: ScreenCopy.close,
-                  identifier: VaultSemanticIds.actionCloseRequest,
-                  onPressed: widget.onExit,
-                ),
-              ],
-            ),
-          ],
+          supportDetails: support,
+          primaryAction: canRetry
+              ? VaultResultAction(
+                  label:
+                      controller.message ==
+                          SharedRequestController.expiredMessage
+                      ? ScreenCopy.scanNewRequest
+                      : ScreenCopy.tryAgain,
+                  identifier:
+                      controller.message ==
+                          SharedRequestController.expiredMessage
+                      ? VaultSemanticIds.actionScanNewRequest
+                      : VaultSemanticIds.actionRetry,
+                  onPressed: controller.start,
+                )
+              : close,
+          secondaryActions: [if (canRetry) close],
         ),
       );
     }
@@ -1764,33 +1759,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     return (icon: VaultGlyph.blocked, title: ScreenCopy.paymentCannotBeSigned);
   }
   return (icon: VaultGlyph.info, title: ScreenCopy.requestUnavailable);
-}
-
-ResultTone _requestStatusTone(SharedRequestController controller) {
-  if (controller.signedResponseExpired || controller.hasUnconfirmedResponse) {
-    return ResultTone.warn;
-  }
-  return switch (controller.message?.code) {
-    ControllerMessageCode.requestClosed ||
-    ControllerMessageCode.requestStopped ||
-    ControllerMessageCode.signingStopped ||
-    ControllerMessageCode.requestNotApproved ||
-    ControllerMessageCode.signingNotApproved => ResultTone.neutral,
-    ControllerMessageCode.requestMalformed ||
-    ControllerMessageCode.requestAccountMismatch ||
-    ControllerMessageCode.requestSigningFailed ||
-    ControllerMessageCode.requestResourceLimit ||
-    ControllerMessageCode.sharedCleanupUnconfirmed ||
-    ControllerMessageCode.requestCleanupUnconfirmed ||
-    ControllerMessageCode.walletAccessFailed ||
-    ControllerMessageCode.signingNetworkUnverified ||
-    ControllerMessageCode.unifiedScanNetworkMismatch ||
-    ControllerMessageCode.unsupportedRequest ||
-    ControllerMessageCode.unsupportedRequestVersion ||
-    ControllerMessageCode.roundContinuationUnavailable ||
-    ControllerMessageCode.saplingUnsupported => ResultTone.danger,
-    _ => ResultTone.warn,
-  };
 }
 
 bool _requestStatusShowsSupport(SharedRequestController controller) {

@@ -8,16 +8,13 @@ import '../../../core/design/theme/design_tokens.dart'
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
-import '../../../core/design/widgets/edge_fade.dart';
+import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/theme/tokens.dart' show VaultSpace;
-import '../../../core/design/widgets/step_scaffold.dart' show Dock;
-import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/motion/swap.dart';
 
 import '../native/connection_state_client.dart';
 import '../../../app/app_controller.dart';
 import 'connection_path_notice.dart';
-import 'connection_signal_panel.dart';
 import '../state/connection_state_controller.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/model_copy.dart';
@@ -214,105 +211,49 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       onBack: _close,
       child: VaultFloatingSheet(
         maxHeight: widget.maxHeight,
-        child: VaultSheetContents(
+        child: VaultResult(
+          variant: VaultResultVariant.notice,
           title: _heading,
-          showTitle: false,
+          noticeTitleReservation: 'This phone is connected to a network',
+          detail: ShellCopy.turnOnAirplaneModeBeforeSigning,
           onClose: _close,
-          constrainBody: true,
-          child: Column(
+          supplement: Column(
+            key: const ValueKey('connection-remediation-body'),
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              LayoutBuilder(
-                builder: (context, bounds) {
-                  final panel = ConnectionSignalPanel(
-                    signal: ConnectionSignal.active,
-                    height: 144,
-                    surface: context.colors.canvas,
-                  );
-                  if (widget.connections.observation.support !=
-                          ConnectionSupport.observed ||
-                      MediaQuery.textScalerOf(context).scale(16) <= 24) {
-                    return panel;
-                  }
-                  return SizedBox(
-                    height: 64,
-                    child: FittedBox(
-                      fit: BoxFit.contain,
-                      child: SizedBox(
-                        width: bounds.maxWidth,
-                        height: 144,
-                        child: panel,
-                      ),
+              _currentContents(context),
+              VaultMotion.reduced(context)
+                  ? notice
+                  : AnimatedSize(
+                      duration: VaultMotion.base,
+                      curve: VaultMotion.easeOut,
+                      alignment: Alignment.topCenter,
+                      child: notice,
                     ),
-                  );
-                },
-              ),
-              Flexible(
-                key: const ValueKey('connection-remediation-body'),
-                child: EdgeFade.whenScrollable(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(
-                      top: EdgeFade.topHeight,
-                      bottom: VaultSpace.sm,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: _currentContents(context),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          child: VaultMotion.reduced(context)
-                              ? notice
-                              : AnimatedSize(
-                                  duration: VaultMotion.base,
-                                  curve: VaultMotion.easeOut,
-                                  alignment: Alignment.topCenter,
-                                  child: notice,
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Dock(
-                children: [
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      foundation.VaultButton(
-                        key: ValueKey(_checking),
-                        label: _checking
-                            ? ScreenCopy.homeCheckingConnection
-                            : ScreenCopy.checkAgain,
-                        onPressed: _checking ? null : _check,
-                      ),
-                      if (online) ...[
-                        const SizedBox(height: Dock.gap),
-                        foundation.VaultButton.plain(
-                          identifier:
-                              VaultSemanticIds.homeIgnoreConnectionWarning,
-                          label: ScreenCopy.ignoreAndProceed,
-                          onPressed: () {
-                            Haptics.warning();
-                            if (widget.onIgnore() &&
-                                ModalRoute.of(context)?.isCurrent == true) {
-                              Navigator.of(context).pop();
-                            }
-                          },
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
             ],
           ),
+          primaryAction: VaultResultAction(
+            key: ValueKey(_checking),
+            label: _checking
+                ? ScreenCopy.homeCheckingConnection
+                : ScreenCopy.checkAgain,
+            onPressed: _checking ? null : _check,
+          ),
+          secondaryActions: [
+            if (online)
+              VaultResultAction(
+                identifier: VaultSemanticIds.homeIgnoreConnectionWarning,
+                label: ScreenCopy.ignoreAndProceed,
+                onPressed: () {
+                  Haptics.warning();
+                  if (widget.onIgnore() &&
+                      ModalRoute.of(context)?.isCurrent == true) {
+                    Navigator.of(context).pop();
+                  }
+                },
+              ),
+          ],
         ),
       ),
     ),
@@ -394,45 +335,6 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        Column(
-          children: [
-            LayoutBuilder(
-              builder: (context, bounds) {
-                final style = context.type.title2.copyWith(
-                  color: context.colors.ink,
-                );
-                final painter = TextPainter(
-                  text: TextSpan(
-                    text: 'This phone is connected to a network',
-                    style: DefaultTextStyle.of(context).style.merge(style),
-                  ),
-                  textDirection: Directionality.of(context),
-                  textScaler: MediaQuery.textScalerOf(context),
-                )..layout(maxWidth: bounds.maxWidth);
-                final height = painter.height;
-                painter.dispose();
-                return ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: height),
-                  child: Center(
-                    child: BalancedText(
-                      _heading,
-                      textAlign: TextAlign.center,
-                      style: style,
-                    ),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 6),
-            BalancedText(
-              ShellCopy.turnOnAirplaneModeBeforeSigning,
-              textAlign: TextAlign.center,
-              style: context.type.callout.copyWith(
-                color: context.colors.inkSecondary,
-              ),
-            ),
-          ],
-        ),
         if (incomplete != null) Note(incomplete),
         if (!android && ModelCopy.connectionPath(observation) != null)
           ConnectionPathNotice(observation),

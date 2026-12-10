@@ -290,49 +290,49 @@ void main() {
         'other-wallet',
         'binding_mismatch',
         ScreenCopy.otherWalletRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'wrong-network',
         'network_mismatch',
         ScreenCopy.wrongNetwork,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'unsupported-version',
         'unsupported_version',
         ScreenCopy.updateRequestRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'one-time-off',
         'one_time_address_verification_disabled',
         ScreenCopy.oneTimeOffRefusal,
-        ResultTone.warn,
+        ResultTone.neutral,
       ),
       (
         'unreadable-qr',
         'invalid_input',
         ScreenCopy.unreadableQrRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'request-size',
         'resource_limit',
         ScreenCopy.requestSizeRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'sapling',
         'unsupported_address',
         ScreenCopy.saplingRefusal,
-        ResultTone.warn,
+        ResultTone.neutral,
       ),
       (
         'upgrade-expiry',
         'consensus_branch_expiry',
         ScreenCopy.upgradeExpiryRefusal,
-        ResultTone.warn,
+        ResultTone.neutral,
       ),
     ]) {
       testWidgets(
@@ -397,15 +397,7 @@ void main() {
           expect(find.byType(ResultScaffold), findsOneWidget);
           expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
           expect(find.byType(BottomSheet), findsNothing);
-          final homeActions = const {
-            'binding_mismatch',
-            'network_mismatch',
-            'unsupported_version',
-            'one_time_address_verification_disabled',
-          }.contains(code);
-          final exitLabel = homeActions
-              ? ScreenCopy.backToHome
-              : ScreenCopy.close;
+          final exitLabel = ScreenCopy.close;
           final exit = find.bySemanticsIdentifier(
             VaultSemanticIds.actionCloseRequest,
           );
@@ -415,21 +407,17 @@ void main() {
             find
                 .bySemanticsIdentifier(VaultSemanticIds.actionClose)
                 .hitTestable(),
-            homeActions ? findsOneWidget : findsNothing,
+            findsNothing,
           );
           expect(
             find.bySemanticsIdentifier(VaultSemanticIds.actionScanRequest),
             findsNothing,
           );
-          if (code == 'unsupported_version') {
-            expect(find.byType(VaultLogoMetal), findsOneWidget);
-            expect(find.byType(ResultBadge), findsNothing);
-          } else {
-            expect(
-              tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
-              tone,
-            );
-          }
+          expect(find.byType(VaultLogoMetal), findsNothing);
+          expect(
+            tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
+            tone,
+          );
           expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
           expect(requests.approvals, isEmpty);
           Future<void> capture(String suffix) => captureDesignSurface(

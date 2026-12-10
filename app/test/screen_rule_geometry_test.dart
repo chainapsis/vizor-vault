@@ -6,6 +6,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
@@ -418,7 +419,7 @@ void main() {
     },
   );
 
-  testWidgets('update refusal retains its 176pt logo and navigation context', (
+  testWidgets('update refusal uses the shared neutral mark and one exit', (
     tester,
   ) async {
     final presentation = requestRefusalPresentation(
@@ -432,16 +433,12 @@ void main() {
           presentation: presentation,
           detail: presentation.detail,
           close: () {},
-          closeIdentifier: 'close',
-          homeIdentifier: 'home',
+          exitIdentifier: 'home',
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<VaultLogoMetal>(find.byType(VaultLogoMetal)).size,
-      176,
-    );
+    expect(tester.widget<ResultBadge>(find.byType(ResultBadge)).size, 72);
     expect(find.byType(ResultScaffold), findsOneWidget);
   });
 }

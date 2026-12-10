@@ -63,17 +63,13 @@ import 'storage/vault_problem_details.dart';
 import '../features/setup/screens/welcome_screen.dart';
 import '../core/design/theme/design_tokens.dart';
 import '../core/design/widgets/vault_components.dart';
-import '../core/design/widgets/result_scaffold.dart';
-import '../core/design/widgets/result_badge.dart';
-import '../core/design/widgets/vault_button.dart' as foundation;
-import '../core/design/widgets/vault_sheet.dart' show VaultSheetContents;
+import '../core/design/widgets/vault_result.dart';
 import '../core/design/motion/vault_motion.dart';
 import '../core/design/widgets/task_components.dart';
 import 'navigation/vault_entry_transition.dart';
 import '../core/design/accessibility/vault_semantic_ids.dart';
 import '../core/design/accessibility/vault_identified_semantics.dart';
 import '../core/design/widgets/vault_icon.dart';
-import '../core/design/widgets/note.dart';
 import '../core/design/widgets/vault_toast.dart';
 import 'vault_toast_presenter.dart';
 
@@ -1152,48 +1148,39 @@ class StorageScreen extends StatelessWidget {
         (problem.kind == VaultProblemKind.inconsistent &&
             problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);
     final support = explained ? null : VaultProblemDetails.content(problem);
-    return ResultScaffold(
-      showBack: false,
+    return VaultResult(
+      variant: recoveryPrimary
+          ? VaultResultVariant.recoveryBlocked
+          : VaultResultVariant.retry,
       handlesSystemBack: false,
-      hero: ResultBadge(
-        tone:
-            problem.kind == VaultProblemKind.missing ||
-                problem.kind == VaultProblemKind.corrupt
-            ? ResultTone.danger
-            : ResultTone.warn,
-      ),
       title: problem.title,
       detail: problem.description,
-      actions: [
-        VaultSupportActions(
-          details: support,
-          actions: [
-            foundation.VaultButton(
-              key: const ValueKey('storage-primary-action-dock'),
-              label: recoveryPrimary
-                  ? ShellCopy.reviewRecoverySteps
-                  : ShellCopy.checkAgain,
-              identifier: recoveryPrimary
-                  ? VaultSemanticIds.recoverySteps
-                  : VaultSemanticIds.settingsRecheck,
-              onPressed: recoveryPrimary
-                  ? controller.canOpenRecoveryGuide
-                        ? controller.openRecoveryGuide
-                        : null
-                  : controller.busy
-                  ? null
-                  : controller.inspectStorage,
-            ),
-            if (!recoveryPrimary)
-              foundation.VaultButton.plain(
-                label: ShellCopy.reviewRecoverySteps,
-                identifier: VaultSemanticIds.recoverySteps,
-                onPressed: controller.canOpenRecoveryGuide
-                    ? controller.openRecoveryGuide
-                    : null,
-              ),
-          ],
-        ),
+      supportDetails: support,
+      primaryAction: VaultResultAction(
+        key: const ValueKey('storage-primary-action-dock'),
+        label: recoveryPrimary
+            ? ShellCopy.reviewRecoverySteps
+            : ShellCopy.checkAgain,
+        identifier: recoveryPrimary
+            ? VaultSemanticIds.recoverySteps
+            : VaultSemanticIds.settingsRecheck,
+        onPressed: recoveryPrimary
+            ? controller.canOpenRecoveryGuide
+                  ? controller.openRecoveryGuide
+                  : null
+            : controller.busy
+            ? null
+            : controller.inspectStorage,
+      ),
+      secondaryActions: [
+        if (!recoveryPrimary)
+          VaultResultAction(
+            label: ShellCopy.reviewRecoverySteps,
+            identifier: VaultSemanticIds.recoverySteps,
+            onPressed: controller.canOpenRecoveryGuide
+                ? controller.openRecoveryGuide
+                : null,
+          ),
       ],
     );
   }
@@ -1460,8 +1447,7 @@ class _HomeScreenState extends State<HomeScreen> {
             presentation: refusal,
             detail: refusal.detail ?? message,
             close: close,
-            closeIdentifier: VaultSemanticIds.actionClose,
-            homeIdentifier: VaultSemanticIds.actionCloseRequest,
+            exitIdentifier: VaultSemanticIds.actionCloseRequest,
             onPrimary: switch (refusal.action) {
               RefusalAction.update || null => null,
               _ => act,
@@ -1491,42 +1477,35 @@ class _HomeScreenState extends State<HomeScreen> {
           context,
           builder: (sheetContext, onClose) {
             routes.attention = ModalRoute.of(sheetContext);
-            return VaultSheetContents(
+            return VaultResult(
+              variant: VaultResultVariant.notice,
               title: ShellCopy.notice,
+              detail: message,
               onClose: onClose,
-              child: DefaultTextStyle.merge(
-                style: const TextStyle(fontSize: 16, height: 25 / 16),
-                child: Column(
-                  key: const ValueKey('home-attention-sheet'),
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Semantics(liveRegion: true, child: Note(message)),
-                    if (attention.supportCode case final code?
-                        when attention.controllerMessage?.code !=
-                            ControllerMessageCode
-                                .unifiedScanSigningRequest) ...[
-                      const SizedBox(height: 16),
-                      VaultSupportDetails(
-                        details: Text(ShellCopy.supportCode(code)),
-                        onRouteChanged: (route) => routes.support = route,
-                      ),
-                    ],
-                    if (attention.appMessage ==
-                        AppMessage.phraseScreenshotExposure) ...[
-                      const SizedBox(height: 16),
-                      _HomeGuidanceAction(
-                        label: ScreenCopy.recoveryWordsMayBeExposed,
-                        identifier: VaultSemanticIds.recoveryExposure,
-                        onTap: () {
-                          if (exposure) return;
-                          exposure = true;
-                          onClose?.call();
-                        },
-                      ),
-                    ],
-                  ],
-                ),
+              supplement: Column(
+                key: const ValueKey('home-attention-sheet'),
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (attention.appMessage ==
+                      AppMessage.phraseScreenshotExposure)
+                    _HomeGuidanceAction(
+                      label: ScreenCopy.recoveryWordsMayBeExposed,
+                      identifier: VaultSemanticIds.recoveryExposure,
+                      onTap: () {
+                        if (exposure) return;
+                        exposure = true;
+                        onClose?.call();
+                      },
+                    ),
+                  if (attention.supportCode case final code?
+                      when attention.controllerMessage?.code !=
+                          ControllerMessageCode.unifiedScanSigningRequest)
+                    VaultSupportDetails(
+                      details: Text(ShellCopy.supportCode(code)),
+                      onRouteChanged: (route) => routes.support = route,
+                    ),
+                ],
               ),
             );
           },
@@ -1706,8 +1685,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 )),
                 isHidden: passphrase,
                 isTestnet: kSignerNetwork == 'testnet',
-                warning: warning,
-                admittedWithRisk: showsWarning && !connectionBlocked,
                 unavailable: controller.homeAccessUnavailable
                     ? HomeAccessPanel(
                         title: ShellCopy.checkThisWallet,

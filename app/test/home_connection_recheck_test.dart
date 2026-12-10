@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -153,7 +154,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
-      final panel = find.byType(ConnectionSignalPanel);
+      final panel = find.byType(ResultBadge);
       expect(panel, findsOneWidget);
       expect(rig.app.homeConnectionBlocked, isTrue);
       expect(rig.app.ignoredOfflineRisk, isFalse);
@@ -318,7 +319,7 @@ void main() {
             );
             await tester.pumpAndSettle();
           }
-          final panel = find.byType(ConnectionSignalPanel);
+          final panel = find.byType(ResultBadge);
           expect(panel, findsOneWidget);
           final panelElement = tester.element(panel);
           final sheetBounds = tester.getRect(find.byType(VaultFloatingSheet));
@@ -431,7 +432,7 @@ void main() {
           find.text('This phone is connected to a network'),
           findsOneWidget,
         );
-        final orb = find.byType(ConnectionSignalPanel);
+        final orb = find.byType(ResultBadge);
         expect(orb, findsOneWidget);
         final check = find.text('Check again');
         final ignore = find.text('Ignore until Vizor Vault locks');
@@ -471,6 +472,8 @@ void main() {
           find.byKey(const ValueKey('vault.connection.setting.location')),
           findsOneWidget,
         );
+        await tester.ensureVisible(ignore);
+        await tester.pumpAndSettle();
         expect(ignore.hitTestable(), findsOneWidget);
         expect(orb, findsOneWidget);
         pending.complete(service.result);
@@ -489,7 +492,11 @@ void main() {
         expect(guidance, findsOneWidget);
         await tester.ensureVisible(ignore);
         await tester.pumpAndSettle();
+        await tester.ensureVisible(check);
+        await tester.pumpAndSettle();
         expect(check.hitTestable(), findsOneWidget);
+        await tester.ensureVisible(ignore);
+        await tester.pumpAndSettle();
         expect(ignore.hitTestable(), findsOneWidget);
         final frame = tester.getRect(find.byType(BottomSheet));
         final guidanceBounds = tester.getRect(guidance);
@@ -535,7 +542,11 @@ void main() {
         await Scrollable.ensureVisible(tester.element(guidance), alignment: .5);
         await tester.pumpAndSettle();
         expect(guidance.hitTestable(), findsOneWidget);
+        await tester.ensureVisible(check);
+        await tester.pumpAndSettle();
         expect(check.hitTestable(), findsOneWidget);
+        await tester.ensureVisible(ignore);
+        await tester.pumpAndSettle();
         expect(ignore.hitTestable(), findsOneWidget);
         expect(rig.app.ignoredOfflineRisk, isFalse);
         expect(native.probeCalls, probes);
@@ -752,7 +763,7 @@ void main() {
                 findsNothing,
               );
             }
-            expect(find.byType(ConnectionSignalPanel), findsOneWidget);
+            expect(find.byType(ResultBadge), findsOneWidget);
             expect(find.text('Set this phone offline'), findsNothing);
             expect(connections.observation.homeBlockingCauses, isEmpty);
             expect(rig.app.homeConnectionBlocked, isFalse);
@@ -776,7 +787,13 @@ void main() {
               await tester.ensureVisible(notice);
               await tester.pumpAndSettle();
               expect(notice.hitTestable(), findsOneWidget);
+              await tester.ensureVisible(find.text('Check again'));
+              await tester.pumpAndSettle();
               expect(find.text('Check again').hitTestable(), findsOneWidget);
+              await tester.ensureVisible(
+                find.text('Ignore until Vizor Vault locks'),
+              );
+              await tester.pumpAndSettle();
               expect(
                 find.text('Ignore until Vizor Vault locks').hitTestable(),
                 findsOneWidget,
