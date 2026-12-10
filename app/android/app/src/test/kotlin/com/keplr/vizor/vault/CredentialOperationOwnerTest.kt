@@ -18,7 +18,7 @@ class CredentialOperationOwnerTest {
     @Test fun lateRevokeSeesCommittedReceiptAndRetainedBytesAreOwnedUntilDisposal() {
         val initial = mutableListOf<CredentialOperationStep>()
         var cancellations = 0
-        val owner = CredentialOperationOwner(id, initial::add, { true }, { true }, {}, { _, _ -> }, { cancellations++ })
+        val owner = CredentialOperationOwner(PrivateWorkEffects { TestPrivateWork() }, id, initial::add, { true }, { true }, {}, { _, _ -> }, { cancellations++ })
         val payload = byteArrayOf(7, 8, 9)
         owner.completed("completed", "1".repeat(16), value = mapOf("payload" to payload))
         payload.fill(0) // The original producer may wipe its own buffer after its callback returns.
@@ -44,7 +44,7 @@ class CredentialOperationOwnerTest {
         var cleanup: ((Result<Unit>) -> Unit)? = null
         var workerReply: ((Result<ByteArray?>) -> Unit)? = null
         lateinit var owner: CredentialOperationOwner
-        owner = CredentialOperationOwner(id, replies::add, { true }, { true },
+        owner = CredentialOperationOwner(PrivateWorkEffects { TestPrivateWork() }, id, replies::add, { true }, { true },
             { calls += "protect" }, { _, _ -> calls += "event" }, { calls += "parentCancel" })
         owner.credential(CredentialSecurityRequest(id, WalletPasscodePurpose.REAUTHORIZE, WalletCredentialMethod.PIN,
             { true }, { null }, attempt = { _, reply -> workerReply = reply },
@@ -75,7 +75,7 @@ class CredentialOperationOwnerTest {
         var current = true
         var compared = false
         val initial = mutableListOf<CredentialOperationStep>()
-        val owner = CredentialOperationOwner(id, initial::add, { current }, { true }, {}, { _, _ -> }, {})
+        val owner = CredentialOperationOwner(PrivateWorkEffects { TestPrivateWork() }, id, initial::add, { current }, { true }, {}, { _, _ -> }, {})
         owner.credential(CredentialSecurityRequest(id, WalletPasscodePurpose.REAUTHORIZE, WalletCredentialMethod.PIN,
             { true }, { null }, { _, _ -> compared = true }, { it(Result.success(Unit)) }, completed = {}))
         val token = initial.single().fields()["token"] as ByteArray
@@ -97,7 +97,7 @@ class CredentialOperationOwnerTest {
         val submitted = mutableListOf<CredentialOperationStep>()
         var cancellations = 0
         lateinit var owner: CredentialOperationOwner
-        owner = CredentialOperationOwner(id, initial::add, { true }, { true }, {}, { _, _ -> }, { cancellations++ })
+        owner = CredentialOperationOwner(PrivateWorkEffects { TestPrivateWork() }, id, initial::add, { true }, { true }, {}, { _, _ -> }, { cancellations++ })
         owner.credential(CredentialSecurityRequest(id, WalletPasscodePurpose.SET, WalletCredentialMethod.PIN,
             { true }, { null }, { _, _ -> fail("Candidate alone cannot start a native comparison") },
             { cancellations++; it(Result.success(Unit)) },
@@ -119,7 +119,7 @@ class CredentialOperationOwnerTest {
         val calls = mutableListOf<String>()
         val initial = mutableListOf<CredentialOperationStep>()
         lateinit var owner: CredentialOperationOwner
-        owner = CredentialOperationOwner(id, initial::add, { true }, { true },
+        owner = CredentialOperationOwner(PrivateWorkEffects { TestPrivateWork() }, id, initial::add, { true }, { true },
             { calls += "protect"; throw IllegalStateException() },
             { _, _ -> calls += "event" },
             { calls += "drain"; owner.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN) })

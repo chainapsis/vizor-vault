@@ -12,7 +12,7 @@ final class IOSCredentialPrompt {
   private var current: () -> Bool = { false }
   private var challenge: (() -> Void)?
   private var settled: (() -> Void)?
-  private var interrupted: (() -> Void)?
+  private var interrupted: ((IOSVaultFailure) -> Void)?
   private var closed = false
   private(set) var isAwaitingUnlockBiometrics = false
   private(set) var biometricRetryFeedback: IOSWalletPINFeedback = .biometricCancelled
@@ -34,7 +34,7 @@ final class IOSCredentialPrompt {
   }
 
   func admit(current: @escaping () -> Bool, challenge: @escaping () -> Void,
-             interrupted: @escaping () -> Void, settled: @escaping () -> Void) {
+             interrupted: @escaping (IOSVaultFailure) -> Void, settled: @escaping () -> Void) {
     precondition(Thread.isMainThread)
     self.current = current; self.challenge = challenge; self.settled = settled
     self.interrupted = interrupted
@@ -94,7 +94,7 @@ final class IOSCredentialPrompt {
     precondition(Thread.isMainThread)
     guard !closed else { return }
     closed = true
-    interrupted?()
+    interrupted?(failure)
     let callback = completion ?? inFlightCancellation
     completion = nil; inFlightCancellation = nil
     callback?(.failure(failure))

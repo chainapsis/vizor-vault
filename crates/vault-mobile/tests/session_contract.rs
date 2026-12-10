@@ -12,12 +12,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vault_mobile::wallet_selection::{self, SwitchTicket};
 use vault_mobile::{
-    VaultNativeStatus, VaultNativeToken, vault_auto_lock_event,
-    vault_custody_passphrase_context_prepare, vault_passphrase_context_begin,
-    vault_passphrase_context_close_begin, vault_passphrase_context_close_commit,
-    vault_passphrase_context_commit, vault_passphrase_context_status,
-    vault_passphrase_context_submit, vault_privacy_transition, vault_session_snapshot,
-    vault_session_transition,
+    VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_RETIRE_BACKGROUND, VAULT_WORK_RETIRE_INACTIVE,
+    VAULT_WORK_RETIRE_LOCK, VAULT_WORK_SECRET_REVEAL, VAULT_WORK_SIGNING_ROUND, VaultNativeStatus,
+    VaultNativeToken, vault_auto_lock_event, vault_custody_passphrase_context_prepare,
+    vault_passphrase_context_begin, vault_passphrase_context_close_begin,
+    vault_passphrase_context_close_commit, vault_passphrase_context_commit,
+    vault_passphrase_context_status, vault_passphrase_context_submit, vault_privacy_transition,
+    vault_session_snapshot, vault_session_transition, vault_work_begin, vault_work_end,
+    vault_work_retirement,
 };
 use vault_protocol::NetworkId;
 use vault_store::multi_wallet::{
@@ -57,6 +59,8 @@ struct Event {
     now_ms: u64,
     #[serde(default)]
     delay_ms: Option<u64>,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 fn table() -> Table {
@@ -99,6 +103,8 @@ struct Driver {
     os_safe: bool,
     initial_generation: u64,
     initial_selection_epoch: u64,
+    work: Vec<(String, u64)>,
+    last_retire_reason: Option<&'static str>,
 }
 
 type Step<T> = Result<T, String>;
@@ -122,11 +128,17 @@ impl Driver {
             os_safe: true,
             initial_generation: 0,
             initial_selection_epoch: 0,
+            work: Vec::new(),
+            last_retire_reason: None,
         }
     }
 
     /// Back to a locked process without any hidden context or switch.
     fn reset(&mut self) {
+        for (_, ticket) in self.work.drain(..) {
+            assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+        }
+        self.last_retire_reason = None;
         self.opening = None;
         self.first_close = None;
         self.last_close = None;
@@ -330,6 +342,21 @@ impl Driver {
 
     fn run(&mut self, event: &Event) -> Step<String> {
         self.now_ms = event.now_ms;
+        if event.event == "admit_work" {
+            let kind = event.kind.as_deref().ok_or("admit_work requires kind")?;
+            let native_kind = match kind {
+                "address_scan" => VAULT_WORK_ADDRESS_SCAN,
+                "account_display" | "account_qr" => VAULT_WORK_SECRET_REVEAL,
+                "signing_round" => VAULT_WORK_SIGNING_ROUND,
+                other => return Err(format!("unsupported work kind {other}")),
+            };
+            let ticket = vault_work_begin(native_kind);
+            if ticket == 0 {
+                return Ok("Refused".into());
+            }
+            self.work.push((kind.into(), ticket));
+            return Ok("Admitted".into());
+        }
         let status = match event.event.as_str() {
             "hidden_open_begin" => self.hidden_open_begin(),
             "hidden_open_commit" => self.hidden_open_commit(),
@@ -380,11 +407,31 @@ impl Driver {
             },
             other => return Err(format!("unsupported event `{other}`: {}", why(other))),
         };
+        // Synthetic native owners acknowledge only the exact tickets Rust
+        // retires. This models no camera/worker resources and proves no drain.
+        self.work.retain(|(_, ticket)| {
+            let reason = vault_work_retirement(*ticket);
+            if reason == 0 {
+                return true;
+            }
+            self.last_retire_reason = Some(match reason {
+                VAULT_WORK_RETIRE_INACTIVE => "inactive",
+                VAULT_WORK_RETIRE_BACKGROUND => "background",
+                VAULT_WORK_RETIRE_LOCK => "lock",
+                _ => panic!("unknown work retirement {reason}"),
+            });
+            assert_eq!(vault_work_end(*ticket), VaultNativeStatus::Ok);
+            false
+        });
         Ok(name(status))
     }
 
     fn observe(&mut self, field: &str) -> Step<Value> {
         match field {
+            "pending_work" => Ok(json!(
+                self.work.iter().map(|(kind, _)| kind).collect::<Vec<_>>()
+            )),
+            "last_retire_reason" => Ok(json!(self.last_retire_reason)),
             "selection" => Ok(json!(match vault_session_snapshot(0).selection {
                 1 => "locked",
                 2 => "open",
@@ -451,9 +498,6 @@ fn why(item: &str) -> &'static str {
         "hold_drain" | "release_drain" => {
             "a held drain claim needs crate-private helpers (round_api::arm_worker_for_test); \
              the public C ABI cannot create one"
-        }
-        "admit_work" | "pending_work" | "last_retire_reason" => {
-            "the remaining private-operation kinds and retirement effects have no shared registry contract"
         }
         _ => "not part of the current Rust surface",
     }
@@ -612,16 +656,16 @@ contract_cases! {
         lock_publishes_one_locked_cover_tuple,
         fault_latches_only_on_drain_failure,
         fault_is_process_sticky,
+        explicit_lock_with_busy_custody_is_accepted,
+        lock_retires_every_pending_work,
+        background_retires_every_pending_work,
+        brief_pause_retires_secret_reveal,
+        brief_pause_keeps_signing_round,
     ],
     ignored: [
         r1a_lock_between_close_steps_drain_held => "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
         r1b_close_begin_while_lock_drains => "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
-        explicit_lock_with_busy_custody_is_accepted => "The remaining private-operation kinds and retirement effects have no shared registry contract.",
         cover_reads_lock_unconfirmed_while_lock_drains => "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
-        lock_retires_every_pending_work => "The remaining private-operation kinds and retirement effects have no shared registry contract.",
-        background_retires_every_pending_work => "The remaining private-operation kinds and retirement effects have no shared registry contract.",
-        brief_pause_retires_secret_reveal => "The remaining private-operation kinds and retirement effects have no shared registry contract.",
-        brief_pause_keeps_signing_round => "The remaining private-operation kinds and retirement effects have no shared registry contract.",
     ],
 }
 
@@ -698,6 +742,7 @@ fn hidden_is_never_open_while_unavailable_over_random_sequences() {
                 expect: None,
                 now_ms: 0,
                 delay_ms: None,
+                kind: None,
             };
             let _ = driver.run(&event);
             let viewing = driver.observe("viewing").unwrap();

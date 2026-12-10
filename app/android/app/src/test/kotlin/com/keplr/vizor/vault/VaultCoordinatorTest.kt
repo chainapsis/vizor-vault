@@ -670,7 +670,7 @@ class VaultCoordinatorTest {
                 .putInt(AndroidQrLifetime.TIMED_TAG).putInt(120_000).array()
         }, native::classifyAddressCandidate,
             { cameras.beginScan(it, CameraPurpose.RECEIVE_ADDRESS) },
-            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { _, _ -> revocations++ }, {}, { 2 }, addressWork)
+            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { _, _ -> revocations++ }, {}, { 2 }, addressWork, { _ -> null })
         val results = mutableListOf<Result<ByteArray?>>()
         val creationRetries = mutableListOf<Pair<VaultFailureCode, () -> Boolean>>()
         fun creationRetry(code: VaultFailureCode, retry: () -> Boolean) { creationRetries.add(code to retry) }
@@ -2111,7 +2111,8 @@ class VaultCoordinatorTest {
         val capture = CameraAdmission(1, 2, "cc".repeat(32), 0, CameraPurpose.UNIFIED)
         val stopped = UnifiedCaptureStop(capture.handle, capture).transfer(capture)
         val adopted = f.addressScans.adoptCandidate(addressId,
-            AndroidQrLifetimeLease(token, AndroidQrLifetime.Untimed), bytes, stopped, 2).getOrThrow()
+            AndroidQrLifetimeLease(token, AndroidQrLifetime.Untimed), bytes, stopped, 2,
+            PrivateWorkEffects { TestPrivateWork() }.begin(RustPrivateWork.UNIFIED_SCAN) {}!!).getOrThrow()
         bytes.fill(0); token.fill(0)
         assertEquals(0, f.addressBegins)
         assertFalse(f.addressScans.allowsCamera(adopted.handle))
@@ -2292,7 +2293,7 @@ class VaultCoordinatorTest {
         var handle: String? = null; f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
         assertNotNull(handle); assertEquals(1, f.addressWork.pending.size)
         assertTrue(f.addressScans.cancel(addressId)); f.scheduler.drain(); f.success()
-        assertTrue(f.addressWork.pending.isEmpty())
+        assertEquals("Hidden acknowledgement still owns the exact work", 1, f.addressWork.pending.size)
         var hidden: Result<Boolean>? = null; f.addressScans.acknowledgeHidden(addressId) { hidden = it }
         assertEquals(true, hidden!!.getOrThrow())
         assertTrue(f.addressWork.pending.isEmpty()); assertFalse(f.addressWork.faulted)
@@ -2653,7 +2654,7 @@ class VaultCoordinatorTest {
         val submission = submission(f)
         var cancellations = 0
         lateinit var owner: SetupFlowOwner
-        owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        owner = SetupFlowOwner(testSetupPrivateWork(), "ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, {
                 cancellations++
                 submission.cancel { cleanup -> owner.finish(if (cleanup.isSuccess)

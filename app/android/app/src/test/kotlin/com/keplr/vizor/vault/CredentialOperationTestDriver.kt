@@ -10,7 +10,7 @@ internal class CredentialOperationTestDriver(val operation: String = "7".repeat(
     var pending = false
         private set
     private var method: WalletCredentialMethod? = null
-    val owner = CredentialOperationOwner(operation, ::receive, { current }, { true },
+    val owner = CredentialOperationOwner(PrivateWorkEffects { TestPrivateWork() }, operation, ::receive, { current }, { true },
         { protect() }, { _, reason -> revocations += reason }, { cancelParent() })
     val challenge get() = steps.last { it is CredentialOperationStep.Need } as CredentialOperationStep.Need
     val fields get() = challenge.fields()

@@ -314,6 +314,72 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(h.settled, 1)
   }
 
+  func testParentCancellationNotifiesPeerBeforeSynchronousPurposeSettlement() throws {
+    let h = OperationHarness()
+    try h.start()
+    h.prompt.interrupt(.cancelled)
+    XCTAssertEqual(h.events, ["revoked", "cancel"],
+      "The peer must learn to join before the parent can synchronously settle")
+    XCTAssertNil(h.owner.operationID)
+    guard h.cancellationReasons.count == 1 else {
+      XCTFail("The exact parent must receive one cancellation"); return
+    }
+    XCTAssertNil(h.cancellationReasons[0])
+    try h.call("revoke", ["version": 1, "operation": h.id])
+    XCTAssertEqual((h.replies.last?["result"] as? [String: Any])?["outcome"] as? String, "cancelled")
+    XCTAssertEqual(h.settled, 1)
+  }
+
+  func testDeliberateParentCancellationPreservesCauseAndStillAllowsExactLifecycleNotification() throws {
+    let h = OperationHarness()
+    h.completeCancellation = false
+    try h.start()
+    let unused = try h.packet()
+    h.prompt.interrupt(.cancelled)
+    XCTAssertTrue(h.owner.isRevoked)
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    guard h.cancellationReasons.count == 1 else {
+      XCTFail("The exact parent must receive one cancellation"); return
+    }
+    XCTAssertNil(h.cancellationReasons[0], "Deliberate cancellation is not selection replacement")
+    h.owner.revoke(reason: "background")
+    h.owner.revoke(reason: "lock")
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    XCTAssertEqual(h.cancellations, 1)
+    try h.call("verify", unused)
+    XCTAssertEqual(h.comparisons, 0)
+    try h.call("revoke", ["version": 1, "operation": h.id])
+    XCTAssertEqual(h.owner.operationID, h.id, "The exact child still waits for actual cleanup")
+    h.owner.complete(id: h.id, value: ["status": "cancelled"])
+    XCTAssertNil(h.owner.operationID)
+    XCTAssertEqual((h.replies.last?["result"] as? [String: Any])?["outcome"] as? String, "cancelled")
+    XCTAssertEqual(h.settled, 1)
+  }
+
+  func testParentPromptInterruptionStillPublishesExactRevocationBeforeCleanupSettles() throws {
+    let h = OperationHarness()
+    h.completeCancellation = false
+    try h.start()
+    let unused = try h.packet()
+    h.prompt.interrupt(.recoveryInterrupted)
+    XCTAssertTrue(h.owner.isRevoked)
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    h.owner.revoke(reason: "background")
+    h.owner.revoke(reason: "lock")
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    XCTAssertEqual(h.cancellations, 1, "The exact parent cancellation is idempotent")
+    try h.call("verify", unused)
+    XCTAssertEqual(h.comparisons, 0)
+    try h.call("revoke", ["version": 1, "operation": h.id])
+    XCTAssertEqual(h.owner.operationID, h.id, "Revocation joins actual cleanup")
+    h.owner.complete(id: h.id, value: ["phase": "failed", "code": "vault_recovery_interrupted"])
+    XCTAssertNil(h.owner.operationID)
+    XCTAssertEqual(h.replies.last?["next"] as? String, "done")
+    XCTAssertEqual(((h.replies.last?["result"] as? [String: Any])?["value"] as? [String: Any])?["code"] as? String,
+      "vault_recovery_interrupted")
+    XCTAssertEqual(h.settled, 1)
+  }
+
   func testPreAdmissionPurposeErrorPreservesCodeAndFixedDetailsOnlyOnStart() throws {
     let h = OperationHarness()
     var first: Any?
@@ -478,7 +544,7 @@ final class WordDisplayTests: XCTestCase {
   func testObserverDoesNotReadOrBlockChannelAndConsumeIsOneUse() throws {
     let dictionary = try IOSRecoveryDictionary.load()
     var reads = 0, ended = 0
-    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { completion in
+    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { completion in
       reads += 1
       completion(Result { try IOSWordDisplayPacket(request: self.request, dictionary: dictionary, index: { _ in 0 }) }
         .mapError { _ in .native })
@@ -490,7 +556,7 @@ final class WordDisplayTests: XCTestCase {
     borrow.observe { _ in ended += 1 }
     XCTAssertEqual(reads, 0)
     // Unrelated credential work can settle while this reply is parked.
-    let credentials = IOSCredentialOperationOwner(safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
+    let credentials = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
     var credentialDone = false
     XCTAssertTrue(credentials.begin(id: String(repeating: "b", count: 64), current: { true }, cancel: { _, _ in false }) { _ in credentialDone = true })
     credentials.complete(id: String(repeating: "b", count: 64), value: nil)
@@ -510,7 +576,7 @@ final class WordDisplayTests: XCTestCase {
     var deliver: ((Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void)?
     var drain: ((Bool) -> Void)?
     var terminal: [String: Any]?, result: [String: Any]?
-    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil },
+    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil },
       read: { deliver = $0 }, cleanup: { _, done in drain = done }, settled: { _ in }))
     borrow.observe { terminal = $0 as? [String: Any] }
     borrow.consume { result = $0 as? [String: Any] }
@@ -527,18 +593,42 @@ final class WordDisplayTests: XCTestCase {
     XCTAssertEqual(terminal?["cleanup"] as? String, "settled")
   }
 
+  func testRustWordRetirementWaitsForLatePacketErasureAndUnknownEndReceipt() throws {
+    for failEnd in [false, true] {
+      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+      var deliver: ((Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void)?
+      var drain: ((Bool) -> Void)?
+      var terminal: [String: Any]?
+      let borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: effects, request: request, safe: { nil },
+        read: { deliver = $0 }, cleanup: { _, done in drain = done }, settled: { _ in }))
+      borrow.observe { terminal = $0 as? [String: Any] }
+      borrow.consume { XCTAssertNil($0 as? IOSWordDisplayPacket) }
+      let ticket = try XCTUnwrap(work.pending.first)
+      work.failEnd = failEnd; work.retirements[ticket] = .inactive
+      effects.applyRetirements()
+      drain?(true); drain = nil
+      XCTAssertEqual(work.pending, [ticket]); XCTAssertNil(terminal)
+      let packet = try IOSWordDisplayPacket(request: request, dictionary: IOSRecoveryDictionary.load(), index: { _ in 0 })
+      var wiped = false
+      packet.afterErase = { wiped = $0.allSatisfy { $0 == 0 } }
+      deliver?(.success(packet)); deliver = nil
+      XCTAssertTrue(wiped); XCTAssertTrue(work.pending.isEmpty)
+      XCTAssertEqual(terminal?["cleanup"] as? String, failEnd ? "uncertain" : "settled")
+    }
+  }
+
   func testDuplicateObserverAndProcessWideReplacementStayFencedUntilDrain() throws {
     var drain: ((Bool) -> Void)?
-    let first = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    let first = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in drain = done }, settled: { _ in }))
     var repeated: Any?
     first.observe { _ in }; first.observe { repeated = $0 }
     XCTAssertEqual((repeated as? [String: Any])?["code"] as? String, "busy")
     first.cancel()
-    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    XCTAssertNil(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
     drain?(true); drain = nil
-    let next = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    let next = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
     next.cancel()
   }
@@ -566,7 +656,7 @@ final class WordDisplayTests: XCTestCase {
       return result?["status"] as? String
     }
     privacy.attach()
-    borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(false) }, settled: { confirmed in
         uncertain = !confirmed
         privacy.observeWordSettlement()
@@ -586,7 +676,7 @@ final class WordDisplayTests: XCTestCase {
     XCTAssertEqual(ready(), "unsafe")
     XCTAssertTrue(privacy.requiresCover)
     XCTAssertEqual(releases, 0)
-    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    XCTAssertNil(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
   }
 }
@@ -651,15 +741,15 @@ final class QuizDisplayTests: XCTestCase {
 
   func testAdvanceWaitsForActualReadDrainBeforeInstallingSuccessor() throws {
     var drain: ((Bool) -> Void)?, events: [String] = []
-    let old = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in },
+    let old = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in },
       cleanup: { _, done in drain = done }, settled: { _ in events.append("settled") }))
     old.observe { _ in events.append("observed") }
     old.end("continued") { confirmed in XCTAssertTrue(confirmed); events.append("advance") }
     XCTAssertTrue(events.isEmpty)
-    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
+    XCTAssertNil(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
     drain?(true); drain = nil
     XCTAssertEqual(events, ["settled", "observed", "advance"])
-    let next = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
+    let next = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
     next.cancel()
   }
 }
@@ -686,19 +776,25 @@ private final class OperationHarness {
   var completeCancellation = true
   var comparisons = 0
   var cancellations = 0
+  var cancellationReasons: [String?] = []
+  var events: [String] = []
   var settled = 0
   var lastMethod: IOSWalletCredentialMethod?
   var revocations: [String] = []
   var replies: [[String: Any]] = []
   var prompt: IOSCredentialPrompt!
-  lazy var owner = IOSCredentialOperationOwner(safe: { [unowned self] in safe },
+  lazy var owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { [unowned self] in safe },
     selectedSession: { "0200000000000000" }, now: { [unowned self] in clock },
-    sendRevoked: { [unowned self] _, reason in revocations.append(reason) })
+    sendRevoked: { [unowned self] _, reason in
+      events.append("revoked"); revocations.append(reason)
+    })
 
   func start(purpose: IOSWalletPINPurpose = .unlock, method: IOSWalletCredentialMethod = .pin,
              feedback: IOSWalletPINFeedback = .none, allowsMethodSelection: Bool = false) throws {
-    XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { [unowned self] _, _ in
+    XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { [unowned self] _, reason in
       cancellations += 1
+      cancellationReasons.append(reason)
+      events.append("cancel")
       if completeCancellation { owner.complete(id: id, value: FlutterError(code: "vault_cancelled", message: nil, details: nil)) }
       return false
     }, reply: { [unowned self] value in if let value = value as? [String: Any] { replies.append(value) } }))

@@ -64,8 +64,11 @@ pub use vault_api::{
     vault_custody_words,
 };
 pub use viewing_api::private_work::{
-    VAULT_WORK_ADDRESS_SCAN, vault_work_begin, vault_work_end, vault_work_fault, vault_work_faults,
-    vault_work_pending,
+    VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_CREDENTIAL, VAULT_WORK_PHASE_PRIVATE,
+    VAULT_WORK_PHASE_RETAINED, VAULT_WORK_RETIRE_BACKGROUND, VAULT_WORK_RETIRE_INACTIVE,
+    VAULT_WORK_RETIRE_LOCK, VAULT_WORK_SECRET_REVEAL, VAULT_WORK_SETUP, VAULT_WORK_SIGNING_ROUND,
+    VAULT_WORK_UNIFIED_SCAN, vault_work_begin, vault_work_end, vault_work_fault, vault_work_faults,
+    vault_work_pending, vault_work_phase, vault_work_retirement,
 };
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{

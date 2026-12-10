@@ -901,9 +901,7 @@
   {
    "id": "explicit_lock_with_busy_custody_is_accepted",
    "title": "Explicit Lock while custody is busy (an account QR still owned) is accepted and retires the work first",
-   "status": "ignored",
-   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
-   "owner_decision": "Today both platforms answer vault_busy; the design flags this as a visible behaviour change awaiting Rowan",
+   "status": "passes_today",
    "design": "Explicit Lock; SECURITY.md:94-96",
    "start": {
     "viewing": "base",
@@ -1026,8 +1024,7 @@
   {
    "id": "lock_retires_every_pending_work",
    "title": "Lock retires every admitted private operation with reason lock",
-   "status": "ignored",
-   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
+   "status": "passes_today",
    "design": "Pending private work; 'retire every pending operation with reason lock'",
    "start": {
     "viewing": "base",
@@ -1057,8 +1054,7 @@
   {
    "id": "background_retires_every_pending_work",
    "title": "Background retires every admitted private operation with reason background",
-   "status": "ignored",
-   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
+   "status": "passes_today",
    "design": "Background (SECURITY.md:88-95)",
    "start": {
     "viewing": "base",
@@ -1084,8 +1080,7 @@
   {
    "id": "brief_pause_retires_secret_reveal",
    "title": "Brief pause retires account display and address scan",
-   "status": "ignored",
-   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
+   "status": "passes_today",
    "design": "Lifecycle matrix: brief inactive",
    "start": {
     "viewing": "base",
@@ -1115,9 +1110,7 @@
   {
    "id": "brief_pause_keeps_signing_round",
    "title": "Brief pause keeps an in-flight signing round behind the cover",
-   "status": "ignored",
-   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
-   "owner_decision": "Android keeps 'credential work' differently; the design lists which operations survive inactivity as an owner decision",
+   "status": "passes_today",
    "design": "Lifecycle matrix (iOS keeps signing behind cover)",
    "start": {
     "viewing": "base",

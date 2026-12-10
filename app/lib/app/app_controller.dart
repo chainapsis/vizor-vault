@@ -867,9 +867,10 @@ class AppController extends ChangeNotifier {
     _session = state;
     _sessionChanges.add(state);
     final command = _privateOwner.current?.kind;
-    if ((state.selection == SessionSelection.locking ||
-            (state.selection == SessionSelection.locked && !_active)) &&
-        command == PrivateOperationKind.retirement) {
+    if (state.selection == SessionSelection.locking ||
+        (state.selection == SessionSelection.locked &&
+            !_active &&
+            command == PrivateOperationKind.retirement)) {
       _retirementAttempt?.selectionRetired = true;
     }
     // An inventory probe can temporarily mask this same context before its
@@ -949,10 +950,15 @@ class AppController extends ChangeNotifier {
         (command != PrivateOperationKind.walletLock ||
             (_additionTransferInFlight &&
                 state.selection == SessionSelection.locking)) &&
-        command != PrivateOperationKind.retirement) {
+        _retirementAttempt == null) {
       if (_preservesPreparationSettings) {
         _preparationSettingsVisit!.selectionRetired = true;
         _finishPreparationSettingsVisit();
+      } else if (command == PrivateOperationKind.recovery &&
+          stage == AppStage.walletFull) {
+        // Cleanup revokes the addition before its public refusal can close.
+        // Keep that result until Done; it alone may start fresh credential entry.
+        _retireWalletPresentation();
       } else {
         final owner = _privateOwner.current;
         if (owner != null) _sessionRetiredOwners.add(owner);
@@ -971,6 +977,7 @@ class AppController extends ChangeNotifier {
         );
       }
     }
+    _reconcileRetirementAfterSelection();
     _discardClosedSessionRequestNotice();
     notifyListeners();
     if (_active &&
@@ -3917,12 +3924,7 @@ class AppController extends ChangeNotifier {
       _finishPreparationSettingsVisit();
     }
     if (state == AppLifecycleState.resumed) {
-      if (_retirementAttempt case final attempt?
-          when attempt.receipt == null &&
-              (attempt.backgrounded || attempt.selectionRetired)) {
-        attempt.backgrounded = false;
-        unawaited(_queryRetirement(attempt));
-      }
+      _reconcileRetirementAfterSelection(resumed: true);
     }
     if (const {
           AppLifecycleState.hidden,
@@ -4660,6 +4662,24 @@ class AppController extends ChangeNotifier {
       }
     }());
     return done.future;
+  }
+
+  void _reconcileRetirementAfterSelection({bool resumed = false}) {
+    final attempt = _retirementAttempt;
+    if (_disposed ||
+        !_active ||
+        attempt == null ||
+        (!attempt.selectionRetired && !attempt.backgrounded) ||
+        attempt.cancellation != null ||
+        (!resumed && attempt.task != null)) {
+      return;
+    }
+    // An unconfirmed launch can release its Dart lease while the native exact
+    // receipt remains outstanding. Reattach its consumer before querying;
+    // recording a later receipt alone cannot restart the completed task.
+    if (resumed) attempt.backgrounded = false;
+    if (attempt.task == null) unawaited(_awaitRetirement(attempt));
+    if (attempt.receipt == null) unawaited(_queryRetirement(attempt));
   }
 
   Future<void> _awaitRetirement(_RetirementAttempt attempt) {

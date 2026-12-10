@@ -70,7 +70,7 @@ class WordDisplayChannelTest {
         val messenger = Messenger(); val endpoint = Endpoint(); val engine = Any()
         val nativePacket = ByteArray(52).also { it[51] = 1 }
         var nativeDrain: ((Boolean) -> Unit)? = null
-        val owner = WordDisplayOwner(request, engine, { null }, { done ->
+        val owner = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, request, engine, { null }, { done ->
             val words = AndroidPhraseWords(nativePacket)
             done(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }, { _, done -> nativeDrain = done }, {})
@@ -109,7 +109,7 @@ class WordDisplayChannelTest {
         val messenger = Messenger(); val endpoint = Endpoint(); val engine = Any()
         var nativeRead: ((Result<WordDisplayReply.Words>) -> Unit)? = null
         var nativeDrain: ((Boolean) -> Unit)? = null
-        val owner = WordDisplayOwner(request, engine, { null }, { nativeRead = it }, { _, done -> nativeDrain = done }, {})
+        val owner = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, request, engine, { null }, { nativeRead = it }, { _, done -> nativeDrain = done }, {})
         val channel = CredentialOperationChannel(messenger, endpoint, publishSessionState = { true }, sessionDeliveryFailed = {},
             wordInterrupted = owner::interrupt) { method, fields, reply -> owner.receive(engine, fields, method.endsWith(".consume"), reply) }
         messenger.receive(call("wordDisplay.setup.awaitTerminal", request.fields()))

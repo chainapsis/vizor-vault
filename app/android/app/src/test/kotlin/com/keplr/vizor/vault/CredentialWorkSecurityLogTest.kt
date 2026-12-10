@@ -177,7 +177,7 @@ class CredentialWorkSecurityLogTest {
     @Test fun signingAndCredentialChangesRecordTheirRawPurposeAndExactMutationSuccessor() {
         for (method in listOf("finishSharedSpend", "launchVaultPasscodeChange")) {
             val observer = AndroidWalletSecurityLogObserver(driver.activity)
-            val registry = CredentialOperationRegistry({ true }, {}, { _, _ -> },
+            val registry = CredentialOperationRegistry(PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
                 { it(CredentialOperationReply.Attached) }, { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) })
             var calls = 0
             val reply = object : MethodChannel.Result {

@@ -58,13 +58,14 @@ class MainActivityQuizHandoffTest {
         var cancellation: VaultFailureCode? = null
         val terminal = mutableListOf<Map<String, Any>>()
         lateinit var overlay: AndroidRecoveryOwner
-        val parent = SetupFlowOwner(id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+        val parent = SetupFlowOwner(testSetupPrivateWork(), id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> }, { cancellation = it }, backupAction = { overlay.continuePublicBackup(it) })
         val privacy: AppPrivacyCover
         private val scope: Any
         private val storage: AndroidVaultStorageGate.Owner
 
         init {
+            TestActivityPrivateWork(activity)
             activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath)
             activity.setContentView(root)
             controller.visible()
@@ -85,7 +86,7 @@ class MainActivityQuizHandoffTest {
             storage = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
             set("setupScope", scope)
             set("setupFlow", parent)
-            overlay = AndroidRecoveryOwner(activity, { session }, AndroidVaultProfile.TEE, checked.coordinator,
+            overlay = AndroidRecoveryOwner(PrivateWorkEffects { TestPrivateWork() }, activity, { session }, AndroidVaultProfile.TEE, checked.coordinator,
                 mode = AndroidRecoverySession.Mode.CREATE, safe = { true }, publicPhase = { phase, later ->
                     assertTrue(overlay.detachForPublic())
                     parent.publishPublic(phase, later, if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,

@@ -63,7 +63,7 @@ private class ClaimedRecoveryFailureActivity : MainActivity() {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35])
+@Config(manifest = Config.NONE, sdk = [35], shadows = [LifecycleResetTestBridge::class])
 class MainActivityWalletAdditionTest {
     private class Reply(
         private val deliveredAction: (() -> Unit)? = null,
@@ -195,6 +195,7 @@ class MainActivityWalletAdditionTest {
 
     private inline fun <reified T : MainActivity> activity(): T =
         testMainActivityController(T::class.java).get().also { activity ->
+            TestActivityPrivateWork(activity)
             injectPrivateWork(activity)
             activity.setContentView(FrameLayout(activity))
             MainActivity::class.java.getDeclaredField("isForeground").apply {

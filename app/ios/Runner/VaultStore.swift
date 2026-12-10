@@ -2413,24 +2413,11 @@ final class IOSVaultCoordinator {
     }
   }
 
-  func willResignActive(allowIdleReset: Bool = true) {
+  func willResignActive(allowIdleReset: Bool = true, preserveAdmittedOperation: Bool) {
     precondition(Thread.isMainThread)
-    let preserveSelectedAuthorization: Bool
-    if let operation, !operation.delivered {
-      if operation.accountAuthorizationPending {
-        preserveSelectedAuthorization = true
-      } else if case .read(let intent) = operation.intent {
-        preserveSelectedAuthorization = selectedReauthorizationRequest(
-          for: intent, deadline: operation.ticket.deadline) != nil
-      } else {
-        preserveSelectedAuthorization = false
-      }
-    } else {
-      preserveSelectedAuthorization = false
-    }
     lifetime.willResignActive(
-      preserveAdmittedOperation: preserveSelectedAuthorization)
-    guard !preserveSelectedAuthorization else { return }
+      preserveAdmittedOperation: preserveAdmittedOperation)
+    guard !preserveAdmittedOperation else { return }
     if let display = phraseDisplay {
       retirePhraseDisplay(display, failure: .phraseInterrupted)
     }

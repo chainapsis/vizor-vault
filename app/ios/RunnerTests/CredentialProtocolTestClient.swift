@@ -18,7 +18,7 @@ final class CredentialProtocolTestClient {
     UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
   private static let clients = NSMapTable<AnyObject, CredentialProtocolTestClient>(
     keyOptions: .weakMemory, valueOptions: .strongMemory)
-  lazy var owner = IOSCredentialOperationOwner(safe: { [weak self] in self?.safe == true },
+  lazy var owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { [weak self] in self?.safe == true },
     selectedSession: { nil }, now: { [weak self] in self?.clock ?? IOSMonotonicClock.now() },
     sendRevoked: { _, _ in })
 

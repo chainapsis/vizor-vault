@@ -4,6 +4,7 @@ import UIKit
 
 /// Secret/session ownership only. Flutter owns setup presentation and input.
 final class IOSRecoveryOwner {
+  private let workEffects: IOSPrivateWorkEffects
   private let mode: IOSRecoverySession.Mode
   private let native: IOSRecoveryNative
   private let committer: IOSRecoveryCommitter
@@ -26,14 +27,16 @@ final class IOSRecoveryOwner {
   private var quizExposed: () -> Bool = { false }
   private var inputOperation: String?
   private var inputToken: IOSWalletBytes?
+  private var inputWork: IOSPrivateWorkRegistration?
   private var observers: [NSObjectProtocol] = []
 
-  init(mode: IOSRecoverySession.Mode, native: IOSRecoveryNative,
+  init(workEffects: IOSPrivateWorkEffects, mode: IOSRecoverySession.Mode, native: IOSRecoveryNative,
        committer: IOSRecoveryCommitter, screenshotShielded: @escaping () -> Bool = { false },
        safe: @escaping () -> Bool,
        cleanupFailure: @escaping () -> Void, idle: IOSIdlePreferenceController = .shared,
        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     self.mode = mode; self.native = native; self.committer = committer
+    self.workEffects = workEffects
     self.safe = safe; self.screenshotShielded = screenshotShielded; self.cleanupFailure = cleanupFailure
     self.idle = idle; self.completion = completion
     observers.append(NotificationCenter.default.addObserver(
@@ -115,11 +118,16 @@ final class IOSRecoveryOwner {
   func beginInput(_ operation: String) throws -> IOSWalletBytes {
     guard restoreInputActive, safe() else { throw IOSVaultFailure.inactive }
     guard inputOperation == nil, inputToken == nil else { throw IOSVaultFailure.busy }
+    guard let work = workEffects.begin(VAULT_WORK_SECRET_REVEAL, retire: { [weak self] _ in self?.interrupt() }) else {
+      throw IOSVaultFailure.busy
+    }
     let token = IOSWalletBytes(count: 32)
     guard SecRandomCopyBytes(kSecRandomDefault, token.count, token.pointer) == errSecSuccess else {
-      token.erase(); throw IOSVaultFailure.unavailable
+      token.erase()
+      guard work.end(confirmed: true) else { cleanupFailure(); throw IOSVaultFailure.storage }
+      throw IOSVaultFailure.unavailable
     }
-    inputOperation = operation; inputToken = token
+    inputOperation = operation; inputToken = token; inputWork = work
     let copy = IOSWalletBytes(count: 32)
     copy.pointer.update(from: token.pointer, count: token.count)
     return copy
@@ -128,27 +136,40 @@ final class IOSRecoveryOwner {
   /// Consume the capability before checksum work; no packet borrow escapes.
   func submitInput(_ operation: String, token: UnsafeBufferPointer<UInt8>,
                    indices: UnsafeBufferPointer<UInt8>) throws -> Bool {
-    guard restoreInputActive, safe(), inputOperation == operation,
+    guard restoreInputActive, safe(), inputWork?.live == true, inputOperation == operation,
           let owned = inputToken, token.count == owned.count, let session else {
       throw IOSVaultFailure.cancelled
     }
     var difference: UInt8 = 0
     for index in 0..<owned.count { difference |= token[index] ^ owned.pointer[index] }
     guard difference == 0 else { throw IOSVaultFailure.cancelled }
-    retireInput()
-    do { try session.adoptRestoreIndices(indices) }
-    catch IOSVaultFailure.corrupt where session.readyForConfirmation {
-      try session.restartRestore()
-      return false
+    let work = inputWork; inputWork = nil
+    clearInput()
+    let accepted: Bool
+    do {
+      do {
+        try session.adoptRestoreIndices(indices)
+        try submitRecovery()
+        accepted = true
+      } catch IOSVaultFailure.corrupt where session.readyForConfirmation {
+        try session.restartRestore()
+        accepted = false
+      }
+    } catch {
+      if work?.end(confirmed: true) == false { cleanupFailure(); throw IOSVaultFailure.storage }
+      throw error
     }
-    try submitRecovery()
+    if work?.end(confirmed: true) == false { cleanupFailure(); throw IOSVaultFailure.storage }
+    return accepted
+  }
+  func cancelInput(_ operation: String) throws -> Bool {
+    guard inputOperation == operation else { return false }
+    let work = inputWork; inputWork = nil
+    clearInput()
+    if work?.end(confirmed: true) == false { cleanupFailure(); throw IOSVaultFailure.storage }
     return true
   }
-  func cancelInput(_ operation: String) -> Bool {
-    guard inputOperation == operation else { return false }
-    retireInput(); return true
-  }
-  private func retireInput() {
+  private func clearInput() {
     inputOperation = nil; inputToken?.erase(); inputToken = nil
   }
 
@@ -231,13 +252,15 @@ final class IOSRecoveryOwner {
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
     guard !closed else { return }
     closed = true; readyForRecovery = false
-    retireInput(); idle.endSecret(owner: wakeOwner)
+    let work = inputWork; inputWork = nil
+    clearInput(); idle.endSecret(owner: wakeOwner)
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     let complete: (Result<Void, IOSVaultFailure>) -> Void = { cleanup in
+      let workClean = work?.end(confirmed: (try? cleanup.get()) != nil) != false
       let published = self.submission?.completedPublication == true
       self.session = nil; self.submission = nil
       let actual: Result<Void, IOSVaultFailure>
-      if case .success = cleanup { actual = published ? .success(()) : result }
+      if case .success = cleanup, workClean { actual = published ? .success(()) : result }
       else { self.cleanupFailure(); actual = .failure(.storage) }
       let callback = self.completion; self.completion = nil
       callback?(actual)

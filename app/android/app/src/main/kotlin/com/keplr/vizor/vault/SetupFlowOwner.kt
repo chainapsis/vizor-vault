@@ -74,6 +74,7 @@ internal data class SetupFlowRequest(
 
 /** Main-thread owner. Terminal delivery follows the driver's exact storage/UI cleanup. */
 internal class SetupFlowOwner(
+    private val work: PrivateWorkRegistration,
     val id: String,
     val biometricName: String,
     val biometricAvailability: AndroidVaultBiometrics.Availability,
@@ -124,6 +125,11 @@ internal class SetupFlowOwner(
     val isSaving get() = phase == SetupBackupPhase.SAVING.wire
     private val isPublic get() = phase == "lockChoice" || SetupBackupPhase.entries.any { it.wire == phase }
 
+    fun reportCurrentPhase(): Boolean = work.phase(
+        if (quizProtected || phase in setOf("restoreInput", "wordsReady", "quizReady") ||
+            phase == "nativeFlow" && actionInFlight) PrivateWorkPhase.PRIVATE
+        else PrivateWorkPhase.RETAINED)
+
     fun matches(request: SetupFlowRequest): Boolean = request.id == id && request.generation == generation
 
     fun snapshot(): Map<String, Any> = buildMap {
@@ -164,6 +170,7 @@ internal class SetupFlowOwner(
     fun protectQuizBeforeWordsRelease(request: WordDisplayRequest) {
         check(displayFailure(request) == null && request.round == null && hasTerminationObserver && !quizProtected)
         quizProtected = true
+        if (!reportCurrentPhase()) throw VaultFailure(VaultFailureCode.CANCELLED)
     }
 
     fun wordsReleased(request: WordDisplayRequest) {
@@ -211,6 +218,7 @@ internal class SetupFlowOwner(
 
     fun continueFlow(request: SetupFlowRequest, completion: (Map<String, Any>) -> Unit,
         admitted: () -> Unit) {
+        if (!work.live) throw VaultFailure(VaultFailureCode.CANCELLED)
         if (credentialRewound) {
             if (!matches(request) || request.revision != revision || phase != "nativeFlow" || retiring ||
                 request.action != null || request.method == null ||
@@ -239,6 +247,7 @@ internal class SetupFlowOwner(
             continuation = completion
             phase = "nativeFlow"
             revision++
+            if (!reportCurrentPhase()) return
             startNative?.invoke(method, request.useBiometrics)
             return
         }
@@ -259,6 +268,7 @@ internal class SetupFlowOwner(
             phase = "nativeFlow"
             revision++
         }
+        if (!reportCurrentPhase()) return
         backupAction?.invoke(checkNotNull(public.action))
     }
 
@@ -317,6 +327,7 @@ internal class SetupFlowOwner(
         publicNotice = if (biometricLater) "later" else "none"
         actionInFlight = false
         if (next == SetupBackupPhase.SAVING) savingRevision = revision
+        if (!reportCurrentPhase()) return
         val callback = continuation
         beforeReply(snapshot())
         continuation = null
