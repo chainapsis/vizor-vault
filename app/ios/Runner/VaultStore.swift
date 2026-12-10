@@ -14,7 +14,7 @@ enum IOSVaultFailure: Error, Equatable {
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, expiryOutOfRange, oneTimeAddressVerificationDisabled
   /// Status 31: the Quantum-Safe setting is off or changed.
-  case pqTransparentSigningDisabled
+  case pqTransparentSigningDisabled, pqTransparentNotOwned
   case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
   case bindingMismatch, signingFailed
   case backupMismatch, backupExhausted
@@ -49,6 +49,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .expiryOutOfRange: return "vault_expiry_out_of_range"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
     case .pqTransparentSigningDisabled: return "pq_transparent_signing_disabled"
+    case .pqTransparentNotOwned: return "vault_pq_transparent_not_owned"
     case .networkMismatch: return "vault_network_mismatch"
     case .recoveryInterrupted: return "vault_recovery_interrupted"
     case .phraseInterrupted: return "vault_phrase_interrupted"
@@ -81,6 +82,7 @@ enum IOSVaultFailure: Error, Equatable {
     case 30: return .expiryOutOfRange
     case 21: return .oneTimeAddressVerificationDisabled
     case 31: return .pqTransparentSigningDisabled
+    case 32: return .pqTransparentNotOwned
     case 22: return .unsupportedRequest
     case 23: return .unsupportedVersion
     case 26: return .roundContinuationUnavailable

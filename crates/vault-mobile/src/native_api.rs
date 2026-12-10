@@ -64,6 +64,7 @@ pub enum VaultNativeStatus {
     SaplingNewFunds = 29,
     ExpiryOutOfRange = 30,
     PqTransparentSigningDisabled = 31,
+    PqTransparentNotOwned = 32,
 }
 
 #[repr(C)]
@@ -151,6 +152,7 @@ mod tests {
         assert_eq!(VaultNativeStatus::SaplingNewFunds as u32, 29);
         assert_eq!(VaultNativeStatus::ExpiryOutOfRange as u32, 30);
         assert_eq!(VaultNativeStatus::PqTransparentSigningDisabled as u32, 31);
+        assert_eq!(VaultNativeStatus::PqTransparentNotOwned as u32, 32);
     }
 
     #[test]

@@ -714,6 +714,7 @@ void main() {
           'vault_pq_transparent_signing_disabled',
           'pq_transparent_signing_disabled',
         ),
+        ('vault_pq_transparent_not_owned', 'pq_transparent_not_owned'),
         ('unsupported_request', 'unsupported_request'),
         ('unsupported_version', 'unsupported_version'),
         ('vault_unsupported_request', 'unsupported_request'),

@@ -896,6 +896,7 @@ internal class AndroidSigningRoundAdapter(
         30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
         21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
         31 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
+        32 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED
         22 -> VaultFailureCode.UNSUPPORTED_REQUEST
         23 -> VaultFailureCode.UNSUPPORTED_VERSION
         26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE

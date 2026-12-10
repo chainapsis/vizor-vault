@@ -829,6 +829,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ? specialReview.title
                 : pqKeys != null
                 ? ScreenCopy.sharePublicKeys
+                : pqTransparent != null
+                ? (!pqTransparent.isMove
+                      ? ScreenCopy.sendFromQuantumStorage
+                      : pqTransparent.isMoveOut
+                      ? ScreenCopy.withdrawFromQuantumStorage
+                      : ScreenCopy.moveToQuantumStorage)
                 : collection != null
                 ? collection.title(roundReview!)
                 : votingRound != null
@@ -1700,6 +1706,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.wrongNetworkMessage,
       SharedRequestController.bindingMismatchMessage,
       SharedRequestController.signingFailedMessage,
+      SharedRequestController.quantumStorageNotOwnedMessage,
       SharedRequestController.publicKeysNotSharedMessage,
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
@@ -1773,6 +1780,12 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   }
   if (message == SharedRequestController.signingFailedMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestSigningFailed);
+  }
+  if (message == SharedRequestController.quantumStorageNotOwnedMessage) {
+    return (
+      icon: VaultGlyph.poolQuantumSafe,
+      title: ScreenCopy.quantumStorageNotOwnedTitle,
+    );
   }
   if (message == SharedRequestController.resourceLimitMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestExceedsLimits);

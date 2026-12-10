@@ -925,7 +925,7 @@ fn refused_at_signing(selection: &InstalledSelection, unsigned: &Unsigned) -> Va
     let lease = reviewed.approve().unwrap();
     assert!(matches!(
         finish_with(lease, selection),
-        Err(VaultNativeStatus::SigningFailed)
+        Err(VaultNativeStatus::PqTransparentNotOwned)
     ));
     // The refusal itself ended the request: nothing to show, retry or cancel.
     assert_eq!(

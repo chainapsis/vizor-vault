@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
@@ -11,6 +12,7 @@ import '../../../core/design/widgets/vault_components.dart'
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
 import '../../wallet/widgets/passphrase_wallet_badge.dart';
+import 'review_layout.dart';
 import 'review_route.dart';
 
 class _ExperimentalChip extends StatelessWidget {
@@ -29,10 +31,60 @@ class _ExperimentalChip extends StatelessWidget {
   );
 }
 
-/// An experimental post-quantum payment, from immutable native facts.
+/// The amount, the vault and network, and one plain line on what is public.
+class _QuantumStorageHeadline extends StatelessWidget {
+  const _QuantumStorageHeadline({
+    required this.action,
+    required this.amountZat,
+    required this.walletName,
+    required this.note,
+    required this.isPassphraseWallet,
+  });
+
+  final String action, walletName, note;
+  final int amountZat;
+  final bool isPassphraseWallet;
+
+  @override
+  Widget build(BuildContext context) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    return VaultIdentifiedSemantics(
+      identifier: VaultSemanticIds.reviewSource,
+      child: Column(
+        children: [
+          ReviewActionAmount(
+            action: action,
+            amountZat: amountZat,
+            centered: true,
+          ),
+          Text(
+            '$walletName · ${ScreenCopy.zcashTestnet}',
+            textAlign: TextAlign.center,
+            style: small,
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              note,
+              textAlign: TextAlign.center,
+              style: small?.copyWith(color: context.secondaryText),
+            ),
+          ),
+          if (isPassphraseWallet) ...[
+            const SizedBox(height: 12),
+            const PassphraseWalletBadge(),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A post-quantum payment, move in or withdrawal, from immutable native facts.
 ///
-/// Every output has its own address here, unlike an ordinary payment's change:
-/// this review cannot prove which post-quantum outputs are ours, so it hides none.
+/// Every output keeps its own address here, unlike an ordinary payment's
+/// change: before signing proves them, the outputs claimed as ours are claims.
 class PqTransparentReview extends StatelessWidget {
   const PqTransparentReview({
     super.key,
@@ -47,100 +99,109 @@ class PqTransparentReview extends StatelessWidget {
   final bool isPassphraseWallet;
   final Widget? connectionWarning;
 
-  /// Only a move between balances has kinds of address of ours to tell apart.
-  String _kind(NativePqTransparentOutput output) => !output.isOurs
+  /// The outputs the headline amount counts.
+  bool _headline(NativePqTransparentOutput output) => review.isMove
+      ? output.isOurs && output.isQuantumSafe != review.isMoveOut
+      : !output.isOurs;
+
+  String _kind(NativePqTransparentOutput output) => output.isQuantumSafe
+      ? ScreenCopy.quantumStorage
+      : !output.isOurs
       ? ScreenCopy.transparentAddress
       : output.isShielded
-      ? ScreenCopy.thisAccountShielded
-      : !output.isQuantumSafe
-      ? ScreenCopy.thisAccountTransparent
-      : review.isMoveIn || review.isMoveOut
-      ? ScreenCopy.thisAccountQuantumSafe
-      : ScreenCopy.thisAccount;
+      ? ScreenCopy.shieldedYours
+      : ScreenCopy.transparentYours;
 
-  /// Says that an output is verified as ours only where that tells it from a claim.
-  String _amountLabel(NativePqTransparentOutput output) => !output.isOurs
-      ? ScreenCopy.toRecipient
-      : review.isMoveOut && !output.isQuantumSafe
-      ? ScreenCopy.verifiedThisAccount
-      : ScreenCopy.backToYou;
+  /// A move that leaves nothing outside Quantum storage reads as a move-in.
+  String get _note => !review.isMove
+      ? ScreenCopy.quantumStoragePaymentNote
+      : review.isShielding
+      ? ScreenCopy.quantumStorageShieldNote
+      : review.isMoveOut
+      ? ScreenCopy.quantumStorageMoveOutNote
+      : ScreenCopy.quantumStorageMoveInNote;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const _ExperimentalChip(),
-      VaultIdentifiedSemantics(
-        identifier: VaultSemanticIds.reviewSource,
-        child: ReviewActionAmount(
-          action: review.isShielding
-              ? ScreenCopy.youShield
-              : review.isMove
-              ? ScreenCopy.youMove
-              : ScreenCopy.youSend,
-          amountZat: review.amountZat,
-          centered: true,
-        ),
+  Widget build(BuildContext context) {
+    final headline = review.outputs.where(_headline).toList();
+    final ordered = [
+      ...headline,
+      ...review.outputs.where((output) => !_headline(output)),
+    ];
+    return SigningReviewLayout(
+      value: _QuantumStorageHeadline(
+        action: review.isShielding
+            ? ScreenCopy.youShield
+            : review.isMove
+            ? ScreenCopy.youMove
+            : ScreenCopy.youSend,
+        amountZat: review.amountZat,
+        walletName: walletName,
+        note: _note,
+        isPassphraseWallet: isPassphraseWallet,
       ),
-      if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
-      ?connectionWarning,
-      if (connectionWarning == null) const SizedBox(height: 24),
-      VaultCautionCard(
-        text:
-            ScreenCopy.recipientPrivacyCaution(
-              review.payments.length,
-              movesSaplingToIronwood: false,
-            ) ??
-            ScreenCopy.retainedPublicInputPrivacy,
-      ),
-      sectionGap,
-      for (final (index, output) in review.outputs.indexed) ...[
-        VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewOutputSummary(index),
-          child: PayeeCard(
-            kind: _kind(output),
-            address: output.address,
-            transparent: !output.isShielded,
-            addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
-            amount: DetailRow(
-              label: _amountLabel(output),
-              value: formatZat(output.amountZat),
-            ),
-          ),
-        ),
-        sectionGap,
+      warnings: [
+        ?connectionWarning,
+        if (connectionWarning == null) const SizedBox(height: 24),
       ],
-      Section(
-        children: [
-          if (review.isMoveIn)
-            const DetailRow(
-              label: ScreenCopy.from,
-              value: ScreenCopy.transparent,
-            ),
-          DetailRow(label: ScreenCopy.signingWith, value: walletName),
-          const DetailRow(
-            label: ScreenCopy.networkLabel,
-            value: ScreenCopy.zcashTestnet,
-          ),
-          DetailRow(label: 'Tx fee', value: formatZat(review.feeZat)),
-          if (review.feeAboveStandard) const NetworkFeeWarning(),
-          DetailRow(
-            label: 'Expires at block',
-            value: formatBlockHeight(review.expiryHeight),
-          ),
+      keyRows: [
+        for (final output in ordered) ...[
           VaultIdentifiedSemantics(
-            identifier: VaultSemanticIds.reviewTotalDebit,
-            child: DetailRow(
-              label: 'Total leaving',
-              value: formatZat(review.totalLeavingZat),
-              emphasis: true,
+            identifier: VaultSemanticIds.reviewOutputSummary(
+              review.outputs.indexOf(output),
+            ),
+            child: PayeeCard(
+              kind: _kind(output),
+              address: output.address,
+              transparent: !output.isShielded,
+              quantumSafe: output.isQuantumSafe,
+              addressIdentifier: VaultSemanticIds.reviewOutputAddress(
+                review.outputs.indexOf(output),
+              ),
+              amount: headline.length == 1 && identical(headline.single, output)
+                  ? null
+                  : DetailRow(
+                      label: !output.isOurs
+                          ? ScreenCopy.toRecipient
+                          : output.isQuantumSafe
+                          ? ScreenCopy.backToQuantumStorage
+                          : ScreenCopy.backToYou,
+                      value: formatZat(output.amountZat),
+                    ),
             ),
           ),
+          sectionGap,
         ],
-      ),
-      if (review.changeIndexUnusual) const ChangeIndexUnusualWarning(),
-    ],
-  );
+        Section(
+          children: [
+            ReviewFactWithWarning(
+              fact: DetailRow(label: 'Tx fee', value: formatZat(review.feeZat)),
+              warning: review.feeAboveStandard
+                  ? const NetworkFeeWarning()
+                  : null,
+            ),
+            DetailRow(
+              label: 'Expires at block',
+              value: formatBlockHeight(review.expiryHeight),
+            ),
+            VaultIdentifiedSemantics(
+              identifier: VaultSemanticIds.reviewTotalDebit,
+              child: DetailRow(
+                label: 'Total leaving',
+                value: formatZat(review.totalLeavingZat),
+                emphasis: true,
+              ),
+            ),
+          ],
+        ),
+        if (review.changeIndexUnusual) const ChangeIndexUnusualWarning(),
+        if (review.outputs.any((output) => output.isQuantumSafe)) ...[
+          sectionGap,
+          const Note(ScreenCopy.quantumStorageCheckedAtSigning),
+        ],
+      ],
+    );
+  }
 }
 
 /// A request for post-quantum public keys, from immutable native facts. It spends
