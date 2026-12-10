@@ -8,7 +8,7 @@ pub mod passphrase;
 
 mod derivation;
 mod governance;
-mod sapling_key_slot;
+mod inline_key_slot;
 mod signing_member;
 mod spend;
 mod transparent_inputs;

@@ -1,6 +1,6 @@
 #[cfg(test)]
 use crate::network_params;
-use crate::{coin_type, sapling_key_slot};
+use crate::{coin_type, inline_key_slot::InlineKeySlot};
 #[cfg(test)]
 use orchard::keys::FullViewingKey;
 use orchard::keys::SpendingKey;
@@ -14,7 +14,7 @@ pub(crate) fn derive_sapling_dfvk(
     seed: &[u8],
 ) -> Result<sapling::zip32::DiversifiableFullViewingKey, Error> {
     validate_seed(seed)?;
-    let key = sapling_key_slot::SaplingKeySlot::new(zcash_keys::keys::sapling::spending_key(
+    let key = InlineKeySlot::new(zcash_keys::keys::sapling::spending_key(
         seed,
         coin_type(network),
         AccountId::ZERO,
@@ -22,8 +22,12 @@ pub(crate) fn derive_sapling_dfvk(
     Ok(key.as_ref().to_diversifiable_full_viewing_key())
 }
 
-pub(crate) fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<SpendingKey, Error> {
+pub(crate) fn derive_spending_key(
+    network: NetworkId,
+    seed: &[u8],
+) -> Result<InlineKeySlot<SpendingKey>, Error> {
     SpendingKey::from_zip32_seed(seed, coin_type(network), AccountId::ZERO)
+        .map(InlineKeySlot::new)
         .map_err(|e| Error::KeyDerivation(format!("{e:?}")))
 }
 
@@ -38,9 +42,9 @@ pub(crate) fn validate_seed(seed: &[u8]) -> Result<(), Error> {
 pub(crate) fn derive_matching_spending_key(
     account: &AccountContext,
     seed: &[u8],
-) -> Result<SpendingKey, Error> {
+) -> Result<InlineKeySlot<SpendingKey>, Error> {
     let sk = derive_spending_key(account.network(), seed)?;
-    if FullViewingKey::from(&sk).to_bytes() != account.orchard_fvk_bytes() {
+    if FullViewingKey::from(sk.as_ref()).to_bytes() != account.orchard_fvk_bytes() {
         return Err(Error::SeedDoesNotMatchAccount);
     }
     verify_matching_transparent_account_key(account, seed)?;

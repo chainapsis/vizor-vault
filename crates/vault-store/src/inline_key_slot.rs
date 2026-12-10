@@ -1,4 +1,4 @@
-//! Inline ownership for the pinned, non-erasing Sapling key types.
+//! Inline ownership for the pinned, non-erasing Sapling and Orchard key types.
 //!
 //! The closed set below contains only inline values, with no allocations,
 //! references or other resources requiring destruction. `MaybeUninit` permits
@@ -16,20 +16,32 @@ mod sealed {
     // nested scalar and verification point also own no indirect resources.
     impl InlineKey for sapling::zip32::ExtendedSpendingKey {}
     impl InlineKey for sapling::keys::ExpandedSpendingKey {}
+
+    // zakura-orchard 5.4.0: SpendingKey is a Copy wrapper around [u8; 32]
+    // with no Drop, so each use would otherwise leave an unerased copy.
+    impl InlineKey for orchard::keys::SpendingKey {}
+
+    // zakura-orchard 5.4.0 with backend-halo2: SpendAuthorizingKey wraps the
+    // crate's redpallas SigningKey, an enum over the Copy zakura-reddsa 5.4.0
+    // (pallas-pasta) SigningKey. Its Fq scalar ([u64; 4]), Ep point (three Fp
+    // [u64; 4] coordinates) and [u8; 32] encoding are inline, without Drop.
+    impl InlineKey for orchard::keys::SpendAuthorizingKey {}
 }
 
 // MaybeUninit suppresses nested destructors. A dependency adding one must fail
 // compilation instead of silently bypassing its resource or cleanup contract.
 const _: () = assert!(!needs_drop::<sapling::zip32::ExtendedSpendingKey>());
 const _: () = assert!(!needs_drop::<sapling::keys::ExpandedSpendingKey>());
+const _: () = assert!(!needs_drop::<orchard::keys::SpendingKey>());
+const _: () = assert!(!needs_drop::<orchard::keys::SpendAuthorizingKey>());
 
 /// One initialized key, borrowed in place and erased before its storage retires.
 /// Assignment of a replacement owner drops and erases the previous owner.
-pub(crate) struct SaplingKeySlot<T: sealed::InlineKey> {
+pub(crate) struct InlineKeySlot<T: sealed::InlineKey> {
     key: MaybeUninit<T>,
 }
 
-impl<T: sealed::InlineKey> SaplingKeySlot<T> {
+impl<T: sealed::InlineKey> InlineKeySlot<T> {
     pub(crate) fn new(key: T) -> Self {
         Self {
             key: MaybeUninit::new(key),
@@ -46,7 +58,7 @@ impl<T: sealed::InlineKey> SaplingKeySlot<T> {
     }
 }
 
-impl<T: sealed::InlineKey> Drop for SaplingKeySlot<T> {
+impl<T: sealed::InlineKey> Drop for InlineKeySlot<T> {
     fn drop(&mut self) {
         self.key.zeroize();
         #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -109,7 +121,7 @@ mod tests {
 
     fn check_drop<T: sealed::InlineKey>(key: T) {
         let ((), observations) = observe(|| {
-            let slot = SaplingKeySlot::new(key);
+            let slot = InlineKeySlot::new(key);
             black_box(slot.as_ref());
         });
         assert_eq!(observations, expected::<T>(1));
@@ -117,7 +129,7 @@ mod tests {
 
     fn check_error<T: sealed::InlineKey>(key: T) {
         fn fail<T: sealed::InlineKey>(key: T) -> Result<(), ()> {
-            let slot = SaplingKeySlot::new(key);
+            let slot = InlineKeySlot::new(key);
             black_box(slot.as_ref());
             Err(())?;
             Ok(())
@@ -129,9 +141,9 @@ mod tests {
 
     fn check_replacement<T: sealed::InlineKey>(first: T, second: T) {
         let ((), observations) = observe(|| {
-            let mut slot = SaplingKeySlot::new(first);
+            let mut slot = InlineKeySlot::new(first);
             black_box(slot.as_ref());
-            slot = SaplingKeySlot::new(second);
+            slot = InlineKeySlot::new(second);
             ERASURES.with_borrow(|observations| {
                 assert_eq!(observations.as_ref().unwrap(), &expected::<T>(1));
             });
@@ -148,21 +160,37 @@ mod tests {
         sapling::keys::ExpandedSpendingKey::from_spending_key(&[byte; 32])
     }
 
-    #[test]
-    fn drop_erases_both_inline_signing_key_types() {
-        check_drop(extended(0x42));
-        check_drop(expanded(0x42));
+    fn orchard_spending(byte: u8) -> orchard::keys::SpendingKey {
+        orchard::keys::SpendingKey::from_bytes([byte; 32])
+            .into_option()
+            .unwrap()
+    }
+
+    fn orchard_authorizing(byte: u8) -> orchard::keys::SpendAuthorizingKey {
+        orchard::keys::SpendAuthorizingKey::from(&orchard_spending(byte))
     }
 
     #[test]
-    fn early_error_erases_both_inline_signing_key_types() {
+    fn drop_erases_every_inline_signing_key_type() {
+        check_drop(extended(0x42));
+        check_drop(expanded(0x42));
+        check_drop(orchard_spending(0x42));
+        check_drop(orchard_authorizing(0x42));
+    }
+
+    #[test]
+    fn early_error_erases_every_inline_signing_key_type() {
         check_error(extended(0x42));
         check_error(expanded(0x42));
+        check_error(orchard_spending(0x42));
+        check_error(orchard_authorizing(0x42));
     }
 
     #[test]
     fn replacement_erases_each_previous_slot_before_retirement() {
         check_replacement(extended(0x42), extended(0x43));
         check_replacement(expanded(0x42), expanded(0x43));
+        check_replacement(orchard_spending(0x42), orchard_spending(0x43));
+        check_replacement(orchard_authorizing(0x42), orchard_authorizing(0x43));
     }
 }
