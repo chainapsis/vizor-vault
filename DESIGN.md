@@ -668,8 +668,9 @@ the camera viewport and OS biometric prompts remain native.
 An iOS screenshot under a confirmed [screenshot shield](docs/SECURITY.md#ios-screenshot-shield)
 keeps the current flow, including secret screens. On ordinary screens it opens
 the shared notice sheet with a centered screenshot-off mark, short title and
-one sentence beneath the Notice header. Events during PIN/password entry or
-the privacy cover are dropped and never replayed afterward. Native capture
+one sentence, retaining the grabber and X without a generic header. Events
+during PIN/password entry or the privacy cover are dropped and never replayed
+afterward. Native capture
 policy and the sheet's existing Close action remain unchanged.
 
 The shared PIN/password components render through the global credential route;

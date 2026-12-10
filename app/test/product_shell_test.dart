@@ -314,9 +314,10 @@ void main() {
       expect(
         tester
             .widget<VaultSheetContents>(find.byType(VaultSheetContents))
-            .title,
-        ShellCopy.notice,
+            .showTitle,
+        isFalse,
       );
+      expect(find.text(ShellCopy.notice), findsNothing);
       final mark = find.byType(ResultBadge);
       expect(tester.widget<ResultBadge>(mark).icon, VaultIcons.screenshotOff);
       expect(
