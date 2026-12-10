@@ -72,14 +72,16 @@ void main() {
     EditorStore? names,
   }) async {
     final signer = VaultController(CustodyObservationNative());
+    late final MemoryVaultService selectedVault;
     final app = AppController(
       signer,
       credentialOperations: const TerminalCredentialRunner(),
-      vaultService: MemoryVaultService(
+      vaultService: selectedVault = MemoryVaultService(
         state: VaultState.locked,
         profile: 'ios-keychain-device-passcode',
       ),
-      passphraseService: PassphraseFake(),
+      // The platform publishes passphrase and vault replies on one session stream.
+      passphraseService: PassphraseFake(sessions: selectedVault.sessions),
       accountDisplayNameStore:
           names ??
           (EditorStore()

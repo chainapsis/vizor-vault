@@ -151,15 +151,14 @@ Future<GlobalKey> _mount(
     signer,
     connections: connections,
     securityLogService: securityLog,
-    vaultService:
-        vault ??
-        MemoryVaultService(
-          state: VaultState.locked,
-          profile: 'android-strongbox',
-        ),
+    vaultService: vault ??= MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    ),
     accountDisplayNameStore: _Names(),
     accountAvatarStore: MemoryAvatarStore(),
-    passphraseService: PassphraseFake()
+    // Share native selection facts so the original hidden-vault UI assertions still apply.
+    passphraseService: PassphraseFake(sessions: vault.sessions)
       ..selected = hidden
           ? WalletContextKind.passphrase
           : WalletContextKind.base,

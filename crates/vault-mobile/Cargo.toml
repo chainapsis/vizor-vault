@@ -9,6 +9,10 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+# Explicitly restricted to testable iOS Simulator builds; never a device runtime.
+native-test-isolation = []
+
 [dependencies]
 # OS randomness for one-use handles, tokens and receive-address diversifier indices. rust-random; MIT OR Apache-2.0.
 getrandom = "0.4"

@@ -552,7 +552,8 @@ void main() {
     expect(app.stage, AppStage.storageBlocked);
     expect(app.hasLockedVault, isFalse);
     expect(vault.authenticatedInspections, 1);
-    expect(vault.walletLocks, 1);
+    // Native retirement is authoritative; Dart does not replay that Lock.
+    expect(vault.walletLocks, 0);
     expect(vault.inspections, 2);
   });
 

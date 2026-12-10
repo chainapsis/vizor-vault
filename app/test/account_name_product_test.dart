@@ -93,9 +93,11 @@ Future<void> pumpLockedProduct(
   await tester.pumpWidget(
     VaultApp(
       credentialClient: appCredentialClient(),
-      passphraseService: passphrase ?? PassphraseFake(),
+      passphraseService: passphrase ??= PassphraseFake(),
       controller: signer,
       vaultService: MemoryVaultService(
+        // Real native replies publish into the same session stream as vault reads.
+        sessions: passphrase.sessions,
         state: VaultState.locked,
         profile: RecoveryProfile.androidStrongBox.wireId,
       ),
