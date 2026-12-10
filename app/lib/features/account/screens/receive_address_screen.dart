@@ -193,111 +193,138 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                     ),
                     const SizedBox(height: _switchGap),
                   ],
-                  if (id != null && display != null)
-                    KeyedSubtree(
-                      key: _bodyKey,
-                      child: QrPresentationSurface(
-                        key: ObjectKey(display),
-                        service:
-                            widget.presentationService ?? _platformPresentation,
-                        id: id,
-                        boostBrightness: false,
-                        // Reserve the exact incoming layout without exposing private
-                        // pixels, semantics or controls before native presentation.
-                        preparing: ExcludeSemantics(
-                          child: IgnorePointer(
-                            child: TickerMode(
-                              enabled: false,
-                              child: _addressBody(
-                                display,
-                                wallet,
-                                opacity: 0,
-                                availableHeight:
-                                    bounds.maxHeight - _nonAddressBodyHeight,
+                  _KindSwitchTransition(
+                    quantumSafe: controller.receiveQuantumSafe,
+                    // The view being left shows only its geometry: closing
+                    // conceals its address at once.
+                    concealed: (quantumSafe) => _addressBody(
+                      null,
+                      wallet,
+                      opacity: 0,
+                      availableHeight: bounds.maxHeight - _nonAddressBodyHeight,
+                      kind: quantumSafe,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (id != null &&
+                            display != null &&
+                            display.quantumSafe ==
+                                controller.receiveQuantumSafe)
+                          KeyedSubtree(
+                            key: _bodyKey,
+                            child: QrPresentationSurface(
+                              key: ObjectKey(display),
+                              service:
+                                  widget.presentationService ??
+                                  _platformPresentation,
+                              id: id,
+                              boostBrightness: false,
+                              // Reserve the exact incoming layout without exposing private
+                              // pixels, semantics or controls before native presentation.
+                              preparing: ExcludeSemantics(
+                                child: IgnorePointer(
+                                  child: TickerMode(
+                                    enabled: false,
+                                    child: _addressBody(
+                                      display,
+                                      wallet,
+                                      opacity: 0,
+                                      availableHeight:
+                                          bounds.maxHeight -
+                                          _nonAddressBodyHeight,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              onUnavailable: (_) {
+                                if (controller.accountDisplayId == id) {
+                                  unawaited(
+                                    controller.closeAccountReveal(
+                                      returnHome: false,
+                                      message: AppMessage
+                                          .accountQrPresentationFailed,
+                                    ),
+                                  );
+                                }
+                              },
+                              onAvailable: () {
+                                if (mounted &&
+                                    controller.accountDisplayId == id) {
+                                  setState(() => _availableDisplayId = id);
+                                }
+                              },
+                              child: TweenAnimationBuilder<double>(
+                                tween: Tween(begin: 0, end: 1),
+                                duration: VaultMotion.reduced(context)
+                                    ? VaultMotion.quick
+                                    : VaultMotion.entrance,
+                                curve: VaultMotion.easeOut,
+                                builder: (_, opacity, _) => _addressBody(
+                                  display,
+                                  wallet,
+                                  opacity: opacity,
+                                  availableHeight:
+                                      bounds.maxHeight - _nonAddressBodyHeight,
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                        onUnavailable: (_) {
-                          if (controller.accountDisplayId == id) {
-                            unawaited(
-                              controller.closeAccountReveal(
-                                returnHome: false,
-                                message: AppMessage.accountQrPresentationFailed,
-                              ),
-                            );
-                          }
-                        },
-                        onAvailable: () {
-                          if (mounted && controller.accountDisplayId == id) {
-                            setState(() => _availableDisplayId = id);
-                          }
-                        },
-                        child: TweenAnimationBuilder<double>(
-                          tween: Tween(begin: 0, end: 1),
-                          duration: VaultMotion.reduced(context)
-                              ? VaultMotion.quick
-                              : VaultMotion.entrance,
-                          curve: VaultMotion.easeOut,
-                          builder: (_, opacity, _) => _addressBody(
-                            display,
+                          )
+                        else if (controller.receiveQuantumSafe &&
+                            message == null &&
+                            !blocked)
+                          _addressBody(
+                            null,
                             wallet,
-                            opacity: opacity,
+                            opacity: 0,
                             availableHeight:
                                 bounds.maxHeight - _nonAddressBodyHeight,
+                          )
+                        else if (message != null)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              AppCopy.message(message),
+                              textAlign: TextAlign.center,
+                            ),
+                          )
+                        else if (controller.accountBusy &&
+                            _concealedSize != null)
+                          // Keep only public surfaces and geometry after retirement.
+                          _addressBody(
+                            null,
+                            wallet,
+                            opacity: 0,
+                            availableHeight:
+                                bounds.maxHeight - _nonAddressBodyHeight,
+                          )
+                        else if (controller.accountBusy && !showRetry)
+                          const Center(child: Text('Preparing address…')),
+                        if (!controller.receiveQuantumSafe &&
+                            (display != null || _concealedSize != null)) ...[
+                          const SizedBox(height: 8),
+                          Visibility(
+                            visible: display != null || _rotating,
+                            maintainSize: true,
+                            maintainState: true,
+                            maintainAnimation: true,
+                            child: _RotateAddressButton(
+                              turns: _turns,
+                              busy:
+                                  _rotating ||
+                                  (id != null && _availableDisplayId != id),
+                              onPressed:
+                                  blocked ||
+                                      controller.busy ||
+                                      _availableDisplayId != id
+                                  ? null
+                                  : _rotate,
+                            ),
                           ),
-                        ),
-                      ),
-                    )
-                  else if (controller.receiveQuantumSafe &&
-                      message == null &&
-                      !blocked)
-                    _addressBody(
-                      null,
-                      wallet,
-                      opacity: 0,
-                      availableHeight: bounds.maxHeight - _nonAddressBodyHeight,
-                    )
-                  else if (message != null)
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        AppCopy.message(message),
-                        textAlign: TextAlign.center,
-                      ),
-                    )
-                  else if (controller.accountBusy && _concealedSize != null)
-                    // Keep only public surfaces and geometry after retirement.
-                    _addressBody(
-                      null,
-                      wallet,
-                      opacity: 0,
-                      availableHeight: bounds.maxHeight - _nonAddressBodyHeight,
-                    )
-                  else if (controller.accountBusy && !showRetry)
-                    const Center(child: Text('Preparing address…')),
-                  if (!controller.receiveQuantumSafe &&
-                      (display != null || _concealedSize != null)) ...[
-                    const SizedBox(height: 8),
-                    Visibility(
-                      visible: display != null || _rotating,
-                      maintainSize: true,
-                      maintainState: true,
-                      maintainAnimation: true,
-                      child: _RotateAddressButton(
-                        turns: _turns,
-                        busy:
-                            _rotating ||
-                            (id != null && _availableDisplayId != id),
-                        onPressed:
-                            blocked ||
-                                controller.busy ||
-                                _availableDisplayId != id
-                            ? null
-                            : _rotate,
-                      ),
+                        ],
+                      ],
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
@@ -320,9 +347,11 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
     String wallet, {
     required double opacity,
     required double availableHeight,
+    bool? kind,
   }) {
     // A concealed body keeps the geometry of the selected view.
-    final quantumSafe = display?.quantumSafe ?? controller.receiveQuantumSafe;
+    final quantumSafe =
+        display?.quantumSafe ?? kind ?? controller.receiveQuantumSafe;
     return _ReceiveAddressLayout(
       availableHeight: availableHeight,
       maxSide:
@@ -467,6 +496,98 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   );
 }
 
+/// Moves My address between its two views like turning a page: the view
+/// being left steps back and slides away while the chosen one comes forward.
+/// The leaving copy is drawn without any address ([concealed]). Reduce Motion
+/// switches at once.
+class _KindSwitchTransition extends StatefulWidget {
+  const _KindSwitchTransition({
+    required this.quantumSafe,
+    required this.concealed,
+    required this.child,
+  });
+
+  final bool quantumSafe;
+  final Widget Function(bool quantumSafe) concealed;
+  final Widget child;
+
+  @override
+  State<_KindSwitchTransition> createState() => _KindSwitchTransitionState();
+}
+
+class _KindSwitchTransitionState extends State<_KindSwitchTransition>
+    with SingleTickerProviderStateMixin {
+  static const _curve = Cubic(0.32, 0.72, 0, 1);
+  static const _recede = .06;
+  late final AnimationController _switch = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+    value: 1,
+  );
+  bool? _from;
+
+  @override
+  void didUpdateWidget(_KindSwitchTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.quantumSafe == oldWidget.quantumSafe) return;
+    if (VaultMotion.reduced(context)) {
+      _from = null;
+      _switch.value = 1;
+      return;
+    }
+    _from = oldWidget.quantumSafe;
+    _switch.forward(from: 0).whenCompleteOrCancel(() {
+      if (mounted) setState(() => _from = null);
+    });
+  }
+
+  @override
+  void dispose() {
+    _switch.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final from = _from;
+    if (from == null) return widget.child;
+    return LayoutBuilder(
+      builder: (context, box) => AnimatedBuilder(
+        animation: _switch,
+        builder: (context, _) {
+          final t = _curve.transform(_switch.value);
+          // Quantum-Safe sits to the right of Shielded.
+          final direction = widget.quantumSafe ? 1.0 : -1.0;
+          final travel = box.maxWidth + 24;
+          Widget place(Widget child, double page) {
+            final distance = page.abs().clamp(0.0, 1.0);
+            return Transform.translate(
+              offset: Offset(page * travel, 0),
+              child: Transform.scale(
+                scale: 1 - _recede * distance,
+                child: Opacity(opacity: 1 - .5 * distance, child: child),
+              ),
+            );
+          }
+
+          return Stack(
+            alignment: Alignment.topCenter,
+            clipBehavior: Clip.none,
+            children: [
+              IgnorePointer(
+                child: ExcludeSemantics(
+                  child: place(widget.concealed(from), -direction * t),
+                ),
+              ),
+              place(widget.child, direction * (1 - t)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Two equal choices; the selected one sits on the raised surface. When a
 /// label cannot fit on one line beside the other, the choices stack instead.
 class _AddressKindSwitch extends StatelessWidget {
@@ -490,7 +611,7 @@ class _AddressKindSwitch extends StatelessWidget {
       color: selected ? colors.ink : colors.inkSecondary,
       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
     );
-    Widget option(bool value, String identifier) {
+    Widget option(bool value, String identifier, {bool sliding = false}) {
       final selected = value == quantumSafe;
       final label = _labels[value ? 1 : 0];
       return Pressable(
@@ -508,15 +629,21 @@ class _AddressKindSwitch extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 40),
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          // In a row one shared thumb slides under the choices instead.
           decoration: BoxDecoration(
-            color: selected ? colors.surface : null,
+            color: selected && !sliding ? colors.surface : null,
             borderRadius: BorderRadius.circular(10),
-            border: selected ? Border.all(color: colors.hairline) : null,
+            border: selected && !sliding
+                ? Border.all(color: colors.hairline)
+                : null,
           ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
+          child: AnimatedDefaultTextStyle(
+            duration: VaultMotion.reduced(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
             style: styleFor(selected),
+            child: Text(label, textAlign: TextAlign.center),
           ),
         ),
       );
@@ -560,11 +687,44 @@ class _AddressKindSwitch extends StatelessWidget {
                 children: [shielded, const SizedBox(height: 4), quantum],
               );
             }
-            return Row(
+            return Stack(
               children: [
-                Expanded(child: shielded),
-                const SizedBox(width: 4),
-                Expanded(child: quantum),
+                AnimatedPositioned(
+                  duration: VaultMotion.reduced(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 160),
+                  curve: Curves.easeOut,
+                  top: 0,
+                  bottom: 0,
+                  left: quantumSafe ? side + 4 : 0,
+                  width: side,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: colors.hairline),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: option(
+                        false,
+                        VaultSemanticIds.receiveAddressShielded,
+                        sliding: true,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: option(
+                        true,
+                        VaultSemanticIds.receiveAddressQuantumSafe,
+                        sliding: true,
+                      ),
+                    ),
+                  ],
+                ),
               ],
             );
           },

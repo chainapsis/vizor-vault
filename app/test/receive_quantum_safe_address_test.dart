@@ -247,9 +247,16 @@ void main() {
       );
       final shieldedId = h.account.receiveAddressReveals.single;
 
+      final semantics = tester.ensureSemantics();
+      expect(find.bySemanticsLabel(_shielded('q')), findsOneWidget);
       await tester.tap(
         vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
       );
+      // Mid-switch the leaving view slides away without its address.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.bySemanticsLabel(_shielded('q')), findsNothing);
+      semantics.dispose();
       await tester.pumpAndSettle();
       expect(h.account.cancellations, contains(shieldedId));
       // Choosing the view asks for nothing; the seal does.
