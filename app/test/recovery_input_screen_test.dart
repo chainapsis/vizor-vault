@@ -559,4 +559,36 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'a pending restore-input admission stays usable after a transient interval',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final (flow, native) = await restoreFlow();
+      final input = InputActor()..beginReply = Completer<CredentialToken>();
+      addTearDown(flow.dispose);
+      await mount(tester, flow, input);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      input.beginReply!.complete(
+        CredentialToken.parse(Uint8List(32)..fillRange(0, 32, 7))!,
+      );
+      await tester.pump();
+      expect(input.cancelled, isEmpty);
+      expect(native.cancellations, 0);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      expect(input.begins, hasLength(1));
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.enterText('ab');
+      await tester.pump();
+      final field = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      expect(field.controller.length, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
