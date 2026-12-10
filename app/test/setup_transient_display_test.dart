@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/quiz_display_contract.dart';
 import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
@@ -18,6 +19,8 @@ import 'support/quiz_display_actor.dart';
 import 'support/word_display_actor.dart';
 
 class _Setup extends RecordingRecoveryService {
+  _Setup({this.quizRound = 1, this.quizTries = 3});
+  final int quizRound, quizTries;
   final resumes = <SetupFlowSnapshot>[];
   int cancellations = 0;
   bool refuseBeginQuiz = false;
@@ -31,9 +34,11 @@ class _Setup extends RecordingRecoveryService {
         biometricNotice: phase == SetupFlowPhase.backupIntroduction
             ? SetupBiometricNotice.later
             : null,
-        round: phase == SetupFlowPhase.quizReady ? old.round ?? 1 : null,
+        round: phase == SetupFlowPhase.quizReady
+            ? old.round ?? quizRound
+            : null,
         triesLeft: phase == SetupFlowPhase.quizReady
-            ? old.triesLeft ?? 3
+            ? old.triesLeft ?? quizTries
             : null,
       );
   @override
@@ -108,6 +113,132 @@ class _Words implements WordDisplayClient {
 }
 
 void main() {
+  for (final choose in [false, true]) {
+    for (final dartCoverFirst in [false, true]) {
+      testWidgets(
+        'queued quiz suspension refreshes the retained round without replay; '
+        'choose=$choose dartCoverFirst=$dartCoverFirst',
+        (tester) async {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          final native = _Setup(quizRound: 7, quizTries: 2)
+            ..inactiveResumes = dartCoverFirst ? 0 : 1;
+          final flow = SetupFlowController(native);
+          final actor = QuizDisplayActor();
+          final pending = Completer<QuizDisplayReply>();
+          if (choose) {
+            actor.heldAnswer = pending;
+          } else {
+            actor.heldAdvance = pending;
+          }
+          addTearDown(() async {
+            flow.dispose();
+            await actor.dispose();
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+          });
+          flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain).ignore();
+          await flush();
+          await flow.continueFlow();
+          await flow.continueBackup(SetupBackupAction.revealWords);
+          await flow.startQuiz(flow.publicFrame!, () async {});
+          final original = flow.publicFrame!;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: ListenableBuilder(
+                listenable: flow,
+                builder: (_, _) {
+                  final frame = flow.publicFrame;
+                  if (frame == null) return const SizedBox.shrink();
+                  return SetupQuizDisplayScreen(
+                    key: ValueKey(frame.revision),
+                    client: actor,
+                    flow: flow,
+                    frame: frame,
+                    onBack: null,
+                  );
+                },
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final oldChoices = actor.lastChoices?.choices;
+          if (choose) {
+            await tester.tap(
+              find.byKey(ValueKey(('quiz-option', original.revision, 1))),
+            );
+            await tester.pump();
+          }
+          expect(actor.answers, choose ? 1 : 0);
+          if (dartCoverFirst) {
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            await tester.pump();
+          }
+          expect(
+            native.resumes,
+            isEmpty,
+            reason: 'Wait for the queued exchange to drain',
+          );
+          pending.complete(
+            const QuizDisplayRejected(WordDisplayFailureCode.inactive),
+          );
+          await tester.pump();
+          await flush();
+          if (!dartCoverFirst) {
+            // Native cover can precede Flutter lifecycle delivery. Its public
+            // resume rejection must defer until an explicit foreground event.
+            expect(native.resumes, hasLength(1));
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            await tester.pump();
+          }
+          expect(flow.publicFrame, same(original));
+          expect(native.cancellations, 0);
+          expect(oldChoices?.disposed, choose ? isTrue : isNull);
+          for (final word in quizCanaries) {
+            expect(find.text(word), findsNothing);
+          }
+          actor.heldAdvance = null;
+          actor.heldAnswer = null;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await flush();
+          await tester.pumpAndSettle();
+          final fresh = flow.publicFrame!;
+          expect(native.resumes, hasLength(dartCoverFirst ? 1 : 2));
+          expect(fresh.id, original.id);
+          expect(fresh.generation, original.generation);
+          expect(fresh.revision, original.revision! + 1);
+          expect(fresh.round, 7);
+          expect(fresh.triesLeft, 2);
+          expect(native.cancellations, 0);
+          expect(actor.advances, 2);
+          expect(
+            actor.answers,
+            choose ? 1 : 0,
+            reason: 'Never replay a rejected pick',
+          );
+          final freshChoices = actor.lastChoices!.choices;
+          expect(freshChoices.disposed, isFalse);
+          expect(freshChoices, isNot(same(oldChoices)));
+          expect([
+            for (var i = 0; i < 5; i++) freshChoices.word(i),
+          ], unorderedEquals(quizCanaries));
+          await tester.pump(const Duration(seconds: 1));
+          expect(actor.advances, 2);
+          await flow.cancel();
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
   test('native inactive at the W handoff waits for explicit resume without cancelling or renewing the parent', () async {
     final native = _Setup()
       ..refuseBeginQuiz = true
