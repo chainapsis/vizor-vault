@@ -31,7 +31,10 @@ final class _Scan {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
-  Future<void> mount(Widget Function(Widget camera) presentation) async {
+  Future<void> mount(
+    Widget Function(Widget camera) presentation, {
+    bool settle = true,
+  }) async {
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
       call,
     ) async {
@@ -66,7 +69,10 @@ final class _Scan {
         home: presentation(QrCameraSurface(handle: 'a' * 64, onResult: (_) {})),
       ),
     );
-    await tester.pumpAndSettle();
+    // The viewfinder breathes while motion is on, so it never settles.
+    settle
+        ? await tester.pumpAndSettle()
+        : await tester.pump(const Duration(milliseconds: 900));
     expect(ids, hasLength(1));
   }
 
@@ -310,6 +316,52 @@ void main() {
     }, variant: TargetPlatformVariant({platform}));
   }
 
+  testWidgets(
+    'with motion on, the lit state fades in without a second toggle',
+    (tester) async {
+      _viewport(tester, const Size(375, 812));
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures();
+      final semantics = tester.ensureSemantics();
+      final scan = _Scan(tester);
+      await scan.mount(
+        (camera) => SharedScanPresentation(
+          requestViewfinder: true,
+          camera: camera,
+          message: ScreenCopy.scanARequest,
+          onCancel: () async {},
+        ),
+        settle: false,
+      );
+      await scan.state(available: true, enabled: false);
+      await tester.pump(const Duration(milliseconds: 300));
+      double glow() =>
+          (tester.widget<CustomPaint>(_glow).painter! as dynamic).glow
+              as double;
+      expect(glow(), 0);
+      await scan.state(available: true, enabled: true);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tester.takeException(), isNull);
+      expect(glow(), inExclusiveRange(0, 1));
+      // Mid-swap the outgoing label is excluded; one accessible toggle remains.
+      expect(
+        find.semantics.byPredicate(
+          (node) => node.label == ScreenCopy.flashlight,
+        ),
+        findsOneWidget,
+      );
+      expect(scan.toggled, Tristate.isTrue);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(glow(), 1);
+      expect(find.text(ScreenCopy.scanFlashlightHint), findsNothing);
+      expect(
+        find.text(ScreenCopy.scanFlashlightHintOn).hitTestable(),
+        findsOneWidget,
+      );
+      semantics.dispose();
+    },
+  );
+
   testWidgets('a busy write or a verifying scan does not toggle again', (
     tester,
   ) async {
@@ -432,6 +484,8 @@ void main() {
       ),
       isTrue,
     );
+    final title = tester.getRect(find.text(ScreenCopy.scanARequest));
+    expect(tester.getRect(_flashlight).top, greaterThanOrEqualTo(title.bottom));
     semantics.dispose();
   });
 
