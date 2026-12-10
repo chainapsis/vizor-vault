@@ -632,9 +632,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     },
     cancelNative: { [unowned self] handle in self.rustAdmission.transition { vault_native_cancel_handle(handle) } },
     revoke: { [unowned self] id in
-      NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       self.channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "addressScan", "id": id])
-    })
+    },
+    protect: { NotificationCenter.default.post(name: NativeBridge.accountDisplayRevoked, object: nil) })
   private let scanPreviewPresentation = IOSScanPreviewPresentation()
 
   private lazy var unifiedScans: IOSUnifiedScanCoordinator = IOSUnifiedScanCoordinator(
@@ -3718,7 +3718,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid address cancellation.")); return
       }
-      let status = addressScans.cancel(id: id) ? "revoked" : "absent"
+      let status = addressScans.cancel(id: id, userCancelled: true) ? "revoked" : "absent"
       completeUnifiedSelectedCleanup(.address, id: id) { closed in
         if closed {
           result(["version": 1, "status": status])

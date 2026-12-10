@@ -148,7 +148,7 @@ scene connection, native code grafts the scene window's layer into the private
 canvas of a hidden secure-text field. The technique is ported from Vizor
 Wallet, which took it from the open-source no_screenshot plugin. It is
 undocumented and can break with any iOS release. Validate screenshots,
-recording, rotation and iPad geometry on each target device and OS before
+recording, rotation and iPad compatibility-mode geometry on each target device and OS before
 relying on it. A blank `simctl io screenshot` on the iOS 26.3 simulator is not
 device evidence. The simulator E2E build (`DEBUG && VAULT_APP_E2E` on the
 simulator) never attaches the shield, because the signing UI gate reads response
@@ -269,7 +269,7 @@ cover in place before the first Flutter frame. The one global privacy tuple,
 matching opaque app frame and native recheck control that cover. Ordinary
 unlock and same-vault credential changes add no new rendered-frame dependency.
 Successful foreground setup settlement likewise observes the opened state without
-retiring the selection or adding a logo plate while already uncovered. Android
+retiring the selection or adding a logo plate while already uncovered. A
 user Cancel/Back from a foreground scan may omit only that transient plate;
 preview removal, camera stop, revocation and exact hidden cleanup remain required.
 Interruption, expiry, background, screen lock and cleanup failure still protect immediately.
@@ -463,6 +463,11 @@ cleanup. Ambiguous cleanup blocks further input and wallet actions.
 
 Typed text can remain in Dart memory until reused and cannot be reliably wiped.
 Engine/IME copies and codec internals cannot be reliably erased either.
+Android holds the root, the 80-byte protected record and the PIN in heap
+`ByteArray`s cleared with `fill(0)`; copies the JVM garbage collector already
+moved can remain. The iOS biometric presence item is never copied into an
+app-owned buffer; its OS-returned immutable CFData is a non-secret presence
+proof that is released, not erased.
 Zeroization claims apply only to explicitly owned mutable buffers. Accessibility value exclusion,
 keyboard configuration and global capture protection require actual platform
 verification. Host widget tests alone do not establish OS/IME/service behavior,

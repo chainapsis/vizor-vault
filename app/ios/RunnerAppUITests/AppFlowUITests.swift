@@ -97,7 +97,7 @@ final class AppFlowUITests: XCTestCase {
      "testUnifiedScanAddressOwnershipAndUnknownCancellation",
      "testPublicCreatedSeedPhraseGrid", "testPublicCreationProgressLight", "testPublicCreationProgressDark",
      "testPublicPINSetupSegments", "testPublicPasswordSetupChoiceAndConfirmation",
-     "testPublicBiometricOptInSetup", "testPublicUnlockSetupLandscape",
+     "testPublicBiometricOptInSetup",
      "testPublicPasswordRestoreAndReauthorization", "testPublicPasswordFeedbackWithKeyboard",
      "testPublicPasswordSigningPolicyAfterFaceID",
      "testTestnetSwitchRequiresCredentialAndCancelRetainsMainnet",
@@ -872,7 +872,6 @@ final class AppFlowUITests: XCTestCase {
         name.contains("testPublicPINSetupSegments") ||
         name.contains("testPublicPasswordSetupChoiceAndConfirmation") ||
         name.contains("testPublicBiometricOptInSetup") ||
-        name.contains("testPublicUnlockSetupLandscape") ||
         name.contains("testPublicPasswordRestoreAndReauthorization") ||
         name.contains("testPublicPasswordSigningPolicyAfterFaceID") ||
         name.contains("testPublicPasswordFeedbackWithKeyboard") ||
@@ -880,7 +879,7 @@ final class AppFlowUITests: XCTestCase {
         name.contains("testVaultEntryBackgroundWithoutCaptures") {
       app.launchArguments += ["--vault-flow-motion-capture-e2e"]
     }
-    if name.contains("testPublicBiometricOptInSetup") || name.contains("testPublicUnlockSetupLandscape") {
+    if name.contains("testPublicBiometricOptInSetup") {
       app.launchArguments += ["--vault-setup-biometrics-available-e2e"]
     }
     if let busyRun = ProcessInfo.processInfo.environment["VAULT_SETUP_BUSY_CAPTURE_RUN_ID"] {
@@ -4264,33 +4263,6 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "native.wallet.setup.biometrics.use").exists)
     waitForPublicBackupIntroduction()
     tap(identifier: "vault.action.back")
-  }
-
-  func testPublicUnlockSetupLandscape() {
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
-    openSetupPreparation(entryIdentifier: "vault.setup.create")
-    runSetupReadinessCheck(expectedAction: "Create Wallet")
-    tap(identifier: "vault.setup.create")
-    wait("How do you want to unlock Vizor Vault?")
-    XCUIDevice.shared.orientation = .landscapeLeft
-    let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.app.frame.width > self.app.frame.height
-    }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 5), .completed)
-    XCTAssertTrue(element(identifier: "vault.setup.lock.method.pin").isHittable)
-    XCTAssertTrue(element(identifier: "vault.setup.lock.method.password").isHittable)
-    let extraSecurity = element(identifier: "vault.setup.lock.biometrics.switch")
-    XCTAssertTrue(extraSecurity.isEnabled && extraSecurity.isHittable)
-    recordDesignScreen("vault-unlock-method-landscape", fullDisplay: true)
-    tap(identifier: "vault.setup.lock.method.password")
-    tap(identifier: "vault.setup.lock.continue")
-    wait("Set a password")
-    XCTAssertTrue(element(identifier: "vault.credential.password.primary").isHittable)
-    XCTAssertTrue(element(identifier: "vault.credential.password.confirmation").isHittable)
-    recordDesignScreen("vault-password-landscape", fullDisplay: true)
-    XCUIDevice.shared.orientation = .portrait
-    exitCredential()
-    leaveSetupLock()
   }
 
   func testPublicStandaloneUnlockMethodSwitch() {

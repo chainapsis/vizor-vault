@@ -3612,11 +3612,15 @@ final class VaultTests: XCTestCase {
 
   private func addressOwner(_ coordinator: IOSVaultCoordinator, registry: IOSCameraAdmissionRegistry,
                             clock: VaultTestClock, foreground: @escaping () -> Bool = { true },
-                            begin: @escaping () -> VaultQrLifetimeLeaseResult = vault_address_scan_begin) -> IOSVaultAddressScan {
+                            begin: @escaping () -> VaultQrLifetimeLeaseResult = vault_address_scan_begin,
+                            cancelNative: @escaping (VaultNativeToken) -> UInt32 = vault_native_cancel_handle,
+                            revoke: @escaping (String) -> Void = { _ in },
+                            protect: @escaping () -> Void = {}) -> IOSVaultAddressScan {
     IOSVaultAddressScan(coordinator: coordinator, now: clock.now, foreground: foreground,
       cameraOccupied: { registry.hasOwner }, beginNative: begin,
       registerCamera: { registry.beginScan($0, purpose: .receiveAddress) },
-      clearCamera: { registry.clearHandle($0)?() }, cancelNative: vault_native_cancel_handle, revoke: { _ in })
+      clearCamera: { registry.clearHandle($0)?() }, cancelNative: cancelNative,
+      revoke: revoke, protect: protect)
   }
 
   private func acceptAddress(_ owner: IOSVaultAddressScan, registry: IOSCameraAdmissionRegistry,
@@ -5547,6 +5551,92 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(owner.cameraStopped(handle))
     }
     acknowledgeAddress(owner)
+  }
+
+  func testAddressUserCancelOmitsOnlyTheScenePlateWhileOtherExitsProtect() {
+    enum Exit { case user, inactive, expired, cleanupFault, interrupt }
+    for exit in [Exit.user, .inactive, .expired, .interrupt, .cleanupFault] {
+      let clock = VaultTestClock()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+        now: clock.now, sessions: FaultVaultSessions())
+      onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+      let registry = IOSCameraAdmissionRegistry()
+      var active = true, revocations = 0, protections = 0
+      let owner = addressOwner(coordinator, registry: registry, clock: clock, foreground: { active },
+        begin: {
+          // Default scans are untimed; time this one so its original deadline can pass.
+          var begin = vault_address_scan_begin()
+          if exit == .expired { begin.lifetime_kind = IOSQrLifetime.timedTag; begin.remaining_ms = 60_000 }
+          return begin
+        },
+        cancelNative: { let status = vault_native_cancel_handle($0); return exit == .cleanupFault ? 9 : status },
+        revoke: { _ in revocations += 1 }, protect: { protections += 1 })
+      onMain {
+        owner.start(id: "address") { XCTAssertNil($0.failure) }
+        switch exit {
+        case .user, .cleanupFault: XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
+        case .inactive: active = false; XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
+        case .expired: clock.set(1_000); XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
+        case .interrupt: owner.interrupt()
+        }
+        XCTAssertEqual(revocations, 1, "Flutter revocation is never skipped")
+      }
+      acknowledgeAddress(owner, expected: exit == .cleanupFault ? .storage : nil)
+      onMain {
+        if exit == .user {
+          XCTAssertEqual(protections, 0, "A healthy foreground user cancel adds no scene plate")
+        } else {
+          XCTAssertEqual(protections, 1, "\(exit) must request the scene plate exactly once")
+        }
+      }
+    }
+  }
+
+  func testAddressUserCancelProtectsWhenCleanupFaultFollowsTheSkippedPlate() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let reading = expectation(description: "address viewing derivation pending"), resume = DispatchSemaphore(value: 0)
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions,
+      beforeAddressDelivery: { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) })
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let registry = IOSCameraAdmissionRegistry()
+    var protections = 0
+    let owner = addressOwner(coordinator, registry: registry, clock: clock, protect: { protections += 1 })
+    _ = acceptAddress(owner, registry: registry, address: receiveCases()[1]["address"] as! String)
+    let failed = expectation(description: "user-cancelled derivation reports the cleanup fault")
+    onMain { owner.verify(id: "address") { XCTAssertEqual($0.failure, .storage); failed.fulfill() } }
+    wait(for: [reading], timeout: 8)
+    sessions.cancelStatus = 9
+    onMain { XCTAssertTrue(owner.cancel(id: "address", userCancelled: true)) }
+    resume.signal(); wait(for: [failed], timeout: 8)
+    acknowledgeAddress(owner, expected: .storage)
+    onMain { XCTAssertEqual(protections, 1, "A cleanup fault after a skipped plate must protect once") }
+    XCTAssertTrue(owner.hasCleanupFault)
+  }
+
+  func testNativeAddressChannelUserCancelPostsNoSceneCoverButUnsafeCancelDoes() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    var safe = true
+    let bridge = NativeBridge(testVault: coordinator, admission: admission, testPresentationSafe: { safe }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    create(coordinator)
+    var covers = 0
+    let observer = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
+      object: nil, queue: .main) { _ in covers += 1 }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    for unsafeCancel in [false, true] {
+      let arguments: [String: Any] = ["version": 1, "id": String(repeating: unsafeCancel ? "ef" : "cd", count: 32)]
+      XCTAssertNotNil((bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])?["handle"])
+      if unsafeCancel { onMain { safe = false } }
+      XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
+      XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments) as? [String: Any])?["status"] as? String, "closed")
+      onMain {
+        XCTAssertEqual(covers, unsafeCancel ? 1 : 0)
+        safe = true
+      }
+    }
+    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() {

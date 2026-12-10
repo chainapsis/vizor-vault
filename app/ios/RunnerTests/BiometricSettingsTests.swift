@@ -187,6 +187,58 @@ final class BiometricSettingsTests: XCTestCase {
     }
   }
 
+  func testProtectedItemReadsRequireExactly32BytesAndLeaveTheReturnedItemUntouched() throws {
+    let bytes = [IOSWalletCredentialMethod.pin.rawValue] + [UInt8](repeating: 0x42, count: 16)
+    let identity = try bytes.withUnsafeBufferPointer { try IOSWalletCredentialIdentity($0) }
+    let record = try IOSVaultBiometrics.BindingRecord(
+      domainState: Data([1]), signingPolicy: .credentialThenBiometrics).encoded()
+    enum Exit: Equatable { case accepted, length(Int), notData, superseded }
+    for removal in [false, true] {
+      for exit in [Exit.accepted, .length(0), .length(31), .length(33), .notData, .superseded] {
+        let length: Int
+        if case .length(let count) = exit { length = count } else { length = 32 }
+        let original = [UInt8](repeating: 0xA5, count: length)
+        let item = NSMutableData(bytes: original, length: length)
+        let lock = NSLock()
+        var current = true
+        let isCurrent: () -> Bool = { lock.lock(); defer { lock.unlock() }; return current }
+        var protectedReads = 0
+        let provider = IOSVaultBiometrics(
+          copyItem: { query, result in
+            let service = (query as! [String: Any])[kSecAttrService as String] as? String
+            guard service == "com.keplr.vizor.vault.biometric.v1" else {
+              result?.pointee = record as CFData; return errSecSuccess
+            }
+            protectedReads += 1
+            if exit == .superseded { lock.lock(); current = false; lock.unlock() }
+            result?.pointee = exit == .notData ? ("not a data item" as CFString) as CFTypeRef : item as CFTypeRef
+            return errSecSuccess
+          },
+          deleteItem: { _ in XCTFail("A protected read must not retire enrollment"); return errSecSuccess },
+          authenticationContext: { BiometricAvailabilityContext(nil) })
+        let read: () throws -> Void = {
+          if removal {
+            let authorization = try provider.authorizeRemoval(identity, current: isCurrent)
+            XCTAssertEqual(authorization, .authorized)
+          } else {
+            let retired = try provider.authenticateIfEnabled(identity, current: isCurrent)
+            XCTAssertFalse(retired)
+          }
+        }
+        switch exit {
+        case .accepted: XCTAssertNoThrow(try read())
+        case .length, .notData:
+          XCTAssertThrowsError(try read()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+        case .superseded:
+          XCTAssertThrowsError(try read()) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
+        }
+        XCTAssertEqual(protectedReads, 1)
+        XCTAssertEqual(item as Data, Data(original),
+          "The OS-returned item is released, never written, after \(exit)")
+      }
+    }
+  }
+
   func testRemovedDevicePasscodeRetiresEnrollmentOnlyAfterVerifiedKeychainCleanup() throws {
     let bytes = [IOSWalletCredentialMethod.pin.rawValue] + [UInt8](repeating: 0x42, count: 16)
     let identity = try bytes.withUnsafeBufferPointer { try IOSWalletCredentialIdentity($0) }
