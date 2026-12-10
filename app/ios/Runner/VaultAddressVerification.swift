@@ -240,6 +240,7 @@ final class IOSVaultAddressScan {
   private let clearCamera: (String) -> Void
   private let cancelNative: (VaultNativeToken) -> UInt32
   private let revoke: (String) -> Void
+  private let protect: () -> Void
   private var operation: Operation?
   private var cleanupFault = false
   var hasOwner: Bool { operation != nil }
@@ -250,10 +251,10 @@ final class IOSVaultAddressScan {
        foreground: @escaping () -> Bool, cameraOccupied: @escaping () -> Bool,
        beginNative: @escaping () -> VaultQrLifetimeLeaseResult, registerCamera: @escaping (String) -> Bool,
        clearCamera: @escaping (String) -> Void, cancelNative: @escaping (VaultNativeToken) -> UInt32,
-       revoke: @escaping (String) -> Void) {
+       revoke: @escaping (String) -> Void, protect: @escaping () -> Void) {
     self.coordinator = coordinator; self.now = now; self.foreground = foreground; self.cameraOccupied = cameraOccupied
     self.beginNative = beginNative; self.registerCamera = registerCamera; self.clearCamera = clearCamera
-    self.cancelNative = cancelNative; self.revoke = revoke
+    self.cancelNative = cancelNative; self.revoke = revoke; self.protect = protect
   }
 
   func start(id: String, completion: @escaping (Result<Adoption, IOSVaultFailure>) -> Void) {
@@ -422,10 +423,10 @@ final class IOSVaultAddressScan {
       }
     } }
   }
-  @discardableResult func cancel(id: String) -> Bool {
+  @discardableResult func cancel(id: String, userCancelled: Bool = false) -> Bool {
     precondition(Thread.isMainThread)
     guard let current = operation, current.id == id else { return false }
-    retire(current, reason: .cancelled); return true
+    retire(current, reason: .cancelled, userCancelled: userCancelled); return true
   }
   func cancelHandle(_ handle: String) { precondition(Thread.isMainThread); if let current = operation, current.hex == handle { retire(current, reason: .cancelled) } }
   func interrupt() {
@@ -446,18 +447,25 @@ final class IOSVaultAddressScan {
     return foreground() ? nil : .cancelled
   }
 
-  private func retire(_ current: Operation, reason: IOSVaultFailure) {
+  private func retire(_ current: Operation, reason: IOSVaultFailure, userCancelled: Bool = false) {
     guard operation === current, current.phase != .retiring else { return }
+    // A healthy foreground user cancel omits only the transient scene plate.
+    let userCancellation = userCancelled && activeFailure(current) == nil
     current.phase = .retiring
     if reason == .storage { cleanupFault = true; current.storageOwner.block() }
     current.result?.close(); current.result = nil
+    if !userCancellation { protect() }
     revoke(current.id)
     if let hex = current.hex { clearCamera(hex) }
     if let token = current.handle, ![UInt32(0), 2, 5].contains(cancelNative(token)) {
       cleanupFault = true; current.storageOwner.block()
     }
+    // A cleanup fault after a skipped plate still protects immediately.
+    let faultedBeforeCleanup = userCancellation && hasCleanupFault
+    if faultedBeforeCleanup { protect() }
     coordinator.cancel { cleanup in
       if case .failure = cleanup { self.cleanupFault = true; current.storageOwner.block() }
+      if userCancellation, !faultedBeforeCleanup, self.hasCleanupFault { self.protect() }
       current.clearHandle()
       current.candidate?.close(); current.candidate = nil
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
