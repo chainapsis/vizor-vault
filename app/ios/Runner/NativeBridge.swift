@@ -401,6 +401,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   #if DEBUG
   var testCredentialPrompt: IOSCredentialPrompt? { credentialPrompt }
   var testCredentialInputIsActive: Bool { credentialOperations.testAcceptsSubmission }
+  var testPrivacyPeerAttached: Bool { credentialChannel?.peerAttached == true }
   var testScreenshotBlocked: (() -> Void)?
   func testEnqueueRustWork(_ work: @escaping () -> Void) { rustQueue.async(execute: work) }
   var testBackgroundLockIsInFlight: Bool { sessionLockTask != nil || sessionLockInFlight }

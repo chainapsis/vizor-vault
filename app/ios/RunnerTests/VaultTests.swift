@@ -12299,6 +12299,18 @@ final class VaultTests: XCTestCase {
       try IOSVaultBiometrics.shared.authenticateIfEnabled($0, current: $1)
     }
   ) throws -> BridgePhraseContext {
+    // The test host runs its real Flutter engine in this process. Its initial
+    // privacyAttach must finish before this fixture binds the same Rust owner.
+    let attached = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { NativeBridge.shared.testPrivacyPeerAttached }
+    }, evaluatedWith: nil)
+    wait(for: [attached], timeout: 8)
+    guard onMainValue({ NativeBridge.shared.testPrivacyPeerAttached }) else {
+      throw IOSVaultFailure.inactive
+    }
+    let bound = expectation(description: "application privacyAttach main turn drained")
+    DispatchQueue.main.async { bound.fulfill() }
+    wait(for: [bound], timeout: 8)
     let (store, keychain, directory) = try actualMultiWalletStore(
       authenticateBiometricEnrollment: authenticateBiometricEnrollment)
     let sessions = FaultVaultSessions()
