@@ -581,6 +581,8 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
             if pending.preparing || pending.identity.is_some() {
                 return Err(VaultNativeStatus::Pending);
             }
+            // Defense in depth: unreachable by construction (begin refuses hidden).
+            refuse_hidden(&owner)?;
             let target = pending.target;
             let base = owner
                 .base_ready
@@ -716,6 +718,8 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
         if pending.preparing || pending.identity.is_none() {
             return Err(VaultNativeStatus::Pending);
         }
+        // Defense in depth: unreachable by construction (begin refuses hidden).
+        refuse_hidden(&owner)?;
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
@@ -1241,6 +1245,51 @@ mod tests {
             .network();
         assert_eq!(network, NetworkId::Mainnet);
         close_hidden();
+    }
+
+    #[test]
+    fn switch_prepare_and_commit_refuse_an_injected_hidden_vault() {
+        let _guard = crate::global_c_abi_test_guard();
+        let bytes = install_mainnet();
+        let epoch = vault_network_state().epoch;
+        let inject = || {
+            let mut owner = owner().lock().unwrap();
+            let identity = Arc::clone(owner.base_ready.as_ref().unwrap());
+            let passphrase = NativePassphrase::from_utf8(Zeroizing::new(b"x".to_vec())).unwrap();
+            owner.active_hidden = Some(ActiveHiddenContext {
+                token: Zeroizing::new([7; HANDLE_BYTES]),
+                identity,
+                authorization: Arc::new(HiddenAuthorization { passphrase }),
+            });
+        };
+        let staged = begin(NetworkId::Testnet, &[1; 32]);
+        assert_eq!(
+            prepare(staged.token, bytes.as_slice()),
+            VaultNativeStatus::Ok
+        );
+        inject();
+        assert_eq!(
+            vault_network_switch_commit(staged.token),
+            VaultNativeStatus::BindingMismatch
+        );
+        owner().lock().unwrap().active_hidden = None;
+        assert_eq!(
+            vault_network_switch_cancel(staged.token),
+            VaultNativeStatus::Ok
+        );
+        let unstaged = begin(NetworkId::Testnet, &[1; 32]);
+        inject();
+        assert_eq!(
+            prepare(unstaged.token, bytes.as_slice()),
+            VaultNativeStatus::BindingMismatch
+        );
+        owner().lock().unwrap().active_hidden = None;
+        assert_eq!(
+            vault_network_switch_cancel(unstaged.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(vault_network_state().network, 1);
+        assert_eq!(vault_network_state().epoch, epoch);
     }
 
     #[test]
