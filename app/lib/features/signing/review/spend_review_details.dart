@@ -10,7 +10,6 @@ import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import 'review_details_components.dart';
 import 'review_presentation.dart' show memoDirectionalText;
-import 'review_route.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import 'verified_value_flow.dart';
@@ -26,9 +25,6 @@ class SpendReviewDetails extends StatelessWidget {
     this.singleSendAccountLabel,
     this.walletName,
     this.isPassphraseWallet = false,
-    this.showFeeWarning = true,
-    this.changeIndexUnusualOverride,
-    this.showChangeIndexWarning = true,
   });
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
@@ -36,9 +32,6 @@ class SpendReviewDetails extends StatelessWidget {
   final String? singleSendAccountLabel;
   final String? walletName;
   final bool isPassphraseWallet;
-  final bool showFeeWarning;
-  final bool? changeIndexUnusualOverride;
-  final bool showChangeIndexWarning;
 
   @override
   Widget build(BuildContext context) {
@@ -60,15 +53,10 @@ class SpendReviewDetails extends StatelessWidget {
                 ? ModelCopy.account0
                 : signingLabel,
             isPassphraseWallet: isPassphraseWallet,
-            showFeeWarning: showFeeWarning,
-            changeIndexUnusual: showChangeIndexWarning
-                ? changeIndexUnusualOverride ?? review.changeIndexUnusual
-                : false,
             outputIndexOffset: outputIndexOffset,
           ),
         _SingleSendLowerDetails(
           review: review,
-          showFeeWarning: showFeeWarning && signingLabel == null,
           inputs: inputs,
           balances: balances,
           outputs: outputs,
@@ -108,7 +96,6 @@ class _SingleSendLowerDetails extends StatelessWidget {
     required this.outputs,
     required this.outputIndexOffset,
     required this.hashBuilder,
-    required this.showFeeWarning,
   });
 
   final SpendReview review;
@@ -117,7 +104,6 @@ class _SingleSendLowerDetails extends StatelessWidget {
   final List<VerifiedValueOutput> outputs;
   final int outputIndexOffset;
   final _HashBuilder hashBuilder;
-  final bool showFeeWarning;
 
   @override
   Widget build(BuildContext context) {
@@ -189,8 +175,6 @@ class _SingleSendLowerDetails extends StatelessWidget {
               label: ScreenCopy.networkFee,
               amount: review.feeZat,
             ),
-            if (showFeeWarning && review.feeAboveStandard)
-              const NetworkFeeWarning(),
             _SingleSendFactRow(
               key: const ValueKey('single-send-fee-1'),
               label: ScreenCopy.expiryLabel(review.expiryHeight),
@@ -790,19 +774,15 @@ String _outputTitle(
       : ScreenCopy.backToYouOf(retained.indexOf(output) + 1, retained.length);
 }
 
-/// A transaction-member-level retained-value fact. The unusual-index warning
-/// belongs to this verified aggregate and never claims which internal output
-/// carries the high child index.
+/// A transaction-member-level retained-value fact for the read-only details.
 class SpendRetainedSummary extends StatelessWidget {
   const SpendRetainedSummary({
     super.key,
     required this.outputs,
-    required this.changeIndexUnusual,
     this.primary = false,
   });
 
   final List<VerifiedValueOutput> outputs;
-  final bool changeIndexUnusual;
   final bool primary;
 
   @override
@@ -835,7 +815,6 @@ class SpendRetainedSummary extends StatelessWidget {
                 )
               : amount,
         ),
-        if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
       ],
     );
   }
@@ -851,13 +830,10 @@ class SpendReviewSummary extends StatelessWidget {
     required this.outputIndexOffset,
     this.showSigningAccount = true,
     this.showFee = true,
-    this.showFeeWarning = true,
     this.showDebit = true,
-    this.changeIndexUnusual,
   });
 
-  final bool showSigningAccount, showFee, showDebit, showFeeWarning;
-  final bool? changeIndexUnusual;
+  final bool showSigningAccount, showFee, showDebit;
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
   final String accountLabel;
@@ -920,8 +896,6 @@ class SpendReviewSummary extends StatelessWidget {
             ),
           if (showFee)
             _summaryAmountRow(context, ScreenCopy.networkFee, review.feeZat),
-          if (showFee && showFeeWarning && review.feeAboveStandard)
-            const NetworkFeeWarning(),
           if (showDebit)
             _summaryAmountRow(
               context,
@@ -932,7 +906,6 @@ class SpendReviewSummary extends StatelessWidget {
             ),
           SpendRetainedSummary(
             outputs: outputs,
-            changeIndexUnusual: changeIndexUnusual ?? review.changeIndexUnusual,
             primary: review.payments.isEmpty,
           ),
           for (final (index, recipient) in recipients.indexed) ...[

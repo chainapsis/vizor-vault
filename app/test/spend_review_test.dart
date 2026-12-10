@@ -471,9 +471,33 @@ void main() {
     expect(find.textContaining('No memo'), findsNothing);
   });
 
-  testWidgets('shows native unusual-change warning once after retained value', (
-    tester,
-  ) async {
+  testWidgets(
+    'details retain values without the native unusual-change warning',
+    (tester) async {
+      final review = SpendReview.fromVerifiedFacts(
+        _review()..['change_index_unusual'] = true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(child: SpendReviewBody(review: review)),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(review.changeIndexUnusual, isTrue);
+      expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
+      expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsNothing);
+      expect(
+        find.byKey(const ValueKey('review-legend-swatch-Back to you')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('details suppress the native candidate warning', (tester) async {
     final review = SpendReview.fromVerifiedFacts(
       _review()..['change_index_unusual'] = true,
     );
@@ -487,98 +511,51 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
-    expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.byType(ChangeIndexUnusualWarning)).dy,
-      greaterThan(
-        tester
-            .getTopLeft(
-              find.byKey(const ValueKey('review-legend-swatch-Back to you')),
-            )
-            .dy,
-      ),
-    );
-  });
-
-  testWidgets('round aggregate override suppresses member candidate warning', (
-    tester,
-  ) async {
-    final review = SpendReview.fromVerifiedFacts(
-      _review()..['change_index_unusual'] = true,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SpendReviewBody(
-              review: review,
-              changeIndexUnusualOverride: false,
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-
     expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
   });
 
-  testWidgets('member warning stays at retained total, not internal rows', (
-    tester,
-  ) async {
-    final value = _review()..['change_index_unusual'] = true;
-    ((value['outputs'] as List)[2] as Map)['role'] = 'owned_internal';
-    value['external_payment_zat'] = 400;
-    value['external_debit_zat'] = 500;
-    final review = SpendReview.fromVerifiedFacts(value);
-    final outputs = verifiedSpendOutputs(
-      review,
-      AccountDisplayName.defaultAccount0,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: Column(
-              children: [
-                SpendRetainedSummary(
-                  outputs: outputs,
-                  changeIndexUnusual: true,
-                ),
-                SpendReviewDetails(review: review, outputs: outputs),
-              ],
+  testWidgets(
+    'member details retain the total and omit change-index warnings',
+    (tester) async {
+      final value = _review()..['change_index_unusual'] = true;
+      ((value['outputs'] as List)[2] as Map)['role'] = 'owned_internal';
+      value['external_payment_zat'] = 400;
+      value['external_debit_zat'] = 500;
+      final review = SpendReview.fromVerifiedFacts(value);
+      final outputs = verifiedSpendOutputs(
+        review,
+        AccountDisplayName.defaultAccount0,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  SpendRetainedSummary(outputs: outputs),
+                  SpendReviewDetails(review: review, outputs: outputs),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pump();
-
-    expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
-    expect(find.text(ScreenCopy.change), findsNWidgets(2));
-    expect(
-      tester.getTopLeft(find.byType(ChangeIndexUnusualWarning)).dy,
-      lessThan(
-        tester
-            .getTopLeft(
-              find.byKey(const ValueKey('verified-value-output-detail-1')),
-            )
-            .dy,
-      ),
-    );
-    for (final index in [1, 2]) {
-      expect(
-        find.descendant(
-          of: find.byKey(ValueKey('verified-value-output-detail-$index')),
-          matching: find.byType(ChangeIndexUnusualWarning),
-        ),
-        findsNothing,
       );
-    }
-  });
+      await tester.pump();
+
+      expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
+      expect(find.text(ScreenCopy.change), findsNWidgets(2));
+      for (final index in [1, 2]) {
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('verified-value-output-detail-$index')),
+            matching: find.byType(ChangeIndexUnusualWarning),
+          ),
+          findsNothing,
+        );
+      }
+    },
+  );
 
   testWidgets('zero external output stays in the first review and details', (
     tester,

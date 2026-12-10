@@ -4,6 +4,7 @@ import 'support/credential_terminal_fixture.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
+import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 
 import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
@@ -1677,7 +1678,7 @@ void main() {
           expect(find.byType(CurrentDetailsLink), findsNothing);
           expect(find.byType(DetailsLink), findsOneWidget);
           expect(find.byType(KindChip), findsNothing);
-          expect(find.widgetWithText(KindRow, 'Migration'), findsNothing);
+          expect(find.text('Type'), findsNothing);
           expect(find.text('Stays in'), findsOneWidget);
           final approval = tester.widget<SlideToApprove>(
             find.byType(SlideToApprove),
@@ -2250,12 +2251,7 @@ void main() {
               ),
               findsOneWidget,
             );
-            expect(
-              find.text(
-                scenario == 'consolidation' ? ScreenCopy.move : 'Migration',
-              ),
-              findsOneWidget,
-            );
+            expect(find.text('Type'), findsNothing);
             expect(find.text('Stays shielded'), findsOneWidget);
             expect(
               find.descendant(
@@ -2455,9 +2451,7 @@ void main() {
               : null,
         );
         await _reachReview(tester, value);
-        final title = oneTime
-            ? ScreenCopy.reviewOneTimePayment
-            : ScreenCopy.reviewPayment;
+        const title = ScreenCopy.reviewPayment;
         expect(find.text(title), findsOneWidget);
         final titleParagraph = tester.renderObject<RenderParagraph>(
           find.descendant(
@@ -2481,13 +2475,7 @@ void main() {
             lessThanOrEqualTo(titleParagraph.size.height + .01),
           );
         }
-        final oneTimeType = find.byWidgetPredicate(
-          (widget) =>
-              widget is KindRow &&
-              widget.kind == 'One-time address' &&
-              widget.caveat == 'Experimental',
-        );
-        expect(oneTimeType, findsNothing);
+        expect(find.text('Type'), findsNothing);
         expect(find.byType(KindChip), findsNothing);
         if (oneTime) {
           final caption = find.text(
@@ -2507,26 +2495,7 @@ void main() {
           captionScroll.position.jumpTo(0);
           await tester.pumpAndSettle();
           expect(find.text('One-time address'), findsNothing);
-          final caveat = find.text('Experimental');
-          expect(caveat, findsOneWidget);
-          final caveatParagraph = tester.renderObject<RenderParagraph>(
-            find.descendant(of: caveat, matching: find.byType(RichText)),
-          );
-          expect(
-            caveatParagraph.getBoxesForSelection(
-              const TextSelection(baseOffset: 0, extentOffset: 12),
-            ),
-            hasLength(1),
-            reason: 'The experimental warning remains a complete word at large text',
-          );
-          expect(
-            tester.widget<Text>(caveat).style?.color,
-            tester.element(caveat).colors.warnInk,
-          );
-          expect(
-            tester.getBottomLeft(caveat).dy,
-            lessThanOrEqualTo(tester.getBottomLeft(find.byType(AppBar)).dy),
-          );
+          expect(find.text('Experimental'), findsNothing);
         }
         final frozen = value.controller.review! as SharedRoundReviewReady;
         final review = frozen.review.members.single.review.review;
@@ -2562,6 +2531,14 @@ void main() {
         await tester.tap(details);
         await tester.pumpAndSettle();
         expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+        expect(find.text('Experimental'), findsNothing);
+        final inputBadge = find.byWidgetPredicate(
+          (widget) =>
+              widget is ReviewInputAddressBadge &&
+              widget.kind == ReviewInputAddressKind.oneTime,
+        );
+        expect(inputBadge, oneTime ? findsOneWidget : findsNothing);
+        if (oneTime) expect(find.text('Refund address'), findsOneWidget);
         expect(find.text('Pools'), findsOneWidget);
         expect(find.byType(SlideToApprove).hitTestable(), findsNothing);
         expect(
@@ -2604,6 +2581,20 @@ void main() {
           devicePixelRatio: 3,
           primaryControls: ['Back to review'],
         );
+        if (oneTime) {
+          await tester.ensureVisible(
+            find.widgetWithText(DetailRow, 'Input 2 · Ironwood'),
+          );
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: value.boundaryKey,
+            scenario: 'fidelity-one-time-details-inputs',
+            viewport: viewport,
+            devicePixelRatio: 3,
+            primaryControls: ['Back to review'],
+          );
+        }
         await tester.tap(find.text('Back to review'));
         await tester.pumpAndSettle();
         expect(find.text(title), findsOneWidget);
@@ -2894,9 +2885,7 @@ void main() {
     },
   );
 
-  for (final viewport in captureViewports.where(
-    (v) => v.brightness == Brightness.light,
-  )) {
+  for (final viewport in captureViewports) {
     testWidgets('common request review and approval spacing ${viewport.name}', (
       tester,
     ) async {
@@ -2943,45 +2932,87 @@ void main() {
       await _closeController(tester, value.controller);
     });
 
-    testWidgets('common request voting spacing ${viewport.name}', (
-      tester,
-    ) async {
-      configureCaptureViewport(tester, viewport, safeArea: true);
-      late RecordingSharedSpendService service;
-      service = RecordingSharedSpendService(
-        canonicalRound: true,
-        roundReviewBuilder: (id) => service.votingRoundReview(id),
-      )..installChannel();
-      final controller = SharedRequestController(
-        service,
-        waitForHiddenFrame: () async {},
-        camera: _AllowedCamera(),
+    for (final memberCount in [1, 2]) {
+      testWidgets(
+        'common request voting spacing members=$memberCount ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          final boundary = GlobalKey();
+          late RecordingSharedSpendService service;
+          service = RecordingSharedSpendService(
+            canonicalRound: true,
+            roundReviewBuilder: (id) =>
+                service.votingRoundReview(id, memberCount: memberCount),
+          )..installChannel();
+          final controller = SharedRequestController(
+            service,
+            waitForHiddenFrame: () async {},
+            camera: _AllowedCamera(),
+          );
+          addTearDown(() async {
+            if (controller.hasOwner) await controller.close(terminal: true);
+            controller.dispose();
+            await service.dispose();
+          });
+          await controller.start();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(viewport.brightness),
+                home: SharedRequestScreen(
+                  controller: controller,
+                  onExit: controller.close,
+                  cameraBuilder: _CameraPreview().build,
+                  presentationService: _PresentationService(),
+                ),
+              ),
+            ),
+          );
+          service.emitScanReady(controller.operationId!, remainingMs: 300000);
+          await _pumpFrames(tester);
+          await _finishScanCompletion(tester);
+          expect(find.text('Sign vote'), findsOneWidget);
+          expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
+          expectRequestBodyTop(tester, bottom: 40, top: 16);
+          expect(find.text('Type'), findsNothing);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'voting-$memberCount-review',
+            viewport: viewport,
+            primaryControls: const ['Slide to approve', 'Delegation details'],
+          );
+          final frozen = controller.review;
+          final details = vaultControl(
+            VaultSemanticIds.reviewDelegationDetails,
+          );
+          await tester.ensureVisible(details);
+          await tester.pumpAndSettle();
+          await tester.tap(details);
+          await tester.pumpAndSettle();
+          expect(find.byType(RoundDetailsScreen), findsOneWidget);
+          expect(find.text('Type'), findsNothing);
+          expect(find.text('Type'), findsNothing);
+          expect(controller.review, same(frozen));
+          expect(service.approvals, isEmpty);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'voting-$memberCount-details',
+            viewport: viewport,
+            primaryControls: const ['Back to review'],
+          );
+          await tester.tap(find.text('Back to review'));
+          await tester.pumpAndSettle();
+          expect(find.text('Sign vote'), findsOneWidget);
+          expect(controller.review, same(frozen));
+          expect(service.approvals, isEmpty);
+          await _closeController(tester, controller);
+        },
       );
-      addTearDown(() async {
-        if (controller.hasOwner) await controller.close(terminal: true);
-        controller.dispose();
-        await service.dispose();
-      });
-      await controller.start();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: SharedRequestScreen(
-            controller: controller,
-            onExit: controller.close,
-            cameraBuilder: _CameraPreview().build,
-            presentationService: _PresentationService(),
-          ),
-        ),
-      );
-      service.emitScanReady(controller.operationId!, remainingMs: 300000);
-      await _pumpFrames(tester);
-      await _finishScanCompletion(tester);
-      expect(find.text('Sign vote'), findsOneWidget);
-      expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
-      expectRequestBodyTop(tester, bottom: 40, top: 16);
-      await _closeController(tester, controller);
-    });
+    }
   }
 
   for (final scale in [1.0, 2.0]) {

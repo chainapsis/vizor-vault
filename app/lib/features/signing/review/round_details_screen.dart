@@ -10,7 +10,6 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
-import 'review_route.dart';
 import 'review_details_components.dart' show ReviewSigningAccountValue;
 import 'owned_move_presentation.dart';
 import 'review_pool_flow.dart';
@@ -112,7 +111,6 @@ class RoundDetailsScreen extends StatelessWidget {
         if (vote != null) ...[
           Section(
             children: [
-              const KindRow('Voting'),
               DetailRow(
                 label: ScreenCopy.votingPower,
                 value: formatZat(vote.delegatedAmountZat),
@@ -186,19 +184,7 @@ class RoundDetailsScreen extends StatelessWidget {
                     label: ScreenCopy.toRecipients,
                     value: formatZat(round.externalOutgoingZat),
                   ),
-                Column(
-                  children: [
-                    DetailRow(
-                      label: 'Total fees',
-                      value: formatZat(round.feeZat),
-                    ),
-                    if (round.feeAboveStandard)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 16),
-                        child: NetworkFeeWarning(),
-                      ),
-                  ],
-                ),
+                DetailRow(label: 'Total fees', value: formatZat(round.feeZat)),
                 VaultIdentifiedSemantics(
                   identifier: VaultSemanticIds.reviewTotalDebit,
                   child: DetailRow(
@@ -208,11 +194,6 @@ class RoundDetailsScreen extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-          if (!owned && round.changeIndexUnusual)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: ChangeIndexUnusualWarning(),
             ),
           if (!owned) sectionGap,
           for (final (index, member) in round.members.indexed) ...[
@@ -228,18 +209,9 @@ class RoundDetailsScreen extends StatelessWidget {
                   isIntermediate: (output) =>
                       round.isIntermediateOutput(member.globalOrdinal, output),
                 ),
-                Column(
-                  children: [
-                    DetailRow(
-                      label: 'Tx fee',
-                      value: formatZat(member.review.review.feeZat),
-                    ),
-                    if (member.review.review.feeAboveStandard)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 16),
-                        child: NetworkFeeWarning(),
-                      ),
-                  ],
+                DetailRow(
+                  label: 'Tx fee',
+                  value: formatZat(member.review.review.feeZat),
                 ),
                 ...reviewNonstandardInputRows(member.review.review),
                 ...reviewScheduleRows(member.review.review),
@@ -253,11 +225,6 @@ class RoundDetailsScreen extends StatelessWidget {
                 ),
               ],
             ),
-            if (member.changeIndexUnusual)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: ChangeIndexUnusualWarning(),
-              ),
             sectionGap,
           ],
           if (round.intermediates.isNotEmpty) ...[

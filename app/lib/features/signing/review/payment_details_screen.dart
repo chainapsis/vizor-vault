@@ -11,11 +11,9 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/warn_mark.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import 'review_presentation.dart';
-import 'sapling_payment_chip.dart';
 import 'owned_move_presentation.dart';
 import 'review_pool_flow.dart';
 import 'review_decision_facts.dart';
-import 'review_route.dart';
 import 'review_details_components.dart' show ReviewSigningAccountValue;
 
 /// The product transaction facts still come from the immutable native review.
@@ -28,20 +26,17 @@ class PaymentDetailsScreen extends StatelessWidget {
     this.moveZat,
     this.kindLabel,
     this.isPassphraseWallet = false,
-    this.changeIndexUnusualOverride,
   });
 
   final SpendReview review;
   final String account;
   final bool isPassphraseWallet;
-  final bool? changeIndexUnusualOverride;
   final VoidCallback onBack;
   final int? moveZat;
   final String? kindLabel;
 
   @override
   Widget build(BuildContext context) {
-    final saplingChip = saplingPaymentChip([review]);
     final hasTransparent =
         review.transparentInputs.isNotEmpty ||
         review.outputs.any((output) => output.pool == SpendPool.transparent);
@@ -55,11 +50,6 @@ class PaymentDetailsScreen extends StatelessWidget {
         );
       }
     }
-    final hasOneTimeInput = review.inputs.any(
-      (input) =>
-          input.authorization == SpendInputAuthorization.required &&
-          input.addressSource == SpendInputAddressSource.oneTime,
-    );
     final c = context.colors;
     final t = context.type;
     final move = moveZat;
@@ -69,39 +59,18 @@ class PaymentDetailsScreen extends StatelessWidget {
         ? formatZat(value)
         : '${formatReviewZecAmount(value)} $unit';
 
-    final publicRecipients = review.paymentDestinations
-        .where((output) => output.pool == SpendPool.transparent)
-        .length;
-    final allPublic =
-        publicRecipients > 0 &&
-        publicRecipients == review.paymentDestinations.length;
     final publicOutputs = review.outputs
         .where(
           (output) =>
               output.pool == SpendPool.transparent && output.amountZat > 0,
         )
         .length;
-    final kind = kindLabel != null
-        ? KindRow(kindLabel!)
-        : saplingChip != null
-        ? KindRow(saplingChip.label)
-        : move != null
-        ? const KindRow('Migration')
-        : hasOneTimeInput
-        ? const KindRow(ScreenCopy.oneTimeAddress, caveat: 'Experimental')
-        : publicRecipients > 0
-        ? KindRow(
-            allPublic ? ScreenCopy.transparent : 'Mixed',
-            caveat: '$publicRecipients transparent',
-          )
-        : const KindRow(ScreenCopy.shieldedPayment);
     return StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,
       content: [
         Section(
           children: [
-            kind,
             DetailRow(
               label: ScreenCopy.signingWith,
               valueContent: ReviewSigningAccountValue(
@@ -191,24 +160,10 @@ class PaymentDetailsScreen extends StatelessWidget {
             if (kindLabel == 'Shielding' && move != null)
               DetailRow(label: 'Shielded value increase', value: amount(move)),
             ...reviewOutputRows(review, move: owned && move != null),
-            Column(
-              children: [
-                DetailRow(label: 'Fee', value: amount(review.feeZat)),
-                if (review.feeAboveStandard)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16),
-                    child: NetworkFeeWarning(),
-                  ),
-              ],
-            ),
+            DetailRow(label: 'Fee', value: amount(review.feeZat)),
           ],
         ),
         sectionGap,
-        if (changeIndexUnusualOverride ?? review.changeIndexUnusual)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: ChangeIndexUnusualWarning(),
-          ),
         Section(
           label: ScreenCopy.expiry,
           footer: review.scope is DependentSpendScope

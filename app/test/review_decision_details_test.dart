@@ -34,69 +34,117 @@ class _AllowedCamera implements CameraPermissionClient {
 void main() {
   setUpAll(loadCaptureFonts);
 
-  testWidgets('native terminal-change warning survives one-tap Details', (
-    tester,
-  ) async {
-    late RecordingSharedSpendService service;
-    service = RecordingSharedSpendService(
-      canonicalRound: true,
-      autoClose: false,
-      roundReviewBuilder: (id) {
-        final source = service.defaultRoundReview(id);
-        source['content']['change_index_unusual'] = true;
-        source['content']['members'][0]['change_index_unusual'] = true;
-        source['content']['members'][0]['review']['change_index_unusual'] =
-            false;
-        return source;
+  for (final viewport in captureViewports) {
+    testWidgets(
+      'native warnings stay on review only through Details ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final boundary = GlobalKey();
+        late RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          canonicalRound: true,
+          autoClose: false,
+          roundReviewBuilder: (id) {
+            final source = service.defaultRoundReview(id);
+            source['content']['change_index_unusual'] = true;
+            source['content']['fee_above_standard'] = true;
+            source['content']['members'][0]['review']['fee_above_standard'] =
+                true;
+            source['content']['members'][0]['change_index_unusual'] = true;
+            source['content']['members'][0]['review']['change_index_unusual'] =
+                false;
+            return source;
+          },
+        )..installChannel();
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
+        );
+        addTearDown(() async {
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await controller.start();
+        service.emitScanReady(controller.operationId!);
+        await tester.pump();
+        await tester.pump();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: SharedRequestScreen(
+                controller: controller,
+                onExit: () => controller.close(terminal: true),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        Future<void> shot(String state) => captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'warning-payment-$state',
+          viewport: viewport,
+          primaryControls: const ['Transaction details', 'Back to review'],
+        );
+        await shot('review-top');
+        for (final (kind, copy) in [
+          ('fee', ScreenCopy.feeAboveStandardWarning),
+          ('change', ScreenCopy.changeIndexUnusualWarning),
+        ]) {
+          await tester.ensureVisible(find.text(copy));
+          await tester.pumpAndSettle();
+          expect(find.text(copy).hitTestable(), findsOneWidget);
+          await shot('review-$kind');
+        }
+        final frozen = controller.review;
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.reviewTransactionDetails),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          vaultControl(VaultSemanticIds.reviewTransactionDetails),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(PaymentDetailsScreen),
+            matching: find.byType(ChangeIndexUnusualWarning),
+          ),
+          findsNothing,
+        );
+        expect(find.byType(NetworkFeeWarning), findsNothing);
+        for (final (kind, copy) in [
+          ('fee', ScreenCopy.feeAboveStandardWarning),
+          ('change', ScreenCopy.changeIndexUnusualWarning),
+        ]) {
+          expect(find.text(copy), findsNothing);
+          final fact = find
+              .descendant(
+                of: find.byType(PaymentDetailsScreen),
+                matching: find.text(kind == 'fee' ? 'Fee' : 'Change · yours'),
+              )
+              .first;
+          await tester.ensureVisible(fact);
+          await tester.pumpAndSettle();
+          expect(fact.hitTestable(), findsOneWidget);
+          await shot('details-$kind');
+        }
+        expect(controller.review, same(frozen));
+        expect(service.approvals, isEmpty);
+        await tester.tap(find.text('Back to review'));
+        await tester.pumpAndSettle();
+        expect(controller.review, same(frozen));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await controller.close(terminal: true);
       },
-    )..installChannel();
-    final controller = SharedRequestController(
-      service,
-      waitForHiddenFrame: () async {},
-      camera: _AllowedCamera(),
     );
-    addTearDown(() async {
-      if (controller.hasOwner) await controller.close(terminal: true);
-      controller.dispose();
-      await service.dispose();
-    });
-    await controller.start();
-    service.emitScanReady(controller.operationId!);
-    await tester.pump();
-    await tester.pump();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: SharedRequestScreen(
-          controller: controller,
-          onExit: () => controller.close(terminal: true),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final frozen = controller.review;
-    await tester.ensureVisible(
-      vaultControl(VaultSemanticIds.reviewTransactionDetails),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
-    await tester.pumpAndSettle();
-    expect(find.byType(PaymentDetailsScreen), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(PaymentDetailsScreen),
-        matching: find.byType(ChangeIndexUnusualWarning),
-      ),
-      findsOneWidget,
-    );
-    expect(controller.review, same(frozen));
-    expect(service.approvals, isEmpty);
-    await tester.tap(find.text('Back to review'));
-    await tester.pumpAndSettle();
-    expect(controller.review, same(frozen));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await controller.close(terminal: true);
-  });
+  }
 
   testWidgets(
     'mixed flow has one centered accessible tag and native side amounts',

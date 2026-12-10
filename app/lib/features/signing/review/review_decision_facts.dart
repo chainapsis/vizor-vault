@@ -7,6 +7,8 @@ import '../../../core/review/review_format.dart';
 import '../../../core/review/review_memo.dart';
 import '../../../core/review/spend_review.dart';
 import 'review_pool_flow.dart';
+import 'review_details_components.dart'
+    show ReviewInputAddressBadge, ReviewInputAddressKind;
 import 'review_presentation.dart'
     show memoDirectionalText, compactReviewAddress;
 
@@ -80,11 +82,14 @@ List<Widget> reviewNonstandardInputRows(SpendReview review) => [
         label:
             '${ScreenCopy.inputOrdinal(index + 1)} · ${reviewPoolName(input.pool)}',
         value: formatZat(input.valueZat),
-        below: Text(
-          input.addressSource == SpendInputAddressSource.oneTime
-              ? ScreenCopy.oneTimeAddress
-              : 'Refund address',
-        ),
+        below: input.addressSource == SpendInputAddressSource.oneTime
+            ? const Align(
+                alignment: Alignment.centerLeft,
+                child: ReviewInputAddressBadge(
+                  kind: ReviewInputAddressKind.oneTime,
+                ),
+              )
+            : const Text('Refund address'),
       ),
   for (final (index, input) in review.transparentInputs.indexed)
     if (input.scope == SpendTransparentInputScope.ephemeral)
@@ -92,6 +97,9 @@ List<Widget> reviewNonstandardInputRows(SpendReview review) => [
         label:
             '${ScreenCopy.inputOrdinal(index + 1)} · ${ScreenCopy.transparent}',
         value: formatZat(input.valueZat),
-        below: const Text(ScreenCopy.oneTimeAddress),
+        below: const Align(
+          alignment: Alignment.centerLeft,
+          child: ReviewInputAddressBadge(kind: ReviewInputAddressKind.oneTime),
+        ),
       ),
 ];

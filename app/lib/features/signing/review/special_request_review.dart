@@ -172,15 +172,21 @@ class SpecialRequestReview extends StatelessWidget {
       round.members.map((member) => member.review.review),
     );
     final facts = <Widget>[
-      if (!compact) KindRow(shielding ? 'Shielding' : 'Migration'),
-      DetailRow(
-        label: 'Moves',
-        mergeSemantics: false,
-        spacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        valueContent: ReviewPoolFlow(
-          reviews: round.members.map((member) => member.review.review).toList(),
+      ReviewFactWithWarning(
+        fact: DetailRow(
+          label: 'Moves',
+          mergeSemantics: false,
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          valueContent: ReviewPoolFlow(
+            reviews: round.members
+                .map((member) => member.review.review)
+                .toList(),
+          ),
         ),
+        warning: round.changeIndexUnusual
+            ? const ChangeIndexUnusualWarning()
+            : null,
       ),
       if (compact) ...[
         DetailRow(label: 'Stays in', value: walletName),
@@ -200,23 +206,15 @@ class SpecialRequestReview extends StatelessWidget {
                       ? ScreenCopy.memoDataDetails
                       : memo.decodedText!,
                 ),
-        Column(
-          children: [
-            DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
-            if (round.feeAboveStandard)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
-                child: NetworkFeeWarning(),
-              ),
-          ],
+        ReviewFactWithWarning(
+          fact: DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+          warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
         ),
       ] else ...[
-        DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
-        if (round.feeAboveStandard)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: NetworkFeeWarning(),
-          ),
+        ReviewFactWithWarning(
+          fact: DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+          warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
+        ),
         DetailRow(label: 'Stays in', value: walletName),
       ],
       if (round.members.any((member) => member.review.review.expiryHeight == 0))
@@ -265,14 +263,7 @@ class SpecialRequestReview extends StatelessWidget {
           const SizedBox(height: 16),
         ],
       ],
-      keyRows: [
-        Section(children: facts),
-        if (round.changeIndexUnusual)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: ChangeIndexUnusualWarning(),
-          ),
-      ],
+      keyRows: [Section(children: facts)],
       details: ReviewDetailsEntry(
         child: DetailsLink(
           label: ScreenCopy.transactionDetails,
