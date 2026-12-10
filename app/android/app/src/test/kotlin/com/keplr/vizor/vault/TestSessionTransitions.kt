@@ -120,6 +120,14 @@ internal fun <T : MainActivity> testMainActivityController(
     val shared = TestSessionEnvironment.process.driver as TestSessionDriver
     controller.get().sessionSelection = TestSessionDriver(shared).selection()
     controller.get().privacyTransitionDriver = TestPrivacyDriver(pending = { controller.get().sessionSelection.isDraining() })
+    // These OS-routing fixtures inject the Rust boundary; JNI admission is tested separately.
+    var sessionRevision = 0L
+    controller.get().sessionPresentationDriver = object : SessionPresentationDriver {
+        override fun snapshot(nativeFault: Boolean) = SessionSnapshot(
+            if (controller.get().sessionSelection.isDraining()) 4 else 1, 0,
+            if (nativeFault) 1 else 0, ++sessionRevision, 0uL, 0, 0)
+        override fun check(stage: Int, metadata: ByteArray): SessionContextCheck? = SessionContextCheck(false, 0, 0uL)
+    }
     return controller
 }
 

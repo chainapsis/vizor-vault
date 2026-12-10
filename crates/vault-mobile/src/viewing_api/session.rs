@@ -92,6 +92,15 @@ pub(super) struct SessionControl {
 }
 
 impl SessionControl {
+    #[cfg(feature = "native-test-isolation")]
+    pub(super) fn reset_drained_native_test(&mut self) -> bool {
+        if self.executor.is_some() || self.close.is_some() || !self.admissions.is_empty() {
+            return false;
+        }
+        *self = Self::default();
+        true
+    }
+
     /// The managed Lock's existing retirement epoch, including before its first
     /// drain step. Retries share that epoch; a settled receipt must still match
     /// the exact current selection. This is observation, never admission.
@@ -445,6 +454,14 @@ fn request_close(now: u64) -> Result<(u64, bool), VaultNativeStatus> {
     });
     owner.session_control.close_receipt = None;
     owner.session_control.touch();
+    // There is no hidden payload to drain. In particular, an unrelated Lock
+    // fence must not turn this no-op into a timed-out hidden cleanup fault.
+    if !had_context && switch.is_none() {
+        let generation = owner.generation;
+        owner
+            .session_control
+            .finish_close(generation, VaultNativeStatus::Ok);
+    }
     Ok((id, had_context))
 }
 
@@ -587,6 +604,9 @@ fn close_step(id: u64, now: u64) -> VaultNativeStatus {
 /// Trusted synchronous cleanup calls use the same managed retirement body.
 /// They release their executor on Pending so an OS-host executor can take over.
 pub(super) fn lock_once() -> VaultNativeStatus {
+    // Gate-owned decrypted publications must retire even when another custody
+    // owner is poisoned. Cleanup failure cannot skip the remaining owners.
+    crate::wallet_api::invalidate_pending();
     if cleanup_if_poisoned() {
         return VaultNativeStatus::Internal;
     }
@@ -599,7 +619,6 @@ pub(super) fn lock_once() -> VaultNativeStatus {
         Err(status) => return status,
     };
     if !managed {
-        crate::wallet_api::invalidate_pending();
         let status = invalidate_viewing(None, true);
         crate::vault_api::reset_draft();
         return status;
@@ -615,7 +634,11 @@ pub(super) fn lock_once() -> VaultNativeStatus {
     })();
     let (id, claimed) = match claim {
         Ok(value) => value,
-        Err(status) => return status,
+        Err(status) => {
+            let _ = invalidate_viewing(None, true);
+            crate::vault_api::reset_draft();
+            return status;
+        }
     };
     let status = lock_step(id, None);
     if claimed
@@ -665,6 +688,12 @@ pub extern "C" fn vault_session_transition(
                 | SESSION_CLOSE_STEP
         ) && cleanup_if_poisoned()
         {
+            if matches!(
+                event,
+                SESSION_LOCK_FENCE | SESSION_LOCK_CLAIM | SESSION_LOCK_STEP
+            ) {
+                crate::wallet_api::invalidate_pending();
+            }
             return VaultSessionTransitionResult::failure(VaultNativeStatus::Internal);
         }
         let action = match event {

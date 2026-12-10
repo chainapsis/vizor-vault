@@ -313,7 +313,8 @@ open class MainActivity : FlutterActivity() {
     private var sessionLockTask: SessionSelection.Lease? = null
     private fun showWalletLockFailureGuidance() {
         launchDrawHold?.close()
-        appPrivacyCover.selectionTransition()
+        appPrivacyCover.safeReturn()
+        if (credentialOperationChannel != null) publishSessionState()
     }
 
     private var sessionDeliveryFailed = false
@@ -397,7 +398,10 @@ open class MainActivity : FlutterActivity() {
                 sessionLockTask = null
                 if (result.status == 0) {
                     if (sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-                } else if (result.status != 15) showWalletLockFailureGuidance()
+                } else if (result.status != 15) {
+                    showWalletLockFailureGuidance()
+                    if (result.status == 5 && isForeground) retryWalletLockOnForeground()
+                }
             }
         }
     }
@@ -2912,10 +2916,10 @@ open class MainActivity : FlutterActivity() {
     override fun onPause() {
         launchDrawHold?.close()
         homePresentationEffects?.pause()
-        autoLockOwner?.pause()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
         if (!cameraPermissionTransition) cameraPermission.background()
         retirePrivateForInactivity(cameraPermissionTransition, stopped = false)
+        autoLockOwner?.pause()
         super.onPause()
     }
 

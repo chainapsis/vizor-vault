@@ -924,7 +924,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('Cancel remaining requests?'), findsNothing);
-    expect(app.stage, AppStage.loading);
+    // Approved request retirement returns Home during grace after exact cleanup.
+    expect(app.stage, AppStage.shell);
     expect(app.requests.hasOwner, isFalse);
     expect(service.terminated, [id]);
   });

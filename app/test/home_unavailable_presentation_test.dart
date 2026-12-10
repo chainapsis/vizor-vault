@@ -41,6 +41,8 @@ void main() {
     signer = VaultController(CustodyObservationNative());
     context = PassphraseFake()..selected = WalletContextKind.unavailable;
     vault = MemoryVaultService(
+      // Context observations share the real app's single native session owner.
+      sessions: context.sessions,
       state: VaultState.locked,
       profile: 'android-strongbox',
     );

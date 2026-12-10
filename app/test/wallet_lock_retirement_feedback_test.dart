@@ -109,7 +109,8 @@ void main() {
       expect(rig.app.hasViewingContext, isFalse);
       network.complete();
       await pending;
-      expect(rig.vault.walletLocks, 2);
+      // Lifecycle retirement does not send a second explicit Lock command.
+      expect(rig.vault.walletLocks, 1);
       expect(rig.app.hasViewingContext, isFalse);
       expect(rig.app.stage, AppStage.storageBlocked);
     },
@@ -138,7 +139,8 @@ void main() {
       rig.app.onLifecycle(AppLifecycleState.resumed);
       await settle();
       await settle();
-      expect(rig.vault.walletLocks, 2);
+      // Native lifecycle retirement settles the Lock without a Dart replay.
+      expect(rig.vault.walletLocks, 1);
       expect(rig.vault.authenticatedInspections, entries + 1);
       expect(rig.app.hasViewingContext, isFalse);
       expect(rig.app.stage, AppStage.storageBlocked);
