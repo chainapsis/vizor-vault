@@ -339,6 +339,10 @@ radius and a 3-point stroke.
   the main action. Typed refusal corrections retain their existing callback
   and availability below Close. System Back keeps the same exit owner.
   Variants never create admission, retries, exits or recovery authority.
+  The unsupported-request-version page retains the Vault lock mark, primary
+  How to update, secondary Back to home and its existing header exit. Home
+  connection warnings retain their large Wi-Fi illustration, hidden title
+  header and existing spacing instead of the notice presentation.
   Preserve success badges, no-action locked/removal results, rich address
   verdicts, setup step returns and inline/camera surfaces. Notice sheets retain
   their existing facts and corrective actions. Use the short Notice header;

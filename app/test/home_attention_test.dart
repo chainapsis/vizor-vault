@@ -397,7 +397,9 @@ void main() {
           expect(find.byType(ResultScaffold), findsOneWidget);
           expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
           expect(find.byType(BottomSheet), findsNothing);
-          final exitLabel = ScreenCopy.close;
+          final exitLabel = code == 'unsupported_version'
+              ? ScreenCopy.backToHome
+              : ScreenCopy.close;
           final exit = find.bySemanticsIdentifier(
             VaultSemanticIds.actionCloseRequest,
           );
@@ -407,17 +409,22 @@ void main() {
             find
                 .bySemanticsIdentifier(VaultSemanticIds.actionClose)
                 .hitTestable(),
-            findsNothing,
+            code == 'unsupported_version' ? findsOneWidget : findsNothing,
           );
           expect(
             find.bySemanticsIdentifier(VaultSemanticIds.actionScanRequest),
             findsNothing,
           );
-          expect(find.byType(VaultLogoMetal), findsNothing);
-          expect(
-            tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
-            tone,
-          );
+          if (code == 'unsupported_version') {
+            expect(find.byType(VaultLogoMetal), findsOneWidget);
+            expect(find.byType(ResultBadge), findsNothing);
+          } else {
+            expect(find.byType(VaultLogoMetal), findsNothing);
+            expect(
+              tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
+              tone,
+            );
+          }
           expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
           expect(requests.approvals, isEmpty);
           Future<void> capture(String suffix) => captureDesignSurface(
