@@ -62,6 +62,28 @@ Explicit Lock, observed device lock and selection change retire them. Actual
 background follows [Auto-lock and background privacy](#auto-lock-and-background-privacy).
 Opening a vault never authorizes later signing or phrase display.
 
+OS and explicit Lock use `vault_session_transition`: Rust owns the admission
+fence, exact drain executor, 120-second attempt budget and completion receipt.
+Native schedules bounded drain steps and checks the exact receipt again before
+publishing completion. Abandonment or attempt expiry preserves a retryable
+fence; a late executor cannot invalidate or unlock a successor. Hidden-context
+close requests coalesce in the same owner with one frozen budget. Lock and
+selection replacement absorb their actual retirement, preserving the exact
+hidden-context receipt. Unknown cleanup results retain a sticky fault, while a
+known stale receipt cancels only its caller. Raw hidden-close tokens remain
+inside Rust. Existing OS work and camera cleanup must still acknowledge their
+own resources; a session receipt does not attest that asynchronous OS callbacks
+have drained. Trusted one-shot custody cleanup joins an existing managed Lock,
+but does not create an orphaned OS executor from its own counted worker.
+
+Transition mutation follows the [Rust lock order](../crates/AGENTS.md). Detach
+owned payloads under those guards, destroy them outside the guards, and
+revalidate the exact executor before the final receipt. Recovery drafts and
+their confirming leases retire in that exact executor's counted payload owner;
+fresh draft admission waits for the session fence. A bounded Rust permit
+protects Android's short native storage-use acquisition from concurrent Lock;
+no OS call runs while a Rust guard is held.
+
 ### Auto-lock and background privacy
 
 Auto-lock is one native-authoritative, app-wide preference: Immediately (0s),
@@ -76,10 +98,11 @@ Do not silently substitute a Dart preference, migrate development state, or
 persist an unlocked session/deadline. A change applies to the next background
 epoch; restart begins locked.
 
-One process-level native owner coalesces lifecycle callbacks and starts a
-sleep-inclusive monotonic deadline only on actual background, not transient
-inactivity during Control Center or a known OS prompt. A timer callback is not
-deadline authority: recheck expiry before foreground/protected admission.
+Native coalesces lifecycle callbacks and reports them with its sleep-inclusive
+monotonic clock to one process-level Rust owner, which starts the deadline only
+on actual background, not transient inactivity during Control Center or a known
+OS prompt. A timer callback is not deadline authority: recheck expiry before
+foreground/protected admission.
 Returning before expiry preserves only the already-open selected base-vault
 session, as confirmed by native readback. Flutter cannot infer that authority
 from its stored delay, an elapsed timer or public locked-storage inventory.
@@ -756,6 +779,13 @@ failed cleanup, latches a custody/storage fault; never broad-reset a possibly
 different owner. Mutex poison is process-sticky. Only terminal cleanup may
 detach and erase poisoned state, and the process must restart before further
 custody work.
+
+Receive-address verification reports its exact work registration and cleanup
+faults to the Rust viewing owner. An unknown registration-end receipt is a
+cleanup fault, including when the other cleanup already succeeded; the hidden
+acknowledgement must report that failure. Lock and owner replacement cannot
+clear the fault. The [registry contract](ARCHITECTURE.md#private-work-cleanup-registry)
+does not replace other features' existing native cleanup gates.
 
 Signing and recovery work use serial native workers. Expensive validation and
 signing occur outside viewing/session locks; generation checks fence

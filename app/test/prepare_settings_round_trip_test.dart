@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/native/session_state.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'dart:ui' show CheckedState;
@@ -5,7 +6,6 @@ import 'dart:ui' show CheckedState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
-import 'package:vizor_vault/core/native/privacy_event_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
 import 'dart:async';
@@ -67,7 +67,7 @@ void main() {
               final connections = ConnectionStateController(service)
                 ..onLifecycle(AppLifecycleState.resumed);
               addTearDown(connections.dispose);
-              WalletSelectionRetirement? retired;
+              SessionState? retired;
               service.onOpen = () async {
                 if (beforeResume) {
                   retired = rig.walletSelections.retire(1);
@@ -162,7 +162,7 @@ void main() {
                 retired = rig.walletSelections.retire(1);
               }
               await tester.pumpAndSettle();
-              expect(retired!.epoch, 1);
+              expect(retired!.revision, greaterThan(0));
               expect(rig.app.stage, expectedStage);
               expect(rig.app.setupIntroductionPending, isFalse);
               expect(rig.app.setupMode, mode);
@@ -194,6 +194,7 @@ void main() {
               // The visit is over: a later ordinary background is not exempted.
               rig.app.onLifecycle(AppLifecycleState.hidden);
               rig.app.onLifecycle(AppLifecycleState.paused);
+              rig.walletSelections.retire(2);
               rig.app.onLifecycle(AppLifecycleState.resumed);
               await tester.pumpAndSettle();
               expect(rig.app.stage, AppStage.welcome);
@@ -256,6 +257,7 @@ void main() {
       expect(rig.app.stage, AppStage.checklist);
       rig.app.onLifecycle(AppLifecycleState.hidden);
       rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.walletSelections.retire(1);
       rig.app.onLifecycle(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(rig.app.stage, AppStage.welcome);
@@ -271,6 +273,7 @@ void main() {
     rig.app.continueSetupIntroduction();
     await rig.app.openPreparationSettings(() async => false);
     rig.app.onLifecycle(AppLifecycleState.hidden);
+    rig.walletSelections.retire(1);
     rig.app.onLifecycle(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.welcome);

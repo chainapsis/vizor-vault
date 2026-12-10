@@ -69,7 +69,7 @@ class MainActivityBiometricSettingsTest {
     }
 
     private class Fixture(configured: Boolean, val method: WalletCredentialMethod = WalletCredentialMethod.PIN) : AutoCloseable {
-        val activity = Robolectric.buildActivity(SettingsActivity::class.java).get()
+        val activity = testMainActivityController(SettingsActivity::class.java).get()
         val root = FrameLayout(activity)
         val host: ViewGroup get() = activity.findViewById(android.R.id.content)
         val scheduler = RoundScheduler()
@@ -127,9 +127,9 @@ class MainActivityBiometricSettingsTest {
                 check(called.name == "prepareWalletAction"); assertEquals(3, arguments!![0]); action
             } as VaultProtectedStore
             val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, called, _ ->
-                check(called.name == "beginPassphraseClose")
-                ByteBuffer.allocate(36).putInt(15).array()
+                arrayOf(VaultNativeSessions::class.java)) { _, called, sessionArguments ->
+                check(called.name == "sessionTransition")
+                testSessionReply(sessionArguments)
             } as VaultNativeSessions
             val biometric = object : WalletBiometricPresenter {
                 override fun captureSigningAuthorization(): WalletSigningAuthorization = error("No signing policy bypass")

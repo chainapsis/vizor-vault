@@ -706,6 +706,8 @@ fileprivate enum IOSVaultReadResult {
 
 enum IOSMonotonicClock {
   static func now() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
+  /// Sleep-inclusive on Darwin, unlike CLOCK_UPTIME_RAW.
+  static func milliseconds() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000 }
 }
 
 enum IOSNativeOwner {
@@ -1599,7 +1601,80 @@ final class IOSVaultAnswers {
   }
 }
 
+/// Stateless native scheduling adapter. All selection fences, attempt budgets
+/// and completion receipts belong to the Rust viewing owner.
+struct IOSSessionTransitions {
+  enum Command: UInt32 {
+    case fence = 1, claim = 2, step = 3, abandon = 4, failed = 5
+    case closeRequest = 6, closeStep = 7, state = 8
+    case admissionBegin = 9, admissionEnd = 10, cleanupFailed = 11, receipt = 12
+  }
+  enum Flag {
+    static let lockPending: UInt32 = 1
+    static let inFlight: UInt32 = 2
+    static let lockFailed: UInt32 = 4
+    static let closePending: UInt32 = 8
+    static let switching: UInt32 = 16
+    static let cleanupFault: UInt32 = 32
+  }
+  typealias Report = (UInt32, UInt64, UInt64) -> VaultSessionTransitionResult
+  private let report: Report
+  private let milliseconds: () -> UInt64?
+
+  init(report: @escaping Report = { vault_session_transition($0, $1, $2) },
+       now: @escaping () -> TimeInterval = IOSMonotonicClock.now) {
+    self.report = report
+    milliseconds = {
+      let value = now() * 1_000
+      guard value.isFinite, value >= 0, value < Double(UInt64.max) else { return nil }
+      return UInt64(value)
+    }
+  }
+
+  static func unavailable() -> VaultSessionTransitionResult {
+    VaultSessionTransitionResult(status: 9, flags: Flag.lockPending | Flag.cleanupFault,
+      ticket: 0, revision: 0, generation: 0, wallet_epoch: 0, changed: 0, reserved: 0)
+  }
+
+  func call(_ command: Command, ticket: UInt64 = 0) -> VaultSessionTransitionResult {
+    guard let now = milliseconds() else { return Self.unavailable() }
+    let result = report(command.rawValue, now, ticket)
+    let validTicket: Bool
+    if result.status == 0 {
+      switch command {
+      case .claim, .closeRequest, .admissionBegin: validTicket = result.ticket != 0
+      case .step, .closeStep, .receipt: validTicket = ticket != 0 && result.ticket == ticket
+      default: validTicket = true
+      }
+    } else { validTicket = true }
+    guard [UInt32(0), 1, 2, 4, 5, 9, 15].contains(result.status),
+          result.flags & ~UInt32(63) == 0, result.reserved == 0,
+          result.changed <= 1, result.ticket <= UInt64(Int64.max), validTicket else {
+      // An unknown transport result is not an exact cleanup acknowledgement.
+      _ = report(Command.cleanupFailed.rawValue, now, 0)
+      return Self.unavailable()
+    }
+    return result
+  }
+
+  func state() -> VaultSessionTransitionResult { call(.state) }
+  func claim() throws -> UInt64? {
+    let result = call(.claim)
+    if result.status == 4, result.ticket == 0 { return nil }
+    guard result.status == 0, result.ticket != 0 else {
+      if result.status == 0 || result.status == 4 { _ = call(.cleanupFailed) }
+      throw IOSVaultFailure.storage
+    }
+    return result.ticket
+  }
+  func isCurrent(_ ticket: UInt64) -> Bool {
+    let receipt = call(.receipt, ticket: ticket)
+    return receipt.status == 0 && receipt.ticket == ticket
+  }
+}
+
 protocol IOSVaultNativeSessions {
+  func sessionTransition(_ command: UInt32, nowMs: UInt64, ticket: UInt64) -> VaultSessionTransitionResult
   func networkStatus(_ protected: UnsafeBufferPointer<UInt8>) -> UInt32
   func beginPhrase() -> VaultPhraseBeginResult
   func viewingInstallBegin() -> VaultViewingInstallResult
@@ -1625,8 +1700,6 @@ protocol IOSVaultNativeSessions {
   func preparePassphraseContext(_ context: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32
   func commitPassphraseContext(_ context: VaultNativeToken) -> UInt32
   func cancelPassphraseContext(_ context: VaultNativeToken) -> UInt32
-  func beginPassphraseContextClose() -> VaultPassphraseContextCloseResult
-  func commitPassphraseContextClose(_ close: VaultNativeToken) -> UInt32
   func passphraseContextStatus() -> VaultPassphraseContextStateResult
   func reviewRound(_ review: VaultNativeToken) -> VaultRoundReviewResult
   func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult
@@ -1638,6 +1711,9 @@ protocol IOSVaultNativeSessions {
 
 /// Direct native custody ABI for sessions that do not substitute it.
 extension IOSVaultNativeSessions {
+  func sessionTransition(_ command: UInt32, nowMs: UInt64, ticket: UInt64) -> VaultSessionTransitionResult {
+    vault_session_transition(command, nowMs, ticket)
+  }
   func rollbackRound(_ lease: VaultNativeToken) -> VaultNativeRollbackResult { vault_round_rollback(lease) }
   func viewingInstallBegin() -> VaultViewingInstallResult { vault_viewing_install_begin() }
   func viewingInstallPrepare(_ install: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
@@ -1694,10 +1770,6 @@ extension IOSVaultNativeSessions {
   }
   func commitPassphraseContext(_ context: VaultNativeToken) -> UInt32 { vault_passphrase_context_commit(context) }
   func cancelPassphraseContext(_ context: VaultNativeToken) -> UInt32 { vault_passphrase_context_cancel(context) }
-  func beginPassphraseContextClose() -> VaultPassphraseContextCloseResult { vault_passphrase_context_close_begin() }
-  func commitPassphraseContextClose(_ close: VaultNativeToken) -> UInt32 {
-    vault_passphrase_context_close_commit(close)
-  }
   func passphraseContextStatus() -> VaultPassphraseContextStateResult { vault_passphrase_context_status() }
 }
 
@@ -1899,10 +1971,16 @@ final class IOSVaultCoordinator {
   private let store: IOSVaultStore
   private let sessions: IOSVaultNativeSessions
   private let worker = DispatchQueue(label: "com.keplr.vizor.vault.protected-vault")
+  // Native queue resources only: Rust may finish close before its queued main
+  // callback delivers the OS cleanup continuation. No session authority lives here.
+  private let closeCallbackLock = NSLock()
+  private var closeCallbackWork = 0
   private var operation: Operation?
   private var phraseDisplay: PhraseDisplay?
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var inactiveResetAttempted = false
+  // Coalesces duplicate OS background callbacks only. Rust's opaque close id
+  // owns admission, deadline, currentness and the actual close receipt.
   private var backgroundCloseAttempted = false
   private var retiringPhraseId: String?
   private var retiringPassphraseId: String?
@@ -1934,17 +2012,16 @@ final class IOSVaultCoordinator {
     deinit { clearToken() }
   }
   private var networkActivation: NetworkActivation?
-  private var passphraseCloseInFlight = false
   private var selectedReauthorization: SelectedReauthorizationHandler?
   private var selectedVerification: SelectedVerificationHandler?
-  private static let passphraseCloseBudget: TimeInterval = 120
   private static let passphraseActionBudget: TimeInterval = 120
 
-  init(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate = .process) {
+  init(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate = .process,
+       now: @escaping () -> TimeInterval = IOSMonotonicClock.now) {
     self.admission = admission
     self.storageGate = storageGate
-    now = IOSMonotonicClock.now
-    lifetime = IOSVaultLifetime(now: IOSMonotonicClock.now)
+    self.now = now
+    lifetime = IOSVaultLifetime(now: now)
     store = IOSVaultStore()
     sessions = IOSDirectVaultSessions()
   }
@@ -1999,8 +2076,32 @@ final class IOSVaultCoordinator {
 
   #endif
 
-  var isBusy: Bool { lifetime.isBusy || passphraseCloseInFlight || networkActivation != nil }
-  var hasCleanupFault: Bool { lifetime.hasCleanupFault || storageGate.hasCleanupFault }
+  var sessionTransitions: IOSSessionTransitions {
+    IOSSessionTransitions(report: { self.sessions.sessionTransition($0, nowMs: $1, ticket: $2) }, now: now)
+  }
+  var isBusy: Bool {
+    lifetime.isBusy || hasCloseCallbackWork ||
+      sessionTransitions.state().flags & IOSSessionTransitions.Flag.closePending != 0 ||
+      networkActivation != nil
+  }
+  private var hasCloseCallbackWork: Bool {
+    closeCallbackLock.lock(); defer { closeCallbackLock.unlock() }
+    return closeCallbackWork != 0
+  }
+  private func retainCloseCallback() {
+    closeCallbackLock.lock(); defer { closeCallbackLock.unlock() }
+    closeCallbackWork += 1
+  }
+  private func releaseCloseCallback() {
+    closeCallbackLock.lock(); defer { closeCallbackLock.unlock() }
+    precondition(closeCallbackWork > 0)
+    closeCallbackWork -= 1
+  }
+  var hasCleanupFault: Bool {
+    let state = sessionTransitions.state()
+    return lifetime.hasCleanupFault || storageGate.hasCleanupFault || state.status != 0 ||
+      state.flags & IOSSessionTransitions.Flag.cleanupFault != 0
+  }
 
   func installSelectedReauthorization(_ handler: @escaping SelectedReauthorizationHandler) {
     precondition(Thread.isMainThread)
@@ -3098,40 +3199,42 @@ final class IOSVaultCoordinator {
   func closePassphraseContext(completion: ((Result<Bool, IOSVaultFailure>) -> Void)?) {
     precondition(Thread.isMainThread)
     guard !hasCleanupFault else { completion?(.failure(.storage)); return }
-    guard !passphraseCloseInFlight else { completion?(.failure(.busy)); return }
     if let operation, case .read(.passphrase) = operation.intent {
       cleanupWaiters.append { completion?($0.map { true }) }
       retire(operation, failure: .cancelled)
       return
     }
     guard operation == nil else { completion?(.failure(.busy)); return }
-    let hadHiddenContext = walletContext()?.kind == .passphrase
-    var begun = admission.transition { sessions.beginPassphraseContextClose() }
-    let nonzero = withUnsafeBytes(of: begun.close) { $0.contains { $0 != 0 } }
-    guard begun.status == 0, nonzero else {
-      withUnsafeMutableBytes(of: &begun.close) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-      if begun.status == 15, !nonzero, !hadHiddenContext {
-        completion?(.success(false))
-      } else {
-        latchCleanupFault()
-        completion?(.failure(.storage))
-      }
+    let transitions = sessionTransitions
+    let begun = admission.transition { transitions.call(.closeRequest) }
+    guard begun.status == 0, begun.ticket != 0 else {
+      _ = transitions.call(.cleanupFailed, ticket: begun.ticket)
+      latchCleanupFault()
+      completion?(.failure(.storage))
       return
     }
-    passphraseCloseInFlight = true
-    let closeDeadline = now() + Self.passphraseCloseBudget
+    retainCloseCallback()
     worker.async {
-      var status = self.sessions.commitPassphraseContextClose(begun.close)
-      while status == 4, self.now() < closeDeadline {
-        Thread.sleep(forTimeInterval: min(0.01, max(0, closeDeadline - self.now())))
-        status = self.sessions.commitPassphraseContextClose(begun.close)
+      var result = transitions.call(.closeStep, ticket: begun.ticket)
+      while result.status == 4 {
+        Thread.sleep(forTimeInterval: 0.01)
+        result = transitions.call(.closeStep, ticket: begun.ticket)
       }
-      withUnsafeMutableBytes(of: &begun.close) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      let terminal = result
       DispatchQueue.main.async {
-        self.passphraseCloseInFlight = false
-        let released = status == 0
-        if !released { self.latchCleanupFault() }
-        completion?(released ? .success(true) : .failure(.storage))
+        self.releaseCloseCallback()
+        // Re-read the exact terminal receipt after the queue hop. A successor
+        // selection must never receive this retired caller's completion.
+        let current = terminal.status == 0
+          ? transitions.call(.closeStep, ticket: begun.ticket) : terminal
+        switch current.status {
+        case 0: completion?(.success(current.changed != 0))
+        case 15: completion?(.failure(.cancelled))
+        default:
+          _ = transitions.call(.cleanupFailed, ticket: begun.ticket)
+          self.latchCleanupFault()
+          completion?(.failure(.storage))
+        }
         self.notifyCleanupWaiters()
       }
     }

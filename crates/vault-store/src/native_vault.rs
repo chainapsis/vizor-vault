@@ -173,6 +173,17 @@ fn temporary_ufvk_cleanup() -> (usize, usize) {
     TEMPORARY_UFVK_CLEANUP.with(std::cell::Cell::get)
 }
 
+#[cfg(any(test, feature = "test-authorization"))]
+thread_local! {
+    static SEED_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Synthetic fixtures only: BIP39 seed (PBKDF2) derivations on this thread.
+#[cfg(any(test, feature = "test-authorization"))]
+pub fn seed_derivations_on_this_thread() -> usize {
+    SEED_DERIVATIONS.with(std::cell::Cell::get)
+}
+
 /// Owns an account export whose canonical UFVK is needed only during one
 /// derivation or commitment check.
 struct TemporaryAccountExport(Option<AccountExport>);
@@ -707,6 +718,8 @@ impl VaultMaterial {
         &self,
         normalized_passphrase: &str,
     ) -> Result<Box<Zeroizing<[u8; 64]>>, VaultError> {
+        #[cfg(any(test, feature = "test-authorization"))]
+        SEED_DERIVATIONS.with(|count| count.set(count.get() + 1));
         Ok(Box::new(Zeroizing::new(
             self.mnemonic()?.to_seed_normalized(normalized_passphrase),
         )))

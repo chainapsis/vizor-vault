@@ -67,8 +67,9 @@ void main() {
           );
           final app = AppController(
             signer,
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             vaultService: vault,
+
             phraseService: phrase,
             accountService: account,
             sharedSpendService: request,

@@ -61,7 +61,8 @@ pub(crate) fn begin_addition() -> Result<bool, VaultNativeStatus> {
         return Err(status);
     }
     let mut owner = healthy_lock()?;
-    if !owner.wallet_transition
+    if owner.session_control.lock_or_fault()
+        || !owner.wallet_transition
         || owner.wallet_epoch != switch.epoch
         || owner.wallet_addition.is_some()
         || crate::selected_network() != network
@@ -89,6 +90,7 @@ pub(crate) fn begin_addition() -> Result<bool, VaultNativeStatus> {
 
 fn addition_setup_is_current(owner: &ViewingOwner, ticket: &SetupTicket) -> bool {
     owner.wallet.is_none()
+        && !owner.session_control.admission_blocked()
         && !owner.wallet_transition
         && owner.wallet_epoch == ticket.epoch
         && crate::selected_network() == ticket.network
@@ -196,6 +198,7 @@ pub(crate) fn begin_setup() -> Result<SetupTicket, VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let owner = healthy_lock()?;
     if owner.wallet.is_some()
+        || owner.session_control.admission_blocked()
         || owner.wallet_transition
         || owner.base_ready.is_some()
         || owner.active_hidden.is_some()
@@ -214,6 +217,7 @@ pub(crate) fn begin_setup() -> Result<SetupTicket, VaultNativeStatus> {
 pub(crate) fn setup_is_current(ticket: &SetupTicket) -> bool {
     healthy_lock().is_ok_and(|owner| {
         owner.wallet.is_none()
+            && !owner.session_control.admission_blocked()
             && !owner.wallet_transition
             && owner.wallet_epoch == ticket.epoch
             && crate::selected_network() == ticket.network
@@ -261,7 +265,7 @@ fn start_switch(
 ) -> Result<SwitchTicket, VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let mut owner = healthy_lock()?;
-    if owner.wallet_transition {
+    if owner.wallet_transition || owner.session_control.lock_or_fault() {
         return Err(VaultNativeStatus::Pending);
     }
     if setup.is_some_and(|ticket| {
@@ -283,6 +287,8 @@ fn start_switch(
         .checked_add(1)
         .ok_or(VaultNativeStatus::Internal)?;
     owner.wallet_transition = true;
+    let epoch = owner.wallet_epoch;
+    owner.session_control.supersede_close_by_switch(epoch);
     owner.generation = owner.generation.wrapping_add(1);
     let ticket = SwitchTicket {
         epoch: owner.wallet_epoch,
@@ -330,11 +336,7 @@ pub(crate) fn cancel_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
 }
 
 pub fn lock() -> VaultNativeStatus {
-    // The ordinary invalidation also invalidates an in-flight switch ticket.
-    crate::wallet_api::invalidate_pending();
-    let status = invalidate_viewing(None, true);
-    crate::vault_api::reset_draft();
-    status
+    super::session::lock_once()
 }
 
 /// Only invoke after poll_switch is Ok and the opened document's durable ACK.
@@ -357,7 +359,10 @@ pub fn commit_switch(
             Ok(value) => value,
             Err(status) => return status,
         };
-        if !owner.wallet_transition || owner.wallet_epoch != ticket.epoch {
+        if owner.session_control.lock_or_fault()
+            || !owner.wallet_transition
+            || owner.wallet_epoch != ticket.epoch
+        {
             return VaultNativeStatus::ViewingStale;
         }
         if owner.wallet_worker.strong_count() != 0 {
@@ -383,7 +388,10 @@ pub fn commit_switch(
         Ok(value) => value,
         Err(status) => return status,
     };
-    if !owner.wallet_transition || owner.wallet_epoch != ticket.epoch {
+    if owner.session_control.lock_or_fault()
+        || !owner.wallet_transition
+        || owner.wallet_epoch != ticket.epoch
+    {
         return VaultNativeStatus::ViewingStale;
     }
     owner.wallet = Some(Arc::new(selected));
@@ -404,7 +412,8 @@ fn action_scope_is_current(owner: &ViewingOwner, scope: ReadScope) -> bool {
             !selection_transition_pending(owner) && network::permits_selected_read(owner, token)
         }
         ReadScope::Passphrase(token) => {
-            !owner.wallet_transition
+            !owner.session_control.admission_blocked()
+                && !owner.wallet_transition
                 && owner.pending.is_none()
                 && owner.closing_hidden.is_none()
                 && owner.active_hidden.is_none()
@@ -544,7 +553,10 @@ pub fn commit_remove(removal: &mut CommittedRemoval) -> VaultNativeStatus {
         Ok(value) => value,
         Err(status) => return status,
     };
-    if !owner.wallet_transition || owner.wallet_epoch != ticket.epoch {
+    if owner.session_control.lock_or_fault()
+        || !owner.wallet_transition
+        || owner.wallet_epoch != ticket.epoch
+    {
         return VaultNativeStatus::ViewingStale;
     }
     owner.wallet_transition = false;

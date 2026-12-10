@@ -187,3 +187,22 @@ final class IOSVaultStorageGate {
     }
   }
 }
+
+/// Rust keeps the process registry of admitted private work and its sticky
+/// cleanup-fault latch. Owners report into it and read the fault back.
+protocol IOSPrivateWork: AnyObject {
+  /// A nonzero ticket, or nil while a fault is latched or the registry is full.
+  func begin() -> UInt64?
+  func end(_ ticket: UInt64)
+  func fault()
+  var faulted: Bool { get }
+}
+
+final class IOSRustPrivateWork: IOSPrivateWork {
+  private let kind: UInt32
+  init(kind: UInt32) { self.kind = kind }
+  func begin() -> UInt64? { let ticket = vault_work_begin(kind); return ticket == 0 ? nil : ticket }
+  func end(_ ticket: UInt64) { _ = vault_work_end(ticket) }
+  func fault() { _ = vault_work_fault(kind) }
+  var faulted: Bool { vault_work_faults() != 0 }
+}

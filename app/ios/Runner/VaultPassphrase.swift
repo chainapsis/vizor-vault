@@ -169,18 +169,6 @@ struct IOSWalletContext: Equatable {
   let kind: IOSPassphraseContextKind
   let generation: UInt64
   var fields: [String: Any] { ["kind": kind.rawValue, "generation": String(generation)] }
-  func matches(_ value: Any?) -> Bool {
-    guard let value = value as? [String: Any], value.count == 2 else { return false }
-    return value["kind"] as? String == kind.rawValue && value["generation"] as? String == String(generation)
-  }
-  static func successorOwner(id: String, value: Any?) -> String? {
-    guard let reply = value as? [String: Any], reply["version"] as? Int == 1,
-          reply["id"] as? String == id, let owner = reply["ownerId"] as? String,
-          IOSCredentialOperationOwner.validID(owner), owner.contains(where: { $0 != "0" }) else { return nil }
-    let reviewed = reply["phase"] as? String == "reviewing" && ["reviewed", "replaced"].contains(reply["outcome"] as? String ?? "")
-    let replay = reply["phase"] as? String == "response" && reply["outcome"] as? String == "replay"
-    return reviewed || replay ? owner : nil
-  }
 }
 
 /// Owns one Flutter input capability; the existing coordinator owns Rust state,
@@ -388,15 +376,4 @@ final class IOSExtraWordInputOwner {
   }
 
   deinit { capability?.erase() }
-}
-
-enum IOSPassphraseRequest {
-  static func parsesStatus(_ arguments: Any?) -> Bool {
-    guard let source = arguments as? [String: Any], Set(source.keys) == ["version"],
-          let version = source["version"] as? NSNumber,
-          CFGetTypeID(version) != CFBooleanGetTypeID(),
-          ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: version.objCType)),
-          version.int64Value == 1 else { return false }
-    return true
-  }
 }

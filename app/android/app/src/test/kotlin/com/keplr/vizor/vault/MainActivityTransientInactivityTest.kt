@@ -22,7 +22,7 @@ import org.robolectric.util.ReflectionHelpers
 class MainActivityTransientInactivityTest {
     private class Fixture {
         val id = "ab".repeat(32)
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val scheduler = RoundScheduler()
         val native = RoundNativeFake().apply { frameState = 1 }
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner()
@@ -37,9 +37,9 @@ class MainActivityTransientInactivityTest {
             { cameras.clearHandle(it)?.invoke() }, events::add, native::decode,
             beginKeepAwake = keepAwake::begin, endKeepAwake = { keepAwake.end(it) })
         val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(), scheduler,
-            Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
+            Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
                 // No hidden passphrase context is open in this fixture.
-                if (method.name == "beginPassphraseClose") java.nio.ByteBuffer.allocate(36).putInt(15).array()
+                if (method.name == "sessionTransition") testSessionReply(sessionArguments)
                 else error("No native session")
             } as VaultNativeSessions, { owner }, {})
 
@@ -53,7 +53,7 @@ class MainActivityTransientInactivityTest {
             set("sharedSpends\$delegate", lazyOf(shared))
             set("nativeVault\$delegate", lazyOf(vault))
             set("addressScans\$delegate", lazyOf(AndroidVaultAddressScan(vault, scheduler, { false }, { false },
-                { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 })))
+                { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork())))
             set("requestKeepAwake\$delegate", lazyOf(keepAwake))
             val scopeKind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
             val kind = scopeKind.enumConstants!!.single { (it as Enum<*>).name == "SHARED_SPEND" }

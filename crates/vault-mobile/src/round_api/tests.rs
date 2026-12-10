@@ -2935,7 +2935,7 @@ fn next_request_hidden_close_drains_the_retained_response_and_prefix() {
     };
     let context = selection.hidden_context.unwrap();
     arm_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
-    let close_worker = std::thread::spawn(|| crate::vault_passphrase_context_close_begin());
+    let close_worker = std::thread::spawn(crate::vault_passphrase_context_close_begin);
     wait_for_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
     assert!(prefix.upgrade().is_some());
     assert!(identity.upgrade().is_some());
@@ -2998,7 +2998,7 @@ fn next_request_hidden_close_retires_promoted_continuation_and_anchors() {
     assert!(redisplay(response).is_err());
     let context = selection.hidden_context.unwrap();
     arm_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
-    let close_worker = std::thread::spawn(|| crate::vault_passphrase_context_close_begin());
+    let close_worker = std::thread::spawn(crate::vault_passphrase_context_close_begin);
     wait_for_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
     assert!(prefix.upgrade().is_some());
     assert!(identity.upgrade().is_some());

@@ -26,7 +26,7 @@ void main() {
   late RecordingPhraseService phrase;
   late RecordingSharedSpendService request;
   late RecordingAddressService address;
-  late RecordingWalletSelectionEvents walletSelections;
+  late RecordingSessionStates walletSelections;
   late AppController app;
   var retirementEpoch = 0;
 
@@ -54,18 +54,18 @@ void main() {
     phrase = RecordingPhraseService();
     request = RecordingSharedSpendService()..installChannel();
     address = RecordingAddressService();
-    walletSelections = RecordingWalletSelectionEvents();
+    walletSelections = vault.sessions;
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
+
       accountService: account,
       phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
-      walletSelectionEvents: walletSelections,
     );
   });
 
@@ -285,7 +285,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(app.storageProblem.entryInspectionCode, isNull);
       expect(app.storageProblem.entryInspectionDiagnostic, isNull);
-      expect(vault.walletLocks, 1);
+      expect(vault.walletLocks, 0);
       expect(vault.authenticatedInspections, 3);
     },
   );
@@ -400,6 +400,7 @@ void main() {
         app.onLifecycle(AppLifecycleState.inactive);
         app.onLifecycle(AppLifecycleState.hidden);
         app.onLifecycle(AppLifecycleState.paused);
+        retireWalletSelection();
         vault.onInspect = () async => lockedInventory();
         app.onLifecycle(AppLifecycleState.resumed);
         result.completeError(
@@ -454,17 +455,17 @@ void main() {
       app.onLifecycle(AppLifecycleState.resumed);
       await Future<void>.delayed(Duration.zero);
       expect(app.stage, AppStage.shell);
-      expect(vault.inspections, 1);
+      expect(vault.inspections, 2);
       app.onLifecycle(AppLifecycleState.hidden);
       retireWalletSelection();
       app.onLifecycle(AppLifecycleState.paused);
       app.onLifecycle(AppLifecycleState.resumed);
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
-      expect(vault.inspections, 2);
+      expect(vault.inspections, 3);
       expect(app.stage, AppStage.shell);
       expect(app.hasLockedVault, isTrue);
-      expect(vault.walletLocks, 1);
+      expect(vault.walletLocks, 0);
       expect(vault.authenticatedInspections, 2);
     },
   );

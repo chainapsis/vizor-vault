@@ -116,7 +116,8 @@ void main() {
     app = AppController(
       signer,
       vaultService: vault,
-      passphraseService: passphrase,
+
+      passphraseService: passphrase..sessions = vault.sessions,
       sharedSpendService: request,
       requestCameraService: camera,
       accountDisplayNameStore: names,
@@ -227,9 +228,9 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     final closed = Completer<void>();
-    final observed = Completer<WalletContextKind>();
+    final observed = Completer<AccountDisplayName?>();
     passphrase.onClose = () => closed.future;
-    passphrase.onContext = () => observed.future;
+    names.onLoad = () => observed.future;
     final closing = app.closePassphraseWallet();
     await tester.pump();
     final settingsReveal = find.ancestor(
@@ -245,10 +246,10 @@ void main() {
     expect(find.text('Daily spending'), findsOneWidget);
     closed.complete();
     await tester.pump();
-    expect(find.text('Hidden vault'), findsOneWidget);
+    expect(find.text('Hidden vault'), findsNWidgets(2));
     expect(app.busy, isTrue);
     passphrase.selected = WalletContextKind.base;
-    observed.complete(WalletContextKind.base);
+    observed.complete(AccountDisplayName.fromLocalInput('Daily spending'));
     for (var i = 0; i < 20; i++) {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump(const Duration(milliseconds: 16));
@@ -289,21 +290,22 @@ void main() {
     ) async {
       await tester.runAsync(app.openPassphraseWallet);
       await host(tester);
-      final status = Completer<WalletContextKind>();
+      final status = Completer<AccountDisplayName?>();
       passphrase.onClose = () async {
+        passphrase.selected = WalletContextKind.base;
         throw NativeFailure(code);
       };
-      passphrase.onContext = () => status.future;
+      names.onLoad = () => status.future;
       final closing = app.closePassphraseWallet();
       try {
         await tester.pump();
         await tester.pump(const Duration(seconds: 15));
         expect(app.closingPassphrasePresentation, isFalse);
         expect(app.stage, AppStage.storageBlocked);
-        expect(app.hasViewingContext, isFalse);
+        expect(app.canManageWallet, isFalse);
         expect(app.canManageWallet, isFalse);
       } finally {
-        status.complete(WalletContextKind.passphrase);
+        status.complete(AccountDisplayName.fromLocalInput('Daily spending'));
         for (var i = 0; i < 8; i++) {
           await tester.runAsync(() => Future<void>.delayed(Duration.zero));
           await tester.pump();
@@ -311,33 +313,33 @@ void main() {
         await closing;
       }
       expect(app.stage, AppStage.storageBlocked);
-      expect(app.hasViewingContext, isFalse);
+      expect(app.canManageWallet, isFalse);
       expect(app.homeShowsPassphraseBadge, isFalse);
     });
   }
 
-  testWidgets('late base status cannot replace expired close presentation', (
+  testWidgets('late base metadata cannot replace expired close presentation', (
     tester,
   ) async {
     await tester.runAsync(app.openPassphraseWallet);
     await host(tester);
-    final status = Completer<WalletContextKind>();
-    passphrase.onContext = () => status.future;
+    final status = Completer<AccountDisplayName?>();
+    names.onLoad = () => status.future;
     final closing = app.closePassphraseWallet();
     await tester.pump();
-    expect(app.hasViewingContext, isFalse);
+    expect(app.canManageWallet, isFalse);
     await tester.pump(const Duration(seconds: 15));
     expect(app.stage, AppStage.storageBlocked);
-    expect(app.hasViewingContext, isFalse);
     expect(app.canManageWallet, isFalse);
-    status.complete(WalletContextKind.base);
+    expect(app.canManageWallet, isFalse);
+    status.complete(AccountDisplayName.fromLocalInput('Daily spending'));
     for (var i = 0; i < 4; i++) {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump();
     }
     await closing;
     expect(app.stage, AppStage.storageBlocked);
-    expect(app.hasViewingContext, isFalse);
+    expect(app.canManageWallet, isFalse);
     expect(app.closingPassphrasePresentation, isFalse);
     expect(tester.takeException(), isNull);
   });
@@ -500,6 +502,8 @@ class _Names implements AccountDisplayNameClient {
   final _store = EditorStore();
   set stored(AccountDisplayName value) => _store.stored = value;
   int get saves => _store.saves;
+  set onLoad(Future<AccountDisplayName?> Function() read) =>
+      _store.onLoad = read;
   @override
   Future<void> save(AccountDisplayName value) => _store.save(value);
   @override

@@ -30,7 +30,7 @@ class MainActivityUnifiedClosureTest {
         val scheduler = RoundScheduler()
         var rounds: AndroidSigningRoundAdapter? = null
         var sdk: RoundNativeFake? = null
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val captureUse = owner.acquireUse()
         val cameras = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
         val physical: CameraAdmission
@@ -96,7 +96,7 @@ class MainActivityUnifiedClosureTest {
     }
 
     @Test fun unifiedStartRejectsOldOrAmbiguousInputBeforeNativeAdmission() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val method = MainActivity::class.java.getDeclaredMethod("handleUnifiedCall", MethodCall::class.java,
             MethodChannel.Result::class.java).apply { isAccessible = true }
         val input = mapOf<String, Any?>("version" to 2, "id" to "ab".repeat(32), "purpose" to "address")
@@ -135,7 +135,7 @@ class MainActivityUnifiedClosureTest {
     }
 
     @Test fun handlelessCancelAfterFailedStartCompletesAbsentWithoutANativeOwner() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
             MethodChannel.Result::class.java).apply { isAccessible = true }
         val args = mapOf("version" to 1, "id" to "ab".repeat(32))
@@ -167,7 +167,7 @@ class MainActivityUnifiedClosureTest {
     }
 
     @Test fun lateTerminalCloseWithoutAnyOwnerRemainsRecognizedAndIdempotent() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
             MethodChannel.Result::class.java).apply { isAccessible = true }
         val args = mapOf("version" to 1, "id" to "ab".repeat(32))
@@ -180,7 +180,7 @@ class MainActivityUnifiedClosureTest {
     }
 
     @Test fun lateTerminalCloseStillRejectsMalformedArguments() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
             MethodChannel.Result::class.java).apply { isAccessible = true }
         val args = mapOf("version" to 1, "id" to "ab".repeat(32))
@@ -233,6 +233,8 @@ class MainActivityUnifiedClosureTest {
         // native/actual-store lane, and Robolectric cannot load device JNI.
         f.activity.lifecycleWalletLock = { true }
         val sessions = object : VaultNativeSessions {
+            override fun sessionTransition(command: Int, nowMs: Long, ticket: Long) =
+                testSessionReply(arrayOf<Any?>(command, nowMs, ticket))
             override fun beginPhrase(): ByteArray = error("No phrase access")
             override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray = error("No account access")
             override fun cancelAccountExport(token: ByteArray) = 0
@@ -243,7 +245,7 @@ class MainActivityUnifiedClosureTest {
         val idleVault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
             f.scheduler, sessions, { error("No new owner") }, {})
         val idleAddress = AndroidVaultAddressScan(idleVault, f.scheduler, { false }, { false },
-            { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 })
+            { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork())
         for ((name, value) in listOf("nativeVault\$delegate" to idleVault, "addressScans\$delegate" to idleAddress)) {
             MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(f.activity, lazyOf(value))
         }

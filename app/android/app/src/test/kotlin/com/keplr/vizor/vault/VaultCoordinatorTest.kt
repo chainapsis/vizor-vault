@@ -183,7 +183,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     var passphraseCloseBeginStatus = 15
     var passphraseCloseBeginPacketOverride: ByteArray? = null
     var beforePassphraseClose: () -> Unit = {}
-    val passphraseClosePackets = mutableListOf<ByteArray>()
+    val selectedCloseAttempts = mutableListOf<Unit>()
     var passphraseCloseCommitStatus = 0
     var passphraseCloseCommits = 0
     var passphraseKind = 1
@@ -219,17 +219,30 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         passphraseCancels++
         return passphraseCancelStatus
     }
-    override fun beginPassphraseClose(): ByteArray {
-        beforePassphraseClose()
-        return (passphraseCloseBeginPacketOverride?.copyOf()
-        ?: ByteBuffer.allocate(36)
-            .putInt(passphraseCloseBeginStatus)
-            .apply { if (passphraseCloseBeginStatus == 0) put(passphraseToken) }
-            .array()).also(passphraseClosePackets::add)
+    private var closeBegun = false
+    private val transitions = TestSessionDriver().also { driver ->
+        driver.closeHasContext = { passphraseCloseBeginStatus == 0 }
+        driver.closeStep = {
+            if (!closeBegun) {
+                beforePassphraseClose()
+                closeBegun = true
+                selectedCloseAttempts.add(Unit)
+            }
+            when {
+                passphraseCloseBeginPacketOverride != null -> 9
+                passphraseCloseBeginStatus == 15 -> 0
+                passphraseCloseBeginStatus != 0 -> 9
+                else -> {
+                    passphraseCloseCommits++
+                    passphraseCloseCommitStatus
+                }
+            }
+        }
     }
-    override fun commitPassphraseClose(token: ByteArray): Int {
-        passphraseCloseCommits++
-        return passphraseCloseCommitStatus
+    override fun sessionTransition(command: Int, nowMs: Long, ticket: Long): SessionTransitionResult {
+        if (command == SessionCommand.CLOSE_REQUEST &&
+            !transitions.call(SessionCommand.STATE, nowMs, 0).closePending) closeBegun = false
+        return transitions.call(command, nowMs, ticket)
     }
     override fun passphraseStatus(): ByteArray {
         passphraseStatusQueries++
@@ -648,6 +661,7 @@ class VaultCoordinatorTest {
         var addressBegins = 0
         var addressBeginOverride: ByteArray? = null
         val addressResults = mutableListOf<Result<Map<String, Any>>>()
+        val addressWork = TestPrivateWork()
         val addressScans = AndroidVaultAddressScan(coordinator, scheduler, { foreground }, { cameras.hasOwner }, {
             addressBegins++
             val token = ByteArray(32) { (64 + addressBegins).toByte() }
@@ -656,7 +670,7 @@ class VaultCoordinatorTest {
                 .putInt(AndroidQrLifetime.TIMED_TAG).putInt(120_000).array()
         }, native::classifyAddressCandidate,
             { cameras.beginScan(it, CameraPurpose.RECEIVE_ADDRESS) },
-            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { _, _ -> revocations++ }, {}, { 2 })
+            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { _, _ -> revocations++ }, {}, { 2 }, addressWork)
         val results = mutableListOf<Result<ByteArray?>>()
         val creationRetries = mutableListOf<Pair<VaultFailureCode, () -> Boolean>>()
         fun creationRetry(code: VaultFailureCode, retry: () -> Boolean) { creationRetries.add(code to retry) }
@@ -971,10 +985,10 @@ class VaultCoordinatorTest {
         f.sessions.passphraseCloseBeginStatus = 0
         repeat(2) { f.coordinator.pause(); f.scheduler.drain(); f.coordinator.resume() }
         assertEquals(AndroidPassphraseContextKind.PASSPHRASE, f.coordinator.passphraseContextKind())
-        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         assertFalse(f.coordinator.hasCleanupFault)
         f.coordinator.stop(); f.scheduler.drain()
-        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(1, f.sessions.selectedCloseAttempts.size)
         assertEquals(1, f.sessions.passphraseCloseCommits)
         assertFalse(f.coordinator.hasCleanupFault)
     }
@@ -984,7 +998,7 @@ class VaultCoordinatorTest {
         f.coordinator.beginPassphrase("ab".repeat(32)) {}
         f.coordinator.pause(); f.scheduler.drain(); f.coordinator.resume()
         assertEquals(1, f.sessions.passphraseCancels)
-        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         assertFalse(f.coordinator.isBusy)
         assertFalse(f.coordinator.hasCleanupFault)
     }
@@ -996,10 +1010,10 @@ class VaultCoordinatorTest {
         f.coordinator.retireForInactivity()
         f.coordinator.retireForInactivity()
         assertTrue(f.coordinator.isBusy)
-        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         f.scheduler.drain()
         assertEquals(1, f.sessions.passphraseCancels)
-        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(1, f.sessions.selectedCloseAttempts.size)
         assertFalse(f.coordinator.isBusy)
     }
 
@@ -1009,22 +1023,22 @@ class VaultCoordinatorTest {
         f.coordinator.beginPassphrase(id) {}
         f.sessions.beforePassphraseClose = { assertEquals(1, f.sessions.passphraseCancels) }
         f.coordinator.pause()
-        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         assertTrue(f.coordinator.isBusy)
         f.coordinator.stop()
         f.coordinator.resume()
         var rejected: Result<ByteArray?>? = null
         assertFalse(f.coordinator.beginPassphrase("cd".repeat(32)) { rejected = it })
         assertEquals(VaultFailureCode.BUSY, (rejected!!.exceptionOrNull() as VaultFailure).code)
-        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         f.scheduler.workerOne()
-        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         f.scheduler.mainOne()
-        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         assertTrue(f.coordinator.isBusy)
         f.scheduler.drain()
         assertEquals(1, f.sessions.passphraseCancels)
-        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(1, f.sessions.selectedCloseAttempts.size)
         assertFalse(f.coordinator.isBusy)
     }
 
@@ -1037,7 +1051,7 @@ class VaultCoordinatorTest {
         f.coordinator.resume()
         f.scheduler.drain()
         assertTrue(f.coordinator.hasCleanupFault)
-        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         assertFalse(f.coordinator.beginPassphrase("cd".repeat(32)) {})
     }
 
@@ -1053,7 +1067,7 @@ class VaultCoordinatorTest {
         f.scheduler.mainOne()
         assertFalse(acknowledged)
         f.scheduler.mainOne()
-        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         assertFalse(acknowledged)
         f.coordinator.stop()
         f.coordinator.resume()
@@ -1094,9 +1108,9 @@ class VaultCoordinatorTest {
             assertNull(acknowledged)
             f.scheduler.drain()
             assertNotNull(original)
-            assertEquals(1, f.sessions.passphraseClosePackets.size)
-            assertEquals(status == 0, acknowledged!!.isSuccess)
-            assertEquals(status != 0, f.coordinator.hasCleanupFault)
+            assertEquals(1, f.sessions.selectedCloseAttempts.size)
+            assertEquals(status in setOf(0, 15), acknowledged!!.isSuccess)
+            assertEquals(status !in setOf(0, 15), f.coordinator.hasCleanupFault)
             assertFalse(f.coordinator.isBusy)
         }
     }
@@ -1117,12 +1131,11 @@ class VaultCoordinatorTest {
             }
             assertNull("A concurrent close must await the original receipt", result)
             assertTrue(f.coordinator.isBusy)
-            assertEquals(1, f.sessions.passphraseClosePackets.size)
+            assertEquals(if (completionQueued) 1 else 0, f.sessions.selectedCloseAttempts.size)
             f.scheduler.drain()
             assertTrue(result!!.getOrThrow())
             assertEquals(1, replies)
             assertEquals(1, f.sessions.passphraseCloseCommits)
-            assertTrue(f.sessions.passphraseClosePackets.single().all { it == 0.toByte() })
             assertFalse(f.coordinator.hasCleanupFault)
             assertFalse(f.coordinator.isBusy)
             assertTrue(f.coordinator.beginPassphrase("cd".repeat(32)) {})
@@ -1144,8 +1157,8 @@ class VaultCoordinatorTest {
             assertNull(result)
             f.scheduler.drain()
             assertTrue(result!!.isFailure)
-            assertTrue(f.coordinator.hasCleanupFault)
-            assertEquals(1, f.sessions.passphraseClosePackets.size)
+            assertEquals(status != 15, f.coordinator.hasCleanupFault)
+            assertEquals(1, f.sessions.selectedCloseAttempts.size)
             assertEquals(1, f.sessions.passphraseCloseCommits)
         }
         val f = fixture()
@@ -1159,9 +1172,9 @@ class VaultCoordinatorTest {
         assertNull(result)
         f.scheduler.clock += 40_000
         f.scheduler.drain()
-        assertEquals(VaultFailureCode.EXPIRED, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(VaultFailureCode.STORAGE, (result!!.exceptionOrNull() as VaultFailure).code)
         assertEquals(0, f.sessions.passphraseCloseCommits)
-        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(0, f.sessions.selectedCloseAttempts.size)
         assertTrue(f.coordinator.hasCleanupFault)
     }
 
@@ -1169,10 +1182,11 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.sessions.passphraseCloseBeginStatus = 0
         f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) {}
+        f.scheduler.mainOne()
         f.scheduler.workerOne() // Its completion is queued before inactivity starts.
         f.coordinator.pause()
         f.scheduler.drain()
-        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(1, f.sessions.selectedCloseAttempts.size)
         assertEquals(1, f.sessions.passphraseCloseCommits)
         assertFalse(f.coordinator.isBusy)
         assertFalse(f.coordinator.hasCleanupFault)
@@ -1194,7 +1208,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertTrue(acknowledged!!.isFailure)
         assertTrue(f.coordinator.hasCleanupFault)
-        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(0, f.sessions.selectedCloseAttempts.size)
     }
 
     @Test fun failedPendingCancellationNeverStartsSelectedCloseOrAdmitsSuccessor() {
@@ -1207,7 +1221,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertTrue(result!!.isFailure)
         assertTrue(f.coordinator.hasCleanupFault)
-        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.sessions.selectedCloseAttempts.isEmpty())
         f.coordinator.resume()
         assertFalse(f.coordinator.beginPassphrase("cd".repeat(32)) {})
     }
@@ -1222,6 +1236,7 @@ class VaultCoordinatorTest {
 
         var absent: Result<Boolean>? = null
         f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) { absent = it }
+        f.scheduler.drain()
         assertFalse(absent!!.getOrThrow())
         assertEquals(0, f.sessions.passphraseCloseCommits)
 
@@ -1243,24 +1258,17 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun lostPassphraseCloseTokenFullyInvalidatesBeforeReportingStorageFault() {
+    @Test fun unknownSessionCloseResultFailsClosedWithoutResettingAnotherViewingOwner() {
         val f = fixture()
         f.sessions.passphraseCloseBeginPacketOverride = byteArrayOf()
         f.native.viewingReady = true
-        f.native.viewingInvalidateStatuses.addAll(listOf(4, 4, 0))
         var result: Result<Boolean>? = null
-
         f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) { result = it }
         assertNull(result)
         assertTrue(f.coordinator.isBusy)
-        f.scheduler.workerOne()
-        assertNull(result)
-        assertTrue(f.coordinator.isBusy)
-        assertEquals(3, f.native.viewingInvalidates)
-        f.scheduler.mainOne()
-
-        assertFalse(f.native.viewingReady)
-        assertTrue(f.sessions.passphraseClosePackets.single().all { it == 0.toByte() })
+        f.scheduler.drain()
+        assertEquals(0, f.native.viewingInvalidates)
+        assertTrue(f.native.viewingReady)
         assertEquals(VaultFailureCode.STORAGE, (result!!.exceptionOrNull() as VaultFailure).code)
         assertTrue(f.coordinator.hasCleanupFault)
         assertFalse(f.coordinator.isBusy)
@@ -2274,8 +2282,38 @@ class VaultCoordinatorTest {
             f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain(); f.success()
             assertTrue(f.addressResults.single().isFailure)
             assertTrue(f.addressScans.hasCleanupFault)
+            assertTrue(f.addressWork.faulted)
             assertEquals(0, f.sessions.resets)
         }
+    }
+
+    @Test fun `address work stays registered until exact cleanup and a reported fault outlives it`() {
+        val f = fixture(); f.existingVault()
+        var handle: String? = null; f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
+        assertNotNull(handle); assertEquals(1, f.addressWork.pending.size)
+        assertTrue(f.addressScans.cancel(addressId)); f.scheduler.drain(); f.success()
+        assertTrue(f.addressWork.pending.isEmpty())
+        var hidden: Result<Boolean>? = null; f.addressScans.acknowledgeHidden(addressId) { hidden = it }
+        assertEquals(true, hidden!!.getOrThrow())
+        assertTrue(f.addressWork.pending.isEmpty()); assertFalse(f.addressWork.faulted)
+
+        f.addressWork.fault()
+        var refused: Result<String>? = null
+        f.addressScans.start(addressId) { refused = it.map { adoption -> adoption.handle } }
+        assertEquals(VaultFailureCode.STORAGE, (refused!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.addressWork.pending.isEmpty())
+    }
+
+    @Test fun `address registration end failure reaches the exact hidden cleanup receipt`() {
+        val f = fixture(); f.existingVault()
+        f.addressScans.start(addressId) { assertTrue(it.isSuccess) }
+        f.addressWork.failEnd = true
+        assertTrue(f.addressScans.cancel(addressId)); f.scheduler.drain(); f.success()
+        var hidden: Result<Boolean>? = null
+        f.addressScans.acknowledgeHidden(addressId) { hidden = it }
+        assertEquals(VaultFailureCode.STORAGE, (hidden!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.addressScans.hasCleanupFault)
+        assertTrue(f.addressWork.pending.isEmpty())
     }
 
     @Test fun `address result carries exact Sapling ownership without unsupported fallback`() {
@@ -2303,24 +2341,19 @@ class VaultCoordinatorTest {
 
     @Test fun `address viewing failures remain typed and do not invalidate replacement viewing context`() {
         for (status in listOf(14, 15)) {
-            AndroidViewingBootstrapState.ready()
             val f = fixture()
-            try {
-                f.existingVault()
-                f.native.viewingReady = true
-                addressCandidate(f)
-                f.native.addressPacketOverride = ByteBuffer.allocate(560).putInt(status).array()
-                f.addressScans.verify(addressId) { f.addressResults.add(it) }
-                f.scheduler.drain()
+            f.existingVault()
+            f.native.viewingReady = true
+            addressCandidate(f)
+            f.native.addressPacketOverride = ByteBuffer.allocate(560).putInt(status).array()
+            f.addressScans.verify(addressId) { f.addressResults.add(it) }
+            f.scheduler.drain()
 
-                assertEquals(VaultFailureCode.UNAVAILABLE,
-                    (f.addressResults.single().exceptionOrNull() as VaultFailure).code)
-                assertFalse(f.addressScans.hasCleanupFault)
-                assertNull(f.coordinator.viewingInventoryFailure())
-                assertEquals(0, f.sessions.resets)
-            } finally {
-                AndroidViewingBootstrapState.removed()
-            }
+            assertEquals(VaultFailureCode.UNAVAILABLE,
+                (f.addressResults.single().exceptionOrNull() as VaultFailure).code)
+            assertFalse(f.addressScans.hasCleanupFault)
+            assertNull(f.coordinator.viewingInventoryFailure())
+            assertEquals(0, f.sessions.resets)
         }
     }
 

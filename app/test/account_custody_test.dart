@@ -43,9 +43,10 @@ void main() {
     );
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       addressService: RecordingAddressService(),
       vaultService: vault,
+
       accountService: account,
       waitForHiddenFrame: () => hiddenFrame?.future ?? Future<void>.value(),
       accountNow: () => accountTime,

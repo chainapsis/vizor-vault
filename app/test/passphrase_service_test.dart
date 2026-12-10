@@ -85,21 +85,6 @@ void main() {
     },
   );
 
-  test('context status exposes only three fixed kinds', () async {
-    for (final kind in WalletContextKind.values) {
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'passphraseWalletStatus');
-        expect(call.arguments, {'version': 1});
-        return {
-          'version': 1,
-          'kind': kind.name,
-          'generation': kind == WalletContextKind.unavailable ? '0' : '1',
-        };
-      });
-      expect((await service.context()).kind, kind);
-    }
-  });
-
   test(
     'malformed expanded and mismatched replies never authorize success',
     () async {
@@ -119,19 +104,6 @@ void main() {
         await expectLater(service.cancel(id), fails('vault_storage'));
         messenger.setMockMethodCallHandler(channel, (_) async => reply);
         await expectLater(service.close(id), fails('vault_storage'));
-      }
-      for (final reply in [
-        null,
-        {},
-        {'version': 1.0, 'kind': 'base'},
-        {'version': 1, 'kind': 'ready'},
-        {'version': 1, 'kind': 'passphrase', 'unexpected': true},
-      ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => reply);
-        await expectLater(
-          service.context(),
-          fails('invalid_passphrase_result'),
-        );
       }
     },
   );
@@ -171,7 +143,6 @@ void main() {
         channel,
         (_) async => throw PlatformException(code: 'untrusted-detail'),
       );
-      await expectLater(service.context(), fails('passphrase_unavailable'));
       await expectLater(service.close(id), fails('vault_storage'));
     },
   );

@@ -19,8 +19,10 @@ Applies under crates/; inherit the [root instructions](../AGENTS.md).
   FFI catch_unwind is only a last-resort guard when unwinding is enabled; it
   neither replaces validation nor establishes successful cleanup.
 - Preserve serialization, lock order, cancellation fences, stale-callback
-  rejection and committed-work drain. Lock Viewing before Session when both
-  are needed. Validate/sign and destroy detached payloads outside owner locks.
+  rejection and committed-work drain. Acquire nested owners in
+  Gate -> Viewing -> Session -> Draft order;
+  standalone paths may take an ordered subset. Validate/sign and destroy
+  detached payloads outside owner locks.
   A drain claim releases its count only after payload, authorization and
   identity drop; retain sticky accounting faults and exact closing-marker
   matching through retirement escalation. Handle poison through the existing

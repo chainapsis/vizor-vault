@@ -3435,11 +3435,15 @@ final class MultiWalletTests: XCTestCase {
     let firstAttemptFinished = expectation(description: "timed-out background lock finished")
     let retryFinished = expectation(description: "foreground background-lock retry finished")
     let allowTimeout = DispatchSemaphore(value: 0)
+    let allowRetry = DispatchSemaphore(value: 0)
+    defer { allowTimeout.signal(); allowRetry.signal() }
+    let timeLock = NSLock()
+    var now: TimeInterval = 100
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(admission: admission)
+    let coordinator = IOSVaultCoordinator(admission: admission,
+      now: { timeLock.lock(); defer { timeLock.unlock() }; return now })
     let bridge = NativeBridge(testVault: coordinator, admission: admission)
     var attempts = 0
-    bridge.testMultiWalletBackgroundLockDeadline = { IOSMonotonicClock.now() - 1 }
     bridge.testMultiWalletBackgroundLockDidFinish = {
       if attempts == 1 { firstAttemptFinished.fulfill() }
       else { retryFinished.fulfill() }
@@ -3449,7 +3453,9 @@ final class MultiWalletTests: XCTestCase {
       if attempts == 1 {
         firstAttemptStarted.fulfill()
         _ = allowTimeout.wait(timeout: .now() + 1)
-        throw IOSVaultFailure.busy
+        timeLock.lock(); now = 221; timeLock.unlock()
+      } else {
+        _ = allowRetry.wait(timeout: .now() + 1)
       }
     }
 
@@ -3460,10 +3466,11 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [firstAttemptFinished], timeout: 1)
     onMain {
       XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending,
-        "A timed-out keyless drain must retain its local admission fence")
+        "A timed-out keyless drain must retain its Rust admission fence")
       XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault,
-        "A command-6 timeout cannot latch a global custody storage fault")
+        "Rust attempt expiry cannot latch a global custody storage fault")
     }
+    allowRetry.signal()
     wait(for: [retryFinished], timeout: 1)
     onMain {
       XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)

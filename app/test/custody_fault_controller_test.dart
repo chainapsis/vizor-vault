@@ -29,8 +29,9 @@ class FaultRig {
     request.installChannel();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
+
       phraseService: phrase,
       accountService: account,
       addressService: address,

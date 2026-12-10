@@ -8,10 +8,16 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 
+mod auto_lock;
 mod installation;
 pub(super) mod network;
 mod passphrase_context;
+mod presentation;
+mod privacy;
+pub(super) mod private_work;
+mod session;
 
+pub use auto_lock::{VaultAutoLockResult, vault_auto_lock_event};
 #[cfg(test)]
 use installation::stage_base_identity;
 pub use installation::{
@@ -24,6 +30,16 @@ pub use passphrase_context::{
     vault_passphrase_context_close_commit, vault_passphrase_context_commit,
     vault_passphrase_context_status, vault_passphrase_context_submit,
 };
+pub use presentation::{
+    VaultSessionSnapshotResult, VaultWalletContextCheckResult, vault_session_snapshot,
+    vault_wallet_context_check,
+};
+#[cfg(target_os = "android")]
+pub(crate) use privacy::delivery_failed as privacy_delivery_failed;
+pub use privacy::{VaultPrivacyCoverResult, vault_privacy_transition};
+#[cfg(target_os = "android")]
+pub(crate) use session::session_delivery_failed;
+pub use session::{VaultSessionTransitionResult, vault_session_transition};
 
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
 static VIEWING: OnceLock<Mutex<ViewingOwner>> = OnceLock::new();
@@ -115,13 +131,11 @@ struct PendingHiddenContext {
     target_generation: u64,
     authorization: Option<Arc<HiddenAuthorization>>,
     staged: Option<Arc<VaultProcessViewingIdentity>>,
-    other_staged: Option<Arc<VaultProcessViewingIdentity>>,
 }
 
 struct ActiveHiddenContext {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     identity: Arc<VaultProcessViewingIdentity>,
-    other_identity: Option<Arc<VaultProcessViewingIdentity>>,
     authorization: Arc<HiddenAuthorization>,
 }
 
@@ -173,6 +187,11 @@ pub(super) struct ViewingOwner {
     locked_hidden_close: Option<(u64, Zeroizing<[u8; HANDLE_BYTES]>)>,
     export_worker_claims: usize,
     pub(super) round: round_api::RoundRuntime,
+    auto_lock: auto_lock::AutoLock,
+    private_work: private_work::Registry,
+    session_control: session::SessionControl,
+    privacy_cover: privacy::PrivacyCover,
+    presentation: presentation::Presentation,
 }
 
 #[derive(Clone)]
@@ -405,6 +424,11 @@ pub(super) fn cleanup_if_poisoned() -> bool {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let retired_session = std::mem::take(&mut session.state);
     let mut retired_viewing = std::mem::take(&mut *viewing);
+    // Cleanup may retire secrets, but cannot erase exact work receipts or faults.
+    viewing.private_work = std::mem::take(&mut retired_viewing.private_work);
+    viewing.session_control = std::mem::take(&mut retired_viewing.session_control);
+    viewing.privacy_cover = std::mem::take(&mut retired_viewing.privacy_cover);
+    viewing.presentation = std::mem::take(&mut retired_viewing.presentation);
     viewing.generation = retired_viewing.generation.wrapping_add(1);
     // Worker drops release payloads before these counts. Keep them to avoid
     // underflow or a false drain claim while poisoned workers are unwinding.
@@ -433,7 +457,7 @@ fn expire_base(owner: &mut ViewingOwner, now: Instant) -> bool {
 }
 
 pub(super) fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcessViewingIdentity>> {
-    if owner.wallet_transition {
+    if owner.wallet_transition || owner.session_control.admission_blocked() {
         return None;
     }
     owner
@@ -443,12 +467,30 @@ pub(super) fn selected_identity(owner: &ViewingOwner) -> Option<Arc<VaultProcess
         .or_else(|| owner.base_ready.as_ref().map(Arc::clone))
 }
 
+/// Keep recovery admission serialized with the session fence until its draft
+/// is installed. The body acquires Session, then Draft; it performs no derivation.
+pub(super) fn with_recovery_admission<T>(
+    body: impl FnOnce() -> Result<T, VaultNativeStatus>,
+) -> Result<T, VaultNativeStatus> {
+    let mut owner = healthy_lock()?;
+    if owner.session_control.admission_blocked() {
+        return Err(VaultNativeStatus::Pending);
+    }
+    let result = body();
+    if result.is_ok() {
+        owner.session_control.recovery_admitted();
+    }
+    drop(owner);
+    result
+}
+
 pub(super) fn selection_mutation_pending(owner: &ViewingOwner) -> bool {
     selection_transition_pending(owner) || network::mutation_pending(owner)
 }
 
 pub(super) fn selection_transition_pending(owner: &ViewingOwner) -> bool {
-    owner.wallet_transition
+    owner.session_control.admission_blocked()
+        || owner.wallet_transition
         || owner.pending.is_some()
         || owner.pending_hidden.is_some()
         || owner.closing_hidden.is_some()
@@ -474,7 +516,7 @@ pub(super) fn selected_authorization_claim(
     generation: u64,
 ) -> Result<SelectedAuthorizationClaim, VaultNativeStatus> {
     crate::ensure_custody_healthy()?;
-    if network::mutation_pending(owner) {
+    if network::mutation_pending(owner) || owner.session_control.admission_blocked() {
         return Err(VaultNativeStatus::Pending);
     }
     #[cfg(test)]
@@ -686,6 +728,150 @@ pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
     invalidate_viewing(None, false)
 }
 
+fn begin_invalidation(
+    owner: &mut ViewingOwner,
+    session: &mut SessionOwner,
+    switch_epoch: Option<u64>,
+    wallet_lock: bool,
+    bump_wallet_epoch: bool,
+) -> Result<round_api::RoundRetirementTransaction, VaultNativeStatus> {
+    if !wallet_lock {
+        owner.locked_hidden_close = None;
+    }
+    if let Some(epoch) = switch_epoch {
+        if owner.session_control.lock_pending()
+            || !owner.wallet_transition
+            || owner.wallet_epoch != epoch
+        {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+    } else {
+        owner.wallet_addition = None;
+        owner.wallet = None;
+        owner.wallet_identity = None;
+        if bump_wallet_epoch {
+            owner.wallet_epoch = owner
+                .wallet_epoch
+                .checked_add(1)
+                .ok_or(VaultNativeStatus::Internal)?;
+        }
+        owner.wallet_transition = false;
+    }
+    round_api::preflight_lifecycle_retirement(owner, session)?;
+    network::invalidate_active(owner);
+    let changed = owner.pending.is_some()
+        || owner.base_ready.is_some()
+        || owner.pending_hidden.is_some()
+        || owner.active_hidden.is_some();
+    owner.pending = None;
+    owner.base_ready = None;
+    owner.wallet_identity = None;
+    if let Some(pending) = owner.pending_hidden.take()
+        && pending
+            .authorization
+            .as_ref()
+            .is_some_and(|value| Arc::strong_count(value) != 1)
+    {
+        owner.closing_hidden = Some(ClosingHiddenContext {
+            token: Zeroizing::new([0; HANDLE_BYTES]),
+            authorization: pending.authorization,
+            identity: pending.staged,
+            kind: ClosingKind::FullInvalidation,
+            round_closing: None,
+        });
+    }
+    if let Some(active) = owner.active_hidden.take() {
+        owner.closing_hidden = Some(ClosingHiddenContext {
+            token: if wallet_lock {
+                active.token
+            } else {
+                Zeroizing::new([0; HANDLE_BYTES])
+            },
+            authorization: Some(active.authorization),
+            identity: Some(active.identity),
+            kind: if wallet_lock {
+                ClosingKind::WalletLockClose
+            } else {
+                ClosingKind::FullInvalidation
+            },
+            round_closing: None,
+        });
+    }
+    if let Some(closing) = owner.closing_hidden.as_mut() {
+        if wallet_lock
+            && matches!(
+                closing.kind,
+                ClosingKind::ContextClose | ClosingKind::WalletLockClose
+            )
+        {
+            closing.kind = ClosingKind::WalletLockClose;
+        } else {
+            closing.token.zeroize();
+            closing.kind = ClosingKind::FullInvalidation;
+        }
+    }
+    if changed {
+        owner.generation = owner.generation.wrapping_add(1);
+    }
+    let retirement = round_api::begin_lifecycle_retirement(owner, session)?;
+    let expected = retirement.identity();
+    if let Some(closing) = owner.closing_hidden.as_mut() {
+        closing.round_closing = expected;
+    }
+    if !retirement.has_detached_payload() {
+        session.state = SessionState::Idle;
+    }
+    Ok(retirement)
+}
+
+fn finish_invalidation(
+    owner: &mut ViewingOwner,
+    retirement: round_api::RoundRetirementReceipt,
+    switch_epoch: Option<u64>,
+) -> Result<VaultNativeStatus, VaultNativeStatus> {
+    if owner.pending.is_some()
+        || owner.base_ready.is_some()
+        || owner.pending_hidden.is_some()
+        || owner.active_hidden.is_some()
+        || switch_epoch.is_some_and(|epoch| !owner.wallet_transition || owner.wallet_epoch != epoch)
+    {
+        return Err(VaultNativeStatus::ViewingStale);
+    }
+    let pending = retirement.had_detached_payload()
+        || if switch_epoch.is_some() {
+            // This exact switch may contain its own new-wallet ACK material;
+            // only other workers belong to the outgoing drain.
+            crate::wallet_api::other_workers_pending_for_switch()
+        } else {
+            crate::wallet_api::workers_pending()
+        }
+        || owner.wallet_worker.strong_count() != 0
+        || owner.export_worker_claims != 0
+        || owner.round.worker_count() != 0
+        || !retirement.finish_lifecycle(owner);
+    if pending {
+        return Ok(VaultNativeStatus::Pending);
+    }
+    if owner
+        .closing_hidden
+        .as_ref()
+        .is_some_and(ClosingHiddenContext::has_claims)
+    {
+        return Ok(VaultNativeStatus::Pending);
+    }
+    if let Some(closing) = owner.closing_hidden.take()
+        && closing.kind == ClosingKind::WalletLockClose
+    {
+        // Only a completed command-6 Lock confirms this exact close. The
+        // generation makes its acknowledgement unusable by a successor.
+        owner.locked_hidden_close = Some((owner.generation, closing.token));
+    }
+    owner
+        .session_control
+        .superseding_drain_finished(owner.generation);
+    Ok(VaultNativeStatus::Ok)
+}
+
 fn invalidate_viewing(switch_epoch: Option<u64>, wallet_lock: bool) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
     if cleanup_if_poisoned() {
@@ -693,127 +879,18 @@ fn invalidate_viewing(switch_epoch: Option<u64>, wallet_lock: bool) -> VaultNati
     }
     catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-        let mut owner = healthy_lock()?;
-        let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-        if !wallet_lock {
-            owner.locked_hidden_close = None;
-        }
-        if let Some(epoch) = switch_epoch {
-            if !owner.wallet_transition || owner.wallet_epoch != epoch {
-                return Err(VaultNativeStatus::ViewingStale);
-            }
-        } else {
-            owner.wallet_addition = None;
-            owner.wallet = None;
-            owner.wallet_identity = None;
-            owner.wallet_epoch = owner
-                .wallet_epoch
-                .checked_add(1)
-                .ok_or(VaultNativeStatus::Internal)?;
-            owner.wallet_transition = false;
-        }
-        round_api::preflight_lifecycle_retirement(&owner, &session)?;
-        network::invalidate_active(&mut owner);
-        let changed = owner.pending.is_some()
-            || owner.base_ready.is_some()
-            || owner.pending_hidden.is_some()
-            || owner.active_hidden.is_some();
-        owner.pending = None;
-        owner.base_ready = None;
-        owner.wallet_identity = None;
-        if let Some(pending) = owner.pending_hidden.take()
-            && pending
-                .authorization
-                .as_ref()
-                .is_some_and(|value| Arc::strong_count(value) != 1)
-        {
-            owner.closing_hidden = Some(ClosingHiddenContext {
-                token: Zeroizing::new([0; HANDLE_BYTES]),
-                authorization: pending.authorization,
-                identity: pending.staged,
-                kind: ClosingKind::FullInvalidation,
-                round_closing: None,
-            });
-        }
-        if let Some(active) = owner.active_hidden.take() {
-            owner.closing_hidden = Some(ClosingHiddenContext {
-                token: if wallet_lock {
-                    active.token
-                } else {
-                    Zeroizing::new([0; HANDLE_BYTES])
-                },
-                authorization: Some(active.authorization),
-                identity: Some(active.identity),
-                kind: if wallet_lock {
-                    ClosingKind::WalletLockClose
-                } else {
-                    ClosingKind::FullInvalidation
-                },
-                round_closing: None,
-            });
-        }
-        if let Some(closing) = owner.closing_hidden.as_mut() {
-            if wallet_lock
-                && matches!(
-                    closing.kind,
-                    ClosingKind::ContextClose | ClosingKind::WalletLockClose
-                )
-            {
-                closing.kind = ClosingKind::WalletLockClose;
-            } else {
-                closing.token.zeroize();
-                closing.kind = ClosingKind::FullInvalidation;
-            }
-        }
-        if changed {
-            owner.generation = owner.generation.wrapping_add(1);
-        }
-        let retirement = round_api::begin_lifecycle_retirement(&mut owner, &mut session)?;
-        let expected = retirement.identity();
-        if let Some(closing) = owner.closing_hidden.as_mut() {
-            closing.round_closing = expected;
-        }
-        if !retirement.has_detached_payload() {
-            session.state = SessionState::Idle;
-        }
-        drop(session);
-        drop(owner);
+        let retirement = {
+            let mut owner = healthy_lock()?;
+            let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
+            begin_invalidation(&mut owner, &mut session, switch_epoch, wallet_lock, true)?
+        };
         #[cfg(test)]
         round_api::pause_before_lifecycle_retirement_drop_for_test();
         let retirement = retirement.release();
         #[cfg(test)]
         round_api::pause_before_lifecycle_final_fence_for_test();
         let mut owner = healthy_lock()?;
-        let pending = retirement.had_detached_payload()
-            || if switch_epoch.is_some() {
-                // This exact switch may contain its own new-wallet ACK material;
-                // only other workers belong to the outgoing drain.
-                crate::wallet_api::other_workers_pending_for_switch()
-            } else {
-                crate::wallet_api::workers_pending()
-            }
-            || owner.wallet_worker.strong_count() != 0
-            || owner.export_worker_claims != 0
-            || owner.round.worker_count() != 0
-            || !retirement.finish_lifecycle(&mut owner);
-        if pending {
-            return Ok(VaultNativeStatus::Pending);
-        }
-        if owner
-            .closing_hidden
-            .as_ref()
-            .is_some_and(ClosingHiddenContext::has_claims)
-        {
-            return Ok(VaultNativeStatus::Pending);
-        }
-        if let Some(closing) = owner.closing_hidden.take()
-            && closing.kind == ClosingKind::WalletLockClose
-        {
-            // Only a completed command-6 Lock confirms this exact close. The
-            // generation makes its acknowledgement unusable by a successor.
-            owner.locked_hidden_close = Some((owner.generation, closing.token));
-        }
-        Ok(VaultNativeStatus::Ok)
+        finish_invalidation(&mut owner, retirement, switch_epoch)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))
     .unwrap_or_else(|status| status)

@@ -73,6 +73,7 @@ void main() {
     final result = AppController(
       signer,
       vaultService: vault,
+
       credentialOperations: const TerminalCredentialRunner(),
       retirementService: retirement,
       passphraseService: PassphraseFake(),
@@ -171,7 +172,8 @@ void main() {
         app = AppController(
           signer,
           vaultService: vault,
-          passphraseService: PassphraseFake(),
+
+          passphraseService: PassphraseFake(sessions: vault.sessions),
           credentialOperations: credentials,
         );
         addTearDown(() async {

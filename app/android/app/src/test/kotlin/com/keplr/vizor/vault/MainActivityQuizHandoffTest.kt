@@ -27,7 +27,7 @@ class MainActivityQuizHandoffTest {
     @Before fun bindBridge() { LockTestDictionaryBridge.__staticInitializer__() }
 
     private class Fixture(choiceFailure: VaultFailureCode? = null) : AutoCloseable {
-        val controller = Robolectric.buildActivity(MainActivity::class.java)
+        val controller = testMainActivityController()
         val activity = controller.get()
         val root = FrameLayout(activity)
         val checked = CheckedRecoverySetup()
