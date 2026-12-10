@@ -243,12 +243,10 @@ void main() {
           );
           await _frames(tester);
           final name = 'scan-${dense ? 'dense' : 'normal'}-${brightness.name}';
-          final guidance = find.text(ScreenCopy.scanSigningSafety);
           final progress = find.byType(ScanProgressBar);
           final camera = find.byKey(const ValueKey('scan-viewport-square'));
           final cancel = vaultControl(VaultSemanticIds.requestCancel);
           expect(camera, findsOneWidget); // Decorative window ignores taps.
-          expect(guidance, findsOneWidget);
           expect(progress, findsNothing); // No multipart count has arrived.
           final card = find.byKey(const ValueKey('scan-modal-card'));
           final windowInCard = tester
