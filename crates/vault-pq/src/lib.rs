@@ -45,7 +45,7 @@ use zcash_address::{
 use zcash_primitives::transaction::{
     Transaction,
     fees::zip317::{GRACE_ACTIONS, P2PKH_STANDARD_OUTPUT_SIZE},
-    pq::pczt::KeyOrigin,
+    pq::pczt::{KeyOrigin, ParseError},
     v7::PqTxOut,
 };
 use zcash_protocol::{
@@ -536,7 +536,16 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
         Error::WrongNetwork => PqError::WrongNetwork,
         Error::InvalidExpiryHeight => PqError::ExpiryOutOfRange,
         Error::Inactive => PqError::ExpiresBeforeActivation,
-        Error::DuplicateInput => PqError::Outpoint,
+        Error::DuplicateInput
+        | Error::InvalidPq(ParseError::NullPrevout | ParseError::DuplicatePrevout(_)) => {
+            PqError::Outpoint
+        }
+        // Preflight refuses any other scope first, with the same error.
+        Error::InvalidPq(ParseError::InvalidKeyOrigin) | Error::UnsupportedKeyScope => {
+            PqError::KeyOrigin
+        }
+        // Raised by `verify_spent_coins`, whose every refusal is a funding error.
+        Error::CoinbaseTransparentOutput => PqError::Funding,
         Error::InvalidAmounts => PqError::Amounts,
         Error::InvalidVersion
         | Error::UnsupportedLockTime
@@ -773,4 +782,49 @@ fn review_hash(
         hash.update(output.address.as_bytes());
     }
     Ok(ReviewHash::new(hash.finalize().into()))
+}
+
+#[cfg(test)]
+mod upstream_vectors {
+    use zakura_pq_keys::PqProvisioningSigner as _;
+
+    use super::*;
+
+    /// Index, public key and commitment for account 0 of the public seed 00..1f, from the
+    /// wallet recovery vectors at zakura-core/wallet-libraries fcfa779f
+    /// (`librustzcash/zcash_client_backend/src/pq_transparent/bonsai_recovery_vectors.txt`,
+    /// regular Bonsai, zpq-blake2-160 0.4.0-rc.2). Testnet and Regtest share these keys.
+    const VECTORS: [(u32, &str, &str); 2] = [
+        (
+            0,
+            "59affd5a6017040de78affbbbfbf0fa6e7e348b33d674ce52ac5d1bc5f75a3daf42b8dcaca7763e6",
+            "6ae42241229eec55adbbbad833c7fbd1fb71a817f43fb4da53b4f38231eb701f",
+        ),
+        (
+            3,
+            "a3aac3f4eee00489d1969dbb654bbdfb03e302f1e626092754c83db6bbb3a411f8c7e834b864d7b2",
+            "72c62c56ddb4f41fe367208521b234aca233494ad1df7888b2fc005491e68c99",
+        ),
+    ];
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn keys_and_commitments_match_the_wallet_recovery_vectors() {
+        let seed = SecretVec::new((0..32).collect());
+        for (index, public_key, key_commitment) in VECTORS {
+            let range = PqKeyIndex::new(index).unwrap()..PqKeyIndex::new(index + 1).unwrap();
+            let (_, keys) = signer(&seed)
+                .unwrap()
+                .provision_keys(AccountId::ZERO, PqKeyPolicy::first_slice(), range)
+                .unwrap();
+            assert_eq!(hex(&keys[0].public_key), public_key);
+            assert_eq!(
+                hex(&commitment(&keys[0].public_key).unwrap()),
+                key_commitment
+            );
+        }
+    }
 }
