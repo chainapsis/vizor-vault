@@ -1057,7 +1057,7 @@ final class SharedSpendTests: XCTestCase {
         let owner = try! gate.reserveOwner()
         let held = publicKeys ? parseRustSchemaTwoRound(keys, binding: binding)!
           : roundReview(operationId: digest, roundIndex: 0)
-        let coordinator = IOSSigningRoundCoordinator(
+        let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           now: { 100 }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
           review: { _, _, _, completion in completion(.success((held, self.roundLifetime(now: 100)))) },
           finish: { _, _, _, _, _, _, completion in finishCompletion = completion },
