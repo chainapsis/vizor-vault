@@ -203,6 +203,7 @@ fn method(value: &str) -> Option<Method> {
         "revealAccount"
         | "revealReceiveAddress"
         | "revealQuantumSafeAddress"
+        | "revealQuantumSafeAccount"
         | "startUnifiedScan"
         | "startSigningScan"
         | "startVaultAddressScan" => Some(Method::Start),
