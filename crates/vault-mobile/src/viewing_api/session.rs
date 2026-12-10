@@ -87,7 +87,7 @@ pub(super) struct SessionControl {
     lock_receipt: Option<(u64, u64, u64)>,
     close: Option<CloseRequest>,
     close_receipt: Option<CloseReceipt>,
-    cleanup_fault: bool,
+    cleanup_faults: u32,
     admissions: Vec<u64>,
 }
 
@@ -120,14 +120,28 @@ impl SessionControl {
     }
 
     pub(super) fn report_cleanup_fault(&mut self) {
-        if !self.cleanup_fault {
-            self.cleanup_fault = true;
+        self.report_work_fault(private_work::UNATTRIBUTED);
+    }
+
+    pub(super) fn report_work_fault(&mut self, mask: u32) {
+        let faults = self.cleanup_faults | mask;
+        if faults != self.cleanup_faults {
+            self.cleanup_faults = faults;
             self.touch();
         }
     }
 
     pub(super) fn cleanup_faulted(&self) -> bool {
-        self.cleanup_fault
+        self.cleanup_faults != 0
+    }
+
+    pub(super) fn cleanup_faults(&self) -> u32 {
+        self.cleanup_faults
+    }
+
+    #[cfg(test)]
+    pub(super) fn reset_work_faults_for_test(&mut self) {
+        self.cleanup_faults = 0;
     }
     pub(super) fn recovery_admitted(&mut self) {
         // A fresh recovery owner supersedes an undelivered old Lock receipt.
@@ -151,7 +165,7 @@ impl SessionControl {
     }
 
     pub(super) fn admission_blocked(&self) -> bool {
-        self.lock_pending || self.close.is_some() || self.cleanup_fault
+        self.lock_pending || self.close.is_some() || self.cleanup_faulted()
     }
 
     pub(super) fn lock_pending(&self) -> bool {
@@ -159,7 +173,7 @@ impl SessionControl {
     }
 
     pub(super) fn lock_or_fault(&self) -> bool {
-        self.lock_pending || self.cleanup_fault
+        self.lock_pending || self.cleanup_faulted()
     }
 
     fn fence(&mut self) {
@@ -235,7 +249,7 @@ impl SessionControl {
     }
 
     fn fail_close(&mut self, generation: u64) {
-        self.cleanup_fault = true;
+        self.report_cleanup_fault();
         self.finish_close(generation, VaultNativeStatus::Internal);
     }
 
@@ -267,7 +281,7 @@ fn result(
     if owner.wallet_transition {
         flags |= SESSION_SWITCH_PENDING;
     }
-    if control.cleanup_fault {
+    if control.cleanup_faulted() {
         flags |= SESSION_CLEANUP_FAULT;
     }
     VaultSessionTransitionResult {
@@ -405,7 +419,7 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
 fn request_close(now: u64) -> Result<(u64, bool), VaultNativeStatus> {
     let _gate = crate::wallet_api::transition_gate()?;
     let mut owner = healthy_lock()?;
-    if owner.session_control.cleanup_fault {
+    if owner.session_control.cleanup_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     if let Some(close) = owner.session_control.close.as_ref() {
@@ -595,7 +609,12 @@ pub(super) fn lock_once() -> VaultNativeStatus {
     // Join a managed OS/user Lock when present; otherwise retain the primitive
     // retirement contract (new publication still waits for its real claims).
     let managed = match healthy_lock() {
-        Ok(owner) => owner.session_control.lock_pending,
+        Ok(mut owner) => {
+            owner
+                .private_work
+                .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
+            owner.session_control.lock_pending
+        }
         Err(status) => return status,
     };
     if !managed {
@@ -698,6 +717,11 @@ pub extern "C" fn vault_session_transition(
                 let mut owner = healthy_lock()?;
                 let switching = owner.wallet_transition;
                 let generation = owner.generation;
+                if matches!(event, SESSION_LOCK_FENCE | SESSION_LOCK_CLAIM) {
+                    owner
+                        .private_work
+                        .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
+                }
                 let control = &mut owner.session_control;
                 match event {
                     SESSION_LOCK_FENCE => {
@@ -725,7 +749,7 @@ pub extern "C" fn vault_session_transition(
                             control.admissions.swap_remove(index);
                             Ok((0, false))
                         } else {
-                            control.cleanup_fault = true;
+                            control.report_cleanup_fault();
                             Err(VaultNativeStatus::InvalidHandle)
                         }
                     }
@@ -738,7 +762,7 @@ pub extern "C" fn vault_session_transition(
                     }
                     SESSION_CLEANUP_FAILED => {
                         control.fail_close(generation);
-                        control.cleanup_fault = true;
+                        control.report_cleanup_fault();
                         Err(VaultNativeStatus::Internal)
                     }
                     _ => unreachable!("validated session command"),

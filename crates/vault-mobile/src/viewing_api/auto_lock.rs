@@ -231,7 +231,23 @@ pub extern "C" fn vault_auto_lock_event(
             return VaultAutoLockResult::fail_closed(VaultNativeStatus::Internal);
         }
         match owner().lock() {
-            Ok(mut owner) => owner.auto_lock.apply(event, now_ms, device_safe).into(),
+            Ok(mut owner) => {
+                let decision = owner.auto_lock.apply(event, now_ms, device_safe);
+                match event {
+                    AutoLockEvent::Active if device_safe && !decision.background => {
+                        owner.private_work.active()
+                    }
+                    AutoLockEvent::Inactive => owner.private_work.inactive(),
+                    AutoLockEvent::Background { .. } => owner.private_work.background(),
+                    _ => {}
+                }
+                if decision.lock {
+                    owner
+                        .private_work
+                        .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
+                }
+                decision.into()
+            }
             Err(_) => VaultAutoLockResult::fail_closed(VaultNativeStatus::Internal),
         }
     })

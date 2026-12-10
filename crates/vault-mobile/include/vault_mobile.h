@@ -102,7 +102,19 @@ uint32_t vault_one_time_address_verification_policy_set(uint32_t enabled);
  * bit 0 unattributed); a nonzero fault mask refuses private work and no entry
  * point clears it. */
 #define VAULT_WORK_ADDRESS_SCAN 1u
+#define VAULT_WORK_SECRET_REVEAL 2u
+#define VAULT_WORK_SIGNING_ROUND 3u
+#define VAULT_WORK_UNIFIED_SCAN 4u
+#define VAULT_WORK_CREDENTIAL 5u
+#define VAULT_WORK_SETUP 6u
+#define VAULT_WORK_PHASE_PRIVATE 1u
+#define VAULT_WORK_PHASE_RETAINED 2u
+#define VAULT_WORK_RETIRE_INACTIVE 1u
+#define VAULT_WORK_RETIRE_BACKGROUND 2u
+#define VAULT_WORK_RETIRE_LOCK 3u
 uint64_t vault_work_begin(uint32_t kind);
+uint32_t vault_work_phase(uint64_t ticket, uint32_t phase);
+uint32_t vault_work_retirement(uint64_t ticket);
 uint32_t vault_work_end(uint64_t ticket);
 uint32_t vault_work_fault(uint32_t kind);
 uint32_t vault_work_faults(void);

@@ -866,8 +866,7 @@ class AppController extends ChangeNotifier {
     _session = state;
     _sessionChanges.add(state);
     final command = _privateOwner.current?.kind;
-    if (state.selection == SessionSelection.locking &&
-        command == PrivateOperationKind.retirement) {
+    if (state.selection == SessionSelection.locking) {
       _retirementAttempt?.selectionRetired = true;
     }
     final ownsTransition = const {
@@ -932,7 +931,7 @@ class AppController extends ChangeNotifier {
         (command != PrivateOperationKind.walletLock ||
             (_additionTransferInFlight &&
                 state.selection == SessionSelection.locking)) &&
-        command != PrivateOperationKind.retirement) {
+        _retirementAttempt == null) {
       if (_preservesPreparationSettings) {
         _preparationSettingsVisit!.selectionRetired = true;
         _finishPreparationSettingsVisit();
@@ -955,6 +954,7 @@ class AppController extends ChangeNotifier {
       }
     }
     _discardClosedSessionRequestNotice();
+    _reconcileRetirementAfterSelection();
     notifyListeners();
     if (_active &&
         _pendingInventory != null &&
@@ -3836,10 +3836,7 @@ class AppController extends ChangeNotifier {
       _finishPreparationSettingsVisit();
     }
     if (state == AppLifecycleState.resumed) {
-      if (_retirementAttempt case final attempt?
-          when attempt.receipt == null && attempt.selectionRetired) {
-        unawaited(_queryRetirement(attempt));
-      }
+      _reconcileRetirementAfterSelection(resumed: true);
     }
     if (const {
           AppLifecycleState.hidden,
@@ -4577,6 +4574,23 @@ class AppController extends ChangeNotifier {
       }
     }());
     return done.future;
+  }
+
+  void _reconcileRetirementAfterSelection({bool resumed = false}) {
+    final attempt = _retirementAttempt;
+    if (_disposed ||
+        !_active ||
+        attempt == null ||
+        !attempt.selectionRetired ||
+        attempt.cancellation != null ||
+        (!resumed && attempt.task != null)) {
+      return;
+    }
+    // An unconfirmed launch can release its Dart lease while the native exact
+    // receipt remains outstanding. Reattach its consumer before querying;
+    // recording a later receipt alone cannot restart the completed task.
+    if (attempt.task == null) unawaited(_awaitRetirement(attempt));
+    if (attempt.receipt == null) unawaited(_queryRetirement(attempt));
   }
 
   Future<void> _awaitRetirement(_RetirementAttempt attempt) {

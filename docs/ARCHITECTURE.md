@@ -698,11 +698,31 @@ cleanup. Registration is bounded
 to 16 concurrent tickets. A failed registration refuses the operation and
 retires any already-acquired lease.
 
-Unknown end tickets and uncertain cleanup latch a process-sticky Rust fault;
+The registry records address scans, secret reveals, signing rounds, unified
+scans, captured credential operations and setup. Native reports an actual
+private or retained phase. Address/reveal work cannot claim retention. Rust
+marks private work retired on transient inactivity, every kind on actual
+background (including grace), and every kind at the existing Lock fence.
+Foreground never revives retired tickets. An inactive process or a pending
+session fence refuses new registrations. Registration does not grant custody
+or wallet-context admission.
+
+Retirement is an instruction for the exact native owner, not cleanup proof.
+`vault_work_retirement` returns its reason; native must destroy/retire its
+actual resources outside the viewing mutex, then call `vault_work_end` with
+the exact ticket. Retired tickets still count in `vault_work_pending` until
+that acknowledgement. Phase updates cannot revive a retired ticket.
+An owner entering a private phase while inactive is retired immediately and
+receives a stale result, rather than publishing private content behind an old
+retained phase.
+
+Unknown end tickets and uncertain cleanup share the session's process-sticky Rust fault;
 new registrations are refused even after the old native owner is replaced.
 Lock, viewing invalidation and terminal poisoned-secret cleanup preserve these
 receipts and faults. The registry's pending mask does not attest camera or
 callback drain. Existing capture records and storage-root uses separately join
 that asynchronous debt and the hidden acknowledgement before release. Camera
 debt and other feature owners retain their existing cleanup and lifecycle
-admission until their registrations move into this owner.
+admission until their registrations move into this owner. Receive-address
+verification is currently wired to registration/end; the other native owners
+have not yet adopted the new kind/phase/retirement interface.
