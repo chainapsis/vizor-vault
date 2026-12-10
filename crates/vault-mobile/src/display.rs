@@ -325,21 +325,21 @@ fn response_geometry(
         drop(frame);
         drop(fragment);
     }
-    if fragment_count > 1 {
-        // The last repair frame has the longest sequence number, so none is larger.
-        for _ in 1..fragment_count {
-            drop(Zeroizing::new(
-                encoder
-                    .next_fragment()
-                    .map_err(|_| StableError::TransportLimit)?,
-            ));
-        }
-        let last = Zeroizing::new(
+    // A repair frame's text grows only with its sequence number, so the one with the largest
+    // is the widest that playback shows.
+    let widest = encoder
+        .repair_tail(primary_repair_budget(canonical_bytes))
+        .map_err(|_| StableError::TransportLimit)?
+        .into_iter()
+        .max()
+        .filter(|sequence| *sequence as usize > fragment_count);
+    if let Some(sequence) = widest {
+        let fragment = Zeroizing::new(
             encoder
-                .next_fragment()
+                .fragment_with_sequence(sequence)
                 .map_err(|_| StableError::TransportLimit)?,
         );
-        max_side = max_side.max(signing_round_qr_frame(&last)?.side);
+        max_side = max_side.max(signing_round_qr_frame(&fragment)?.side);
     }
     drop(encoder);
     // Diagnostic sum only. Round presentation retains one derived frame at a
@@ -400,35 +400,48 @@ pub(crate) fn pq_response_display(
     Ok(Zeroizing::new(bytes))
 }
 
-/// Maps an indexed display slot to its piece size, its cycle's length and the frame's
-/// position from the encoder, without changing the primary cycle's indices or the
-/// response handle. Equal-sized single cycles are omitted. Repair frames for the primary
-/// cycle follow the cycles; the coarser ones have none, to stay within the unique
-/// fragments that a receiver admits.
+/// The density cycles of a response in display order, as piece size and frame count. Equal-sized
+/// cycles are omitted, and so is any beyond the fragment cap.
+fn response_cycles(canonical_bytes: usize) -> impl Iterator<Item = (usize, usize)> {
+    let mut previous_count = 0;
+    [SPEND_RESPONSE_FRAGMENT_BYTES, 200, 100]
+        .into_iter()
+        .map(move |piece_size| (piece_size, canonical_bytes.div_ceil(piece_size)))
+        .take_while(|(_, count)| *count <= vault_protocol::MAX_FRAGMENT_COUNT as usize)
+        .filter(move |(_, count)| {
+            let larger = *count > previous_count;
+            previous_count = previous_count.max(*count);
+            larger
+        })
+}
+
+/// The unique repair frames that the primary playback may show: the fragments that one receiver
+/// admits, less every frame of the cycles. All of a response's frames then fit one scan, even
+/// across a density change.
+fn primary_repair_budget(canonical_bytes: usize) -> usize {
+    let cycles: usize = response_cycles(canonical_bytes)
+        .map(|(_, count)| count)
+        .sum();
+    vault_protocol::MAX_UNIQUE_FRAGMENTS.saturating_sub(cycles)
+}
+
+/// Maps an indexed display slot to its piece size, its cycle's length and the frame's position
+/// in that cycle's playback, without changing the primary cycle's indices or the response handle.
+/// The primary playback continues after the cycles with the encoder's repair tail, at positions
+/// from the primary frame count; the coarser cycles have none.
 pub(crate) fn signing_round_response_slot(
     canonical_bytes: usize,
     mut index: usize,
 ) -> Option<(usize, usize, usize)> {
-    let mut previous_count = 0;
-    for piece_size in [SPEND_RESPONSE_FRAGMENT_BYTES, 200, 100] {
-        let count = canonical_bytes.div_ceil(piece_size);
-        if count > vault_protocol::MAX_FRAGMENT_COUNT as usize {
-            break;
+    for (piece_size, count) in response_cycles(canonical_bytes) {
+        if index < count {
+            return Some((piece_size, count, index));
         }
-        if count > previous_count {
-            if index < count {
-                return Some((piece_size, count, index));
-            }
-            index -= count;
-            previous_count = count;
-        }
+        index -= count;
     }
     let primary = canonical_bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
-    (primary > 1 && index < primary).then_some((
-        SPEND_RESPONSE_FRAGMENT_BYTES,
-        primary,
-        primary + index,
-    ))
+    let tail = vault_protocol::repair_tail_len(primary, primary_repair_budget(canonical_bytes));
+    (index < tail).then_some((SPEND_RESPONSE_FRAGMENT_BYTES, primary, primary + index))
 }
 
 pub(crate) fn signing_round_response_frame(
@@ -466,27 +479,31 @@ fn response_frame(
     index: usize,
     encoder: ResponseEncoder<'_>,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    let (piece_size, count, index) = signing_round_response_slot(expected.canonical_bytes, index)
-        .ok_or(StableError::InvalidInput)?;
-    let mut encoder = encoder(piece_size).map_err(|_| StableError::TransportLimit)?;
+    let (piece_size, count, position) =
+        signing_round_response_slot(expected.canonical_bytes, index)
+            .ok_or(StableError::InvalidInput)?;
+    let encoder = encoder(piece_size).map_err(|_| StableError::TransportLimit)?;
     if encoder.fragment_count() != count {
         return Err(StableError::TransportLimit);
     }
-    for current in 0..=index {
-        let fragment = Zeroizing::new(
-            encoder
-                .next_fragment()
-                .map_err(|_| StableError::TransportLimit)?,
-        );
-        if current == index {
-            let frame = signing_round_qr_frame(&fragment)?;
-            if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
-                return Err(StableError::TransportLimit);
-            }
-            return Ok(frame);
-        }
+    let sequence = match position.checked_sub(count) {
+        None => u32::try_from(position + 1).map_err(|_| StableError::TransportLimit)?,
+        Some(repair) => *encoder
+            .repair_tail(primary_repair_budget(expected.canonical_bytes))
+            .map_err(|_| StableError::TransportLimit)?
+            .get(repair)
+            .ok_or(StableError::TransportLimit)?,
+    };
+    let fragment = Zeroizing::new(
+        encoder
+            .fragment_with_sequence(sequence)
+            .map_err(|_| StableError::TransportLimit)?,
+    );
+    let frame = signing_round_qr_frame(&fragment)?;
+    if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
+        return Err(StableError::TransportLimit);
     }
-    Err(StableError::TransportLimit)
+    Ok(frame)
 }
 
 fn qr_frames_from_encoder(
@@ -572,16 +589,24 @@ mod tests {
                 Some((size, count, count - 1))
             );
         }
-        // Then repair frames for the first one.
-        for index in 0..22 {
+        // Then the primary playback continues: one primary frame in every three, with 42
+        // repair frames between them.
+        assert_eq!(primary_repair_budget(bytes), 42);
+        for index in 0..63 {
             assert_eq!(
                 signing_round_response_slot(bytes, 214 + index),
                 Some((600, 22, 22 + index))
             );
         }
-        assert_eq!(signing_round_response_slot(bytes, 236), None);
-        // A receiver admits all of them in one scan.
-        const { assert!(236 <= vault_protocol::MAX_UNIQUE_FRAGMENTS) };
+        assert_eq!(signing_round_response_slot(bytes, 277), None);
+        // A receiver admits every unique frame of any response in one scan.
+        for bytes in 1..=MAX_SIGNING_ROUND_RESPONSE_BYTES {
+            let primary = bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
+            let cycles: usize = response_cycles(bytes).map(|(_, count)| count).sum();
+            let tail = vault_protocol::repair_tail_len(primary, primary_repair_budget(bytes));
+            let repairs = tail - tail / vault_protocol::repair_interval(primary);
+            assert!(cycles + repairs <= vault_protocol::MAX_UNIQUE_FRAGMENTS);
+        }
 
         // A single frame needs none. Its coarser cycles have 3 and 6 frames.
         assert_eq!(signing_round_response_slot(600, 0), Some((600, 1, 0)));
@@ -589,50 +614,260 @@ mod tests {
         assert_eq!(signing_round_response_slot(600, 10), None);
     }
 
-    #[test]
-    fn repair_frames_replace_any_one_missed_frame() {
-        use std::time::Duration;
-        use vault_protocol::{ReceiveStatus, UrReassembler};
-        let response =
-            signing_round_capacity_fixture(SigningRoundCapacityShape::WiderIndices).response;
-        let geometry = signing_round_response_geometry(&response).unwrap();
-        let mut encoder =
-            UrFragmentEncoder::for_signing_round_response(&response, SPEND_RESPONSE_FRAGMENT_BYTES)
-                .unwrap();
-        let count = encoder.fragment_count();
-        let frames: Vec<_> = (0..2 * count)
-            .map(|_| encoder.next_fragment().unwrap())
+    /// The first slot after the cycles: primary playback continues there.
+    fn repair_slot(canonical_bytes: usize) -> usize {
+        (0..)
+            .find(
+                |slot| match signing_round_response_slot(canonical_bytes, *slot) {
+                    Some((size, count, position)) => {
+                        size == SPEND_RESPONSE_FRAGMENT_BYTES && position >= count
+                    }
+                    None => true,
+                },
+            )
+            .unwrap()
+    }
+
+    fn one_signature_response() -> PqTransparentResponse {
+        use vault_protocol::{
+            AccountCommitment, RequestId,
+            pq_transparent::{PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest},
+        };
+        let request = PqTransparentRequest::new(
+            RequestId::new([0xa5; 32]),
+            NetworkId::Testnet,
+            AccountCommitment::new([0x5a; 32]),
+            &[1],
+            &[&[1]],
+        )
+        .unwrap();
+        let signature = PqInputSignature::new(0, &[0x3c; PQ_SIGNATURE_BYTES]).unwrap();
+        PqTransparentResponse::new(&request, vec![signature]).unwrap()
+    }
+
+    /// Every fragment of one primary playback, checked against the frame that its slot
+    /// shows: the original cycle, then the repair tail after the coarser cycles.
+    fn primary_playback(
+        encoder: &UrFragmentEncoder,
+        geometry: SigningRoundResponseGeometry,
+        frame: &dyn Fn(usize) -> Result<SigningRoundQrFrame, StableError>,
+    ) -> Vec<String> {
+        let count = geometry.fragment_count;
+        let tail_start = repair_slot(geometry.canonical_bytes);
+        let tail = encoder
+            .repair_tail(vault_protocol::MAX_UNIQUE_FRAGMENTS - tail_start)
+            .unwrap();
+        let slots = (0..count).chain(tail_start..tail_start + tail.len());
+        let sequences = (1..=count as u32).chain(tail.iter().copied());
+        let playback: Vec<String> = slots
+            .zip(sequences)
+            .map(|(slot, sequence)| {
+                let fragment = encoder.fragment_with_sequence(sequence).unwrap();
+                let shown = frame(slot).unwrap();
+                let drawn = signing_round_qr_frame(&fragment).unwrap();
+                assert!(*shown.modules == *drawn.modules, "slot {slot}");
+                assert!(shown.side <= geometry.max_side);
+                fragment
+            })
             .collect();
-        for missed in 0..count {
-            let mut receiver = UrReassembler::new_for(UrMessageType::RoundResponse);
-            let received = frames
-                .iter()
-                .enumerate()
-                .filter(|(position, _)| *position != missed)
-                .find_map(
-                    |(position, frame)| match receiver.receive(frame, Duration::ZERO) {
-                        Ok(ReceiveStatus::Complete(message)) => Some((position, message)),
-                        other => {
-                            assert!(matches!(other, Ok(ReceiveStatus::Incomplete { .. })));
-                            None
-                        }
-                    },
-                );
-            let (position, message) = received.expect("complete without the missed frame");
-            assert!(position >= count);
-            assert_eq!(message.encode().unwrap(), response.encode().unwrap());
-        }
-        // Each is shown at its slot, no larger than the metadata says.
-        let slots = (0..).take_while(|index| {
-            signing_round_response_slot(geometry.canonical_bytes, *index).is_some()
+        let end = tail_start + tail.len();
+        assert_eq!(
+            signing_round_response_slot(geometry.canonical_bytes, end),
+            None
+        );
+        assert!(frame(end).is_err());
+        playback
+    }
+
+    /// The sequence number and count in a fragment's header.
+    fn header(fragment: &str) -> (usize, usize) {
+        let (sequence, count) = fragment.split('/').nth(1).unwrap().split_once('-').unwrap();
+        (sequence.parse().unwrap(), count.parse().unwrap())
+    }
+
+    #[test]
+    fn primary_playback_continues_into_scheduled_repair_frames() {
+        let response = one_signature_response();
+        let geometry = pq_transparent_response_geometry(&response).unwrap();
+        let encoder = UrFragmentEncoder::for_pq_transparent_response(
+            &response,
+            SPEND_RESPONSE_FRAGMENT_BYTES,
+        )
+        .unwrap();
+        let playback = primary_playback(&encoder, geometry, &|slot| {
+            pq_transparent_response_frame(&response, geometry, slot)
         });
-        let total = slots.count();
-        for index in total - count..total {
-            let frame = signing_round_response_frame(&response, geometry, index).unwrap();
-            let drawn = signing_round_qr_frame(&frames[count + index - (total - count)]).unwrap();
-            assert_eq!(*frame.modules, *drawn.modules);
+        let count = geometry.fragment_count;
+        assert_eq!(count, 14);
+        // One primary frame in every two, starting again from the first, and repair frames
+        // in between. Their unique fragments, with the cycles, fill one receiver's limit.
+        assert_eq!(playback.len(), count + 246);
+        assert_eq!(header(&playback[count]), (1, count));
+        assert_eq!(header(&playback[count + 2]), (2, count));
+        let mut repairs: Vec<usize> = playback[count..]
+            .iter()
+            .map(|fragment| header(fragment))
+            .inspect(|(_, header_count)| assert_eq!(*header_count, count))
+            .filter_map(|(sequence, _)| (sequence > count).then_some(sequence))
+            .collect();
+        assert_eq!(repairs.len(), 123);
+        assert!(header(&playback[count + 1]).0 > count);
+        repairs.sort_unstable();
+        repairs.dedup();
+        assert_eq!(repairs.len(), 123);
+        assert!(repairs.iter().all(|sequence| *sequence <= 1024));
+        assert_eq!(
+            repair_slot(geometry.canonical_bytes) + repairs.len(),
+            vault_protocol::MAX_UNIQUE_FRAGMENTS
+        );
+    }
+
+    /// Pseudo-random misses from a fixed seed.
+    struct Misses(u64);
+    impl Misses {
+        fn missed(&mut self, rate_percent: u64) -> bool {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % 100 < rate_percent
         }
-        assert!(signing_round_response_frame(&response, geometry, total).is_err());
+    }
+
+    /// Frames received from `start` in a looping playback until the receiver completes,
+    /// skipping those that `missed` drops.
+    fn frames_until_complete<T>(
+        playback: &[String],
+        start: usize,
+        mut missed: impl FnMut(usize) -> bool,
+        mut receive: impl FnMut(&str) -> Option<T>,
+    ) -> (usize, T) {
+        for shown in 1..=4 * playback.len() {
+            let index = (start + shown - 1) % playback.len();
+            if missed(index) {
+                continue;
+            }
+            if let Some(value) = receive(&playback[index]) {
+                return (shown, value);
+            }
+        }
+        panic!("no completion from {start}");
+    }
+
+    #[test]
+    fn the_wallet_receivers_complete_from_repair_frames() {
+        use std::time::Duration;
+        use vault_protocol::{
+            ReassemblyLifetime,
+            pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus},
+            signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
+        };
+
+        let pq = one_signature_response();
+        let pq_geometry = pq_transparent_response_geometry(&pq).unwrap();
+        let pq_encoder =
+            UrFragmentEncoder::for_pq_transparent_response(&pq, SPEND_RESPONSE_FRAGMENT_BYTES)
+                .unwrap();
+        let pq_playback = primary_playback(&pq_encoder, pq_geometry, &|slot| {
+            pq_transparent_response_frame(&pq, pq_geometry, slot)
+        });
+        let round =
+            signing_round_capacity_fixture(SigningRoundCapacityShape::WiderIndices).response;
+        let round_geometry = signing_round_response_geometry(&round).unwrap();
+        let round_encoder =
+            UrFragmentEncoder::for_signing_round_response(&round, SPEND_RESPONSE_FRAGMENT_BYTES)
+                .unwrap();
+        let round_playback = primary_playback(&round_encoder, round_geometry, &|slot| {
+            signing_round_response_frame(&round, round_geometry, slot)
+        });
+
+        // The receivers that Vizor Wallet uses, one per scan.
+        let pq_scan = |playback: &[String], start, missed: &mut dyn FnMut(usize) -> bool| {
+            let mut receiver = PqTransparentReassembler::responses(ReassemblyLifetime::Untimed);
+            frames_until_complete(playback, start, missed, |fragment| {
+                match receiver.receive(fragment, Duration::ZERO).unwrap() {
+                    PqTransparentReceiveStatus::Complete(value) => {
+                        Some(value.encode().unwrap().to_vec())
+                    }
+                    _ => None,
+                }
+            })
+        };
+        let round_scan = |playback: &[String], start, missed: &mut dyn FnMut(usize) -> bool| {
+            let mut receiver = SigningRoundResponseReassembler::new_untimed();
+            frames_until_complete(playback, start, missed, |fragment| {
+                match receiver.receive(fragment, Duration::ZERO).unwrap() {
+                    SigningRoundResponseReceiveStatus::Complete(value) => {
+                        Some(value.encode().unwrap())
+                    }
+                    _ => None,
+                }
+            })
+        };
+        let pq_bytes = pq.encode().unwrap().to_vec();
+        let round_bytes = round.encode().unwrap();
+        type Scan<'a> =
+            &'a dyn Fn(&[String], usize, &mut dyn FnMut(usize) -> bool) -> (usize, Vec<u8>);
+        let cases: [(&[String], Scan<'_>, &[u8], usize); 2] = [
+            (
+                &pq_playback,
+                &pq_scan,
+                &pq_bytes,
+                pq_geometry.fragment_count,
+            ),
+            (
+                &round_playback,
+                &round_scan,
+                &round_bytes,
+                round_geometry.fragment_count,
+            ),
+        ];
+        for (playback, scan, expected, count) in cases {
+            let interval = vault_protocol::repair_interval(count);
+            // Any one primary frame missed: the first repair frame that mixes it completes.
+            let mut slowest = 0;
+            for missed in 0..count {
+                let (shown, bytes) = scan(playback, 0, &mut |index| index == missed);
+                assert_eq!(bytes, expected);
+                slowest = slowest.max(shown);
+            }
+            assert!(slowest < 2 * count, "{slowest} of {count}");
+            // Four primary frames missed, then every third frame.
+            let (shown, bytes) = scan(playback, 0, &mut |index| {
+                [1, 4, 8, 11].contains(&index) || (index >= count && index % 3 == 0)
+            });
+            assert_eq!(bytes, expected);
+            assert!(shown < 3 * count, "{shown} of {count}");
+
+            // A scan that starts anywhere in the repair frames, missing none, completes
+            // within one round of the primary frames among them.
+            let mut slowest = 0;
+            for start in count..playback.len() {
+                let (shown, bytes) = scan(playback, start, &mut |_| false);
+                assert_eq!(bytes, expected);
+                slowest = slowest.max(shown);
+            }
+            assert!(slowest <= count * interval, "{slowest} of {count}");
+
+            // A quarter of the frames missed, from any starting frame.
+            let mut misses = Misses(count as u64);
+            for start in 0..playback.len() {
+                let (shown, bytes) = scan(playback, start, &mut |_| misses.missed(25));
+                assert_eq!(bytes, expected);
+                assert!(shown <= playback.len(), "{shown} from {start}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_widest_possible_repair_frame_fits_the_side_limit() {
+        // A fragment's text grows only with its type, sequence number and count, and its
+        // piece. Take the longest of each that a response display can show: a full
+        // 600-byte piece and a four-digit sequence number, each in three CBOR bytes.
+        let cbor = 1 + 3 + 1 + 3 + 5 + 3 + SPEND_RESPONSE_FRAGMENT_BYTES;
+        let header = format!("ur:{}/1024-22/", UrMessageType::PqKeysResponse.as_str());
+        let text = header + &"a".repeat(2 * (cbor + 4));
+        assert!(signing_round_qr_frame(&text).unwrap().side <= MAX_SIDE);
     }
 
     #[test]
@@ -670,7 +905,7 @@ mod tests {
             assert!(geometry.canonical_bytes <= MAX_SIGNING_ROUND_RESPONSE_BYTES);
             assert!(geometry.fragment_count <= MAX_SIGNING_ROUND_RESPONSE_FRAMES);
             assert!(geometry.max_side > 0 && geometry.max_side <= MAX_SIDE);
-            // Both coarser cycles remain available, then repair frames for the first.
+            // Both coarser cycles remain available, then the primary playback continues.
             for (start, size, count) in [(0, 600, 14), (14, 200, 40), (54, 100, 79)] {
                 assert_eq!(
                     signing_round_response_slot(geometry.canonical_bytes, start),
@@ -681,9 +916,9 @@ mod tests {
                 signing_round_response_slot(geometry.canonical_bytes, 133),
                 Some((600, 14, 14))
             );
-            let last = pq_transparent_response_frame(&response, geometry, 146).unwrap();
+            let last = pq_transparent_response_frame(&response, geometry, 378).unwrap();
             assert!(last.side <= geometry.max_side);
-            assert!(pq_transparent_response_frame(&response, geometry, 147).is_err());
+            assert!(pq_transparent_response_frame(&response, geometry, 379).is_err());
         }
     }
 

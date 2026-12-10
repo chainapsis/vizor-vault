@@ -557,3 +557,134 @@ fn diagnostics_hold_no_transaction_bytes() {
     assert!(!format!("{:?}", response()).contains("5, 5"));
     assert!(!format!("{:?}", move_in_response(2).unwrap()).contains("5, 5"));
 }
+
+/// The primary frames that one repair frame mixes, as the receiver's upstream decoder
+/// derives them from its sequence number and checksum.
+fn mixed_pieces(fragment: &str) -> Vec<usize> {
+    let (_, cbor) = ur::decode(fragment).unwrap();
+    minicbor::decode::<ur::fountain::Part>(&cbor)
+        .unwrap()
+        .indexes()
+}
+
+#[test]
+fn every_response_sequence_is_the_upstream_part() {
+    let response = response();
+    let body = response.encode().unwrap();
+    let kind = UrMessageType::PqResponse.as_str();
+    let mut encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
+    assert_eq!(encoder.fragment_count(), 14);
+    let mut upstream = ur::Encoder::new(&body, 600, kind).unwrap();
+    for sequence in 1..=vault_protocol::MAX_SEQUENCE_NUMBER {
+        assert_eq!(
+            encoder.fragment_with_sequence(sequence).unwrap(),
+            upstream.next_part().unwrap(),
+            "sequence {sequence}"
+        );
+    }
+    for sequence in [0, vault_protocol::MAX_SEQUENCE_NUMBER + 1] {
+        assert_eq!(
+            encoder.fragment_with_sequence(sequence),
+            Err(Error::SequenceNumberLimit(sequence))
+        );
+    }
+    // Once its cycle is emitted, the encoder has erased the payload.
+    for _ in 0..2 * 14 {
+        encoder.next_fragment().unwrap();
+    }
+    assert_eq!(
+        encoder.fragment_with_sequence(1),
+        Err(Error::EncoderExhausted)
+    );
+
+    // Requests have no repair schedule.
+    let request = UrFragmentEncoder::for_pq_transparent_request(&request(), 600).unwrap();
+    assert_eq!(
+        request.fragment_with_sequence(1),
+        Err(Error::UnsupportedRequest)
+    );
+    assert_eq!(request.repair_tail(1), Err(Error::UnsupportedRequest));
+}
+
+#[test]
+fn the_repair_interval_is_a_seventh_of_the_cycle_and_at_least_two() {
+    for count in 1..=vault_protocol::MAX_FRAGMENT_COUNT as usize {
+        let rounded = (count as f64 / 7.0).round() as usize;
+        assert_eq!(vault_protocol::repair_interval(count), rounded.max(2));
+    }
+    assert_eq!(vault_protocol::repair_interval(14), 2);
+    assert_eq!(vault_protocol::repair_interval(27), 4);
+    assert_eq!(vault_protocol::repair_interval(40), 6);
+    // Whole groups of one primary frame and the repair frames after it, within the budget.
+    assert_eq!(vault_protocol::repair_tail_len(14, 123), 246);
+    assert_eq!(vault_protocol::repair_tail_len(22, 42), 63);
+    assert_eq!(vault_protocol::repair_tail_len(22, 1), 0);
+    assert_eq!(vault_protocol::repair_tail_len(1, 256), 0);
+    // No more repair frames than the sequence numbers after the cycle.
+    assert_eq!(vault_protocol::repair_tail_len(14, usize::MAX), 1010 * 2);
+    assert_eq!(vault_protocol::repair_tail_len(1024, 256), 0);
+}
+
+#[test]
+fn the_repair_tail_balances_low_degree_repair_frames_between_primary_frames() {
+    let response = response();
+    let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
+    let count = encoder.fragment_count();
+    let interval = vault_protocol::repair_interval(count);
+    // The budget that a display of one signature leaves: 256 unique fragments, less the
+    // primary cycle and the coarser cycles of 40 and 79 frames.
+    let budget = 256 - count - 40 - 79;
+    let tail = encoder.repair_tail(budget).unwrap();
+    assert_eq!(tail.len(), vault_protocol::repair_tail_len(count, budget));
+    assert_eq!(tail, encoder.repair_tail(budget).unwrap());
+    // Every sequence number after the cycle, at most.
+    let all = encoder.repair_tail(usize::MAX).unwrap();
+    assert_eq!(all.len(), 2 * 1010);
+    let mut repairs: Vec<u32> = all
+        .iter()
+        .copied()
+        .filter(|s| *s as usize > count)
+        .collect();
+    repairs.sort_unstable();
+    assert_eq!(repairs, (count as u32 + 1..=1024).collect::<Vec<_>>());
+
+    let pieces = |sequence: u32| mixed_pieces(&encoder.fragment_with_sequence(sequence).unwrap());
+    let mut pool: Vec<(u32, Vec<usize>)> = (count as u32 + 1..=vault_protocol::MAX_SEQUENCE_NUMBER)
+        .map(|sequence| (sequence, pieces(sequence)))
+        .filter(|(_, pieces)| (3..=5).contains(&pieces.len()))
+        .collect();
+    assert!(pool.len() > budget);
+    let mut mixed = vec![0_usize; count];
+    let mut repairs = Vec::new();
+    for (position, sequence) in tail.iter().enumerate() {
+        if position % interval == 0 {
+            // The next primary frame in cycle order.
+            assert_eq!(*sequence as usize, position / interval % count + 1);
+            continue;
+        }
+        // The pool frame with the smallest coverage per mixed piece, the first on a tie.
+        let score = |pieces: &[usize]| {
+            pieces.iter().map(|piece| mixed[*piece]).sum::<usize>() as f64 / pieces.len() as f64
+        };
+        let best = pool
+            .iter()
+            .map(|(_, pieces)| score(pieces))
+            .fold(f64::INFINITY, f64::min);
+        let chosen = pool
+            .iter()
+            .position(|(_, pieces)| score(pieces) == best)
+            .unwrap();
+        let (expected, chosen_pieces) = pool.remove(chosen);
+        assert_eq!(*sequence, expected, "position {position}");
+        for piece in chosen_pieces {
+            mixed[piece] += 1;
+        }
+        repairs.push(*sequence);
+    }
+    assert_eq!(repairs.len(), budget);
+    repairs.sort_unstable();
+    repairs.dedup();
+    assert_eq!(repairs.len(), budget);
+    // The schedule spreads coverage: every primary frame is mixed into a repair frame.
+    assert!(mixed.iter().all(|times| *times > 0));
+}

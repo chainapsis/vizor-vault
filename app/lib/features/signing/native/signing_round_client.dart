@@ -3,6 +3,8 @@ import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/credential_operation_start.dart';
 
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 
 import '../../../core/native/custody_fault.dart';
@@ -153,9 +155,20 @@ final class SharedSpendResponse {
   final List<int> coarserFrameCounts;
   final QrLifetime lifetime;
 
-  /// Repair frames for the first cycle come after every cycle.
+  /// The first cycle's playback continues after every cycle.
   int get repairSlot =>
       coarserFrameCounts.fold(frameCount, (slot, count) => slot + count);
+
+  /// Slots from [repairSlot] where the first cycle's playback continues: one
+  /// of its frames in every max(2, round([frameCount] / 7)), with repair
+  /// frames between them, up to the unique fragments that the cycles leave a
+  /// receiver. Native defines the same tail.
+  int get repairFrameCount {
+    final budget = _responseUniqueFragments - repairSlot;
+    if (frameCount < 2 || budget <= 0) return 0;
+    final interval = math.max(2, (2 * frameCount + 7) ~/ 14);
+    return budget ~/ (interval - 1) * interval;
+  }
 
   int? countForSlot(int index) {
     if (index < 0) return null;
@@ -165,9 +178,13 @@ final class SharedSpendResponse {
       if (position < count) return count;
       position -= count;
     }
-    return frameCount > 1 && position < frameCount ? frameCount : null;
+    return position < repairFrameCount ? frameCount : null;
   }
 }
+
+/// Unique fragments that one receiver admits, which every frame of a response
+/// display fits.
+const _responseUniqueFragments = 256;
 
 final class SharedSpendResponseFrame {
   const SharedSpendResponseFrame._({
