@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::sapling_key_slot::SaplingKeySlot;
+use pasta_curves::group::ff::PrimeField;
 use sapling::{Node, Note, keys::PreparedIncomingViewingKey, zip32::DiversifiableFullViewingKey};
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ock};
 
@@ -169,6 +170,15 @@ pub(super) fn analyze(
                 let dummy = value == 0
                     && spend.spend_auth_sig().is_some()
                     && spend.proof_generation_key().is_some();
+                if !dummy
+                    && spend
+                        .alpha()
+                        .is_some_and(|alpha| alpha.to_repr() == [0; 32])
+                {
+                    return Err(SpendError::InvalidCommitment(
+                        "zero spend randomizer".to_owned(),
+                    ));
+                }
                 let authorization = if dummy {
                     spend.verify_nullifier(None).map_err(|_| invalid())?;
                     spend.verify_rk(None).map_err(|_| invalid())?;

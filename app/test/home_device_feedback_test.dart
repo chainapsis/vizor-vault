@@ -7,7 +7,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
-import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
@@ -29,9 +28,45 @@ void main() {
   });
 
   for (final brightness in Brightness.values) {
+    testWidgets(
+      'tall Home keeps its full lock with the ignored status $brightness',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'tall-${brightness.name}',
+          size: const Size(390, 1000),
+          textScale: 1.0,
+          brightness: brightness,
+        ), safeArea: true);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: HomeContent(
+              name: 'Patient Guardian',
+              avatar: const SizedBox.square(dimension: 40),
+              onSettings: () {},
+              onScan: () {},
+              onConnect: () {},
+              onAddress: () {},
+              warning: () {},
+              admittedWithRisk: true,
+              animateEntrance: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getSize(_artwork).height, 286);
+        final notice = vaultControl(VaultSemanticIds.homeConnectionNotice);
+        final card = vaultControl(VaultSemanticIds.homeConnectWallet);
+        expect(
+          tester.getRect(card).top - tester.getRect(notice).bottom,
+          greaterThanOrEqualTo(24),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
     for (final ignored in [false, true]) {
       testWidgets(
-        'status Home keeps connection state after choice $ignored $brightness',
+        'Home keeps connection state after choice $ignored $brightness',
         (tester) async {
           var warnings = 0;
           configureCaptureViewport(tester, (
@@ -43,7 +78,7 @@ void main() {
           await tester.pumpWidget(
             MaterialApp(
               theme: buildAppTheme(brightness),
-              home: HomeStatusContent(
+              home: HomeContent(
                 name: 'Patient Guardian',
                 avatar: const SizedBox.square(dimension: 40),
                 onSettings: () {},
@@ -127,7 +162,6 @@ void main() {
                     onConnect: () {},
                     onAddress: () {},
                     warning: () {},
-                    autoShowWarning: false,
                     admittedWithRisk: ignored,
                     isHidden: hidden,
                   ),

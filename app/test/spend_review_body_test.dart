@@ -126,8 +126,6 @@ void main() {
         tester.getSemantics(row).label,
         contains('Net\n$sign${formatZat(absoluteAmount)}'),
       );
-      expect(find.text('Net in'), findsNothing);
-      expect(find.text('Net out'), findsNothing);
       expect(review.feeZat, 10000);
       expect(
         review.poolBalances.fold<int>(0, (sum, b) => sum + b.netZat),

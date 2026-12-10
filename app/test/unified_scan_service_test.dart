@@ -1,3 +1,5 @@
+import 'support/wallet_context_fixture.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -334,9 +336,9 @@ void main() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final observed = <SelectedScanStateHint>[];
-    final subscription = PlatformUnifiedScanClient().selectedStateHints.listen(
-      observed.add,
-    );
+    final subscription = PlatformUnifiedScanClient(
+      selectedContext: fixtureWalletContext,
+    ).selectedStateHints.listen(observed.add);
     addTearDown(subscription.cancel);
 
     Future<void> hint(Object? arguments) => messenger.handlePlatformMessage(
@@ -365,11 +367,11 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       Object? response;
       MethodCall? observed;
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockWalletMethods(messenger, channel, (call) async {
         observed = call;
         return response;
       });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(() => mockWalletMethods(messenger, channel, null));
       final neutral = UnifiedScanSession.fromReply(_start(), _id);
       final selected = UnifiedScanSelection.fromReply(
         _selection(),
@@ -383,7 +385,9 @@ void main() {
         'selection': 'request',
         'status': 'hidden',
       };
-      final service = PlatformUnifiedScanClient();
+      final service = PlatformUnifiedScanClient(
+        selectedContext: fixtureWalletContext,
+      );
       for (final invalid in [
         {...exact, 'id': 'a' * 64},
         {...exact, 'handle': _neutral},
@@ -592,15 +596,14 @@ void main() {
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         MethodCall? received;
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockWalletMethods(messenger, channel, (call) async {
           received = call;
           return _start();
         });
-        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-        final session = await PlatformUnifiedScanClient().start(
-          _id,
-          purpose: purpose,
-        );
+        addTearDown(() => mockWalletMethods(messenger, channel, null));
+        final session = await PlatformUnifiedScanClient(
+          selectedContext: fixtureWalletContext,
+        ).start(_id, purpose: purpose);
         expect(received!.method, 'startUnifiedScan');
         expect(received!.arguments, {
           'version': 2,
@@ -625,7 +628,8 @@ void main() {
         'reason': 'inactive',
         'nativeStatus': 5,
       };
-      messenger.setMockMethodCallHandler(
+      mockWalletMethods(
+        messenger,
         channel,
         (_) => throw PlatformException(
           code: platformCode,
@@ -633,8 +637,10 @@ void main() {
           details: platformDetails,
         ),
       );
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      final service = PlatformUnifiedScanClient();
+      addTearDown(() => mockWalletMethods(messenger, channel, null));
+      final service = PlatformUnifiedScanClient(
+        selectedContext: fixtureWalletContext,
+      );
 
       await expectLater(
         service.start(_id, purpose: UnifiedScanPurpose.any),
@@ -862,7 +868,7 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final calls = <MethodCall>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockWalletMethods(messenger, channel, (call) async {
         calls.add(call);
         return switch (call.method) {
           'startUnifiedScan' => _start(),
@@ -899,9 +905,11 @@ void main() {
           _ => throw StateError('Unexpected method ${call.method}'),
         };
       });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(() => mockWalletMethods(messenger, channel, null));
 
-      final service = PlatformUnifiedScanClient();
+      final service = PlatformUnifiedScanClient(
+        selectedContext: fixtureWalletContext,
+      );
       final session = await service.start(_id, purpose: UnifiedScanPurpose.any);
       final selection = await service.adopt(session, session.lifetime);
       final selectedRequest = selection as UnifiedRequestSelection;

@@ -46,6 +46,9 @@ pub extern "C" fn vault_viewing_install_begin() -> VaultViewingInstallResult {
     let result = catch_unwind(|| {
         let now = Instant::now();
         let mut owner = healthy_lock()?;
+        if owner.session_control.admission_blocked() {
+            return Err(VaultNativeStatus::Pending);
+        }
         expire_base(&mut owner, now);
         if owner.pending.is_some()
             || owner.pending_hidden.is_some()
@@ -132,6 +135,9 @@ pub extern "C" fn vault_viewing_install_commit(install: VaultNativeToken) -> Vau
         let now = Instant::now();
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = healthy_lock()?;
+        if owner.session_control.admission_blocked() {
+            return Err(VaultNativeStatus::Pending);
+        }
         if expire_base(&mut owner, now) {
             return Err(VaultNativeStatus::Expired);
         }

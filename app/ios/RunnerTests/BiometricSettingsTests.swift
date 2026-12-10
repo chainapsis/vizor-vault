@@ -5,6 +5,22 @@ import XCTest
 import UIKit
 @testable import Runner
 
+private final class BiometricAvailabilityContext: LAContext {
+  let failure: LAError.Code?
+  let sensor: LABiometryType
+  init(_ failure: LAError.Code?, sensor: LABiometryType = .faceID) {
+    self.failure = failure; self.sensor = sensor
+    super.init()
+  }
+  override var biometryType: LABiometryType { sensor }
+  override var evaluatedPolicyDomainState: Data? { Data([1]) }
+  override func canEvaluatePolicy(_ policy: LAPolicy,
+                                 error: NSErrorPointer) -> Bool {
+    error?.pointee = failure.map { NSError(domain: LAError.errorDomain, code: $0.rawValue) }
+    return failure == nil
+  }
+}
+
 private final class BiometricSettingsClock {
   var now: TimeInterval = IOSMonotonicClock.now()
 }
@@ -135,6 +151,126 @@ private final class BiometricSettingsHarness {
 }
 
 final class BiometricSettingsTests: XCTestCase {
+  func testUnavailableAuthenticationRetainsEnrollmentAndRequiresItAgainAfterAccessReturns() throws {
+    let bytes = [IOSWalletCredentialMethod.pin.rawValue] + [UInt8](repeating: 0x42, count: 16)
+    let identity = try bytes.withUnsafeBufferPointer { try IOSWalletCredentialIdentity($0) }
+    let record = try IOSVaultBiometrics.BindingRecord(
+      domainState: Data([1]), signingPolicy: .credentialThenBiometrics).encoded()
+    for sensor: LABiometryType in [.faceID, .touchID] {
+      var failure: LAError.Code? = .biometryNotAvailable
+      var contexts = 0
+      var presentations: [IOSVaultBiometrics.Presentation] = []
+      let provider = IOSVaultBiometrics(
+        copyItem: { _, result in result?.pointee = record as CFData; return errSecSuccess },
+        deleteItem: { _ in XCTFail("Temporary unavailability must not retire enrollment"); return errSecSuccess },
+        authenticationContext: {
+          contexts += 1
+          return BiometricAvailabilityContext(failure, sensor: sensor)
+        })
+      for code: LAError.Code in [.biometryNotAvailable, .biometryLockout] {
+        failure = code
+        XCTAssertThrowsError(try provider.authenticateIfEnabled(identity, current: { true }) {
+          presentations.append($0)
+        }) { XCTAssertEqual($0 as? IOSVaultFailure, .unavailable) }
+        XCTAssertTrue(try provider.isEnabled(identity))
+        XCTAssertEqual(try provider.signingPolicy(identity), .credentialThenBiometrics)
+      }
+      XCTAssertEqual(presentations.map(\.availability), [.unavailable, .lockedOut])
+      XCTAssertEqual(Set(presentations.map(\.displayName)), [sensor == .faceID ? "Face ID" : "Touch ID"])
+      failure = nil
+      XCTAssertThrowsError(try provider.authenticateIfEnabled(identity, current: { true }) {
+        XCTAssertEqual($0.availability, .available)
+        // Access has returned: the enrolled second factor is still required.
+        throw IOSVaultFailure.cancelled
+      }) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
+      XCTAssertEqual(contexts, 3, "Every attempt must use a fresh OS context")
+    }
+  }
+
+  func testProtectedItemReadsRequireExactly32BytesAndLeaveTheReturnedItemUntouched() throws {
+    let bytes = [IOSWalletCredentialMethod.pin.rawValue] + [UInt8](repeating: 0x42, count: 16)
+    let identity = try bytes.withUnsafeBufferPointer { try IOSWalletCredentialIdentity($0) }
+    let record = try IOSVaultBiometrics.BindingRecord(
+      domainState: Data([1]), signingPolicy: .credentialThenBiometrics).encoded()
+    enum Exit: Equatable { case accepted, length(Int), notData, superseded }
+    for removal in [false, true] {
+      for exit in [Exit.accepted, .length(0), .length(31), .length(33), .notData, .superseded] {
+        let length: Int
+        if case .length(let count) = exit { length = count } else { length = 32 }
+        let original = [UInt8](repeating: 0xA5, count: length)
+        let item = NSMutableData(bytes: original, length: length)
+        let lock = NSLock()
+        var current = true
+        let isCurrent: () -> Bool = { lock.lock(); defer { lock.unlock() }; return current }
+        var protectedReads = 0
+        let provider = IOSVaultBiometrics(
+          copyItem: { query, result in
+            let service = (query as! [String: Any])[kSecAttrService as String] as? String
+            guard service == "com.keplr.vizor.vault.biometric.v1" else {
+              result?.pointee = record as CFData; return errSecSuccess
+            }
+            protectedReads += 1
+            if exit == .superseded { lock.lock(); current = false; lock.unlock() }
+            result?.pointee = exit == .notData ? ("not a data item" as CFString) as CFTypeRef : item as CFTypeRef
+            return errSecSuccess
+          },
+          deleteItem: { _ in XCTFail("A protected read must not retire enrollment"); return errSecSuccess },
+          authenticationContext: { BiometricAvailabilityContext(nil) })
+        let read: () throws -> Void = {
+          if removal {
+            let authorization = try provider.authorizeRemoval(identity, current: isCurrent)
+            XCTAssertEqual(authorization, .authorized)
+          } else {
+            let retired = try provider.authenticateIfEnabled(identity, current: isCurrent)
+            XCTAssertFalse(retired)
+          }
+        }
+        switch exit {
+        case .accepted: XCTAssertNoThrow(try read())
+        case .length, .notData:
+          XCTAssertThrowsError(try read()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+        case .superseded:
+          XCTAssertThrowsError(try read()) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
+        }
+        XCTAssertEqual(protectedReads, 1)
+        XCTAssertEqual(item as Data, Data(original),
+          "The OS-returned item is released, never written, after \(exit)")
+      }
+    }
+  }
+
+  func testRemovedDevicePasscodeRetiresEnrollmentOnlyAfterVerifiedKeychainCleanup() throws {
+    let bytes = [IOSWalletCredentialMethod.pin.rawValue] + [UInt8](repeating: 0x42, count: 16)
+    let identity = try bytes.withUnsafeBufferPointer { try IOSWalletCredentialIdentity($0) }
+    let record = try IOSVaultBiometrics.BindingRecord(
+      domainState: Data([1]), signingPolicy: .credentialThenBiometrics).encoded()
+    for cleanupFails in [false, true] {
+      var markerExists = true
+      var deletes = 0
+      let provider = IOSVaultBiometrics(
+        copyItem: { _, result in
+          guard markerExists else { return errSecItemNotFound }
+          result?.pointee = record as CFData; return errSecSuccess
+        }, deleteItem: { _ in
+          deletes += 1
+          if cleanupFails { return errSecNotAvailable }
+          if deletes == 2 { markerExists = false }
+          return errSecSuccess
+        }, authenticationContext: { BiometricAvailabilityContext(.passcodeNotSet) })
+      if cleanupFails {
+        XCTAssertThrowsError(try provider.authenticateIfEnabled(identity, current: { true })) {
+          XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+        }
+        XCTAssertTrue(try provider.isEnabled(identity))
+      } else {
+        XCTAssertTrue(try provider.authenticateIfEnabled(identity, current: { true }))
+        XCTAssertFalse(try provider.isEnabled(identity))
+        XCTAssertEqual(try provider.signingPolicy(identity), .credential)
+        XCTAssertEqual(deletes, 2)
+      }
+    }
+  }
+
   func testRemovalFallbackRequiresConfirmedBiometricUnavailability() throws {
     for code in [LAError.Code.biometryNotAvailable, .biometryNotEnrolled, .biometryLockout, .passcodeNotSet] {
       let error = NSError(domain: LAError.errorDomain, code: code.rawValue)

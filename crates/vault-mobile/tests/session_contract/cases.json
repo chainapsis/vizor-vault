@@ -1,0 +1,1188 @@
+{
+ "version": 1,
+ "note": "Session lifecycle contract. See README.md. status: passes_today | ignored; ignored cases name the missing public capability.",
+ "cases": [
+  {
+   "id": "hidden_open_from_base",
+   "title": "Hidden open from an open base vault publishes a hidden context",
+   "status": "passes_today",
+   "design": "Hidden open",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "hidden_open",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "available",
+    "hidden": "open"
+   }
+  },
+  {
+   "id": "hidden_close_two_steps_clean",
+   "title": "Close begin then commit with no interference closes the hidden context",
+   "status": "passes_today",
+   "design": "R1 order (d) without Lock",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "close_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "close_commit",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "available",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "close_begin_without_hidden_is_absent",
+   "title": "Close begin with nothing to close returns the stale status, not a failure of the vault",
+   "status": "passes_today",
+   "design": "R1(c): Rust returns 15 with a zero token",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "close_begin",
+     "expect": "ViewingStale"
+    }
+   ],
+   "end": {
+    "viewing": "available",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "second_hidden_open_is_refused_while_open",
+   "title": "A hidden open is admitted only from Open { hidden: None }",
+   "status": "passes_today",
+   "design": "Hidden open",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "hidden_open_begin",
+     "expect": "Pending"
+    }
+   ],
+   "end": {
+    "viewing": "available",
+    "hidden": "open"
+   }
+  },
+  {
+   "id": "hidden_open_is_refused_when_locked",
+   "title": "No hidden open without an open base vault",
+   "status": "passes_today",
+   "design": "Hidden open; hidden never open while locked",
+   "start": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "hidden_open_begin",
+     "expect": "ViewingUnavailable"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "hidden_status_between_close_steps_is_busy",
+   "title": "Between close begin and commit the hidden state reads as a transition, then none",
+   "status": "passes_today",
+   "design": "Disagreement 5: status is Pending while closing_hidden is set; this pins today's coarse value, the snapshot adds a distinct closing",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "close_begin",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "available",
+    "hidden": "transition"
+   }
+  },
+  {
+   "id": "r1d_close_commit_then_lock",
+   "title": "R1(d): close commit finishes, then Lock. Clean",
+   "status": "passes_today",
+   "design": "R1(d)",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "close_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "close_commit",
+     "expect": "Ok"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "r1c_close_begin_after_lock_finished",
+   "title": "R1(c): close begin and commit read the matching completed Lock receipt",
+   "status": "passes_today",
+   "design": "#290 exact viewing-generation Lock receipt; no stale native hidden flag",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "lock",
+     "expect": "Ok"
+    },
+    {
+     "event": "close_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "close_commit",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "r1a_lock_between_close_steps",
+   "title": "R1(a): a completed Lock returns Ok for its exact earlier close token",
+   "status": "passes_today",
+   "design": "#290 exact close-token and viewing-generation Lock receipt",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "close_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    },
+    {
+     "event": "close_commit",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "r1a_lock_between_close_steps_drain_held",
+   "title": "R1(a): exact close waits for the Lock drain, then reads its receipt",
+   "status": "ignored",
+   "reason": "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
+   "design": "#290 exact close token and generation; held-drain conformance",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "hold_drain"
+    },
+    {
+     "event": "close_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "lock",
+     "expect": "Pending"
+    },
+    {
+     "event": "close_commit",
+     "expect": "Pending"
+    },
+    {
+     "event": "release_drain"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    },
+    {
+     "event": "close_commit",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "r1b_close_begin_while_lock_drains",
+   "title": "R1(b): close begin joins the exact Lock close and commit waits for its receipt",
+   "status": "ignored",
+   "reason": "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
+   "design": "#290 matching Lock receipt during a held drain",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "hold_drain"
+    },
+    {
+     "event": "lock",
+     "expect": "Pending"
+    },
+    {
+     "event": "close_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "close_commit",
+     "expect": "Pending"
+    },
+    {
+     "event": "release_drain"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    },
+    {
+     "event": "close_commit",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "lock_with_hidden_open_leaves_no_hidden",
+   "title": "Lock with a hidden context open leaves neither base nor hidden available",
+   "status": "passes_today",
+   "design": "Disagreement 1 (Rust half): Lock moves active_hidden into a FullInvalidation close and clears it",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "lock",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "lock_from_base_only_is_clean",
+   "title": "Lock with only the base vault open",
+   "status": "passes_today",
+   "design": "Explicit Lock",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "lock",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "lock_twice_is_idempotent",
+   "title": "A second Lock after Lock finished is a no-op with the same result",
+   "status": "passes_today",
+   "design": "Explicit Lock; duplicate triggers",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "lock",
+     "expect": "Ok"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "stale_close_token_cannot_close_a_reopened_hidden",
+   "title": "A late close commit with an old token must not close a newly opened hidden context",
+   "status": "passes_today",
+   "design": "Late reply after replacement context; Dart/native generation echo",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "close_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "close_commit",
+     "expect": "Ok"
+    },
+    {
+     "event": "hidden_open",
+     "expect": "Ok"
+    },
+    {
+     "event": "late_close_commit",
+     "expect": "ViewingStale"
+    }
+   ],
+   "end": {
+    "viewing": "available",
+    "hidden": "open"
+   }
+  },
+  {
+   "id": "late_hidden_open_commit_after_lock_opens_nothing",
+   "title": "A hidden open that was prepared, then Lock, then its commit: nothing opens",
+   "status": "passes_today",
+   "design": "Late reply; hidden never open after Lock",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "hidden_open_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    },
+    {
+     "event": "hidden_open_commit",
+     "expect": "ViewingStale"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "lock_wins_over_switch_in_flight",
+   "title": "Lock during a vault switch cancels it; the late switch poll is stale",
+   "status": "passes_today",
+   "design": "Vault switch: 'A Lock during a switch wins and cancels the switch'",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "switch_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    },
+    {
+     "event": "late_switch_poll",
+     "expect": "ViewingStale"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none",
+    "switch_in_flight": false
+   }
+  },
+  {
+   "id": "second_switch_begin_is_refused",
+   "title": "Only one vault switch can be in flight",
+   "status": "passes_today",
+   "design": "Selection: Switching { ticket }",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "switch_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "switch_begin",
+     "expect": "Pending"
+    }
+   ],
+   "end": {
+    "viewing": "available",
+    "switch_in_flight": true
+   }
+  },
+  {
+   "id": "switch_retires_open_hidden",
+   "title": "A vault switch retires the hidden context the way Lock does",
+   "status": "passes_today",
+   "design": "Vault switch: 'retires everything Lock would'",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "switch_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "switch_poll",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "background_delay_zero_locks_and_closes_hidden",
+   "title": "Background with Auto-lock delay 0 and a hidden vault open: one ordered result, locked, no hidden, no fault",
+   "status": "passes_today",
+   "design": "Background; removes R1 entirely",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 0
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "viewing": "unavailable",
+    "hidden": "none",
+    "fault": "none"
+   }
+  },
+  {
+   "id": "background_with_grace_closes_hidden_keeps_base",
+   "title": "Background with a 30 s delay: hidden closes now, base stays open, deadline armed",
+   "status": "passes_today",
+   "design": "Background",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 30000
+    }
+   ],
+   "end": {
+    "selection": "open",
+    "viewing": "available",
+    "hidden": "none",
+    "fault": "none",
+    "deadline_ms": 31000
+   }
+  },
+  {
+   "id": "foreground_within_grace_stays_open",
+   "title": "Return before the deadline: still open, hidden stays closed",
+   "status": "passes_today",
+   "design": "Foreground return",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 30000
+    },
+    {
+     "event": "foreground",
+     "now_ms": 21000
+    }
+   ],
+   "end": {
+    "selection": "open",
+    "viewing": "available",
+    "hidden": "none",
+    "deadline_ms": null
+   }
+  },
+  {
+   "id": "foreground_after_deadline_locks",
+   "title": "Return after the deadline passed (phone slept, timer never fired): locked",
+   "status": "passes_today",
+   "design": "Foreground return; sleep-inclusive clock (SECURITY.md:69-70)",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 30000
+    },
+    {
+     "event": "foreground",
+     "now_ms": 41000
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "viewing": "unavailable",
+    "fault": "none"
+   }
+  },
+  {
+   "id": "timer_expiry_in_background_locks",
+   "title": "The deadline timer fires while in background: Lock",
+   "status": "passes_today",
+   "design": "Auto-lock expiry",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 30000
+    },
+    {
+     "event": "auto_lock_expiry",
+     "now_ms": 31000
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "viewing": "unavailable"
+   }
+  },
+  {
+   "id": "stale_timer_after_foreground_changes_nothing",
+   "title": "A timer firing after the user returned is harmless",
+   "status": "passes_today",
+   "design": "Foreground return: 'A stale TimerFired that arrives after Active changes nothing'",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 30000
+    },
+    {
+     "event": "foreground",
+     "now_ms": 11000
+    },
+    {
+     "event": "auto_lock_expiry",
+     "now_ms": 31000
+    }
+   ],
+   "end": {
+    "selection": "open",
+    "viewing": "available"
+   }
+  },
+  {
+   "id": "duplicate_background_keeps_first_deadline",
+   "title": "Two background callbacks (Scene and AppDelegate, or onStop twice) coalesce; the deadline is not pushed out",
+   "status": "passes_today",
+   "design": "R5; ARCHITECTURE.md:602-607 (duplicate callbacks share one background epoch)",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 30000
+    },
+    {
+     "event": "background",
+     "now_ms": 21000,
+     "delay_ms": 30000
+    },
+    {
+     "event": "auto_lock_expiry",
+     "now_ms": 31000
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "viewing": "unavailable"
+   }
+  },
+  {
+   "id": "unreadable_preference_at_background_means_lock",
+   "title": "An unreadable Auto-lock preference at background is treated as delay 0",
+   "status": "passes_today",
+   "design": "Background; AutoLockPreference { unreadable }",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": null,
+     "preference": "unreadable"
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "viewing": "unavailable",
+    "hidden": "none"
+   }
+  },
+  {
+   "id": "clock_going_backwards_does_not_lock_or_panic",
+   "title": "A now_ms smaller than the background timestamp is handled with checked arithmetic and does not shorten the grace",
+   "status": "passes_today",
+   "design": "'The machine must be panic-free by construction: checked arithmetic'",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 10000,
+     "delay_ms": 30000
+    },
+    {
+     "event": "foreground",
+     "now_ms": 500
+    }
+   ],
+   "end": {
+    "selection": "open",
+    "viewing": "available"
+   }
+  },
+  {
+   "id": "brief_pause_keeps_selection_and_hidden",
+   "title": "Brief inactive (Control Center, permission prompt): hidden context and selection are kept",
+   "status": "passes_today",
+   "design": "Brief pause / inactive; #288",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "brief_pause",
+     "now_ms": 1000
+    },
+    {
+     "event": "foreground",
+     "now_ms": 2000
+    }
+   ],
+   "end": {
+    "selection": "open",
+    "viewing": "available",
+    "hidden": "open",
+    "fault": "none"
+   }
+  },
+  {
+   "id": "brief_pause_never_arms_a_deadline",
+   "title": "Inactive arms no deadline: a timer firing during a long pause does nothing",
+   "status": "passes_today",
+   "design": "Brief pause: 'no deadline'",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "brief_pause",
+     "now_ms": 1000
+    },
+    {
+     "event": "auto_lock_expiry",
+     "now_ms": 3600000
+    }
+   ],
+   "end": {
+    "selection": "open",
+    "hidden": "open"
+   }
+  },
+  {
+   "id": "screen_off_locks_and_closes_hidden",
+   "title": "Screen off / device lock behaves as background with delay 0",
+   "status": "passes_today",
+   "design": "Screen off / device lock",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "screen_off",
+     "now_ms": 1000
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "viewing": "unavailable",
+    "hidden": "none",
+    "fault": "none"
+   }
+  },
+  {
+   "id": "lock_then_background_has_no_fault",
+   "title": "R6: explicit Lock, then background: hidden never reported as stuck, no fault",
+   "status": "passes_today",
+   "design": "R6; R1(c); disagreement 1",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "lock",
+     "expect": "Ok"
+    },
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 0
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "hidden": "none",
+    "fault": "none"
+   }
+  },
+  {
+   "id": "background_delay_zero_with_hidden_is_one_transition",
+   "title": "Delay-0 background with hidden open advances the generation once and the selection epoch once",
+   "status": "passes_today",
+   "design": "Managed Lock invariant: 'at most one generation bump per transition'",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 0
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "generation_bumps": 1,
+    "selection_epoch_bumps": 1,
+    "fault": "none"
+   }
+  },
+  {
+   "id": "screen_off_during_hidden_close_has_no_fault",
+   "title": "R4: close in flight, then screen off: Lock absorbs the close, no fault",
+   "status": "passes_today",
+   "design": "R4; Hidden close: 'A Lock or Background arriving meanwhile supersedes it'",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "close_request"
+    },
+    {
+     "event": "screen_off",
+     "now_ms": 1000
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "hidden": "none",
+    "fault": "none"
+   }
+  },
+  {
+   "id": "lock_wins_over_switch_selection",
+   "title": "Lock during Switching goes to Locked, not back to Open",
+   "status": "passes_today",
+   "design": "Vault switch",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "switch_begin",
+     "expect": "Ok"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "switch_in_flight": false
+   }
+  },
+  {
+   "id": "explicit_lock_with_busy_custody_is_accepted",
+   "title": "Explicit Lock while custody is busy (an account QR still owned) is accepted and retires the work first",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
+   "owner_decision": "Today both platforms answer vault_busy; the design flags this as a visible behaviour change awaiting Rowan",
+   "design": "Explicit Lock; SECURITY.md:94-96",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "admit_work",
+     "expect": "Admitted",
+     "kind": "account_qr"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "selection": "locked",
+    "pending_work": [],
+    "fault": "none"
+   }
+  },
+  {
+   "id": "brief_pause_raises_a_non_releasable_cover",
+   "title": "Brief pause: cover is up and not releasable until Active",
+   "status": "passes_today",
+   "design": "Privacy cover; Inactive",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "brief_pause",
+     "now_ms": 1000
+    }
+   ],
+   "end": {
+    "selection": "open",
+    "cover": {
+     "up": true,
+     "releasable": false
+    }
+   }
+  },
+  {
+   "id": "foreground_makes_open_cover_releasable",
+   "title": "Active with an open selection marks the cover releasable for the current tuple",
+   "status": "passes_today",
+   "design": "Foreground return",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "brief_pause",
+     "now_ms": 1000
+    },
+    {
+     "event": "foreground",
+     "now_ms": 2000
+    }
+   ],
+   "end": {
+    "cover": {
+     "state": "open",
+     "releasable": true
+    }
+   }
+  },
+  {
+   "id": "lock_publishes_one_locked_cover_tuple",
+   "title": "Lock produces state=locked and exactly one selectionEpoch bump, identical on both platforms",
+   "status": "passes_today",
+   "design": "Disagreement 4: different selectionEpoch sequences on iOS and Android",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "lock",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "cover": {
+     "state": "locked",
+     "selection_epoch_bumps": 1
+    }
+   }
+  },
+  {
+   "id": "cover_reads_lock_unconfirmed_while_lock_drains",
+   "title": "While a Lock drain is held the cover state is lockUnconfirmed and not releasable",
+   "status": "ignored",
+   "reason": "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
+   "design": "Cover states open|locked|empty|lockUnconfirmed|unavailable (ARCHITECTURE.md:264-268)",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "hold_drain"
+    },
+    {
+     "event": "lock",
+     "expect": "Pending"
+    }
+   ],
+   "end": {
+    "cover": {
+     "state": "lockUnconfirmed",
+     "releasable": false
+    }
+   }
+  },
+  {
+   "id": "lock_retires_every_pending_work",
+   "title": "Lock retires every admitted private operation with reason lock",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
+   "design": "Pending private work; 'retire every pending operation with reason lock'",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "admit_work",
+     "expect": "Admitted",
+     "kind": "address_scan"
+    },
+    {
+     "event": "admit_work",
+     "expect": "Admitted",
+     "kind": "account_display"
+    },
+    {
+     "event": "lock",
+     "expect": "Ok"
+    }
+   ],
+   "end": {
+    "pending_work": [],
+    "last_retire_reason": "lock"
+   }
+  },
+  {
+   "id": "background_retires_every_pending_work",
+   "title": "Background retires every admitted private operation with reason background",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
+   "design": "Background (SECURITY.md:88-95)",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "admit_work",
+     "expect": "Admitted",
+     "kind": "account_display"
+    },
+    {
+     "event": "background",
+     "now_ms": 1000,
+     "delay_ms": 30000
+    }
+   ],
+   "end": {
+    "pending_work": [],
+    "last_retire_reason": "background"
+   }
+  },
+  {
+   "id": "brief_pause_retires_secret_reveal",
+   "title": "Brief pause retires account display and address scan",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
+   "design": "Lifecycle matrix: brief inactive",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "admit_work",
+     "expect": "Admitted",
+     "kind": "account_display"
+    },
+    {
+     "event": "admit_work",
+     "expect": "Admitted",
+     "kind": "address_scan"
+    },
+    {
+     "event": "brief_pause",
+     "now_ms": 1000
+    }
+   ],
+   "end": {
+    "pending_work": [],
+    "last_retire_reason": "inactive"
+   }
+  },
+  {
+   "id": "brief_pause_keeps_signing_round",
+   "title": "Brief pause keeps an in-flight signing round behind the cover",
+   "status": "ignored",
+   "reason": "The remaining private-operation kinds and retirement effects have no shared registry contract.",
+   "owner_decision": "Android keeps 'credential work' differently; the design lists which operations survive inactivity as an owner decision",
+   "design": "Lifecycle matrix (iOS keeps signing behind cover)",
+   "start": {
+    "viewing": "base",
+    "hidden": "none"
+   },
+   "events": [
+    {
+     "event": "admit_work",
+     "expect": "Admitted",
+     "kind": "signing_round"
+    },
+    {
+     "event": "brief_pause",
+     "now_ms": 1000
+    }
+   ],
+   "end": {
+    "pending_work": [
+     "signing_round"
+    ]
+   }
+  },
+  {
+   "id": "fault_latches_only_on_drain_failure",
+   "title": "A drain failure latches a fault; the fault is kind-tagged",
+   "status": "passes_today",
+   "design": "Cleanup faults; SECURITY.md:661-663 ('Fault only if the drain itself fails or times out')",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "lock",
+     "expect": "Ok"
+    },
+    {
+     "event": "drain_failure"
+    }
+   ],
+   "end": {
+    "fault": "latched"
+   }
+  },
+  {
+   "id": "fault_is_process_sticky",
+   "title": "After a latched fault, later foreground and unlock events do not clear it",
+   "status": "passes_today",
+   "design": "Cleanup faults: 'process-sticky'",
+   "start": {
+    "viewing": "base",
+    "hidden": "open"
+   },
+   "events": [
+    {
+     "event": "drain_failure"
+    },
+    {
+     "event": "foreground",
+     "now_ms": 2000
+    }
+   ],
+   "end": {
+    "fault": "latched"
+   }
+  }
+ ]
+}

@@ -5,6 +5,7 @@ import 'package:flutter/semantics.dart';
 
 import '../../../core/design/haptics.dart';
 import '../../../core/design/motion/shaker.dart';
+import '../../../core/design/motion/swap.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
@@ -26,24 +27,63 @@ class QuizDisplayScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.preparing,
+    this.onBack,
+    this.allowBack = true,
   });
   final QuizDisplayController controller;
   final Widget? preparing;
+  final VoidCallback? onBack;
+  final bool allowBack;
   @override
   State<QuizDisplayScreen> createState() => _QuizDisplayScreenState();
 }
 
-class _QuizDisplayScreenState extends State<QuizDisplayScreen> {
+class _QuizDisplayScreenState extends State<QuizDisplayScreen>
+    with SingleTickerProviderStateMixin {
   QuizAnswered? _announced;
   int _shake = 0;
+  late final AnimationController _wordsEntrance;
+  late final Animation<double> _wordsOpacity;
+  OwnedQuizChoices? _visibleChoices;
+  late int _triesLeft;
   @override
   void initState() {
     super.initState();
+    _visibleChoices = widget.controller.choices;
+    _triesLeft =
+        widget.controller.answer?.triesLeft ??
+        widget.controller.frame.triesLeft!;
+    _wordsEntrance = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      value: _visibleChoices == null ? 0 : 1,
+    );
+    _wordsOpacity = _wordsEntrance.drive(
+      CurveTween(curve: VaultMotion.easeOut),
+    );
     widget.controller.addListener(_changed);
   }
 
   void _changed() {
-    final answer = widget.controller.answer;
+    final controller = widget.controller;
+    final answer = controller.answer;
+    final choices = controller.choices;
+    if (answer != null) {
+      _triesLeft = answer.triesLeft;
+    } else if (choices != null && !choices.disposed) {
+      _triesLeft = controller.frame.triesLeft!;
+    }
+    if (!identical(choices, _visibleChoices)) {
+      _visibleChoices = choices;
+      if (choices == null) {
+        _wordsEntrance.stop();
+        _wordsEntrance.value = 0;
+      } else if (VaultMotion.reduced(context)) {
+        _wordsEntrance.value = 1;
+      } else {
+        _wordsEntrance.forward(from: 0);
+      }
+    }
     if (answer != null && !identical(answer, _announced)) {
       _announced = answer;
       if (answer.feedback == QuizFeedback.wrong) {
@@ -67,6 +107,8 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen> {
   void dispose() {
     widget.controller.removeListener(_changed);
     _announced = null;
+    _visibleChoices = null;
+    _wordsEntrance.dispose();
     super.dispose();
   }
 
@@ -88,6 +130,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen> {
             key: ValueKey(('quiz-option', frame.revision, i + 1)),
             owner: owner,
             position: i,
+            entrance: _wordsOpacity,
             feedback: controller.selected == i + 1 ? answer?.feedback : null,
             onChoose: owner == null
                 ? null
@@ -109,27 +152,20 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen> {
       explicitChildNodes: true,
       child: StepScaffold(
         progress: SetupStage.backup.at(.08 + .92 * (frame.round! - 1) / 24),
-        title: 'Select word ${frame.round}',
-        subtitle:
-            'Find it on your paper.\nAfter 3 wrong picks, the check restarts.',
-        headingGap: 44,
+        headingGap: 0,
         animateContent: false,
         handlesSystemBack: false,
-        onBack: () => unawaited(controller.close()),
+        onBack: widget.allowBack
+            ? widget.onBack ?? () => unawaited(controller.close())
+            : null,
         content: [
+          _QuizHeading(round: frame.round!),
+          const SizedBox(height: 44),
           options,
           const SizedBox(height: 20),
-          Center(
-            child: Text(
-              quizTries(answer?.triesLeft ?? frame.triesLeft!),
-              key: const ValueKey('vault.quizDisplay.tries'),
-              textAlign: TextAlign.center,
-              style: context.type.headline.copyWith(
-                color: answer?.feedback == QuizFeedback.wrong
-                    ? context.colors.danger
-                    : context.colors.inkSecondary,
-              ),
-            ),
+          _QuizTries(
+            remaining: _triesLeft,
+            alert: answer?.feedback == QuizFeedback.wrong,
           ),
         ],
       ),
@@ -137,23 +173,125 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen> {
   }
 }
 
-class _QuizOption extends StatelessWidget {
+class _QuizHeading extends StatelessWidget {
+  const _QuizHeading({required this.round});
+  final int round;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = context.type.title.copyWith(
+      color: context.colors.ink,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    // Reserve the public two-digit range so 9 → 10 never moves the heading.
+    final measure = TextPainter(
+      text: TextSpan(text: '24', style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final numberWidth = measure.width;
+    measure.dispose();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          key: const ValueKey('vault.quizDisplay.heading'),
+          header: true,
+          label: 'Select word $round',
+          excludeSemantics: true,
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Text('Select word', style: style),
+              SizedBox(
+                width: numberWidth,
+                child: Center(
+                  child: Roll(value: round, style: style),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'Find it on your paper.\nAfter 3 wrong picks, the check restarts.',
+          textAlign: TextAlign.center,
+          style: context.type.body.copyWith(color: context.colors.inkSecondary),
+        ),
+      ],
+    );
+  }
+}
+
+class _QuizTries extends StatelessWidget {
+  const _QuizTries({required this.remaining, required this.alert});
+  final int remaining;
+  final bool alert;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: const ValueKey('vault.quizDisplay.tries'),
+    label: quizTries(remaining),
+    excludeSemantics: true,
+    child: Center(
+      child: AnimatedDefaultTextStyle(
+        duration: VaultMotion.reduced(context)
+            ? Duration.zero
+            : alert
+            ? VaultMotion.press
+            : const Duration(milliseconds: 420),
+        curve: VaultMotion.easeOut,
+        style: context.type.headline.copyWith(
+          color: alert ? context.colors.danger : context.colors.inkSecondary,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Roll(value: remaining),
+            Text(remaining == 1 ? ' wrong pick left' : ' wrong picks left'),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _QuizOption extends StatefulWidget {
   const _QuizOption({
     super.key,
     required this.owner,
     required this.position,
+    required this.entrance,
     required this.feedback,
     required this.onChoose,
   });
   final OwnedQuizChoices? owner;
   final int position;
+  final Animation<double> entrance;
   final QuizFeedback? feedback;
   final VoidCallback? onChoose;
   @override
+  State<_QuizOption> createState() => _QuizOptionState();
+}
+
+class _QuizOptionState extends State<_QuizOption> {
+  bool _pressed = false;
+  void _setPressed(bool value) {
+    if (mounted && _pressed != value) setState(() => _pressed = value);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final owner = widget.owner;
+    final position = widget.position;
+    final feedback = widget.feedback;
     final current = owner;
     final words = current?.disposed == false ? current : null;
-    final choose = words == null ? null : onChoose;
+    final choose = words == null ? null : widget.onChoose;
     final colors = context.colors;
     final correct = feedback == QuizFeedback.correct;
     final ink = feedback == null
@@ -192,57 +330,82 @@ class _QuizOption extends StatelessWidget {
           onTap: choose,
           excludeFromSemantics: true,
           behavior: HitTestBehavior.opaque,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 58),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            decoration: BoxDecoration(
-              color: feedback == null
-                  ? colors.surface
-                  : correct
-                  ? colors.okSoft
-                  : colors.dangerSoft,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: feedback == null ? colors.hairline : ink,
+          onTapDown: choose == null ? null : (_) => _setPressed(true),
+          onTapUp: (_) => _setPressed(false),
+          onTapCancel: () => _setPressed(false),
+          child: AnimatedScale(
+            scale: _pressed && !VaultMotion.reduced(context) ? .98 : 1,
+            duration: VaultMotion.reduced(context)
+                ? Duration.zero
+                : VaultMotion.press,
+            curve: VaultMotion.easeOut,
+            child: AnimatedContainer(
+              duration: words == null || VaultMotion.reduced(context)
+                  ? Duration.zero
+                  : VaultMotion.quick,
+              curve: VaultMotion.easeOut,
+              constraints: const BoxConstraints(minHeight: 58),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              decoration: BoxDecoration(
+                color: feedback == null
+                    ? _pressed
+                          ? colors.surfaceSunken
+                          : colors.surface
+                    : correct
+                    ? colors.okSoft
+                    : colors.dangerSoft,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: feedback == null ? colors.hairline : ink,
+                ),
               ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: words == null
-                      ? SizedBox(
-                          height:
-                              MediaQuery.textScalerOf(context).scale(19) *
-                              (context.type.headline.height ?? 1.3),
-                          child: Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: Container(
-                              width: 64,
-                              height: 8,
-                              color: colors.ink.withValues(alpha: .16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: words == null
+                        ? SizedBox(
+                            height:
+                                MediaQuery.textScalerOf(context).scale(19) *
+                                (context.type.headline.height ?? 1.3),
+                          )
+                        : FadeTransition(
+                            opacity: widget.entrance,
+                            child: Text(
+                              words.word(position),
+                              style: context.type.headline.copyWith(
+                                fontSize: 19,
+                                letterSpacing: -.2,
+                                color: ink,
+                              ),
                             ),
                           ),
-                        )
-                      : Text(
-                          words.word(position),
-                          style: context.type.headline.copyWith(
-                            fontSize: 19,
-                            letterSpacing: -.2,
-                            color: ink,
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 12),
-                Icon(
-                  feedback == null
-                      ? VaultIcons.chevronRight
-                      : correct
-                      ? VaultIcons.check
-                      : VaultIcons.close,
-                  color: feedback == null ? colors.inkSecondary : ink,
-                  size: 22,
-                ),
-              ],
+                  ),
+                  const SizedBox(width: 12),
+                  if (words == null)
+                    Icon(
+                      VaultIcons.chevronRight,
+                      color: colors.inkSecondary,
+                      size: 22,
+                    )
+                  else
+                    Swap(
+                      duration: VaultMotion.reduced(context)
+                          ? Duration.zero
+                          : VaultMotion.quick,
+                      scale: .8,
+                      child: Icon(
+                        key: ValueKey(feedback),
+                        feedback == null
+                            ? VaultIcons.chevronRight
+                            : correct
+                            ? VaultIcons.check
+                            : VaultIcons.close,
+                        color: feedback == null ? colors.inkSecondary : ink,
+                        size: 22,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -258,11 +421,13 @@ class SetupQuizDisplayScreen extends StatefulWidget {
     required this.flow,
     required this.frame,
     this.registerWordRetirement,
+    this.onBack,
   });
   final WordDisplayClient client;
   final SetupFlowController flow;
   final SetupFlowSnapshot frame;
   final VoidCallback Function(VoidCallback)? registerWordRetirement;
+  final VoidCallback? onBack;
   @override
   State<SetupQuizDisplayScreen> createState() => _SetupQuizDisplayScreenState();
 }
@@ -316,6 +481,11 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen> {
     );
     return _quiz == null
         ? preparing
-        : QuizDisplayScreen(controller: _quiz!, preparing: preparing);
+        : QuizDisplayScreen(
+            controller: _quiz!,
+            preparing: preparing,
+            onBack: widget.onBack,
+            allowBack: widget.flow.canGoBack,
+          );
   }
 }

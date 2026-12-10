@@ -30,7 +30,7 @@ class MainActivityUnifiedClosureTest {
         val scheduler = RoundScheduler()
         var rounds: AndroidSigningRoundAdapter? = null
         var sdk: RoundNativeFake? = null
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val captureUse = owner.acquireUse()
         val cameras = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
         val physical: CameraAdmission
@@ -96,7 +96,7 @@ class MainActivityUnifiedClosureTest {
     }
 
     @Test fun unifiedStartRejectsOldOrAmbiguousInputBeforeNativeAdmission() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val method = MainActivity::class.java.getDeclaredMethod("handleUnifiedCall", MethodCall::class.java,
             MethodChannel.Result::class.java).apply { isAccessible = true }
         val input = mapOf<String, Any?>("version" to 2, "id" to "ab".repeat(32), "purpose" to "address")
@@ -135,7 +135,7 @@ class MainActivityUnifiedClosureTest {
     }
 
     @Test fun handlelessCancelAfterFailedStartCompletesAbsentWithoutANativeOwner() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
             MethodChannel.Result::class.java).apply { isAccessible = true }
         val args = mapOf("version" to 1, "id" to "ab".repeat(32))
@@ -167,7 +167,7 @@ class MainActivityUnifiedClosureTest {
     }
 
     @Test fun lateTerminalCloseWithoutAnyOwnerRemainsRecognizedAndIdempotent() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
             MethodChannel.Result::class.java).apply { isAccessible = true }
         val args = mapOf("version" to 1, "id" to "ab".repeat(32))
@@ -180,7 +180,7 @@ class MainActivityUnifiedClosureTest {
     }
 
     @Test fun lateTerminalCloseStillRejectsMalformedArguments() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
             MethodChannel.Result::class.java).apply { isAccessible = true }
         val args = mapOf("version" to 1, "id" to "ab".repeat(32))
@@ -214,8 +214,16 @@ class MainActivityUnifiedClosureTest {
         assertFalse(admission.isCurrent(before))
     }
 
-    @Test fun onPauseDuringVerificationCannotPublishTheQueuedReview() {
+    @Test fun actualStopDuringVerificationCannotPublishTheQueuedReview() = checkLifecycleDuringVerification(stop = true)
+
+    @Test fun transientPauseDuringVerificationKeepsTheRoundAndPublishesTheReviewBehindTheCover() =
+        checkLifecycleDuringVerification(stop = false)
+
+    private fun checkLifecycleDuringVerification(stop: Boolean) {
         val f = Fixture(withSdk = true)
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+        assertTrue(AndroidAutoLock.deviceSafe(f.activity))
         f.ready()
         val pending = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
         assertNull(pending.value)
@@ -225,6 +233,8 @@ class MainActivityUnifiedClosureTest {
         // native/actual-store lane, and Robolectric cannot load device JNI.
         f.activity.lifecycleWalletLock = { true }
         val sessions = object : VaultNativeSessions {
+            override fun sessionTransition(command: Int, nowMs: Long, ticket: Long) =
+                testSessionReply(arrayOf<Any?>(command, nowMs, ticket))
             override fun beginPhrase(): ByteArray = error("No phrase access")
             override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray = error("No account access")
             override fun cancelAccountExport(token: ByteArray) = 0
@@ -235,17 +245,26 @@ class MainActivityUnifiedClosureTest {
         val idleVault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
             f.scheduler, sessions, { error("No new owner") }, {})
         val idleAddress = AndroidVaultAddressScan(idleVault, f.scheduler, { false }, { false },
-            { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, {}, { 2 })
+            { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork())
         for ((name, value) in listOf("nativeVault\$delegate" to idleVault, "addressScans\$delegate" to idleAddress)) {
             MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(f.activity, lazyOf(value))
         }
         val pause = MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }
         pause.invoke(f.activity)
+        if (stop) MainActivity::class.java.getDeclaredMethod("onStop").apply { isAccessible = true }.invoke(f.activity)
         f.scheduler.drain()
-        assertNull(pending.value)
-        assertEquals("vault_cancelled", pending.error)
         assertEquals(0, f.sdk!!.approvals)
-        assertEquals(1, f.sdk!!.terminals)
+        if (stop) {
+            assertNull(pending.value)
+            assertEquals("vault_cancelled", pending.error)
+            assertEquals(1, f.sdk!!.terminals)
+        } else {
+            // The immutable review is retained behind the cover; approval still needs a fresh gesture.
+            assertNull(pending.error)
+            assertEquals("reviewing", (pending.value as Map<*, *>)["phase"])
+            assertEquals(0, f.sdk!!.terminals)
+            assertTrue(f.rounds!!.hasOwner)
+        }
     }
 
     @Test fun sdkPrepareStillRejectsBeforeActualCameraAndAppWorkDrain() {

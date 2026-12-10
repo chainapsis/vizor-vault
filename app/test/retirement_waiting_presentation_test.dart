@@ -11,6 +11,7 @@ import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
     as foundation;
@@ -78,6 +79,31 @@ void main() {
   }
 
   for (final brightness in Brightness.values) {
+    for (final code in [
+      'vault_unavailable',
+      'vault_storage',
+      'vault_cleanup_unconfirmed',
+    ]) {
+      testWidgets(
+        'removal failure omits the name card after confirmation $code ${brightness.name}',
+        (tester) async {
+          final rig = await mount(tester, brightness, false);
+          expect(find.text('Main'), findsOneWidget);
+          expect(find.byType(GroupCard), findsOneWidget);
+          rig.retirement.onLaunch = (_) => Future.error(NativeFailure(code));
+          rig.retirement.onCancel = (_) => Future.error(NativeFailure(code));
+          await rig.app.launchRetirement();
+          await _paint(tester);
+          await tester.pumpAndSettle();
+          expect(find.text('Main'), findsNothing);
+          expect(find.byType(GroupCard), findsNothing);
+          expect(find.byType(SlideToApprove), findsNothing);
+          expect(rig.retirement.launches, hasLength(1));
+          expect(rig.app.stage, AppStage.retirement);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
     for (final reduced in [false, true]) {
       final variant =
           '${brightness.name} ${reduced ? 'reduced' : 'normal'} motion';

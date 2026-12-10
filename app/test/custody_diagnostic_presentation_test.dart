@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
@@ -43,6 +44,7 @@ void main() {
         final problem = VaultProblem.custody(fault.kind, custodyFault: fault);
         await tester.pumpWidget(
           MaterialApp(
+            theme: buildAppTheme(Brightness.light),
             home: Scaffold(body: VaultProblemDetails(problem: problem)),
           ),
         );
@@ -84,6 +86,7 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
+        theme: buildAppTheme(Brightness.light),
         home: Scaffold(body: VaultProblemDetails(problem: problem)),
       ),
     );

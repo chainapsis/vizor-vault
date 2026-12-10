@@ -39,7 +39,7 @@ void main() {
               walletName: 'Vault 1',
               isPassphraseWallet: true,
               fromBatchSummary: fromBatch,
-              technicalDetails: const Text('Complete native facts'),
+
               onBack: () => returned++,
             ),
           ),
@@ -63,16 +63,12 @@ void main() {
         expect(
           addresses.map((address) => address.address),
           round.members.expand(
-            (member) => member.review.review.paymentDestinations.map(
-              (output) => output.address,
-            ),
+            (member) => member.review.review.outputs
+                .where((output) => output.amountZat > 0)
+                .map((output) => output.address),
           ),
         );
-        expect(find.text('Complete native facts'), findsNothing);
-        await tester.ensureVisible(find.text(ScreenCopy.detailsForSupport));
-        await tester.tap(find.text(ScreenCopy.detailsForSupport));
-        await tester.pumpAndSettle();
-        expect(find.text('Complete native facts'), findsOneWidget);
+        expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
         await tester.tap(
           find.text(fromBatch ? 'Back to summary' : 'Back to review'),
         );
@@ -100,7 +96,7 @@ void main() {
           home: RoundDetailsScreen(
             round: round,
             walletName: 'Vault 1',
-            technicalDetails: const SizedBox.shrink(),
+
             onBack: () {},
           ),
         ),
@@ -118,7 +114,7 @@ void main() {
       expect(
         tester
             .widgetList<DetailRow>(find.byType(DetailRow))
-            .where((row) => row.label == ScreenCopy.verifiedThisAccount)
+            .where((row) => row.label == 'To this vault')
             .map((row) => row.value),
         outputs.map((output) => formatZat(output.amountZat)),
       );
@@ -126,54 +122,64 @@ void main() {
     },
   );
 
-  testWidgets(
-    'vote details retain exact power, grouped snapshot and provenance',
-    (tester) async {
-      final service = RecordingSharedSpendService(canonicalRound: true);
-      final source = service.votingRoundReview('ab' * 32);
-      final round = NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: source['review_binding'] as String,
-      );
-      final vote = round.voting!;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: RoundDetailsScreen(
-            round: round,
-            walletName: 'Vault 1',
-            technicalDetails: const SizedBox.shrink(),
-            onBack: () {},
+  for (final memberCount in [1, 2]) {
+    testWidgets(
+      'vote details retain exact power and provenance with $memberCount parts',
+      (tester) async {
+        final service = RecordingSharedSpendService(canonicalRound: true);
+        final source = service.votingRoundReview(
+          'ab' * 32,
+          memberCount: memberCount,
+        );
+        final round = NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        );
+        final vote = round.voting!;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: RoundDetailsScreen(
+              round: round,
+              walletName: 'Vault 1',
+
+              onBack: () {},
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<DetailRow>(
-              find.widgetWithText(DetailRow, ScreenCopy.votingPower),
-            )
-            .value,
-        formatZat(vote.delegatedAmountZat),
-      );
-      expect(
-        tester
-            .widget<DetailRow>(
-              find.widgetWithText(DetailRow, ScreenCopy.amountBeforeRounding),
-            )
-            .value,
-        formatZat(vote.rawAmountZat),
-      );
-      expect(find.text(formatBlockHeight(vote.snapshotHeight)), findsOneWidget);
-      expect(find.text(vote.roundName), findsOneWidget);
-      expect(find.text(ScreenCopy.snapshotFromWallet), findsOneWidget);
-      expect(
-        tester.widget<AddressBlock>(find.byType(AddressBlock)).address,
-        vote.hotkeyAddress,
-      );
-      expect(find.text('Back to review'), findsOneWidget);
-      expect(find.text('Back to summary'), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Type'), findsNothing);
+        expect(find.text('Type'), findsNothing);
+        expect(
+          tester
+              .widget<DetailRow>(
+                find.widgetWithText(DetailRow, ScreenCopy.votingPower),
+              )
+              .value,
+          formatZat(vote.delegatedAmountZat),
+        );
+        expect(
+          tester
+              .widget<DetailRow>(
+                find.widgetWithText(DetailRow, ScreenCopy.amountBeforeRounding),
+              )
+              .value,
+          formatZat(vote.rawAmountZat),
+        );
+        expect(
+          find.text(formatBlockHeight(vote.snapshotHeight)),
+          findsOneWidget,
+        );
+        expect(find.text(vote.roundName), findsOneWidget);
+        expect(find.text(ScreenCopy.snapshotFromWallet), findsOneWidget);
+        expect(
+          tester.widget<AddressBlock>(find.byType(AddressBlock)).address,
+          vote.hotkeyAddress,
+        );
+        expect(find.text('Back to review'), findsOneWidget);
+        expect(find.text('Back to summary'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

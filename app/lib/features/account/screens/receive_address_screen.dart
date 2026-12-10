@@ -1,7 +1,9 @@
 import 'dart:async';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 
 import '../native/account_client.dart';
 import '../../../core/native/presentation_preferences_client.dart';
@@ -18,9 +20,11 @@ import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/review_parts.dart' show AddressBlock;
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/vault_text_action.dart';
+import '../../../core/design/widgets/vault_result.dart';
+import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
 import '../../../core/design/widgets/vault_icon.dart';
@@ -45,25 +49,44 @@ class ReceiveAddressScreen extends StatefulWidget {
 
 class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   static final _platformPresentation = PlatformQrPresentationClient();
+  // Preserve the existing 16/40pt scroll padding and the 8pt + 48pt Rotate
+  // row. At larger text the plate retains its existing compact 200pt limit.
+  // The Quantum-Safe switch adds its 48pt row and 20pt gap. That view has no
+  // Rotate row; its caution is measured with the address details.
+  double get _nonAddressBodyHeight =>
+      16.0 +
+      40 +
+      (controller.quantumSafeReceiveAvailable ? 48 + 20 : 0) +
+      (controller.receiveQuantumSafe ? 0 : 8 + 48);
   AppController get controller => widget.controller;
   int _turns = 0;
   final _bodyKey = GlobalKey();
+  final _addressTextKey = GlobalKey();
   Size? _concealedSize;
+  double? _concealedTextHeight;
   bool _rotating = false;
+  String? _availableDisplayId;
 
   @override
   void didUpdateWidget(covariant ReceiveAddressScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, controller)) {
       _concealedSize = null;
+      _concealedTextHeight = null;
       _rotating = false;
       _turns = 0;
+      _availableDisplayId = null;
     }
   }
 
   void _rememberBodySize() {
     final box = _bodyKey.currentContext?.findRenderObject() as RenderBox?;
     if (box != null && box.hasSize && box.attached) _concealedSize = box.size;
+    final text =
+        _addressTextKey.currentContext?.findRenderObject() as RenderBox?;
+    if (text != null && text.hasSize && text.attached) {
+      _concealedTextHeight = text.size.height;
+    }
   }
 
   Future<void> _rotate() async {
@@ -112,19 +135,16 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
         identifier: VaultSemanticIds.screenReceiveAddress,
         container: true,
         liveRegion: true,
-        child: ResultScaffold(
-          showBack: false,
+        child: VaultResult(
+          variant: VaultResultVariant.closeOnly,
           handlesSystemBack: false,
-          hero: const ResultBadge(tone: ResultTone.warn),
           title: ScreenCopy.addressCannotBeShown,
           detail: AppCopy.message(message),
-          actions: [
-            VaultButton(
-              label: ScreenCopy.close,
-              onPressed: controller.closeAccountReveal,
-              identifier: VaultSemanticIds.actionPageClose,
-            ),
-          ],
+          primaryAction: VaultResultAction(
+            label: ScreenCopy.close,
+            onPressed: controller.closeAccountReveal,
+            identifier: VaultSemanticIds.actionPageClose,
+          ),
         ),
       );
     }
@@ -139,67 +159,130 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
         handlesSystemBack: false,
         centered: true,
         animateContent: false,
-        title: ScreenCopy.myAddress,
-        content: [
-          if (controller.quantumSafeReceiveAvailable) ...[
-            _AddressKindSwitch(
-              quantumSafe: controller.receiveQuantumSafe,
-              onChanged: blocked || controller.busy
-                  ? null
-                  : (quantumSafe) => unawaited(
-                      controller.selectReceiveAddress(quantumSafe: quantumSafe),
+        navigationTitle: ScreenCopy.myAddress,
+        body: LayoutBuilder(
+          builder: (context, bounds) => EdgeFade(
+            topExtent: 12,
+            bottom: true,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 40),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (controller.quantumSafeReceiveAvailable) ...[
+                    _AddressKindSwitch(
+                      quantumSafe: controller.receiveQuantumSafe,
+                      onChanged: blocked || controller.busy
+                          ? null
+                          : (quantumSafe) => unawaited(
+                              controller.selectReceiveAddress(
+                                quantumSafe: quantumSafe,
+                              ),
+                            ),
                     ),
+                    const SizedBox(height: 20),
+                  ],
+                  if (id != null && display != null)
+                    KeyedSubtree(
+                      key: _bodyKey,
+                      child: QrPresentationSurface(
+                        key: ObjectKey(display),
+                        service:
+                            widget.presentationService ?? _platformPresentation,
+                        id: id,
+                        boostBrightness: false,
+                        // Reserve the exact incoming layout without exposing private
+                        // pixels, semantics or controls before native presentation.
+                        preparing: ExcludeSemantics(
+                          child: IgnorePointer(
+                            child: TickerMode(
+                              enabled: false,
+                              child: _addressBody(
+                                display,
+                                wallet,
+                                opacity: 0,
+                                availableHeight:
+                                    bounds.maxHeight - _nonAddressBodyHeight,
+                              ),
+                            ),
+                          ),
+                        ),
+                        onUnavailable: (_) {
+                          if (controller.accountDisplayId == id) {
+                            unawaited(
+                              controller.closeAccountReveal(
+                                returnHome: false,
+                                message: AppMessage.accountQrPresentationFailed,
+                              ),
+                            );
+                          }
+                        },
+                        onAvailable: () {
+                          if (mounted && controller.accountDisplayId == id) {
+                            setState(() => _availableDisplayId = id);
+                          }
+                        },
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0, end: 1),
+                          duration: VaultMotion.reduced(context)
+                              ? VaultMotion.quick
+                              : VaultMotion.entrance,
+                          curve: VaultMotion.easeOut,
+                          builder: (_, opacity, _) => _addressBody(
+                            display,
+                            wallet,
+                            opacity: opacity,
+                            availableHeight:
+                                bounds.maxHeight - _nonAddressBodyHeight,
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (message != null)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        AppCopy.message(message),
+                        textAlign: TextAlign.center,
+                      ),
+                    )
+                  else if (controller.accountBusy && _concealedSize != null)
+                    // Keep only public surfaces and geometry after retirement.
+                    _addressBody(
+                      null,
+                      wallet,
+                      opacity: 0,
+                      availableHeight: bounds.maxHeight - _nonAddressBodyHeight,
+                    )
+                  else if (controller.accountBusy && !showRetry)
+                    const Center(child: Text('Preparing address…')),
+                  if (!controller.receiveQuantumSafe &&
+                      (display != null || _concealedSize != null)) ...[
+                    const SizedBox(height: 8),
+                    Visibility(
+                      visible: display != null || _rotating,
+                      maintainSize: true,
+                      maintainState: true,
+                      maintainAnimation: true,
+                      child: _RotateAddressButton(
+                        turns: _turns,
+                        busy:
+                            _rotating ||
+                            (id != null && _availableDisplayId != id),
+                        onPressed:
+                            blocked ||
+                                controller.busy ||
+                                _availableDisplayId != id
+                            ? null
+                            : _rotate,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-            const SizedBox(height: 20),
-          ],
-          if (id != null && display != null)
-            KeyedSubtree(
-              key: _bodyKey,
-              child: QrPresentationSurface(
-                key: ObjectKey(display),
-                service: widget.presentationService ?? _platformPresentation,
-                id: id,
-                boostBrightness: false,
-                // Reserve the exact incoming layout without exposing private
-                // pixels, semantics or controls before native presentation.
-                preparing: ExcludeSemantics(
-                  child: IgnorePointer(
-                    child: TickerMode(
-                      enabled: false,
-                      child: Opacity(
-                        opacity: 0,
-                        child: _addressBody(display, wallet, true),
-                      ),
-                    ),
-                  ),
-                ),
-                onUnavailable: (_) {
-                  if (controller.accountDisplayId == id) {
-                    unawaited(
-                      controller.closeAccountReveal(
-                        returnHome: false,
-                        message: AppMessage.accountQrPresentationFailed,
-                      ),
-                    );
-                  }
-                },
-                child: _addressBody(display, wallet, blocked),
-              ),
-            )
-          else if (message != null)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                AppCopy.message(message),
-                textAlign: TextAlign.center,
-              ),
-            )
-          else if (controller.accountBusy && _concealedSize != null)
-            // Keep geometry only: the old native display is already closed.
-            SizedBox.fromSize(size: _concealedSize)
-          else if (controller.accountBusy && !showRetry)
-            const Center(child: CircularProgressIndicator()),
-        ],
+          ),
+        ),
         actions: [
           if (showRetry)
             VaultButton.secondary(
@@ -208,11 +291,12 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                   : ScreenCopy.showMyAddress,
               onPressed: controller.busy ? null : controller.revealAccount,
             ),
-          VaultButton.plain(
+          VaultTextAction(
             label: ScreenCopy.checkAnAddress,
             icon: const VaultIcon(VaultGlyph.qrScan, size: 18),
             identifier: VaultSemanticIds.homeCheckReceiveAddress,
-            onPressed: blocked || controller.busy
+            busy: _rotating,
+            onPressed: blocked || (controller.busy && !_rotating)
                 ? null
                 : controller.checkFromReceiveAddress,
           ),
@@ -222,35 +306,43 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
     );
   }
 
-  Widget _addressBody(AccountDisplay display, String wallet, bool blocked) =>
-      Column(
+  Widget _addressBody(
+    AccountDisplay? display,
+    String wallet, {
+    required double opacity,
+    required double availableHeight,
+  }) {
+    // A concealed body keeps the geometry of the selected view.
+    final quantumSafe = display?.quantumSafe ?? controller.receiveQuantumSafe;
+    return _ReceiveAddressLayout(
+      availableHeight: availableHeight,
+      maxSide:
+          MediaQuery.sizeOf(context).width >= 375 &&
+              MediaQuery.textScalerOf(context).scale(16) <= 16
+          ? 240
+          : 200,
+      qr: display != null
+          ? _qr(display, opacity)
+          : const VaultQrPlate(
+              size: 240,
+              padding: 12,
+              child: SizedBox.expand(),
+            ),
+      details: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Native concealment removes the old display before this one
-          // arrives. Animate only the new QR; never retain old frames.
-          TweenAnimationBuilder<double>(
-            key: ValueKey(_turns),
-            tween: Tween(begin: _turns == 0 ? 1 : .96, end: 1),
-            duration: VaultMotion.reduced(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 240),
-            curve: VaultMotion.easeOut,
-            builder: (_, value, child) =>
-                Transform.scale(scale: value, child: child),
-            child: _qr(display),
-          ),
           const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (display.quantumSafe)
+              if (quantumSafe)
                 Icon(VaultIcons.shield, size: 16, color: context.secondaryText)
               else
                 const PoolIcon(shielded: true),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  display.quantumSafe
+                  quantumSafe
                       ? ScreenCopy.quantumSafeReceiveWallet(wallet)
                       : ScreenCopy.shieldedReceiveWallet(wallet),
                   textAlign: TextAlign.center,
@@ -268,58 +360,41 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.all(16),
-                child: Semantics(
-                  identifier: VaultSemanticIds.receiveAddressValue,
-                  label: display.receiveAddress,
-                  excludeSemantics: true,
-                  child: AnimatedSize(
-                    duration: VaultMotion.reduced(context)
-                        ? Duration.zero
-                        : VaultMotion.base,
-                    curve: VaultMotion.easeOut,
-                    alignment: Alignment.topCenter,
-                    child: TweenAnimationBuilder<double>(
-                      key: ValueKey(_turns),
-                      tween: Tween(begin: _turns == 0 ? 1 : 0, end: 1),
-                      duration: VaultMotion.reduced(context)
-                          ? Duration.zero
-                          : const Duration(milliseconds: 240),
-                      curve: VaultMotion.easeOut,
-                      builder: (_, value, child) => Opacity(
-                        opacity: value,
-                        child: Transform.translate(
-                          offset: Offset(0, 6 * (1 - value)),
-                          child: child,
+                child: display == null
+                    ? SizedBox(height: _concealedTextHeight)
+                    : Semantics(
+                        identifier: VaultSemanticIds.receiveAddressValue,
+                        label: display.receiveAddress,
+                        excludeSemantics: true,
+                        child: KeyedSubtree(
+                          key: _addressTextKey,
+                          child: Opacity(
+                            opacity: opacity,
+                            child: AddressBlock(display.receiveAddress!),
+                          ),
                         ),
                       ),
-                      child: AddressBlock(display.receiveAddress!),
-                    ),
-                  ),
-                ),
               ),
             ],
           ),
-          if (display.quantumSafe) ...[
+          if (quantumSafe) ...[
             const SizedBox(height: 16),
             const VaultCautionCard(text: ScreenCopy.quantumSafeAddressLinked),
-          ] else ...[
-            const SizedBox(height: 8),
-            _RotateAddressButton(
-              turns: _turns,
-              onPressed: blocked || controller.busy ? null : _rotate,
-            ),
           ],
         ],
-      );
+      ),
+    );
+  }
 
-  Widget _qr(AccountDisplay display) => QrFramePlayer(
+  Widget _qr(AccountDisplay display, double opacity) => QrFramePlayer(
     frames: display.frames,
     isClosed: () => display.isClosed,
     label: ScreenCopy.addressQr,
-    maxSide: 200,
+    maxSide: 240,
     quietZoneInPlate: true,
     platePadding: 12,
     semanticsIdentifierForPosition: (_) => VaultSemanticIds.receiveAddressQr,
+    frameOpacity: opacity,
   );
 }
 
@@ -430,9 +505,96 @@ class _AddressKindSwitch extends StatelessWidget {
   }
 }
 
+/// Spend only space left after the actual owner/address layout on a larger QR.
+class _ReceiveAddressLayout extends MultiChildRenderObjectWidget {
+  _ReceiveAddressLayout({
+    required this.availableHeight,
+    required this.maxSide,
+    required Widget qr,
+    required Widget details,
+  }) : super(children: [qr, details]);
+  final double availableHeight, maxSide;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _ReceiveAddressLayoutBox(availableHeight, maxSide);
+
+  @override
+  void updateRenderObject(BuildContext context, _ReceiveAddressLayoutBox box) {
+    box.update(availableHeight, maxSide);
+  }
+}
+
+class _ReceiveAddressParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _ReceiveAddressLayoutBox extends RenderBox
+    with
+        ContainerRenderObjectMixin<
+          RenderBox,
+          ContainerBoxParentData<RenderBox>
+        >,
+        RenderBoxContainerDefaultsMixin<
+          RenderBox,
+          ContainerBoxParentData<RenderBox>
+        > {
+  _ReceiveAddressLayoutBox(this._availableHeight, this._maxSide);
+  double _availableHeight, _maxSide;
+
+  void update(double height, double side) {
+    if (height == _availableHeight && side == _maxSide) return;
+    _availableHeight = height;
+    _maxSide = side;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! ContainerBoxParentData<RenderBox>) {
+      child.parentData = _ReceiveAddressParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final qr = firstChild!, details = lastChild!;
+    final width = constraints.maxWidth;
+    details.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
+    final largest = math.min(_maxSide, width);
+    final side = (_availableHeight - details.size.height)
+        .clamp(math.min(200.0, largest), largest)
+        .toDouble();
+    qr.layout(
+      BoxConstraints.tightFor(width: side, height: side),
+      parentUsesSize: true,
+    );
+    (qr.parentData! as ContainerBoxParentData<RenderBox>).offset = Offset(
+      (width - side) / 2,
+      0,
+    );
+    (details.parentData! as ContainerBoxParentData<RenderBox>).offset = Offset(
+      0,
+      side,
+    );
+    size = constraints.constrain(Size(width, side + details.size.height));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+}
+
 class _RotateAddressButton extends StatelessWidget {
-  const _RotateAddressButton({required this.turns, required this.onPressed});
+  const _RotateAddressButton({
+    required this.turns,
+    required this.onPressed,
+    required this.busy,
+  });
   final int turns;
+  final bool busy;
   final VoidCallback? onPressed;
 
   @override
@@ -442,7 +604,7 @@ class _RotateAddressButton extends StatelessWidget {
       semanticLabel: ScreenCopy.rotateAddress,
       onPressed: onPressed,
       builder: (context, pressed) {
-        final ink = pressed || onPressed == null
+        final ink = pressed || (onPressed == null && !busy)
             ? context.colors.inkSecondary
             : context.colors.ink;
         return ConstrainedBox(

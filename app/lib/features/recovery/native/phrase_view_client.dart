@@ -77,6 +77,7 @@ class PlatformPhraseViewClient implements PhraseViewClient {
       const presentationReasons = {
         'vault_phrase_interrupted',
         'vault_screen_capture_active',
+        'vault_screenshot_taken',
         'vault_recovery_screenshot_exposure',
       };
       if (presentationReasons.contains(error.code)) {

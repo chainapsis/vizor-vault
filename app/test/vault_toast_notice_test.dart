@@ -9,6 +9,7 @@ enum _OtherCode { vaultCredentialChanged }
 
 void main() {
   const neutral = <Enum>{
+    AppMessage.closeHiddenVaultFirst,
     AppMessage.vaultCredentialChanged,
     ControllerMessageCode.addressCheckClosed,
     ControllerMessageCode.requestClosed,
@@ -88,7 +89,6 @@ void main() {
       ControllerMessageCode.unconfirmedVotingSignature,
       ControllerMessageCode.unconfirmedPublicKeys,
       ControllerMessageCode.signedResponseUnavailable,
-      ControllerMessageCode.qrSettingUnconfirmed,
       ControllerMessageCode.experimentalSettingUnchecked,
       ControllerMessageCode.cameraPermissionRequired,
       ControllerMessageCode.externalSaplingRecipient,

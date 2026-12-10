@@ -158,15 +158,14 @@ void main() {
           presentation: presentation,
           detail: presentation.detail,
           close: _action,
-          closeIdentifier: 'test.refusal.close',
-          homeIdentifier: 'test.refusal.home',
+          exitIdentifier: 'test.refusal.home',
           onPrimary: _action,
         );
         await _mount(tester, inline ? VaultInlineDetails(child: page) : page);
         await _revealControl(
           tester,
           find.text(
-            inline || presentation.homeActions
+            code == ControllerMessageCode.unsupportedRequestVersion
                 ? ScreenCopy.backToHome
                 : ScreenCopy.close,
           ),
@@ -179,39 +178,13 @@ void main() {
     }
   }
 
-  testWidgets('signing refusal support sheet Close is independent', (
-    tester,
-  ) async {
-    final presentation = requestRefusalPresentation(
-      const ControllerMessage(ControllerMessageCode.signingNetworkUnverified),
-      ios: false,
-    )!;
-    await _mount(
-      tester,
-      RequestRefusalPage(
-        presentation: presentation,
-        detail: presentation.detail,
-        close: _action,
-        closeIdentifier: 'test.refusal.close',
-        homeIdentifier: 'test.refusal.home',
-        support: const Text('Code: public synthetic fixture'),
-      ),
-    );
-    final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
-    await _revealControl(tester, support);
-    await tester.tap(support);
-    await _frames(tester);
-    expect(find.text('Code: public synthetic fixture'), findsOneWidget);
-    await expectIndependentControls(tester, screen: 'signing support sheet');
-  });
-
   testWidgets('payment details Back control is independent', (tester) async {
     await _mount(
       tester,
       PaymentDetailsScreen(
         review: spendReviewFixture('ordinary'),
         account: 'Public test vault',
-        moreDetails: const SizedBox.shrink(),
+
         onBack: _action,
       ),
     );
@@ -234,7 +207,7 @@ void main() {
           round: round,
           walletName: 'Public test vault',
           fromBatchSummary: fromSummary,
-          technicalDetails: const SizedBox.shrink(),
+
           onBack: _action,
         ),
       );

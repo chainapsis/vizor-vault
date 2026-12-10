@@ -170,18 +170,27 @@ void main() {
         find.byType(QrFramePlayer).last,
       );
       expect(player.showControls, isTrue);
-      expect(find.byKey(const ValueKey('qr-frame-controls')), findsOneWidget);
-      expect(find.textContaining('of 2'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('account-qr-controls-slot')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('of 2'), findsNothing);
+      final help = find.text('Scan not working?');
+      if (help.hitTestable().evaluate().isEmpty) {
+        await tester.ensureVisible(help);
+      }
+      await tester.tap(help);
+      await tester.pumpAndSettle();
       final pause = vaultControl(VaultSemanticIds.qrPause);
       final next = find.byKey(const ValueKey('qr-frame-next'));
       expect(pause, findsOneWidget);
-      expect(next, findsNothing);
+      expect(next, findsOneWidget);
       await tester.ensureVisible(pause);
       await tester.pump();
       await tester.tap(pause);
       await tester.pumpAndSettle();
       expect(next, findsOneWidget);
-      final part = find.text('Part 1 of 2');
+      final part = find.text('Part 1 of 4');
       final wasFirst = part.evaluate().isNotEmpty;
       await tester.ensureVisible(next);
       await tester.pump();
@@ -316,7 +325,6 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('Unified full viewing key'), findsNothing);
-          expect(find.byType(CheckboxListTile), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionBack), findsOneWidget);
           final reveal = vaultControl(VaultSemanticIds.accountExportApprove);
           expect(reveal.hitTestable(), findsOneWidget);
@@ -368,24 +376,17 @@ void main() {
           );
           expect(plateRect.size, qrRect.size);
           expect(
-            find.byKey(const ValueKey('qr-frame-controls')),
+            find.byKey(const ValueKey('account-qr-controls-slot')),
             findsOneWidget,
           );
-          expect(find.textContaining('of 2'), findsOneWidget);
-          expect(
-            find.text(
-              'Use your wallet app to scan this QR and connect your account.',
-              skipOffstage: false,
-            ),
-            findsNothing,
-          );
+          expect(find.textContaining('of 2'), findsNothing);
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, 1000),
           );
           await tester.pumpAndSettle();
           await _captureScreen(tester, captureKey, 'account-display-$suffix');
-          expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
+          expect(find.text('Created'), findsNothing);
           expect(find.text('Viewing key · shielded account'), findsNothing);
           await tester.scrollUntilVisible(find.text('Done'), 200);
           await tester.tap(

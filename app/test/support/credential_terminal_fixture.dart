@@ -1,3 +1,5 @@
+import 'wallet_context_fixture.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/credential_operation_client.dart';
@@ -56,19 +58,24 @@ void mockCredentialMethods(
         ? null
         : (call) async {
             final fields = call.arguments;
+            final cleanCall = withoutWalletContext(call);
+            final cleanFields = cleanCall.arguments;
             if (call.method == 'readAccountReveal' && fields is Map) {
               return reveals[fields['id']];
             }
-            final publicCall = fields is Map && fields.containsKey('operation')
+            final publicCall =
+                cleanFields is Map && cleanFields.containsKey('operation')
                 ? MethodCall(
                     call.method,
-                    Map<Object?, Object?>.from(fields)..remove('operation'),
+                    Map<Object?, Object?>.from(cleanFields)
+                      ..remove('operation'),
                   )
-                : call;
-            final value = await handler(publicCall);
+                : cleanCall;
+            final value = withWalletContext(call, await handler(publicCall));
             if (const {
                   'revealAccount',
                   'revealReceiveAddress',
+                  'revealQuantumSafeAddress',
                 }.contains(call.method) &&
                 fields is Map) {
               reveals[fields['id'] as String] = value;

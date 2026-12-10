@@ -78,7 +78,8 @@ void main() {
           final app = AppController(
             signer,
             vaultService: vault,
-            passphraseService: PassphraseFake(),
+
+            passphraseService: PassphraseFake(sessions: vault.sessions),
           );
           await app.refreshInventory();
           final boundary = GlobalKey();
@@ -384,7 +385,10 @@ void main() {
               : find.byWidgetPredicate(
                   (widget) =>
                       widget is DetailRow &&
-                      widget.label == ScreenCopy.signingWith,
+                      widget.label ==
+                          (scenario == 'shielding'
+                              ? 'Stays in'
+                              : ScreenCopy.signingWith),
                 );
           final roundFinder = find.text(
             scenario == 'voting'

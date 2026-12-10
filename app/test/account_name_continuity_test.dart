@@ -13,7 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
+
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -27,26 +28,18 @@ import 'account_name_app_controller_test.dart'
     show RecordingAccountDisplayNameStore;
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
+import 'support/credential_terminal_fixture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/visual_capture_helpers.dart';
 
-class _Qr implements QrAutoCloseClient {
-  Completer<QrAutoCloseResult>? pending;
+class _HeldPreference implements ExperimentalSettingClient {
+  Completer<ExperimentalPreference>? pending;
   @override
-  Future<QrAutoClosePreference> read() async => const QrAutoClosePreference(
-    enabled: true,
-    revision: 1,
-    retryRequired: false,
-  );
+  Future<ExperimentalPreference> read() async =>
+      const ExperimentalPreference(enabled: true);
   @override
-  Future<void> cancel(String id) async {}
-  @override
-  Future<QrAutoCloseResult> set(
-    String id, {
-    required bool enabled,
-    required int expectedRevision,
-  }) {
-    pending = Completer<QrAutoCloseResult>();
+  Future<ExperimentalPreference> set({required bool enabled}) {
+    pending = Completer<ExperimentalPreference>();
     return pending!.future;
   }
 }
@@ -60,7 +53,7 @@ class _Rig {
     profile: RecoveryProfile.androidStrongBox.wireId,
   );
   final passphrase = PassphraseFake();
-  final qr = _Qr();
+  final qr = _HeldPreference();
   late AppController app;
   late VaultController signer;
   Future<void>? operation;
@@ -70,7 +63,7 @@ class _Rig {
     const channel = MethodChannel('com.keplr.vizor.vault/native');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockCredentialMethods(messenger, channel, (call) async {
       if (call.method == 'networkState') {
         return {
           'version': 1,
@@ -103,11 +96,13 @@ class _Rig {
     signer = VaultController(CustodyObservationNative());
     app = AppController(
       signer,
+      credentialOperations: const TerminalCredentialRunner(),
       vaultService: vault,
-      passphraseService: passphrase,
+
+      passphraseService: passphrase..sessions = vault.sessions,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
-      qrAutoCloseService: qr,
+      oneTimeAddressVerificationService: qr,
     );
     addTearDown(() async {
       app.dispose();
@@ -169,19 +164,14 @@ class _Rig {
       .data;
 
   Future<void> pause(WidgetTester t) async {
-    operation = app.setQrAutoClose(false);
+    operation = app.setOneTimeAddressVerification(false);
     await t.pump();
     app.onLifecycle(AppLifecycleState.inactive);
     await t.pump(const Duration(milliseconds: 16));
   }
 
   Future<void> resume(WidgetTester t) async {
-    qr.pending!.complete(
-      const QrAutoCloseResult(
-        QrAutoClosePreference(enabled: true, revision: 1, retryRequired: false),
-        QrAutoCloseOutcome.cancelled,
-      ),
-    );
+    qr.pending!.complete(const ExperimentalPreference(enabled: true));
     await t.pump();
     app.onLifecycle(AppLifecycleState.resumed);
     await t.pumpAndSettle();

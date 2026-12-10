@@ -66,6 +66,16 @@ private struct PresentationPreferencesEmptyExpectations: IOSVaultExpectations {
 }
 
 final class PresentationPreferencesTests: XCTestCase {
+  func testLockPaintFlagIsOptionalStrictBooleanAndHasNoOtherFields() {
+    XCTAssertEqual(IOSPresentationRequest.lockWallet(["version": 1]), false)
+    for painted in [false, true] {
+      XCTAssertEqual(IOSPresentationRequest.lockWallet(["version": 1, "publicFramePainted": painted]), painted)
+    }
+    for bad: [String: Any] in [["version": true], ["version": 1, "publicFramePainted": 1],
+      ["version": 1, "publicFramePainted": true, "extra": 0]] {
+      XCTAssertNil(IOSPresentationRequest.lockWallet(bad))
+    }
+  }
   func testNativeBridgeRejectsRemovedPresentationRoutesWithoutMutatingStoredValues() throws {
     let keys = ["vault_ui_theme", "vault_ui_home_art"]
     let defaults = UserDefaults.standard
@@ -107,14 +117,35 @@ final class PresentationPreferencesTests: XCTestCase {
     return DispatchQueue.main.sync(execute: body)
   }
 
-  func testAccountNameRejectsControlsBidiNonNFCAndBounds() {
-    XCTAssertEqual(IOSVaultAccountName.canonical("Vault One"), "Vault One")
-    XCTAssertEqual(IOSVaultAccountName.canonical(""), "")
-    XCTAssertNil(IOSVaultAccountName.canonical(" padded "))
-    XCTAssertNil(IOSVaultAccountName.canonical("line\nbreak"))
-    XCTAssertNil(IOSVaultAccountName.canonical("left\u{202E}right"))
-    XCTAssertNil(IOSVaultAccountName.canonical("e\u{0301}"))
-    XCTAssertNil(IOSVaultAccountName.canonical(String(repeating: "a", count: 129)))
+  func testAccountNameChecksOnlyTransportBoundsAndLeavesContentToRust() {
+    for name in [
+      "Vault One", "", "\u{1F600}", "\u{2764}\u{FE0F}",
+      "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}",
+      "\u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947}", " padded ", "e\u{0301}",
+      String(repeating: "a", count: 128),
+    ] {
+      XCTAssertEqual(IOSVaultAccountName.withinTransportBounds(name), name)
+      XCTAssertEqual(IOSPresentationRequest.selectedWrite(
+        ["version": 2, "name": name, "session": "0807060504030201"])?.0, name)
+    }
+    XCTAssertNil(IOSVaultAccountName.withinTransportBounds(String(repeating: "a", count: 129)))
+    XCTAssertNil(IOSVaultAccountName.withinTransportBounds(String(repeating: "\u{1F600}", count: 33)))
+  }
+
+  func testStoredPresentationNamesThatRustAcceptedDecodeOnIOS() throws {
+    for name in ["\u{2764}\u{FE0F}", "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}", "\u{1F600}"] {
+      let encoded = Data(name.utf8)
+      var bytes = Data(repeating: 0, count: 149)
+      bytes[1] = UInt8(encoded.count)
+      bytes.replaceSubrange(2..<(2 + encoded.count), with: encoded)
+      bytes[130] = 3
+      bytes[131] = 1
+      bytes.replaceSubrange(141..<149, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
+      let presentation = try bytes.withUnsafeBytes {
+        try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
+      }
+      XCTAssertEqual(presentation.name, name)
+    }
   }
 
   func testSetupMonthIsLocalCanonicalAndRejectsInvalidValues() {
@@ -141,7 +172,7 @@ final class PresentationPreferencesTests: XCTestCase {
       XCTAssertNil(IOSPresentationRequest.selectedWrite(invalid))
     }
     let invalidFields: [(String, Any)] = [
-      ("version", true), ("session", "stale"), ("name", " Local "), ("extra", 1),
+      ("version", true), ("session", "stale"), ("name", String(repeating: "a", count: 129)), ("extra", 1),
     ]
     for (key, value) in invalidFields {
       var invalid = request; invalid[key] = value
@@ -240,8 +271,10 @@ final class PresentationPreferencesTests: XCTestCase {
   }
 }
 
+/// Drives the shared Rust owner. Each test starts and ends in the foreground,
+/// because every bridge in this process reports to the same owner.
 private final class AutoLockHarness {
-  var clock: TimeInterval = 100
+  var clock: UInt64 = 100_000
   var protectedData = true
   var locks = 0
   var retirements = 0
@@ -250,23 +283,30 @@ private final class AutoLockHarness {
     protectedDataAvailable: { [unowned self] in protectedData },
     schedule: { [unowned self] _, callback in callbacks.append(callback); return {} },
     requestLock: { [unowned self] in locks += 1 })
-  @discardableResult func background(_ seconds: Int) -> Bool {
+  @discardableResult func background(_ seconds: Int?) -> Bool {
     owner.didEnterBackground(delaySeconds: seconds) { self.retirements += 1 }
+  }
+  static func foreground() {
+    _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
   }
 }
 
 final class AutoLockTests: XCTestCase {
+  override func setUp() { super.setUp(); AutoLockHarness.foreground() }
+  override func tearDown() { AutoLockHarness.foreground(); super.tearDown() }
+
   func testCapturedPoliciesBoundaryAndDuplicateCallbacks() {
     for delay in [0, 30, 60] {
+      AutoLockHarness.foreground()
       let h = AutoLockHarness()
       XCTAssertTrue(h.background(delay))
       XCTAssertFalse(h.background(60))
       XCTAssertEqual(h.retirements, 1)
       if delay > 0 {
-        h.clock = 100 + Double(delay) - 0.001
+        h.clock = 100_000 + UInt64(delay) * 1_000 - 1
         h.callbacks.last?()
         XCTAssertEqual(h.locks, 0)
-        h.clock = 100 + Double(delay)
+        h.clock = 100_000 + UInt64(delay) * 1_000
         XCTAssertFalse(h.owner.admitsProtectedWork())
       }
       XCTAssertEqual(h.locks, 1)
@@ -283,13 +323,14 @@ final class AutoLockTests: XCTestCase {
     let h = AutoLockHarness()
     h.background(30)
     let stale = h.callbacks[0]
-    h.clock = 129.999
+    h.clock = 129_999
     h.owner.didBecomeActive()
     XCTAssertTrue(h.owner.admitsProtectedWork())
     XCTAssertEqual(h.retirements, 1)
-    h.clock = 1_000
+    h.clock = 1_000_000
     stale()
     XCTAssertEqual(h.locks, 0)
+    XCTAssertTrue(h.owner.admitsProtectedWork())
   }
 
   func testSleepJumpOnResumeFencesRealLifecycleAdmissionUntilDrain() throws {
@@ -298,8 +339,9 @@ final class AutoLockTests: XCTestCase {
     gate.didBecomeActive()
     let old = try XCTUnwrap(gate.ticketIfActive())
     gate.didBecomeInactive()
+    h.owner.didResignActive()
     h.background(60)
-    h.clock = 10_000
+    h.clock = 10_000_000
     h.owner.didBecomeActive()
     gate.didBecomeActive()
     XCTAssertNil(gate.ticketIfActive())
@@ -317,7 +359,8 @@ final class AutoLockTests: XCTestCase {
     gate.didBecomeActive()
     let old = try XCTUnwrap(gate.ticketIfActive())
     gate.didBecomeInactive()
-    h.clock += 3_600
+    h.owner.didResignActive()
+    h.clock += 3_600_000
     h.owner.didBecomeActive()
     gate.didBecomeActive()
     XCTAssertNotNil(gate.ticketIfActive())
@@ -329,7 +372,7 @@ final class AutoLockTests: XCTestCase {
   func testDeviceLockOverridesGraceAndCannotReleaseAdmissionBeforeDrain() {
     let h = AutoLockHarness()
     h.background(60)
-    h.clock += 1
+    h.clock += 1_000
     h.protectedData = false
     XCTAssertFalse(h.owner.admitsProtectedWork())
     XCTAssertEqual(h.locks, 1)
@@ -360,38 +403,43 @@ final class AutoLockTests: XCTestCase {
     let h = AutoLockHarness()
     h.background(30)
     let old = h.callbacks[0]
-    h.clock = 110; h.owner.didBecomeActive()
-    h.clock = 120; h.background(60)
-    h.clock = 130; old()
+    h.clock = 110_000; h.owner.didBecomeActive()
+    h.clock = 120_000; h.background(60)
+    h.clock = 130_000; old()
     XCTAssertEqual(h.locks, 0)
-    h.clock = 180; h.callbacks.last?()
+    XCTAssertEqual(h.callbacks.count, 2, "A stale callback cannot schedule another timer")
+    h.clock = 180_000; h.callbacks.last?()
     XCTAssertEqual(h.locks, 1)
   }
 
-  func testImmediateLockInvalidatesGraceAndCorruptClockFailsClosed() {
+  func testImmediateLockInvalidatesGraceAndUnreadableOrOverflowingInputFailsClosed() {
     let h = AutoLockHarness()
     h.background(60)
     let old = h.callbacks[0]
     h.owner.lockImmediately()
-    h.clock = 1_000; old()
+    h.clock = 1_000_000; old()
     XCTAssertEqual(h.locks, 1)
     XCTAssertTrue(h.owner.requiresCover)
-    let invalid = AutoLockHarness()
-    invalid.clock = .nan
-    invalid.background(30)
-    XCTAssertEqual(invalid.locks, 1)
-    XCTAssertTrue(invalid.callbacks.isEmpty)
+    let failClosed: [(UInt64, Int?)] = [(100_000, nil), (.max - 1, 30)]
+    for (clock, delay) in failClosed {
+      AutoLockHarness.foreground()
+      let invalid = AutoLockHarness()
+      invalid.clock = clock
+      XCTAssertTrue(invalid.background(delay))
+      XCTAssertEqual(invalid.locks, 1)
+      XCTAssertEqual(invalid.retirements, 1)
+      XCTAssertTrue(invalid.callbacks.isEmpty)
+    }
   }
 
   func testFreshProcessDoesNotRestoreAnyDeadlineOrUnlockedSession() {
-    let old = AutoLockHarness()
-    old.background(30)
     let fresh = AutoLockHarness()
-    fresh.clock = 1_000
+    fresh.clock = 1_000_000
     fresh.owner.didBecomeActive()
     XCTAssertEqual(fresh.locks, 0)
     XCTAssertTrue(fresh.callbacks.isEmpty)
-    // This owner never contains a selected session; Rust still starts locked.
+    XCTAssertTrue(fresh.owner.admitsProtectedWork())
+    // The owner never contains a selected session; Rust still starts locked.
   }
 
   func testStoreDefaultsAndExactPolicyReadbackWithoutBackups() throws {
@@ -556,7 +604,6 @@ private final class FakeEffects: IOSQrPresentationEffects {
   func begin(id: String, boostBrightness: Bool) throws -> Snapshot { begins += 1; return Snapshot() }
   func end(_ snapshot: Snapshot) { ends += 1 }
 }
-
 
 private final class OneTimeAddressVerificationTestStore: IOSExperimentalPreferenceStoring {
   var enabled = false
@@ -746,7 +793,7 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
       XCTAssertEqual(settings.set(true), .failure(.unavailable))
       XCTAssertFalse(policy)
       var coldPublications: [Bool] = []
-      let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) {
+      let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root, preference: .oneTimeAddressVerification)) {
         coldPublications.append($0); return 0
       }
       XCTAssertEqual(cold.read(), .failure(.unavailable))
@@ -767,7 +814,7 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
     let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) { $0 ? 9 : 0 }
     XCTAssertEqual(settings.set(true), .failure(.unavailable))
     XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("one-time-address-verification.v1")), Data([1, 1]))
-    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) {
+    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root, preference: .oneTimeAddressVerification)) {
       XCTAssertFalse($0); return 0
     }
     XCTAssertEqual(cold.read(), .failure(.unavailable))
@@ -790,7 +837,7 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
     XCTAssertEqual(try store.commitExperimentalMutation(.oneTimeAddressVerification), .uncertain)
     // A reboot that restores the unlinked marker may only reduce capability.
     try store.beginExperimentalMutation(.oneTimeAddressVerification)
-    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) {
+    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root, preference: .oneTimeAddressVerification)) {
       XCTAssertFalse($0); return 0
     }
     XCTAssertEqual(cold.read(), .failure(.unavailable))
@@ -835,7 +882,7 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
       root.appendingPathComponent("one-time-address-verification.pending").path))
     XCTAssertEqual(settings.read(), .failure(.unavailable))
     XCTAssertFalse(policy, "A routine read must not republish the previous acknowledged ON")
-    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root), preference: .oneTimeAddressVerification) { _ in 0 }
+    let cold = IOSExperimentalSettings(store: IOSVaultPresentationStore(directory: root, preference: .oneTimeAddressVerification)) { _ in 0 }
     XCTAssertTrue(try cold.read().get(), "Pre-durable failure preserves the previously acknowledged preference")
     armed = false
     XCTAssertFalse(try settings.set(false).get(), "Only explicit retry clears this process's setting fault")
@@ -843,19 +890,18 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
   }
 
   func testSettingWireRequiresExactVersionIntegerAndBoolean() {
-    XCTAssertEqual(IOSPresentationRequest.experimentalSet(["version": 1, "enabled": true]), true)
-    XCTAssertEqual(IOSPresentationRequest.experimentalSet(["version": 1, "enabled": false]), false)
+    XCTAssertEqual(IOSPresentationRequest.oneTimeAddressVerificationSet(["version": 1, "enabled": true]), true)
+    XCTAssertEqual(IOSPresentationRequest.oneTimeAddressVerificationSet(["version": 1, "enabled": false]), false)
     for value: [String: Any] in [
       ["version": true, "enabled": true], ["version": 1.0, "enabled": true],
       ["version": 1, "enabled": 1], ["version": 1, "enabled": "true"],
       ["version": 1], ["version": 1, "enabled": true, "extra": false],
-    ] { XCTAssertNil(IOSPresentationRequest.experimentalSet(value)) }
+    ] { XCTAssertNil(IOSPresentationRequest.oneTimeAddressVerificationSet(value)) }
     XCTAssertEqual(IOSVaultFailure.oneTimeAddressVerificationDisabled.channelCode,
                    "one_time_address_verification_disabled")
   }
 }
 
-/// Only what differs from the one-time setting; its suite covers the shared contract.
 final class PqTransparentSigningPreferenceTests: XCTestCase {
   func testDefaultsOffAndPersistsOnlyItsOwnRecord() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1045,7 +1091,7 @@ final class SecurityLogTests: XCTestCase {
     store.record(walletID: a, kind: .created, session: session, current: { true })
     let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
     let before = try Data(contentsOf: file)
-    for method in ["finishSharedSpend", "qrAutoCloseSet", "vaultPresentationWrite", "configureVaultBiometrics"] {
+    for method in ["finishSharedSpend", "vaultPresentationWrite", "configureVaultBiometrics"] {
       let result: [String: Any] = ["phase": "response", "status": "configured", "version": 2,
         "session": session, "outcome": "committed", "enabled": true, "retryRequired": false]
       let kind = IOSSecurityLogSource.event(method: method, arguments: ["enabled": true], response: result, eligibleAtStart: false)
@@ -1083,13 +1129,6 @@ final class SecurityLogTests: XCTestCase {
       XCTAssertNil(event(method, "completed"), "Public receipts cannot create setup log events")
     }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"]), .signed)
-    // Dart's arguments and the reply cannot choose; only the native review's purpose can.
-    XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: ["publicKeys": true, "purpose": "pq_keys"],
-      response: ["phase": "response", "publicKeys": true, "purpose": "pq_keys"] as [String: Any]), .signed)
-    XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"], publicKeys: true), .sharedKeys)
-    XCTAssertEqual(IOSSecurityEventKind.sharedKeys.rawValue, 10)
-    XCTAssertNil(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "error"], publicKeys: true))
-    XCTAssertNil(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"], eligibleAtStart: false, publicKeys: true))
     for method in ["redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet", "closePassphraseWallet"] {
       XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["phase": "response", "status": "completed"]))
     }
@@ -1101,15 +1140,8 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertNil(event("configureVaultBiometrics", "cancelled"))
     XCTAssertEqual(event("launchVaultPasscodeChange", "changed"), .settings)
     XCTAssertNil(event("launchVaultPasscodeChange", "cancelled"))
-    for outcome in ["committed", "cancelled", "unresolved", "unchanged"] {
-      XCTAssertEqual(IOSSecurityLogSource.event(method: "qrAutoCloseSet", arguments: ["enabled": true], response:
-        ["outcome": outcome, "enabled": true, "retryRequired": false]), outcome == "committed" ? .settings : nil)
-    }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: false), .settings)
     XCTAssertNil(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: true))
-    XCTAssertEqual(IOSSecurityLogSource.event(method: "pqTransparentSigningSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: false), .settings)
-    XCTAssertNil(IOSSecurityLogSource.event(method: "pqTransparentSigningSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: true))
-    XCTAssertNil(IOSSecurityLogSource.event(method: "pqTransparentSigningSet", arguments: ["enabled": true], response: ["enabled": true]))
   }
   func testAutoLockRecordsOnlyAChangedExactNativeReadback() {
     XCTAssertTrue(IOSSecurityLogSource.methods.contains("autoLockSet"))

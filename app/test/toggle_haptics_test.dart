@@ -10,40 +10,27 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
-import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/setup/model/setup_lock_options.dart';
 import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/vault_semantic_finders.dart';
 
-final class _QrPreference implements QrAutoCloseClient {
+final class _Preference implements ExperimentalSettingClient {
   bool enabled = false;
-  int revision = 0;
   final writes = <bool>[];
-  Completer<QrAutoClosePreference>? pendingRead;
+  Completer<ExperimentalPreference>? pendingRead;
   @override
-  Future<QrAutoClosePreference> read() async => pendingRead != null
+  Future<ExperimentalPreference> read() async => pendingRead != null
       ? await pendingRead!.future
-      : QrAutoClosePreference(
-          enabled: enabled,
-          revision: revision,
-          retryRequired: false,
-        );
+      : ExperimentalPreference(enabled: enabled);
   @override
-  Future<QrAutoCloseResult> set(
-    String id, {
-    required bool enabled,
-    required int expectedRevision,
-  }) async {
+  Future<ExperimentalPreference> set({required bool enabled}) async {
     writes.add(enabled);
     this.enabled = enabled;
-    revision++;
-    return QrAutoCloseResult(await read(), QrAutoCloseOutcome.committed);
+    return read();
   }
-
-  @override
-  Future<void> cancel(String id) async {}
 }
 
 Future<void> _frames(WidgetTester tester) async {
@@ -76,7 +63,6 @@ void main() {
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final setting in [
-      (VaultSemanticIds.settingsQrAutoClose, 'Auto-close QR screens'),
       (
         VaultSemanticIds.settingsOneTimeAddressVerification,
         'One-time address signing',
@@ -90,8 +76,7 @@ void main() {
           tester.view.physicalSize = const Size(375, 812);
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
-          final preference = _QrPreference();
-          final rig = RetirementRig(qrAutoCloseService: preference);
+          final rig = RetirementRig();
           var experimental = false;
           final experimentalWrites = <bool>[];
           var pqTransparent = false;
@@ -165,9 +150,7 @@ void main() {
           }
           const toggled = [true, false, true, false, true, false];
           expect(
-            setting.$1 == VaultSemanticIds.settingsQrAutoClose
-                ? preference.writes
-                : setting.$1 == VaultSemanticIds.settingsPqTransparentSigning
+            setting.$1 == VaultSemanticIds.settingsPqTransparentSigning
                 ? pqTransparentWrites
                 : experimentalWrites,
             toggled,
@@ -192,17 +175,15 @@ void main() {
         tester.view.physicalSize = const Size(375, 812);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final preference = _QrPreference()
-          ..pendingRead = Completer<QrAutoClosePreference>();
-        final rig = RetirementRig(qrAutoCloseService: preference);
+        final preference = _Preference()
+          ..pendingRead = Completer<ExperimentalPreference>();
+        final rig = RetirementRig(
+          oneTimeAddressVerificationService: preference,
+        );
         addTearDown(() async {
           await tester.pumpWidget(const SizedBox.shrink());
           preference.pendingRead!.complete(
-            const QrAutoClosePreference(
-              enabled: false,
-              revision: 0,
-              retryRequired: false,
-            ),
+            const ExperimentalPreference(enabled: false),
           );
           await tester.pump();
           await rig.dispose();
@@ -216,13 +197,15 @@ void main() {
           ),
         );
         await _frames(tester);
-        final row = vaultControl(VaultSemanticIds.settingsQrAutoClose);
+        final row = vaultControl(
+          VaultSemanticIds.settingsOneTimeAddressVerification,
+        );
         await Scrollable.ensureVisible(tester.element(row), alignment: .5);
         await _frames(tester);
         final control = find.descendant(of: row, matching: find.byType(Switch));
         expect(tester.widget<Switch>(control).onChanged, isNull);
         impacts.clear();
-        await tester.tap(find.text('Auto-close QR screens'));
+        await tester.tap(find.text('One-time address signing'));
         await tester.tap(
           find.descendant(of: row, matching: find.byType(VaultSettingsToggle)),
         );

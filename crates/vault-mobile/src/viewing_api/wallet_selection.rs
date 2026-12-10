@@ -23,6 +23,11 @@ pub(super) enum AdditionSetup {
     },
     Pending(SetupTicket),
     Active(SetupTicket),
+    Taken {
+        epoch: u64,
+        network: NetworkId,
+        activation: u64,
+    },
 }
 
 /// Transfer an exact open selection into keyless setup authority after its drain.
@@ -56,7 +61,8 @@ pub(crate) fn begin_addition() -> Result<bool, VaultNativeStatus> {
         return Err(status);
     }
     let mut owner = healthy_lock()?;
-    if !owner.wallet_transition
+    if owner.session_control.lock_or_fault()
+        || !owner.wallet_transition
         || owner.wallet_epoch != switch.epoch
         || owner.wallet_addition.is_some()
         || crate::selected_network() != network
@@ -84,6 +90,7 @@ pub(crate) fn begin_addition() -> Result<bool, VaultNativeStatus> {
 
 fn addition_setup_is_current(owner: &ViewingOwner, ticket: &SetupTicket) -> bool {
     owner.wallet.is_none()
+        && !owner.session_control.admission_blocked()
         && !owner.wallet_transition
         && owner.wallet_epoch == ticket.epoch
         && crate::selected_network() == ticket.network
@@ -92,13 +99,19 @@ fn addition_setup_is_current(owner: &ViewingOwner, ticket: &SetupTicket) -> bool
 }
 
 /// A second entry cannot claim an already admitted recovery flow.
-pub(crate) fn claim_addition() -> Result<(), VaultNativeStatus> {
+pub(crate) fn claim_addition() -> Result<u64, VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let mut owner = healthy_lock()?;
     match owner.wallet_addition.take() {
-        Some(AdditionSetup::Pending(ticket)) if addition_setup_is_current(&owner, &ticket) => {
+        Some(AdditionSetup::Pending(mut ticket)) if addition_setup_is_current(&owner, &ticket) => {
+            let epoch = owner
+                .wallet_epoch
+                .checked_add(1)
+                .ok_or(VaultNativeStatus::Internal)?;
+            owner.wallet_epoch = epoch;
+            ticket.epoch = epoch;
             owner.wallet_addition = Some(AdditionSetup::Active(ticket));
-            Ok(())
+            Ok(epoch)
         }
         other => {
             owner.wallet_addition = other;
@@ -112,6 +125,11 @@ pub(crate) fn take_addition_setup() -> Result<SetupTicket, VaultNativeStatus> {
     let mut owner = healthy_lock()?;
     match owner.wallet_addition.take() {
         Some(AdditionSetup::Active(ticket)) if addition_setup_is_current(&owner, &ticket) => {
+            owner.wallet_addition = Some(AdditionSetup::Taken {
+                epoch: ticket.epoch,
+                network: ticket.network,
+                activation: ticket.activation,
+            });
             Ok(ticket)
         }
         other => {
@@ -125,17 +143,62 @@ pub(crate) fn take_addition_setup() -> Result<SetupTicket, VaultNativeStatus> {
 pub(crate) fn return_addition_setup(ticket: SetupTicket) -> Result<(), VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let mut owner = healthy_lock()?;
-    if !addition_setup_is_current(&owner, &ticket) || owner.wallet_addition.is_some() {
+    if !addition_setup_is_current(&owner, &ticket)
+        || !matches!(owner.wallet_addition, Some(AdditionSetup::Taken { epoch, network, activation })
+            if epoch == ticket.epoch && network == ticket.network && activation == ticket.activation)
+    {
         return Err(VaultNativeStatus::ViewingStale);
     }
     owner.wallet_addition = Some(AdditionSetup::Active(ticket));
     Ok(())
 }
 
+/// The exact drained attempt yields a fresh one-use ticket, never its consumed one.
+/// The caller holds the wallet ABI worker fence; issuance excludes draft admission.
+pub(crate) fn renew_addition_setup(epoch: u64, capacity: bool) -> Result<(), VaultNativeStatus> {
+    let _entry = crate::network_api::entry();
+    let mut owner = healthy_lock()?;
+    let (network, activation) = match owner.wallet_addition.as_ref() {
+        Some(AdditionSetup::Active(ticket)) if ticket.epoch == epoch => {
+            (ticket.network, ticket.activation)
+        }
+        Some(AdditionSetup::Taken {
+            epoch: current,
+            network,
+            activation,
+        }) if *current == epoch => (*network, *activation),
+        _ => return Err(VaultNativeStatus::ViewingStale),
+    };
+    if !addition_setup_is_current(
+        &owner,
+        &SetupTicket {
+            epoch,
+            network,
+            activation,
+        },
+    ) {
+        return Err(VaultNativeStatus::ViewingStale);
+    }
+    crate::vault_api::without_draft(|| {
+        let next = owner
+            .wallet_epoch
+            .checked_add(1)
+            .ok_or(VaultNativeStatus::Internal)?;
+        owner.wallet_epoch = next;
+        owner.wallet_addition = capacity.then_some(AdditionSetup::Pending(SetupTicket {
+            epoch: next,
+            network,
+            activation,
+        }));
+        Ok(())
+    })
+}
+
 pub(crate) fn begin_setup() -> Result<SetupTicket, VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let owner = healthy_lock()?;
     if owner.wallet.is_some()
+        || owner.session_control.admission_blocked()
         || owner.wallet_transition
         || owner.base_ready.is_some()
         || owner.active_hidden.is_some()
@@ -154,6 +217,7 @@ pub(crate) fn begin_setup() -> Result<SetupTicket, VaultNativeStatus> {
 pub(crate) fn setup_is_current(ticket: &SetupTicket) -> bool {
     healthy_lock().is_ok_and(|owner| {
         owner.wallet.is_none()
+            && !owner.session_control.admission_blocked()
             && !owner.wallet_transition
             && owner.wallet_epoch == ticket.epoch
             && crate::selected_network() == ticket.network
@@ -201,7 +265,7 @@ fn start_switch(
 ) -> Result<SwitchTicket, VaultNativeStatus> {
     let _entry = crate::network_api::entry();
     let mut owner = healthy_lock()?;
-    if owner.wallet_transition {
+    if owner.wallet_transition || owner.session_control.lock_or_fault() {
         return Err(VaultNativeStatus::Pending);
     }
     if setup.is_some_and(|ticket| {
@@ -223,6 +287,8 @@ fn start_switch(
         .checked_add(1)
         .ok_or(VaultNativeStatus::Internal)?;
     owner.wallet_transition = true;
+    let epoch = owner.wallet_epoch;
+    owner.session_control.supersede_close_by_switch(epoch);
     owner.generation = owner.generation.wrapping_add(1);
     let ticket = SwitchTicket {
         epoch: owner.wallet_epoch,
@@ -236,7 +302,7 @@ fn start_switch(
 
 /// Drain the exact selection transition before publication.
 pub fn poll_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
-    invalidate_viewing(Some(ticket.epoch))
+    invalidate_viewing(Some(ticket.epoch), false)
 }
 
 /// Cancel only the exact not-yet-published transition and wait for its old claims.
@@ -270,10 +336,7 @@ pub(crate) fn cancel_switch(ticket: &SwitchTicket) -> VaultNativeStatus {
 }
 
 pub fn lock() -> VaultNativeStatus {
-    // The ordinary invalidation also invalidates an in-flight switch ticket.
-    let status = vault_viewing_invalidate();
-    crate::vault_api::reset_draft();
-    status
+    super::session::lock_once()
 }
 
 /// Only invoke after poll_switch is Ok and the opened document's durable ACK.
@@ -296,7 +359,10 @@ pub fn commit_switch(
             Ok(value) => value,
             Err(status) => return status,
         };
-        if !owner.wallet_transition || owner.wallet_epoch != ticket.epoch {
+        if owner.session_control.lock_or_fault()
+            || !owner.wallet_transition
+            || owner.wallet_epoch != ticket.epoch
+        {
             return VaultNativeStatus::ViewingStale;
         }
         if owner.wallet_worker.strong_count() != 0 {
@@ -322,7 +388,10 @@ pub fn commit_switch(
         Ok(value) => value,
         Err(status) => return status,
     };
-    if !owner.wallet_transition || owner.wallet_epoch != ticket.epoch {
+    if owner.session_control.lock_or_fault()
+        || !owner.wallet_transition
+        || owner.wallet_epoch != ticket.epoch
+    {
         return VaultNativeStatus::ViewingStale;
     }
     owner.wallet = Some(Arc::new(selected));
@@ -343,7 +412,8 @@ fn action_scope_is_current(owner: &ViewingOwner, scope: ReadScope) -> bool {
             !selection_transition_pending(owner) && network::permits_selected_read(owner, token)
         }
         ReadScope::Passphrase(token) => {
-            !owner.wallet_transition
+            !owner.session_control.admission_blocked()
+                && !owner.wallet_transition
                 && owner.pending.is_none()
                 && owner.closing_hidden.is_none()
                 && owner.active_hidden.is_none()
@@ -483,7 +553,10 @@ pub fn commit_remove(removal: &mut CommittedRemoval) -> VaultNativeStatus {
         Ok(value) => value,
         Err(status) => return status,
     };
-    if !owner.wallet_transition || owner.wallet_epoch != ticket.epoch {
+    if owner.session_control.lock_or_fault()
+        || !owner.wallet_transition
+        || owner.wallet_epoch != ticket.epoch
+    {
         return VaultNativeStatus::ViewingStale;
     }
     owner.wallet_transition = false;
@@ -585,7 +658,7 @@ pub(crate) fn binding(token: Option<VaultNativeToken>) -> Result<[u8; 32], Multi
     bytes[16..].copy_from_slice(&selected.wallet_id());
     Ok(bytes)
 }
-pub(crate) fn presentation() -> Result<Zeroizing<[u8; 154]>, MultiWalletError> {
+pub(crate) fn presentation() -> Result<Zeroizing<[u8; 149]>, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     if selection_mutation_pending(&owner) || owner.active_hidden.is_some() {
         return Err(MultiWalletError::StaleSelection);
@@ -594,9 +667,9 @@ pub(crate) fn presentation() -> Result<Zeroizing<[u8; 154]>, MultiWalletError> {
         .wallet
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
-    let mut bytes = Zeroizing::new([0; 154]);
-    bytes[..146].copy_from_slice(wallet.presentation());
-    bytes[146..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
+    let mut bytes = Zeroizing::new([0; 149]);
+    bytes[..141].copy_from_slice(wallet.presentation());
+    bytes[141..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
     Ok(bytes)
 }
 /// Check base selection under OWNER without consulting a platform UI coordinator.
@@ -657,20 +730,6 @@ pub(crate) fn credential_identity() -> Result<[u8; 17], MultiWalletError> {
     identity[0] = wallet.credential_method() as u8;
     identity[1..].copy_from_slice(&wallet.selection().wallet_id());
     Ok(identity)
-}
-
-/// A read-only preview, fenced to the same base selection as presentation().
-/// It cannot open a record, reserve a PIN attempt, or change custody.
-pub(crate) fn wallet_start_preview(expected: &[u8]) -> Result<Option<u32>, MultiWalletError> {
-    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if expected != owner.wallet_epoch.to_le_bytes()
-        || selection_mutation_pending(&owner)
-        || owner.active_hidden.is_some()
-        || owner.wallet.is_none()
-    {
-        return Err(MultiWalletError::StaleSelection);
-    }
-    Ok(selected_wallet_start_height(&owner))
 }
 
 /// A process-local selection session, not a wallet identifier. Hidden viewing contexts

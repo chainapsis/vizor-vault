@@ -383,30 +383,6 @@ class RecoverySessionTest {
         f.session.close()
     }
 
-    @Test fun accessibilityFocusRequiresALiveVisibleForegroundRestoreSurface() {
-        fun allowed(closed: Boolean = false, phase: AndroidRecoverySession.Phase = AndroidRecoverySession.Phase.ENTERING,
-                    attached: Boolean = true, visible: Boolean = true, focused: Boolean = true,
-                    targetAttached: Boolean = true, targetShown: Boolean = true) =
-            NativeRecoveryAccessibility.canMoveFocus(closed, phase, AndroidRecoverySession.Phase.ENTERING,
-                attached, visible, focused,
-                targetAttached, targetShown)
-
-        assertTrue(allowed())
-        assertFalse(allowed(closed = true))
-        assertFalse(allowed(phase = AndroidRecoverySession.Phase.CONFIRMING))
-        assertFalse(allowed(attached = false))
-        assertFalse(allowed(visible = false))
-        assertFalse(allowed(focused = false))
-        assertFalse(allowed(targetAttached = false))
-        assertFalse(allowed(targetShown = false))
-        assertFalse(NativeRecoveryAccessibility.canMoveFocus(false,
-            AndroidRecoverySession.Phase.REVEALING, AndroidRecoverySession.Phase.ENTERING,
-            true, true, true, true, true))
-        assertTrue(NativeRecoveryAccessibility.canMoveFocus(false,
-            AndroidRecoverySession.Phase.REVEALING, AndroidRecoverySession.Phase.REVEALING,
-            true, true, true, true, true))
-    }
-
     @Test fun explicitCloseAfterLongRevealErasesTheDraft() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
@@ -541,6 +517,30 @@ class RecoverySessionTest {
         assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
         assertCode(VaultFailureCode.STORAGE) { f.session.close() }
         assertEquals(1, f.native.resets)
+    }
+
+    @Test fun flutterSubmissionErasesIndicesOnEveryNonChecksumFailure() {
+        val submitted = ByteArray(48) { if (it % 2 == 1) (it / 2).toByte() else 0 }
+        for ((status, code) in listOf(
+            4 to VaultFailureCode.BUSY,
+            5 to VaultFailureCode.EXPIRED,
+            9 to VaultFailureCode.NATIVE,
+        )) {
+            val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+            f.native.restoreStatus = status
+            assertCode(code) { f.session.adoptRestoreIndices(submitted) }
+            assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
+            assertEquals(0, f.session.selectedCount)
+            assertFalse(f.session.readyForConfirmation)
+            f.session.close()
+        }
+        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
+        f.native.restoreStatus = 1
+        assertCode(VaultFailureCode.CORRUPT) { f.session.adoptRestoreIndices(submitted) }
+        assertTrue(f.session.readyForConfirmation)
+        f.session.restartRestore()
+        assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
+        f.session.close()
     }
 
     @Test fun failedBeginCannotResetAnExistingNativeOwner() {

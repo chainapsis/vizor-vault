@@ -86,7 +86,7 @@ void main() {
   late MemoryAvatarStore avatars;
   late UncertainRetirementService retirement;
   late PassphraseFake passphrase;
-  late RecordingWalletSelectionEvents walletSelections;
+  late RecordingSessionStates walletSelections;
   late AppController app;
 
   setUp(() {
@@ -101,11 +101,12 @@ void main() {
     avatars = MemoryAvatarStore();
     retirement = UncertainRetirementService();
     passphrase = PassphraseFake();
-    walletSelections = RecordingWalletSelectionEvents();
+    walletSelections = vault.sessions;
     app = AppController(
       signer,
-      passphraseService: passphrase,
+      passphraseService: passphrase..sessions = vault.sessions,
       vaultService: vault,
+
       retirementService: retirement,
       networkService: RemovalNetworkService(),
       accountService: RecordingAccountService(),
@@ -113,7 +114,6 @@ void main() {
       accountAvatarStore: avatars,
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
-      walletSelectionEvents: walletSelections,
     );
   });
 
@@ -318,7 +318,7 @@ void main() {
       expect(app.hasHomePresentation, isTrue);
       expect(app.homeAccessUnavailable, isFalse);
       expect(app.hasViewingContext, isTrue);
-      expect(vault.walletLocks, 1);
+      expect(vault.walletLocks, 0);
       expect(vault.authenticatedInspections, 2);
     },
   );
@@ -656,7 +656,7 @@ void main() {
   test('VaultApp accepts an injected account display-name store', () {
     final widget = VaultApp(
       credentialClient: appCredentialClient(),
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       controller: signer,
       accountDisplayNameStore: names,
     );

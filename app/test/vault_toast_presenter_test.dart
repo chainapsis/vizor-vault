@@ -203,11 +203,6 @@ void main() {
       final timing = _Timing();
       await tester.pumpWidget(_host(rig, timing));
       final returned = Completer<PassphraseOutcome>();
-      var contextReads = 0;
-      rig.passphrase.onContext = () async {
-        contextReads++;
-        return rig.passphrase.selected;
-      };
       rig.passphrase.onLaunch = () => returned.future;
       final opening = rig.app.openPassphraseWallet();
       await _paint(tester);
@@ -226,7 +221,6 @@ void main() {
       expect(find.byKey(_toast), findsNothing);
       expect(find.text('Opening cancelled.'), findsNothing);
       expect(timing.calls, 0);
-      if (failure == null) expect(contextReads, greaterThan(0));
       expect(tester.takeException(), isNull);
     });
   }

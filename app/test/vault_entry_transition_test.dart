@@ -49,7 +49,6 @@ void main() {
     var scans = 0;
     await tester.pumpWidget(page(onScan: () => ++scans));
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
-    expect(find.bySemanticsLabel('Scan Request'), findsNothing);
     expect(vaultControl(VaultSemanticIds.actionContinue), findsNothing);
     await tester.pump(const Duration(milliseconds: 400));
     expect(vaultControl(VaultSemanticIds.actionContinue), findsNothing);

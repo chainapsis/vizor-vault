@@ -120,4 +120,5 @@ internal class AndroidSharedSpendCoordinator(
     fun cancelHandle(handle: String) = rounds.cancelCamera(handle)
     fun rejectResourceLimit(handle: String) = rounds.cancelCamera(handle)
     fun interrupt() = rounds.interrupt()
+    fun restoreKeepAwake() = rounds.restoreKeepAwake()
 }

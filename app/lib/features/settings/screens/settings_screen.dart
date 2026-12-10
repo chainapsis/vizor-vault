@@ -23,6 +23,8 @@ import '../../wallet/screens/account_avatar_picker.dart';
 import '../../../app/app_controller.dart';
 import '../../connectivity/state/connection_state_controller.dart';
 import '../../../core/copy/app_copy.dart';
+import '../../../core/copy/app_messages.dart';
+import '../../../core/design/widgets/vault_toast.dart';
 import '../../../core/wallet/signer_network_client.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
@@ -45,6 +47,7 @@ import '../../../core/design/widgets/settings_toggle.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
 import '../../../core/design/motion/vault_motion.dart';
+import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -54,12 +57,16 @@ class SettingsScreen extends StatefulWidget {
     this.connectionState,
     this.onBack,
     this.backIdentifier = VaultSemanticIds.actionBack,
+    this.revealFirstEntry = true,
+    this.onFirstEntry,
   });
 
   final AppController controller;
   final ConnectionStateController? connectionState;
   final VoidCallback? onBack;
   final String backIdentifier;
+  final bool revealFirstEntry;
+  final VoidCallback? onFirstEntry;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -76,10 +83,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   static const _avatarSize = 56.0;
   AppController get controller => widget.controller;
   bool _networkSelectionFailed = false;
+  ({int epoch, _ProfileSummary profile, String walletName})? _networkProfile;
+  bool get _retainingNetworkProfile =>
+      _networkProfile?.epoch == controller.walletPresentationEpoch &&
+      controller.isActive &&
+      controller.stage == AppStage.shell;
   ConnectionStateController? get connections =>
       widget.connectionState ?? controller.connections;
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
   bool _pushing = false;
+  bool _hasEntered = false;
+  bool _onStage = false;
+  bool _revealFirstEntry = false;
   HomeConnectionWarningPresentation? _connectionWarning;
   ({int epoch, int revision, Object token})? _unlockRead;
   ({int epoch, int revision, VaultUnlockSettings? value, bool failed})?
@@ -229,6 +244,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final onStage = TickerMode.valuesOf(context).enabled;
+    if (onStage && !_onStage) {
+      _revealFirstEntry = widget.revealFirstEntry && !_hasEntered;
+      if (!_hasEntered) widget.onFirstEntry?.call();
+      _hasEntered = true;
+    } else if (!onStage) {
+      _revealFirstEntry = false;
+    }
+    _onStage = onStage;
+  }
+
+  List<Widget> _entryContent(List<Widget> children) => [
+    for (final child in children)
+      Reveal(enabled: _revealFirstEntry, offset: 0, child: child),
+  ];
+
+  @override
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != controller) {
@@ -253,6 +287,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   _ProfileSummary _currentProfile() {
+    if (_retainingNetworkProfile) return _networkProfile!.profile;
+    if (controller.closingPassphrasePresentation &&
+        controller.homeShowsPassphraseBadge) {
+      return (
+        name: controller.hiddenBaseProfile?.name ?? 'Hidden vault',
+        detail: 'Name and picture',
+        avatar: controller.hiddenBaseProfile?.avatar,
+        nameIsNotice: false,
+      );
+    }
     final unavailable =
         controller.hasViewingContext && !controller.hasPassphraseWallet;
     return (
@@ -286,7 +330,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _loadPreferences() {
     if (!mounted) return;
-    unawaited(controller.qrAutoClose.load());
     unawaited(controller.autoLock.load());
     unawaited(controller.oneTimeAddressVerification.load());
     unawaited(controller.pqTransparentSigning.load());
@@ -294,6 +337,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _loadUnlockSettingsWhenAvailable() {
+    // Native owns a temporary network transition, not a new selected vault.
+    // Keep confirmed row values until its target context can be read again.
+    if (controller.networkBusy) return;
     _applyCachedMetadata();
     unawaited(_loadSecurityLog());
     _loadSigningSettingsWhenAvailable();
@@ -505,7 +551,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     final epoch = controller.walletPresentationEpoch;
-    setState(() => _networkSelectionFailed = false);
+    setState(() {
+      _networkSelectionFailed = false;
+      // The native switch keeps this exact vault selected. Retain only public
+      // profile paint while inventory and target-network metadata are reread.
+      _networkProfile = (
+        epoch: epoch,
+        profile: _currentProfile(),
+        walletName: controller.homeWalletName,
+      );
+    });
     try {
       final session = await controller.captureNetworkEdit();
       if (!mounted || epoch != controller.walletPresentationEpoch) return;
@@ -518,6 +573,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted && epoch == controller.walletPresentationEpoch) {
         setState(() => _networkSelectionFailed = true);
       }
+    } finally {
+      if (mounted) setState(() => _networkProfile = null);
     }
   }
 
@@ -537,6 +594,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       value: setting.enabled,
       available: setting.available,
       changing: setting.changing,
+      temporarilyBusy: setting.busy,
       iconColor: iconColor,
       onChanged: !controller.busy && !setting.busy && setting.available
           ? (on) => unawaited(onChanged(on))
@@ -567,13 +625,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     builder: (context, _) {
       final c = context.colors;
       final profile = _currentProfile();
-      final walletName = controller.hasPassphraseWallet
+      final hiddenPresentation =
+          controller.hasPassphraseWallet ||
+          (controller.closingPassphrasePresentation &&
+              controller.homeShowsPassphraseBadge);
+      final walletName = hiddenPresentation
           ? 'Hidden vault'
+          : _retainingNetworkProfile
+          ? _networkProfile!.walletName
           : controller.homeWalletName;
       final count = controller.savedWalletCount;
       final signal = connections?.observation;
       final activeConnections = signal?.homeBlockingCauses.isNotEmpty ?? false;
       final connectionBlocked = controller.homeConnectionBlocked;
+      final hidden = hiddenPresentation;
+      final hiddenReason = hidden
+          ? AppCopy.message(AppMessage.closeHiddenVaultFirst)
+          : null;
+      final VoidCallback? explainHidden = hidden && !controller.busy
+          ? () {
+              showVaultToast(context, AppMessage.closeHiddenVaultFirst);
+            }
+          : null;
       final VoidCallback? explainConnection =
           connectionBlocked && !controller.busy
           ? () => unawaited(_showConnectionWarning())
@@ -585,7 +658,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           signal?.bluetooth == ConnectionSetting.off &&
           signal?.locationServices == ConnectionSetting.off;
       const gap = SizedBox(height: 28);
-      return _SettingsLayout(
+      final page = _SettingsLayout(
         current: false,
         child: Semantics(
           identifier: VaultSemanticIds.screenSettings,
@@ -614,14 +687,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     controller.selectSection(AppSection.home);
                   }
                 },
-            content: [
+            content: _entryContent([
               _ProfileCard(
                 name: profile.name,
                 detail: profile.detail,
                 avatar: profile.avatar,
                 avatarSize: _avatarSize,
                 nameIsNotice: profile.nameIsNotice,
-                isHidden: controller.hasPassphraseWallet,
+                isHidden: hiddenPresentation,
                 onPressed:
                     controller.canManageWallet &&
                         controller.hasViewingContext &&
@@ -649,8 +722,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: VaultIcons.key,
                     title: 'Show secret passphrase',
                     identifier: VaultSemanticIds.phraseEntry,
-                    onDisabledPressed: explainConnection,
-                    disabledReason: connectionBlocked
+                    onDisabledPressed: hidden
+                        ? explainHidden
+                        : explainConnection,
+                    disabledReason: hidden
+                        ? hiddenReason
+                        : connectionBlocked
                         ? ScreenCopy.connectedToNetwork
                         : null,
                     onPressed: controller.canViewRecoveryWords
@@ -659,18 +736,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   _Row(
                     leading: Swap(
+                      duration: VaultMotion.disclosure,
                       child: VaultIcon(
-                        controller.hasPassphraseWallet
+                        hiddenPresentation
                             ? VaultGlyph.hiddenVaultOpen
                             : VaultGlyph.hiddenVaultClosed,
-                        key: ValueKey(controller.hasPassphraseWallet),
+                        key: ValueKey(hiddenPresentation),
                       ),
                     ),
-                    title: controller.hasPassphraseWallet
+                    title: hiddenPresentation
                         ? ShellCopy.closePassphraseWallet
                         : ShellCopy.openAPassphraseWallet,
+                    animatePublicTitle: true,
                     identifier: VaultSemanticIds.passphraseEntry,
-                    onPressed: controller.canManageWallet
+                    disabledReason: !hidden && connectionBlocked
+                        ? ScreenCopy.connectedToNetwork
+                        : null,
+                    onDisabledPressed: !hidden ? explainConnection : null,
+                    onPressed:
+                        controller.canManageWallet &&
+                            (hidden || !connectionBlocked)
                         ? controller.hasPassphraseWallet
                               ? () => unawaited(
                                   controller.closePassphraseWallet(),
@@ -687,7 +772,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: 'Add another vault',
                     value: count == null ? null : '$count of 5',
                     identifier: VaultSemanticIds.settingsAddWallet,
-                    onPressed: controller.canManageWallet && count != 5
+                    disabledReason: count != null && count >= 5
+                        ? '5 of 5 vaults'
+                        : null,
+                    onPressed:
+                        controller.canManageWallet &&
+                            (count == null || count < 5)
                         ? () => unawaited(controller.addWallet())
                         : null,
                   ),
@@ -707,66 +797,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: 'Security',
                 children: [
                   _Row(
-                    key: ValueKey((
+                    valueIdentity: ValueKey((
                       VaultSemanticIds.settingsUnlockMethod,
                       _metadataGeneration,
                     )),
-                    icon: _currentUnlockSettings?.usesPassword == true
+                    icon:
+                        !hidden && _currentUnlockSettings?.usesPassword == true
                         ? VaultIcons.password
                         : VaultIcons.pin,
                     title: 'Unlock method',
-                    value: _currentUnlockSettings?.credentialLabel,
+                    value: hidden ? null : _currentUnlockSettings?.methodLabel,
                     identifier: VaultSemanticIds.settingsUnlockMethod,
+                    keepTitleOnOneLine: true,
+                    disabledReason: hiddenReason,
+                    onDisabledPressed: explainHidden,
                     onPressed: controller.canManageWalletSecurity
                         ? () => unawaited(_openUnlockMethod())
                         : null,
                   ),
-                  if (!controller.hasPassphraseWallet)
-                    _SettingsLayout(
-                      current: false,
-                      child: _Row(
-                        key: ValueKey((
-                          VaultSemanticIds.settingsSigning,
-                          _metadataGeneration,
-                        )),
-                        icon: VaultIcons.sign,
-                        title: 'Ask before signing',
-                        value:
-                            _currentSigningSettings?.policyLabel ??
-                            (_signingSettingsReadFailed
-                                ? ShellCopy.couldnTLoadTapToRetry
-                                : ShellCopy.loading),
-                        valueMaxWidth: 96,
-                        identifier: VaultSemanticIds.settingsSigning,
-                        onPressed: controller.canManageWalletSecurity
-                            ? () => unawaited(_openSigningSettings())
-                            : null,
-                      ),
-                    ),
-                  if (!controller.hasPassphraseWallet)
-                    _Row(
-                      key: ValueKey((
-                        VaultSemanticIds.settingsSecurityLog,
+                  _SettingsLayout(
+                    current: false,
+                    child: _Row(
+                      valueIdentity: ValueKey((
+                        VaultSemanticIds.settingsSigning,
                         _metadataGeneration,
                       )),
-                      icon: VaultIcons.history,
-                      title: 'Security log',
-                      value:
-                          _securityBinding?.session ==
-                                  controller.securityLogSession &&
-                              _securityBinding?.epoch ==
-                                  controller.walletPresentationEpoch
-                          ? _securityFailed
-                                ? ShellCopy.couldnTLoadTapToRetry
-                                : _securityEvents != null
-                                ? '${_securityEvents!.length} ${_securityEvents!.length == 1 ? 'event' : 'events'}'
-                                : null
-                          : null,
-                      identifier: VaultSemanticIds.settingsSecurityLog,
+                      icon: VaultIcons.sign,
+                      title: 'Ask before signing',
+                      value: hidden
+                          ? null
+                          : _currentSigningSettings?.policyLabel ??
+                                (_signingSettingsReadFailed
+                                    ? ShellCopy.couldnTLoadTapToRetry
+                                    : ShellCopy.loading),
+                      identifier: VaultSemanticIds.settingsSigning,
+                      keepTitleOnOneLine: true,
+                      disabledReason: hiddenReason,
+                      onDisabledPressed: explainHidden,
                       onPressed: controller.canManageWalletSecurity
-                          ? () => unawaited(_openSecurityLog())
+                          ? () => unawaited(_openSigningSettings())
                           : null,
                     ),
+                  ),
+                  _Row(
+                    valueIdentity: ValueKey((
+                      VaultSemanticIds.settingsSecurityLog,
+                      _metadataGeneration,
+                    )),
+                    icon: VaultIcons.history,
+                    title: 'Security log',
+                    value:
+                        !hidden &&
+                            _securityBinding?.session ==
+                                controller.securityLogSession &&
+                            _securityBinding?.epoch ==
+                                controller.walletPresentationEpoch
+                        ? _securityFailed
+                              ? ShellCopy.couldnTLoadTapToRetry
+                              : _securityEvents != null
+                              ? '${_securityEvents!.length} ${_securityEvents!.length == 1 ? 'event' : 'events'}'
+                              : null
+                        : null,
+                    identifier: VaultSemanticIds.settingsSecurityLog,
+                    disabledReason: hiddenReason,
+                    onDisabledPressed: explainHidden,
+                    onPressed: controller.canManageWalletSecurity
+                        ? () => unawaited(_openSecurityLog())
+                        : null,
+                  ),
                   _Row(
                     icon: VaultIcons.airplane,
                     title: 'Offline check',
@@ -813,38 +911,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             _push(_AutoLockSettings(controller: controller)),
                           ),
                   ),
-                  _BoolRow(
-                    icon: VaultIcons.timer,
-                    title: 'Auto-close QR screens',
-                    detail: ShellCopy.appliesToNewQRExchanges,
-                    changing: controller.qrAutoClose.changing,
-                    identifier: VaultSemanticIds.settingsQrAutoClose,
-                    value: controller.qrAutoClose.enabled,
-                    available: controller.qrAutoClose.available,
-                    onChanged:
-                        !controller.busy &&
-                            !controller.qrAutoClose.busy &&
-                            controller.qrAutoClose.available
-                        ? (on) => unawaited(controller.setQrAutoClose(on))
-                        : null,
-                  ),
-                  if (controller.qrAutoClose.message case final message?)
-                    _PreferenceNotice(text: controllerMessageText(message)),
-                  if (controller.qrAutoClose.retryRequired)
-                    _Row(
-                      icon: VaultIcons.rotate,
-                      title: ShellCopy.checkSettingAgain,
-                      identifier: VaultSemanticIds.settingsRecheck,
-                      onPressed: controller.busy
-                          ? null
-                          : () => unawaited(controller.qrAutoClose.load()),
-                    ),
                 ],
               ),
               gap,
               _Section(
                 label: 'Experimental',
-                footer: 'For small amounts only.',
                 children: [
                   _BoolRow(
                     icon: VaultIcons.experimental,
@@ -854,9 +925,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: kSignerNetwork == 'testnet',
                     available: controller.hasLockedVault,
                     changing: controller.networkBusy,
-                    detail: controller.hasPassphraseWallet
-                        ? 'Close the hidden vault to change networks. Restarts on Mainnet; locking keeps this choice.'
-                        : 'Restarts on Mainnet; locking keeps this choice.',
+                    temporarilyBusy: controller.busy,
+                    disabledReason: hiddenReason,
+                    onDisabledPressed: explainHidden,
                     onChanged: controller.canSwitchNetwork
                         ? (on) => unawaited(_switchNetwork(on))
                         : null,
@@ -916,6 +987,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               gap,
               _Section(
                 footer: 'Removes only $walletName. Other vaults stay.',
+                footerVisible: !hiddenPresentation,
                 children: [
                   _Row(
                     icon: VaultIcons.delete,
@@ -924,16 +996,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     titleColor: c.danger,
                     pressedTitleColor: c.dangerGlint,
                     identifier: VaultSemanticIds.retirementEntry,
+                    disabledReason: hiddenReason,
+                    onDisabledPressed: explainHidden,
                     onPressed: controller.canOpenRetirement
                         ? controller.openRetirement
                         : null,
                   ),
                 ],
               ),
-            ],
+            ]),
           ),
         ),
       );
+      return page;
     },
   );
 }
@@ -1031,10 +1106,16 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
 }
 
 class _Section extends StatelessWidget {
-  const _Section({required this.children, this.label, this.footer});
+  const _Section({
+    required this.children,
+    this.label,
+    this.footer,
+    this.footerVisible = true,
+  });
   final List<Widget> children;
   final String? label;
   final String? footer;
+  final bool footerVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -1088,11 +1169,21 @@ class _Section extends StatelessWidget {
           ),
         ),
         if (footer != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
-            child: BalancedText(
-              footer!,
-              style: t.callout.copyWith(color: c.inkSecondary),
+          ExcludeSemantics(
+            excluding: !footerVisible,
+            child: AnimatedOpacity(
+              opacity: footerVisible ? 1 : 0,
+              duration: VaultMotion.reduced(context)
+                  ? Duration.zero
+                  : VaultMotion.disclosure,
+              curve: VaultMotion.easeOut,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
+                child: BalancedText(
+                  footer!,
+                  style: t.callout.copyWith(color: c.inkSecondary),
+                ),
+              ),
             ),
           ),
       ],
@@ -1156,9 +1247,16 @@ class _ProfileCard extends StatelessWidget {
                     style: t.title2.copyWith(color: c.ink),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    isHidden ? 'Hidden vault' : detail,
-                    style: t.callout.copyWith(color: c.inkSecondary),
+                  Swap(
+                    duration: VaultMotion.reduced(context)
+                        ? Duration.zero
+                        : VaultMotion.disclosure,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      isHidden ? 'Hidden vault' : detail,
+                      key: ValueKey(isHidden ? 'Hidden vault' : detail),
+                      style: t.callout.copyWith(color: c.inkSecondary),
+                    ),
                   ),
                 ],
               ),
@@ -1189,7 +1287,7 @@ class _Row extends StatelessWidget {
     this.icon,
     this.leading,
     this.value,
-    this.valueMaxWidth = 132,
+    this.keepTitleOnOneLine = false,
     this.iconColor,
     this.titleColor,
     this.pressedTitleColor,
@@ -1201,13 +1299,16 @@ class _Row extends StatelessWidget {
     this.onPressed,
     this.onDisabledPressed,
     this.disabledReason,
+    this.valueIdentity,
+    this.animatePublicTitle = false,
   });
   final String title;
   final String? identifier;
   final IconData? icon;
   final Widget? leading;
   final String? value;
-  final double valueMaxWidth;
+  static const valueMaxWidth = 132.0;
+  final bool keepTitleOnOneLine;
   final Color? iconColor;
   final Color? titleColor;
   final Color? pressedTitleColor;
@@ -1219,26 +1320,35 @@ class _Row extends StatelessWidget {
   final VoidCallback? onPressed;
   final VoidCallback? onDisabledPressed;
   final String? disabledReason;
+  final Object? valueIdentity;
+  final bool animatePublicTitle;
 
   @override
   Widget build(BuildContext context) {
-    final row = Opacity(
+    final row = AnimatedOpacity(
       opacity: onPressed == null && disabledReason != null ? .4 : 1,
-      child: _buildRow(context),
+      duration: VaultMotion.reduced(context)
+          ? Duration.zero
+          : VaultMotion.disclosure,
+      curve: VaultMotion.easeOut,
+      child: KeyedSubtree(
+        key: ValueKey(valueIdentity),
+        child: _buildRow(context),
+      ),
     );
-    if (onPressed != null || onDisabledPressed == null) return row;
+    final explainsDisabled = onPressed == null && onDisabledPressed != null;
     return Semantics(
-      identifier: identifier,
-      label: title,
-      hint: disabledReason,
-      button: true,
-      enabled: false,
-      onTap: onDisabledPressed,
-      excludeSemantics: true,
+      identifier: explainsDisabled ? identifier : null,
+      label: explainsDisabled ? title : null,
+      hint: explainsDisabled ? disabledReason : null,
+      button: explainsDisabled ? true : null,
+      enabled: explainsDisabled ? false : null,
+      onTap: explainsDisabled ? onDisabledPressed : null,
+      excludeSemantics: explainsDisabled,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
-        onTap: onDisabledPressed,
+        onTap: explainsDisabled ? onDisabledPressed : null,
         child: row,
       ),
     );
@@ -1255,6 +1365,7 @@ class _Row extends StatelessWidget {
         icon: icon,
         value: value,
         valueMaxWidth: valueMaxWidth,
+        keepTitleOnOneLine: keepTitleOnOneLine,
         iconColor: iconColor,
         titleColor: titleColor,
         pressedTitleColor: pressedTitleColor,
@@ -1352,18 +1463,45 @@ class _Row extends StatelessWidget {
                   return width;
                 }
 
-                final label = Text(title, style: titleStyle);
+                final titleText = Text(
+                  title,
+                  key: ValueKey(title),
+                  style: titleStyle,
+                );
+                final Widget label = animatePublicTitle
+                    ? Swap(
+                        duration: VaultMotion.reduced(context)
+                            ? Duration.zero
+                            : VaultMotion.disclosure,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: titleText,
+                      )
+                    : titleText;
                 final text = value;
                 if (text == null) return label;
                 final markWidth = valueMark == null ? 0.0 : 26.0;
                 final naturalValue = widthOf(text, valueStyle) + markWidth;
-                final valueWidth = naturalValue.clamp(0.0, valueMaxWidth);
+                final preserveTitle =
+                    keepTitleOnOneLine &&
+                    MediaQuery.textScalerOf(context).scale(16) <= 20;
+                final valueBudget = preserveTitle
+                    ? (box.maxWidth - widthOf(title, titleStyle) - 12).clamp(
+                        0.0,
+                        valueMaxWidth,
+                      )
+                    : valueMaxWidth;
+                final valueWidth = naturalValue.clamp(0.0, valueBudget);
+                final longestValueWord = text
+                    .split(RegExp(r'\s+'))
+                    .map((word) => widthOf(word, valueStyle))
+                    .fold(0.0, (a, b) => a > b ? a : b);
                 final titleWidth = box.maxWidth - valueWidth - 12;
                 final largestWord = title
                     .split(RegExp(r'\s+'))
                     .map((word) => widthOf(word, titleStyle))
                     .fold(0.0, (a, b) => a > b ? a : b);
                 final stacked =
+                    (preserveTitle && valueBudget < longestValueWord) ||
                     titleWidth < largestWord ||
                     (MediaQuery.textScalerOf(context).scale(16) > 20 &&
                         widthOf(title, titleStyle) + naturalValue + 12 >
@@ -1402,7 +1540,7 @@ class _Row extends StatelessWidget {
                     Expanded(child: label),
                     const SizedBox(width: 12),
                     ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: valueMaxWidth),
+                      constraints: BoxConstraints(maxWidth: valueBudget),
                       child: valueView(),
                     ),
                   ],
@@ -1458,23 +1596,58 @@ class _BoolRow extends StatelessWidget {
     this.iconColor,
     this.detail,
     this.changing = false,
+    this.temporarilyBusy = false,
+    this.disabledReason,
+    this.onDisabledPressed,
   });
   final IconData icon;
   final String title;
   final String? detail;
-  final bool changing;
+  final bool changing, temporarilyBusy;
   final String identifier;
   final bool value, available;
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;
 
+  final String? disabledReason;
+  final VoidCallback? onDisabledPressed;
+
   @override
   Widget build(BuildContext context) {
+    final disabled = onChanged == null && disabledReason != null;
+    final unavailable =
+        onChanged == null && !available && !changing && !temporarilyBusy;
+    final row = Opacity(
+      opacity: disabled || unavailable ? .4 : 1,
+      child: _buildRow(context),
+    );
+    if (!disabled || onDisabledPressed == null) return row;
+    return Semantics(
+      identifier: identifier,
+      label: title,
+      hint: disabledReason,
+      toggled: value,
+      enabled: false,
+      onTap: onDisabledPressed,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: onDisabledPressed,
+        child: row,
+      ),
+    );
+  }
+
+  Widget _buildRow(BuildContext context) {
+    final controlIdentifier = onChanged == null && onDisabledPressed != null
+        ? null
+        : identifier;
     if (_SettingsLayout.usesCurrent(context)) {
       return _CurrentSettingsBoolRow(
         icon: icon,
         title: title,
-        identifier: identifier,
+        identifier: controlIdentifier,
         value: value,
         available: available,
         onChanged: onChanged,
@@ -1493,7 +1666,7 @@ class _BoolRow extends StatelessWidget {
             changed(next);
           };
     return Semantics(
-      identifier: identifier,
+      identifier: controlIdentifier,
       label: title,
       hint: detail,
       toggled: value,
@@ -2075,6 +2248,7 @@ class _CurrentSettingsRow extends StatelessWidget {
     this.icon,
     this.value,
     this.valueMaxWidth = 132,
+    this.keepTitleOnOneLine = false,
     this.iconColor,
     this.titleColor,
     this.pressedTitleColor,
@@ -2088,6 +2262,7 @@ class _CurrentSettingsRow extends StatelessWidget {
   final IconData? icon;
   final String? value;
   final double valueMaxWidth;
+  final bool keepTitleOnOneLine;
   final Color? iconColor;
   final Color? titleColor;
   final Color? pressedTitleColor;
@@ -2139,14 +2314,30 @@ class _CurrentSettingsRow extends StatelessWidget {
                 bounds.maxWidth - (icon == null ? 0 : 40) - (chevron ? 30 : 0);
             final text = value;
             final naturalValue = text == null ? 0.0 : widthOf(text, valueStyle);
-            final valueWidth = naturalValue.clamp(0.0, valueMaxWidth);
+            final preserveTitle =
+                keepTitleOnOneLine &&
+                MediaQuery.textScalerOf(context).scale(16) <= 20;
+            final valueBudget = preserveTitle
+                ? (contentWidth - widthOf(title, titleStyle) - 12).clamp(
+                    0.0,
+                    valueMaxWidth,
+                  )
+                : valueMaxWidth;
+            final valueWidth = naturalValue.clamp(0.0, valueBudget);
+            final longestValueWord = text == null
+                ? 0.0
+                : text
+                      .split(RegExp(r'\s+'))
+                      .map((word) => widthOf(word, valueStyle))
+                      .fold(0.0, (a, b) => a > b ? a : b);
             final largestWord = title
                 .split(RegExp(r'\s+'))
                 .map((word) => widthOf(word, titleStyle))
                 .fold(0.0, (a, b) => a > b ? a : b);
             final stacked =
                 text != null &&
-                (largestWord > contentWidth - valueWidth - 12 ||
+                ((preserveTitle && valueBudget < longestValueWord) ||
+                    largestWord > contentWidth - valueWidth - 12 ||
                     (MediaQuery.textScalerOf(context).scale(16) > 20 &&
                         widthOf(title, titleStyle) + naturalValue + 12 >
                             contentWidth));
@@ -2171,7 +2362,7 @@ class _CurrentSettingsRow extends StatelessWidget {
                       Expanded(child: label),
                       const SizedBox(width: 12),
                       ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: valueMaxWidth),
+                        constraints: BoxConstraints(maxWidth: valueBudget),
                         child: fact,
                       ),
                     ],
@@ -2219,7 +2410,7 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
   final String title;
   final String? detail;
   final bool changing;
-  final String identifier;
+  final String? identifier;
   final bool value, available;
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;

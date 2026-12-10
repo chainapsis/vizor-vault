@@ -15,6 +15,7 @@ internal sealed interface WalletPinAuthorizationDetail {
     data object Sign : WalletPinAuthorizationDetail
     data object Account : WalletPinAuthorizationDetail
     data object QuantumSafeAddress : WalletPinAuthorizationDetail
+    data object Network : WalletPinAuthorizationDetail
 }
 
 internal class WalletPasscodePresentationOwner(
@@ -91,7 +92,8 @@ internal fun biometricOutcomeFailure(outcome: AndroidVaultBiometrics.Outcome): V
     AndroidVaultBiometrics.Outcome.INVALIDATED,
     AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> null
     AndroidVaultBiometrics.Outcome.CANCELLED -> VaultFailure(VaultFailureCode.CANCELLED)
-    AndroidVaultBiometrics.Outcome.UNAVAILABLE -> VaultFailure(VaultFailureCode.UNAVAILABLE)
+    AndroidVaultBiometrics.Outcome.UNAVAILABLE,
+    AndroidVaultBiometrics.Outcome.LOCKED_OUT -> VaultFailure(VaultFailureCode.UNAVAILABLE)
     AndroidVaultBiometrics.Outcome.STORAGE -> VaultFailure(VaultFailureCode.STORAGE)
 }
 
@@ -159,7 +161,6 @@ internal interface VaultNativeSessions {
     fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray
     fun finishAccountExport(token: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
     fun cancelAccountExport(token: ByteArray): Int
-    fun qrLifetimePolicy(): ByteArray = NativeBridge.qrLifetimePolicy()
     fun beginPassphrase(): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
     fun submitPassphrase(
         token: ByteArray,
@@ -170,9 +171,9 @@ internal interface VaultNativeSessions {
     ): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun commitPassphrase(token: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun cancelPassphrase(token: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun beginPassphraseClose(): ByteArray = ByteBuffer.allocate(36).putInt(15).array()
-    fun commitPassphraseClose(token: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun passphraseStatus(): ByteArray = ByteBuffer.allocate(8).putInt(14).putInt(0).array()
+    fun sessionTransition(command: Int, nowMs: Long, ticket: Long): SessionTransitionResult =
+        RustSessionTransitionDriver.call(command, nowMs, ticket)
+    fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(14).putInt(0).putLong(0).array()
     fun abortDraft(token: ByteArray): Int
     fun cancelHandle(handle: ByteArray): Int
     fun reset(): Boolean
@@ -212,7 +213,6 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
         NativeBridge.vaultExportBegin(kind, intent)
     override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
     override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
-    override fun qrLifetimePolicy() = NativeBridge.qrLifetimePolicy()
     override fun beginPassphrase() = consumeNativeBeginPacket(NativeBridge.passphraseBegin())
     override fun submitPassphrase(
         token: ByteArray,
@@ -223,8 +223,6 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
     ) = NativeBridge.passphraseSubmit(token, first, firstLength, confirmation, confirmationLength)
     override fun commitPassphrase(token: ByteArray) = NativeBridge.passphraseCommit(token)
     override fun cancelPassphrase(token: ByteArray) = NativeBridge.passphraseCancel(token)
-    override fun beginPassphraseClose() = NativeBridge.passphraseCloseBegin()
-    override fun commitPassphraseClose(token: ByteArray) = NativeBridge.passphraseCloseCommit(token)
     override fun passphraseStatus() = NativeBridge.passphraseStatus()
     override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
@@ -266,56 +264,6 @@ internal fun consumeQrLifetimeLeasePacket(packet: ByteArray, now: Long): Android
             throw VaultFailure(VaultFailureCode.NATIVE)
         }
         return AndroidQrLifetimeLease(lease, lifetime)
-    } finally { packet.fill(0) }
-}
-
-/** The native session length an account export captures (Rust SESSION_TIMEOUT). */
-internal const val ACCOUNT_REVEAL_SESSION_MILLIS = 120_000
-
-/** The lifetime an account export would capture now, for a display with no native lease. */
-internal fun consumeQrLifetimePolicyPacket(packet: ByteArray, now: Long): AndroidQrLifetime {
-    try {
-        if (packet.size != 16) throw VaultFailure(VaultFailureCode.NATIVE)
-        val fields = ByteBuffer.wrap(packet)
-        if (fields.int != 0) throw VaultFailure(VaultFailureCode.NATIVE)
-        val kind = fields.int
-        val remainingMs = if (kind == AndroidQrLifetime.TIMED_TAG) ACCOUNT_REVEAL_SESSION_MILLIS else 0
-        return AndroidQrLifetime.capture(kind, remainingMs, now) ?: throw VaultFailure(VaultFailureCode.NATIVE)
-    } finally { packet.fill(0) }
-}
-
-internal fun consumePassphraseStatusPacket(packet: ByteArray): AndroidPassphraseContextKind {
-    try {
-        if (packet.size != 8) throw VaultFailure(VaultFailureCode.NATIVE)
-        val source = ByteBuffer.wrap(packet)
-        val status = source.int
-        val kind = source.int
-        if (status != 0) {
-            if (status == 4 && kind in 0..1) return AndroidPassphraseContextKind.UNAVAILABLE
-            if (kind != 0) throw VaultFailure(VaultFailureCode.NATIVE)
-            return AndroidPassphraseContextKind.UNAVAILABLE
-        }
-        return when (kind) {
-            1 -> AndroidPassphraseContextKind.BASE
-            2 -> AndroidPassphraseContextKind.PASSPHRASE
-            else -> throw VaultFailure(VaultFailureCode.NATIVE)
-        }
-    } finally { packet.fill(0) }
-}
-
-private sealed interface PassphraseCloseBegin {
-    data object Absent : PassphraseCloseBegin
-    class Owned(val token: ByteArray) : PassphraseCloseBegin
-}
-
-private fun consumePassphraseCloseBeginPacket(packet: ByteArray): PassphraseCloseBegin {
-    try {
-        if (packet.size != 36) throw VaultFailure(VaultFailureCode.STORAGE)
-        val status = ByteBuffer.wrap(packet).int
-        val zeroTail = (4 until packet.size).all { packet[it] == 0.toByte() }
-        if (status == 15 && zeroTail) return PassphraseCloseBegin.Absent
-        if (status != 0 || zeroTail) throw VaultFailure(VaultFailureCode.STORAGE)
-        return PassphraseCloseBegin.Owned(packet.copyOfRange(4, 36))
     } finally { packet.fill(0) }
 }
 
@@ -448,25 +396,6 @@ internal class AndroidViewingInstallOwner(
     }
 }
 
-internal object AndroidViewingBootstrapState {
-    enum class State { UNATTEMPTED, READY, INVALIDATED }
-    private var state = State.UNATTEMPTED
-
-    @Synchronized fun classify(nativeStatus: Int): VaultFailureCode? {
-        if (nativeStatus == 0) {
-            ready()
-            return null
-        }
-        return when (state) {
-            State.UNATTEMPTED -> VaultFailureCode.UNAVAILABLE
-            State.READY, State.INVALIDATED -> VaultFailureCode.UNAVAILABLE
-        }
-    }
-    @Synchronized fun ready() { state = State.READY }
-    @Synchronized fun invalidated() { state = State.INVALIDATED }
-    @Synchronized fun removed() { state = State.UNATTEMPTED }
-}
-
 /// Native product UI owns this coordinator. Flutter can never supply a secret,
 /// passcode-verification result, or initialized custody Cipher through a channel.
 internal class AndroidVaultCoordinator(
@@ -514,9 +443,11 @@ internal class AndroidVaultCoordinator(
             val authorization: ByteArray,
             val concealExpired: () -> Unit,
             val biometricPresented: ((Boolean) -> Unit) -> Unit,
+            val biometricEnrollmentRetired: () -> Unit,
             val biometricRemoval: WalletCredentialBinding? = null,
         ) : Intent
         class NetworkEntry(val token: ByteArray) : Intent
+        class NetworkAuthorization(val token: ByteArray) : Intent
         class AccountExport(
             val id: String,
             val kind: AndroidAccountExportKind,
@@ -546,6 +477,7 @@ internal class AndroidVaultCoordinator(
                 is Wallet -> {passcode.fill(0);authorization.fill(0);biometricRemoval?.close()}
                 is Presentation -> { name.fill(0); session.fill(0) }
                 is NetworkEntry -> token.fill(0)
+                is NetworkAuthorization -> token.fill(0)
                 is RoundSign -> { lease.fill(0); requestRetire.fill(0); terminal.fill(0) }
                 is PhraseReveal -> handle.fill(0)
                 is AccountExport -> token.fill(0)
@@ -572,10 +504,10 @@ internal class AndroidVaultCoordinator(
     private class PhraseDisplay(
         val intent: Intent.PhraseReveal, val packet: ByteArray, val custody: UntimedCustody,
     )
-    private class InactivityRetirement(var deadline: Long) {
-        var closeScheduled = false
-        var joinedEarlierClose = false
-        var earlierCloseResult: Result<Boolean>? = null
+    // An OS worker and its delivery callbacks; transition policy lives in Rust.
+    private class CloseWork(val ticket: Long) {
+        var scheduled = false
+        val callbacks = mutableListOf<(Result<Boolean>) -> Unit>()
     }
     private class Operation(
         val reservation: Reservation, val intent: Intent,
@@ -605,20 +537,17 @@ internal class AndroidVaultCoordinator(
     private var pendingReviewScan: ByteArray? = null
     private var keylessWork = false
     private var keylessGeneration = 0L
-    private var passphraseClosePending = false
-    private var passphraseCloseDeadline: Long? = null
-    private val passphraseCloseWaiters = mutableListOf<(Result<Boolean>) -> Unit>()
-    private var inactivityRetirement: InactivityRetirement? = null
+    private var closeWork: CloseWork? = null
     @Volatile private var cleanupFault = false
     @Volatile private var cleanupsPending = 0
     private val cleanupWaiters = mutableListOf<(Result<Unit>) -> Unit>()
     // Rejected cleanup cannot prove that a worker's borrowed resources drained.
     // Retain them behind a process fault; never erase their input concurrently.
     private val unverifiedCleanup = mutableListOf<Any>()
-    val hasCleanupFault: Boolean get() = cleanupFault
+    val hasCleanupFault: Boolean get() = cleanupFault || sessionState().faulted
     val isBusy: Boolean get() = passphraseOwner != null || phraseDisplay != null ||
         lifetime.hasPending() || cleanupsPending != 0 || keylessWork ||
-        passphraseClosePending || inactivityRetirement != null || pendingReviewScan != null
+        closeWork != null || sessionState().closePending || pendingReviewScan != null
 
     fun prepareNetworkEntry(token: ByteArray, completion: (Result<Unit>) -> Unit) {
         scheduler.requireMain()
@@ -628,11 +557,20 @@ internal class AndroidVaultCoordinator(
         start(Intent.NetworkEntry(token.copyOf()), { completion(it.map { Unit }) })
     }
 
+    fun authorizeNetworkSwitch(token: ByteArray, deadline: Long, completion: (Result<Unit>) -> Unit) {
+        scheduler.requireMain()
+        if (token.size != 32 || token.all { it == 0.toByte() }) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
+        }
+        start(Intent.NetworkAuthorization(token.copyOf()), { completion(it.map { Unit }) }, deadline = deadline)
+    }
+
     fun resume() { scheduler.requireMain(); lifetime.resume() }
     fun pause() {
         scheduler.requireMain()
         lifetime.pause()
-        retireForInactivity()
+        cancelKeyless()
+        cancel()
     }
 
     fun stop() {
@@ -643,51 +581,89 @@ internal class AndroidVaultCoordinator(
 
     internal fun retireForInactivity() {
         scheduler.requireMain()
-        if (inactivityRetirement == null) {
-            val retirement = InactivityRetirement(scheduler.now() + 120_000)
-            inactivityRetirement = retirement
-            if (passphraseClosePending) {
-                retirement.joinedEarlierClose = true
-                retirement.deadline = minOf(retirement.deadline, checkNotNull(passphraseCloseDeadline))
-                passphraseCloseWaiters.add { result ->
-                    if (inactivityRetirement === retirement) {
-                        retirement.earlierCloseResult = result
-                        if (retirement.closeScheduled) scheduler.main { closeAfterInactivityDrain(retirement) }
-                    }
-                }
-            }
-        }
+        requestContextClose(null)
         cancelKeyless()
         cancel()
     }
 
-    private fun closeAfterInactivityDrain(retirement: InactivityRetirement) {
-        if (inactivityRetirement !== retirement) return
-        fun finished(result: Result<Boolean>) {
-            if (inactivityRetirement !== retirement) return
-            if (result.isFailure || scheduler.now() >= retirement.deadline) cleanupFault = true
-            inactivityRetirement = null
-            notifyCleanupWaiters()
+    private fun sessionCommand(command: Int, ticket: Long = 0): SessionTransitionResult =
+        runCatching { sessions.sessionTransition(command, scheduler.now(), ticket) }
+            .getOrElse {
+                cleanupFault = true
+                runCatching { sessions.sessionTransition(SessionCommand.CLEANUP_FAILED, scheduler.now(), ticket) }
+                SessionTransitionResult.unavailable()
+            }
+
+    private fun sessionState() = sessionCommand(SessionCommand.STATE)
+
+    private fun requestContextClose(completion: ((Result<Boolean>) -> Unit)?) {
+        closeWork?.let { work ->
+            completion?.let(work.callbacks::add)
+            return
         }
-        if (retirement.joinedEarlierClose) {
-            retirement.earlierCloseResult?.let(::finished)
-        } else if (passphraseClosePending) {
-            // Join an earlier close rather than replacing its finite budget.
-            retirement.deadline = minOf(retirement.deadline, checkNotNull(passphraseCloseDeadline))
-            passphraseCloseWaiters.add(::finished)
-        } else if (cleanupFault || scheduler.now() >= retirement.deadline) {
-            finished(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
-        } else {
-            closePassphraseContext(retirement.deadline, ::finished)
+        val result = sessionCommand(SessionCommand.CLOSE_REQUEST)
+        if (result.status != 0 || result.ticket <= 0) {
+            completion?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            return
         }
+        val work = closeWork?.takeIf { it.ticket == result.ticket }
+            ?: CloseWork(result.ticket).also { closeWork = it }
+        completion?.let(work.callbacks::add)
     }
 
-    private fun completePassphraseClose(result: Result<Boolean>, completion: (Result<Boolean>) -> Unit) {
-        passphraseCloseDeadline = null
-        val callbacks = passphraseCloseWaiters.toList()
-        passphraseCloseWaiters.clear()
-        try { completion(result) }
-        finally { callbacks.forEach { callback -> runCatching { callback(result) } } }
+    private fun driveContextClose(work: CloseWork) {
+        if (closeWork !== work || work.scheduled) return
+        work.scheduled = true
+        fun finish(result: Result<Boolean>) {
+            if (closeWork !== work) return
+            closeWork = null
+            try { work.callbacks.forEach { callback -> runCatching { callback(result) } } }
+            finally { notifyCleanupWaiters() }
+        }
+        if (hasCleanupFault) {
+            sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
+            finish(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            return
+        }
+        try {
+            scheduler.worker {
+                val result = runCatching {
+                    var terminal: SessionTransitionResult
+                    do {
+                        val step = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
+                        when (step.status) {
+                            0 -> Unit
+                            4 -> Thread.sleep(10)
+                            5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
+                            15 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                            else -> throw VaultFailure(VaultFailureCode.STORAGE)
+                        }
+                        terminal = step
+                    } while (terminal.status == 4)
+                    terminal.changed
+                }
+                if (result.exceptionOrNull()?.let { it !is VaultFailure } == true) {
+                    sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
+                }
+                scheduler.main {
+                    val delivered = if (result.isSuccess) {
+                        val receipt = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
+                        when (receipt.status) {
+                            0 -> Result.success(receipt.changed)
+                            15 -> Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
+                            else -> {
+                                sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
+                                Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+                            }
+                        }
+                    } else result
+                    finish(delivered)
+                }
+            }
+        } catch (_: Exception) {
+            sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
+            finish(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+        }
     }
 
     override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
@@ -732,7 +708,7 @@ internal class AndroidVaultCoordinator(
         scheduler.requireMain()
         val now = scheduler.now()
         val failure = when {
-            cleanupFault -> VaultFailureCode.STORAGE
+            hasCleanupFault -> VaultFailureCode.STORAGE
             isBusy -> VaultFailureCode.BUSY
             deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
             handle.size != 32 || handle.all { it == 0.toByte() } || address.size !in 1..512 || expectedNetwork !in 1..2 -> VaultFailureCode.NATIVE
@@ -839,7 +815,7 @@ internal class AndroidVaultCoordinator(
                 try { if (!walletAuthorizationCancel(authorization)) cleanupFault = true }
                 catch (_: Exception) { cleanupFault = true }
                 finally { authorization.fill(0) }
-                if (cleanupFault) exactOwner?.block()
+                if (hasCleanupFault) exactOwner?.block()
                 scheduler.main(::finish)
             }
         } catch (_: Exception) {
@@ -932,10 +908,11 @@ internal class AndroidVaultCoordinator(
         concealExpired: () -> Unit = {},
         deadline: Long? = null,
         biometricPresented: ((Boolean) -> Unit) -> Unit = { ready -> ready(false) },
+        biometricEnrollmentRetired: () -> Unit = {},
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         return startWalletAction(kind, passcode, authorization, concealExpired, deadline,
-            biometricPresented, null, completion)
+            biometricPresented, null, biometricEnrollmentRetired, completion)
     }
 
     /** Only an unavailable enrolled factor permits this selected-vault removal fallback. */
@@ -952,12 +929,13 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)))
             return false
         }
-        return startWalletAction(3, passcode, ByteArray(0), {}, deadline, { ready -> ready(false) }, binding, completion)
+        return startWalletAction(3, passcode, ByteArray(0), {}, deadline, { ready -> ready(false) }, binding, {}, completion)
     }
 
     private fun startWalletAction(
         kind: Int, passcode: ByteArray, authorization: ByteArray, concealExpired: () -> Unit,
         deadline: Long?, biometricPresented: ((Boolean) -> Unit) -> Unit, biometricRemoval: WalletCredentialBinding?,
+        biometricEnrollmentRetired: () -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
@@ -972,7 +950,7 @@ internal class AndroidVaultCoordinator(
             return false
         }
         return start(
-            Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf(),concealExpired,biometricPresented,
+            Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf(),concealExpired,biometricPresented,biometricEnrollmentRetired,
                 biometricRemoval?.let { WalletCredentialBinding(it.method, it.walletId.copyOf()) }),
             completion,
             deadline = deadline ?: now + 120_000,
@@ -1009,7 +987,7 @@ internal class AndroidVaultCoordinator(
     ) {
         scheduler.requireMain()
         val failure = when {
-            cleanupFault -> VaultFailureCode.STORAGE
+            hasCleanupFault -> VaultFailureCode.STORAGE
             isBusy -> VaultFailureCode.BUSY
             else -> null
         }
@@ -1056,7 +1034,7 @@ internal class AndroidVaultCoordinator(
             }
             reservation?.let { lifetime.cancel(it.ticket); closeReservation(it) }
             completion(Result.failure(when {
-                cleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
+                hasCleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
                 error is VaultBeginRejection -> VaultFailure(error.code)
                 else -> stableFailure(error)
             }))
@@ -1098,7 +1076,8 @@ internal class AndroidVaultCoordinator(
         var capturedLifetime: AndroidQrLifetime? = null
         val intent = try {
             admission.transition {
-                val begun = consumeQrLifetimePolicyPacket(sessions.qrLifetimePolicy(), scheduler.now())
+                // Like the account QR, this display has no native lifetime policy.
+                val begun: AndroidQrLifetime = AndroidQrLifetime.Untimed
                 val actionDeadline = begun.protectedActionDeadline(scheduler.now())
                     ?: throw VaultFailure(VaultFailureCode.EXPIRED)
                 val currentReservation = reserve(actionDeadline)
@@ -1123,7 +1102,7 @@ internal class AndroidVaultCoordinator(
         scheduler.requireMain()
         val now = scheduler.now()
         val failure = when {
-            cleanupFault -> VaultFailureCode.STORAGE
+            hasCleanupFault -> VaultFailureCode.STORAGE
             isBusy -> VaultFailureCode.BUSY
             id.length != 64 || id.any { it !in '0'..'9' && it !in 'a'..'f' } -> VaultFailureCode.NATIVE
             deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
@@ -1149,7 +1128,7 @@ internal class AndroidVaultCoordinator(
             if (beginAttempted && error !is VaultBeginRejection) cleanupFault = true
             reservation?.let { lifetime.cancel(it.ticket); closeReservation(it) }
             completion(Result.failure(when {
-                cleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
+                hasCleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
                 error is VaultBeginRejection -> VaultFailure(error.code)
                 else -> stableFailure(error)
             }))
@@ -1166,7 +1145,7 @@ internal class AndroidVaultCoordinator(
         } else if (phraseDisplay?.intent?.id == id) {
             cleanupWaiters.add(completion)
             retirePhraseDisplay(checkNotNull(phraseDisplay))
-        } else if (cleanupsPending != 0 || inactivityRetirement != null) {
+        } else if (cleanupsPending != 0 || sessionState().closePending) {
             cleanupWaiters.add(completion)
         } else completion(cleanupResult())
     }
@@ -1191,89 +1170,18 @@ internal class AndroidVaultCoordinator(
         }
     }
 
-    fun passphraseContextKind(): AndroidPassphraseContextKind = try {
-        consumePassphraseStatusPacket(sessions.passphraseStatus())
-    } catch (_: Exception) {
-        AndroidPassphraseContextKind.UNAVAILABLE
-    }
+    fun walletContext(): WalletContext? = runCatching { WalletContext.consume(sessions.passphraseStatus()) }.getOrNull()
+    fun passphraseContextKind(): AndroidPassphraseContextKind = walletContext()?.kind ?: AndroidPassphraseContextKind.UNAVAILABLE
 
     fun closePassphraseContext(deadline: Long, completion: (Result<Boolean>) -> Unit) {
         scheduler.requireMain()
         val now = scheduler.now()
-        if (deadline <= now || deadline - now > 120_000 || passphraseClosePending) {
+        if (deadline <= now || deadline - now > 120_000) {
             completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
             return
         }
-        val begun = try {
-            admission.transition { consumePassphraseCloseBeginPacket(sessions.beginPassphraseClose()) }
-        } catch (_: Exception) {
-            passphraseCloseDeadline = deadline
-            drainLostPassphraseClose(deadline) { completePassphraseClose(it, completion) }
-            return
-        }
-        if (begun is PassphraseCloseBegin.Absent) {
-            completion(Result.success(false))
-            return
-        }
-        val token = (begun as PassphraseCloseBegin.Owned).token
-        passphraseCloseDeadline = deadline
-        passphraseClosePending = true
-        try {
-            scheduler.worker {
-                val result = runCatching<Boolean> {
-                    var closed = false
-                    while (!closed) {
-                        if (scheduler.now() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
-                        when (val status = admission.transition { sessions.commitPassphraseClose(token) }) {
-                            0 -> closed = true
-                            4 -> Thread.sleep(10)
-                            5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
-                            15 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                            else -> throw VaultFailure(if (status == 6) {
-                                VaultFailureCode.CANCELLED
-                            } else VaultFailureCode.NATIVE)
-                        }
-                    }
-                    true
-                }
-                token.fill(0)
-                scheduler.main {
-                    passphraseClosePending = false
-                    completePassphraseClose(result, completion)
-                }
-            }
-        } catch (_: Exception) {
-            token.fill(0)
-            passphraseClosePending = false
-            cleanupFault = true
-            completePassphraseClose(Result.failure(VaultFailure(VaultFailureCode.STORAGE)), completion)
-        }
-    }
-
-    private fun drainLostPassphraseClose(deadline: Long, completion: (Result<Boolean>) -> Unit) {
-        passphraseClosePending = true
-        try {
-            scheduler.worker {
-                while (scheduler.now() < deadline) {
-                    when (admission.transition { nativeAccess.viewingInvalidate() }) {
-                        0 -> break
-                        4 -> Thread.sleep(10)
-                        else -> break
-                    }
-                }
-                scheduler.main {
-                    passphraseClosePending = false
-                    cleanupFault = true
-                    AndroidViewingBootstrapState.invalidated()
-                    completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
-                }
-            }
-        } catch (_: Exception) {
-            passphraseClosePending = false
-            cleanupFault = true
-            AndroidViewingBootstrapState.invalidated()
-            completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
-        }
+        requestContextClose(completion)
+        notifyCleanupWaiters()
     }
 
     fun beginPassphrase(
@@ -1282,7 +1190,7 @@ internal class AndroidVaultCoordinator(
     ): Boolean {
         scheduler.requireMain()
         val failure = when {
-            cleanupFault -> VaultFailureCode.STORAGE
+            hasCleanupFault -> VaultFailureCode.STORAGE
             isBusy -> VaultFailureCode.BUSY
             id.length != 64 || id.any { it !in '0'..'9' && it !in 'a'..'f' } -> VaultFailureCode.NATIVE
             else -> null
@@ -1306,7 +1214,7 @@ internal class AndroidVaultCoordinator(
             if (beginAttempted && error !is VaultBeginRejection) cleanupFault = true
             custody?.let(::closeUntimedCustody)
             completion(Result.failure(when {
-                cleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
+                hasCleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
                 error is VaultBeginRejection -> VaultFailure(error.code)
                 else -> stableFailure(error)
             }))
@@ -1412,7 +1320,7 @@ internal class AndroidVaultCoordinator(
         scheduler.requireMain()
         val parent = passphraseOwner
         if (parent?.intent?.id != id) {
-            if (inactivityRetirement != null ||
+            if (sessionState().closePending ||
                 (retiringPassphrase?.intent?.id == id && cleanupsPending != 0)) cleanupWaiters.add(completion)
             else completion(cleanupResult())
             return
@@ -1430,7 +1338,7 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun closeUntimedCustody(custody: UntimedCustody) {
-        if (cleanupFault) custody.use.block()
+        if (hasCleanupFault) custody.use.block()
         custody.use.close()
     }
 
@@ -1447,7 +1355,7 @@ internal class AndroidVaultCoordinator(
         parent.prepared = null
         fun finished() {
             cleanupsPending--
-            try { deliverPassphrase(parent, Result.failure(if (cleanupFault)
+            try { deliverPassphrase(parent, Result.failure(if (hasCleanupFault)
                 VaultFailure(VaultFailureCode.STORAGE) else failure)) }
             finally { notifyCleanupWaiters() }
         }
@@ -1545,7 +1453,7 @@ internal class AndroidVaultCoordinator(
                         notifyCleanupWaiters()
                         return@main
                     }
-                    val failure = if (cleanupFault) VaultFailure(VaultFailureCode.STORAGE)
+                    val failure = if (hasCleanupFault) VaultFailure(VaultFailureCode.STORAGE)
                         else activeFailure(current.ticket)
                     if (failure != null) { retire(current, failure); notifyCleanupWaiters(); return@main }
                     val intent = current.intent as Intent.PhraseReveal
@@ -1660,8 +1568,8 @@ internal class AndroidVaultCoordinator(
         begin: () -> ByteArray,
         completion: (Result<AndroidQrLifetimeLease?>) -> Unit,
     ) {
-        if (cleanupFault || isBusy) {
-            completion(Result.failure(VaultFailure(if (cleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.BUSY)))
+        if (hasCleanupFault || isBusy) {
+            completion(Result.failure(VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.BUSY)))
             return
         }
         val result = runCatching {
@@ -1674,8 +1582,8 @@ internal class AndroidVaultCoordinator(
         if (begun == null) {
             if (result.exceptionOrNull() !is VaultBeginRejection) cleanupFault = true
             completion(Result.failure(result.exceptionOrNull()?.let(::keylessFailure)
-                ?.takeUnless { cleanupFault } ?: VaultFailure(
-                    if (cleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.NATIVE,
+                ?.takeUnless { hasCleanupFault } ?: VaultFailure(
+                    if (hasCleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.NATIVE,
                 )))
             return
         }
@@ -1691,10 +1599,10 @@ internal class AndroidVaultCoordinator(
         completion: (Result<ByteArray>) -> Unit,
     ) {
         val now = scheduler.now()
-        if (cleanupFault || isBusy || deadline <= now || deadline - now > maximumBudgetMs) {
+        if (hasCleanupFault || isBusy || deadline <= now || deadline - now > maximumBudgetMs) {
             cleanup()
             completion(Result.failure(VaultFailure(when {
-                cleanupFault -> VaultFailureCode.STORAGE
+                hasCleanupFault -> VaultFailureCode.STORAGE
                 isBusy -> VaultFailureCode.BUSY
                 else -> VaultFailureCode.EXPIRED
             })))
@@ -1748,13 +1656,13 @@ internal class AndroidVaultCoordinator(
         reserved: Reservation? = null,
         deadline: Long = scheduler.now() + 120_000,
     ): Boolean {
-        if (cleanupFault || cleanupsPending != 0 || keylessWork || passphraseOwner != null ||
-            phraseDisplay != null || inactivityRetirement != null) {
+        if (hasCleanupFault || cleanupsPending != 0 || keylessWork || passphraseOwner != null ||
+            phraseDisplay != null || sessionState().closePending) {
             reserved?.let { lifetime.cancel(it.ticket) }
             if (reserved != null && !releaseNative(intent)) cleanupFault = true
             reserved?.let(::closeReservation)
             eraseIntent(intent, reserved?.owner)
-            completion(Result.failure(VaultFailure(if (cleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.BUSY)))
+            completion(Result.failure(VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.BUSY)))
             return false
         }
         var pending: Reservation? = null
@@ -1768,12 +1676,13 @@ internal class AndroidVaultCoordinator(
                     closeReservation(it)
                 }
                 eraseIntent(intent, pending?.owner)
-                completion(Result.failure(if (cleanupFault) VaultFailure(VaultFailureCode.STORAGE) else stableFailure(failure)))
+                completion(Result.failure(if (hasCleanupFault) VaultFailure(VaultFailureCode.STORAGE) else stableFailure(failure)))
                 return false
             }
         val ticket = reservation.ticket
         val signingAuthorization = try {
             if (intent is Intent.RoundSign || intent is Intent.PqReceiveAddress ||
+                intent is Intent.NetworkAuthorization ||
                 intent is Intent.AccountExport && intent.kind == AndroidAccountExportKind.ACCOUNT)
                 biometricPresenter.captureSigningAuthorization() else null
         } catch (failure: Exception) {
@@ -1816,7 +1725,7 @@ internal class AndroidVaultCoordinator(
                 val result = runCatching {
                     try {
                         lifetime.requireActive(current.ticket)
-                        if (cleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
+                        if (hasCleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
                         if (!admission.isCurrent(intent.admissionTicket)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         val maximumBytes = if (intent.kind == AndroidAccountExportKind.ACCOUNT) 1536 else 96 * 1024
                         val output = consumeNativeProductPacket(sessions.finishAccountExport(intent.token), maximumBytes)
@@ -1859,7 +1768,7 @@ internal class AndroidVaultCoordinator(
         scheduler.worker {
             val result = runCatching {
                 lifetime.requireActive(ticket)
-                if (cleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (hasCleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
                 val store = store(reservation.owner)
                 val prepared = when (intent) {
                     is Intent.Create -> intent.setupAuthorization?.let(store::prepareAuthorizedCreation)
@@ -1867,6 +1776,7 @@ internal class AndroidVaultCoordinator(
                     is Intent.Presentation -> store.preparePresentation(intent.name,intent.avatar,intent.session)
                     is Intent.Wallet -> store.prepareWalletAction(intent.kind,intent.passcode,intent.authorization)
                     is Intent.NetworkEntry -> store.prepareNetworkEntry(intent.token)
+                    is Intent.NetworkAuthorization -> store.prepareNetworkSwitchAuthorization(intent.token)
                     is Intent.RoundSign -> store.prepareRoundSigning(intent.lease, intent.terminal) {
                         intent.published.set(true)
                     }
@@ -1899,7 +1809,8 @@ internal class AndroidVaultCoordinator(
 
     private fun authenticate(current: Operation) {
         if (current.intent is Intent.RoundSign || current.intent is Intent.PhraseReveal ||
-            current.intent is Intent.AccountExport || current.intent is Intent.PqReceiveAddress) {
+            current.intent is Intent.AccountExport || current.intent is Intent.PqReceiveAddress ||
+            current.intent is Intent.NetworkAuthorization) {
             requestSelectedPasscode(current)
             return
         }
@@ -1917,6 +1828,7 @@ internal class AndroidVaultCoordinator(
                 is Intent.RoundSign -> WalletPinAuthorizationDetail.Sign
                 is Intent.AccountExport -> WalletPinAuthorizationDetail.Account
                 is Intent.PqReceiveAddress -> WalletPinAuthorizationDetail.QuantumSafeAddress
+                is Intent.NetworkAuthorization -> WalletPinAuthorizationDetail.Network
                 else -> throw VaultFailure(VaultFailureCode.NATIVE)
             }
             current.prompt = passcodePresenter.present(authorizationDetail,
@@ -2175,7 +2087,11 @@ internal class AndroidVaultCoordinator(
                         current.prompt = null
                         if (outcome == AndroidVaultBiometrics.Outcome.STORAGE)
                             latchBiometricStorage(current)
-                        val failure = biometricOutcomeFailure(outcome)
+                        val failure = if (intent.kind == 1 && outcome == AndroidVaultBiometrics.Outcome.LOCKED_OUT)
+                            VaultFailure(VaultFailureCode.BIOMETRICS_LOCKED_OUT)
+                        else biometricOutcomeFailure(outcome)
+                        if (outcome == AndroidVaultBiometrics.Outcome.INVALIDATED && intent.kind == 1)
+                            intent.biometricEnrollmentRetired()
                         if (failure == null) commitCredentialAction(current, attempt)
                         else retire(current, failure)
                         }
@@ -2233,7 +2149,7 @@ internal class AndroidVaultCoordinator(
                     return
                 }
                 if(current.intent is Intent.Wallet || current.intent is Intent.Presentation){ complete(current,result);return }
-                if (current.intent is Intent.NetworkEntry) {
+                if (current.intent is Intent.NetworkEntry || current.intent is Intent.NetworkAuthorization) {
                     result.getOrNull()?.fill(0)
                     complete(current, result.map { null })
                     return
@@ -2261,7 +2177,7 @@ internal class AndroidVaultCoordinator(
                     if(!current.intent.viewing.cancel() || nativeAccess.viewingStatus()!=0){
                         nativeAccess.viewingInvalidate();retire(current,VaultFailure(VaultFailureCode.STORAGE));return
                     }
-                    AndroidViewingBootstrapState.ready();complete(current,Result.success(null));return
+                    complete(current,Result.success(null));return
                 }
                 if (current.intent is Intent.Create) {
                     val token = result.getOrNull() ?: run {
@@ -2275,7 +2191,7 @@ internal class AndroidVaultCoordinator(
                     current.phase = Phase.RESPONDED
                     current.response = result.getOrNull()
                     current.prepared.getAndSet(null)?.let { closeLater(it, current.reservation.owner) }
-                    if (cleanupFault) { retire(current, VaultFailure(VaultFailureCode.STORAGE)); return }
+                    if (hasCleanupFault) { retire(current, VaultFailure(VaultFailureCode.STORAGE)); return }
                     val callback = current.completion
                     current.completion = null
                     callback?.invoke(result)
@@ -2385,8 +2301,7 @@ internal class AndroidVaultCoordinator(
                 if (!committed) {
                     viewing.cancel()
                     cleanupFault = true
-                    AndroidViewingBootstrapState.invalidated()
-                } else AndroidViewingBootstrapState.ready()
+                }
                 scheduler.main {
                     cleanupsPending--
                     callback?.invoke(if (committed) Result.success(null)
@@ -2401,7 +2316,6 @@ internal class AndroidVaultCoordinator(
             closeReservation(current.reservation)
             if (!runCatching { viewing.cancel() }.getOrDefault(false)) cleanupFault = true
             cleanupFault = true
-            AndroidViewingBootstrapState.invalidated()
             cleanupsPending--
             callback?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
             notifyCleanupWaiters()
@@ -2424,7 +2338,7 @@ internal class AndroidVaultCoordinator(
             cleanupsPending--
             val authorization = current.walletAuthorization.getAndSet(null)
             try {
-                callback?.invoke(if (cleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result)
+                callback?.invoke(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result)
             } finally {
                 authorization?.fill(0)
                 notifyCleanupWaiters()
@@ -2475,7 +2389,6 @@ internal class AndroidVaultCoordinator(
         if (uncertainCreation || failure != null && protectedCustodyFault(current.intent, failure.code)) {
             val invalidated = runCatching { admission.transition { nativeAccess.viewingInvalidate() == 0 } }
                 .getOrDefault(false)
-            AndroidViewingBootstrapState.invalidated()
             if (!invalidated) cleanupFault = true
         }
         (current.intent as? Intent.PhraseReveal)?.let { intent ->
@@ -2563,7 +2476,7 @@ internal class AndroidVaultCoordinator(
                 sessions.cancelAccountExport(intent.token) in setOf(0, 5, 6)
             }.getOrDefault(false)
         }
-        if (intent is Intent.NetworkEntry) return@transition true
+        if (intent is Intent.NetworkEntry || intent is Intent.NetworkAuthorization) return@transition true
         // No Rust session exists; its prepared read cancels any unused grant on close.
         if (intent is Intent.PqReceiveAddress) return@transition true
         if (intent is Intent.PhraseReveal) {
@@ -2591,6 +2504,7 @@ internal class AndroidVaultCoordinator(
                 }
                 is Intent.Wallet, is Intent.Presentation -> 0
                 is Intent.NetworkEntry -> error("Network entry uses exact cleanup")
+                is Intent.NetworkAuthorization -> error("Network authorization uses exact cleanup")
                 is Intent.AccountExport -> error("Account exports use exact cleanup")
                 is Intent.PqReceiveAddress -> error("The Quantum-Safe address has no native session")
                 is Intent.PassphraseOpen -> error("Passphrase opening uses exact cleanup")
@@ -2651,7 +2565,7 @@ internal class AndroidVaultCoordinator(
         false
     }
 
-    private fun cleanupResult(): Result<Unit> = if (cleanupFault) {
+    private fun cleanupResult(): Result<Unit> = if (hasCleanupFault) {
         Result.failure(VaultFailure(VaultFailureCode.STORAGE))
     } else Result.success(Unit)
 
@@ -2670,21 +2584,17 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun closeReservation(reservation: Reservation) {
-        if (cleanupFault) reservation.use.block()
+        if (hasCleanupFault) reservation.use.block()
         reservation.use.close()
     }
 
     private fun notifyCleanupWaiters() {
         if (cleanupsPending != 0 || keylessWork) return
-        inactivityRetirement?.let { retirement ->
-            if (!retirement.closeScheduled) {
-                retirement.closeScheduled = true
-                // Keep admission closed through terminal callbacks from the exact
-                // pending owner before beginning selected-context retirement.
-                scheduler.main { closeAfterInactivityDrain(retirement) }
-            }
+        closeWork?.let { work ->
+            if (!work.scheduled) scheduler.main { driveContextClose(work) }
             return
         }
+        if (sessionState().closePending) return
         if (cleanupWaiters.isEmpty()) return
         val callbacks = cleanupWaiters.toList()
         cleanupWaiters.clear()
@@ -2710,7 +2620,11 @@ internal class AndroidVaultCoordinator(
             owner: () -> AndroidVaultStorageGate.Owner, onCustodyAdmission: () -> Unit,
         ): AndroidVaultCoordinator =
             AndroidVaultCoordinator({ AndroidMultiWalletStore(activity.applicationContext, it) }, admission,
-                SystemVaultScheduler(), DirectVaultNativeSessions,
+                SystemVaultScheduler(), object : VaultNativeSessions by DirectVaultNativeSessions {
+                    override fun sessionTransition(command: Int, nowMs: Long, ticket: Long) =
+                        ((activity as? MainActivity)?.sessionSelection?.driver
+                            ?: RustSessionTransitionDriver).call(command, nowMs, ticket)
+                },
                 owner, onCustodyAdmission,
                 passcodePresenter = AndroidWalletPasscodePresenter(),
                 biometricPresenter = AndroidWalletBiometricPresenter(activity),

@@ -14,12 +14,207 @@ import 'support/design_capture.dart';
 import 'support/material_symbols_test_font.dart';
 import 'support/quiz_display_actor.dart';
 
+Finder quizHeading(int round) => find.byWidgetPredicate(
+  (widget) =>
+      widget is Semantics && widget.properties.label == 'Select word $round',
+);
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     await loadCaptureFonts();
     await loadMaterialSymbolsTestFont();
   });
+  testWidgets(
+    'pending advance keeps empty option frames and the spent public tries count',
+    (tester) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final native = QuizDisplayActor()..feedback = QuizFeedback.wrong;
+      final quiz = QuizDisplayController(
+        client: native,
+        initial: quizFrame(),
+        isCurrent: () => true,
+        cancelNative: native.cancel,
+        onFailure: (_) async => fail('valid fixture'),
+        onComplete: (_) {},
+      );
+      addTearDown(() async {
+        quiz.dispose();
+        await native.dispose();
+      });
+      await quiz.run();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: QuizDisplayScreen(controller: quiz),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rows = find.byWidgetPredicate(
+        (w) => w is AnimatedContainer && w.constraints?.minHeight == 58,
+      );
+      final original = [for (var i = 0; i < 5; i++) tester.getRect(rows.at(i))];
+      final first = quiz.choices!;
+      native.heldAdvance = Completer<QuizDisplayReply>();
+      await quiz.choose(1);
+      await tester.pump();
+      final counter = find.byKey(const ValueKey('vault.quizDisplay.tries'));
+      String? tries() => tester.widget<Semantics>(counter).properties.label;
+      expect(tries(), '2 wrong picks left');
+      await tester.pump(const Duration(milliseconds: 520));
+      expect(first.disposed, isTrue);
+      expect(quiz.choices, isNull);
+      expect(tries(), '2 wrong picks left');
+      expect([
+        for (var i = 0; i < 5; i++) tester.getRect(rows.at(i)),
+      ], original);
+      for (final word in quizCanaries) {
+        expect(find.text(word), findsNothing);
+      }
+      final next = publicQuizChoices(quizFrame(revision: 11, tries: 2));
+      native.heldAdvance!.complete(next);
+      await tester.pump();
+      expect(tries(), '2 wrong picks left');
+      expect([
+        for (var i = 0; i < 5; i++) tester.getRect(rows.at(i)),
+      ], original);
+      expect(
+        find.ancestor(
+          of: find.text(quizCanaries.first),
+          matching: find.byType(AnimatedSwitcher),
+        ),
+        findsNothing,
+      );
+      await tester.pumpAndSettle();
+      await quiz.close();
+      expect(next.choices.disposed, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('public heading keeps its geometry from round 9 to 10', (
+    tester,
+  ) async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final native = QuizDisplayActor();
+    final quiz = QuizDisplayController(
+      client: native,
+      initial: quizFrame(round: 9),
+      isCurrent: () => true,
+      cancelNative: native.cancel,
+      onFailure: (_) async => fail('valid fixture'),
+      onComplete: (_) {},
+    );
+    addTearDown(() async {
+      quiz.dispose();
+      await native.dispose();
+    });
+    await quiz.run();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: QuizDisplayScreen(controller: quiz),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final before = tester.getRect(quizHeading(9));
+    await quiz.choose(1);
+    await tester.pump(const Duration(milliseconds: 260));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(quizHeading(10)), before);
+    await quiz.close();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'reduced motion publishes fresh choices without a word fade delay',
+    (tester) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final native = QuizDisplayActor();
+      final quiz = QuizDisplayController(
+        client: native,
+        initial: quizFrame(),
+        isCurrent: () => true,
+        cancelNative: native.cancel,
+        onFailure: (_) async => fail('valid fixture'),
+        onComplete: (_) {},
+      );
+      addTearDown(() async {
+        quiz.dispose();
+        await native.dispose();
+      });
+      await quiz.run();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: QuizDisplayScreen(controller: quiz),
+        ),
+      );
+      await tester.pumpAndSettle();
+      native.heldAdvance = Completer<QuizDisplayReply>();
+      await quiz.choose(1);
+      await tester.pump(const Duration(milliseconds: 260));
+      final next = publicQuizChoices(quizFrame(revision: 11, round: 2));
+      native.heldAdvance!.complete(next);
+      await tester.pump();
+      final word = find.text(quizCanaries.first);
+      final fade = tester.widget<FadeTransition>(
+        find.ancestor(of: word, matching: find.byType(FadeTransition)).first,
+      );
+      expect(fade.opacity.value, 1);
+      expect(quizHeading(2), findsOneWidget);
+      await quiz.close();
+      expect(next.choices.disposed, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'retirement during a held press clears choices without answering',
+    (tester) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final native = QuizDisplayActor();
+      final quiz = QuizDisplayController(
+        client: native,
+        initial: quizFrame(),
+        isCurrent: () => true,
+        cancelNative: native.cancel,
+        onFailure: (_) async => fail('valid fixture'),
+        onComplete: (_) {},
+      );
+      addTearDown(() async {
+        quiz.dispose();
+        await native.dispose();
+      });
+      await quiz.run();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: QuizDisplayScreen(controller: quiz),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final owner = quiz.choices!;
+      final press = await tester.startGesture(
+        tester.getCenter(
+          find.bySemanticsIdentifier('vault.quizDisplay.option.1'),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      quiz.retire();
+      await tester.pumpWidget(const SizedBox());
+      await press.cancel();
+      await tester.pump();
+      expect(owner.disposed, isTrue);
+      expect(native.answers, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {
       for (final cancelLate in [false, true]) {
@@ -96,14 +291,14 @@ void main() {
             await running;
             await tester.pumpAndSettle();
             expect(published, 1);
-            expect(find.text('Select word 1'), findsOneWidget);
+            expect(quizHeading(1), findsOneWidget);
             native.heldAdvance = Completer<QuizDisplayReply>();
             await quiz.choose(1);
             await tester.pump(const Duration(milliseconds: 300));
             await tester.pump();
             expect(first.choices.disposed, isTrue);
             expect(quiz.choices, isNull);
-            expect(find.text('Select word 1'), findsOneWidget);
+            expect(quizHeading(1), findsOneWidget);
             for (final canary in quizCanaries) {
               expect(find.text(canary), findsNothing);
             }
@@ -135,10 +330,7 @@ void main() {
             await tester.pumpAndSettle();
             expect(published, cancelLate ? 1 : 2);
             expect(next.choices.disposed, cancelLate);
-            expect(
-              find.text('Select word 2'),
-              cancelLate ? findsNothing : findsOneWidget,
-            );
+            expect(quizHeading(2), cancelLate ? findsNothing : findsOneWidget);
             expect(native.advances, 2);
             expect(native.answers, 1);
             await quiz.close();
@@ -217,7 +409,7 @@ void main() {
             find.bySemanticsIdentifier('vault.quizDisplay.ready'),
             findsOneWidget,
           );
-          expect(find.text('Select word 1'), findsOneWidget);
+          expect(quizHeading(1), findsOneWidget);
           expect(find.byType(EditableText), findsNothing);
           expect(find.byType(SelectableText), findsNothing);
           for (var i = 0; i < 5; i++) {

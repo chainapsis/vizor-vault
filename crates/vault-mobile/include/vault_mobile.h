@@ -53,12 +53,19 @@ typedef struct VaultNetworkSwitchResult {
   VaultNativeToken token;
   uint32_t requires_read;
 } VaultNetworkSwitchResult;
+typedef struct VaultNetworkAuthorizationResult {
+  uint32_t status;
+  VaultNativeToken token;
+} VaultNetworkAuthorizationResult;
 VaultNetworkStateResult vault_network_state(void);
 /* Native platform only, after confirmed empty custody and complete cleanup. */
 uint32_t vault_network_wallet_removed(void);
 uint32_t vault_network_bind_current(const uint8_t *generation, size_t len);
+VaultNetworkAuthorizationResult vault_network_authorization_begin(
+    const uint8_t *generation, size_t len);
 VaultNetworkSwitchResult vault_network_switch_begin(
-    uint32_t target, const uint8_t *generation, size_t len);
+    uint32_t target, const uint8_t *generation, size_t len,
+    const uint8_t *authorization, size_t authorization_len);
 uint32_t vault_network_switch_prepare(
     VaultNativeToken token, const uint8_t *payload, size_t len);
 uint32_t vault_network_switch_commit(VaultNativeToken token);
@@ -85,21 +92,124 @@ typedef struct VaultNativeLeaseResult {
   VaultNativeToken lease;
 } VaultNativeLeaseResult;
 
-/* Authoritative process policy for newly admitted QR exchanges. Kinds:
- * 1 timed, 2 untimed. Revision starts at 1 and changes only when the kind
- * changes. Existing exchanges retain their captured lifetime. */
-typedef struct VaultQrLifetimePolicyResult {
-  uint32_t status;
-  uint32_t lifetime_kind;
-  uint64_t revision;
-} VaultQrLifetimePolicyResult;
 // enabled must be 0 or 1; returns the existing native status code.
 uint32_t vault_one_time_address_verification_policy_set(uint32_t enabled);
 // enabled must be 0 or 1; returns the existing native status code.
 uint32_t vault_pq_transparent_signing_policy_set(uint32_t enabled);
 
-VaultQrLifetimePolicyResult vault_qr_lifetime_policy(void);
-VaultQrLifetimePolicyResult vault_qr_lifetime_policy_set(uint32_t lifetime_kind);
+/* Process registry of admitted private work and its sticky cleanup-fault
+ * latch. Kind 1 is receive-address verification. Begin returns a nonzero
+ * ticket below 2^63, or 0 while any fault is latched, for an unknown kind or
+ * when full. End with an unknown ticket and fault with an unknown kind latch
+ * an unattributed fault. Faults and pending are bit masks of 1 << kind (fault
+ * bit 0 unattributed); a nonzero fault mask refuses private work and no entry
+ * point clears it. */
+#define VAULT_WORK_ADDRESS_SCAN 1u
+uint64_t vault_work_begin(uint32_t kind);
+uint32_t vault_work_end(uint64_t ticket);
+uint32_t vault_work_fault(uint32_t kind);
+uint32_t vault_work_faults(void);
+uint32_t vault_work_pending(void);
+
+/* Shared session transition commands. A ticket is an exact process-local
+ * executor/close/admission id, never a display or custody authorization.
+ * now_ms is sleep-inclusive monotonic time. Commands 2/6/9 grant a nonzero id;
+ * successful 3/7/12 replies echo the exact input id. Control metadata remains
+ * available on errors; it is not a private payload. Command 11 accepts zero
+ * for an unattributed cleanup/transport failure. Lock expiry keeps a retryable
+ * fence, while unknown cleanup failure is sticky. */
+enum {
+  VAULT_SESSION_LOCK_FENCE = 1,
+  VAULT_SESSION_LOCK_CLAIM = 2,
+  VAULT_SESSION_LOCK_STEP = 3,
+  VAULT_SESSION_LOCK_ABANDON = 4,
+  VAULT_SESSION_LOCK_FAILED = 5,
+  VAULT_SESSION_CLOSE_REQUEST = 6,
+  VAULT_SESSION_CLOSE_STEP = 7,
+  VAULT_SESSION_STATE = 8,
+  VAULT_SESSION_ADMISSION_BEGIN = 9,
+  VAULT_SESSION_ADMISSION_END = 10,
+  VAULT_SESSION_CLEANUP_FAILED = 11,
+  VAULT_SESSION_LOCK_RECEIPT = 12
+};
+enum {
+  VAULT_SESSION_LOCK_PENDING = 1,
+  VAULT_SESSION_LOCK_IN_FLIGHT = 2,
+  VAULT_SESSION_LOCK_FAILURE = 4,
+  VAULT_SESSION_CLOSE_PENDING = 8,
+  VAULT_SESSION_SWITCH_PENDING = 16,
+  VAULT_SESSION_CLEANUP_FAULT = 32
+};
+typedef struct VaultSessionTransitionResult {
+  uint32_t status;
+  uint32_t flags;
+  uint64_t ticket;
+  uint64_t revision;
+  uint64_t generation;
+  uint64_t wallet_epoch;
+  uint32_t changed;
+  uint32_t reserved;
+} VaultSessionTransitionResult;
+VaultSessionTransitionResult vault_session_transition(uint32_t event,
+    uint64_t now_ms, uint64_t ticket);
+
+/* Value-free presentation, not custody admission. Selection locked1/open2/
+ * switching3/locking4, hidden none0/opening1/open2/closing3, fault none0/storage1,
+ * context kind unavailable0/base1/passphrase2. Flags lock-failed1/addition2.
+ * native_fault is a reported cleanup failure (0/1), latched in the owner.
+ * Revision is positive int64 and advances when the published facts change. */
+typedef struct VaultSessionSnapshotResult {
+  uint32_t status;
+  uint32_t selection;
+  uint32_t hidden;
+  uint32_t fault;
+  uint64_t revision;
+  uint64_t generation;
+  uint32_t kind;
+  uint32_t flags;
+} VaultSessionSnapshotResult;
+VaultSessionSnapshotResult vault_session_snapshot(uint32_t native_fault);
+
+/* One bounded metadata-only context check: stage1 admission/stage2 success.
+ * The <=1024-byte JSON contains method, optional contextKind/contextGeneration/id
+ * and optional reply {version,id,ownerId,phase,outcome}; never whole payloads.
+ * Rust alone classifies methods and binds the current value-producing owner.
+ * required0 means no context applies; otherwise kind/generation are the exact
+ * checked echo. This observation grants no custody authority. */
+typedef struct VaultWalletContextCheckResult {
+  uint32_t status;
+  uint32_t required;
+  uint32_t kind;
+  uint32_t reserved;
+  uint64_t generation;
+} VaultWalletContextCheckResult;
+VaultWalletContextCheckResult vault_wallet_context_check(uint32_t stage,
+    const uint8_t *metadata, size_t length);
+
+/* Window proof only: release never grants custody admission.
+ * Events: bind1, protect2, observe3, settle4, word-settled5, retry6,
+ * ready7, removed8, detach9, snapshot10.
+ * Facts: inventory bits0..1 (deferred0/empty1/occupied2/unavailable3),
+ * OS-safe4, surfaces-safe8, word-borrow16, native-fault32,
+ * force64, selection-retired128, did-remove256, attach512.
+ * Reply: snapshot0, remove1, released2, unsafe3, stale4.
+ * States: open1, locked2, empty3, lock-unconfirmed4, unavailable5.
+ * Flags: held1, releasable2, publish4, install8, attached16, exhausted32.
+ * Ready/removed echo the exact positive tuple; other events pass zeros.
+ * Only bind uses owner0; all later calls echo that native window's owner.
+ */
+typedef struct VaultPrivacyCoverResult {
+  uint32_t status;
+  uint32_t reply;
+  uint64_t owner;
+  uint64_t cover_epoch;
+  uint64_t selection_epoch;
+  uint32_t state;
+  uint32_t flags;
+} VaultPrivacyCoverResult;
+VaultPrivacyCoverResult vault_privacy_transition(uint32_t event, uint64_t owner,
+    uint32_t facts, uint64_t cover_epoch, uint64_t selection_epoch, uint32_t state);
+
 
 typedef struct VaultQrLifetimeLeaseResult {
   uint32_t status;
@@ -122,7 +232,7 @@ typedef struct VaultNativeFinishResult {
  * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding,
  * 14 stage draft addition (consume original draft only after exact durable ACK),
  * 15 selected session epoch,16 capacity,17 transfer setup authority,18 claim setup,
- * 19 selected wallet-start height preview,20 onboarding reminder,21 selected summary,
+ * 19 reserved (rejected),20 onboarding reminder,21 selected summary,
  * 22 selected credential identity.
  * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
  * Outcome: 0 ok,1 mismatch,2 unavailable credential,3 full,4 delay,5 storage,6 stale,
@@ -133,14 +243,10 @@ typedef struct VaultNativeFinishResult {
  * native setup owner holds the checked slot key until command 14, cancel or
  * Lock. Command 14 begins a fresh bounded staging deadline.
  * Command 14: root,document,counter,answers6-or-empty,draft-token32,empty,
- * checked-addition-token32,origin(1 created or 2 restored)+YYYY-MM[7]+
- * wallet-start-kind[1]+value[4] BE (exactly 13 bytes). Explicit choice is restored only.
+ * checked-addition-token32,origin(1 created or 2 restored)+YYYY-MM[7] (exactly 8 bytes).
  * Creation uses14, not a consuming material export before durable write.
- * Command 11 extra: slot plaintext bytes 32..178 (146 bytes, no entropy),
- * followed by the selected session epoch (8-byte little-endian; total 154).
- * Relative byte 141 is start kind; 142..146 is its BE u32; 146..154 is session.
- * Command 19: only field 6=session8; OK extra is empty or a 4-byte BE height.
- * No token, document, checkpoint, protected read or PIN reservation is produced.
+ * Command 11 extra: slot plaintext bytes 32..173 (141 bytes, no entropy),
+ * followed by the selected session epoch (8-byte little-endian; total 149).
  * Command 12 field 6 must equal the editor-captured selected session epoch.
  * Command 15: selected session epoch only (8-byte little-endian); no input fields.
  * Successful command 3 Open/old credential/delete/reauthorize and command 14
@@ -395,6 +501,27 @@ uint32_t vault_viewing_install_cancel(VaultNativeToken install);
 uint32_t vault_viewing_invalidate(void);
 uint32_t vault_viewing_status(void);
 
+/* Process Auto-lock presence and deadline. Native reports each OS event with
+ * its sleep-inclusive monotonic clock in milliseconds and enters its existing
+ * Lock path when lock is 1. device_safe is 1 unless the OS reports the device
+ * locked. delay_seconds is read only for background: 0, 30 or 60, any other
+ * value (such as UINT32_MAX) means unreadable and locks. timer_epoch is read
+ * only for a timer. Every non-Ok status reports lock, background and entered
+ * as 1. */
+enum { VAULT_AUTO_LOCK_ACTIVE = 1, VAULT_AUTO_LOCK_INACTIVE = 2,
+       VAULT_AUTO_LOCK_BACKGROUND = 3, VAULT_AUTO_LOCK_LOCK_NOW = 4,
+       VAULT_AUTO_LOCK_TIMER = 5, VAULT_AUTO_LOCK_ADMISSION = 6 };
+typedef struct VaultAutoLockResult {
+  uint32_t status;
+  uint32_t lock; /* 1: enter the existing Lock path now */
+  uint32_t background; /* 1: an actual-background epoch is current */
+  uint32_t entered; /* 1: this event began a new background epoch */
+  uint64_t timer_epoch; /* echo with VAULT_AUTO_LOCK_TIMER */
+  uint64_t timer_ms; /* 0: no timer; else one recheck after this many ms */
+} VaultAutoLockResult;
+VaultAutoLockResult vault_auto_lock_event(uint32_t event, uint64_t now_ms,
+    uint32_t device_safe, uint32_t delay_seconds, uint64_t timer_epoch);
+
 /* Native-only ephemeral BIP39 passphrase viewing context. The two UTF-8
  * entries are NFKD-normalized and compared inside Rust. Prepare consumes the
  * authenticated custody material before staging only viewing identity.
@@ -403,13 +530,10 @@ typedef struct VaultPassphraseContextBeginResult {
   uint32_t status;
   VaultNativeToken context;
 } VaultPassphraseContextBeginResult;
-typedef struct VaultPassphraseContextCloseResult {
-  uint32_t status;
-  VaultNativeToken close;
-} VaultPassphraseContextCloseResult;
 typedef struct VaultPassphraseContextStateResult {
   uint32_t status;
   uint32_t kind; /* 0 unavailable, 1 base, 2 passphrase-derived */
+  uint64_t generation; /* process-local viewing identity, not authorization */
 } VaultPassphraseContextStateResult;
 VaultPassphraseContextBeginResult vault_passphrase_context_begin(void);
 uint32_t vault_passphrase_context_submit(VaultNativeToken context,
@@ -419,13 +543,9 @@ uint32_t vault_custody_passphrase_context_prepare(VaultNativeToken context,
     const uint8_t *payload, size_t len);
 uint32_t vault_passphrase_context_commit(VaultNativeToken context);
 /* Cancel only a pending open; preserve any current base-wallet request.
- * Close is global lock/background cleanup: revoke the selected hidden context
- * (or pending open), cancel the current request, then drain authorization and
- * viewing claims before close_commit reports success. */
+ * Selected hidden-context closure uses vault_session_transition. */
 uint32_t vault_passphrase_context_cancel(VaultNativeToken context);
 VaultPassphraseContextStateResult vault_passphrase_context_status(void);
-VaultPassphraseContextCloseResult vault_passphrase_context_close_begin(void);
-uint32_t vault_passphrase_context_close_commit(VaultNativeToken close);
 /* Bounded address recognition and selected-context verification. Recognition
  * accepts at most 4096 bytes and is network-independent. Verification retains
  * at most 512 exact printable ASCII bytes and uses the installed paired viewing

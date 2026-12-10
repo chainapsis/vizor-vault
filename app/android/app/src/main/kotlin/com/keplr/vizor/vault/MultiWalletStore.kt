@@ -83,9 +83,11 @@ internal fun WalletNativeClient.beginAdditionTransfer(
 }
 
 /** Claims the one pending Rust permission for the first occupied recovery entry. */
-internal fun WalletNativeClient.claimAdditionRecovery() {
+internal fun WalletNativeClient.claimAdditionRecovery(): ByteArray {
     call(18).use { reply ->
         if (reply.outcome != 0) throw walletRefusal(reply)
+        if (reply.extra.size != 8) throw VaultFailure(VaultFailureCode.STORAGE)
+        return reply.extra.copyOf()
     }
 }
 
@@ -113,13 +115,13 @@ internal class AndroidMultiWalletStore(
     private val native: VaultNativeAccess = DirectVaultNativeAccess,
     private val wallet: WalletNativeClient = WalletNative,
     private val clock: () -> ByteArray = { wallet.clock(context) },
-    private val lockAdmission: WalletLockAdmission = AndroidWalletLockAdmission.process,
+    private val selectionAdmission: SessionSelection = AndroidSessionSelection.process,
     private val retireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {
         AndroidVaultBiometrics.disable(context, it.walletId)
     },
 ) : VaultProtectedStore {
     private fun acquireUse(): AndroidVaultStorageGate.Use =
-        lockAdmission.admit { owner.acquireUse() }
+        selectionAdmission.admit({ owner.acquireUse() }, { it.close() })
 
     private fun selectedSession(): ByteArray = wallet.call(15).use { reply ->
         if (reply.outcome != 0 || reply.extra.size != 8 ||
@@ -560,10 +562,7 @@ internal class AndroidMultiWalletStore(
                         draftToken,
                         ByteArray(0),
                         checked,
-                        WalletStartChoice.None.setupCommand(
-                            if (restored) 2 else 1,
-                            VaultSetupMonth.local(),
-                        ),
+                        VaultSetupMonth.setupCommand(if (restored) 2 else 1, VaultSetupMonth.local()),
                     ).use { prepared ->
                         if (prepared.outcome != 7) {
                             throw walletRefusal(prepared)
@@ -741,7 +740,7 @@ internal class AndroidMultiWalletStore(
         body: (ByteArray, ByteArray?) -> ByteArray,
     ): VaultWordRead {
         if ((!verificationOnly && purpose !in 1.toByte()..5.toByte()) ||
-            (verificationOnly && purpose != 8.toByte()) || operation.size != 32 ||
+            (verificationOnly && purpose !in setOf(8.toByte(), 9.toByte())) || operation.size != 32 ||
             operation.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val use = acquireUse()
         var ownedIntent: ByteArray? = null
@@ -836,7 +835,7 @@ internal class AndroidMultiWalletStore(
                         reconcileAuthenticated(openedRoot, initial)
                         val reserved = wallet.call(
                             2, openedRoot, originalDocument, initial.counter ?: ByteArray(0),
-                            ByteArray(0), intent, clock(), session, byteArrayOf(if (verificationOnly) 8 else 7),
+                            ByteArray(0), intent, clock(), session, byteArrayOf(if (verificationOnly) purpose else 7),
                         )
                         reserved.use {
                             if (reserved.outcome != 0) {
@@ -1075,6 +1074,11 @@ internal class AndroidMultiWalletStore(
 
     override fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
         selectedAuthorizedRead(8, lease, verificationOnly = true) { _, _ ->
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        }
+
+    override fun prepareNetworkSwitchAuthorization(token: ByteArray): VaultSelectedAuthorization =
+        selectedAuthorizedRead(9, token, verificationOnly = true) { _, _ ->
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         }
 
@@ -1547,6 +1551,18 @@ internal class AndroidMultiWalletStore(
             owner: AndroidVaultStorageGate.Owner,
         ): Boolean = capacityReachedForOwner(owner, filesForApp(context), WalletNative)
 
+        fun renewAdditionRecovery(context: Context, owner: AndroidVaultStorageGate.Owner, attempt: ByteArray) {
+            owner.acquireUse().use {
+                val document = filesForApp(context).document() ?: throw VaultFailure(VaultFailureCode.STORAGE)
+                try {
+                    WalletNative.call(26, ByteArray(0), document, ByteArray(0), ByteArray(0),
+                        ByteArray(0), ByteArray(0), attempt).use { reply ->
+                        if (reply.outcome != 0) throw walletRefusal(reply)
+                    }
+                } finally { document.fill(0) }
+            }
+        }
+
         internal fun capacityReached(
             gate: AndroidVaultStorageGate,
             files: AndroidWalletFiles,
@@ -1587,7 +1603,7 @@ internal class AndroidMultiWalletStore(
             wallet: WalletNativeClient,
         ): AndroidVaultInventory = try {
             gate.acquireObservation().use {
-                inspectInventory(files, keys, wallet, allowPendingSetup = true)
+                inspectInventory(files, keys, wallet)
             }
         } catch (_: Exception) {
             AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
@@ -1600,7 +1616,7 @@ internal class AndroidMultiWalletStore(
             wallet: WalletNativeClient,
         ): AndroidVaultInventory = try {
             owner.acquireUse().use {
-                inspectInventory(files, keys, wallet, allowPendingSetup = false)
+                inspectInventory(files, keys, wallet)
             }
         } catch (_: Exception) {
             AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
@@ -1619,14 +1635,13 @@ internal class AndroidMultiWalletStore(
             files: AndroidWalletFiles,
             keys: MultiWalletRootKeys,
             wallet: WalletNativeClient,
-            allowPendingSetup: Boolean,
         ): AndroidVaultInventory {
             return try {
                 files.removeAbandonedTemporaries()
                 val root = files.rootRecord()
                 if (root == null) {
                     val pending = files.pendingRootPreparation()
-                    if (!pending || !allowPendingSetup) keys.requireAbsent()
+                    if (!pending) keys.requireAbsent()
                     else if (keys.contains()) requirePendingSetupKey(keys)
                     return AndroidVaultInventory(VaultInventoryState.EMPTY)
                 }
@@ -1658,8 +1673,12 @@ internal class AndroidMultiWalletStore(
                         document.fill(0)
                     }
                 }
-            } catch (_: Exception) {
-                AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
+            } catch (failure: Exception) {
+                AndroidVaultInventory(when ((failure as? VaultFailure)?.code) {
+                    VaultFailureCode.CORRUPT, VaultFailureCode.CUSTODY_CORRUPT -> VaultInventoryState.CORRUPT
+                    VaultFailureCode.MISSING, VaultFailureCode.CUSTODY_MISSING -> VaultInventoryState.MISSING
+                    else -> VaultInventoryState.UNAVAILABLE
+                })
             }
         }
     }

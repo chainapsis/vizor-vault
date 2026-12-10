@@ -11,10 +11,7 @@ import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'step_scaffold.dart';
-import '../../copy/screen_copy.dart';
 import '../accessibility/vault_semantic_ids.dart';
-import 'vault_button.dart';
-import 'task_components.dart' show showVaultDetailsSheet;
 
 /// A screen that reports an outcome that stops the person (a request
 /// refused, an address that is not theirs, a check failed) and offers what
@@ -49,11 +46,13 @@ class ResultScaffold extends StatelessWidget {
     this.onBack,
     this.handlesSystemBack = true,
     this.supplement,
+    this.announceTitle = true,
   });
 
   /// The picture: a [ResultBadge], or the logo.
   final Widget hero;
   final String title;
+  final bool announceTitle;
 
   /// The title's type, for a brand moment (the serif); the title role
   /// unless set.
@@ -103,6 +102,10 @@ class ResultScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
+    final footGap =
+        actions.isEmpty && Theme.of(context).platform == TargetPlatform.android
+        ? StepScaffold.scrollBottomFor(context)
+        : _footGap;
     final titleScaler = MediaQuery.textScalerOf(context)
         .clamp(maxScaleFactor: 1.5);
     final titleStyle = (this.titleStyle ?? t.title).copyWith(color: c.ink);
@@ -125,7 +128,7 @@ class ResultScaffold extends StatelessWidget {
           index: 2,
           child: Semantics(
             header: true,
-            liveRegion: true,
+            liveRegion: announceTitle,
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(textScaler: titleScaler),
               child: BalancedText(
@@ -148,9 +151,9 @@ class ResultScaffold extends StatelessWidget {
       ],
     );
     final foot = assurance == null
-        ? const SizedBox(width: double.infinity, height: _footGap)
+        ? SizedBox(width: double.infinity, height: footGap)
         : Padding(
-            padding: const EdgeInsets.only(bottom: _footGap),
+            padding: EdgeInsets.only(bottom: footGap),
             child: Reveal(
               index: 6,
               child: _Assurance(assurance!, style: assuranceStyle),
@@ -193,12 +196,12 @@ class ResultScaffold extends StatelessWidget {
               _titleGap +
               heightOf(detail, detailStyle);
           final footHeight = assurance == null
-              ? _footGap
+              ? footGap
               : math.max(
                       heightOf(assurance!, assuranceStyle),
                       _Assurance.iconSize,
                     ) +
-                    _footGap;
+                    footGap;
           // The words sit in the middle when each half of what is left can
           // hold what goes in it: the picture above, the foot below.
           final centred =
@@ -295,100 +298,4 @@ class _Assurance extends StatelessWidget {
       ),
     );
   }
-}
-
-/// A quiet next step in a result's measured action area.
-class ResultAction extends StatelessWidget {
-  const ResultAction({
-    super.key,
-    required this.label,
-    required this.onPressed,
-    this.identifier,
-    this.chevron = false,
-  });
-
-  final String label;
-  final VoidCallback? onPressed;
-  final String? identifier;
-  final bool chevron;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    identifier: identifier,
-    child: TextButton(
-      onPressed: onPressed,
-      style: TextButton.styleFrom(
-        minimumSize: const Size(0, 44),
-        foregroundColor: context.colors.ink,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Flexible(
-            child: Text(
-              label,
-              textAlign: TextAlign.center,
-              style: context.type.callout.copyWith(fontWeight: FontWeight.w600),
-            ),
-          ),
-          if (chevron) ...[
-            const SizedBox(width: 4),
-            const Icon(VaultIcons.chevronRight, size: 18),
-          ],
-        ],
-      ),
-    ),
-  );
-}
-
-/// Retains caller-owned support routes or shows the existing floating sheet.
-class ResultSupportAction extends StatelessWidget {
-  const ResultSupportAction({super.key, this.support, this.onOpen})
-    : assert(support != null || onOpen != null);
-
-  final Widget? support;
-  final VoidCallback? onOpen;
-
-  @override
-  Widget build(BuildContext context) => ResultAction(
-    label: ScreenCopy.detailsForSupport,
-    identifier: VaultSemanticIds.reviewSupportDetails,
-    chevron: true,
-    onPressed:
-        onOpen ??
-        () => showVaultDetailsSheet<void>(
-          context,
-          title: ScreenCopy.detailsForSupport,
-          child: Builder(
-            builder: (sheetContext) => ResultSupportContents(
-              support: support!,
-              onClose: () => Navigator.of(sheetContext).pop(),
-            ),
-          ),
-        ),
-  );
-}
-
-/// The shared diagnostic body and final exit inside a support sheet.
-class ResultSupportContents extends StatelessWidget {
-  const ResultSupportContents({
-    super.key,
-    required this.support,
-    required this.onClose,
-  });
-
-  final Widget support;
-  final VoidCallback? onClose;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      support,
-      const SizedBox(height: 24),
-      VaultButton.secondary(label: ScreenCopy.close, onPressed: onClose),
-    ],
-  );
 }

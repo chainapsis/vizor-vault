@@ -75,84 +75,27 @@ final class IOSWalletReply {
   deinit { close() }
 }
 
-enum IOSWalletStartChoice: Equatable {
-  static let minimumHeight: UInt32 = 419_200
-  static let minimumMonth: UInt32 = 201_810
-
-  case none
-  case month(UInt32)
-  case height(UInt32)
-
-  init(kind: UInt8, value: UInt32) throws {
-    switch (kind, value) {
-    case (0, 0): self = .none
-    case (1, let month) where Self.isCanonicalMonth(month): self = .month(month)
-    case (2, let height) where height >= Self.minimumHeight: self = .height(height)
-    default: throw IOSVaultFailure.corrupt
-    }
-  }
-
-  var wire: (kind: UInt8, value: UInt32) {
-    switch self {
-    case .none: return (0, 0)
-    case .month(let value): return (1, value)
-    case .height(let value): return (2, value)
-    }
-  }
-
-  static func isCanonicalMonth(_ value: UInt32) -> Bool {
-    value >= minimumMonth && value <= 999_912 && (1...12).contains(value % 100)
-  }
-
-  static func canonicalMonthValue(_ value: String) -> UInt32? {
-    guard IOSVaultSetupMonth.isCanonical(value),
-          let year = UInt32(value.prefix(4)),
-          let month = UInt32(value.suffix(2)) else { return nil }
-    return year * 100 + month
-  }
-}
-
 struct IOSWalletAdditionMetadata: Equatable {
   let origin: UInt8
   let setupMonth: String
-  let walletStart: IOSWalletStartChoice
 
-  init(origin: UInt8, setupMonth: String, walletStart: IOSWalletStartChoice) throws {
-    guard [UInt8(1), 2].contains(origin), IOSVaultSetupMonth.isCanonical(setupMonth),
-          let setupValue = IOSWalletStartChoice.canonicalMonthValue(setupMonth) else {
+  init(origin: UInt8, setupMonth: String) throws {
+    guard [UInt8(1), 2].contains(origin), IOSVaultSetupMonth.isCanonical(setupMonth) else {
       throw IOSVaultFailure.invalidInput
-    }
-    switch walletStart {
-    case .none: break
-    case .month(let value):
-      guard origin == 2, value <= setupValue else { throw IOSVaultFailure.invalidInput }
-    case .height:
-      guard origin == 2 else { throw IOSVaultFailure.invalidInput }
     }
     self.origin = origin
     self.setupMonth = setupMonth
-    self.walletStart = walletStart
   }
 
   init(_ bytes: Data) throws {
-    guard bytes.count == 13,
+    guard bytes.count == 8,
           let setupMonth = String(bytes: bytes[1..<8], encoding: .ascii) else {
       throw IOSVaultFailure.invalidInput
     }
-    let value = bytes[9..<13].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-    let walletStart: IOSWalletStartChoice
-    do { walletStart = try IOSWalletStartChoice(kind: bytes[8], value: value) }
-    catch { throw IOSVaultFailure.invalidInput }
-    try self.init(origin: bytes[0], setupMonth: setupMonth, walletStart: walletStart)
+    try self.init(origin: bytes[0], setupMonth: setupMonth)
   }
 
-  var bytes: Data {
-    let wire = walletStart.wire
-    var value = wire.value.bigEndian
-    var result = Data([origin]) + Data(setupMonth.utf8) + Data([wire.kind])
-    withUnsafeBytes(of: &value) { result.append(contentsOf: $0) }
-    return result
-  }
+  var bytes: Data { Data([origin]) + Data(setupMonth.utf8) }
 }
 
 struct IOSWalletPresentation: Equatable {
@@ -161,16 +104,14 @@ struct IOSWalletPresentation: Equatable {
   let confirmed: Bool
   let origin: UInt8
   let month: String?
-  let walletStart: IOSWalletStartChoice
   let session: IOSWalletSelectionSession
 
   init(_ bytes: UnsafeBufferPointer<UInt8>) throws {
-    guard bytes.count == 154 else { throw IOSVaultFailure.corrupt }
+    guard bytes.count == 149 else { throw IOSVaultFailure.corrupt }
     let nameCount = Int(UInt16(bytes[0]) << 8 | UInt16(bytes[1]))
     guard nameCount <= IOSVaultAccountName.maxUTF8Bytes,
           bytes[(2 + nameCount)..<130].allSatisfy({ $0 == 0 }),
           let decoded = String(bytes: bytes[2..<(2 + nameCount)], encoding: .utf8),
-          IOSVaultAccountName.canonical(decoded) == decoded,
           (0...15).contains(bytes[130]), bytes[131] <= 1,
           bytes[132] <= 2, bytes[133] <= 1 else {
       throw IOSVaultFailure.corrupt
@@ -191,18 +132,7 @@ struct IOSWalletPresentation: Equatable {
     confirmed = bytes[131] == 1
     origin = bytes[132]
     month = decodedMonth
-    let startValue = bytes[142..<146].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-    walletStart = try IOSWalletStartChoice(kind: bytes[141], value: startValue)
-    switch walletStart {
-    case .none: break
-    case .month(let value):
-      guard origin == 2,
-            let setupMonth = decodedMonth.flatMap(IOSWalletStartChoice.canonicalMonthValue),
-            value <= setupMonth else { throw IOSVaultFailure.corrupt }
-    case .height:
-      guard origin == 2 else { throw IOSVaultFailure.corrupt }
-    }
-    session = try IOSWalletSelectionSession(Data(bytes[146..<154]))
+    session = try IOSWalletSelectionSession(Data(bytes[141..<149]))
   }
 }
 
@@ -500,9 +430,11 @@ final class IOSWalletFiles {
   /// Validate an unclaimed Root64 before allowing setup. Occupied-wallet
   /// observations stay metadata-only; actual protected actions validate their
   /// fresh root separately. Fence writers through the zero-slot proof and read.
+  /// Observation never inspects the attempt checkpoint: an unusable one is
+  /// normalized only by an authenticated protected action.
   func validateUnclaimedRootForObservation(_ validate: () throws -> Void) throws { try locked {
     guard !uncertain else { throw IOSVaultFailure.storage }
-    let before = try snapshot()
+    let before = try documentSnapshot()
     let prepared = try journal()
     if let document = before.document {
       let hint = try IOSWalletNative.call(7, document: document)
@@ -515,8 +447,8 @@ final class IOSWalletFiles {
       if occupied == 1 { return }
     }
     try validate()
-    try requireSnapshot(before)
-    guard try journal() == prepared else { throw IOSVaultFailure.storage }
+    guard try read("wallets.bin", Self.documentBytes) == before.document,
+          try journal() == prepared else { throw IOSVaultFailure.storage }
   }}
 
   func reconcileEmptySetup(rootPresent: Bool) throws { try locked {
@@ -1575,10 +1507,11 @@ final class IOSMultiWalletStore {
       verificationOnly: false, willPromptBiometrics: willPromptBiometrics, current: current)
   }
 
-  /// Verifies only the existing account-export lease. It returns no read grant.
-  func verifyAccountReveal(
+  /// Verifies the exact protected operation without returning a read grant.
+  func verifySelectedOperation(
     pin: IOSWalletPIN,
     lease: Data,
+    purpose: IOSSelectedWalletVerificationPurpose = .account,
     selectedSession: IOSWalletSelectionSession,
     policy: IOSSigningAuthorizationPolicy,
     deadline: TimeInterval,
@@ -1589,7 +1522,7 @@ final class IOSMultiWalletStore {
       throw IOSVaultFailure.cancelled
     }
     return try authorizeSelectedCredential(
-      pin: pin, material: lease, reservationKind: 8,
+      pin: pin, material: lease, reservationKind: purpose.rawValue,
       selectedSession: selectedSession, deadline: deadline,
       requiresBiometrics: policy == .credentialThenBiometrics,
       rejectRetiredEnrollment: policy == .credentialThenBiometrics,
@@ -2024,7 +1957,7 @@ final class IOSMultiWalletStore {
   func selectedPresentation() throws -> IOSWalletPresentation {
     let reply = try IOSWalletNative.call(11)
     defer { reply.close() }
-    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 154 else {
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 149 else {
       throw reply.outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
     }
     return try reply.withExtra(IOSWalletPresentation.init)
@@ -2062,50 +1995,13 @@ final class IOSMultiWalletStore {
     }
   }
 
-  /// Resolves the public selected wallet's effective Mainnet start height in
-  /// Rust. The exact selection session prevents a metadata value from being
-  /// combined with a replacement selection or hidden context.
-  func selectedEffectiveHeight(session: IOSWalletSelectionSession) throws -> UInt32? {
-    let reply = try IOSWalletNative.call(19, token: session.bytes)
-    defer { reply.close() }
-    return try reply.withExtra { bytes in
-      try Self.decodeSelectedEffectiveHeightReply(
-        outcome: reply.outcome,
-        token: reply.token,
-        counter: reply.counter,
-        document: reply.document,
-        extra: Data(bytes))
-    }
-  }
-
-  static func decodeSelectedEffectiveHeightReply(
-    outcome: UInt32,
-    token: Data,
-    counter: Data,
-    document: Data,
-    extra: Data
-  ) throws -> UInt32? {
-    guard token.count == 32, !token.contains(where: { $0 != 0 }),
-          counter.isEmpty, document.isEmpty else {
-      throw IOSVaultFailure.storage
-    }
-    guard outcome == IOSWalletOutcome.ok.rawValue else {
-      throw outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
-    }
-    guard extra.isEmpty || extra.count == 4 else { throw IOSVaultFailure.storage }
-    guard extra.count == 4 else { return nil }
-    let value = extra.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-    guard value >= IOSWalletStartChoice.minimumHeight else { throw IOSVaultFailure.storage }
-    return value
-  }
-
   func updateSelectedPresentation(
     name: String,
     avatar: UInt8,
     expectedSession: IOSWalletSelectionSession,
     current: @escaping () -> Bool
   ) throws -> IOSWalletPresentation {
-    guard IOSVaultAccountName.canonical(name) == name, (0...15).contains(avatar), current() else {
+    guard IOSVaultAccountName.withinTransportBounds(name) != nil, (0...15).contains(avatar), current() else {
       throw IOSVaultFailure.invalidInput
     }
     guard try selectionSession() == expectedSession else { throw IOSVaultFailure.cancelled }
@@ -2138,6 +2034,8 @@ final class IOSMultiWalletStore {
           }
         }
         defer { prepared.close() }
+        // Rust owns the vault-name rule; its refusal is input, not storage.
+        if prepared.outcome == IOSWalletOutcome.invalid.rawValue { throw IOSVaultFailure.invalidInput }
         guard prepared.outcome == IOSWalletOutcome.pending.rawValue, prepared.hasToken,
               prepared.counter.count == IOSWalletFiles.counterBytes,
               prepared.document.count == IOSWalletFiles.documentBytes else {
@@ -2271,15 +2169,26 @@ final class IOSMultiWalletStore {
     }
   }
 
-  /// Claims the one pending Rust setup permission for the first occupied-store
+  /// Claims the one pending Rust setup permission for this occupied-store
   /// recovery entry. Rust remains the authority for later kind-6 reservation.
-  func claimAdditionRecovery() throws {
+  func claimAdditionRecovery() throws -> Data {
     let reply = try IOSWalletNative.call(18)
     defer { reply.close() }
     guard let outcome = IOSWalletOutcome(rawValue: reply.outcome) else {
       throw IOSVaultFailure.storage
     }
     guard outcome == .ok else { throw Self.failure(for: outcome) }
+    guard reply.extraCount == 8 else { throw IOSVaultFailure.storage }
+    return try reply.withExtra { Data($0) }
+  }
+
+  func renewAdditionRecovery(_ attempt: Data) throws {
+    guard attempt.count == 8, let document = try files.operationSnapshot().snapshot.document else {
+      throw IOSVaultFailure.storage
+    }
+    let reply = try IOSWalletNative.call(26, document: document, token: attempt)
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.storage }
   }
 
   private func lockAfterUncertainMutation() {

@@ -79,6 +79,7 @@ void main() {
               final action = state == 'exhausted'
                   ? 'Show my words'
                   : 'Save vault';
+              final visibleAction = state == 'saving' ? 'Saving…' : action;
               final identifier = switch (state) {
                 'exhausted' => VaultSemanticIds.setupBackupShowWordsAgain,
                 'saving' => VaultSemanticIds.setupCommitBusy,
@@ -197,7 +198,7 @@ void main() {
                   expect(paragraph.didExceedMaxLines, isFalse);
                 }
               }
-              expect(find.text(action).hitTestable(), findsOneWidget);
+              expect(find.text(visibleAction).hitTestable(), findsOneWidget);
               expect(
                 find.byType(BackChevron),
                 state == 'confirmed' ? findsOneWidget : findsNothing,

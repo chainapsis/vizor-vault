@@ -1,3 +1,4 @@
+import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
@@ -66,12 +67,15 @@ void main() {
       (v) => v['secret'] = 'forbidden',
       (v) => v['ok'] = 'true',
       (v) => v['kind'] = 'response',
+      (v) => v['protocolVersion'] = 1,
       (v) => v['protocolVersion'] = 1.0,
       (v) => v['network'] = kSignerNetwork == 'mainnet' ? 'testnet' : 'mainnet',
       (v) => v['accountIndex'] = 1,
       (v) => v['accountIndex'] = 0.0,
       (v) => v['accountCommitment'] = '0' * 64,
       (v) => v['seedFingerprint'] = '0' * 64,
+      (v) => v['walletStartHeight'] = null,
+      (v) => v['walletStartHeight'] = 419200,
       (v) => v['frames'] = [],
       (v) => v['frames'] = [(v['frames'] as List).first],
       (v) => v['frames'] = List.filled(3, (v['frames'] as List).first),
@@ -120,6 +124,7 @@ void main() {
       };
     });
     final service = PlatformAccountClient(
+      selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
     final display = await service.reveal(id);
@@ -166,6 +171,7 @@ void main() {
       mockCredentialMethods(messenger, channel, (_) async => value);
       await expectLater(
         PlatformAccountClient(
+          selectedContext: fixtureWalletContext,
           credentialOperations: const TerminalCredentialRunner(),
         ).reveal(id),
         throwsA(isA<NativeFailure>()),
@@ -175,6 +181,7 @@ void main() {
 
   test('cancel requires exact terminal acknowledgement and bounds provider failures', () async {
     final service = PlatformAccountClient(
+      selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
     for (final status in ['closed', 'absent']) {

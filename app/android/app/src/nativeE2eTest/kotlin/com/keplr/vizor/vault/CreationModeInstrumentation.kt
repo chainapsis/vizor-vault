@@ -162,7 +162,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
         stage = "unfunded public backup introduction"
         await { SetupBackupUi(this).introductionVisible() }
-        mainValue { check(descendants(owned.window.decorView).none { it is NativeSecretWordCell }) }
+        mainValue { check(descendants(owned.window.decorView).none { it.id == R.id.vault_native_recovery_word_input }) }
         captureSetupSurface(owned, "create-backup-introduction")
         SetupBackupUi(this).revealWords()
         WordDisplayUi(this).awaitVisible()
@@ -199,34 +199,25 @@ class CreationModeInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         awaitOverlay(owned)
         enterPIN(owned, setup = true)
-        awaitNativeText(owned, R.id.vault_native_recovery_title, "Enter your secret passphrase")
-        assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
+        val input = RecoveryInputUi(this, checkNotNull(activity))
+        input.awaitVisible()
+        check(input.valueIsHidden())
         captureSetupSurface(owned, "restore-entry")
         if (setupCaptureAppearance != null) {
-            repeat(24) { enterWord(owned, "abandon") }
-            click(owned, R.id.vault_native_recovery_primary)
-            awaitRestoreStatus(owned, "These words don't form a valid secret passphrase.")
+            repeat(24) { input.enterWord("abandon") }
+            input.continueRestore()
+            await { input.invalidWords() }
             captureSetupSurface(owned, "restore-checksum-error")
-            mainNow {
-                val action = currentNativeOverlay(owned).findViewById<Button>(R.id.vault_native_recovery_primary)
-                check(action.text.toString() == "Start over")
-            }
-            click(owned, R.id.vault_native_recovery_primary)
-            assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
-            mainNow {
-                val overlay = currentNativeOverlay(owned)
-                val progress = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
-                check(progress.stateDescription == "0 of 24 words entered · Word 1")
-                check(overlay.findViewById<EditText>(R.id.vault_native_recovery_word_input).text.isEmpty())
-                check(!overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
-            }
+            input.restart()
+            input.awaitVisible()
+            check(input.valueIsHidden())
         }
-        repeat(23) { enterWord(owned, "abandon") }
-        enterWord(owned, "art")
-        awaitRestoreStatus(owned, "All 24 words entered.")
-        assertNativeProgress(owned, "Step 3 of 3: Back up", 1f)
+        repeat(23) { input.enterWord("abandon") }
+        input.enterWord("art")
+        await { input.isComplete() && owned.window.decorView.rootWindowInsets
+            ?.isVisible(android.view.WindowInsets.Type.ime()) != true }
         captureSetupSurface(owned, "restore-all-entered")
-        click(owned, R.id.vault_native_recovery_primary)
+        input.continueRestore()
         openCompletedVault(owned)
         awaitLockedHome(owned, captureSetupHome = true)
         mainNow {
@@ -237,24 +228,10 @@ class CreationModeInstrumentation : Instrumentation() {
         verifyRotatedAddressOwnership(owned)
     }
 
-    private fun awaitRestoreStatus(owned: E2EMainActivity, label: String) {
-        await {
-            currentNativeOverlayOrNull(owned)?.let { overlay ->
-                descendants(overlay).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == label } &&
-                    descendants(overlay).none { it is EditText } &&
-                    overlay.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true
-            } == true
-        }
-    }
 
-    private fun assertNativeProgress(owned: E2EMainActivity, label: String, fraction: Float) {
-        await {
-            val progress = owned.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
-            progress?.contentDescription == label && progress.fraction == fraction
-        }
-    }
 
-    // Capture public restore words and non-secret creation screens only.
+
+
     private fun captureSetupSurface(owned: E2EMainActivity, name: String) {
         if (setupCaptureAppearance == null) return
         val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
@@ -344,10 +321,7 @@ class CreationModeInstrumentation : Instrumentation() {
         check(owned.selectedPayloadReads.get() == selectedReadsBefore)
         stage = "$phase account QR presentation"
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
-        if (phase == "restore") {
-            check(WalletPresentation.read().walletStart == WalletStartChoice.None)
-            captureSetupSurface(owned, "restored-account")
-        }
+        if (phase == "restore") captureSetupSurface(owned, "restored-account")
         accountQrFrameCount = awaitAccountQrFrameCount()
         val account = checkNotNull(owned.pairingContextExport).copyOf()
         try {
@@ -444,11 +418,11 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun awaitOverlay(owned: E2EMainActivity) =
-        await { SetupLockUi(this).isVisible() || descendants(owned.window.decorView).any { it is AndroidRecoveryOverlay } }
+        await { SetupLockUi(this).isVisible() || RecoveryInputUi(this, checkNotNull(activity)).isVisible() || CredentialUi(this).isVisible() }
 
     private fun awaitLockedHome(owned: E2EMainActivity, captureSetupHome: Boolean = false) {
         await {
-            descendants(owned.window.decorView).none { it is AndroidRecoveryOverlay } &&
+            !RecoveryInputUi(this, checkNotNull(activity)).isVisible() &&
                 !owned.nativeVault.isBusy
         }
         scrollFlutterToTop()
@@ -492,6 +466,8 @@ class CreationModeInstrumentation : Instrumentation() {
             check(NativeBridge.signerNetwork() == 1)
             val result = java.util.concurrent.atomic.AtomicReference<Boolean?>()
             mainNow { owned.activateFixtureNetwork(2, result::set) }
+            CredentialUi(this).awaitPrompt("Enter your PIN")
+            CredentialUi(this).enterPin()
             await { result.get() != null }
             check(result.get() == true && NativeBridge.signerNetwork() == 2)
             await { flutterScreenNode(FlutterScreenId.HOME) != null }
@@ -508,33 +484,9 @@ class CreationModeInstrumentation : Instrumentation() {
         return "Full address, " + groups.joinToString(" ")
     }
 
-    private fun enterWord(owned: E2EMainActivity, word: String) {
-        mainNow {
-            val input = descendants(owned.window.decorView).filterIsInstance<EditText>().single {
-                it.id == R.id.vault_native_recovery_word_input
-            }
-            check(input.isEnabled)
-            check(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
-            check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
-            check(input.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
-            check(input.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
-            check(!input.isSaveEnabled)
-            input.setText(word)
-            input.setSelection(word.length)
-            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-        }
-        waitForIdleSync()
-    }
 
-    private fun click(owned: E2EMainActivity, id: Int) {
-        mainNow {
-            val overlay = currentNativeOverlay(owned)
-            val view = descendants(overlay).single { it.isShown && it.id == id }
-            check(view.isClickable)
-            check(view.isEnabled && view.performClick())
-        }
-        waitForIdleSync()
-    }
+
+
 
     private fun enterPIN(owned: E2EMainActivity, setup: Boolean = false) {
         val ui = CredentialUi(this)
@@ -548,37 +500,13 @@ class CreationModeInstrumentation : Instrumentation() {
         await { !ui.isVisible() }
     }
 
-    private fun awaitNativeText(owned: E2EMainActivity, id: Int, expectedText: String) {
-        await {
-            currentNativeOverlayOrNull(owned)?.let { overlay -> descendants(overlay) }
-                ?.filterIsInstance<TextView>()?.any {
-                    it.id == id && it.text.toString() == expectedText
-                } == true
-        }
-    }
 
-    private fun assertNativeFocusTarget(owned: E2EMainActivity, id: Int, expectedText: String) {
-        mainNow {
-            val target = descendants(currentNativeOverlay(owned)).filterIsInstance<TextView>().single {
-                it.id == id
-            }
-            check(target.text.toString() == expectedText)
-            check(target.isShown && target.isImportantForAccessibility)
-            if (expectedText.startsWith("Words ")) check(target.isFocusable)
-        }
-    }
 
-    private fun currentNativeOverlay(owned: E2EMainActivity): View =
-        checkNotNull(currentNativeOverlayOrNull(owned))
 
-    private fun currentNativeOverlayOrNull(owned: E2EMainActivity): View? {
-        val matches = descendants(owned.window.decorView).filter {
-            it.isShown && (it is AndroidRecoveryOverlay ||
-                it is AndroidPassphraseOverlay)
-        }.toList()
-        check(matches.size <= 1) { "Multiple visible native overlays: ${matches.size}" }
-        return matches.singleOrNull()
-    }
+
+
+
+
 
     private fun flutterNode(id: FlutterControlRole, action: Boolean = false): AccessibilityNodeInfo? {
         val root = uiAutomation.rootInActiveWindow ?: return null

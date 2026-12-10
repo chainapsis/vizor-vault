@@ -44,6 +44,9 @@ final class SetupFlowController extends ChangeNotifier {
   }
 
   bool get active => _terminal != null;
+  bool get cancelling => active && _cancelRequested;
+  SetupFlowPhase? _cancellationSource;
+  SetupFlowPhase? get cancellationSource => _cancellationSource;
   Future<RecoveryOutcome>? get result => _terminal?.future;
   bool _nativeCovered = false;
   bool _advancing = false;
@@ -54,6 +57,7 @@ final class SetupFlowController extends ChangeNotifier {
   bool _saveRequested = false;
   bool get saving => active && _saveRequested;
   Future<void>? _cancellation;
+  Future<SetupFlowSnapshot>? _cancellationReceipt;
   bool _disposed = false;
   RecoveryMode? _mode;
   bool cleanupUncertain = false;
@@ -74,7 +78,39 @@ final class SetupFlowController extends ChangeNotifier {
       _publicFrame!.phase != SetupFlowPhase.saving &&
       !_cancelRequested;
   bool get canActOnBackup =>
-      canGoBack && _publicFrame!.phase != SetupFlowPhase.lockChoice;
+      canGoBack &&
+      !const {
+        SetupFlowPhase.lockChoice,
+        SetupFlowPhase.restoreInput,
+      }.contains(_publicFrame!.phase);
+
+  bool ownsRestoreInput(SetupFlowSnapshot frame) =>
+      active &&
+      !_terminal!.isCompleted &&
+      !_cancelRequested &&
+      _mode == RecoveryMode.restore &&
+      identical(_publicFrame, frame) &&
+      frame.phase == SetupFlowPhase.restoreInput;
+
+  bool beginRestoreSubmission(SetupFlowSnapshot frame) {
+    if (!ownsRestoreInput(frame) || saving) return false;
+    _saveRequested = true;
+    _notify();
+    return true;
+  }
+
+  void rejectRestoreSubmission(SetupFlowSnapshot frame) {
+    if (!ownsRestoreInput(frame)) return;
+    _saveRequested = false;
+    _notify();
+  }
+
+  Future<void> failRestoreInput(
+    SetupFlowSnapshot frame,
+    NativeFailure failure,
+  ) async {
+    if (ownsRestoreInput(frame)) await _failAfterCleanup(failure);
+  }
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -102,8 +138,10 @@ final class SetupFlowController extends ChangeNotifier {
     _lastPublicFrame = null;
     resultPresented();
     _cancelRequested = false;
+    _cancellationSource = null;
     _saveRequested = false;
     _cancellation = null;
+    _cancellationReceipt = null;
     _nativeCovered = true;
     _notify();
     try {
@@ -311,10 +349,7 @@ final class SetupFlowController extends ChangeNotifier {
   Future<void> cancel() async {
     final terminal = _terminal;
     if (terminal == null) return;
-    _cancelRequested = true;
-    _publicFrame = null;
-    _nativeCovered = true;
-    _notify();
+    _concealForCancellation();
     if (_owner != null) await _cancelOwner();
     try {
       await terminal.future;
@@ -323,11 +358,22 @@ final class SetupFlowController extends ChangeNotifier {
     }
   }
 
+  void _concealForCancellation() {
+    if (_cancelRequested) return;
+    _cancellationSource = _publicFrame?.phase ?? _owner?.phase;
+    _cancelRequested = true;
+    _publicFrame = null;
+    _nativeCovered = true;
+    _notify();
+  }
+
+  Future<SetupFlowSnapshot> _cancelReceipt() =>
+      _cancellationReceipt ??= _client.cancel(_owner!);
+
   Future<void> _cancelOwner() => _cancellation ??= () async {
     final terminal = _terminal;
-    final owner = _owner!;
     try {
-      final result = await _client.cancel(owner);
+      final result = await _cancelReceipt();
       if (!identical(_terminal, terminal) || terminal!.isCompleted) return;
       if (!result.phase.terminal) throw const NativeFailure('vault_storage');
       _accept(result);
@@ -348,12 +394,9 @@ final class SetupFlowController extends ChangeNotifier {
     if (error is WordDisplayTerminationFailure && error.cleanupUncertain) {
       cleanupUncertain = true;
     }
-    _cancelRequested = true;
-    _publicFrame = null;
-    _nativeCovered = true;
-    _notify();
+    _concealForCancellation();
     try {
-      final result = await _client.cancel(_owner!);
+      final result = await _cancelReceipt();
       if (!identical(_terminal, terminal) || terminal!.isCompleted) return;
       if (!result.phase.terminal) throw const NativeFailure('vault_storage');
       if (result.phase == SetupFlowPhase.completed ||
@@ -393,6 +436,13 @@ final class SetupFlowController extends ChangeNotifier {
           SetupFlowPhase.backupConfirmed,
           SetupFlowPhase.saving,
         }.contains(frame.phase)) {
+      unawaited(
+        _failAfterCleanup(const NativeFailure('invalid_recovery_result')),
+      );
+      return;
+    }
+    if (_mode != RecoveryMode.restore &&
+        frame.phase == SetupFlowPhase.restoreInput) {
       unawaited(
         _failAfterCleanup(const NativeFailure('invalid_recovery_result')),
       );
@@ -444,6 +494,7 @@ final class SetupFlowController extends ChangeNotifier {
         useBiometrics = frame.useBiometrics!;
         _notify();
       case SetupFlowPhase.backupIntroduction:
+      case SetupFlowPhase.restoreInput:
       case SetupFlowPhase.wordsReady:
       case SetupFlowPhase.quizReady:
       case SetupFlowPhase.backupExhausted:

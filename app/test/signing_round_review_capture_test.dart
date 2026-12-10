@@ -193,8 +193,8 @@ void main() {
 
         if (scenario == 'shielding') {
           expect(find.text('Shield funds'), findsOneWidget);
-          expect(find.text('Transparent'), findsOneWidget);
-          expect(find.text('Shielded'), findsOneWidget);
+          expect(find.text('Mixed'), findsOneWidget);
+          expect(find.text('Ironwood'), findsOneWidget);
           expect(
             find.byKey(const ValueKey('review-pool-direction')),
             findsOneWidget,
@@ -269,7 +269,7 @@ void main() {
             await tester.tap(row);
             await tester.pumpAndSettle();
             final address = vaultControl(
-              VaultSemanticIds.reviewOutputAddress(index),
+              VaultSemanticIds.reviewOutputAddress(0),
             );
             expect(address, findsOneWidget);
             final full = tester.widget<VaultChunkedValue>(
@@ -284,13 +284,15 @@ void main() {
               find.text('Transaction ${index + 1} of 2').hitTestable(),
               findsOneWidget,
             );
-            expect(find.text(ScreenCopy.to).hitTestable(), findsOneWidget);
             final amount = find.byType(AmountHero);
             expect(amount.hitTestable(), findsOneWidget);
             expect(
               tester.widget<AmountHero>(amount).amount,
               formatReviewZecAmount(expected.amountZat),
             );
+            await tester.ensureVisible(find.text(ScreenCopy.to));
+            await tester.pumpAndSettle();
+            expect(find.text(ScreenCopy.to).hitTestable(), findsOneWidget);
             expect(find.text(ScreenCopy.shieldedAddress), findsOneWidget);
             final memo = find.byWidgetPredicate(
               (widget) =>

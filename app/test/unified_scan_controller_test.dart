@@ -179,6 +179,7 @@ final class _Service implements UnifiedScanClient {
       StreamController<SelectedScanStateHint>.broadcast(sync: true);
   final log = <String>[];
   final starts = <String>[];
+  Object? startFailure;
   final purposes = <UnifiedScanPurpose>[];
   final cancels = <String>[];
   final cancelledHidden = <String>[];
@@ -216,6 +217,7 @@ final class _Service implements UnifiedScanClient {
   }) async {
     starts.add(id);
     purposes.add(purpose);
+    if (startFailure case final failure?) throw failure;
     passiveOwner = true;
     selectionAckProcessed = false;
     session = _session(id, timed: timed);
@@ -409,6 +411,41 @@ void main() {
       controller: controller,
       prepared: prepared,
       log: log,
+    );
+  }
+
+  test(
+    'native start refusal releases admission without a cleanup fault',
+    () async {
+      final value = rig();
+      value.service.startFailure = const NativeFailure('vault_cancelled');
+      await value.controller.start();
+      expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+      expect(value.controller.phase, UnifiedScanPhase.idle);
+      expect(value.service.cancels, isEmpty);
+      expect(value.service.cancelledHidden, isEmpty);
+      value.service.startFailure = null;
+      await value.controller.start();
+      expect(value.controller.phase, UnifiedScanPhase.scanning);
+    },
+  );
+
+  for (final failure in [
+    const NativeFailure('storage'),
+    const NativeFailure('vault_context_changed'),
+    const NativeFailure('invalid_unified_scan_reply'),
+    StateError('synthetic lost start receipt'),
+  ]) {
+    test(
+      'unconfirmed start ${failure.runtimeType} stays failed closed',
+      () async {
+        final value = rig();
+        value.service.startFailure = failure;
+        await value.controller.start();
+        expect(value.controller.settledOutcome, PrivateCloseOutcome.failed);
+        expect(value.controller.phase, UnifiedScanPhase.blocked);
+        expect(value.controller.canStart, isFalse);
+      },
     );
   }
 

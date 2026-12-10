@@ -535,7 +535,7 @@ class AndroidMultiWalletStoreTest {
         assertEquals(1, fixture.wallet.additionBeginCalls)
         assertEquals(1, fixture.wallet.additionClaimCalls)
         assertArrayEquals(
-            WalletStartChoice.None.setupCommand(2, VaultSetupMonth.local()),
+            byteArrayOf(2) + VaultSetupMonth.local().toByteArray(),
             fixture.wallet.lastSetupMetadata,
         )
         fixture.close()
@@ -682,7 +682,7 @@ class AndroidMultiWalletStoreTest {
 
         val inventory = fixture.cleanupInventory()
 
-        assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        assertEquals(VaultInventoryState.CORRUPT, inventory.state)
         assertArrayEquals(unusableRoot, fixture.files.rootRecord())
         fixture.close()
     }
@@ -714,7 +714,8 @@ class AndroidMultiWalletStoreTest {
             fixture.keys.inventoryFailures = 1
             fixture.keys.inventoryFailureCode = code
 
-            assertEquals(VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
+            assertEquals(if (code == VaultFailureCode.MISSING) VaultInventoryState.MISSING
+                else VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
             assertEquals(VaultInventoryState.LOCKED, fixture.cleanupInventory().state)
 
             assertArrayEquals(root, fixture.files.rootRecord())
@@ -750,7 +751,7 @@ class AndroidMultiWalletStoreTest {
             assertEquals(null, fixture.files.rootRecord())
 
             assertEquals(VaultInventoryState.UNAVAILABLE, fixture.ordinaryInventory().state)
-            assertEquals(VaultInventoryState.UNAVAILABLE, fixture.ownedInventory().state)
+            assertEquals(VaultInventoryState.EMPTY, fixture.ownedInventory().state)
 
             assertTrue(fixture.keys.contains())
             assertEquals(0, fixture.keys.deleteCalls)
@@ -796,7 +797,7 @@ class AndroidMultiWalletStoreTest {
                 Files.delete(fixture.files.directory.resolve("root.bin"))
 
                 repeat(2) {
-                    assertEquals(VaultInventoryState.UNAVAILABLE, fixture.cleanupInventory().state)
+                    assertEquals(VaultInventoryState.MISSING, fixture.cleanupInventory().state)
                 }
                 expect(VaultFailureCode.CUSTODY_MISSING) {
                     fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).close()
@@ -806,6 +807,20 @@ class AndroidMultiWalletStoreTest {
                 assertEquals(0, fixture.wallet.startupHintCalls)
                 assertEquals(0, fixture.keys.deleteCalls)
             }
+        }
+    }
+
+    @Test fun inventoryWithDocumentButNeitherRootRecordNorKeyIsMissing() {
+        fixture().use { fixture ->
+            fixture.installRootAndDocument()
+            val document = fixture.files.document()!!
+            Files.delete(fixture.files.directory.resolve("root.bin"))
+            fixture.keys.removeWithoutObservation()
+            assertEquals(VaultInventoryState.MISSING, fixture.cleanupInventory().state)
+            assertArrayEquals(document, fixture.files.document())
+            assertEquals(0, fixture.wallet.startupHintCalls)
+            assertEquals(0, fixture.keys.deleteCalls)
+            document.fill(0)
         }
     }
 
@@ -819,6 +834,8 @@ class AndroidMultiWalletStoreTest {
                 val idleInventory = fixture.cleanupInventory()
                 assertEquals(if (journal) VaultInventoryState.EMPTY else VaultInventoryState.UNAVAILABLE,
                     idleInventory.state)
+                assertEquals("Create and Import must admit the same interrupted first setup as Welcome",
+                    idleInventory.state, fixture.ownedInventory().state)
                 assertEquals(0, fixture.keys.deleteCalls)
                 if (journal) {
                     fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
@@ -832,6 +849,30 @@ class AndroidMultiWalletStoreTest {
                     assertTrue(fixture.keys.contains())
                     assertEquals(0, fixture.keys.deleteCalls)
                 }
+            }
+        }
+    }
+
+    @Test
+    fun invalidPreparationEvidenceNeverAdmitsOrDeletesAnUnclaimedKey() {
+        for (evidence in listOf("committed", "malformed", "counter")) {
+            fixture().use { fixture ->
+                val storeID = ByteArray(16) { 0x22 }
+                fixture.files.prepareRoot(storeID)
+                fixture.keys.install()
+                when (evidence) {
+                    "committed" -> fixture.files.finishRoot(storeID)
+                    "malformed" -> Files.write(fixture.files.directory.resolve("root.prepare"), ByteArray(25))
+                    "counter" -> Files.write(fixture.files.directory.resolve("attempts.bin"), ByteArray(128))
+                }
+                val preparation = Files.readAllBytes(fixture.files.directory.resolve("root.prepare"))
+                val expected = if (evidence == "malformed") VaultInventoryState.CORRUPT else VaultInventoryState.UNAVAILABLE
+                assertEquals(expected, fixture.cleanupInventory().state)
+                assertEquals(expected, fixture.ownedInventory().state)
+                expectAnyFailure { fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).close() }
+                assertTrue(fixture.keys.contains())
+                assertEquals(0, fixture.keys.deleteCalls)
+                assertArrayEquals(preparation, Files.readAllBytes(fixture.files.directory.resolve("root.prepare")))
             }
         }
     }
@@ -887,7 +928,7 @@ class AndroidMultiWalletStoreTest {
 
         val inventory = fixture.cleanupInventory()
 
-        assertEquals(VaultInventoryState.UNAVAILABLE, inventory.state)
+        assertEquals(VaultInventoryState.CORRUPT, inventory.state)
         assertArrayEquals(unusableRoot, fixture.files.rootRecord())
         assertNotNull(fixture.files.document())
         fixture.close()
@@ -1321,6 +1362,21 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun rustNameRefusalIsInvalidInputWithoutADocumentCommit() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val session = fixture.wallet.selectionSession.copyOf()
+        val document = fixture.files.document()!!.copyOf()
+        fixture.wallet.presentationRefusal = 8
+
+        expect(VaultFailureCode.INVALID_INPUT) {
+            fixture.finishRead(fixture.store.preparePresentation(" padded".encodeToByteArray(), 3, session))
+        }
+
+        assertArrayEquals(document, fixture.files.document())
+        fixture.close()
+    }
+
     @Test fun lockAndSameSlotReopenEpochChangeRejectsPresentationBeforeDurableCommit() {
         val fixture = fixture()
         fixture.installRootAndDocument()
@@ -1491,7 +1547,7 @@ class AndroidMultiWalletStoreTest {
             native,
             wallet = wallet,
             clock = { CLOCK.copyOf() },
-            lockAdmission = WalletLockAdmission(),
+            selectionAdmission = TestSessionDriver().selection(),
             retireBiometricEnrollment = { onRetireBiometricEnrollment(it) },
         )
 
@@ -1599,6 +1655,7 @@ class AndroidMultiWalletStoreTest {
         var selectionSessionOutcome = 0
         val selectionSession = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
         var afterPresentationPrepare: (() -> Unit)? = null
+        var presentationRefusal: Int? = null
         var requireProofForCancel = false
         val selectedReadNetworkTokens = mutableListOf<ByteArray>()
         var selectedAuthorizationReservations = 0
@@ -1683,7 +1740,7 @@ class AndroidMultiWalletStoreTest {
                 else {
                     additionPending = false
                     additionActive = true
-                    reply()
+                    reply(extra = ByteArray(8) { additionClaimCalls.toByte() })
                 }
             }
             8 -> reply(outcome = validationOutcome)
@@ -1693,6 +1750,7 @@ class AndroidMultiWalletStoreTest {
                 lastPresentationClock?.fill(0)
                 lastPresentationClock = supplied[5].copyOf()
                 if (!supplied[6].contentEquals(selectionSession)) reply(outcome = 6)
+                else if (presentationRefusal != null) reply(outcome = presentationRefusal!!)
                 else {
                     busy = true
                     generation++

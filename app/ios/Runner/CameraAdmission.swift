@@ -1,6 +1,13 @@
 import Foundation
 
-enum IOSCameraPurpose { case requestReview, receiveAddress, unified }
+enum IOSCameraPurpose {
+  case requestReview, receiveAddress, unified
+
+  /// Transient inactivity pauses unified and multi-frame signing capture and
+  /// resumes it on return; a standalone address scan is discarded instead.
+  /// See docs/SECURITY.md#transient-inactivity.
+  var pausesOnTransientInactivity: Bool { self != .receiveAddress }
+}
 
 struct IOSCameraAdmission: Equatable {
   let token: UInt64

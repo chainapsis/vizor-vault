@@ -149,6 +149,50 @@ void main() {
     await _paint(tester);
   }
 
+  for (final (feedback, message) in [
+    (
+      CredentialFeedback.faceIDUnavailable,
+      'Face ID is unavailable. Check access for Vizor Vault in Settings, then try again.',
+    ),
+    (
+      CredentialFeedback.touchIDUnavailable,
+      'Touch ID is unavailable. Check access for Vizor Vault in Settings, then try again.',
+    ),
+    (
+      CredentialFeedback.biometricsUnavailable,
+      'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
+    ),
+    (
+      CredentialFeedback.biometricsLockedOut,
+      'Biometrics are locked for now. Unlock your device with its passcode, then try again.',
+    ),
+  ]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        '${feedback.name} ${brightness.name} explains the retry on the PIN screen',
+        (tester) async {
+          final (native, _) = await mount(
+            tester,
+            platform: TargetPlatform.iOS,
+            brightness: brightness,
+            initialFeedback: feedback,
+          );
+          expect(find.text(message), findsOneWidget);
+          expect(find.text('That PIN didn’t open a vault.'), findsNothing);
+          expect(native.comparisons, 0);
+          expect(
+            tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+            0,
+          );
+          await digit(tester);
+          expect(find.text(message), findsNothing);
+          expect(native.comparisons, 0);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {
       testWidgets(

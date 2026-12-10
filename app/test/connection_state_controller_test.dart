@@ -73,9 +73,22 @@ void main() {
     expect(
       ConnectionObservation.fromNative({
         ...payload(),
-        'airplaneMode': 'off',
         'usbDebugging': 'on',
         'locationServices': 'unknown',
+      }).homeBlockingCauses,
+      isEmpty,
+    );
+    // Android Airplane Mode off can leave a cellular radio on that release
+    // cannot observe, so it blocks like an enabled radio.
+    expect(
+      ConnectionObservation.fromNative({...payload(), 'airplaneMode': 'off'})
+          .homeBlockingCauses,
+      {ConnectionWarningCause.airplaneModeOff},
+    );
+    expect(
+      ConnectionObservation.fromNative({
+        ...payload(),
+        'airplaneMode': 'unknown',
       }).homeBlockingCauses,
       isEmpty,
     );
@@ -372,8 +385,8 @@ void main() {
       );
       expect(dispatch, greaterThanOrEqualTo(0));
       for (final gate in [
-        'if (!qrPreferencePolicyReady',
-        'if (qrPreferenceRequestId != null',
+        'if (handleExperimentalSettingCall',
+        'if (!oneTimeVerification.bootstrap()',
       ]) {
         expect(handler.indexOf(gate), greaterThan(dispatch), reason: gate);
       }

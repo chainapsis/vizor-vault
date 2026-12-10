@@ -13,14 +13,19 @@ internal object NativeBridge {
     external fun urMessageType(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
-    external fun qrLifetimePolicy(): ByteArray
-    external fun qrLifetimePolicySet(kind: Int): ByteArray
     external fun oneTimeAddressVerificationPolicySet(enabled: Int): Int
     external fun pqTransparentSigningPolicySet(enabled: Int): Int
+    external fun autoLockEvent(event: Int, nowMs: Long, deviceSafe: Int, delaySeconds: Int, timerEpoch: Long): ByteArray?
+    external fun sessionTransition(event: Int, nowMs: Long, ticket: Long): ByteArray?
+    external fun sessionSnapshot(nativeFault: Int): ByteArray?
+    external fun walletContextCheck(stage: Int, input: ByteBuffer, length: Int): ByteArray?
+    external fun privacyTransition(event: Int, owner: Long, facts: Int,
+        cover: Long, selection: Long, state: Int): ByteArray?
     external fun networkState(): ByteArray
     external fun networkWalletRemoved(): Int
     external fun networkBindCurrent(generation: ByteArray): Int
-    external fun networkSwitchBegin(target: Int, generation: ByteArray): ByteArray
+    external fun networkSwitchBegin(target: Int, generation: ByteArray, authorization: ByteArray): ByteArray
+    external fun networkAuthorizationBegin(generation: ByteArray): ByteArray
     external fun networkSwitchPrepare(token: ByteArray, authenticated: ByteArray): Int
     external fun networkSwitchCommit(token: ByteArray): Int
     external fun networkSwitchCancel(token: ByteArray): Int
@@ -79,6 +84,11 @@ internal object NativeBridge {
     external fun classifyAddressCandidate(address: ByteArray): ByteArray
     external fun verifyVaultAddress(handle: ByteArray, address: ByteArray): ByteArray
     external fun cancelNativeHandle(handle: ByteArray): Int
+    // Process registry of private work and its sticky cleanup-fault latch.
+    external fun workBegin(kind: Int): Long
+    external fun workEnd(ticket: Long): Int
+    external fun workFault(kind: Int): Int
+    external fun workFaults(): Int
     external fun vaultValidate(authenticated: ByteArray): Int
     // 0 selected network, 1 invalid, 11 another network.
     external fun vaultNetworkStatus(authenticated: ByteArray): Int
@@ -106,8 +116,6 @@ internal object NativeBridge {
     external fun passphrasePrepare(token: ByteArray, protectedRecord: ByteBuffer): Int
     external fun passphraseCommit(token: ByteArray): Int
     external fun passphraseCancel(token: ByteArray): Int
-    external fun passphraseCloseBegin(): ByteArray
-    external fun passphraseCloseCommit(token: ByteArray): Int
     external fun passphraseStatus(): ByteArray
 
     fun resetOwner(): Boolean {

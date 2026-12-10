@@ -20,6 +20,7 @@ import 'package:vizor_vault/features/wallet/widgets/testnet_badge.dart';
 import 'support/account_avatar_fakes.dart';
 import 'support/account_name_fakes.dart';
 import 'support/custody_fakes.dart';
+import 'support/credential_terminal_fixture.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/request_fakes.dart';
@@ -41,9 +42,7 @@ void main() {
     calls = [];
     reply = null;
     WalletSelectionController.observe('0100000000000000');
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(native, (
-      call,
-    ) async {
+    mockCredentialMethods(binding.defaultBinaryMessenger, native, (call) async {
       calls.add(call);
       if (call.method == 'networkState') {
         return {'version': 1, 'network': network, 'epoch': epoch};
@@ -68,17 +67,23 @@ void main() {
     () => binding.defaultBinaryMessenger.setMockMethodCallHandler(native, null),
   );
 
-  Future<AppController> makeApp({RequestCamera? camera}) async {
+  Future<AppController> makeApp({
+    RequestCamera? camera,
+    EditorStore? names,
+  }) async {
     final signer = VaultController(CustodyObservationNative());
     final app = AppController(
       signer,
+      credentialOperations: const TerminalCredentialRunner(),
       vaultService: MemoryVaultService(
         state: VaultState.locked,
         profile: 'ios-keychain-device-passcode',
       ),
       passphraseService: PassphraseFake(),
-      accountDisplayNameStore: EditorStore()
-        ..stored = AccountDisplayName.fromLocalInput('Daily spending'),
+      accountDisplayNameStore:
+          names ??
+          (EditorStore()
+            ..stored = AccountDisplayName.fromLocalInput('Daily spending')),
       accountAvatarStore: MemoryAvatarStore()..stored = AccountAvatar.profile06,
       requestCameraService: camera,
     );
@@ -132,6 +137,40 @@ void main() {
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets(
+      'Mainnet return keeps Settings geometry during metadata reads $platform',
+      (tester) async {
+        final names = EditorStore()
+          ..stored = AccountDisplayName.fromLocalInput('Daily spending');
+        final app = await makeApp(names: names);
+        await app.switchNetwork(true);
+        await mount(tester, app, platform);
+        final row = vaultControl(VaultSemanticIds.settingsTestnet);
+        final original = tester.getRect(row);
+        final profile = Completer<AccountDisplayName?>();
+        names.onLoad = () => profile.future;
+        await tester.tap(row);
+        for (var frame = 0; frame < 24; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(
+            tester.getRect(row),
+            original,
+            reason: 'Settings row moved on frame $frame',
+          );
+          expect(find.text('Daily spending'), findsOneWidget);
+        }
+        expect(app.accountNames.busy, isTrue);
+        profile.complete(names.stored);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row), original);
+        expect(state(tester).toggled, isFalse);
+        expect(
+          calls.where((call) => call.method == 'networkSwitch'),
+          hasLength(2),
+        );
+      },
+    );
+
+    testWidgets(
       'Testnet is explicit and stays old until native activation $platform',
       (tester) async {
         final app = await makeApp();
@@ -179,23 +218,40 @@ void main() {
     );
   }
 
-  testWidgets('hidden vault cannot switch and keeps its selected network', (
-    tester,
-  ) async {
-    final app = await makeApp();
-    await finish(tester, app.switchNetwork(true));
-    await finish(tester, app.openPassphraseWallet());
-    await mount(tester, app, TargetPlatform.iOS);
-    expect(app.hasPassphraseWallet, isTrue);
-    expect(state(tester).toggled, isTrue);
-    expect(state(tester).enabled, isFalse);
-    expect(state(tester).hint, contains('Close the hidden vault'));
-    calls.clear();
-    await finish(tester, app.switchNetwork(false));
-    expect(kSignerNetwork, 'testnet');
-    expect(app.hasPassphraseWallet, isTrue);
-    expect(calls.where((c) => c.method == 'networkSwitch'), isEmpty);
-  });
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      'hidden vault cannot switch and keeps its selected network $platform',
+      (tester) async {
+        final app = await makeApp();
+        await finish(tester, app.switchNetwork(true));
+        await finish(tester, app.openPassphraseWallet());
+        await mount(tester, app, platform);
+        expect(app.hasPassphraseWallet, isTrue);
+        expect(state(tester).toggled, isTrue);
+        expect(state(tester).enabled, isFalse);
+        expect(state(tester).hint, contains('Close the hidden vault'));
+        expect(find.textContaining('Restarts on Mainnet'), findsNothing);
+        final row = vaultControl(VaultSemanticIds.settingsTestnet);
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.byWidgetPredicate(
+              (w) => w is Opacity && w.opacity == .4,
+            ),
+          ),
+          findsOneWidget,
+        );
+        calls.clear();
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(find.text('Close the hidden vault first'), findsOneWidget);
+        await finish(tester, app.switchNetwork(false));
+        expect(kSignerNetwork, 'testnet');
+        expect(app.hasPassphraseWallet, isTrue);
+        expect(calls.where((c) => c.method == 'networkSwitch'), isEmpty);
+      },
+    );
+  }
 
   testWidgets('request permission waiting prevents a network mutation', (
     tester,

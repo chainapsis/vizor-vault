@@ -29,29 +29,10 @@ class NetworkFeeWarning extends StatelessWidget {
   const NetworkFeeWarning({super.key});
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 2, bottom: 8),
-    child: MergeSemantics(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ExcludeSemantics(
-            child: VaultIcon(
-              VaultGlyph.warning,
-              size: 14,
-              color: context.warningMark,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              ScreenCopy.feeAboveStandardWarning,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-          ),
-        ],
-      ),
-    ),
+  Widget build(BuildContext context) => _InlineReviewWarning(
+    text: ScreenCopy.feeAboveStandardWarning,
+    style: Theme.of(context).textTheme.bodyLarge
+        ?.copyWith(color: context.secondaryText),
   );
 }
 
@@ -61,31 +42,89 @@ class ChangeIndexUnusualWarning extends StatelessWidget {
   const ChangeIndexUnusualWarning({super.key});
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 2, bottom: 8),
-    child: MergeSemantics(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ExcludeSemantics(
-            child: VaultIcon(
-              VaultGlyph.warning,
-              size: 14,
-              color: context.warningMark,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              ScreenCopy.changeIndexUnusualWarning,
-              style: Theme.of(context).textTheme.bodyLarge
-                  ?.copyWith(color: context.secondaryText),
-            ),
-          ),
-        ],
-      ),
-    ),
+  Widget build(BuildContext context) => _InlineReviewWarning(
+    text: ScreenCopy.changeIndexUnusualWarning,
+    style: Theme.of(context).textTheme.bodyLarge
+        ?.copyWith(color: context.secondaryText),
   );
+}
+
+/// A fact and its warning share one card child and therefore one divider edge.
+class ReviewFactWithWarning extends StatelessWidget {
+  const ReviewFactWithWarning({
+    super.key,
+    required this.fact,
+    this.warning,
+    this.warningPadding = const EdgeInsets.symmetric(horizontal: 16),
+  });
+
+  final Widget fact;
+  final Widget? warning;
+  final EdgeInsetsGeometry warningPadding;
+
+  @override
+  Widget build(BuildContext context) => warning == null
+      ? fact
+      : Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            fact,
+            Padding(padding: warningPadding, child: warning!),
+          ],
+        );
+}
+
+/// Centers the small mark on the first line, independent of later wrapping.
+class _InlineReviewWarning extends StatelessWidget {
+  const _InlineReviewWarning({required this.text, required this.style});
+  final String text;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    const iconSize = 14.0;
+    final scaler = MediaQuery.textScalerOf(context);
+    final iconHeight = IconTheme.of(context).applyTextScaling == true
+        ? scaler.scale(iconSize)
+        : iconSize;
+    final inheritedStyle = DefaultTextStyle.of(context).style.merge(style);
+    final effectiveStyle = MediaQuery.boldTextOf(context)
+        ? inheritedStyle.copyWith(fontWeight: FontWeight.bold)
+        : inheritedStyle;
+    final painter = TextPainter(
+      text: TextSpan(text: 'Hg', style: effectiveStyle),
+      textDirection: Directionality.of(context),
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final lineHeight = painter.computeLineMetrics().first.height;
+    painter.dispose();
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 8),
+      child: MergeSemantics(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: EdgeInsets.only(
+                top: math.max(0, (lineHeight - iconHeight) / 2),
+              ),
+              child: ExcludeSemantics(
+                child: VaultIcon(
+                  VaultGlyph.warning,
+                  size: iconSize,
+                  color: context.warningMark,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(child: Text(text, style: style)),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class ReviewActionAmount extends StatelessWidget {
@@ -97,12 +136,14 @@ class ReviewActionAmount extends StatelessWidget {
     this.uniformDenomination = false,
     this.centered = false,
     this.caption,
+    this.verticalPadding = 44,
   });
   final String action;
   final int amountZat;
   final TextStyle? eyebrowStyle;
   final bool uniformDenomination, centered;
   final String? caption;
+  final double verticalPadding;
   @override
   Widget build(BuildContext context) {
     if (centered) {
@@ -116,6 +157,7 @@ class ReviewActionAmount extends StatelessWidget {
             amount: formatReviewZecAmount(amountZat),
             unit: ScreenCopy.zecSuffix.trim(),
             caption: caption,
+            verticalPadding: verticalPadding,
           ),
         ),
       );

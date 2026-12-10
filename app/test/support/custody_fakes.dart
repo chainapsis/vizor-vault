@@ -2,26 +2,12 @@ import 'dart:async';
 
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/core/native/privacy_event_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/model/setup_lock_options.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
-class RecordingWalletSelectionEvents implements WalletSelectionEventClient {
-  final events = StreamController<WalletSelectionRetirement>.broadcast(
-    sync: true,
-  );
-  @override
-  Stream<WalletSelectionRetirement> get walletSelectionsRetired =>
-      events.stream;
-  WalletSelectionRetirement retire(int epoch, {bool forAddition = false}) {
-    final event = WalletSelectionRetirement(epoch, forAddition: forAddition);
-    events.add(event);
-    return event;
-  }
-
-  Future<void> close() => events.close();
-}
+import 'session_state_fakes.dart';
+export 'session_state_fakes.dart';
 
 class RecordingAccountService implements ReceiveAddressAccountClient {
   final privacy = StreamController<String>.broadcast(sync: true);
@@ -62,11 +48,17 @@ class MemoryVaultService implements VaultClient {
     this.state = VaultState.empty,
     this.profile,
     this.recoveryEligible,
-  });
+    RecordingSessionStates? sessions,
+  }) : sessions = sessions ?? RecordingSessionStates();
+  RecordingSessionStates sessions;
+  @override
+  Stream<SessionState> get sessionStates => sessions.sessionStates;
   VaultState state;
   String? profile;
   bool? recoveryEligible;
   Future<VaultInventory> Function()? onInventory;
+  SessionState? _inventorySnapshot;
+  int? _inventoryUnavailableRevision;
   Future<bool> Function()? onCapacityReached;
   bool capacityReachedValue = false;
   int capacityReads = 0;
@@ -85,18 +77,39 @@ class MemoryVaultService implements VaultClient {
   Future<PasscodeChangeOutcome> Function(String)? onCancelPasscodeChange;
   Future<void> Function()? onConfigureBiometrics;
   int walletAdditions = 0;
+  final additionPublicFrames = <bool>[];
   Future<WalletAdditionResult> Function()? onBeginAddition;
   @override
-  Future<WalletAdditionResult> beginWalletAddition() async {
+  Future<WalletAdditionResult> beginWalletAddition({
+    bool publicFramePainted = false,
+  }) async {
     walletAdditions++;
-    return await onBeginAddition?.call() ?? WalletAdditionResult.locked;
+    additionPublicFrames.add(publicFramePainted);
+    final revision = sessions.current?.revision;
+    final result = await onBeginAddition?.call() ?? WalletAdditionResult.locked;
+    if (result == WalletAdditionResult.locked &&
+        (sessions.current?.revision == revision ||
+            sessions.current?.addition == true)) {
+      sessions.locked(addition: true);
+    }
+    return result;
   }
 
   int walletLocks = 0;
+  bool lockClaimAccepted = true;
   @override
-  Future<void> lockWallet() async {
+  Future<void> lockWallet({bool publicFramePainted = false}) async {
     walletLocks++;
-    await onLock?.call();
+    if (lockClaimAccepted) sessions.locking();
+    try {
+      await onLock?.call();
+    } catch (error) {
+      if (error is! NativeFailure || error.code != 'vault_busy') {
+        sessions.locking(failed: true);
+      }
+      rethrow;
+    }
+    sessions.locked();
   }
 
   @override
@@ -168,10 +181,24 @@ class MemoryVaultService implements VaultClient {
   @override
   Future<VaultEntryResult> inspect() async {
     authenticatedInspections++;
-    if (onEntry != null) return onEntry!();
+    sessions.ensureInitial();
+    final revision = sessions.current?.revision;
+    if (onEntry != null) {
+      final result = await onEntry!();
+      if (result is VaultEntryOpened &&
+          sessions.current?.revision == revision) {
+        sessions.openBase();
+      }
+      return result;
+    }
     final observed = onInspect == null
         ? await _readInventory()
         : await onInspect!();
+    if (observed.state == VaultState.locked &&
+        sessions.current?.revision == revision &&
+        sessions.current?.selection == SessionSelection.locked) {
+      sessions.openBase();
+    }
     return observed.state == VaultState.locked
         ? VaultEntryOpened(observed)
         : VaultEntryObserved(observed);
@@ -180,7 +207,50 @@ class MemoryVaultService implements VaultClient {
   @override
   Future<VaultInventory> inventory() async {
     inspections++;
-    return _readInventory();
+    sessions.ensureInitial();
+    try {
+      final observed = await _readInventory();
+      if (observed.state == VaultState.unavailable) {
+        _inventoryUnavailable();
+      } else {
+        final saved = _inventorySnapshot;
+        if (saved != null &&
+            sessions.current?.revision == _inventoryUnavailableRevision) {
+          sessions.publish(
+            selection: saved.selection,
+            hidden: saved.hidden,
+            context: saved.context,
+            storageFault: saved.storageFault,
+            lockFailed: saved.lockFailed,
+            addition: saved.addition,
+          );
+        }
+        _inventorySnapshot = null;
+        _inventoryUnavailableRevision = null;
+      }
+      return observed;
+    } catch (_) {
+      _inventoryUnavailable();
+      rethrow;
+    }
+  }
+
+  // Mirrors the actual Rust inventory ABI probe: unavailable inventory suppresses
+  // the context; verified occupancy may recover that same generation. Another
+  // native transition always supersedes this observation.
+  void _inventoryUnavailable() {
+    final state = sessions.current;
+    if (state == null || !state.context.available || state.storageFault) return;
+    _inventorySnapshot = state;
+    _inventoryUnavailableRevision = sessions
+        .publish(
+          selection: state.selection,
+          hidden: state.hidden,
+          storageFault: state.storageFault,
+          lockFailed: state.lockFailed,
+          addition: state.addition,
+        )
+        .revision;
   }
 
   Future<VaultInventory> _readInventory() async {

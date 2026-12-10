@@ -34,7 +34,7 @@ const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const MAX_INPUT_BYTES: usize = 128 * 1024;
 const COMPANION_FRAGMENT_DATA_BYTES: usize = 200;
 const COMPANION_FRAME_INTERVAL_MS: usize = 200;
-const VAULT_RESPONSE_FRAGMENT_DATA_BYTES: usize = 400;
+const VAULT_RESPONSE_FRAGMENT_DATA_BYTES: usize = 600;
 const MAX_COMPANION_REQUEST_FRAMES: usize = 128;
 const MAX_VAULT_RESPONSE_FRAMES: usize = 12;
 const MAX_VAULT_QR_MODULES: usize = 117;
@@ -948,7 +948,7 @@ fn measure_typed_encoder(mut encoder: UrFragmentEncoder) -> Result<(usize, usize
     let count = encoder.fragment_count();
     let mut maximum_modules = 0;
     for _ in 0..count {
-        let frame = encoder.next_fragment()?;
+        let frame = encoder.next_fragment()?.to_ascii_uppercase();
         let qr = QrCode::with_error_correction_level(frame.as_bytes(), EcLevel::M)
             .context("encode QR geometry")?;
         maximum_modules = maximum_modules.max(qr.width());

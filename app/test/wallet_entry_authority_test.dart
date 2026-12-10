@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig, settle;
 
@@ -16,6 +15,7 @@ import 'package:vizor_vault/features/wallet/state/credential_route_controller.da
 import 'package:vizor_vault/core/native/secret_payload.dart';
 
 import 'support/credential_operation_actor.dart';
+import 'support/session_state_fakes.dart';
 
 String sessionAfter(String? value) {
   final previous = value ?? '0000000000000000';
@@ -91,22 +91,22 @@ void main() {
       WalletSelectionController.observe(null);
     },
   );
-  test('background grace restores Home only after native context readback without a new credential', () async {
+  test('grace presentation follows native snapshots without another credential or Dart Lock', () async {
     final r = RetirementRig();
     addTearDown(r.dispose);
     await r.app.refreshInventory();
-    expect(r.app.stage, AppStage.shell);
     final entries = r.vault.authenticatedInspections;
     r.app.onLifecycle(AppLifecycleState.inactive);
     r.app.onLifecycle(AppLifecycleState.paused);
+    expect(r.app.hasViewingContext, isTrue);
+    r.walletSelections.publish(selection: SessionSelection.open);
     expect(r.app.hasViewingContext, isFalse);
-    final context = Completer<WalletContextKind>();
-    r.passphrase.onContext = () => context.future;
     r.app.onLifecycle(AppLifecycleState.resumed);
     await settle();
     expect(r.app.hasViewingContext, isFalse);
     expect(r.vault.authenticatedInspections, entries);
-    context.complete(WalletContextKind.base);
+    expect(r.vault.walletLocks, 0);
+    r.walletSelections.openBase();
     await settle();
     expect(r.app.stage, AppStage.shell);
     expect(r.app.hasViewingContext, isTrue);
@@ -125,47 +125,38 @@ void main() {
     expect(r.vault.authenticatedInspections, entries + 1);
   });
 
-  test(
-    'unconfirmed grace readback uses confirmed Lock instead of cached Home',
-    () async {
-      final r = RetirementRig();
-      addTearDown(r.dispose);
-      await r.app.refreshInventory();
-      final entries = r.vault.authenticatedInspections;
-      r.app.onLifecycle(AppLifecycleState.paused);
-      r.passphrase.selected = WalletContextKind.unavailable;
-      r.vault.onEntry = () async {
-        r.passphrase.selected = WalletContextKind.base;
-        return VaultEntryOpened(await r.vault.inventory());
-      };
-      r.app.onLifecycle(AppLifecycleState.resumed);
-      await settle();
-      await settle();
-      expect(r.vault.walletLocks, 1);
-      expect(r.vault.authenticatedInspections, entries + 1);
-      expect(r.app.hasViewingContext, isTrue);
-    },
-  );
+  test('native grace retirement requires fresh entry without a duplicate Dart Lock', () async {
+    final r = RetirementRig();
+    addTearDown(r.dispose);
+    await r.app.refreshInventory();
+    final entries = r.vault.authenticatedInspections;
+    r.app.onLifecycle(AppLifecycleState.paused);
+    r.walletSelections.retire(1);
+    r.app.onLifecycle(AppLifecycleState.resumed);
+    await settle();
+    await settle();
+    expect(r.vault.walletLocks, 0);
+    expect(r.vault.authenticatedInspections, entries + 1);
+    expect(r.app.hasViewingContext, isTrue);
+  });
 
   test(
-    'late grace readback cannot restore a native-retired selection',
+    'late grace snapshot cannot restore a native-retired selection',
     () async {
       final r = RetirementRig();
       addTearDown(r.dispose);
       await r.app.refreshInventory();
+      final old = r.walletSelections.current!;
       r.app.onLifecycle(AppLifecycleState.paused);
-      final context = Completer<WalletContextKind>();
-      r.passphrase.onContext = () => context.future;
-      r.app.onLifecycle(AppLifecycleState.resumed);
-      await settle();
       final newEntry = Completer<VaultEntryResult>();
       r.vault.onEntry = () => newEntry.future;
       r.walletSelections.retire(1);
-      context.complete(WalletContextKind.base);
+      r.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      r.walletSelections.events.add(old);
       await settle();
       expect(r.app.hasViewingContext, isFalse);
-      expect(r.vault.walletLocks, 1);
-      r.passphrase.onContext = null;
+      expect(r.vault.walletLocks, 0);
       newEntry.complete(VaultEntryOpened(await r.vault.inventory()));
       await settle();
       expect(r.app.hasViewingContext, isTrue);

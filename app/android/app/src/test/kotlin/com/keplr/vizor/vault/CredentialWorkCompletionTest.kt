@@ -36,7 +36,7 @@ class CredentialWorkCompletionTest {
         WorkDartExecutor.messenger = WorkMessenger()
         WorkActivity.pending = null
         WorkLogObserver.observed.clear()
-        activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        activity = testMainActivityController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
         ReflectionHelpers.setField(activity, "isForeground", true)
         shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
@@ -179,18 +179,17 @@ class WorkLogObserver {
 
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class WorkNativeBridge {
-    @Implementation fun qrLifetimePolicySet(kind: Int): ByteArray = ByteBuffer.allocate(16).putInt(0).putInt(kind).array()
     @Implementation fun oneTimeAddressVerificationPolicySet(enabled: Int): Int = 0
     @Implementation fun pqTransparentSigningPolicySet(enabled: Int): Int = 0
-    @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(8).putInt(0).putInt(context).array()
+    @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(0).putInt(context).putLong(1).array()
     @Implementation fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray {
         var outcome = 0
         val extra = when (command) {
-            11 -> ByteArray(154).apply {
+            11 -> ByteArray(149).apply {
                 val name = "Public fixture".encodeToByteArray()
                 ByteBuffer.wrap(this).putShort(name.size.toShort()).put(name)
                 this[131] = 1
-                this[146] = session
+                this[141] = session
             }
             22 -> byteArrayOf(1) + ByteArray(16) { wallet }
             25 -> ByteArray(0).also {

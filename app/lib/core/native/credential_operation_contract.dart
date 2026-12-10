@@ -20,6 +20,7 @@ enum CredentialFlow {
   removal,
   biometricRemoval,
   signingPolicy,
+  networkSwitch,
 }
 
 enum CredentialAction { back, cancel, switchToPin, switchToPassword }
@@ -30,6 +31,10 @@ enum CredentialFeedback {
   confirmationMismatch,
   duplicate,
   biometricCancelled,
+  faceIDUnavailable,
+  touchIDUnavailable,
+  biometricsUnavailable,
+  biometricsLockedOut,
   delayed,
 }
 
@@ -55,6 +60,7 @@ enum CredentialFailureCode {
 enum CredentialRevocationReason {
   background,
   capture,
+  screenshot,
   lock,
   expired,
   selectionReplaced,

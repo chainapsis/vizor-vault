@@ -94,6 +94,40 @@ void main() {
     });
   });
 
+  test('one cross-platform vault-name rule maps to the name error', () async {
+    final sent = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final name =
+          (call.arguments! as Map<Object?, Object?>)['name']! as String;
+      sent.add(name);
+      if (name == 'Bad') {
+        throw PlatformException(code: 'vault_invalid_input');
+      }
+      return {
+        'version': 2,
+        'network': 1,
+        'accountName': name,
+        'session': '0100000000000000',
+      };
+    });
+    // Emoji, variation selectors and Thai/Hindi marks reach the native rule
+    // and round-trip unchanged on either platform.
+    for (final name in [
+      '\u{1F600}',
+      '\u2764\uFE0F',
+      '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}',
+      '\u0E2A\u0E27\u0E31\u0E2A\u0E14\u0E35',
+      '\u0928\u092E\u0938\u094D\u0924\u0947',
+    ]) {
+      await names.save(AccountDisplayName.fromLocalInput(name));
+    }
+    await expectLater(
+      names.save(AccountDisplayName.fromLocalInput('Bad')),
+      fails('invalid_account_display_name'),
+    );
+    expect(sent, hasLength(6));
+  });
+
   test('rejects changed write replies and invalid default writes', () async {
     var calls = 0;
     messenger.setMockMethodCallHandler(channel, (_) async {

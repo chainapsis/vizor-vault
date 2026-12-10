@@ -93,7 +93,7 @@ internal class QrCameraView(
     private var addressCameraOpened = false
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
-    private var lastFragment: String? = null
+    @Volatile private var lastFragment: String? = null
     private var startRequested = false
     private var startupError: String? = null
     private var closed = false
@@ -378,7 +378,7 @@ internal class QrCameraView(
         var addressCandidate: String? = null
         var unifiedCandidate: ByteArray? = null
         try {
-            val fragment = decoder.decode(image) ?: return
+            val fragment = CameraFramePolicy.lowercaseUr(decoder.decode(image) ?: return)
             if (fragment == lastFragment) return
             lastFragment = fragment
             if (localAdmission.purpose == CameraPurpose.UNIFIED) {
@@ -407,7 +407,9 @@ internal class QrCameraView(
                 localHandle,
                 fragment,
             ) ?: return
-            val response = activity.dispatchCameraFrame(localAdmission, command) ?: return
+            // An unadmitted frame (for example during transient inactivity) is
+            // not a decoded duplicate; let the same fragment retry after resume.
+            val response = activity.dispatchCameraFrame(localAdmission, command) ?: run { lastFragment = null; return }
             releaseAfterAnalyze = false
             handleNativeResponse(response)
         } catch (_: Throwable) {
@@ -479,12 +481,15 @@ internal class QrCameraView(
     internal fun receiveFrame(delivery: CameraDelivery) {
         val admission = delivery.admission
         if (delivery.kind != CameraDeliveryKind.FATAL && (closed || !activity.isCameraActive(admission) && delivery.kind != CameraDeliveryKind.PREFLIGHT)) {
+            // Transient inactivity keeps this camera; a frame dropped here was never
+            // processed, so the same static QR must be read again after resume.
+            if (!closed) lastFragment = null
             analyzing.set(false); return
         }
         when (delivery.kind) {
             CameraDeliveryKind.UNIFIED -> {
                 val bytes = delivery.takeBytes() ?: return
-                if (!activity.acceptUnifiedCamera(admission, bytes)) { bytes.fill(0); analyzing.set(false) }
+                if (!activity.acceptUnifiedCamera(admission, bytes)) { bytes.fill(0); lastFragment = null; analyzing.set(false) }
             }
             CameraDeliveryKind.UNSUPPORTED -> { activity.unsupportedUnifiedCamera(admission); analyzing.set(false) }
             CameraDeliveryKind.ADDRESS -> {
