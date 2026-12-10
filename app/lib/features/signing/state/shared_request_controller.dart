@@ -273,12 +273,6 @@ final class SharedRequestController extends ChangeNotifier {
   static const unconfirmedVotingSignatureMessage = ControllerMessage(
     ControllerMessageCode.unconfirmedVotingSignature,
   );
-  static const unconfirmedPublicKeysMessage = ControllerMessage(
-    ControllerMessageCode.unconfirmedPublicKeys,
-  );
-  static const publicKeysNotSharedMessage = ControllerMessage(
-    ControllerMessageCode.publicKeysNotShared,
-  );
 
   final SigningRoundClient _service;
   final CameraPermissionClient _camera;
@@ -387,15 +381,6 @@ final class SharedRequestController extends ChangeNotifier {
       _retainedResponseBudget?.isLive(_now()) == true;
   ControllerMessage get unconfirmedResponseMessageForCurrent =>
       _unconfirmedMessage;
-
-  /// Whether the visible request, or the one that just ended, shares public keys
-  /// rather than signs.
-  bool get sharesPublicKeys =>
-      switch (_review) {
-        SharedRoundReviewReady(:final review) => review.pqKeys != null,
-        _ => false,
-      } ||
-      _unconfirmedMessage == unconfirmedPublicKeysMessage;
   CustodyFault? get custodyFault => _custodyFault;
   NativeSupportDiagnostic? get supportDiagnostic => _supportDiagnostic;
   int _biometricPolicyChangeSerial = 0;
@@ -1260,8 +1245,6 @@ final class SharedRequestController extends ChangeNotifier {
     current.roundBinding = event.binding;
     current.unconfirmedMessage = event.review.isVoting
         ? unconfirmedVotingSignatureMessage
-        : event.review.pqKeys != null
-        ? unconfirmedPublicKeysMessage
         : unconfirmedResponseMessage;
     current.session = null;
     phase = RequestPhase.reviewing;
@@ -1690,7 +1673,6 @@ final class SharedRequestController extends ChangeNotifier {
         current?.finishResult != null) {
       _markUnconfirmedResponse(current);
     }
-    if (current != null) _unconfirmedMessage = current.unconfirmedMessage;
     if (current != null || phase == RequestPhase.permission) ++_generation;
     _wake();
     _inactiveEvent = null;
@@ -1703,7 +1685,7 @@ final class SharedRequestController extends ChangeNotifier {
     expectedFragments = 0;
     this.message = _hasUnconfirmedResponse
         ? unconfirmedResponseMessageForCurrent
-        : _forRequest(message);
+        : message;
 
     if (current == null) {
       _settledOutcome = _cleanupFault || _custodyFault != null
@@ -1925,27 +1907,10 @@ final class SharedRequestController extends ChangeNotifier {
         : _custodyFault != null
         ? walletAccessMessage
         : current.revokedWhileSigning
-        ? _forRequest(_failureMessage(failure, signing: true))
+        ? _failureMessage(failure, signing: true)
         : const ControllerMessage(ControllerMessageCode.requestClosed);
     _notify();
   }
-
-  /// A request for public keys that fails was never a signature.
-  ControllerMessage? _forRequest(ControllerMessage? message) =>
-      !sharesPublicKeys
-      ? message
-      : switch (message?.code) {
-          ControllerMessageCode.signingNotApproved => const ControllerMessage(
-            ControllerMessageCode.requestNotApproved,
-          ),
-          ControllerMessageCode.signingStopped => const ControllerMessage(
-            ControllerMessageCode.requestStopped,
-          ),
-          ControllerMessageCode.requestSigningFailed ||
-          ControllerMessageCode.signingNetworkUnverified =>
-            publicKeysNotSharedMessage,
-          _ => message,
-        };
 
   ControllerMessage _failureMessage(
     Object failure, {

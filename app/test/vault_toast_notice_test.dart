@@ -87,7 +87,6 @@ void main() {
       ControllerMessageCode.requestCleanupUnconfirmed,
       ControllerMessageCode.unconfirmedSigningResponse,
       ControllerMessageCode.unconfirmedVotingSignature,
-      ControllerMessageCode.unconfirmedPublicKeys,
       ControllerMessageCode.signedResponseUnavailable,
       ControllerMessageCode.experimentalSettingUnchecked,
       ControllerMessageCode.cameraPermissionRequired,

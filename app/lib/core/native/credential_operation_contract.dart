@@ -38,7 +38,7 @@ enum CredentialFeedback {
   delayed,
 }
 
-enum CredentialSigningKind { amount, vote, publicKeys, request }
+enum CredentialSigningKind { amount, vote, request }
 
 enum CredentialOutcome { completed, cancelled, absent }
 
