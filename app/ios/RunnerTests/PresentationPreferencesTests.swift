@@ -890,13 +890,13 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
   }
 
   func testSettingWireRequiresExactVersionIntegerAndBoolean() {
-    XCTAssertEqual(IOSPresentationRequest.oneTimeAddressVerificationSet(["version": 1, "enabled": true]), true)
-    XCTAssertEqual(IOSPresentationRequest.oneTimeAddressVerificationSet(["version": 1, "enabled": false]), false)
+    XCTAssertEqual(IOSPresentationRequest.experimentalSet(["version": 1, "enabled": true]), true)
+    XCTAssertEqual(IOSPresentationRequest.experimentalSet(["version": 1, "enabled": false]), false)
     for value: [String: Any] in [
       ["version": true, "enabled": true], ["version": 1.0, "enabled": true],
       ["version": 1, "enabled": 1], ["version": 1, "enabled": "true"],
       ["version": 1], ["version": 1, "enabled": true, "extra": false],
-    ] { XCTAssertNil(IOSPresentationRequest.oneTimeAddressVerificationSet(value)) }
+    ] { XCTAssertNil(IOSPresentationRequest.experimentalSet(value)) }
     XCTAssertEqual(IOSVaultFailure.oneTimeAddressVerificationDisabled.channelCode,
                    "one_time_address_verification_disabled")
   }
