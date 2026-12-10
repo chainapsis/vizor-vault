@@ -89,6 +89,9 @@ internal class QrCameraView(
     private var camera: Camera? = null
     private var torchObserver: Observer<Int>? = null
     private var lastTorchState: Pair<Boolean, Boolean>? = null
+    // Closed by transient inactivity or focus loss; only a foreground, focused,
+    // presentable republish reopens it. Focus loss alone keeps canUseTorch true.
+    private var torchFenced = false
     private var addressOpenObserver: AutoCloseable? = null
     private var addressCameraOpened = false
     private var preview: Preview? = null
@@ -291,7 +294,7 @@ internal class QrCameraView(
             return
         }
         val bound = camera
-        if (!canUseTorch() || bound == null) {
+        if (torchFenced || !canUseTorch() || bound == null) {
             result.error("camera_inactive", null, null)
             return
         }
@@ -315,6 +318,7 @@ internal class QrCameraView(
     /** Like iOS on resign: turn the torch off and publish nothing until [republishTorch]. */
     override fun pauseTorch() {
         if (Looper.myLooper() != Looper.getMainLooper() || closed) return
+        torchFenced = true
         val bound = camera ?: return
         lastTorchState = null
         try { bound.cameraControl.enableTorch(false) } catch (_: Exception) { }
@@ -323,6 +327,8 @@ internal class QrCameraView(
     /** The preview gate drops state changes while covered; report the current fact. */
     override fun republishTorch() {
         if (Looper.myLooper() != Looper.getMainLooper() || closed || disposed) return
+        // canUseTorch includes the foreground and privacy-cover checks.
+        if (activity.hasWindowFocus() && canUseTorch()) torchFenced = false
         lastTorchState = null
         publishTorchState()
     }

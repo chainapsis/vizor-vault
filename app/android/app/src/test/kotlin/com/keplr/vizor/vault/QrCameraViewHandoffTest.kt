@@ -128,6 +128,12 @@ class QrCameraViewHandoffTest {
             .apply { isAccessible = true }.invoke(activity, engine, tuples.last()) as CredentialOperationReply)
             .also { shadowOf(Looper.getMainLooper()).idle() }
         fun torchStates() = messages.filter { it.method == "torchState" }.map { it.arguments }
+        /** Real window focus: updates hasWindowFocus() and calls onWindowFocusChanged. */
+        fun focus(has: Boolean) {
+            controller.windowFocusChanged(has)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(has, activity.hasWindowFocus())
+        }
         fun assertOneFrame() {
             assertEquals(listOf("firstVideoFrame"), messages.map { it.method })
             assertEquals(mapOf("version" to 1, "viewId" to 5), messages.single().arguments)
@@ -244,15 +250,20 @@ class QrCameraViewHandoffTest {
             // onResume: still covered until Flutter proves a public frame.
             f.activityField("isForeground", true)
             f.privacy.safeReturn()
+            f.focus(true)
             f.record.republishTorch()
             assertEquals(before, f.torchStates())
+            assertEquals("Still covered", "camera_inactive", f.requestTorch(true))
+            assertFalse(hardware.writes.drop(2).contains(true))
             assertEquals("released", f.readyPrivacy().fields()["status"])
             val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
             assertEquals(before + listOf(off), f.torchStates())
             // A later proof while already released does not repeat it.
             f.readyPrivacy()
             assertEquals(before + listOf(off), f.torchStates())
-            assertFalse(hardware.writes.drop(2).contains(true))
+            // The foreground, focused release reopened the fence.
+            assertNull(f.requestTorch(true))
+            assertEquals(TorchState.ON, hardware.state.value)
         }
     }
 
@@ -262,17 +273,25 @@ class QrCameraViewHandoffTest {
             f.viewField("camera", hardware.camera)
             f.observeTorch()
             f.stream.value = PreviewView.StreamState.STREAMING
+            f.focus(true)
             assertNull(f.requestTorch(true))
             val before = f.torchStates()
             // The notification shade can take window focus without pausing the Activity.
-            f.activity.onWindowFocusChanged(false)
+            f.focus(false)
             assertEquals(false, hardware.writes.last())
             assertEquals(TorchState.OFF, hardware.state.value)
             val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
             assertEquals(before + listOf(off), f.torchStates())
-            f.activity.onWindowFocusChanged(true)
+            // Still foreground and uncovered, but the fence rejects a write until focus returns.
+            val writes = hardware.writes.size
+            assertEquals("camera_inactive", f.requestTorch(true))
+            assertEquals(writes, hardware.writes.size)
+            assertEquals(TorchState.OFF, hardware.state.value)
+            f.focus(true)
             assertEquals("Flutter resumes after focus returns; native reports again",
                 before + listOf(off, off), f.torchStates())
+            assertNull(f.requestTorch(true))
+            assertEquals(TorchState.ON, hardware.state.value)
         }
     }
 
