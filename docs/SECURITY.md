@@ -148,7 +148,7 @@ scene connection, native code grafts the scene window's layer into the private
 canvas of a hidden secure-text field. The technique is ported from Vizor
 Wallet, which took it from the open-source no_screenshot plugin. It is
 undocumented and can break with any iOS release. Validate screenshots,
-recording and iPad compatibility-mode geometry on each target device and OS before
+recording, rotation and iPad compatibility-mode geometry on each target device and OS before
 relying on it. A blank `simctl io screenshot` on the iOS 26.3 simulator is not
 device evidence. The simulator E2E build (`DEBUG && VAULT_APP_E2E` on the
 simulator) never attaches the shield, because the signing UI gate reads response
