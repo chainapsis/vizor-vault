@@ -157,6 +157,8 @@ pub struct AccountExport {
     pub canonical_ufvk: String,
     pub account_commitment: AccountCommitment,
     pub display_name: Option<String>,
+    /// Information key 23: public keys for the wallet's Quantum storage.
+    pub pq_keys: Option<pq_keys::AccountPqKeys>,
 }
 
 /// Zeroizes a rejected or replaced wallet display name before it is dropped.
@@ -196,9 +198,9 @@ impl std::fmt::Debug for AccountExport {
 }
 
 /// Equality is semantic account identity: network, account index, seed
-/// fingerprint, UFVK and account commitment. The display name is non-authority
-/// information and is deliberately ignored. Compare encoded bytes when wire
-/// equality matters.
+/// fingerprint, UFVK and account commitment. The display name and the
+/// post-quantum public keys are non-authority information and are deliberately
+/// ignored. Compare encoded bytes when wire equality matters.
 impl PartialEq for AccountExport {
     fn eq(&self, other: &Self) -> bool {
         self.network == other.network
@@ -239,8 +241,8 @@ impl AccountExport {
             seed_fingerprint,
             canonical_ufvk: std::mem::take(&mut *canonical_ufvk),
             account_commitment,
-
             display_name: None,
+            pq_keys: None,
         })
     }
     pub fn with_display_name(mut self, mut name: Option<String>) -> Result<Self, Error> {
@@ -251,6 +253,13 @@ impl AccountExport {
         clear_display_name(&mut self.display_name);
         self.display_name = name;
         Ok(self)
+    }
+
+    /// Adds the post-quantum public keys as information key 23. They are not part
+    /// of the account ID.
+    pub fn with_pq_keys(mut self, keys: Option<pq_keys::AccountPqKeys>) -> Self {
+        self.pq_keys = keys;
+        self
     }
 }
 

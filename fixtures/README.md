@@ -30,7 +30,7 @@ producer or silently rewrite its provenance.
 
 | Directory | Regeneration entry point / retained input |
 | --- | --- |
-| account-export | No local generator is retained. Synthetic parser vectors from an independent CBOR encoder; mainnet-named-former-start-height is an account QR from a version that sent key 22. |
+| account-export | No local generator is retained. Synthetic parser vectors from an independent CBOR encoder; mainnet-named-former-start-height is an account QR from a version that sent key 22; testnet-quantum-storage is testnet with key 23 holding two synthetic 40-byte keys, written by hand. |
 | android-e2e | vault-test-host native-producer-response-qr-fixture maximum-no-change `<response.cbor>` `<fresh-output>` produces frames.json and expected-matrices.json. Write each text fixture as payload, side and row-major modules, one per line; frame 1 is the corruption control and frame 2 the pure-barcode control. |
 | android-e2e/qr-decoder | No local image-plane generator is retained. Keep the recorded compressed planes and adjacent expected-text files; each .y.z is zlib-compressed 8-bit row-major luminance, row stride=width and pixel stride=1. Preserve the rotation metadata in the instrumentation fixture. |
 | app | No current publisher recreates all retained UI snapshots. wire-compaction-provenance.json owns their source hashes/selectors. Current native account measurements use VAULT_SAPLING_ACCOUNT_QR_ARTIFACT_DIRECTORY=`<fresh-output>` cargo test --locked -p vault-mobile display::tests::export_public_account_qr_artifacts -- --ignored --exact; these are new measurements, not byte-for-byte reconstruction of the older account DTO. Local schema revisions are not QR-wire versions. |

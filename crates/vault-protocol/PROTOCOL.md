@@ -36,7 +36,9 @@ Keys `2..=19` are defined fields. Keys `20..=63` are optional non-authority
 information. Key `0`, keys `64..=255`, and unknown defined keys are invalid.
 An unknown information value may be skipped only after the complete original
 message has passed canonical and resource checks. Information keys never affect
-admission, review, policy, binding, signatures or hashes. Software-version
+admission, review, policy, binding, signatures or hashes. Only key 23 of an
+account body has a defined value, which must be
+[valid](#quantum-storage-keys). Software-version
 metadata is never emitted. Its former key `20` is reserved and invalid on
 account and round-response bodies; other information keys follow the skip
 rule above. Round children and post-quantum messages admit only their defined
@@ -99,6 +101,7 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 5 | canonical Orchard + Sapling + P2PKH UFVK text | required, at most 1024 bytes |
 | 6 | account ID `b32` | required and recomputed by the receiver |
 | 21 | text | optional import display name, at most 64 bytes |
+| 23 | Quantum storage keys | optional, see [below](#quantum-storage-keys) |
 
 The current Vault export profile includes the complete 128-byte Sapling DFVK.
 Its inclusion changes the account ID because the canonical UFVK is in that
@@ -110,9 +113,31 @@ the [pool policy](#pool-policy) and the
 Key 22 was a wallet-start height. The Vault no longer sends it, and an importer
 treats it as unknown information, so an older account QR imports as the same account.
 
-The account QR has no capability word, TEX extension, transparent public key,
+The account QR has no capability word, TEX extension, P2PKH public key,
 pairing envelope, or QR-byte commitment. Transparent and TEX public context is
 derived from the UFVK.
+
+#### Quantum storage keys
+
+Key 23 carries the account's experimental post-quantum public keys, so that a
+wallet can receive at them; it cannot derive them from viewing data. Its value
+holds the fields of a
+[response to a request for keys](#vv-pq-keys-request-and-vv-pq-keys-response):
+`{1:scheme u8, 2:profile u8, 3:start_index u32, 4:[public_key b40]}`. Scheme is
+`1`, Bonsai, profile `0`, regular, and the start index `0`; there are 1 to 10
+keys of exactly 40 bytes, in index order. Any other value, field or type
+refuses the account QR.
+
+The keys are information, outside the account ID and account equality: an
+account QR with them and the same one without import as the same account. An
+account QR without key 23 keeps its exact bytes. The Vault sends key 23 only on
+Testnet, with the Quantum-Safe
+[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
+on, when the user chooses it, and then sends keys 0 and 1. Key 0 is the
+Quantum-Safe receive address. Each key adds 42 bytes and the map 10: the current
+Testnet account body is 593 bytes, 687 with two keys and 813 with five. Its
+primary two-frame cycle is 81 modules a side, 89 with two keys and 93 with five;
+the 2/4/8 frame counts and every bound above are unchanged.
 
 ### `vv-round-request`
 
