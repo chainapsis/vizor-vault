@@ -134,7 +134,11 @@ account QR without key 23 keeps its exact bytes. The Vault sends key 23 only on
 Testnet, with the Quantum-Safe
 [setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
 on, when the user chooses it, and then sends keys 0 and 1. Key 0 is the
-Quantum-Safe receive address. Each key adds 42 bytes and the map 10: the current
+Quantum-Safe receive address. Two keys are enough because only key 0 is ever paid
+through the Vault: a move-in pays key 0, and signed change returns to a key no
+higher than one the payment spends. A wallet watches one key past the last paid
+one, so it needs key 1 once key 0 is paid and key 2 only if key 1 is paid. A
+wallet must therefore give out only key 0's address. Each key adds 42 bytes and the map 10: the current
 Testnet account body is 593 bytes, 687 with two keys and 813 with five. Its
 primary two-frame cycle is 81 modules a side, 89 with two keys and 93 with five;
 the 2/4/8 frame counts and every bound above are unchanged.
