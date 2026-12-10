@@ -548,7 +548,13 @@ open class MainActivity : FlutterActivity() {
         qrPresentation.revokeAll()
         privateWorkEffects.applyRetirements()
         addressScans.applyRetirements()
-        cameraAdmissions.invalidate()?.invoke()
+        val capture = currentCapture
+        val scope = nativeScope
+        // Retirement posted the exact stop; preserve its closed/never-started
+        // admission until that resource receipt and root cleanup actually drain.
+        val retainedCapture = scope != null && privateWorkEffects.ownsRoot(scope.owner) &&
+            (capture == null || capture.source.rootGeneration == scope.captureRootGeneration)
+        if (!retainedCapture) cameraAdmissions.invalidate()?.invoke()
         nativeVault.retireForInactivity()
     }
 
@@ -1799,8 +1805,16 @@ open class MainActivity : FlutterActivity() {
                     "continueSetupFlow" -> {
                         if (!isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
                         val parent = owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                        if (parent.displaySuspended && request.action != "resumeDisplay") throw VaultFailure(VaultFailureCode.INACTIVE)
                         val scope = setupScope?.takeIf { nativeScope === it && it.owner.isCurrent }
                             ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                        if (request.action == "resumeDisplay") {
+                            if (wordDisplay?.isTerminal == false || wordDisplay?.cleanupUncertain == true ||
+                                parent.quizAdvancePending || recoveryCustodyFault() || !screenIsInteractive() || !nativeWindowFocused)
+                                throw VaultFailure(VaultFailureCode.INACTIVE)
+                            parent.continueFlow(request, result::success)
+                            return
+                        }
                         val admission = result as? CredentialOperationAdmission ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
                         parent.continueFlow(request, result::success, admitted = {
                             scope.credential = admission.admit(
@@ -1869,11 +1883,22 @@ open class MainActivity : FlutterActivity() {
                     else -> null
                 }
             }, read = { reply ->
+                parent.displayReadStarted(request)
+                if (quiz) idlePreferences.beginSecret(parent)
                 if (!quiz) idlePreferences.beginSecret(display)
                 reply(runCatching { if (quiz) overlay.consumePublicQuiz(request) else overlay.consumePublicWords(request) }
                     .onFailure { if (quiz) parent.recordQuizFailure((it as? VaultFailure)?.code) })
             },
             closeNative = { reason, done ->
+                if (reason == WordDisplayEnd.SUSPENDED) {
+                    parent.suspendDisplay()
+                    val clean = runCatching(overlay::suspendDisplay).isSuccess
+                    idlePreferences.endSecret(display)
+                    idlePreferences.endSecret(parent)
+                    done(clean)
+                    if (!clean) parent.cancel(VaultFailureCode.STORAGE)
+                    return@WordDisplayOwner
+                }
                 if (quiz) {
                     // The read's own indices were wiped after synchronous packet encoding.
                     // Do not erase the successor that Rust prepared during choose.
@@ -1943,7 +1968,7 @@ open class MainActivity : FlutterActivity() {
                 parent.protectQuizBeforeWordsRelease(identity)
                 idlePreferences.beginSecret(parent)
                 display.close(WordDisplayEnd.CONTINUED) { clean ->
-                    if (clean && setupFlow === parent && parent.displayFailure(identity) == null) parent.wordsReleased(identity)
+                    if (clean && setupFlow === parent && !parent.isTerminal) parent.wordsReleased(identity)
                     else parent.cancel(VaultFailureCode.STORAGE)
                     reply(WordDisplayReply.Retired(identity, !clean))
                 }
@@ -2057,7 +2082,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private val phraseDictionary by lazy { consumeRecoveryDictionary(NativeBridge.vaultDictionary()) }
-    private fun wordDisplaySafe(engine: Any) = credentialFlutterEngine === engine && isForeground &&
+    private fun wordDisplaySafe(engine: Any) = credentialFlutterEngine === engine && isForeground && nativeWindowFocused &&
         screenIsInteractive() && !isDestroyed && !isFinishing && window.decorView.isAttachedToWindow && !appPrivacyCover.held
     private fun awaitPhrasePrivacy(engine: Any, display: WordDisplayOwner, publish: () -> Unit) {
         if (credentialFlutterEngine !== engine || wordDisplay !== display || display.isTerminal)
@@ -2163,14 +2188,32 @@ open class MainActivity : FlutterActivity() {
     private var credentialOperationChannel: CredentialOperationChannel? = null
     private var launchDrawHold: LaunchDrawHold? = null
     private var launchInventoryObserved = false
+    private var nativeWindowFocused = true
+    private var transientWordCover = false
+    private fun protectTransientOsCover() {
+        val prior = transientWordCover
+        transientWordCover = screenIsInteractive()
+        try { appPrivacyCover.protectForOsTransition() }
+        finally { transientWordCover = prior }
+    }
     private val appPrivacyCover by lazy {
-        AppPrivacyCover(this, { isForeground && screenIsInteractive() }, {
-            setupFlow?.quizProtected != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
+        AppPrivacyCover(this, { isForeground && nativeWindowFocused && screenIsInteractive() }, {
+            setupFlow?.quizDisplayActive != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
         }, { null },
             {
-                if (setupFlow?.quizProtected == true) interruptSetupFlow()
-                wordDisplay?.takeIf { it.borrowed }?.interrupt()
-            }, { setupFlow?.quizProtected == true || wordDisplay?.borrowed == true },
+                val parent = setupFlow
+                if (transientWordCover && parent != null && !parent.isTerminal) {
+                    parent.suspendDisplay()
+                    recoveryOwner?.suspendDisplay()
+                    idlePreferences.endSecret(parent)
+                    val display = wordDisplay
+                    if (display?.request?.setup == true) display.close(WordDisplayEnd.SUSPENDED)
+                    else display?.takeIf { it.borrowed }?.interrupt()
+                } else {
+                    if (parent?.quizProtected == true) interruptSetupFlow()
+                    wordDisplay?.takeIf { it.borrowed }?.interrupt()
+                }
+            }, { setupFlow?.quizDisplayActive == true || wordDisplay?.borrowed == true },
             { launchDrawHold?.close() },
             driver = privacyTransitionDriver,
             faulted = { custodyFault })
@@ -2993,7 +3036,7 @@ open class MainActivity : FlutterActivity() {
         autoLockOwner?.checkBeforeAdmission(AutoLockEvent.ACTIVE)
         if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
         isForeground = true
-        appPrivacyCover.safeReturn()
+        protectTransientOsCover()
         credentialOperations?.resume()
         recoveryOwner?.resume()
         retryWalletLockOnForeground()
@@ -3021,7 +3064,7 @@ open class MainActivity : FlutterActivity() {
     override fun onPause() {
         launchDrawHold?.close()
         homePresentationEffects?.pause()
-        appPrivacyCover.protectForOsTransition()
+        protectTransientOsCover()
         isForeground = false
         autoLockOwner?.pause()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
@@ -3039,7 +3082,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) {
-        appPrivacyCover.protectForOsTransition()
+        if (!stopped) protectTransientOsCover() else appPrivacyCover.protectForOsTransition()
         isForeground = false
         frozenPreview.clearAll()
         requestKeepAwake.revokeAll()
@@ -3071,7 +3114,11 @@ open class MainActivity : FlutterActivity() {
      * transient inactivity and report its state when focus returns.
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) currentCapture?.pauseTorch()
+        nativeWindowFocused = hasFocus
+        if (!hasFocus) {
+            currentCapture?.pauseTorch()
+            protectTransientOsCover()
+        } else if (setupFlow?.displaySuspended == true) protectTransientOsCover()
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) currentCapture?.republishTorch()
     }
@@ -3081,7 +3128,7 @@ open class MainActivity : FlutterActivity() {
             super.onUserLeaveHint()
             return
         }
-        appPrivacyCover.protectForOsTransition()
+        protectTransientOsCover()
         isForeground = false
         cameraPermission.background()
         frozenPreview.clearAll()

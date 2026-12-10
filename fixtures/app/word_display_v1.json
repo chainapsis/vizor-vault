@@ -57,7 +57,8 @@
     "interrupted",
     "capture",
     "exposure",
-    "expired"
+    "expired",
+    "suspended"
   ],
   "cleanup": [
     "settled",

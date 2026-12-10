@@ -145,10 +145,11 @@ treats `onPause` with an interactive, unlocked screen as transient; iOS treats
 apply the same rule.
 
 Transient inactivity immediately discards typed PIN, password and extra-word
-values, revealed input, recovery-word display, quiz and restore input,
+values, revealed input, recovery-word display and quiz presentation,
 standalone address scans and account QR disclosure, and revokes keep-awake and
 brightness leases. Behind the cover it keeps the exact admitted operation and
-unused token, the immutable signing review, an approval in progress (its typed
+unused token, the setup restore-input draft and its exact one-use capability,
+the immutable signing review, an approval in progress (its typed
 input is still discarded), a published signing response QR, and unified and
 multi-frame signing scan progress with frame intake paused. On return,
 keep-awake and brightness are reacquired only for retained work that is still
@@ -371,10 +372,20 @@ enabled/disabled or checked semantics. Announce only public remaining tries
 after a wrong answer. Flutter's missing Android API34 data-sensitive-node flag
 has the same accepted W delta: non-tool services can see ordinal-only nodes.
 
-The same setup parent's quiz protection/idle scope starts before W release and
-continues through feedback and between reads. Any global cover installation,
-including transient iOS inactivity, cancels creation with new words required
-on restart, independently of Dart progress. Native cleanup uncertainty keeps
+The same setup parent's quiz protection scope starts before W release and
+continues through feedback and between reads. Transient OS cover preserves that
+exact setup parent and its original deadline and attempt budget, but disposes
+the word/choice display and selection and releases idle/wake holds. After the
+old borrow's settled cleanup, `resumeDisplay` issues a fresh public revision
+without waiting for visual readiness; a fresh one-use borrow still requires a
+safe foreground and the global cover's normal release. A consumed answer is
+applied exactly once before refreshing. Each word position keeps the same five
+options for this draft, reshuffled on retry/resume, so comparing sets cannot
+isolate the answer. Actual background, screen-off, Lock, capture, detach and
+owner replacement still retire setup independently of Dart progress.
+Settings phrase display instead revokes its one-use grant on transient cover;
+the same route's show-again action must authenticate a fresh `launchPhraseView`.
+Native cleanup uncertainty keeps
 the unavailable fence and preserves the specific capture/exposure cause.
 Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
 
@@ -446,8 +457,10 @@ indices; Start over creates an empty Dart owner and a fresh capability.
 Word 24 closes the keyboard on the same input page. Continue erases the Dart
 draft before awaiting native and keeps constant, inert page paint until the
 existing setup termination exchange settles. The existing app-wide privacy
-cover gates admission. New cover, inactivity, lock, cancellation, expiry or
-owner replacement retires input immediately and joins exact native cleanup.
+cover gates admission. Transient OS cover conceals the exact restore-input
+owner without replacing its draft/capability or changing its deadline. Actual
+background, screen-off, Lock, capture, cancellation, expiry or owner replacement
+retires input immediately and joins exact native cleanup.
 Unless the [screenshot shield](#ios-screenshot-shield) is confirmed, an iOS
 screenshot interrupts restore input with screenshot wording that does not claim
 words were captured: native cannot distinguish empty from partial Flutter input

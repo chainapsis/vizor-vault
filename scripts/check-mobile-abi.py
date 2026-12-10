@@ -317,6 +317,8 @@ def main():
         getattr(library, name).restype = FinishResult
     library.vault_custody_quiz_choose.argtypes = [Token, ctypes.c_uint64, ctypes.c_uint8]
     library.vault_custody_quiz_choose.restype = FinishResult
+    library.vault_custody_quiz_resume.argtypes = [Token, ctypes.c_uint64]
+    library.vault_custody_quiz_resume.restype = FinishResult
     library.vault_custody_quiz_return.argtypes = [Token]
     library.vault_custody_quiz_return.restype = ctypes.c_uint32
     library.vault_custody_abort.argtypes = [Token]
@@ -513,9 +515,14 @@ def main():
         for remaining in (2, 1):
             wrong_slot = (correct(words, 0, options) + 1) % 5
             next_step, new_options = quiz(library.vault_custody_quiz_choose(token, step, wrong_slot), 2, 0, remaining)
-            assert next_step > step and len(set(options).intersection(new_options)) == 1
+            assert next_step > step and set(options) == set(new_options)
             assert take(library.vault_custody_quiz_choose(token, step, wrong_slot)) == (3, b"")
             step, options = next_step, new_options
+        resumed_step, resumed_options = quiz(library.vault_custody_quiz_resume(token, step), 5, 0, remaining)
+        assert resumed_step > step and set(options) == set(resumed_options)
+        assert take(library.vault_custody_quiz_resume(token, step)) == (3, b"")
+        assert take(library.vault_custody_quiz_choose(token, step, 0)) == (3, b"")
+        step, options = resumed_step, resumed_options
         for index in range(24):
             assert take(library.vault_custody_complete_creation(token)) == (3, b"")
             next_step, options = quiz(

@@ -94,8 +94,12 @@ internal class AndroidRecoveryOwner(
         if (!restoreInputActive || !safe()) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (inputOperation != null || inputToken != null) throw VaultFailure(VaultFailureCode.BUSY)
         require(CredentialOperationProtocol.operation(operation))
-        val work = workEffects.begin(RustPrivateWork.SECRET_REVEAL) { interrupt() }
+        val work = workEffects.begin(RustPrivateWork.SETUP) { interrupt() }
             ?: throw VaultFailure(VaultFailureCode.BUSY)
+        if (!work.phase(PrivateWorkPhase.RETAINED)) {
+            work.end(confirmed = true)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
         val token = ByteArray(32)
         try { random.nextBytes(token) } catch (_: Exception) {
             token.fill(0)
@@ -171,6 +175,7 @@ internal class AndroidRecoveryOwner(
                 saveVerifiedDraft()
                 return
             }
+            "resumeDisplay" -> session.resumeDisplay()
             else -> throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         }
         currentPublicPhase = null
@@ -184,6 +189,10 @@ internal class AndroidRecoveryOwner(
         return WordDisplayReply.Words(request, session.dictionary, session::wordIndex, session::clearDisplayWords)
     }
     fun clearPublicWords() { recoverySession?.clearDisplayWords() }
+    fun suspendDisplay() {
+        recoverySession?.clearDisplayWords()
+        recoverySession?.discardDisplayChoices()
+    }
     fun choosePublicQuiz(generation: Long, position: Int) {
         if (!isPubliclyDetached || currentPublicPhase != SetupBackupPhase.QUIZ_READY || !safe())
             throw VaultFailure(VaultFailureCode.CANCELLED)

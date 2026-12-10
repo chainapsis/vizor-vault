@@ -170,7 +170,10 @@ final class IOSWordDisplayBorrow {
   func consume(_ reply: @escaping Reply) {
     guard observed, observer != nil, !consumed, !closing, isOpen else { reply(request.failed("staleRead")); return }
     guard let failure = safe() else {
-      guard let work = workEffects.begin(VAULT_WORK_SECRET_REVEAL, retire: { [weak self] _ in self?.end("interrupted") }) else {
+      guard let work = workEffects.begin(VAULT_WORK_SECRET_REVEAL, retire: { [weak self] cause in
+        guard let self else { return }
+        self.end(cause == .inactive && self.request.setup ? "suspended" : "interrupted")
+      }) else {
         reply(request.failed("busy")); end("unavailable"); return
       }
       privateWork = work

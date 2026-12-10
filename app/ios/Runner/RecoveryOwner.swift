@@ -118,8 +118,12 @@ final class IOSRecoveryOwner {
   func beginInput(_ operation: String) throws -> IOSWalletBytes {
     guard restoreInputActive, safe() else { throw IOSVaultFailure.inactive }
     guard inputOperation == nil, inputToken == nil else { throw IOSVaultFailure.busy }
-    guard let work = workEffects.begin(VAULT_WORK_SECRET_REVEAL, retire: { [weak self] _ in self?.interrupt() }) else {
+    guard let work = workEffects.begin(VAULT_WORK_SETUP, retire: { [weak self] _ in self?.interrupt() }) else {
       throw IOSVaultFailure.busy
+    }
+    guard work.phase(.retained) else {
+      _ = work.end(confirmed: true)
+      throw IOSVaultFailure.cancelled
     }
     let token = IOSWalletBytes(count: 32)
     guard SecRandomCopyBytes(kSecRandomDefault, token.count, token.pointer) == errSecSuccess else {
@@ -191,6 +195,8 @@ final class IOSRecoveryOwner {
     case .save:
       guard session.phase == .backupConfirmed else { throw IOSVaultFailure.invalidInput }
       try submitRecovery()
+    case .resumeDisplay:
+      try session.resumeDisplay()
     }
   }
 
@@ -201,6 +207,14 @@ final class IOSRecoveryOwner {
       index: { try session.wordIndex(at: $0) })
   }
   func retireWordDisplay() { session?.discardDisplayWords() }
+  func suspendDisplay() {
+    session?.discardDisplayWords()
+    session?.discardDisplayChoices()
+  }
+  func resumeDisplay() throws -> IOSSetupQuizState? {
+    try continuePublicBackup(.resumeDisplay)
+    return session?.phase == .revealing ? nil : try quizState()
+  }
   func quizState() throws -> IOSSetupQuizState {
     guard mode == .create, !closed, publicDetached, safe(), let session else { throw IOSVaultFailure.cancelled }
     switch session.phase {

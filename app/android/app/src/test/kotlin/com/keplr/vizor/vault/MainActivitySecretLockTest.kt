@@ -957,6 +957,53 @@ class MainActivitySecretLockTest {
         assertEquals(0, scan.stops + scan.releasedViews)
     }
 
+    @Test fun screenOffBeforePreviewMountRetainsTheQueuedNeverStartedReceiptUntilOwnerCleanup() {
+        checkScreenOffCaptureCleanup(withCapture = false)
+    }
+
+    @Test fun screenOffAfterPreviewMountJoinsTheExactCaptureAndOwnerCleanup() {
+        checkScreenOffCaptureCleanup(withCapture = true)
+    }
+
+    private fun checkScreenOffCaptureCleanup(withCapture: Boolean) {
+        val f = Fixture()
+        val scope = f.reserveScope("UNIFIED", "1".repeat(64))
+        val rootGeneration = scope.javaClass.getDeclaredField("captureRootGeneration")
+            .apply { isAccessible = true }.getLong(scope)
+        val scan = UnifiedScanCoordinatorTest.Fixture(withCapture = withCapture, queuedMain = true,
+            rootGeneration = rootGeneration)
+        set(f.activity, "cameraAdmissions", scan.cameras)
+        set(f.activity, "unifiedScans\$delegate", lazyOf(scan.coordinator))
+        scan.root.close()
+        scan.root = f.root(scope)
+        scan.start()
+        scan.capture?.let { set(f.activity, "currentCapture", it) }
+        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java))
+            .setIsInteractive(false)
+        f.work.retire(PrivateWorkRetirement.LOCK)
+        f.activity.lifecycleWalletLock = { true }
+        f.lock()
+        assertFalse(scan.coordinator.allowsCamera(scan.alias))
+        assertTrue("The posted stop still needs its exact NEVER_STARTED receipt", scan.cameras.hasOwner)
+        scan.scheduler.drain()
+        if (withCapture) {
+            assertTrue(scan.root.isCurrent)
+            assertTrue(f.work.effects.hasWork)
+            scan.stopped()
+            scan.scheduler.drain()
+        }
+        assertFalse(scan.coordinator.hasCleanupFault)
+        assertEquals(1, scan.nativeCancelled)
+        scan.hidden { it.getOrThrow() }
+        scan.scheduler.drain()
+        assertFalse(scan.coordinator.hasOwner)
+        assertFalse(scan.cameras.hasOwner)
+        assertFalse(scan.root.isCurrent)
+        assertEquals(if (withCapture) 1 else 0, scan.stops)
+        assertEquals(if (withCapture) 1 else 0, scan.releasedViews)
+        assertFalse(f.work.effects.hasWork)
+    }
+
     @Test fun settingIoFailureRevokesActiveInputWithoutWaitingForActivityPause() {
         for (method in WalletCredentialMethod.entries) {
             val f = Fixture()

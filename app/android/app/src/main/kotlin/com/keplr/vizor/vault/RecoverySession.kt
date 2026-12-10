@@ -12,6 +12,8 @@ internal interface RecoveryNative {
     fun chooseQuiz(token: ByteArray, generation: Long, option: Int): ByteArray =
         throw VaultFailure(VaultFailureCode.NATIVE)
     fun returnQuiz(token: ByteArray): Int = 7
+    fun resumeQuiz(token: ByteArray, generation: Long): ByteArray =
+        throw VaultFailure(VaultFailureCode.NATIVE)
     fun abort(token: ByteArray): Int
     fun reset(): Boolean
 }
@@ -25,6 +27,7 @@ internal class DirectRecoveryNative(private val resetIfOwned: () -> Boolean) : R
     override fun chooseQuiz(token: ByteArray, generation: Long, option: Int) =
         NativeBridge.vaultQuizChoose(token, generation, option)
     override fun returnQuiz(token: ByteArray) = NativeBridge.vaultQuizReturn(token)
+    override fun resumeQuiz(token: ByteArray, generation: Long) = NativeBridge.vaultQuizResume(token, generation)
     override fun abort(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun reset() = resetIfOwned()
 }
@@ -238,6 +241,30 @@ internal class AndroidRecoverySession(
 
     fun clearDisplayWords() { indices.fill(0); selectedCount = 0 }
 
+    fun discardDisplayChoices() { quizOptions.fill(0) }
+
+    fun resumeDisplay() {
+        requireLive()
+        if (mode != Mode.CREATE) throw VaultFailure(VaultFailureCode.CANCELLED)
+        try {
+            when {
+                phase == Phase.REVEALING -> {
+                    clearDisplayWords()
+                    wordDisplayConsumed = false
+                }
+                phase == Phase.CONFIRMING && quizIndex != null -> {
+                    val current = token ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                    acceptQuiz(native.resumeQuiz(current, quizGeneration), quizIndex, resuming = true)
+                }
+                quizVerified || phase == Phase.EXHAUSTED -> Unit
+                else -> throw VaultFailure(VaultFailureCode.CANCELLED)
+            }
+        } catch (failure: Exception) {
+            close()
+            throw failure
+        }
+    }
+
     fun quizOption(position: Int): String? {
         if (phase != Phase.CONFIRMING || quizIndex == null || position !in 0..4) return null
         return dictionary[readIndex(quizOptions, position)]
@@ -281,7 +308,7 @@ internal class AndroidRecoverySession(
         wordDisplayConsumed = false
     }
 
-    private fun acceptQuiz(packet: ByteArray, previousIndex: Int?) {
+    private fun acceptQuiz(packet: ByteArray, previousIndex: Int?, resuming: Boolean = false) {
         val bytes = payload(packet, 22)
         try {
             val outcome = bytes[1].toInt()
@@ -291,7 +318,8 @@ internal class AndroidRecoverySession(
             if (bytes[0].toInt() != 1 || index !in 0..23 || generation <= quizGeneration) {
                 throw VaultFailure(VaultFailureCode.NATIVE)
             }
-            val active = when (outcome) {
+            val active = if (resuming) outcome == 5 && previousIndex == index && attempts == quizTriesLeft && attempts in 1..3
+            else when (outcome) {
                 0 -> previousIndex == null && index == 0 && attempts == 3
                 1 -> previousIndex != null && index == previousIndex + 1 && attempts == quizTriesLeft
                 2 -> index == previousIndex && attempts == quizTriesLeft - 1 && attempts > 0
