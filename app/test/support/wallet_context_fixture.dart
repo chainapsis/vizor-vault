@@ -8,6 +8,7 @@ WalletContextIdentity fixtureWalletContext() =>
 const walletContextMethods = {
   'revealAccount',
   'revealReceiveAddress',
+  'revealQuantumSafeAddress',
   'readAccountReveal',
   'startUnifiedScan',
   'adoptUnifiedScan',

@@ -515,6 +515,8 @@ class VaultCoordinatorTest {
         var networkCredentialComparisons = 0
         var networkAuthorizationCommits = 0
         var roundAuthorization: VaultSelectedRead? = null
+        var pqAddressRead: VaultSelectedAuthorization? = null
+        val pqAddressOperations = mutableListOf<ByteArray>()
         var walletCredentialAction: VaultCredentialAction? = null
         var walletCredentialActionFactory: ((Int, ByteArray, ByteArray) -> VaultProtectedRead)? = null
         val admission = AndroidRustAdmission()
@@ -576,6 +578,10 @@ class VaultCoordinatorTest {
                     }
                     override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, onPublished: () -> Unit): VaultProtectedRead =
                         roundAuthorization ?: base.prepareRoundSigning(lease, terminal, onPublished)
+                    override fun preparePqReceiveAddress(operation: ByteArray): VaultSelectedAuthorization {
+                        pqAddressOperations.add(operation.copyOf())
+                        return pqAddressRead ?: base.preparePqReceiveAddress(operation)
+                    }
                     override fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation =
                         authorizedCreationOverride?.invoke(authorization) ?: base.prepareAuthorizedCreation(authorization)
 
@@ -1659,6 +1665,195 @@ class VaultCoordinatorTest {
         assertEquals(0, f.native.exports)
         assertTrue(f.sessions.pairingRenderedCopies.isEmpty())
         assertFalse(f.coordinator.isBusy)
+    }
+
+    /** A purpose-5 read whose commit stands in for the protected record and the JNI call. */
+    private class PqAddressRead(
+        private val derive: () -> ByteArray = { syntheticPqAddressDisplay() },
+        private val onCommit: () -> Unit = {},
+    ) : VaultSelectedAuthorization {
+        var commits = 0
+        var closes = 0
+        val delivered = mutableListOf<ByteArray>()
+        override fun prepareWithCredential(credential: ByteArray, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt {
+            lifetime.requireActive(ticket)
+            return object : VaultCredentialAttempt {
+                override val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, ByteArray(16) { 3 })
+                override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                    lifetime.requireActive(ticket)
+                    commits++
+                    onCommit()
+                    return derive().also(delivered::add)
+                }
+                override fun close() = binding.close()
+            }
+        }
+        override fun close() { closes++ }
+    }
+
+    private fun Result<Pair<ByteArray?, AndroidQrLifetime>>?.failureCode() =
+        (checkNotNull(this).exceptionOrNull() as VaultFailure).code
+
+    @Test fun quantumSafeAddressWaitsForTheCredentialThenTheCapturedSigningPolicy() {
+        for (policy in WalletSigningPolicy.entries) {
+            val f = fixture(); f.existingVault()
+            val read = PqAddressRead(); f.pqAddressRead = read
+            f.biometricPresenter.policy = policy
+            val id = "4e".repeat(32)
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.revealPqReceiveAddress(id) { result = it }
+            f.scheduler.drain()
+            assertTrue(f.passcodePresenter.pending)
+            assertEquals(listOf(WalletPinAuthorizationDetail.QuantumSafeAddress), f.passcodePresenter.presentations)
+            assertArrayEquals(decodeAccountExportIntent(id), f.pqAddressOperations.single())
+            assertTrue("No Orchard export session is opened", f.sessions.exportBegins.isEmpty())
+            assertEquals(0, read.commits)
+            // The policy captured at admission applies, not a later change.
+            f.biometricPresenter.policy = if (policy == WalletSigningPolicy.CREDENTIAL)
+                WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS else WalletSigningPolicy.CREDENTIAL
+            f.passcodePresenter.submit(); f.scheduler.drain()
+            if (policy == WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS) {
+                assertNull(result)
+                assertEquals(0, read.commits)
+                assertTrue(f.biometricPresenter.pending)
+                f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+                f.scheduler.drain()
+            } else assertFalse(f.biometricPresenter.pending)
+            val (display, lifetime) = result!!.getOrThrow()
+            assertEquals(1, read.commits)
+            assertEquals(1, read.closes)
+            assertArrayEquals(syntheticPqAddressDisplay(), display)
+            assertEquals(AndroidQrLifetime.Untimed, lifetime)
+            assertTrue(f.coordinator.isBusy)
+            f.coordinator.discardResponse { assertTrue(it.isSuccess) }
+            f.scheduler.drain()
+            assertTrue(display!!.all { it == 0.toByte() })
+            assertFalse(f.coordinator.isBusy)
+        }
+    }
+
+    @Test fun quantumSafeAddressPublishesTheAccountRevealReplyAndErasesNativeCopies() {
+        run {
+            val f = fixture(); f.existingVault()
+            f.pqAddressRead = PqAddressRead()
+            val id = "4f".repeat(32)
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.revealPqReceiveAddress(id) { result = it }
+            f.success()
+            val exported = result!!.getOrThrow()
+            // Like the account QR, the address display is untimed.
+            assertEquals(AndroidQrLifetime.Untimed, exported.second)
+            val channel = RecordingAccountChannelResult()
+            publishAccountDisplayAfterRetirement(
+                exported.first!!, id, exported.second, { f.scheduler.now() },
+                f.coordinator::discardResponse, { null }, channel,
+                {}, { fail("Channel accepted the reply") }, { fail("Publication failed: $it") },
+            )
+            f.scheduler.drain()
+            assertEquals(1, channel.successCalls)
+            assertEquals(id, channel.publishedId)
+            assertArrayEquals(syntheticPqAddressDisplay(), channel.serializedDisplay)
+            assertTrue(exported.first!!.all { it == 0.toByte() })
+            assertTrue(channel.borrowedDisplay!!.all { it == 0.toByte() })
+            assertFalse(f.coordinator.isBusy)
+        }
+    }
+
+    @Test fun cancelledOrClosedQuantumSafeAddressNeverKeepsTheSeedReadOrTheDisplay() {
+        for (step in listOf("credential", "cancel", "afterDerivation", "background")) {
+            val f = fixture(); f.existingVault()
+            val read = PqAddressRead(); f.pqAddressRead = read
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.revealPqReceiveAddress("50".repeat(32)) { result = it }
+            f.scheduler.drain()
+            var cleanup: Result<Unit>? = null
+            when (step) {
+                "credential" -> f.passcodePresenter.fail(VaultFailureCode.CANCELLED, cancelledByUser = true)
+                "cancel" -> f.coordinator.cancel { cleanup = it }
+                "afterDerivation" -> {
+                    f.passcodePresenter.submit(); f.scheduler.drain()
+                    assertTrue(result!!.isSuccess)
+                    f.coordinator.cancel { cleanup = it }
+                }
+                "background" -> f.coordinator.stop()
+            }
+            f.scheduler.drain()
+            if (step == "afterDerivation") {
+                assertEquals(1, read.commits)
+                assertTrue(result!!.getOrThrow().first!!.all { it == 0.toByte() })
+            } else {
+                assertEquals(VaultFailureCode.CANCELLED, result.failureCode())
+                assertEquals(0, read.commits)
+            }
+            if (step == "cancel" || step == "afterDerivation") assertTrue(cleanup!!.isSuccess)
+            assertEquals(1, read.closes)
+            assertTrue(read.delivered.all { bytes -> bytes.all { it == 0.toByte() } })
+            assertFalse(f.coordinator.isBusy)
+            assertFalse(f.passcodePresenter.pending)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun quantumSafeRefusalsKeepTheirCodeAndOnlyCustodyFaultsInvalidateViewing() {
+        for (code in listOf(VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED, VaultFailureCode.NETWORK_MISMATCH,
+            VaultFailureCode.BINDING_MISMATCH, VaultFailureCode.UNAVAILABLE, VaultFailureCode.CUSTODY_CORRUPT)) {
+            val f = fixture(); f.existingVault()
+            f.native.viewingReady = true
+            val read = PqAddressRead({ throw VaultFailure(code) }); f.pqAddressRead = read
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.revealPqReceiveAddress("51".repeat(32)) { result = it }
+            f.success()
+            assertEquals(code, result.failureCode())
+            assertEquals(1, read.closes)
+            // "Not Testnet" (11) is a setting refusal, not custody; only custody faults lock.
+            assertEquals(code == VaultFailureCode.CUSTODY_CORRUPT, !f.native.viewingReady)
+            assertFalse(f.coordinator.isBusy)
+            assertFalse(f.coordinator.hasCleanupFault)
+        }
+    }
+
+    @Test fun quantumSafeAddressRefusesADisplayDerivedAcrossARustTransition() {
+        val f = fixture(); f.existingVault()
+        val read = PqAddressRead(onCommit = { f.admission.transition {} }); f.pqAddressRead = read
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.revealPqReceiveAddress("52".repeat(32)) { result = it }
+        f.success()
+        assertEquals(VaultFailureCode.CANCELLED, result.failureCode())
+        assertEquals(1, read.commits)
+        assertTrue(read.delivered.single().all { it == 0.toByte() })
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun quantumSafeAddressRejectsAnUnboundIdBeforeAnyRead() {
+        for (id in listOf("09".repeat(31), "ab".repeat(32).uppercase(), "00".repeat(32))) {
+            val f = fixture(); f.existingVault()
+            f.pqAddressRead = PqAddressRead()
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.revealPqReceiveAddress(id) { result = it }
+            f.scheduler.drain()
+            assertTrue(result!!.isFailure)
+            assertTrue(f.pqAddressOperations.isEmpty())
+            assertFalse(f.coordinator.isBusy)
+        }
+    }
+
+    @Test fun quantumSafeCredentialExpiryEndsLikeOtherProtectedReads() {
+        val f = fixture(); f.existingVault()
+        val read = PqAddressRead(); f.pqAddressRead = read
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.revealPqReceiveAddress("53".repeat(32)) { result = it }
+        f.scheduler.drain()
+        assertTrue(f.passcodePresenter.pending)
+        val timer = f.scheduler.timers.single { !it.cancelled }
+        assertEquals(120_000L, timer.milliseconds)
+        timer.fire()
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.EXPIRED, result.failureCode())
+        assertEquals(0, read.commits)
+        assertEquals(1, read.closes)
+        // Like signing and phrase viewing, an expired protected read retires the hidden context.
+        assertEquals(1, f.sessions.selectedCloseAttempts.size)
     }
 
     private fun credentialRoundRead(onCommit: () -> Unit): VaultSelectedRead = object : VaultSelectedRead {

@@ -92,14 +92,12 @@ void main() {
       );
       if (size.width >= 375 && scale == 1) {
         expect(plate.width, greaterThan(200));
-        expect(plate.width, lessThanOrEqualTo(240));
-        final rotate = tester.getRect(
-          vaultControl(VaultSemanticIds.receiveAddressRotate),
-        );
+        expect(plate.width, lessThanOrEqualTo(312));
+        // Check an address sits in the top bar, above the plate.
         final check = tester.getRect(
           vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
         );
-        expect(check.top - rotate.bottom, greaterThanOrEqualTo(24));
+        expect(check.bottom, lessThan(plate.top));
         expect(
           tester
               .state<ScrollableState>(find.byType(Scrollable))

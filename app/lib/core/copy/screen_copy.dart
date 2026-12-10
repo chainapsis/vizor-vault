@@ -17,6 +17,12 @@ abstract final class ScreenCopy {
   static const rotateAddress = 'Rotate address';
   static const checkAnAddress = 'Check an address';
   static String shieldedReceiveWallet(String wallet) => '$wallet · shielded';
+  static String quantumSafeReceiveWallet(String wallet) =>
+      '$wallet · transparent';
+  static const quantumSafeSealHint = 'Tap to show';
+  static const shieldedAddressKind = 'Shielded';
+  static const quantumSafeAddressKind = 'Quantum-Safe';
+  static const showQuantumSafeAddress = 'Show Quantum-Safe address';
   static String receiveWalletExplanation(String wallet) =>
       'Every address shown here goes to $wallet.';
   static const welcomeToVault = 'Welcome to the Vizor Vault';

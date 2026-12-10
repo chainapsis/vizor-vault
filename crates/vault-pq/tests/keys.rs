@@ -1,13 +1,15 @@
-//! Public keys for a wallet to receive at: what they are, what they can do, and
-//! every refusal.
+//! Public keys and the address for a wallet to receive at: what they are, what they
+//! can do, and every refusal.
 
-use vault_pq::{PqAccount, PqError, derive_keys, review, review_keys, sign};
+use vault_pq::{PqAccount, PqError, derive_keys, receive_address, review, review_keys, sign};
 use vault_protocol::{
     AccountCommitment, NetworkId, RequestId, ReviewHash,
     pq_keys::{MAX_PQ_KEYS, PQ_KEY_INDEX_END, PqKeysRequest},
     pq_transparent::PqTransparentRequest,
 };
-use vault_test_host::pq_wallet::{PqWallet, Unsigned};
+use vault_test_host::pq_wallet::{PqWallet, Receiver, Unsigned};
+use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
+use zcash_protocol::consensus::NetworkType;
 
 const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
 const ID: RequestId = RequestId::new([9; 32]);
@@ -103,6 +105,99 @@ fn a_coin_paid_to_an_exported_key_can_be_spent() {
             wallet.sign_itself(&unsigned).unwrap()
         );
     }
+}
+
+/// The receive address of the public test mnemonic ("abandon" 23 times, then "art", with
+/// no passphrase), for comparison with a wallet restored from it.
+const PUBLIC_RECEIVE_ADDRESS: &str = "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy";
+
+/// The commitment is computed here, because the test wallet uses the library under test.
+#[test]
+fn the_receive_address_is_the_first_key_and_a_coin_paid_to_it_can_be_spent() {
+    let wallet = wallet();
+    let address = receive_address(wallet.seed(), &account()).unwrap();
+    println!("Testnet receive address of the public test mnemonic: {address}");
+    assert_eq!(address, PUBLIC_RECEIVE_ADDRESS);
+    // The script that spends the first key: push it, then OP_CHECKPQSIG.
+    let script = [&[40], &wallet.public_keys(0, 1).unwrap()[0][..], &[0xba]].concat();
+    let first: [u8; 32] = blake2b_simd::Params::new()
+        .hash_length(32)
+        .personal(b"ZcashIP273Script")
+        .hash(&script)
+        .as_bytes()
+        .try_into()
+        .unwrap();
+    let shown = pq_lookup::parse(&address, NetworkType::Test).unwrap();
+    assert_eq!(shown.scheme(), PqScheme::Bonsai);
+    assert_eq!(*shown.commitment(), first);
+    assert_eq!(shown.canonical(), address);
+
+    // A coin at the first key, whose change the wallet pays to the shown address.
+    let mut spend = wallet.payment().unwrap();
+    spend.outputs[1].to = Receiver::PqTransparent(*shown.commitment());
+    let unsigned = wallet.build(&spend).unwrap();
+    assert!(unsigned.funding[0].windows(32).any(|bytes| bytes == first));
+    let request = payment(&unsigned);
+    let review = review(account(), &request).unwrap();
+    assert_eq!(review.outputs()[1].address(), address);
+    let signed = sign(wallet.seed(), account(), &request, review.hash()).unwrap();
+    let signature = &signed.signatures()[0];
+    assert_eq!(
+        unsigned
+            .complete(&[(signature.input_index(), signature.signature())])
+            .unwrap(),
+        wallet.sign_itself(&unsigned).unwrap()
+    );
+}
+
+/// Key 0 of account 0 of the public seed 00..1f, from the wallet recovery vectors at
+/// zakura-core/wallet-libraries fcfa779f
+/// (`librustzcash/zcash_client_backend/src/pq_transparent/bonsai_recovery_vectors.txt`).
+/// Testnet and Regtest share the keys, so the Regtest encoding is the vector's address.
+#[test]
+fn the_receive_address_matches_the_wallet_recovery_vector() {
+    let seed: Vec<u8> = (0..32).collect();
+    let account = PqAccount {
+        seed_fingerprint: zip32::fingerprint::SeedFingerprint::from_seed(&seed)
+            .unwrap()
+            .to_bytes(),
+        ..account()
+    };
+    let address = receive_address(&seed, &account).unwrap();
+    let shown = pq_lookup::parse(&address, NetworkType::Test).unwrap();
+    let commitment: String = shown
+        .commitment()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        commitment,
+        "6ae42241229eec55adbbbad833c7fbd1fb71a817f43fb4da53b4f38231eb701f"
+    );
+    assert_eq!(
+        pq_lookup::encode(
+            NetworkType::Regtest,
+            PqReceiver::new(PqScheme::Bonsai, *shown.commitment())
+        ),
+        "turegtest1xs9m8n8cwkmzva7r0rgtjz68zq8y9twntpnwl2x3y30fauqmgcjfh8d2qeey58k9849mnfynzwywuyperc9j4usx"
+    );
+}
+
+#[test]
+fn the_receive_address_is_refused_on_mainnet_and_for_another_seed() {
+    let mainnet = PqAccount {
+        network: NetworkId::Mainnet,
+        ..account()
+    };
+    assert_eq!(
+        receive_address(wallet().seed(), &mainnet).unwrap_err(),
+        PqError::WrongNetwork
+    );
+    let other = PqWallet::public("other").unwrap();
+    assert_eq!(
+        receive_address(other.seed(), &account()).unwrap_err(),
+        PqError::KeyOrigin
+    );
 }
 
 #[test]

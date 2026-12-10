@@ -1,0 +1,203 @@
+//! The Quantum-Safe receive address through the entry point that native code calls
+//! after a protected read.
+
+use super::fixture_tests::{install_base_selection, public_bip39_vault};
+use super::pq_tests::{HIDDEN, assert_retired, enable, open_hidden_vault, take};
+use super::tests::install_one_time_testnet_selection as install_testnet;
+use super::*;
+use crate::{
+    pq_transparent_api::AFTER_ADDRESS_DERIVATION, pq_transparent_policy::POLICY,
+    vault_pq_transparent_signing_policy_set as set_policy,
+};
+use qrcode::{Color, EcLevel, QrCode};
+use serde_json::Value;
+use vault_store::{
+    native_vault::{
+        VaultDraft,
+        pq_transparent::{PqError, VaultPqError},
+    },
+    passphrase::NativePassphrase,
+};
+
+/// The address of the public test mnemonic without a passphrase, which `vault-pq`
+/// pins against the test wallet.
+const PUBLIC_RECEIVE_ADDRESS: &str = "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy";
+
+fn address(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
+    // SAFETY: The test-owned record remains readable for this call.
+    let result =
+        unsafe { crate::vault_custody_pq_receive_address(payload.as_ptr(), payload.len()) };
+    if result.status != VaultNativeStatus::Ok {
+        assert!(result.response.data.is_null() && result.response.len == 0);
+        return Err(result.status);
+    }
+    Ok(serde_json::from_slice(&take(result.response)).unwrap())
+}
+
+/// The address derived again from the same seed and passphrase, outside the entry point.
+fn derived(passphrase: Option<&str>) -> String {
+    let material = public_bip39_vault(NetworkId::Testnet);
+    let passphrase = passphrase.map(|value| {
+        NativePassphrase::from_utf8(Zeroizing::new(value.as_bytes().to_vec())).unwrap()
+    });
+    let identity = match &passphrase {
+        Some(passphrase) => material.process_viewing_identity_with_passphrase(passphrase),
+        None => material.process_viewing_identity(),
+    }
+    .unwrap();
+    material
+        .pq_receive_address(passphrase.as_ref(), &identity)
+        .unwrap()
+}
+
+/// A protected record is always the canonical Mainnet one; the network is derived later.
+fn other_vault() -> Zeroizing<Vec<u8>> {
+    let draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
+    let words = draft.word_indices().unwrap();
+    let material = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
+        .unwrap()
+        .complete_restore()
+        .unwrap();
+    Zeroizing::new(material.protected_payload().unwrap().to_vec())
+}
+
+#[test]
+fn the_address_of_key_zero_is_shown_and_nothing_is_kept() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let shown = address(&selection.payload).unwrap();
+    assert_eq!(shown["ok"], true);
+    assert_eq!(shown["kind"], "pqReceiveAddress");
+    assert_eq!(shown["network"], "testnet");
+    let text = shown["address"].as_str().unwrap();
+    assert!(text.starts_with("tutest1"));
+    assert_eq!(text, PUBLIC_RECEIVE_ADDRESS);
+    assert_eq!(text, derived(None));
+    // The QR is the address itself.
+    let qr = QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
+    assert_eq!(shown["frame"]["size"], qr.width());
+    let modules: String = qr
+        .into_colors()
+        .into_iter()
+        .map(|color| if color == Color::Dark { '1' } else { '0' })
+        .collect();
+    assert_eq!(shown["frame"]["modules"], modules);
+    // Every call derives again and gives the same address.
+    assert_eq!(address(&selection.payload).unwrap(), shown);
+    assert_retired();
+}
+
+#[test]
+fn the_setting_off_refuses_before_the_record_is_read() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    let disabled = Err(VaultNativeStatus::PqTransparentSigningDisabled);
+    assert_eq!(address(&selection.payload), disabled);
+    assert_eq!(address(&[0; 80]), disabled);
+    // Only a malformed buffer comes first.
+    assert_eq!(address(&[0; 79]), Err(VaultNativeStatus::InvalidInput));
+    // SAFETY: A null pointer is refused before it is read.
+    let null = unsafe { crate::vault_custody_pq_receive_address(std::ptr::null(), 80) };
+    assert_eq!(null.status, VaultNativeStatus::InvalidInput);
+}
+
+#[test]
+fn mainnet_is_refused() {
+    let _guard = crate::lock_process_owner_for_test();
+    // Mainnet selected, where every process starts.
+    let selection = install_base_selection();
+    assert_eq!(
+        address(&selection.payload),
+        Err(VaultNativeStatus::PqTransparentSigningDisabled)
+    );
+    enable(true);
+    assert_eq!(
+        address(&selection.payload),
+        Err(VaultNativeStatus::NetworkMismatch)
+    );
+    // The seed owner refuses Mainnet material too.
+    let identity = selection.material.process_viewing_identity().unwrap();
+    assert_eq!(
+        selection
+            .material
+            .pq_receive_address(None, &identity)
+            .unwrap_err(),
+        VaultPqError::Request(PqError::WrongNetwork)
+    );
+}
+
+#[test]
+fn the_record_of_another_vault_is_refused() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    assert_eq!(
+        address(&other_vault()),
+        Err(VaultNativeStatus::BindingMismatch)
+    );
+    assert_eq!(address(&[0; 80]), Err(VaultNativeStatus::InvalidInput));
+    // The seed owner refuses an identity that the seed does not give.
+    let material = public_bip39_vault(NetworkId::Testnet);
+    let identity = material.process_viewing_identity().unwrap();
+    let passphrase =
+        NativePassphrase::from_utf8(Zeroizing::new(HIDDEN.as_bytes().to_vec())).unwrap();
+    assert_eq!(
+        material
+            .pq_receive_address(Some(&passphrase), &identity)
+            .unwrap_err(),
+        VaultPqError::IdentityMismatch
+    );
+    assert_eq!(
+        address(&selection.payload).unwrap()["address"],
+        PUBLIC_RECEIVE_ADDRESS
+    );
+}
+
+#[test]
+fn a_hidden_vault_shows_its_own_address() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    open_hidden_vault(&selection);
+    let shown = address(&selection.payload).unwrap();
+    let hidden = shown["address"].as_str().unwrap();
+    assert!(hidden.starts_with("tutest1"));
+    assert_ne!(hidden, PUBLIC_RECEIVE_ADDRESS);
+    assert_eq!(hidden, derived(Some(HIDDEN)));
+}
+
+/// The result of one call during which `hook` runs between derivation and the final checks.
+fn changed_during_derivation(payload: &[u8], hook: fn()) -> Result<Value, VaultNativeStatus> {
+    enable(true);
+    AFTER_ADDRESS_DERIVATION.set(Some(hook));
+    let result = address(payload);
+    assert!(AFTER_ADDRESS_DERIVATION.take().is_none());
+    result
+}
+
+#[test]
+fn a_change_during_derivation_refuses_the_address() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    let disabled = Err(VaultNativeStatus::PqTransparentSigningDisabled);
+    let off = || POLICY.reset_for_test();
+    assert_eq!(changed_during_derivation(&selection.payload, off), disabled);
+    // Off and on again is a different opt-in.
+    let toggled = || {
+        assert_eq!(set_policy(0), VaultNativeStatus::Ok);
+        assert_eq!(set_policy(1), VaultNativeStatus::Ok);
+    };
+    assert_eq!(
+        changed_during_derivation(&selection.payload, toggled),
+        disabled
+    );
+    // Lock comes last: it ends the selection.
+    let lock = || {
+        crate::vault_viewing_invalidate();
+    };
+    assert_eq!(
+        changed_during_derivation(&selection.payload, lock),
+        Err(VaultNativeStatus::ViewingStale)
+    );
+}

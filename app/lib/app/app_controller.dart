@@ -772,7 +772,8 @@ class AppController extends ChangeNotifier {
       signing: flow == CredentialFlow.signing ? header : null,
       resultPresentation: switch (flow) {
         CredentialFlow.unlock => entry?.presentation.future,
-        CredentialFlow.account => _accountRead?.presentation.future,
+        CredentialFlow.account ||
+        CredentialFlow.quantumSafeAddress => _accountRead?.presentation.future,
         CredentialFlow.phrase => _phraseRead?.presentation.future,
         CredentialFlow.signing => requests.resultPresentation,
         CredentialFlow.setupCreate ||
@@ -3752,7 +3753,18 @@ class AppController extends ChangeNotifier {
 
   bool _showReceiveAddress = false;
   bool _receiveAddressOpening = false;
+  bool _receiveQuantumSafe = false;
   bool get showingReceiveAddress => _showReceiveAddress;
+
+  /// My address shows the Quantum-Safe address instead of the shielded one.
+  bool get receiveQuantumSafe => _showReceiveAddress && _receiveQuantumSafe;
+
+  /// Quantum-Safe signing works only on Testnet and only while it is on.
+  bool get quantumSafeReceiveAvailable =>
+      _showReceiveAddress &&
+      kSignerNetwork == 'testnet' &&
+      pqTransparentSigning.available &&
+      pqTransparentSigning.enabled;
   bool get waitingForReceiveAddress =>
       stage == AppStage.accountReveal &&
       _showReceiveAddress &&
@@ -3784,6 +3796,10 @@ class AppController extends ChangeNotifier {
     _newPrivateRoute();
     _showReceiveAddress = receiveAddress;
     _receiveAddressOpening = receiveAddress;
+    _receiveQuantumSafe = false;
+    if (receiveAddress && kSignerNetwork == 'testnet') {
+      unawaited(pqTransparentSigning.load());
+    }
     accountAcknowledged = false;
     accountMessage = null;
     _dispatch(AppEvent.openAccount);
@@ -3791,8 +3807,27 @@ class AppController extends ChangeNotifier {
     if (receiveAddress) unawaited(revealAccount());
   }
 
+  /// Switches My address between the shielded and Quantum-Safe addresses. Only
+  /// one private display may exist, so the current one closes first. The
+  /// Quantum-Safe address waits under its seal until the user asks for it.
+  Future<void> selectReceiveAddress({required bool quantumSafe}) async {
+    if (!_showReceiveAddress ||
+        _receiveQuantumSafe == quantumSafe ||
+        (quantumSafe && !quantumSafeReceiveAvailable) ||
+        busy ||
+        homeConnectionBlocked) {
+      return;
+    }
+    final route = _state.stamp;
+    _receiveQuantumSafe = quantumSafe;
+    notifyListeners();
+    if (accountDisplay != null) await closeAccountReveal(returnHome: false);
+    if (_state.stamp == route && !quantumSafe) await revealAccount();
+  }
+
   Future<void> rotateReceiveAddress() async {
     if (!_showReceiveAddress ||
+        _receiveQuantumSafe ||
         accountDisplay == null ||
         busy ||
         homeConnectionBlocked) {
@@ -4275,15 +4310,24 @@ class AppController extends ChangeNotifier {
     try {
       if (_disposed || epoch != _accountEpoch || !_active) return;
       final account = _account;
+      final quantumSafe = _showReceiveAddress && _receiveQuantumSafe;
       final result = await NativeOutcome.capture(() {
         if (!_showReceiveAddress) return account.reveal(id);
+        if (quantumSafe) {
+          if (account is QuantumSafeAddressAccountClient) {
+            return account.revealQuantumSafeAddress(id);
+          }
+          throw const NativeFailure('account_unavailable');
+        }
         if (account is ReceiveAddressAccountClient) {
           return account.revealReceiveAddress(id);
         }
         throw const NativeFailure('account_unavailable');
       }, operation: NativeOperation.account);
       final display = result.valueOrThrow;
-      if (_showReceiveAddress != (display.receiveAddress != null)) {
+      if (_showReceiveAddress != (display.receiveAddress != null) ||
+          display.quantumSafe != quantumSafe ||
+          quantumSafe != (_showReceiveAddress && _receiveQuantumSafe)) {
         display.close();
         throw const NativeFailure('invalid_account_display');
       }

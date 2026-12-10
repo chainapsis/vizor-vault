@@ -75,6 +75,7 @@ void mockCredentialMethods(
             if (const {
                   'revealAccount',
                   'revealReceiveAddress',
+                  'revealQuantumSafeAddress',
                 }.contains(call.method) &&
                 fields is Map) {
               reveals[fields['id'] as String] = value;

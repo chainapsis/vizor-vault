@@ -2232,7 +2232,8 @@ open class MainActivity : FlutterActivity() {
                 }
                 if (handleExperimentalSettingCall(call, result)) return@setMethodCallHandler
                 if (!oneTimeVerification.bootstrap() &&
-                    (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress"))) {
+                    (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress",
+                        "revealQuantumSafeAddress"))) {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }
@@ -2396,15 +2397,23 @@ open class MainActivity : FlutterActivity() {
                         }
                         result.error("invalid_argument", "Invalid response frame.", null)
                     }
-                    "revealAccount", "revealReceiveAddress" -> {
+                    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress" -> {
                         val id = AccountReveal.parse(call.arguments)
                         when {
                             id == null -> result.error("invalid_argument", "Invalid account reveal.", null)
                             !isForeground -> result.error("vault_inactive", "Account reveal is unavailable now.", null)
                             custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
                             custodyBusy -> result.error("vault_busy", "Account reveal is unavailable now.", null)
-                            else -> revealAccount(id, if (call.method == "revealAccount") AndroidAccountExportKind.ACCOUNT
-                                else AndroidAccountExportKind.RECEIVE_ADDRESS, result)
+                            else -> revealAccount(id, result) { completion ->
+                                when (call.method) {
+                                    "revealAccount" ->
+                                        nativeVault.exportAccount(id, AndroidAccountExportKind.ACCOUNT, completion)
+                                    "revealReceiveAddress" ->
+                                        nativeVault.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS, completion)
+                                    // Same owner, id, lifetime and concealment; a fresh protected read.
+                                    else -> nativeVault.revealPqReceiveAddress(id, completion)
+                                }
+                            }
                         }
                     }
                     "cancelAccountReveal" -> {
@@ -2773,7 +2782,11 @@ open class MainActivity : FlutterActivity() {
         return if (obscured) false else super.dispatchTouchEvent(event)
     }
 
-    private fun revealAccount(id: String, kind: AndroidAccountExportKind, result: MethodChannel.Result) {
+    private fun revealAccount(
+        id: String,
+        result: MethodChannel.Result,
+        export: ((Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit) -> Unit,
+    ) {
         val scope = try { reserveScope(ScopeKind.ACCOUNT, id) }
             catch (error: Exception) {
                 result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Account reveal is unavailable now.", null)
@@ -2813,7 +2826,7 @@ open class MainActivity : FlutterActivity() {
             observation.close()
             if (accountRevealId == id) accountRevealId = null
             finishScope(scope, code != VaultFailureCode.STORAGE && !nativeVault.hasCleanupFault) {
-                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Account reveal did not complete.", null)
+                result.error(vaultChannelCode(code), "Account reveal did not complete.", null)
             }
         }
         val admitted = runCatching { rustAdmission.transition {
@@ -2828,10 +2841,10 @@ open class MainActivity : FlutterActivity() {
             failed(VaultFailureCode.CANCELLED)
             return
         }
-        nativeVault.exportAccount(id, kind) { completion ->
+        export { completion ->
             val failure = completion.exceptionOrNull()
-            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportAccount }
-            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportAccount }
+            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@export }
+            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@export }
             val accepted = completion.getOrThrow()
             val lifetime = accepted.second
             val display = runCatching {
@@ -2841,7 +2854,7 @@ open class MainActivity : FlutterActivity() {
             }
             if (display.isFailure) {
                 nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }
-                return@exportAccount
+                return@export
             }
             publishAccountDisplayAfterRetirement(
                 nativeDisplay = display.getOrThrow(),

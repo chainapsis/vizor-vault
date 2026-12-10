@@ -539,18 +539,22 @@ reset and remains readable. A missing or unusable checkpoint beside occupied
 slots starts at maximum delay and a new one-hour reset cooldown, never a fresh
 budget.
 
-Signing, account-QR disclosure and recovery-phrase viewing require a fresh
-credential for the exact selected vault. Signing and account disclosure follow
-the per-vault authorization policy below; recovery-phrase viewing still requires
-any enrolled biometric check. Bind one intent—ordinary, shared/independent,
-round/vote completion, account disclosure or phrase viewing—to the existing
+Signing, account-QR disclosure, recovery-phrase viewing and the Quantum-Safe
+receive address require a fresh credential for the exact selected vault.
+Signing, account disclosure and the Quantum-Safe address follow the per-vault
+authorization policy below; recovery-phrase viewing still requires any enrolled
+biometric check. Bind one intent—ordinary, shared/independent, round/vote
+completion, account disclosure, phrase viewing or Quantum-Safe address—to the
+existing
 immutable operation token, vault ID, slot generation, document generation,
 network, activation and viewing generation. Another vault's valid credential
 is a charged mismatch and never changes selection.
 
-For signing or phrase viewing, after attempt settlement Rust issues a random
-32-byte one-use read grant. It releases secret material once for only that
-intent and unchanged session. Account-disclosure authorization permits only
+For signing, phrase viewing or the Quantum-Safe address, after attempt
+settlement Rust issues a random 32-byte one-use read grant. It releases secret
+material once for only that intent and unchanged session. The Quantum-Safe
+address read derives Testnet post-quantum key 0 and returns only its public
+address; nothing is stored or logged. Account-disclosure authorization permits only
 the selected viewing export; it grants no protected read or signing authority.
 Lock, cancellation, expiry or selection change revokes it. One explicit signing
 approval asks once for all members it covers. Closing the prompt before
@@ -1013,10 +1017,10 @@ native publication follow the
 [one-time address verification](#experimental-one-time-address-verification)
 contract, with its own file, pending marker and native policy. Changing either
 setting never changes the other. Only a
-[post-quantum payment or move-in](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
-or
+[post-quantum payment or move-in](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response),
+a
 [request for public keys](../crates/vault-protocol/PROTOCOL.md#vv-pq-keys-request-and-vv-pq-keys-response)
-uses this setting, and a fault reading it never refuses an ordinary request.
+or the Quantum-Safe address on My address uses this setting, and a fault reading it never refuses an ordinary request.
 With the setting off, the first scanned frame is refused with
 `PqTransparentSigningDisabled` (`31`). The request captures the native claim
 before review and rechecks it at approval, before the seed is used and before

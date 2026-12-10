@@ -92,6 +92,9 @@ internal object NativeBridge {
     external fun vaultValidate(authenticated: ByteArray): Int
     // 0 selected network, 1 invalid, 11 another network.
     external fun vaultNetworkStatus(authenticated: ByteArray): Int
+    // Status, then the Quantum-Safe receive address display. The protected
+    // record of a fresh purpose-5 read stays in this direct buffer, as for signing.
+    external fun vaultPqReceiveAddress(authenticated: ByteBuffer): ByteArray
     external fun publishVaultFile(directory: ByteArray, temporaryName: ByteArray, target: Int): Int
     external fun beginVaultRemovalFiles(directory: ByteArray): ByteArray
     external fun stepVaultRemovalFiles(token: ByteArray, stage: Int): Int

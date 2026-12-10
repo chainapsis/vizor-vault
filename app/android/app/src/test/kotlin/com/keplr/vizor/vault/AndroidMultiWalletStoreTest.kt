@@ -1251,6 +1251,63 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun quantumSafeAddressIsAPurposeFiveReadBoundToTheRevealIdAndClearsTheRecord() {
+        val fixture = fixture(); fixture.installRootAndDocument()
+        val operation = ByteArray(32) { 0x46 }
+        val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+        val prepared = fixture.store.preparePqReceiveAddress(operation)
+        try {
+            expect(VaultFailureCode.INVALID_INPUT) {
+                (prepared as VaultProtectedRead).finish(null, lifetime, ticket)
+            }
+            assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
+            prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                assertEquals(0, fixture.wallet.selectedReadCalls)
+                assertEquals(0, fixture.native.pqAddressCalls)
+                val display = attempt.commit(lifetime, ticket)
+                assertArrayEquals(syntheticPqAddressDisplay(), display)
+                display.fill(0)
+            }
+        } finally { prepared.close(); lifetime.cancel(ticket) }
+        assertArrayEquals(byteArrayOf(5) + operation, fixture.wallet.lastSelectedIntent)
+        assertEquals(1, fixture.wallet.authorizedSelectedReads)
+        assertEquals(1, fixture.native.pqAddressCalls)
+        assertTrue("The record reached Rust only in a direct buffer", fixture.native.pqAddressRecordsMatched)
+        assertTrue(fixture.native.pqAddressBuffers.single().isDirect)
+        val cleared = ByteArray(fixture.native.pqAddressBuffers.single().capacity())
+        fixture.native.pqAddressBuffers.single().duplicate().apply { clear() }.get(cleared)
+        assertTrue(cleared.all { it == 0.toByte() })
+        assertTrue(fixture.native.pqAddressPackets.single().all { it == 0.toByte() })
+        assertEquals(0, fixture.native.roundFinishes)
+        fixture.close()
+    }
+
+    @Test fun quantumSafeAddressRefusalsKeepTheirCauseAndEraseThePacket() {
+        val cases = listOf(
+            ByteBuffer.allocate(4).putInt(31).array() to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
+            ByteBuffer.allocate(4).putInt(11).array() to VaultFailureCode.NETWORK_MISMATCH,
+            ByteBuffer.allocate(4).putInt(3).array() to VaultFailureCode.BINDING_MISMATCH,
+            ByteBuffer.allocate(4).putInt(15).array() to VaultFailureCode.UNAVAILABLE,
+            // Success with another display kind is never shown as this address.
+            ByteBuffer.allocate(4).putInt(0).array() + "{\"ok\":true,\"kind\":\"receiveAddress\",}".encodeToByteArray()
+                to VaultFailureCode.NATIVE,
+        )
+        for ((packet, code) in cases) {
+            val fixture = fixture(); fixture.installRootAndDocument()
+            fixture.native.pqAddressPacketOverride = packet
+            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+            val prepared = fixture.store.preparePqReceiveAddress(ByteArray(32) { 0x47 })
+            try {
+                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                    expect(code) { attempt.commit(lifetime, ticket) }
+                }
+            } finally { prepared.close(); lifetime.cancel(ticket) }
+            assertEquals(1, fixture.native.pqAddressCalls)
+            assertTrue(fixture.native.pqAddressPackets.single().all { it == 0.toByte() })
+            fixture.close()
+        }
+    }
+
     @Test fun closingSelectedPasscodeBeforeSubmitDoesNotReserveAnAttempt() {
         val fixture = fixture()
         fixture.installRootAndDocument()

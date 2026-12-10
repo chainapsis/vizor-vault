@@ -1,4 +1,5 @@
-//! Seed access for experimental post-quantum transparent signing and public keys.
+//! Seed access for experimental post-quantum transparent signing, public keys and
+//! the receive address.
 //!
 //! The review runs on the selected viewing identity alone. No account data names
 //! a post-quantum key, so the review reports ownership of one as the host's claim
@@ -72,6 +73,18 @@ impl VaultMaterial {
     ) -> Result<PqKeysResponse, VaultPqError> {
         self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
             vault_pq::derive_keys(seed, account, request, approved)
+        })
+    }
+
+    /// The Testnet receive address of the account's first post-quantum key. It needs
+    /// the seed, so nothing that viewing data holds can make it.
+    pub fn pq_receive_address(
+        self,
+        passphrase: Option<&NativePassphrase>,
+        authorized_identity: &VaultProcessViewingIdentity,
+    ) -> Result<String, VaultPqError> {
+        self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
+            vault_pq::receive_address(seed, &account)
         })
     }
 

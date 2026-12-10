@@ -12,7 +12,7 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
 | Flutter | Screen selection, transitions, copy, layout, errors, completion screens and verified review |
 | `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
-| `vault-pq` | Experimental post-quantum transparent review, signing and public keys over its own NU8 dependency family; no custody or storage |
+| `vault-pq` | Experimental post-quantum transparent review, signing, public keys and the key-0 receive address over its own NU8 dependency family; no custody or storage |
 | `vault-store` | Custody, protected storage, key material and secret signing; depends on core and pq |
 | `vault-mobile` | Shared Rust session policy, Auto-lock, Lock/hidden-close executors, privacy permission and context admission; native C/JNI boundary |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
@@ -175,7 +175,7 @@ retain their existing lifetime; read/cancel/await APIs retain their typed replie
 | `vaultInspect` | `version:2` |
 | `configureVaultBiometrics` | `version:1` |
 | `configureVaultSigningSettings` | `version:1,policy` |
-| `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `launchVaultRetirement` | `version:1,id` |
+| `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `revealQuantumSafeAddress`, `launchVaultRetirement` | `version:1,id` |
 | `finishSharedSpend` | `version:1,id,reviewId,binding`; a fresh child for every round |
 | credential-capable `continueSetupFlow` | `version:1,id,generation,revision` and `method,useBiometrics` or `action` |
 

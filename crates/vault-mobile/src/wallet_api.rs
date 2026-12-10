@@ -433,11 +433,13 @@ fn refused(error: MultiWalletError) -> Vec<u8> {
 }
 
 fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    // Read purposes: 1 ordinary signing, 2 shared spend, 3 signing round, 4 recovery
+    // phrase, 5 post-quantum receive address. Each one-use grant is bound to its intent.
     let read_intent = if f[7] == [7] {
         let intent: [u8; 33] = f[4]
             .try_into()
             .map_err(|_| MultiWalletError::InvalidInput)?;
-        if !(1..=4).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
+        if !(1..=5).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
             return Err(MultiWalletError::InvalidInput);
         }
         Some(intent)
@@ -2895,7 +2897,7 @@ mod tests {
         let (mut current, done) =
             round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
         assert_eq!(done.code, OK);
-        for purpose in 1..=4 {
+        for purpose in 1..=5 {
             let mut intent = [42; 33];
             intent[0] = purpose;
             let session = call(15, [&[]; 8]).extra;
@@ -3003,6 +3005,38 @@ mod tests {
             );
             current = next;
         }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn selected_secret_read_refuses_an_unknown_purpose() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (current, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        let now = clock();
+        let reserve = |purpose: u8| {
+            let mut intent = [42; 33];
+            intent[0] = purpose;
+            let fields: [&[u8]; 8] = [
+                &root,
+                &current.doc,
+                &current.counter,
+                &[],
+                &intent,
+                &now,
+                &session,
+                &[7],
+            ];
+            call(2, fields).code
+        };
+        for purpose in [0, 6, u8::MAX] {
+            assert_eq!(reserve(purpose), INVALID, "purpose {purpose}");
+        }
+        assert_eq!(reserve(5), OK);
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 

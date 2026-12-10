@@ -1,5 +1,5 @@
 //! Review and signing of one experimental post-quantum transparent transaction, and
-//! export of the public keys a wallet receives at.
+//! export of the public keys and the address a wallet receives at.
 //!
 //! A transaction spends a few post-quantum coins, or moves ordinary transparent coins
 //! of the account to its own post-quantum keys. Spent post-quantum coins can also move
@@ -22,7 +22,7 @@ mod preflight;
 mod shielding;
 mod transparent_key;
 
-pub use keys::{derive_keys, review_keys};
+pub use keys::{derive_keys, receive_address, review_keys};
 
 use pczt::v3::Pczt;
 use secrecy::{ExposeSecret as _, SecretVec};
@@ -633,17 +633,7 @@ fn prove_ownership(
         let owned = match proven.iter().find(|(index, _)| *index == key.index) {
             Some((_, owned)) => *owned,
             None => {
-                let public_key = signer(seed)?
-                    .keygen_public(
-                        key.account,
-                        key.policy,
-                        key.index..key.index.saturating_add(1),
-                    )
-                    .map_err(|_| PqError::Signing)?
-                    .first()
-                    .ok_or(PqError::Signing)?
-                    .public_key;
-                let owned = commitment(&public_key)?;
+                let owned = owned_commitment(seed, key)?;
                 proven.push((key.index, owned));
                 owned
             }
@@ -653,6 +643,22 @@ fn prove_ownership(
         }
     }
     Ok(())
+}
+
+/// What a coin paid to this account's key commits to. Ownership is proven, and the
+/// receive address made, only from this.
+fn owned_commitment(seed: &SecretVec<u8>, key: &PqKeyOrigin) -> Result<[u8; 32], PqError> {
+    let public_key = signer(seed)?
+        .keygen_public(
+            key.account,
+            key.policy,
+            key.index..key.index.saturating_add(1),
+        )
+        .map_err(|_| PqError::Signing)?
+        .first()
+        .ok_or(PqError::Signing)?
+        .public_key;
+    commitment(&public_key)
 }
 
 fn outputs(
