@@ -331,9 +331,9 @@ radius and a 3-point stroke.
   existing neutral ownership marks keep their own glyph. Full-screen results
   share ResultScaffold and announce their outcome heading. VaultResult fixes
   five presentations: retry uses a caution exclamation mark and a filled retry;
-  close-only uses a neutral X and a filled Close; recovery-blocked uses a
+  close-only uses a neutral bare i (Material Symbols Rounded info_i, U+F59B) and a filled Close; recovery-blocked uses a
   danger X and the existing admitted recovery action; pre-sign refusal uses a
-  neutral X, filled Close and the unsigned assurance; non-blocking notice uses
+  neutral bare i, filled Close and the unsigned assurance; non-blocking notice uses
   a small caution exclamation mark inside a sheet with its header X. Full-page
   variants have no duplicate header X. Secondary actions use quiet text below
   the main action. Typed refusal corrections retain their existing callback

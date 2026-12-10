@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
     show VaultSupportDetails, showVaultSheet;
@@ -10,6 +12,47 @@ import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'support/vault_semantic_finders.dart';
 
 void main() {
+  for (final variant in VaultResultVariant.values) {
+    testWidgets('result keeps its role palette and glyph for $variant', (
+      t,
+    ) async {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: VaultResult(
+            variant: variant,
+            title: 'Public result',
+            detail: '',
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final badge = t.widget<ResultBadge>(find.byType(ResultBadge));
+      final neutral =
+          variant == VaultResultVariant.closeOnly ||
+          variant == VaultResultVariant.preSignRefusal;
+      expect(
+        badge.icon,
+        neutral
+            ? VaultIcons.infoI
+            : variant == VaultResultVariant.recoveryBlocked
+            ? VaultIcons.close
+            : VaultIcons.alert,
+      );
+      expect(
+        badge.tone,
+        neutral
+            ? ResultTone.neutral
+            : variant == VaultResultVariant.recoveryBlocked
+            ? ResultTone.danger
+            : ResultTone.warn,
+      );
+      expect(badge.size, variant == VaultResultVariant.notice ? 40 : 72);
+      expect(VaultIcons.infoI.codePoint, 0xf59b);
+      expect(VaultIcons.infoI.fontFamily, VaultIcons.close.fontFamily);
+    });
+  }
+
   testWidgets(
     'large-text notice keeps every action reachable on a short phone',
     (t) async {

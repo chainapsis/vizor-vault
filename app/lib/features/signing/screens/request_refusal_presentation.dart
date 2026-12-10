@@ -132,6 +132,7 @@ class RequestRefusalPage extends StatelessWidget {
     required this.detail,
     required this.close,
     required this.exitIdentifier,
+    this.closeIdentifier = VaultSemanticIds.actionClose,
     this.onPrimary,
     this.onUpdate,
     this.shellHandlesBack = false,
@@ -141,6 +142,7 @@ class RequestRefusalPage extends StatelessWidget {
   final String? detail;
   final VoidCallback close;
   final String exitIdentifier;
+  final String closeIdentifier;
   final VoidCallback? onPrimary;
   final VoidCallback? onUpdate;
   final bool shellHandlesBack;
@@ -189,7 +191,7 @@ class RequestRefusalPage extends StatelessWidget {
         null) {
       return StepScaffold(
         close: true,
-        closeIdentifier: VaultSemanticIds.actionClose,
+        closeIdentifier: closeIdentifier,
         onClose: close,
         handlesSystemBack: !shellHandlesBack,
         centered: true,
@@ -216,7 +218,7 @@ class RequestRefusalPage extends StatelessWidget {
     }
     return ResultScaffold(
       close: true,
-      closeIdentifier: VaultSemanticIds.actionClose,
+      closeIdentifier: closeIdentifier,
       onClose: close,
       handlesSystemBack: !shellHandlesBack,
       hero: const VaultLogoMetal(size: 176),

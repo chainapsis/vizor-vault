@@ -98,8 +98,8 @@ class VaultResult extends StatelessWidget {
     icon: switch (variant) {
       VaultResultVariant.retry || VaultResultVariant.notice => VaultIcons.alert,
       VaultResultVariant.closeOnly ||
-      VaultResultVariant.recoveryBlocked ||
-      VaultResultVariant.preSignRefusal => VaultIcons.close,
+      VaultResultVariant.preSignRefusal => VaultIcons.infoI,
+      VaultResultVariant.recoveryBlocked => VaultIcons.close,
     },
   );
 
