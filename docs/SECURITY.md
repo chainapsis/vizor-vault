@@ -463,6 +463,9 @@ cleanup. Ambiguous cleanup blocks further input and wallet actions.
 
 Typed text can remain in Dart memory until reused and cannot be reliably wiped.
 Engine/IME copies and codec internals cannot be reliably erased either.
+Android holds the root, the 80-byte protected record and the PIN in heap
+`ByteArray`s cleared with `fill(0)`; copies the JVM garbage collector already
+moved can remain.
 Zeroization claims apply only to explicitly owned mutable buffers. Accessibility value exclusion,
 keyboard configuration and global capture protection require actual platform
 verification. Host widget tests alone do not establish OS/IME/service behavior,

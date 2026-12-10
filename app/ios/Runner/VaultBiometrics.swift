@@ -250,6 +250,21 @@ final class IOSVaultBiometrics {
     }
   }
 
+  private static func protectedItemLength(_ result: CFTypeRef?) -> Int? {
+    guard let result, CFGetTypeID(result) == CFDataGetTypeID() else { return nil }
+    return CFDataGetLength(unsafeBitCast(result, to: CFData.self))
+  }
+
+  /// The protected item is a non-secret presence proof. Still erase the
+  /// returned CFData this read owns, without a bridged Data copy, on every exit.
+  private static func eraseProtectedItem(_ result: CFTypeRef?) {
+    guard let result, CFGetTypeID(result) == CFDataGetTypeID() else { return }
+    let data = unsafeBitCast(result, to: CFData.self)
+    let count = CFDataGetLength(data)
+    guard count > 0, let bytes = CFDataGetBytePtr(data) else { return }
+    _ = memset_s(UnsafeMutableRawPointer(mutating: bytes), count, 0, count)
+  }
+
   static func validatedPolicyDomainState(_ state: Data?) throws -> Data {
     guard let state, !state.isEmpty else { throw IOSVaultFailure.storage }
     return state
@@ -383,11 +398,12 @@ final class IOSVaultBiometrics {
     try willPrompt?(Self.presentation(for: context.biometryType))
     guard current() else { throw IOSVaultFailure.cancelled }
     var result: CFTypeRef?
-    let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+    let status = copyItem(attributes as CFDictionary, &result)
+    defer { Self.eraseProtectedItem(result) }
     guard current() else { throw IOSVaultFailure.cancelled }
     switch status {
     case errSecSuccess:
-      guard let data = result as? Data, data.count == 32 else { throw IOSVaultFailure.storage }
+      guard Self.protectedItemLength(result) == 32 else { throw IOSVaultFailure.storage }
       return false
     case errSecItemNotFound:
       try retire(identity)
@@ -406,7 +422,7 @@ final class IOSVaultBiometrics {
                         current: @escaping () -> Bool) throws -> RemovalAuthorization {
     guard current() else { throw IOSVaultFailure.cancelled }
     guard let enrollment = try marker(identity) else { throw IOSVaultFailure.storage }
-    let context = LAContext()
+    let context = authenticationContext()
     let watch = ContextWatch()
     watch.start(context, current: current)
     defer { watch.finish() }
@@ -426,9 +442,10 @@ final class IOSVaultBiometrics {
     attributes[kSecUseAuthenticationContext as String] = context
     var result: CFTypeRef?
     let status = copyItem(attributes as CFDictionary, &result)
+    defer { Self.eraseProtectedItem(result) }
     guard current() else { throw IOSVaultFailure.cancelled }
     if status == errSecSuccess {
-      guard let data = result as? Data, data.count == 32 else { throw IOSVaultFailure.storage }
+      guard Self.protectedItemLength(result) == 32 else { throw IOSVaultFailure.storage }
     } else if status == errSecAuthFailed {
       // A failed match is not fallback authority. Only a confirmed OS lockout
       // may convert this failure into the explicit vault-credential path.
