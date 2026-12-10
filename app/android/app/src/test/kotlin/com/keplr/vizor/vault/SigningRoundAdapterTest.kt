@@ -363,6 +363,19 @@ class SigningRoundAdapterTest {
         }
     }
 
+    @Test fun aQuantumStorageKeyTheSeedDoesNotOwnReachesFlutterWithItsCause() {
+        val f = Fixture()
+        val review = f.reviewed()
+        var result: Result<Map<String, Any?>>? = null
+        f.protected.failure = VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
+        f.scheduler.drain()
+        val failure = result!!.exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED, failure.code)
+        assertEquals("vault_pq_transparent_not_owned", androidVaultChannelCode(failure.code))
+        assertEquals(0, f.native.displays)
+    }
+
     @Test fun onlyAHeldPublicKeyReviewIsReportedAsOne() {
         for (publicKeys in listOf(false, true)) {
             val f = Fixture(); f.native.publicKeys = publicKeys
