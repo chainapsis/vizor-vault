@@ -1905,6 +1905,7 @@ class AppController extends ChangeNotifier {
     } else {
       _resume?.complete();
       _resume = null;
+      _discardClosedSessionRequestNotice();
       if (!networkBusy &&
           !recoveryBusy &&
           !_inventoryAuthenticating &&
