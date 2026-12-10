@@ -11,6 +11,7 @@ import 'support/vault_icon_finders.dart';
 
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_text_action.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
@@ -2315,8 +2316,8 @@ void main() {
         await tester.ensureVisible(ignore);
         await tester.pumpAndSettle();
         final oldIgnore = tester
-            .widget<VaultButton>(
-              vaultControlAncestor<VaultButton>(
+            .widget<VaultTextAction>(
+              vaultControlAncestor<VaultTextAction>(
                 VaultSemanticIds.homeIgnoreConnectionWarning,
               ),
             )
