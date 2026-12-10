@@ -996,10 +996,11 @@ final class VaultTests: XCTestCase {
       bridge.testMultiWalletBackgroundLock = {}
       bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
       onMain { peer.configure(bridge, presenter: nil) }
-      let result = bridgeCall(peer, "vaultInventory", nil) as? FlutterError
+      let result = bridgeCall(peer, "readScreenLockAdvice", ["version": 1]) as? FlutterError
       XCTAssertEqual(result?.code, "vault_storage")
+      XCTAssertEqual(checks, Int(failedStage), "The selected ABI stage was actually reached")
       let checksAfterFailure = checks
-      XCTAssertEqual((bridgeCall(peer, "vaultInventory", nil) as? FlutterError)?.code, "vault_storage")
+      XCTAssertEqual((bridgeCall(peer, "readScreenLockAdvice", ["version": 1]) as? FlutterError)?.code, "vault_storage")
       XCTAssertEqual(checks, checksAfterFailure, "A failed transport cannot admit another call")
       onMain {
         XCTAssertTrue(bridge.testRecoveryAdmissionHasFault)
