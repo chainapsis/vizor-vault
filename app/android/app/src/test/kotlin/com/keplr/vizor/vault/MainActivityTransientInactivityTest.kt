@@ -214,13 +214,27 @@ class MainActivityTransientInactivityTest {
         f.owner.close()
         f.set("nativeScope", null)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
-        MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType)
+        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType)
             .apply { isAccessible = true }.invoke(f.activity, kind.enumConstants.single { it.toString() == "ACCOUNT" }, "ef".repeat(32), false)
-        f.set("accountDisplayId", "ef".repeat(32))
-        f.lifecycle("onPause")
-        val revoked = sent.single { it.method == "privacyRevoked" }
-        assertEquals("account", revoked.argument<String>("kind"))
-        assertEquals("ef".repeat(32), revoked.argument<String>("id"))
+        val root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }
+            .get(scope) as AndroidVaultStorageGate.Owner
+        try {
+            assertEquals(RustPrivateWork.CREDENTIAL, root.privateWork?.kind)
+            // exportAccount promotes the credential parent immediately before disclosure.
+            assertTrue(checkNotNull(root.privateWork).phase(PrivateWorkPhase.PRIVATE))
+            f.set("accountDisplayId", "ef".repeat(32))
+            f.lifecycle("onPause")
+            val revoked = sent.single { it.method == "privacyRevoked" }
+            assertEquals("account", revoked.argument<String>("kind"))
+            assertEquals("ef".repeat(32), revoked.argument<String>("id"))
+        } finally {
+            // No export worker was started; settle the synthetic disclosure's exact root.
+            MainActivity::class.java.getDeclaredMethod("finishScope", scope.javaClass,
+                Boolean::class.javaPrimitiveType, kotlin.jvm.functions.Function0::class.java)
+                .apply { isAccessible = true }.invoke(f.activity, scope, true, {})
+            assertFalse(root.isCurrent)
+            assertFalse(f.work.effects.hasWork)
+        }
     }
 
     @Test fun transientPauseKeepsTheExtraWordEntryAndStopClosesIt() {

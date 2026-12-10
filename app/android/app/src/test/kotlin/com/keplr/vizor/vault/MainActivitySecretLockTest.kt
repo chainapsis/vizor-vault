@@ -34,6 +34,7 @@ class MainActivitySecretLockTest {
     @org.junit.Before fun bindCurrentNativeBridgeShadow() {
         // A cached Kotlin singleton can retain a different test class's native shadow.
         LockTestDictionaryBridge.__staticInitializer__()
+        LockTestDictionaryBridge.resets = 0
         assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is LockTestDictionaryBridge)
     }
 
@@ -80,7 +81,29 @@ class MainActivitySecretLockTest {
             MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true }.setBoolean(activity, true)
             MainActivity::class.java.getDeclaredField("nativeVault\$delegate")
                 .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
+            // This fixture has no JNI. Inject the address owner's Rust boundary
+            // too; an unimplemented workFaults call must not invent a fault here.
+            val addresses = AndroidVaultAddressScan(coordinator, scheduler, { false }, { false },
+                { error("No address scan") }, { error("No address classification") },
+                { error("No address camera") }, {}, { 0 }, { _, _ -> }, {}, { 2 },
+                TestPrivateWork(), { error("No address root in this phrase fixture") })
+            MainActivity::class.java.getDeclaredField("addressScans\$delegate")
+                .apply { isAccessible = true }.set(activity, lazyOf(addresses))
+            assertFalse("The injected native boundary starts healthy", addresses.hasCleanupFault)
         }
+        fun reserveScope(kindName: String, id: String): Any {
+            val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
+            return MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                .invoke(activity, kind.enumConstants.single { it.toString() == kindName }, id, false)
+        }
+        fun finishScope(scope: Any) {
+            MainActivity::class.java.getDeclaredMethod("finishScope", scope.javaClass,
+                Boolean::class.javaPrimitiveType, kotlin.jvm.functions.Function0::class.java)
+                .apply { isAccessible = true }.invoke(activity, scope, true, {})
+        }
+        fun root(scope: Any) = scope.javaClass.getDeclaredField("owner")
+            .apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
         fun lifecycle(name: String) {
             work.retire(if (name == "onStop") PrivateWorkRetirement.BACKGROUND else PrivateWorkRetirement.INACTIVE)
             ReflectionHelpers.callInstanceMethod<Void>(activity, name)
@@ -622,6 +645,10 @@ class MainActivitySecretLockTest {
             assertFalse(renderer.owner.hasPrivateWork)
             assertFalse(coordinator.isBusy)
             assertEquals(2, attempts)
+            if (stop) assertEquals("The idle native session resets after background cleanup", 1,
+                LockTestDictionaryBridge.resets)
+            assertFalse("A verified reset must not poison later custody owners",
+                AndroidVaultStorageGate.process.hasCleanupFault)
         } finally {
             flow.close(); drain(); owner.close()
             LockTestDictionaryBridge.selectedCredential?.fill(0)
@@ -856,14 +883,17 @@ class MainActivitySecretLockTest {
     @Test fun temporaryInactivePreservesOperationButActualStopRevokesBothCredentialMethods() {
         for (method in WalletCredentialMethod.entries) {
             val f = Fixture()
-            // This synthetic phrase owner has no generic Rust session to reset after stop.
-            set(f.activity, "phraseStarting", true)
             assertFalse(AndroidVaultStorageGate.process.hasCleanupFault)
             org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
             org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
             var locks = 0; var cancellations = 0
             f.activity.lifecycleWalletLock = { locks++; true }
             val driver = CredentialOperationTestDriver()
+            val scope = f.reserveScope("PHRASE", driver.operation)
+            val root = f.root(scope)
+            val borrowed = root.acquireUse()
+            assertEquals(RustPrivateWork.CREDENTIAL, root.privateWork?.kind)
+            assertTrue(checkNotNull(root.privateWork).live)
             val registry = CredentialOperationRegistry(f.work.effects, { true }, {}, { _, _ -> },
                 { it(CredentialOperationReply.Attached) },
                 { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.RELEASED) })
@@ -879,6 +909,7 @@ class MainActivitySecretLockTest {
                 Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
             retire.invoke(f.activity, false, false)
             assertTrue(registry.hasPrivateWork)
+            assertTrue("The actual reveal credential parent survives transient inactivity", checkNotNull(root.privateWork).live)
             assertEquals(0, cancellations)
             f.work.retire(PrivateWorkRetirement.BACKGROUND)
             retire.invoke(f.activity, false, true)
@@ -886,8 +917,14 @@ class MainActivitySecretLockTest {
             f.scheduler.drain()
             assertEquals(1, cancellations)
             assertFalse(registry.hasPrivateWork)
+            assertFalse(checkNotNull(root.privateWork).live)
+            assertTrue("Retirement cannot attest the borrowed native resource drained", f.work.effects.hasWork)
             assertEquals(0, locks)
             assertFalse(AndroidVaultStorageGate.process.hasCleanupFault)
+            f.finishScope(scope)
+            assertTrue("The exact root still owes its borrowed use", f.work.effects.hasWork)
+            borrowed.close()
+            assertFalse(f.work.effects.hasWork)
         }
     }
 
@@ -896,14 +933,19 @@ class MainActivitySecretLockTest {
         val scan = UnifiedScanCoordinatorTest.Fixture(withCapture = false, queuedMain = true)
         set(f.activity, "cameraAdmissions", scan.cameras)
         set(f.activity, "unifiedScans\$delegate", lazyOf(scan.coordinator))
+        val scope = f.reserveScope("UNIFIED", scan.id)
+        scan.root.close() // Replace only this fixture's unused, independent root.
+        scan.root = f.root(scope)
+        assertEquals(RustPrivateWork.UNIFIED_SCAN, scan.root.privateWork?.kind)
         scan.start()
-        f.work.bind(RustPrivateWork.UNIFIED_SCAN, scan.root) { scan.coordinator.interrupt() }
         val retire = MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity",
             Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
         retire.invoke(f.activity, false, false)
+        assertTrue("The live exact root retains admission before preview mount", scan.cameras.hasOwner)
         f.work.retire(PrivateWorkRetirement.BACKGROUND)
         retire.invoke(f.activity, false, true)
         assertFalse(scan.coordinator.allowsCamera(scan.alias))
+        assertTrue("The queued stop still owes its exact never-started receipt", scan.cameras.hasOwner)
         scan.scheduler.drain()
         assertFalse(scan.coordinator.hasCleanupFault)
         assertEquals(1, scan.nativeCancelled)
@@ -1155,6 +1197,11 @@ class RecoveryFlutterBackShadow : org.robolectric.shadows.ShadowActivity() {
 /** Replaces only the native dictionary in this isolated view test. */
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class LockTestDictionaryBridge {
+    @Implementation fun call(payload: ByteArray): ByteArray {
+        check(payload.contentEquals("{\"op\":\"reset\"}".encodeToByteArray()))
+        resets++
+        return "{\"ok\":true}".encodeToByteArray()
+    }
     @Implementation fun walletCall(command:Int,input:ByteBuffer,length:Int):ByteArray {
         check(input.isDirect && length == when (command) { 10 -> 64; 21 -> 40; else -> 32 })
         val extra = when (command) {
@@ -1170,6 +1217,7 @@ class LockTestDictionaryBridge {
 
     @Implementation fun vaultDictionary(): ByteArray = SyntheticRecoveryNative().dictionary()
     companion object {
+        var resets = 0
         var selectedCredential: ByteArray? = null
         var selectedPresentation: ByteArray? = null
         @JvmStatic @Implementation fun __staticInitializer__() {
