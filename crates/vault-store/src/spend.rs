@@ -7,6 +7,7 @@ use vault_protocol::{ActionSignature, PoolId};
 #[cfg(test)]
 use vault_protocol::{RequestDigest, RequestId, ReviewHash, SigningResponse};
 
+use crate::inline_key_slot::InlineKeySlot;
 use crate::transparent_inputs::sign_transparent_inputs_prepared;
 #[cfg(test)]
 use crate::{derive_matching_spending_key, transparent_inputs::sign_transparent_inputs};
@@ -55,10 +56,12 @@ pub(crate) fn sign_revalidated_spend_prepared(
     validated: ValidatedSpend,
     keys: &crate::native_vault::PreparedOperationSigningKeys,
 ) -> Result<SignedSpend, SpendError> {
-    let sk = keys
-        .orchard_spending_key()
-        .map_err(|_| SpendError::SeedMismatch)?;
-    let ask = SpendAuthorizingKey::from(&sk);
+    let ask = {
+        let sk = keys
+            .orchard_spending_key()
+            .map_err(|_| SpendError::SeedMismatch)?;
+        InlineKeySlot::new(SpendAuthorizingKey::from(sk.as_ref()))
+    };
     let mut pczt =
         Pczt::parse(validated.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     pczt.resolve_fields()
@@ -79,7 +82,7 @@ pub(crate) fn sign_revalidated_spend_prepared(
     finish_revalidated_spend(
         validated,
         pczt,
-        &ask,
+        ask.as_ref(),
         transparent_signatures,
         sapling_signatures,
     )
@@ -110,9 +113,11 @@ fn sign_revalidated_spend(
     validated: ValidatedSpend,
     seed: &[u8],
 ) -> Result<SignedSpend, SpendError> {
-    let sk = derive_matching_spending_key(validated.account_context(), seed)
-        .map_err(|_| SpendError::SeedMismatch)?;
-    let ask = SpendAuthorizingKey::from(&sk);
+    let ask = {
+        let sk = derive_matching_spending_key(validated.account_context(), seed)
+            .map_err(|_| SpendError::SeedMismatch)?;
+        InlineKeySlot::new(SpendAuthorizingKey::from(sk.as_ref()))
+    };
     let mut pczt =
         Pczt::parse(validated.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     pczt.resolve_fields()
@@ -129,7 +134,13 @@ fn sign_revalidated_spend(
         .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
         None => Vec::new(),
     };
-    finish_revalidated_spend(validated, pczt, &ask, transparent_signatures, Vec::new())
+    finish_revalidated_spend(
+        validated,
+        pczt,
+        ask.as_ref(),
+        transparent_signatures,
+        Vec::new(),
+    )
 }
 
 fn finish_revalidated_spend(

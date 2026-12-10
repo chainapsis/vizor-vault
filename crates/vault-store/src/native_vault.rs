@@ -219,16 +219,17 @@ impl FreshVaultSigningContext {
         .map_err(|_| VaultError::DerivationFailed)?;
         let identity = material.process_viewing_identity_from_seed_and_keys(
             seed.as_slice(),
-            &orchard,
+            orchard.as_ref(),
             &transparent,
         )?;
-        if orchard::keys::FullViewingKey::from(&orchard).to_bytes() != identity.binding.orchard_fvk
+        if orchard::keys::FullViewingKey::from(orchard.as_ref()).to_bytes()
+            != identity.binding.orchard_fvk
         {
             return Err(VaultError::DerivationFailed);
         }
-        let orchard_sk = Box::new(Zeroizing::new(*orchard.to_bytes()));
-        // The dependency key is Copy and has no zeroizing Drop. Only the owned
-        // byte encoding above is within this crate's enforceable erase boundary.
+        let orchard_sk = Box::new(Zeroizing::new(*orchard.as_ref().to_bytes()));
+        // The dependency key is Copy without a zeroizing Drop; its slot erases
+        // the derived copy on return and the owned encoding above is retained.
         drop(material);
         Ok(Self {
             identity,
@@ -312,7 +313,7 @@ impl FreshVaultSigningContext {
         };
         let mut sapling = BTreeMap::new();
         if !scopes.is_empty() {
-            let external = crate::sapling_key_slot::SaplingKeySlot::new(
+            let external = crate::inline_key_slot::InlineKeySlot::new(
                 zcash_keys::keys::sapling::spending_key(
                     seed.as_slice(),
                     crate::coin_type(self.identity.binding.network),
@@ -333,7 +334,7 @@ impl FreshVaultSigningContext {
                         Box::new(Zeroizing::new(external.as_ref().expsk.to_bytes()))
                     }
                     SaplingKeyScope::Internal => {
-                        let internal = crate::sapling_key_slot::SaplingKeySlot::new(
+                        let internal = crate::inline_key_slot::InlineKeySlot::new(
                             external.as_ref().derive_internal(),
                         );
                         Box::new(Zeroizing::new(internal.as_ref().expsk.to_bytes()))
@@ -380,20 +381,21 @@ impl PreparedOperationSigningKeys {
     pub(crate) fn sapling_expanded_key(
         &self,
         scope: SaplingKeyScope,
-    ) -> Result<
-        crate::sapling_key_slot::SaplingKeySlot<sapling::keys::ExpandedSpendingKey>,
-        VaultError,
-    > {
+    ) -> Result<crate::inline_key_slot::InlineKeySlot<sapling::keys::ExpandedSpendingKey>, VaultError>
+    {
         let bytes = self
             .sapling
             .get(&scope)
             .ok_or(VaultError::DerivationFailed)?;
         sapling::keys::ExpandedSpendingKey::from_bytes(bytes.as_slice())
-            .map(crate::sapling_key_slot::SaplingKeySlot::new)
+            .map(crate::inline_key_slot::InlineKeySlot::new)
             .map_err(|_| VaultError::DerivationFailed)
     }
-    pub(crate) fn orchard_spending_key(&self) -> Result<orchard::keys::SpendingKey, VaultError> {
+    pub(crate) fn orchard_spending_key(
+        &self,
+    ) -> Result<crate::inline_key_slot::InlineKeySlot<orchard::keys::SpendingKey>, VaultError> {
         Option::from(orchard::keys::SpendingKey::from_bytes(**self.orchard_sk))
+            .map(crate::inline_key_slot::InlineKeySlot::new)
             .ok_or(VaultError::DerivationFailed)
     }
 
@@ -735,7 +737,7 @@ impl VaultMaterial {
             zip32::AccountId::ZERO,
         )
         .map_err(|_| VaultError::DerivationFailed)?;
-        self.account_export_from_keys(seed, &key, &transparent)
+        self.account_export_from_keys(seed, key.as_ref(), &transparent)
     }
 
     /// Preserves the unchanged protected-record integrity commitment. This
@@ -745,9 +747,11 @@ impl VaultMaterial {
         let key = crate::derive_spending_key(self.network, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
         let params = crate::network_params(self.network);
-        let ufvk = Ufvk::try_from_items(vec![Fvk::Orchard(FullViewingKey::from(&key).to_bytes())])
-            .map_err(|_| VaultError::DerivationFailed)?
-            .encode(&params.network_type());
+        let ufvk = Ufvk::try_from_items(vec![Fvk::Orchard(
+            FullViewingKey::from(key.as_ref()).to_bytes(),
+        )])
+        .map_err(|_| VaultError::DerivationFailed)?
+        .encode(&params.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
             .ok_or(VaultError::DerivationFailed)?;
         AccountExport::new(
@@ -849,7 +853,7 @@ impl VaultMaterial {
             zip32::AccountId::ZERO,
         )
         .map_err(|_| VaultError::DerivationFailed)?;
-        self.process_viewing_identity_from_seed_and_keys(seed, &orchard, &transparent)
+        self.process_viewing_identity_from_seed_and_keys(seed, orchard.as_ref(), &transparent)
     }
 
     fn process_viewing_identity_from_seed_and_keys(
@@ -1236,7 +1240,14 @@ mod tests {
         let keys = context
             .prepare_signing_keys(BTreeSet::new(), BTreeSet::new())
             .unwrap();
-        assert!(keys.orchard_spending_key().unwrap().to_bytes().as_slice() == orchard.as_slice());
+        assert!(
+            keys.orchard_spending_key()
+                .unwrap()
+                .as_ref()
+                .to_bytes()
+                .as_slice()
+                == orchard.as_slice()
+        );
         // SAFETY: The boxed context stays allocated and exclusively owned even
         // though its optional payloads were moved. Observe bytes through asm.
         let bytes = unsafe { crate::secret_memory::snapshot(address, length) };
