@@ -56,7 +56,7 @@ class MultiWalletInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         requestedCase = arguments?.getString("case") ?: "all"
-        check(requestedCase in setOf("all", "native-flow", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "temporary-cleanup"))
+        check(requestedCase in setOf("all", "native-flow", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "temporary-cleanup", "privacy-lock-epoch"))
         if (requestedCase == "actual-keystore-last-removal") {
             removalPhase = arguments?.getString("phase").also {
                 check(it in setOf("create", "remove", "reopen", "restore", "open-restored",
@@ -89,6 +89,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 "multi-wallet-phase3-${System.nanoTime()}"
             ).apply { mkdirs() }
             when (requestedCase) {
+                "privacy-lock-epoch" -> privacyLockEpoch()
                 "temporary-cleanup" -> actualFilesystemTemporaryCleanup()
                 "keystore-policy" -> realKeyStorePolicy()
                 "actual-keystore-flow" -> actualKeystoreFlow()
@@ -141,6 +142,51 @@ class MultiWalletInstrumentation : Instrumentation() {
     }
 
     private fun empty() = ByteArray(0)
+
+    /** Actual Rust/JNI adapters, with OS-safe facts and a deterministic 0..100 ms
+     * clock. This establishes epoch accounting, not OS authentication or pixels. */
+    private fun privacyLockEpoch() {
+        check(WalletNative.lock())
+        val failures = mutableListOf<String>()
+        for (background in listOf(false, true)) for (painted in listOf(false, true)) {
+            step = "privacy-lock-epoch-background-$background-painted-$painted"
+            var clock = 0L
+            val selection = SessionSelection(clock = { clock })
+            val privacy = AppPrivacyCoverGate(RustPrivacyTransitionDriver, { false }, {}, {}, {})
+            privacy.attach()
+            privacy.observeInventory(PrivacyInventory.OCCUPIED)
+            fun release(tuple: AppPrivacyTuple) = privacy.ready(tuple, { true }, { true }, { true }, { false })
+            check(release(checkNotNull(privacy.current)).status == AppPrivacyReadyStatus.RELEASED)
+            repeat(2) { attempt ->
+                clock = 0
+                val before = checkNotNull(privacy.current)
+                if (background) {
+                    selection.fence()
+                    privacy.selectionTransition(selectionRetired = true)
+                }
+                val lease = checkNotNull(selection.begin())
+                if (!painted) privacy.selectionTransition(selectionRetired = true)
+                clock = 50
+                check(selection.step(lease).status == 0 && selection.current(lease))
+                if (painted && !background) privacy.observeOperationSettlement(PrivacyInventory.OCCUPIED, true)
+                else privacy.observeInventory(PrivacyInventory.OCCUPIED)
+                val settled = checkNotNull(privacy.current)
+                if (settled.selectionEpoch != before.selectionEpoch + 1) {
+                    failures += "$step attempt=$attempt: ${before.selectionEpoch}->${settled.selectionEpoch}"
+                }
+                clock = 100
+                check(release(before).status == AppPrivacyReadyStatus.STALE)
+                check(checkNotNull(privacy.current).selectionEpoch == settled.selectionEpoch)
+                check(release(settled).status == AppPrivacyReadyStatus.RELEASED)
+                rows.put(JSONObject().put("name", step).put("attempt", attempt).put("pass", true)
+                    .put("beforeSelectionEpoch", before.selectionEpoch)
+                    .put("afterSelectionEpoch", settled.selectionEpoch).put("completionMs", 50)
+                    .put("lateReadyMs", clock).put("actualRustJni", true))
+            }
+            privacy.detach()
+        }
+        check(failures.isEmpty()) { failures.joinToString("; ") }
+    }
 
     private fun realKeyStorePolicy() {
         val noAuthAlias = "com.keplr.vizor.vault.e2e.multi-wallet.no-auth.${System.nanoTime()}"

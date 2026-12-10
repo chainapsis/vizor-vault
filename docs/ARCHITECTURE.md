@@ -272,6 +272,10 @@ State is `open|locked|empty|lockUnconfirmed|unavailable`, a native fact rather t
 a screen identifier. SelectionEpoch is a lock/selection privacy generation,
 not the Rust selection session. Lock/replacement/removal/custody-state transitions
 advance the privacy generation; a same-vault PIN change does not.
+Each managed Lock, explicit or background, advances selectionEpoch exactly once.
+Rust projects the existing Lock retirement epoch across pending, completion,
+executor retry and late frame acknowledgements; native reports do not recount it.
+An already-painted public Lock retains this accounting without installing a plate.
 
 The existing Rust viewing owner stores the privacy tuple, window context,
 attachment and removal permission. Native supplies storage-inventory and OS

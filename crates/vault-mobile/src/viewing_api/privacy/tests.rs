@@ -1,3 +1,4 @@
+use super::super::session::{SESSION_LOCK_CLAIM, SESSION_LOCK_FENCE, SESSION_LOCK_STEP};
 use super::*;
 
 fn number(value: &serde_json::Value, key: &str) -> u64 {
@@ -50,6 +51,7 @@ fn shared_event_sequences_match_tuple_and_native_packet_contract() {
                     state,
                     allowed,
                     candidate,
+                    None,
                 )
                 .unwrap();
             let actual = cover.result(reply, effects, allowed);
@@ -201,29 +203,49 @@ fn failed_permission_delivery_releases_only_its_exact_pending_os_effect() {
 #[test]
 fn overflow_keeps_the_native_plate_and_rejects_old_proof() {
     let mut cover = PrivacyCover::default();
-    cover.apply(BIND, ATTACH, State::Open, true, None).unwrap();
+    cover
+        .apply(BIND, ATTACH, State::Open, true, None, None)
+        .unwrap();
     let old = cover.current;
     cover.current.cover = MAX_EPOCH;
     let (_, effects) = cover
-        .apply(PROTECT, FORCE, State::Open, true, None)
+        .apply(PROTECT, FORCE, State::Open, true, None, None)
         .unwrap();
     assert_ne!(effects & INSTALL, 0);
     assert!(cover.held && cover.exhausted && !cover.attached);
     let (reply, _) = cover
-        .apply(READY, OS_SAFE | SURFACES_SAFE, State::Open, true, Some(old))
+        .apply(
+            READY,
+            OS_SAFE | SURFACES_SAFE,
+            State::Open,
+            true,
+            Some(old),
+            None,
+        )
         .unwrap();
     assert_eq!(reply as u32, Reply::Unsafe as u32);
     let mut cover = PrivacyCover::default();
-    cover.apply(BIND, ATTACH, State::Open, true, None).unwrap();
+    cover
+        .apply(BIND, ATTACH, State::Open, true, None, None)
+        .unwrap();
     let old = cover.current;
     cover.held = false;
     cover.serial = MAX_EPOCH;
-    let (reply, effects) = cover.apply(BIND, ATTACH, State::Open, true, None).unwrap();
+    let (reply, effects) = cover
+        .apply(BIND, ATTACH, State::Open, true, None, None)
+        .unwrap();
     assert_eq!(reply as u32, Reply::Unsafe as u32);
     assert_ne!(effects & INSTALL, 0);
     assert!(cover.held && cover.exhausted && !cover.attached);
     let (reply, _) = cover
-        .apply(READY, OS_SAFE | SURFACES_SAFE, State::Open, true, Some(old))
+        .apply(
+            READY,
+            OS_SAFE | SURFACES_SAFE,
+            State::Open,
+            true,
+            Some(old),
+            None,
+        )
         .unwrap();
     assert_eq!(reply as u32, Reply::Unsafe as u32);
 }
@@ -247,4 +269,114 @@ fn malformed_commands_do_not_change_a_valid_window_proof() {
     let snapshot = call(SNAPSHOT, current.owner, 0, None);
     assert_eq!(snapshot.cover_epoch, current.cover_epoch);
     assert_eq!(snapshot.selection_epoch, current.selection_epoch);
+}
+
+#[test]
+fn each_managed_lock_retires_privacy_selection_once_across_native_event_sequences() {
+    let _serial = crate::global_c_abi_test_guard();
+    use vault_store::native_vault::{VaultDraft, WORD_COUNT};
+    let mut words = Zeroizing::new([0_u16; WORD_COUNT]);
+    words[23] = 102;
+    let record = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
+        .unwrap()
+        .complete_restore()
+        .unwrap()
+        .protected_payload()
+        .unwrap();
+    let mut failures = Vec::new();
+    for (platform, painted, background) in [
+        ("ios", false, false),
+        ("ios", true, false),
+        ("android", false, false),
+        ("android", true, false),
+        ("ios", false, true),
+        ("ios", true, true),
+        ("android", false, true),
+        ("android", true, true),
+    ] {
+        crate::install_viewing_for_test(record.as_slice());
+        let open = call(BIND, 0, 2 | ATTACH, None);
+        assert_eq!(open.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            call(READY, open.owner, OS_SAFE | SURFACES_SAFE, Some(&open)).reply,
+            Reply::Remove as u32
+        );
+        assert_eq!(
+            call(
+                REMOVED,
+                open.owner,
+                OS_SAFE | SURFACES_SAFE | DID_REMOVE,
+                Some(&open)
+            )
+            .reply,
+            Reply::Released as u32
+        );
+        // A second Lock while already locked is still a distinct native request.
+        for attempt in 0..2 {
+            let before = call(SNAPSHOT, open.owner, 0, None);
+            if background {
+                assert_eq!(
+                    crate::vault_session_transition(SESSION_LOCK_FENCE, 0, 0).status,
+                    VaultNativeStatus::Ok
+                );
+                call(PROTECT, open.owner, SELECTION_RETIRED, None);
+            }
+            let claim = crate::vault_session_transition(SESSION_LOCK_CLAIM, 0, 0);
+            assert_eq!(claim.status, VaultNativeStatus::Ok);
+            if !painted {
+                let facts = if platform == "android" {
+                    SELECTION_RETIRED
+                } else {
+                    0
+                };
+                call(PROTECT, open.owner, facts, None);
+            }
+            assert_eq!(
+                crate::vault_session_transition(SESSION_LOCK_STEP, 50, claim.ticket).status,
+                VaultNativeStatus::Ok
+            );
+            let settled = call(
+                if painted && !background {
+                    SETTLE
+                } else if platform == "android" {
+                    OBSERVE
+                } else {
+                    PROTECT
+                },
+                open.owner,
+                2 | OS_SAFE | SURFACES_SAFE,
+                None,
+            );
+            assert_eq!(settled.state, State::Locked as u32);
+            if settled.selection_epoch != before.selection_epoch + 1 {
+                failures.push(format!(
+                    "{platform} painted={painted} background={background} attempt={attempt}: {} -> {}",
+                    before.selection_epoch, settled.selection_epoch
+                ));
+            }
+            let repeated = call(OBSERVE, open.owner, 2 | OS_SAFE | SURFACES_SAFE, None);
+            assert_eq!(repeated.selection_epoch, settled.selection_epoch);
+            // Delayed frame acknowledgements inside 100 ms cannot retire again.
+            call(READY, open.owner, OS_SAFE | SURFACES_SAFE, Some(&before));
+            assert_eq!(
+                call(SNAPSHOT, open.owner, 0, None).selection_epoch,
+                settled.selection_epoch
+            );
+            if settled.flags & HELD != 0 {
+                let permit = call(READY, open.owner, OS_SAFE | SURFACES_SAFE, Some(&settled));
+                assert_eq!(permit.reply, Reply::Remove as u32);
+                assert_eq!(
+                    call(
+                        REMOVED,
+                        open.owner,
+                        OS_SAFE | SURFACES_SAFE | DID_REMOVE,
+                        Some(&permit)
+                    )
+                    .reply,
+                    Reply::Released as u32
+                );
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("; "));
 }

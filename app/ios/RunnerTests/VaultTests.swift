@@ -7620,35 +7620,50 @@ final class VaultTests: XCTestCase {
   }
 
   func testExplicitWalletLockUsesGlobalCoverWithoutPublishingBackgroundRetirement() throws {
-    let (store, _, directory) = try actualMultiWalletStore()
-    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
-    let admission = IOSRustAdmission()
-    let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
-      admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
-    let peer = NativeBridgeTestMessenger()
-    peer.automaticPrivacyReady = false
-    let context = try privacyWindow(bridge, peer)
-    defer { onMain { context.close() } }
-    awaitPrivacyTuple(peer)
-    let old = try XCTUnwrap(onMainValue { peer.privacyTuple })
-    var retirements = 0
-    onMain {
-      XCTAssertEqual(peer.privacyReady(old)?["status"] as? String, "released")
-      peer.outbound = { if $0.method == "walletSelectionRetired" { retirements += 1 } }
+    for painted in [false, true] {
+      let (store, _, directory) = try actualMultiWalletStore()
+      defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+      let admission = IOSRustAdmission()
+      let sessions = FaultVaultSessions()
+      // Actual Rust C ABI, with a deterministic completion inside 100 ms.
+      // No synthetic session or privacy decision is substituted.
+      sessions.sessionTransitionOverride = { command, _, ticket in
+        vault_session_transition(command, command == 3 ? 50 : 0, ticket)
+      }
+      let bridge = NativeBridge(testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions,
+        testMultiWallet: store), admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+      let peer = NativeBridgeTestMessenger()
+      peer.automaticPrivacyReady = false
+      let context = try privacyWindow(bridge, peer)
+      defer { onMain { context.close() } }
+      awaitPrivacyTuple(peer)
+      let old = try XCTUnwrap(onMainValue { peer.privacyTuple })
+      let oldSelection = try XCTUnwrap(old["selectionEpoch"] as? NSNumber).int64Value
+      var retirements = 0
+      onMain {
+        XCTAssertEqual(peer.privacyReady(old)?["status"] as? String, "released")
+        peer.outbound = { if $0.method == "walletSelectionRetired" { retirements += 1 } }
+      }
+      let response = bridgeCall(peer, "lockVaultWallet", ["version": 1, "publicFramePainted": painted]) as? [String: Any]
+      XCTAssertEqual(response?["status"] as? String, "locked")
+      onMain {
+        XCTAssertEqual(retirements, 0, "An explicit caller must not retire its own in-flight Lock")
+        XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+        XCTAssertEqual(bridge.requiresPrivacyCover, !painted)
+        let stale = peer.privacyReady(old)
+        XCTAssertEqual(stale?["status"] as? String, "stale")
+        XCTAssertEqual(stale?["state"] as? String, "locked")
+        XCTAssertEqual((stale?["selectionEpoch"] as? NSNumber)?.int64Value, oldSelection + 1,
+          "Every explicit Lock advances selection once, painted=\(painted)")
+        XCTAssertEqual((peer.privacyReady(old)?["selectionEpoch"] as? NSNumber)?.int64Value, oldSelection + 1,
+          "Late Ready cannot retire the same Lock twice")
+        let current = stale!.filter { $0.key != "status" }
+        XCTAssertEqual(peer.privacyReady(current)?["status"] as? String, "released")
+        XCTAssertFalse(bridge.requiresPrivacyCover)
+      }
+      XCTAssertEqual(store.observation().state, .locked)
     }
-    let response = bridgeCall(peer, "lockVaultWallet", ["version": 1]) as? [String: Any]
-    XCTAssertEqual(response?["status"] as? String, "locked")
-    onMain {
-      XCTAssertEqual(retirements, 0, "An explicit caller must not retire its own in-flight Lock")
-      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
-      XCTAssertTrue(bridge.requiresPrivacyCover)
-      XCTAssertEqual(peer.privacyReady(old)?["status"] as? String, "stale")
-      XCTAssertEqual(peer.privacyTuple?["state"] as? String, "locked")
-      XCTAssertEqual(peer.privacyReady(peer.privacyTuple!)?["status"] as? String, "released")
-      XCTAssertFalse(bridge.requiresPrivacyCover)
-    }
-    XCTAssertEqual(store.observation().state, .locked)
   }
 
   func testProtectedDataReadinessResumesOnlyTheCurrentForegroundAfterRealLock() throws {

@@ -92,6 +92,29 @@ pub(super) struct SessionControl {
 }
 
 impl SessionControl {
+    /// The managed Lock's existing retirement epoch, including before its first
+    /// drain step. Retries share that epoch; a settled receipt must still match
+    /// the exact current selection. This is observation, never admission.
+    pub(super) fn privacy_lock_epoch(
+        &self,
+        generation: u64,
+        wallet_epoch: u64,
+    ) -> Result<Option<u64>, VaultNativeStatus> {
+        if self.lock_pending {
+            wallet_epoch
+                .checked_add(u64::from(!self.lock_bumped_epoch))
+                .map(Some)
+                .ok_or(VaultNativeStatus::Internal)
+        } else {
+            Ok(self
+                .lock_receipt
+                .filter(|(_, current_generation, current_epoch)| {
+                    *current_generation == generation && *current_epoch == wallet_epoch
+                })
+                .map(|_| wallet_epoch))
+        }
+    }
+
     pub(super) fn cleanup_faulted(&self) -> bool {
         self.cleanup_fault
     }

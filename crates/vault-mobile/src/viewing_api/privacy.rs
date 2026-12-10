@@ -112,6 +112,9 @@ pub(super) struct PrivacyCover {
     waiting: bool,
     release: Option<Tuple>,
     exhausted: bool,
+    // Projection of SessionControl's existing managed retirement epoch.
+    // Pending, completion, duplicate OS reports and executor retry are one Lock.
+    lock_epoch: Option<u64>,
 }
 
 impl Default for PrivacyCover {
@@ -130,6 +133,7 @@ impl Default for PrivacyCover {
             waiting: false,
             release: None,
             exhausted: false,
+            lock_epoch: None,
         }
     }
 }
@@ -190,6 +194,7 @@ impl PrivacyCover {
         next: State,
         policy_safe: bool,
         candidate: Option<Tuple>,
+        lock_epoch: Option<u64>,
     ) -> Result<(Reply, u32), VaultNativeStatus> {
         let os_safe = facts & (OS_SAFE | SURFACES_SAFE) == OS_SAFE | SURFACES_SAFE
             && facts & WORD_BORROW == 0;
@@ -205,6 +210,18 @@ impl PrivacyCover {
                 },
             ));
         }
+        if let Some(epoch) = lock_epoch
+            && self.lock_epoch != Some(epoch)
+        {
+            self.lock_epoch = Some(epoch);
+            self.release = None;
+            if !self.bump(true) {
+                return Ok((Reply::Unsafe, INSTALL));
+            }
+        }
+        // SessionControl accounts for a managed Lock once. Native state changes
+        // and redundant selection-retired facts must not count it again.
+        let retire = |value: bool| value && lock_epoch.is_none();
         match event {
             BIND => {
                 let Some(serial) = self
@@ -222,14 +239,18 @@ impl PrivacyCover {
                 self.owner = self.serial;
                 self.attached = facts & ATTACH != 0;
                 self.waiting = false;
-                let effects = self.protect(next, retired || changed && next != State::Open, true);
+                let effects = self.protect(
+                    next,
+                    retire(retired || changed && next != State::Open),
+                    true,
+                );
                 Ok((Reply::Snapshot, effects))
             }
             PROTECT => Ok((
                 Reply::Snapshot,
                 self.protect(
                     next,
-                    retired || changed && next != State::Open,
+                    retire(retired || changed && next != State::Open),
                     facts & FORCE != 0,
                 ),
             )),
@@ -242,7 +263,7 @@ impl PrivacyCover {
                     self.current.state = next;
                     Ok((Reply::Snapshot, if self.attached { PUBLISH } else { 0 }))
                 } else {
-                    let effects = self.protect(next, retired || changed, true);
+                    let effects = self.protect(next, retire(retired || changed), true);
                     Ok((Reply::Snapshot, effects))
                 }
             }
@@ -250,7 +271,8 @@ impl PrivacyCover {
                 // An already-active word/quiz scope is not an OS departure.
                 // Its read and surface guards still apply to Ready/Removed.
                 if self.held || facts & OS_SAFE == 0 || next.guidance() {
-                    let effects = self.protect(next, retired || next.guidance() && changed, true);
+                    let effects =
+                        self.protect(next, retire(retired || next.guidance() && changed), true);
                     Ok((Reply::Snapshot, effects))
                 } else {
                     if changed {
@@ -258,7 +280,7 @@ impl PrivacyCover {
                     }
                     // Already-painted public Lock may advance privacy generation
                     // without adding a plate or another frame dependency.
-                    if changed && next != State::Open && !self.bump(true) {
+                    if changed && next != State::Open && !self.bump(retire(true)) {
                         return Ok((Reply::Unsafe, INSTALL));
                     }
                     self.current.state = next;
@@ -269,7 +291,11 @@ impl PrivacyCover {
                 if !self.held {
                     return Ok((Reply::Snapshot, 0));
                 }
-                let effects = self.protect(next, retired || changed && next != State::Open, true);
+                let effects = self.protect(
+                    next,
+                    retire(retired || changed && next != State::Open),
+                    true,
+                );
                 // The OS plate is already installed; do not reenter word cleanup.
                 Ok((Reply::Snapshot, effects & !INSTALL))
             }
@@ -279,7 +305,7 @@ impl PrivacyCover {
                 }
                 if changed || os_safe && policy_safe {
                     self.waiting = false;
-                    let effects = self.protect(next, changed && next != State::Open, true);
+                    let effects = self.protect(next, retire(changed && next != State::Open), true);
                     Ok((Reply::Snapshot, effects))
                 } else {
                     Ok((Reply::Snapshot, 0))
@@ -293,7 +319,7 @@ impl PrivacyCover {
                     return Ok((Reply::Unsafe, 0));
                 }
                 if changed {
-                    let effects = self.protect(next, next != State::Open, true);
+                    let effects = self.protect(next, retire(next != State::Open), true);
                     return Ok((Reply::Stale, effects));
                 }
                 if candidate != Some(self.current) {
@@ -461,9 +487,16 @@ pub extern "C" fn vault_privacy_transition(
             state(&owner, owner.privacy_cover.inventory, facts)
         };
         let allowed = releasable(&owner, next);
+        let lock_epoch = if event == SNAPSHOT {
+            None
+        } else {
+            owner
+                .session_control
+                .privacy_lock_epoch(owner.generation, owner.wallet_epoch)?
+        };
         let (reply, effects) = owner
             .privacy_cover
-            .apply(event, facts, next, allowed, candidate)?;
+            .apply(event, facts, next, allowed, candidate, lock_epoch)?;
         Ok(owner.privacy_cover.result(reply, effects, allowed))
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))
