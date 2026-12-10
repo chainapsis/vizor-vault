@@ -97,6 +97,16 @@ class CredentialWorkCompletionTest {
         assertTrue(WorkLogObserver.observed.isEmpty())
     }
 
+    @Test fun quantumStorageAccountQrReachesTheAccountRevealStartOnlyAsACredentialOperation() {
+        // Routed to the account reveal parser: a malformed id is refused before admission.
+        assertEquals(listOf("invalid_argument"), send("revealQuantumSafeAccount",
+            mapOf("operation" to operation, "version" to 1, "id" to "zz")))
+        // Without its credential operation it is never admitted.
+        assertEquals(listOf("invalid_argument"), send("revealQuantumSafeAccount",
+            mapOf("version" to 1, "id" to "a".repeat(64))))
+        assertTrue(WorkLogObserver.observed.isEmpty())
+    }
+
     @Test fun directPurposeCompletionIsObservedBeforeItsDoneEnvelope() {
         val replies = start()
         val result = checkNotNull(WorkActivity.pending) { "Native admission refused: $replies" }

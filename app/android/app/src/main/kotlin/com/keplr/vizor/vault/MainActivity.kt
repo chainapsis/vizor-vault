@@ -2343,7 +2343,7 @@ open class MainActivity : FlutterActivity() {
                 if (handleExperimentalSettingCall(call, result)) return@setMethodCallHandler
                 if (!oneTimeVerification.bootstrap() &&
                     (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress",
-                        "revealQuantumSafeAddress"))) {
+                        "revealQuantumSafeAddress", "revealQuantumSafeAccount"))) {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }
@@ -2507,7 +2507,7 @@ open class MainActivity : FlutterActivity() {
                         }
                         result.error("invalid_argument", "Invalid response frame.", null)
                     }
-                    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress" -> {
+                    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount" -> {
                         val id = AccountReveal.parse(call.arguments)
                         when {
                             id == null -> result.error("invalid_argument", "Invalid account reveal.", null)
@@ -2521,7 +2521,8 @@ open class MainActivity : FlutterActivity() {
                                     "revealReceiveAddress" ->
                                         nativeVault.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS, completion)
                                     // Same owner, id, lifetime and concealment; a fresh protected read.
-                                    else -> nativeVault.revealPqReceiveAddress(id, completion)
+                                    "revealQuantumSafeAddress" -> nativeVault.revealPqReceiveAddress(id, completion)
+                                    else -> nativeVault.revealPqAccountQr(id, completion)
                                 }
                             }
                         }

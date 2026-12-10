@@ -59,6 +59,64 @@ class AccountRevealObservationOwnerTest {
         assertTrue(packet.all { it == 0.toByte() })
     }
 
+    @Test fun quantumStorageAccountQrStatusesKeepTheSigningRefusalsAndEraseEveryPacket() {
+        val cases = mapOf(
+            1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
+            4 to VaultFailureCode.BUSY, 7 to VaultFailureCode.UNAVAILABLE, 8 to VaultFailureCode.SIGNING_FAILED,
+            9 to VaultFailureCode.STORAGE, 10 to VaultFailureCode.NATIVE, 11 to VaultFailureCode.NETWORK_MISMATCH,
+            14 to VaultFailureCode.UNAVAILABLE, 15 to VaultFailureCode.UNAVAILABLE,
+            31 to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
+        )
+        for ((status, code) in cases) {
+            val packet = ByteBuffer.allocate(4).putInt(status).array()
+            assertEquals(code, assertThrows(VaultFailure::class.java) { AccountReveal.consumePqAccountQr(packet) }.code)
+            assertTrue(packet.all { it == 0.toByte() })
+        }
+        // A refusal carries no body; success needs an account display that carries the keys.
+        val withoutKeys = String(syntheticPqAccountQrDisplay()).replace(",\"quantumStorage\":true}", "}")
+        val displays = listOf(withoutKeys, withoutKeys.dropLast(1) + ",\"quantumStorage\":false}",
+            withoutKeys.dropLast(1) + ",\"quantumStorage\":true} ", String(syntheticPqAddressDisplay()),
+            "{\"ok\":true,\"kind\":\"receiveAddress\",\"quantumStorage\":true}")
+        for (packet in listOf(ByteBuffer.allocate(5).putInt(31).array(), ByteArray(4), ByteArray(3)) +
+            displays.map { ByteBuffer.allocate(4).putInt(0).array() + it.encodeToByteArray() }) {
+            assertEquals(VaultFailureCode.NATIVE,
+                assertThrows(VaultFailure::class.java) { AccountReveal.consumePqAccountQr(packet) }.code)
+            assertTrue(packet.all { it == 0.toByte() })
+        }
+        // Nor is it ever taken as the Quantum-Safe address.
+        val accountPacket = ByteBuffer.allocate(4).putInt(0).array() + syntheticPqAccountQrDisplay()
+        assertEquals(VaultFailureCode.NATIVE,
+            assertThrows(VaultFailure::class.java) { AccountReveal.consumePqReceiveAddress(accountPacket) }.code)
+        val display = syntheticPqAccountQrDisplay()
+        val packet = ByteBuffer.allocate(4 + display.size).putInt(0).put(display).array()
+        assertArrayEquals(display, AccountReveal.consumePqAccountQr(packet))
+        assertTrue(packet.all { it == 0.toByte() })
+    }
+
+    @Test fun quantumStorageAccountQrIsStoredForReadAccountRevealAndEndsOnClose() {
+        for (closeFirst in listOf(false, true)) {
+            val engine = Any()
+            val owner = AccountRevealObservationOwner(id, engine, { true }, { 10L })
+            owner.completed(value(syntheticPqAccountQrDisplay()), AndroidQrLifetime.Untimed)
+            val retained = AccountRevealObservationOwner::class.java.getDeclaredField("display")
+                .apply { isAccessible = true }.get(owner) as ByteArray
+            if (closeFirst) {
+                owner.close()
+                assertTrue(retained.all { it == 0.toByte() })
+                assertEquals(VaultFailureCode.CANCELLED,
+                    assertThrows(VaultFailure::class.java) { owner.read(engine) }.code)
+            } else {
+                val reply = owner.read(engine)
+                assertEquals(setOf("version", "id", "display", "lifetime"), reply.keys)
+                assertEquals(mapOf("kind" to "untimed"), reply["lifetime"])
+                assertArrayEquals(syntheticPqAccountQrDisplay(), reply["display"] as ByteArray)
+                (reply["display"] as ByteArray).fill(0)
+                assertThrows(VaultFailure::class.java) { owner.read(engine) }
+                owner.close()
+            }
+        }
+    }
+
     @Test fun quantumSafeDisplayIsStoredForReadAccountRevealAndEndsOnClose() {
         for (closeFirst in listOf(false, true)) {
             val engine = Any()

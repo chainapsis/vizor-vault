@@ -1222,6 +1222,9 @@ class AndroidMultiWalletStoreTest {
         assertEquals(0, fixture.wallet.authorizedSelectedReads)
         assertEquals(0, fixture.wallet.selectedReadCalls)
         assertEquals(0, fixture.native.roundFinishes)
+        // The shielded-only account QR never derives keys from the seed.
+        assertEquals(0, fixture.native.pqAccountQrCalls)
+        assertEquals(0, fixture.native.pqAddressCalls)
         fixture.close()
     }
 
@@ -1304,6 +1307,88 @@ class AndroidMultiWalletStoreTest {
             } finally { prepared.close(); lifetime.cancel(ticket) }
             assertEquals(1, fixture.native.pqAddressCalls)
             assertTrue(fixture.native.pqAddressPackets.single().all { it == 0.toByte() })
+            fixture.close()
+        }
+    }
+
+    @Test fun quantumStorageAccountQrIsAPurposeSixReadBoundToTheRevealIdAndClearsTheRecord() {
+        val fixture = fixture(); fixture.installRootAndDocument()
+        val operation = ByteArray(32) { 0x48 }
+        val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+        val prepared = fixture.store.preparePqAccountQr(operation)
+        try {
+            expect(VaultFailureCode.INVALID_INPUT) {
+                (prepared as VaultProtectedRead).finish(null, lifetime, ticket)
+            }
+            assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
+            prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                assertEquals(0, fixture.wallet.selectedReadCalls)
+                assertEquals(0, fixture.native.pqAccountQrCalls)
+                val display = attempt.commit(lifetime, ticket)
+                assertArrayEquals(syntheticPqAccountQrDisplay(), display)
+                display.fill(0)
+            }
+        } finally { prepared.close(); lifetime.cancel(ticket) }
+        assertArrayEquals(byteArrayOf(6) + operation, fixture.wallet.lastSelectedIntent)
+        assertEquals(1, fixture.wallet.authorizedSelectedReads)
+        assertEquals(1, fixture.native.pqAccountQrCalls)
+        assertEquals("Purpose 6 never reaches the address derivation", 0, fixture.native.pqAddressCalls)
+        assertTrue("The record reached Rust only in a direct buffer", fixture.native.pqAccountQrRecordsMatched)
+        assertTrue(fixture.native.pqAccountQrBuffers.single().isDirect)
+        val cleared = ByteArray(fixture.native.pqAccountQrBuffers.single().capacity())
+        fixture.native.pqAccountQrBuffers.single().duplicate().apply { clear() }.get(cleared)
+        assertTrue(cleared.all { it == 0.toByte() })
+        assertTrue(fixture.native.pqAccountQrPackets.single().all { it == 0.toByte() })
+        assertEquals(0, fixture.native.roundFinishes)
+        fixture.close()
+    }
+
+    @Test fun quantumStorageAccountQrRefusalsKeepTheirCauseAndEraseThePacket() {
+        fun success(display: String) =
+            ByteBuffer.allocate(4).putInt(0).array() + display.encodeToByteArray()
+        val withoutKeys = String(syntheticPqAccountQrDisplay()).replace(",\"quantumStorage\":true}", "}")
+        val cases = listOf(
+            ByteBuffer.allocate(4).putInt(31).array() to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
+            ByteBuffer.allocate(4).putInt(11).array() to VaultFailureCode.NETWORK_MISMATCH,
+            ByteBuffer.allocate(4).putInt(3).array() to VaultFailureCode.BINDING_MISMATCH,
+            ByteBuffer.allocate(4).putInt(15).array() to VaultFailureCode.UNAVAILABLE,
+            // Success is only an account display that says it carries the keys.
+            success(withoutKeys) to VaultFailureCode.NATIVE,
+            success(withoutKeys.dropLast(1) + ",\"quantumStorage\":false}") to VaultFailureCode.NATIVE,
+            success(String(syntheticPqAddressDisplay())) to VaultFailureCode.NATIVE,
+        )
+        for ((packet, code) in cases) {
+            val fixture = fixture(); fixture.installRootAndDocument()
+            fixture.native.pqAccountQrPacketOverride = packet
+            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+            val prepared = fixture.store.preparePqAccountQr(ByteArray(32) { 0x49 })
+            try {
+                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                    expect(code) { attempt.commit(lifetime, ticket) }
+                }
+            } finally { prepared.close(); lifetime.cancel(ticket) }
+            assertEquals(1, fixture.native.pqAccountQrCalls)
+            assertTrue(fixture.native.pqAccountQrPackets.single().all { it == 0.toByte() })
+            fixture.close()
+        }
+    }
+
+    @Test fun eachQuantumSafeReadIsBoundToItsOwnPurposeAndReachesOnlyItsOwnDerivation() {
+        val operation = ByteArray(32) { 0x4a }
+        for (accountQr in listOf(false, true)) {
+            val fixture = fixture(); fixture.installRootAndDocument()
+            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+            val prepared = if (accountQr) fixture.store.preparePqAccountQr(operation)
+                else fixture.store.preparePqReceiveAddress(operation)
+            try {
+                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                    attempt.commit(lifetime, ticket).fill(0)
+                }
+            } finally { prepared.close(); lifetime.cancel(ticket) }
+            // The one-use grant names the purpose, so neither read's grant is the other's.
+            assertArrayEquals(byteArrayOf(if (accountQr) 6 else 5) + operation, fixture.wallet.lastSelectedIntent)
+            assertEquals(if (accountQr) 1 else 0, fixture.native.pqAccountQrCalls)
+            assertEquals(if (accountQr) 0 else 1, fixture.native.pqAddressCalls)
             fixture.close()
         }
     }

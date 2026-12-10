@@ -44,7 +44,8 @@ internal class CredentialWorkMessenger(
     companion object {
         val starts = setOf("vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
             "launchVaultPasscodeChange", "launchPhraseView", "revealAccount", "revealReceiveAddress",
-            "revealQuantumSafeAddress", "launchVaultRetirement", "finishSharedSpend", "continueSetupFlow", "networkSwitch")
+            "revealQuantumSafeAddress", "revealQuantumSafeAccount", "launchVaultRetirement", "finishSharedSpend",
+            "continueSetupFlow", "networkSwitch")
         private val bounded = starts + setOf("readAccountReveal")
     }
 }

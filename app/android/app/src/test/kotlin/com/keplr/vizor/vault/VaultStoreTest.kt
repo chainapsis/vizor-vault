@@ -23,6 +23,12 @@ internal fun syntheticPqAddressDisplay(): ByteArray = (
         "\"frame\":{\"size\":21,\"modules\":\"${"01".repeat(220)}1\"}}"
     ).encodeToByteArray()
 
+/** Rust's account display for a QR that carries Quantum storage keys; the frame is a placeholder. */
+internal fun syntheticPqAccountQrDisplay(): ByteArray = (
+    "{\"ok\":true,\"kind\":\"account\",\"protocolVersion\":2,\"network\":\"testnet\",\"accountIndex\":0," +
+        "\"frames\":[{\"size\":21,\"modules\":\"${"01".repeat(220)}1\"}],\"coarserFrames\":[[],[]]," +
+        "\"quantumStorage\":true}"
+    ).encodeToByteArray()
 
 private fun ByteBuffer.zeroedDirectBuffer(): Boolean {
     if (!isDirect) return false
@@ -393,6 +399,20 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         bytes.fill(0)
         pqAddressBuffers.add(payload)
         return (pqAddressPacketOverride?.copyOf() ?: packet(syntheticPqAddressDisplay())).also(pqAddressPackets::add)
+    }
+    var pqAccountQrCalls = 0
+    var pqAccountQrRecordsMatched = true
+    var pqAccountQrPacketOverride: ByteArray? = null
+    val pqAccountQrPackets = mutableListOf<ByteArray>()
+    val pqAccountQrBuffers = mutableListOf<ByteBuffer>()
+    override fun pqAccountQr(payload: ByteBuffer): ByteArray {
+        pqAccountQrCalls++
+        val bytes = ByteArray(payload.remaining()).also(payload.duplicate()::get)
+        pqAccountQrRecordsMatched = pqAccountQrRecordsMatched && payload.isDirect && bytes.contentEquals(expected)
+        bytes.fill(0)
+        pqAccountQrBuffers.add(payload)
+        return (pqAccountQrPacketOverride?.copyOf() ?: packet(syntheticPqAccountQrDisplay()))
+            .also(pqAccountQrPackets::add)
     }
     var viewingReady = false
     var viewingPrepares = 0

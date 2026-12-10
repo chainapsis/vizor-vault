@@ -105,6 +105,9 @@ internal interface VaultProtectedStore {
     /** A fresh purpose-5 read whose commit returns only the Quantum-Safe address display. */
     fun preparePqReceiveAddress(operation: ByteArray): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+    /** A fresh purpose-6 read whose commit returns only the account QR display with Quantum storage keys. */
+    fun preparePqAccountQr(operation: ByteArray): VaultSelectedAuthorization =
+        throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     fun prepareNetworkSwitchAuthorization(token: ByteArray): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     fun preparePhraseReveal(handle: ByteArray): VaultProtectedRead
