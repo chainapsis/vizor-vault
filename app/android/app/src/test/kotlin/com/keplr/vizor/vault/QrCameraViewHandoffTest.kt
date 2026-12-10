@@ -289,6 +289,10 @@ class QrCameraViewHandoffTest {
             assertEquals(writes, hardware.writes.size)
             assertEquals(TorchState.OFF, hardware.state.value)
             f.focus(true)
+            assertTrue("Focus return still waits for the global public-frame proof", f.privacy.held)
+            assertEquals(before, f.torchStates())
+            assertEquals("camera_inactive", f.requestTorch(true))
+            assertEquals("released", f.readyPrivacy().fields()["status"])
             val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
             assertEquals("Flutter resumes after focus returns; native reports again",
                 before + listOf(off), f.torchStates())
@@ -308,6 +312,10 @@ class QrCameraViewHandoffTest {
             f.focus(true)
             assertTrue(f.torchStates().isEmpty())
             f.stream.value = PreviewView.StreamState.STREAMING
+            assertTrue("The streaming frame is concealed until the global cover releases", f.messages.isEmpty())
+            assertEquals("camera_inactive", f.requestTorch(true))
+            assertEquals("released", f.readyPrivacy().fields()["status"])
+            assertEquals(listOf("firstVideoFrame"), f.messages.filter { it.method == "firstVideoFrame" }.map { it.method })
             val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
             assertEquals(listOf(off), f.torchStates())
             assertNull(f.requestTorch(true))
@@ -324,11 +332,15 @@ class QrCameraViewHandoffTest {
             f.focus(true)
             f.focus(false)
             f.stream.value = PreviewView.StreamState.STREAMING
-            assertEquals(listOf("firstVideoFrame"), f.messages.map { it.method })
+            assertTrue("The global cover also conceals first-frame metadata", f.messages.isEmpty())
             assertEquals("camera_inactive", f.requestTorch(true))
             assertFalse(hardware.writes.contains(true))
             assertTrue(f.torchStates().isEmpty())
             f.focus(true)
+            assertTrue(f.messages.isEmpty())
+            assertEquals("camera_inactive", f.requestTorch(true))
+            assertEquals("released", f.readyPrivacy().fields()["status"])
+            assertEquals(listOf("firstVideoFrame"), f.messages.filter { it.method == "firstVideoFrame" }.map { it.method })
             val off = mapOf("version" to 1, "viewId" to 5, "available" to true, "enabled" to false)
             assertEquals(listOf(off), f.torchStates())
             assertNull(f.requestTorch(true))
@@ -352,6 +364,23 @@ class QrCameraViewHandoffTest {
             f.observeTorch()
             f.stream.value = PreviewView.StreamState.STREAMING
             f.activityField("isForeground", false)
+            assertEquals("camera_inactive", f.requestTorch(true))
+            assertFalse(hardware.writes.contains(true))
+        }
+    }
+
+    @Test fun coverReleaseCannotPublishTheStreamingFrameOfAReplacedCaptureOwner() {
+        PreviewFixture().use { f ->
+            val hardware = TorchCamera()
+            f.viewField("camera", hardware.camera)
+            f.observeTorch()
+            f.focus(false)
+            f.stream.value = PreviewView.StreamState.STREAMING
+            assertTrue(f.messages.isEmpty())
+            f.installScope(2)
+            f.focus(true)
+            assertEquals("released", f.readyPrivacy().fields()["status"])
+            assertTrue("A cover release cannot renew a stale capture", f.messages.isEmpty())
             assertEquals("camera_inactive", f.requestTorch(true))
             assertFalse(hardware.writes.contains(true))
         }
