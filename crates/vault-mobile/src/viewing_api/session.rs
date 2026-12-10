@@ -97,7 +97,16 @@ impl SessionControl {
         if self.executor.is_some() || self.close.is_some() || !self.admissions.is_empty() {
             return false;
         }
-        *self = Self::default();
+        // Old native callbacks can outlive their XCTest scope. Never recycle
+        // a ticket or transition revision into a later independent fixture.
+        let serial = self.serial;
+        let revision = self.revision;
+        *self = Self {
+            serial,
+            revision,
+            ..Self::default()
+        };
+        self.touch();
         true
     }
 
