@@ -1,5 +1,11 @@
 //! Shared mobile request owner and separate JSON/direct-native boundaries.
 
+#[cfg(all(
+    feature = "native-test-isolation",
+    not(all(target_os = "ios", target_abi = "sim"))
+))]
+compile_error!("native-test-isolation is restricted to the iOS Simulator test host");
+
 mod address_api;
 mod branch_admission;
 mod display;

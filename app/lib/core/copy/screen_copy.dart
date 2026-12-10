@@ -382,6 +382,8 @@ abstract final class ScreenCopy {
   static const next = 'Next';
   static const nextFrame = 'Next frame';
   static const flashlight = 'Flashlight';
+  static const scanFlashlightHint = 'Tap for light';
+  static const scanFlashlightHintOn = 'Tap to turn off';
   static const qrCameraPreview = 'QR scanner camera preview';
   static const qrCameraHint = 'Keep the full QR code inside the camera frame.';
   static const cameraRequiresMobile = 'Camera requires Android or iOS.';
@@ -651,7 +653,6 @@ abstract final class ScreenCopy {
   static const cameraSettingsGuidance =
       'Vault only reads QR codes from Vizor. Turn on Camera for Vizor Vault in Settings.';
   static const backToHomeAfterScan = 'Back to home';
-  static const scanSigningSafety = 'Nothing is signed until you slide.';
   static const restartVault = 'Restart Vizor Vault';
   static const walletAccessUnavailable = 'Wallet access unavailable';
   static const requestExceedsLimits = 'Request exceeds supported limits';

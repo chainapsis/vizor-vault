@@ -74,6 +74,9 @@ class MainActivityQuizHandoffTest {
             privacy = (get("appPrivacyCover\$delegate") as Lazy<*>).value as AppPrivacyCover
             var tuple: AppPrivacyTuple? = null
             privacy.bind(engine) { tuple = it }
+            // A bound callback publishes only after the real host-window attach.
+            privacy.attach(engine) {}
+            shadowOf(Looper.getMainLooper()).idle()
             assertEquals(AppPrivacyReadyStatus.RELEASED,
                 (privacy.ready(engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
             val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }

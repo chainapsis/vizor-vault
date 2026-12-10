@@ -363,7 +363,8 @@ void main() {
     r.app.onLifecycle(AppLifecycleState.paused);
     await t.pump();
     expect(r.app.settingsAccountNamePresentation, isNull);
-    expect(find.byType(SettingsScreen), findsNothing);
+    // Approved grace behaviour retains public Settings while invalidating stale reads.
+    expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.text('Main'), findsNothing);
     r.app.onLifecycle(AppLifecycleState.detached);
     await t.pump();
@@ -462,7 +463,8 @@ void main() {
       await r.finish(t, read);
       expect(r.app.settingsAccountNamePresentation, isNull);
       expect(r.app.accountNameAvailable, isFalse);
-      expect(find.byType(SettingsScreen), findsNothing);
+      // A stale name must stay discarded even though approved grace navigation keeps Settings.
+      expect(find.byType(SettingsScreen), findsOneWidget);
       expect(find.text('Stale'), findsNothing);
       expect(find.text('Main'), findsNothing);
     },

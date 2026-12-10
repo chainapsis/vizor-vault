@@ -447,6 +447,38 @@ fn switch_joins_a_close_without_fault_or_replacing_the_switch_ticket() {
 }
 
 #[test]
+fn absent_hidden_close_never_waits_for_or_faults_a_retryable_lock() {
+    for pending_lock in [false, true] {
+        let _global = crate::global_c_abi_test_guard();
+        let permit = call(SESSION_ADMISSION_BEGIN, 0, 0).ticket;
+        let lock = pending_lock.then(|| lock_claim(0));
+        let close = call(SESSION_CLOSE_REQUEST, 1, 0);
+        assert_eq!(close.status, VaultNativeStatus::Ok);
+        assert_eq!(close.changed, 0);
+        assert_ne!(close.ticket, 0);
+        assert_eq!(close.flags & SESSION_CLOSE_PENDING, 0);
+        assert_eq!(
+            call(SESSION_CLOSE_STEP, DRAIN_BUDGET_MS + 2, close.ticket).status,
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(call(SESSION_STATE, 0, 0).flags & SESSION_CLEANUP_FAULT, 0);
+        if let Some(lock) = lock {
+            assert_eq!(
+                call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+                VaultNativeStatus::Expired
+            );
+        }
+        assert_eq!(
+            call(SESSION_ADMISSION_END, DRAIN_BUDGET_MS + 3, permit).status,
+            VaultNativeStatus::Ok
+        );
+        let retry = lock_claim(DRAIN_BUDGET_MS + 4);
+        drain_lock(retry, DRAIN_BUDGET_MS + 5);
+        assert_eq!(call(SESSION_STATE, 0, 0).flags & SESSION_CLEANUP_FAULT, 0);
+    }
+}
+
+#[test]
 fn lock_expiry_keeps_a_retryable_fence_but_close_failure_is_sticky() {
     let _global = crate::global_c_abi_test_guard();
     let permit = call(SESSION_ADMISSION_BEGIN, 0, 0).ticket;

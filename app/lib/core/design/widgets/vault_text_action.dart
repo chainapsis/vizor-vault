@@ -37,12 +37,12 @@ class VaultTextAction extends StatelessWidget {
     child: TextButton(
       onPressed: busy ? null : onPressed,
       style: TextButton.styleFrom(
-        minimumSize: const Size(0, 44),
+        minimumSize: const Size(0, 54),
         foregroundColor: context.colors.ink,
         disabledForegroundColor: busy && onPressed != null
             ? context.colors.ink
             : null,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
       ),
       child: Row(
         mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,

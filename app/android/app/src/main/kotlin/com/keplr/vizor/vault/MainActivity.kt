@@ -327,7 +327,8 @@ open class MainActivity : FlutterActivity() {
     private var sessionLockTask: SessionSelection.Lease? = null
     private fun showWalletLockFailureGuidance() {
         launchDrawHold?.close()
-        appPrivacyCover.selectionTransition()
+        appPrivacyCover.safeReturn()
+        if (credentialOperationChannel != null) publishSessionState()
     }
 
     private var sessionDeliveryFailed = false
@@ -411,7 +412,10 @@ open class MainActivity : FlutterActivity() {
                 sessionLockTask = null
                 if (result.status == 0) {
                     if (sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-                } else if (result.status != 15) showWalletLockFailureGuidance()
+                } else if (result.status != 15) {
+                    showWalletLockFailureGuidance()
+                    if (result.status == 5 && isForeground) retryWalletLockOnForeground()
+                }
             }
         }
     }
@@ -2087,9 +2091,13 @@ open class MainActivity : FlutterActivity() {
         // Word/native cleanup may fail after its credential child already settled.
         // Recheck the native fault before accepting any later public-frame proof.
         if (custodyFault) appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
+        val wasHeld = appPrivacyCover.held
         val reply = appPrivacyCover.ready(engine, tuple)
-        if (reply is CredentialOperationReply.Privacy && reply.status == AppPrivacyReadyStatus.RELEASED)
+        if (reply is CredentialOperationReply.Privacy && reply.status == AppPrivacyReadyStatus.RELEASED) {
             accountHandler.post { if (credentialFlutterEngine === engine) phraseAuthorizationReady?.invoke() }
+            // Torch state is not published while covered; report it once the preview returns.
+            if (wasHeld) accountHandler.post { currentCapture?.republishTorch() }
+        }
         return reply
     }
 
@@ -2940,10 +2948,10 @@ open class MainActivity : FlutterActivity() {
     override fun onPause() {
         launchDrawHold?.close()
         homePresentationEffects?.pause()
-        autoLockOwner?.pause()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
         if (!cameraPermissionTransition) cameraPermission.background()
         retirePrivateForInactivity(cameraPermissionTransition, stopped = false)
+        autoLockOwner?.pause()
         super.onPause()
     }
 
@@ -2996,8 +3004,20 @@ open class MainActivity : FlutterActivity() {
         }
         // A retained scan keeps its camera admission; frame intake stays closed until foreground.
         val retainedCamera = unifiedScans.hasOwner || transient && sharedSpends.hasOwner
-        if (!retainedCamera) cameraAdmissions.invalidate()?.invoke()
+        if (retainedCamera) currentCapture?.pauseTorch()
+        else cameraAdmissions.invalidate()?.invoke()
         if (!ownedReview && !preserveNativeVault) resetNativeSession()
+    }
+
+    /**
+     * A focus-only interval, such as a notification shade that does not pause the
+     * Activity, still covers the scan in Flutter. Turn a lit torch off as for
+     * transient inactivity and report its state when focus returns.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) currentCapture?.pauseTorch()
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) currentCapture?.republishTorch()
     }
 
     override fun onUserLeaveHint() {

@@ -1966,7 +1966,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           finish(["version": 1, "status": "locked"])
         } else {
           self.privacyCover.require(republish: true)
-          let code = closed.status == 5 ? "vault_expired" : "vault_storage"
+          let code = closed.status == 5 ? "vault_busy" : "vault_storage"
           finish(Self.flutterError(code: code, message: "Wallet lock did not complete."))
         }
       }

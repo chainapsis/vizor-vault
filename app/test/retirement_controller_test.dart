@@ -387,6 +387,10 @@ void main() {
 
     launch.complete(RetirementStatus.cancelled);
     await settle();
+    // Keep the cancellation result visible before the approved re-entry.
+    expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+    final leaving = rig.app.closeRetirement();
+    await settle();
     expect(rig.vault.inspections, reads + 1);
     expect(rig.vault.authenticatedInspections, entries + 1);
     expect(rig.app.hasViewingContext, isFalse);
@@ -401,6 +405,7 @@ void main() {
         }),
       ),
     );
+    await leaving;
     await pending;
     expect(rig.vault.inspections, reads + 1);
     expect(rig.vault.authenticatedInspections, entries + 1);
@@ -428,6 +433,9 @@ void main() {
 
         receipt.complete(RetirementStatus.cancelled);
         await pending;
+        // Cancellation is shown before Keep performs the original inventory check.
+        expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+        await rig.app.closeRetirement();
         expect(rig.vault.inspections, reads + 1);
         expect(rig.vault.authenticatedInspections, entries);
         expect(rig.app.stage, AppStage.storageBlocked);
@@ -452,6 +460,9 @@ void main() {
 
       receipt.complete(RetirementStatus.cancelled);
       await pending;
+      // Keep exits the cancellation result before rechecking native context.
+      expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+      await rig.app.closeRetirement();
       expect(rig.vault.inspections, reads + 1);
       expect(rig.app.hasViewingContext, isFalse);
       expect(rig.app.homeAccessUnavailable, isTrue);

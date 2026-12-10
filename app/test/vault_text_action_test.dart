@@ -35,9 +35,10 @@ void main() {
         expect(label.style?.fontSize, 17);
         expect(label.style?.height, 22 / 17);
         expect(label.style?.fontWeight, FontWeight.w600);
+        expect(tester.getSize(find.byType(VaultTextAction)).height, 54);
         expect(
-          tester.getSize(find.byType(VaultTextAction)).height,
-          greaterThanOrEqualTo(44),
+          tester.getCenter(find.text('Back to Home')).dy,
+          tester.getCenter(find.byType(VaultTextAction)).dy,
         );
         await tester.tap(find.text('Back to Home'));
         expect(calls, 1);
@@ -129,7 +130,7 @@ void main() {
     await tester.pumpAndSettle();
     final size = tester.getSize(find.byType(VaultTextAction));
     expect(size.width, 180);
-    expect(size.height, greaterThan(44));
+    expect(size.height, greaterThan(54));
     expect(find.byIcon(Icons.info_outline), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
