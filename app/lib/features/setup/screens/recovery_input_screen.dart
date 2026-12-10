@@ -157,7 +157,12 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   var _started = false;
   var _retired = false;
   var _submitted = false;
-  var _inactive = false;
+  var _inactive = const {
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+    AppLifecycleState.detached,
+  }.contains(WidgetsBinding.instance.lifecycleState);
   var _invalidWords = false;
   var _viewEntered = false;
   var _shake = 0;
@@ -409,7 +414,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   }
 
   void _restart() {
-    if (!_current || !_invalidWords) return;
+    if (!_current || _concealed || !_invalidWords) return;
     _draft.dispose();
     setState(() {
       _draft = RecoveryInputDraft();
@@ -455,7 +460,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
             VaultButton(
               identifier: 'vault.recovery.input.restart',
               label: 'Start over',
-              onPressed: _current ? _restart : null,
+              onPressed: _current && !_concealed ? _restart : null,
             ),
           ],
         );
@@ -473,7 +478,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         }
       }
 
-      final live = !_retired && !_draft.retired;
+      final live = !_retired && !_draft.retired && (_token != null || complete);
       final reduced = VaultMotion.reduced(context);
       final next = VaultButton(
         identifier: 'vault.recovery.input.continue',
