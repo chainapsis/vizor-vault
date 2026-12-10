@@ -59,6 +59,8 @@ class SigningIntentReview extends StatelessWidget {
     this.onOpenDetails,
     this.walletName,
     this.connectionWarning,
+    this.terminalChangeIndexUnusual,
+    this.showOwnedPaymentRecipient = false,
   });
   final int amountZat;
   final String action;
@@ -66,6 +68,12 @@ class SigningIntentReview extends StatelessWidget {
   final NativeSigningRoundReview? roundReview;
   final String? walletName;
   final Widget? connectionWarning;
+
+  /// The frozen native member flag excludes intermediate change outputs.
+  final bool? terminalChangeIndexUnusual;
+
+  /// A batch member still shows its payment destination when it is owned.
+  final bool showOwnedPaymentRecipient;
   final SpendReview? review;
   final Widget detailsContent;
   final bool detailsIncludeAccount;
@@ -139,7 +147,9 @@ class SigningIntentReview extends StatelessWidget {
         voting == null &&
         (round?.isPayment == true
             ? round!.changeIndexUnusual
-            : review?.changeIndexUnusual ?? false);
+            : terminalChangeIndexUnusual ??
+                  review?.changeIndexUnusual ??
+                  false);
     final noExpiry =
         voting == null && spends.any((spend) => spend.expiryHeight == 0);
     final debit = voting != null
@@ -227,7 +237,10 @@ class SigningIntentReview extends StatelessWidget {
               recipients.every((recipient) => recipient.owned)
         ? ScreenCopy.staysInWallet
         : ScreenCopy.privateIntent;
-    if (voting == null && onOpenDetails != null && ownedDestinations) {
+    if (voting == null &&
+        onOpenDetails != null &&
+        ownedDestinations &&
+        !(singlePayment && showOwnedPaymentRecipient)) {
       final sourcePools = {
         for (final spend in spends)
           for (final pool in spend.poolBalances)
