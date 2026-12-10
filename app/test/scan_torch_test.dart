@@ -410,6 +410,52 @@ void main() {
     }
   });
 
+  testWidgets('a 320 multi-round status fits without moving the frame', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(320, 568));
+    Rect? idle;
+    for (final receiving in [false, true]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.dark),
+          home: SharedScanPresentation(
+            key: ValueKey(receiving),
+            requestViewfinder: true,
+            camera: const ColoredBox(color: Colors.black),
+            message: 'Receiving request',
+            contextLabel: receiving ? 'Request 2 of 3' : null,
+            progress: receiving ? 4 / 9 : null,
+            fragmentCounts: receiving ? (received: 4, expected: 9) : null,
+            onCancel: () async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final window = tester.getRect(_window);
+      if (!receiving) {
+        idle = window;
+        continue;
+      }
+      expect(window, idle);
+      final status = tester.getRect(
+        find.byKey(const ValueKey('scan-status-scroll')),
+      );
+      for (final text in ['Request 2 of 3', '4 of 9 parts']) {
+        final rect = tester.getRect(find.text(text));
+        expect(rect.top, greaterThanOrEqualTo(status.top), reason: text);
+        expect(rect.bottom, lessThanOrEqualTo(status.bottom), reason: text);
+      }
+      final scroll = tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byKey(const ValueKey('scan-status-scroll')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(scroll.position.maxScrollExtent, 0);
+    }
+  });
+
   testWidgets('the card layout has no flashlight entry point', (tester) async {
     _viewport(tester, const Size(375, 812));
     final semantics = tester.ensureSemantics();

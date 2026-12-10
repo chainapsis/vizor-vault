@@ -484,7 +484,10 @@ class SharedScanViewport extends StatelessWidget {
     final statusBottom =
         controlsTop - 16 - (safety == null ? 0 : safetyHeight + 16);
     final fullScreenMinTop = insets.top + 12 + warningHeight;
-    final viewfinderStatusBudget = scaler.scale(22) + 22;
+    // A request may add its round label ("Request N of M") above the progress
+    // bar. Reserve it from the start so the frame never moves when it appears.
+    final viewfinderStatusBudget =
+        scaler.scale(22) + 22 + (addressViewfinder ? 0 : scaler.scale(22) + 8);
     final fullScreenSide = math.min(
       math.min(width * .65, 300.0),
       math.max(
