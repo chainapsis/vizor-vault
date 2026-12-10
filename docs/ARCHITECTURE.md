@@ -379,8 +379,11 @@ storage, OS biometrics, wake ownership and actual terminal cleanup. A checksum
 failure consumes the token and erases both drafts; Start over opens fresh empty
 input with a new operation/token. Accepted submission retires Dart buffers before
 awaiting native and keeps constant public paint until the existing setup terminal
-reaches Home or failure. Background, capture or the global cover retires local
-input immediately and cancels the exact parent. A screenshot interrupts with
+reaches Home or failure. A transient OS cover conceals the same local input and
+keeps its exact parent/capability, including a capability whose original begin
+reply arrives while covered. It does not mint another token or reset a deadline.
+Actual background, screen-off, Lock, capture or detach retires local input
+immediately and cancels the exact parent. A screenshot interrupts with
 `vault_screenshot_taken`, which does not claim words were captured; there is no
 secret-progress RPC, route presentation ticket or render ACK.
 See [Security](SECURITY.md#flutter-recovery-word-entry) for accepted framework
