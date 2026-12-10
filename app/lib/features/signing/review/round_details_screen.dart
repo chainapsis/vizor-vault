@@ -112,7 +112,6 @@ class RoundDetailsScreen extends StatelessWidget {
         if (vote != null) ...[
           Section(
             children: [
-              const KindRow('Voting'),
               DetailRow(
                 label: ScreenCopy.votingPower,
                 value: formatZat(vote.delegatedAmountZat),

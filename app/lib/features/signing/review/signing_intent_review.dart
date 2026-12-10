@@ -60,7 +60,6 @@ class SigningIntentReview extends StatelessWidget {
     this.onOpenDetails,
     this.walletName,
     this.connectionWarning,
-    this.oneTimeInTitle = false,
   });
   final int amountZat;
   final String action;
@@ -71,7 +70,6 @@ class SigningIntentReview extends StatelessWidget {
   final SpendReview? review;
   final Widget detailsContent;
   final bool detailsIncludeAccount;
-  final bool oneTimeInTitle;
   final bool isPassphraseWallet;
   final ValueChanged<Widget>? onOpenDetails;
 
@@ -405,11 +403,6 @@ class SigningIntentReview extends StatelessWidget {
           sectionGap,
           Section(
             children: [
-              if (hasOneTimeInput && !oneTimeInTitle)
-                const KindRow(
-                  ScreenCopy.oneTimeAddress,
-                  caveat: 'Experimental',
-                ),
               ReviewMessageRow(
                 value: recipient.memo?.kind == ReviewMemoKind.arbitrary
                     ? ScreenCopy.memoDataDetails

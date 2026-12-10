@@ -365,10 +365,13 @@ radius and a 3-point stroke.
   a new recovery-word view starts from Settings.
   Review leads with the amount, its unit on a separate line and 44 points of
   vertical room. Use a separate recipient card, then a 20-point gap before
-  memo, fee and total facts. When the title names a one-time payment, put its
-  Experimental caveat beside the title and omit the duplicate body Type row.
-  Voting also omits its duplicate body Type row; ordinary shielded payments
-  need no type chip. Pool signs use the approved shield-Z
+  memo, fee and total facts. Single one-time payments use Review payment with
+  no Experimental tag. Their one-time indication belongs to the existing
+  input row in Details, using ReviewInputAddressBadge. Do not invent an input
+  address when the parsed review does not provide one. Voting omits Type rows
+  in both review and Details; ordinary shielded payments need no type chip.
+  Inline fee and change-address warnings align their small mark with the first
+  text line, including wrapped and scaled text. Pool signs use the approved shield-Z
   and dashed-circle-Z geometry. Collection rows place the pool below the amount.
   Transaction details is a clear, centered text-and-chevron target of at least
   44 points. SigningReviewLayout shares the value, tags, warnings, key rows

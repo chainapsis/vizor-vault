@@ -55,11 +55,6 @@ class PaymentDetailsScreen extends StatelessWidget {
         );
       }
     }
-    final hasOneTimeInput = review.inputs.any(
-      (input) =>
-          input.authorization == SpendInputAuthorization.required &&
-          input.addressSource == SpendInputAddressSource.oneTime,
-    );
     final c = context.colors;
     final t = context.type;
     final move = moveZat;
@@ -87,8 +82,6 @@ class PaymentDetailsScreen extends StatelessWidget {
         ? KindRow(saplingChip.label)
         : move != null
         ? const KindRow('Migration')
-        : hasOneTimeInput
-        ? const KindRow(ScreenCopy.oneTimeAddress, caveat: 'Experimental')
         : publicRecipients > 0
         ? KindRow(
             allPublic ? ScreenCopy.transparent : 'Mixed',

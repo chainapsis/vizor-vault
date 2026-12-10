@@ -50,7 +50,6 @@ import '../review/special_request_review.dart';
 import '../review/spend_review_details.dart';
 import '../review/signing_intent_review.dart';
 import '../review/owned_move_presentation.dart';
-import '../review/review_layout.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
@@ -685,13 +684,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 (output) => output.memo?.kind == ReviewMemoKind.arbitrary,
               )) ||
           collection != null;
-      final isOneTimePayment =
-          fidelitySinglePayment &&
-          singleRoundReview.inputs.any(
-            (input) =>
-                input.authorization == SpendInputAuthorization.required &&
-                input.addressSource == SpendInputAddressSource.oneTime,
-          );
       final response = controller.response;
       final source = controller.responseSource;
       final id = controller.operationId;
@@ -839,9 +831,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 : internalMove && migrationOutput == null
                 ? ScreenCopy.reviewInternalMove
                 : (migrationOutput == null
-                      ? isOneTimePayment
-                            ? ScreenCopy.reviewOneTimePayment
-                            : ScreenCopy.reviewPayment
+                      ? ScreenCopy.reviewPayment
                       : ScreenCopy.reviewMigration)
           : ScreenCopy.scanRequest;
       return transition((presentationReady) {
@@ -871,14 +861,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     : const EdgeInsets.only(left: 10),
                 title: currentPresentation && (showingResponse || familyReview)
                     ? const SizedBox.shrink()
-                    : showingReview && isOneTimePayment
-                    ? reviewTitleWithExperimental(
-                        context,
-                        pageTitle,
-                        availableWidth:
-                            MediaQuery.sizeOf(context).width -
-                            2 * (currentPresentation ? 68 : 58),
-                      )
                     : Text(
                         showingResponse ? ScreenCopy.scanResponse : pageTitle,
                       ),
@@ -1147,22 +1129,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               familyReview) ...[
                                             Semantics(
                                               header: true,
-                                              child: isOneTimePayment
-                                                  ? reviewTitleWithExperimental(
-                                                      context,
-                                                      pageTitle,
-                                                      availableWidth:
-                                                          bounds.maxWidth -
-                                                          inset * 2,
-                                                      titleStyle:
-                                                          context.type.title,
-                                                    )
-                                                  : Text(
-                                                      pageTitle,
-                                                      textAlign:
-                                                          TextAlign.center,
-                                                      style: context.type.title,
-                                                    ),
+                                              child: Text(
+                                                pageTitle,
+                                                textAlign: TextAlign.center,
+                                                style: context.type.title,
+                                              ),
                                             ),
                                             const SizedBox(height: 12),
                                           ],
@@ -1294,8 +1265,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 'shared-bound-review',
                                               ),
                                               child: SigningIntentReview(
-                                                oneTimeInTitle:
-                                                    isOneTimePayment,
                                                 connectionWarning:
                                                     widget.connectionWarning,
                                                 key: ValueKey(contentIdentity),
