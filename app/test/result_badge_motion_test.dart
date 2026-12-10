@@ -178,6 +178,41 @@ void _expectGlyph(WidgetTester tester, ResultTone tone, int ms) {
 }
 
 void main() {
+  testWidgets(
+    'bare information mark retains neutral stroke timing and interruption',
+    (tester) async {
+      await _pump(tester, tone: ResultTone.neutral, icon: VaultIcons.infoI);
+      final badge = find.byType(ResultBadge);
+      final clips = find.descendant(of: badge, matching: find.byType(ClipPath));
+      final fades = find.descendant(of: badge, matching: find.byType(Opacity));
+      Path mask() =>
+          tester.widget<ClipPath>(clips).clipper!.getClip(const Size(36, 36));
+      expect(clips, findsOneWidget);
+      expect(fades, findsNothing);
+      expect(mask().getBounds().isEmpty, isTrue);
+      await tester.pump(const Duration(milliseconds: 90));
+      _expectFrame(tester, 90);
+      expect(mask().getBounds().isEmpty, isTrue);
+      await tester.pump(const Duration(milliseconds: 90));
+      _expectFrame(tester, 180);
+      expect(mask().contains(const Offset(18, 8)), isTrue);
+      expect(mask().contains(const Offset(18, 18)), isTrue);
+      await _pump(tester, tone: ResultTone.warn);
+      _expectFrame(tester, 0, reduced: true);
+      expect(find.byIcon(VaultIcons.infoI), findsNothing);
+      await _pump(
+        tester,
+        tone: ResultTone.neutral,
+        icon: VaultIcons.infoI,
+        reduced: true,
+      );
+      expect(clips, findsNothing);
+      _expectFrame(tester, 0, reduced: true);
+      expect(find.byIcon(VaultIcons.infoI), findsOneWidget);
+      expect(_badgeAnimating(tester), isFalse);
+    },
+  );
+
   for (final tone in ResultTone.values) {
     testWidgets('draw samples retain circle geometry for ${tone.name}', (
       tester,

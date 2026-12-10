@@ -152,6 +152,25 @@ class _ResultBadgeState extends State<ResultBadge>
         ],
       );
     }
+    if (icon == VaultIcons.infoI) {
+      // Keep the neutral mark's stroke reveal, start, duration and easing.
+      // Only the reveal bands follow the replacement font glyph's stem/dot.
+      return ClipPath(
+        clipper: _StrokeReveal([
+          _Stroke(
+            const [Offset(.5, .42), Offset(.5, .84)],
+            progress,
+            radius: .08,
+          ),
+          _Stroke(
+            const [Offset(.5, .18), Offset(.5, .20)],
+            progress,
+            radius: .10,
+          ),
+        ]),
+        child: child,
+      );
+    }
     if (icon == VaultIcons.check || icon == VaultIcons.close) {
       final strokes = icon == VaultIcons.check
           ? [
