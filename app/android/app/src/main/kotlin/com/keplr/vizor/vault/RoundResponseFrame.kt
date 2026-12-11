@@ -9,6 +9,8 @@ internal fun signingRoundResponseFrameCountAllowed(count: Int): Boolean = count 
 
 /** Unique fragments that one receiver admits, which every frame of a response display fits. */
 private const val RESPONSE_UNIQUE_FRAGMENTS = 256
+/** Frames of one cycle, the transport's fragment cap. */
+private const val MAX_RESPONSE_CYCLE_FRAMES = 128
 
 /** Public response facts only; the retained native response pair stays in the adapter. */
 internal data class RoundResponseMetadata(
@@ -19,31 +21,10 @@ internal data class RoundResponseMetadata(
     val canonicalBytes: Int,
     val frameCount: Int,
     val maxSide: Int,
+    /** Rust's schedule: the coarser cycles after the primary one, then the primary playback's repair tail. */
+    val coarserFrameCounts: List<Int>,
+    val repairFrameCount: Int,
 ) {
-    val coarserFrameCounts: List<Int> = buildList {
-        var previous = frameCount
-        for (pieceSize in listOf(200, 100)) {
-            val count = (canonicalBytes + pieceSize - 1) / pieceSize
-            if (count > 128) break
-            if (count > previous) {
-                add(count)
-                previous = count
-            }
-        }
-    }
-
-    /**
-     * Slots after the cycles where the primary playback continues: one primary frame in every
-     * max(2, round(frameCount / 7)), with repair frames between them, up to the unique fragments
-     * that the cycles leave. The native display defines the same tail.
-     */
-    val repairFrameCount: Int = run {
-        val budget = RESPONSE_UNIQUE_FRAGMENTS - frameCount - coarserFrameCounts.sum()
-        if (frameCount < 2 || budget <= 0) return@run 0
-        val interval = maxOf(2, (2 * frameCount + 7) / 14)
-        budget / (interval - 1) * interval
-    }
-
     private val repairSlot: Int = frameCount + coarserFrameCounts.sum()
 
     fun countForSlot(index: Int): Int? {
@@ -72,14 +53,29 @@ internal data class RoundResponseMetadata(
                 it.length == 64 && it.all { char -> char in "0123456789abcdef" }
             } ?: invalid()
             if (root.keys != setOf("ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
-                    "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "canonicalBytes", "frameCount", "maxSide") ||
+                    "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "canonicalBytes", "frameCount", "maxSide",
+                    "coarserFrameCounts", "repairFrameCount") ||
                 root["ok"] != true || root["kind"] != "signingRoundResponse" ||
                 integer("protocolVersion", 1..1) != 1 || root["operationId"] != operation ||
                 (when (val index = root["roundIndex"]) { is Int -> index.toLong(); is Long -> index; else -> invalid() }) != round) invalid()
             val side = integer("maxSide", 21..117)
             if (side % 4 != 1) invalid()
+            val frames = integer("frameCount", 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES)
+            // Rust derives the schedule; this only bounds it. Each coarser cycle is longer than
+            // the one before and within the fragment cap. A repair tail shows at most two slots for
+            // each unique fragment that the cycles leave a receiver.
+            val coarser = (root["coarserFrameCounts"] as? List<*>)?.takeIf { it.size <= 2 } ?: invalid()
+            var previous = frames
+            val counts = coarser.map {
+                val count = when (it) { is Int -> it.toLong(); is Long -> it; else -> invalid() }
+                if (count <= previous || count > MAX_RESPONSE_CYCLE_FRAMES) invalid()
+                previous = count.toInt()
+                count.toInt()
+            }
+            val repair = integer("repairFrameCount", 0..2 * (RESPONSE_UNIQUE_FRAGMENTS - frames - counts.sum()))
             return RoundResponseMetadata(digest("roundDigest"), digest("aggregateReviewHash"), digest("acceptedPrefixDigest"),
-                integer("itemCount", 1..MAX_SIGNING_ROUND_MEMBERS), integer("canonicalBytes", 1..70 * 1024), integer("frameCount", 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES), side)
+                integer("itemCount", 1..MAX_SIGNING_ROUND_MEMBERS), integer("canonicalBytes", 1..70 * 1024), frames, side,
+                counts, repair)
         }
     }
 }

@@ -81,7 +81,9 @@ void main() {
           'phase': 'response',
           'displayId': displayId,
           'frameCount': 2,
-          if (coarse) 'coarserFrameCounts': [4, 8],
+          'coarserFrameCounts': coarse ? [4, 8] : <int>[],
+          // Two slots for each unique fragment the cycles leave a receiver.
+          'repairFrameCount': coarse ? 484 : 508,
           'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         };
       }

@@ -78,6 +78,8 @@ void main() {
             'phase': 'response',
             'displayId': _display,
             'frameCount': 2,
+            'coarserFrameCounts': <int>[],
+            'repairFrameCount': 0,
             'lifetime': {'kind': 'timed', 'remainingMs': 120000},
           },
           'sharedSpendResponseFrame' => {
@@ -152,6 +154,8 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 2,
+      'coarserFrameCounts': <int>[],
+      'repairFrameCount': 0,
       'lifetime': {'kind': 'timed', 'remainingMs': 1},
     };
     var calls = 0;
@@ -239,6 +243,8 @@ void main() {
           'phase': 'response',
           'displayId': _display,
           'frameCount': count,
+          'coarserFrameCounts': <int>[],
+          'repairFrameCount': 0,
           'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         },
       );
@@ -264,6 +270,8 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 65,
+        'coarserFrameCounts': <int>[],
+        'repairFrameCount': 0,
         'lifetime': {'kind': 'timed', 'remainingMs': 120000},
       },
     );
@@ -277,6 +285,117 @@ void main() {
       ),
       _failure('invalid_shared_spend_response'),
     );
+  });
+
+  test(
+    'takes the slot schedule that native code passes on from Rust',
+    () async {
+      final service = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+        credentialOperations: const TerminalCredentialRunner(),
+      );
+      final binding = SharedRoundBinding.fromNative({
+        'reviewId': _handle,
+        'binding': _handle,
+      });
+      final fixture = jsonDecode(
+        File('../fixtures/mobile/response-schedules.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final cases = (fixture['cases'] as List).cast<Map<String, dynamic>>();
+      expect(cases, isNotEmpty);
+      for (final shape in cases) {
+        mockCredentialMethods(
+          messenger,
+          channel,
+          (_) async => {
+            'version': 1,
+            'id': _id,
+            'phase': 'response',
+            'displayId': _display,
+            'frameCount': shape['frameCount'],
+            'coarserFrameCounts': shape['coarserFrameCounts'],
+            'repairFrameCount': shape['repairFrameCount'],
+            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+          },
+        );
+        final response = await service.finish(_id, binding);
+        final bytes = shape['canonicalBytes'];
+        expect(response.repairFrameCount, shape['repairFrameCount']);
+        final starts = (shape['starts'] as List).cast<List<dynamic>>();
+        final slots = shape['slotCount'] as int;
+        for (var part = 0; part < starts.length; part++) {
+          final end = part + 1 < starts.length
+              ? starts[part + 1][0] as int
+              : slots;
+          for (final index in [starts[part][0] as int, end - 1]) {
+            expect(
+              response.countForSlot(index),
+              starts[part][1],
+              reason: '$bytes bytes, slot $index',
+            );
+          }
+        }
+        expect(response.countForSlot(slots), isNull);
+      }
+    },
+  );
+
+  test('refuses a slot schedule outside the transport limits', () async {
+    final service = PlatformSigningRoundClient(
+      selectedContext: fixtureWalletContext,
+      credentialOperations: const TerminalCredentialRunner(),
+    );
+    final binding = SharedRoundBinding.fromNative({
+      'reviewId': _handle,
+      'binding': _handle,
+    });
+    // 12 frames with cycles of 20 and 40 leave 184 of a receiver's 256 unique
+    // fragments, and a repair tail shows at most two slots for each.
+    final limit = <String, Object?>{
+      'version': 1,
+      'id': _id,
+      'phase': 'response',
+      'displayId': _display,
+      'frameCount': 12,
+      'coarserFrameCounts': [20, 40],
+      'repairFrameCount': 368,
+      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+    };
+    mockCredentialMethods(messenger, channel, (_) async => limit);
+    expect((await service.finish(_id, binding)).repairFrameCount, 368);
+    for (final (key, bad) in <(String, Object?)>[
+      ('coarserFrameCounts', [12]),
+      ('coarserFrameCounts', [40, 20]),
+      ('coarserFrameCounts', [20, 129]),
+      ('coarserFrameCounts', [20, 40, 80]),
+      ('coarserFrameCounts', ['20']),
+      ('repairFrameCount', -1),
+      ('repairFrameCount', 369),
+      ('repairFrameCount', '0'),
+    ]) {
+      mockCredentialMethods(
+        messenger,
+        channel,
+        (_) async => {...limit, key: bad},
+      );
+      await expectLater(
+        service.finish(_id, binding),
+        _failure('invalid_shared_spend_response'),
+        reason: '$key: $bad',
+      );
+    }
+    for (final key in ['coarserFrameCounts', 'repairFrameCount']) {
+      mockCredentialMethods(
+        messenger,
+        channel,
+        (_) async => Map<String, Object?>.of(limit)..remove(key),
+      );
+      await expectLater(
+        service.finish(_id, binding),
+        _failure('invalid_shared_spend_response'),
+        reason: 'without $key',
+      );
+    }
   });
 
   test('preserves stable frame and closure error envelopes', () async {
@@ -296,6 +415,8 @@ void main() {
           'phase': 'response',
           'displayId': _display,
           'frameCount': 1,
+          'coarserFrameCounts': <int>[],
+          'repairFrameCount': 0,
           'lifetime': {'kind': 'timed', 'remainingMs': 1},
         };
       }

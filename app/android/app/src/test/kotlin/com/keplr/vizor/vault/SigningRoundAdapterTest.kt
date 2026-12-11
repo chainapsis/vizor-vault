@@ -104,6 +104,8 @@ internal class RoundNativeFake : SigningRoundNative {
     var canonicalBytes = 400
     var acceptedPrefix = "14".repeat(32)
     var responseSide = 21
+    var responseCoarser = emptyList<Int>()
+    var responseRepair = 0
     var responseIndexOverride: Int? = null
     var responseDelay: () -> Unit = {}
     override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray {
@@ -131,6 +133,7 @@ internal class RoundNativeFake : SigningRoundNative {
         "operationId" to nativeId, "roundIndex" to roundIndex, "roundDigest" to "22".repeat(32),
         "aggregateReviewHash" to "33".repeat(32), "acceptedPrefixDigest" to acceptedPrefix,
         "itemCount" to memberCount, "canonicalBytes" to canonicalBytes, "frameCount" to responseCount, "maxSide" to responseSide,
+        "coarserFrameCounts" to responseCoarser, "repairFrameCount" to responseRepair,
     )
 }
 
@@ -794,6 +797,7 @@ class SigningRoundAdapterTest {
     @Test fun `metadata finish is lazy and permits thirty two round frames`() {
         val f = Fixture()
         f.native.responseCount = 32
+        f.native.responseRepair = 280
         f.native.memberCount = 40
         f.native.responseSide = 117
         val response = f.response()
@@ -818,9 +822,11 @@ class SigningRoundAdapterTest {
         for ((count, repair) in listOf(1 to 0, 12 to 488, 13 to 486, 32 to 280)) {
             val f = Fixture()
             f.native.responseCount = count
+            f.native.responseRepair = repair
             val response = f.response()
             val display = response["displayId"] as String
             val coarseCount = (response["coarserFrameCounts"] as List<*>).sumOf { it as Int }
+            assertEquals(repair, response["repairFrameCount"])
             assertNotNull(f.frame(display, count - 1))
             if (repair > 0) assertNotNull(f.frame(display, count + coarseCount + repair - 1))
             assertNull(f.frame(display, count + coarseCount + repair))
