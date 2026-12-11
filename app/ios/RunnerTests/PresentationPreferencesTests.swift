@@ -981,29 +981,53 @@ extension PresentationPreferencesTests {
   }
 }
 
+/// Stands in for the Rust commands. Rust owns merge, eviction and expiry (covered by its own tests);
+/// this fake only prepends rows so the Swift file and session handling can be checked.
+private final class FakeSecurityLogRust {
+  var commands: [UInt32] = []
+  var hidden: [Data] = []
+  func call(_ command: UInt32, _ stored: Data, _ value: Data, _ session: String, _ walletID: Data) throws -> Data {
+    commands.append(command)
+    switch command {
+    case 28: return try seal(walletID, rows: Array(([value] + rows(walletID, stored)).prefix(20)))
+    case 29: return plain(try rows(walletID, stored))
+    case 30:
+      guard stored.isEmpty, walletID.isEmpty else { throw IOSVaultFailure.invalidInput }
+      hidden.insert(value, at: 0); return Data()
+    case 31:
+      guard stored.isEmpty, walletID.isEmpty else { throw IOSVaultFailure.invalidInput }
+      return plain(hidden)
+    default: throw IOSVaultFailure.invalidInput
+    }
+  }
+  private func plain(_ rows: [Data]) -> Data { rows.reduce(Data([1, UInt8(rows.count)])) { $0 + $1 } }
+  private func seal(_ walletID: Data, rows: [Data]) throws -> Data {
+    var padded = plain(rows); padded.append(Data(repeating: 0, count: 182 - padded.count))
+    return Data([1]) + (try ChaChaPoly.seal(padded, using: SymmetricKey(data: SHA256.hash(data: walletID)))).combined
+  }
+  private func rows(_ walletID: Data, _ stored: Data) throws -> [Data] {
+    guard !stored.isEmpty else { return [] }
+    guard stored.count == 211, stored.first == 1 else { throw IOSVaultFailure.storage }
+    let plain = try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: stored.dropFirst()),
+      using: SymmetricKey(data: SHA256.hash(data: walletID)))
+    return (0..<Int(plain[1])).map { Data(plain[(2 + $0 * 6)..<(8 + $0 * 6)]) }
+  }
+}
+
 final class SecurityLogTests: XCTestCase {
-  private let a = Data(repeating: 1, count: 16)
-  private let b = Data(repeating: 2, count: 16)
   private let session = "0100000000000000"
-  private func store(directory: URL, now: @escaping () -> Int64 = { 100 },
+  private lazy var a = IOSSecurityLogTicket(walletID: Data(repeating: 1, count: 16), session: session)
+  private lazy var b = IOSSecurityLogTicket(walletID: Data(repeating: 2, count: 16), session: session)
+  private lazy var extraWord = IOSSecurityLogTicket(walletID: Data(), session: session, hidden: true)
+  private func store(directory: URL, rust: FakeSecurityLogRust = FakeSecurityLogRust(), today: @escaping () -> Int = { 20_000 },
                      schedule: @escaping (@escaping () -> Void) throws -> Void = { $0() }) -> IOSWalletSecurityLog {
-    IOSWalletSecurityLog(directory: directory, now: now, schedule: schedule, verify: { path, isDirectory in
+    IOSWalletSecurityLog(directory: directory, today: today, schedule: schedule, verify: { path, isDirectory in
       let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
       guard (attributes[.posixPermissions] as? NSNumber)?.intValue == (isDirectory ? 0o700 : 0o600),
             try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
         throw IOSVaultFailure.storage
       }
-    }, crypt: { _, id, bytes, seal in
-      let key = SymmetricKey(data: SHA256.hash(data: id))
-      if seal {
-        var padded = bytes; padded.append(Data(repeating: 0, count: 182 - bytes.count))
-        defer { padded.resetBytes(in: 0..<padded.count) }
-        return Data([1]) + (try ChaChaPoly.seal(padded, using: key)).combined
-      }
-      var plain = try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: bytes.dropFirst()), using: key)
-      defer { plain.resetBytes(in: 0..<plain.count) }
-      return Data(plain.prefix(2 + Int(plain[1]) * 9))
-    })
+    }, native: rust.call)
   }
   private func directory() throws -> URL {
     let value = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -1011,75 +1035,92 @@ final class SecurityLogTests: XCTestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: value) }
     return value
   }
-  func testTwentyNewestInsertionsStayInOrderAcrossClockRollback() throws {
-    let path = try directory(); var time: Int64 = 100
-    let store = store(directory: path, now: { defer { time -= 1 }; return time }, schedule: { $0() })
-    for _ in 0..<25 { store.record(walletID: a, kind: .signed, session: session, current: { true }) }
-    var events: [IOSSecurityLogEvent] = []
-    store.read(walletID: a, session: session) { events = (try? $0.get()) ?? [] }
-    XCTAssertEqual(events.count, 20)
-    XCTAssertEqual(events.first?.timestamp, 76)
-    XCTAssertEqual(events.last?.timestamp, 95)
-    XCTAssertEqual(Set(try XCTUnwrap(events.first).channelValue.keys), ["kind", "timestamp"])
+  private func read(_ store: IOSWalletSecurityLog, _ ticket: IOSSecurityLogTicket) -> Result<[IOSSecurityLogEvent], Error>? {
+    var result: Result<[IOSSecurityLogEvent], Error>?
+    store.read(ticket) { result = $0 }
+    return result
+  }
+  func testStandardLogKeepsOnlySealedBytesInOneProtectedFile() throws {
+    let path = try directory(), rust = FakeSecurityLogRust()
+    let store = store(directory: path, rust: rust)
+    store.record(a, kind: .signed, current: { true })
+    store.record(a, kind: .failedUnlock, count: 7, current: { true })
+    let events = try XCTUnwrap(read(store, a)).get()
+    XCTAssertEqual(events, [IOSSecurityLogEvent(kind: .failedUnlock, day: 20_000, count: 7),
+                            IOSSecurityLogEvent(kind: .signed, day: 20_000, count: 1)])
+    XCTAssertEqual(Set(try XCTUnwrap(events.first).channelValue.keys), ["kind", "day", "count"])
+    XCTAssertEqual(rust.commands, [28, 28, 29])
     let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
     XCTAssertEqual(try Data(contentsOf: file).count, 211)
     XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
   }
+  func testExtraWordEventsGoToRustMemoryAndNeverTouchStorage() throws {
+    let path = try directory().appendingPathComponent("security-log"), rust = FakeSecurityLogRust()
+    let store = store(directory: path, rust: rust)
+    store.record(extraWord, kind: .signed, current: { true })
+    store.record(extraWord, kind: .network, current: { true })
+    XCTAssertEqual(try XCTUnwrap(read(store, extraWord)).get().map(\.kind), [.network, .signed])
+    XCTAssertEqual(rust.commands, [30, 30, 31])
+    XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+    store.record(extraWord, kind: .signed, current: { false })
+    XCTAssertEqual(rust.hidden.count, 2)
+  }
+  func testEventsOutsideTheDayOrCountRangeAreDropped() throws {
+    let path = try directory(), rust = FakeSecurityLogRust()
+    store(directory: path, rust: rust, today: { -1 }).record(a, kind: .signed, current: { true })
+    store(directory: path, rust: rust, today: { IOSWalletSecurityLog.maximumDay + 1 }).record(a, kind: .signed, current: { true })
+    for count in [0, 256] { store(directory: path, rust: rust).record(a, kind: .failedUnlock, count: count, current: { true }) }
+    XCTAssertEqual(rust.commands, [])
+    store(directory: path, rust: rust).record(a, kind: .failedUnlock, count: 255, current: { true })
+    XCTAssertEqual(rust.commands, [28])
+  }
   func testVaultIsolationAndRetirementRejectQueuedWrites() throws {
     var jobs: [() -> Void] = []
-    let store = store(directory: try directory(), now: { 100 }, schedule: { jobs.append($0) })
-    store.record(walletID: a, kind: .created, session: session, current: { true }); jobs.removeFirst()()
-    store.record(walletID: b, kind: .restored, session: session, current: { true }); jobs.removeFirst()()
-    store.record(walletID: a, kind: .signed, session: session, current: { true })
-    try store.retire(walletID: a); jobs.removeFirst()()
-    store.record(walletID: a, kind: .settings, session: session, current: { true }); jobs.removeFirst()()
-    store.read(walletID: a, session: session) { if case .success = $0 { XCTFail("Retired logs cannot be read") } }; jobs.removeFirst()()
-    store.read(walletID: b, session: session) { XCTAssertEqual(try? $0.get().map(\.kind), [.restored]) }; jobs.removeFirst()()
+    let store = store(directory: try directory(), schedule: { jobs.append($0) })
+    store.record(a, kind: .created, current: { true }); jobs.removeFirst()()
+    store.record(b, kind: .restored, current: { true }); jobs.removeFirst()()
+    store.record(a, kind: .signed, current: { true })
+    try store.retire(walletID: a.walletID); jobs.removeFirst()()
+    store.record(a, kind: .settings, current: { true }); jobs.removeFirst()()
+    store.read(a) { if case .success = $0 { XCTFail("Retired logs cannot be read") } }; jobs.removeFirst()()
+    store.read(b) { XCTAssertEqual(try? $0.get().map(\.kind), [.restored]) }; jobs.removeFirst()()
   }
   func testRetirementClearsFinalAndTemporaryUntilExactCancellationReleasesIt() throws {
     let path = try directory(); let store = store(directory: path)
-    store.record(walletID: a, kind: .created, session: session, current: { true })
+    store.record(a, kind: .created, current: { true })
     let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
     let temporary = path.appendingPathComponent(".\(file.lastPathComponent).tmp")
     try FileManager.default.copyItem(at: file, to: temporary)
-    try store.retire(walletID: a)
+    try store.retire(walletID: a.walletID)
     XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
-    store.record(walletID: a, kind: .settings, session: session, current: { true })
+    store.record(a, kind: .settings, current: { true })
     XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-    store.releaseRetirement(walletID: a)
-    store.record(walletID: a, kind: .settings, session: session, current: { true })
-    store.read(walletID: a, session: session) { XCTAssertEqual(try? $0.get().map(\.kind), [.settings]) }
+    store.releaseRetirement(walletID: a.walletID)
+    store.record(a, kind: .settings, current: { true })
+    XCTAssertEqual(try XCTUnwrap(read(store, a)).get().map(\.kind), [.settings])
   }
-  func testHiddenStaleAndFailedWritesDoNotAffectTheSource() throws {
+  func testStaleAndFailedWritesDoNotAffectTheSource() throws {
     var jobs: [() -> Void] = []
     let path = try directory().appendingPathComponent("not-a-directory")
     try Data([1]).write(to: path)
-    let failing = store(directory: path, now: { 100 }, schedule: { jobs.append($0) })
-    failing.record(walletID: a, kind: .signed, session: session, current: { true })
+    let failing = store(directory: path, schedule: { jobs.append($0) })
+    failing.record(a, kind: .signed, current: { true })
     XCTAssertEqual(jobs.count, 1) // The caller returns before any disk access.
     jobs.removeFirst()()
-    let safe = store(directory: try directory(), now: { 100 }, schedule: { $0() })
-    for kind in IOSSecurityEventKind.allCases { safe.record(walletID: a, kind: kind, session: session, current: { false }) }
-    safe.read(walletID: a, session: session) { XCTAssertEqual(try? $0.get(), []) }
+    let safe = store(directory: try directory())
+    for kind in IOSSecurityEventKind.allCases { safe.record(a, kind: kind, current: { false }) }
+    XCTAssertEqual(try XCTUnwrap(read(safe, a)).get(), [])
   }
-  func testHiddenSigningAndSettingsNeverChangeBaseCiphertext() throws {
+  func testCiphertextHidesTheDayAndTamperingFailsTheRead() throws {
     let path = try directory(); let store = store(directory: path)
-    store.record(walletID: a, kind: .created, session: session, current: { true })
+    store.record(a, kind: .signed, current: { true })
     let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
-    let before = try Data(contentsOf: file)
-    for method in ["finishSharedSpend", "vaultPresentationWrite", "configureVaultBiometrics"] {
-      let result: [String: Any] = ["phase": "response", "status": "configured", "version": 2,
-        "session": session, "outcome": "committed", "enabled": true, "retryRequired": false]
-      let kind = IOSSecurityLogSource.event(method: method, arguments: ["enabled": true], response: result, eligibleAtStart: false)
-      XCTAssertNil(kind) // Base may be current again by delivery; initial hidden admission still rejects it.
-      if let kind { store.record(walletID: a, kind: kind, session: session, current: { true }) }
-    }
-    for method in ["openPassphraseWallet", "closePassphraseWallet"] {
-      XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["status": "completed"]))
-    }
-    XCTAssertEqual(try Data(contentsOf: file), before)
-    XCTAssertEqual(before.count, 211)
+    var bytes = try Data(contentsOf: file)
+    XCTAssertEqual(bytes.count, 211)
+    XCTAssertNil(bytes.range(of: Data([0, 0, 0x4e, 0x20])))
+    bytes[20] ^= 1; try bytes.write(to: file)
+    if case .success = try XCTUnwrap(read(store, a)) { XCTFail("Tampered events must not read") }
   }
   func testSimulatorProtectionMetadataMeasurement() throws {
     let path = try directory().appendingPathComponent("protection-measurement")
@@ -1089,12 +1130,61 @@ final class SecurityLogTests: XCTestCase {
   }
   func testCorruptDataIsNotReportedAsAnEmptyLog() throws {
     let path = try directory()
-    let store = store(directory: path, now: { 100 }, schedule: { $0() })
-    store.record(walletID: a, kind: .created, session: session, current: { true })
+    let store = store(directory: path)
+    store.record(a, kind: .created, current: { true })
     let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: path, includingPropertiesForKeys: nil).first)
-    try Data([1, 1, 127]).write(to: file)
-    store.read(walletID: a, session: session) { if case .success = $0 { XCTFail("Corrupt local events must not appear empty") } }
-    store.read(walletID: b, session: session) { XCTAssertEqual(try? $0.get(), []) }
+    try Data([1, 1, 1]).write(to: file)
+    if case .success = try XCTUnwrap(read(store, a)) { XCTFail("Corrupt local events must not appear empty") }
+    XCTAssertEqual(try XCTUnwrap(read(store, b)).get(), [])
+  }
+  func testDecodeAcceptsOnlyCurrentFormatRowsWithinRange() throws {
+    func row(_ kind: UInt8, _ day: Int, _ count: UInt8) -> Data {
+      var bytes = Data([1, 1, kind])
+      for shift in [24, 16, 8, 0] { bytes.append(UInt8(truncatingIfNeeded: day >> shift)) }
+      bytes.append(count)
+      return bytes
+    }
+    let expected = [IOSSecurityLogEvent(kind: .failedUnlock, day: 2_932_896, count: 255)]
+    XCTAssertEqual(try IOSWalletSecurityLog.decode(row(8, 2_932_896, 255)), expected)
+    XCTAssertEqual(try IOSWalletSecurityLog.decode(Data([1, 0])), [])
+    var trailing = row(3, 1, 1)
+    trailing.append(0)
+    // The earlier 9-byte rows (kind and millisecond time) are not read.
+    let earlier = Data([1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 100])
+    let invalid: [Data] = [Data([2, 0]), row(9, 1, 1), row(0, 1, 1), row(3, 1, 0),
+                           row(3, 2_932_897, 1), trailing, Data([1, 21]), Data([1]), earlier]
+    for bytes in invalid {
+      XCTAssertThrowsError(try IOSWalletSecurityLog.decode(bytes))
+    }
+  }
+  func testTheEarlierLogDirectoryIsDeletedWithoutBlocking() throws {
+    let base = try directory()
+    let earlier = base.appendingPathComponent("security-log-v1", isDirectory: true)
+    try FileManager.default.createDirectory(at: earlier, withIntermediateDirectories: true)
+    try Data(count: 211).write(to: earlier.appendingPathComponent(String(repeating: "a", count: 64)))
+    var jobs: [() -> Void] = []
+    let store = store(directory: base.appendingPathComponent("security-log"), schedule: { jobs.append($0) })
+    store.discard(earlier)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: earlier.path)) // Queued, not done on the caller.
+    jobs.removeFirst()()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: earlier.path))
+    store.discard(earlier); jobs.removeFirst()()
+    let file = base.appendingPathComponent("not-a-directory")
+    try Data([1]).write(to: file)
+    store.discard(file); jobs.removeFirst()()
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    self.store(directory: base, schedule: { _ in throw IOSVaultFailure.busy }).discard(earlier)
+  }
+  func testLocalEpochDayIsTheDeviceCalendarDateAcrossTimeZones() throws {
+    // 2024-10-04T23:30 and 2024-10-05T00:30 local time in UTC-8 (PDT here) and UTC+9.
+    for zone in ["America/Los_Angeles", "Asia/Seoul"] {
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+      let before = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 10, day: 4, hour: 23, minute: 30)))
+      let after = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 10, day: 5, hour: 0, minute: 30)))
+      XCTAssertEqual(IOSWalletSecurityLog.localEpochDay(at: before, calendar: calendar), 20_000, zone)
+      XCTAssertEqual(IOSWalletSecurityLog.localEpochDay(at: after, calendar: calendar), 20_001, zone)
+    }
   }
   func testSourcesRecordOnlyAuthoritativeCompletionAndNeverRedisplayOrHiddenEvents() {
     func event(_ method: String, _ status: String) -> IOSSecurityEventKind? {
@@ -1109,16 +1199,31 @@ final class SecurityLogTests: XCTestCase {
     for method in ["redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet", "closePassphraseWallet"] {
       XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["phase": "response", "status": "completed"]))
     }
-    for method in ["vaultPresentationWrite", "vaultAvatarWrite"] {
-      XCTAssertEqual(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["version": 2, "session": "0100000000000000"]), .settings)
-      XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["code": "vault_storage"]))
+    for method in ["configureVaultBiometrics", "configureVaultSigningSettings"] {
+      XCTAssertEqual(event(method, "configured"), .settings)
+      XCTAssertNil(event(method, "cancelled"))
     }
-    XCTAssertEqual(event("configureVaultBiometrics", "configured"), .settings)
-    XCTAssertNil(event("configureVaultBiometrics", "cancelled"))
     XCTAssertEqual(event("launchVaultPasscodeChange", "changed"), .settings)
     XCTAssertNil(event("launchVaultPasscodeChange", "cancelled"))
+    XCTAssertEqual(event("launchPhraseView", "readAuthorized"), .phraseViewed)
+    for status in ["cancelled", "closed", "completed"] { XCTAssertNil(event("launchPhraseView", status)) }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: false), .settings)
     XCTAssertNil(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: true))
+    for method in IOSSecurityLogSource.methods {
+      XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: ["enabled": true],
+        response: ["phase": "response", "status": "configured", "enabled": true], previousEnabled: false, eligibleAtStart: false))
+    }
+  }
+  func testNameAndPictureChangesAreNotSecuritySettings() {
+    for method in ["vaultPresentationWrite", "vaultAvatarWrite"] {
+      XCTAssertFalse(IOSSecurityLogSource.methods.contains(method))
+      XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["version": 2, "session": session]))
+    }
+    XCTAssertTrue(IOSSecurityLogSource.methods.isSuperset(of: ["configureVaultSigningSettings", "launchPhraseView"]))
+  }
+  func testKindTagsMatchTheRustFormat() {
+    XCTAssertEqual(IOSSecurityEventKind.allCases.map(\.rawValue), [1, 2, 3, 4, 5, 6, 7, 8])
+    XCTAssertEqual(IOSSecurityEventKind.allCases, [.created, .restored, .signed, .network, .ignored, .settings, .phraseViewed, .failedUnlock])
   }
   func testAutoLockRecordsOnlyAChangedExactNativeReadback() {
     XCTAssertTrue(IOSSecurityLogSource.methods.contains("autoLockSet"))
@@ -1152,20 +1257,13 @@ final class SecurityLogTests: XCTestCase {
       method: "autoLockSet", initial: session, response: packet), session)
     XCTAssertNil(IOSSecurityLogSource.completionSession(
       method: "autoLockSet", initial: nil, response: packet))
-    XCTAssertEqual(IOSSecurityEventKind.settings.rawValue, 9)
   }
-  func testMutationCompletionCannotAdoptAnotherUnlockedSessionOrNoOpMetadata() {
+  func testPasscodeChangeAcceptsOnlyItsExactSuccessor() {
     let first = "0100000000000000", next = "0200000000000000"
-    for method in ["vaultPresentationWrite", "vaultAvatarWrite", "launchVaultPasscodeChange"] {
-      XCTAssertEqual(IOSSecurityLogSource.completionSession(method: method, initial: first, response: ["session": next]), next)
-      if method != "launchVaultPasscodeChange" {
-        XCTAssertNil(IOSSecurityLogSource.completionSession(method: method, initial: first, response: ["session": "0300000000000000"]))
-        XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["version": 2, "session": next], metadataChanged: false))
-      }
-    }
-    XCTAssertNil(IOSSecurityLogSource.completionSession(method: "vaultAvatarWrite", initial: nil, response: ["session": next]))
+    XCTAssertEqual(IOSSecurityLogSource.completionSession(method: "launchVaultPasscodeChange", initial: first, response: nil), next)
     XCTAssertEqual(IOSSecurityLogSource.completionSession(method: "finishSharedSpend", initial: first, response: nil), first)
     XCTAssertNil(IOSSecurityLogSource.completionSession(method: "launchVaultPasscodeChange", initial: "ffffffffffffffff", response: nil))
+    XCTAssertNil(IOSSecurityLogSource.completionSession(method: "launchVaultPasscodeChange", initial: nil, response: nil))
   }
   func testWorkerAdmissionUsesNativeSelectionWithoutMainThreadCoordinatorAccess() {
     let done = expectation(description: "native-only worker admission")
@@ -1176,13 +1274,13 @@ final class SecurityLogTests: XCTestCase {
     }
     wait(for: [done], timeout: 2)
   }
-  func testSignalChannelCannotSupplyCriticalEventsTextTimestampsOrAnotherWalletID() {
+  func testSignalChannelAcceptsOnlyNetworkAndIgnoredWarnings() {
     let read: [String: Any] = ["version": 1, "session": "0100000000000000"]
     XCTAssertNotNil(IOSSecurityLogSource.request(read, signal: false))
-    for kind in 1...9 {
+    for kind in 0...9 {
       var signal = read; signal["kind"] = kind
-      XCTAssertEqual(IOSSecurityLogSource.request(signal, signal: true) != nil, (4...8).contains(kind))
-      for extra in ["timestamp", "text", "walletID"] {
+      XCTAssertEqual(IOSSecurityLogSource.request(signal, signal: true) != nil, (4...5).contains(kind))
+      for extra in ["timestamp", "day", "walletID"] {
         signal[extra] = 1; XCTAssertNil(IOSSecurityLogSource.request(signal, signal: true)); signal.removeValue(forKey: extra)
       }
     }

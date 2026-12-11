@@ -12,11 +12,41 @@ final class IOSWalletSecurityLogObserver {
   /// The admitted native setup invokes this once after durable completion.
   /// Public read/cancel receipts and Lock returns never record setup events.
   func recordCompletedSetup(mode: IOSRecoverySession.Mode) {
-    guard let bridge, let current = bridge.captureSecurityLogTicket() else { return }
-    IOSWalletSecurityLog.shared.record(
-      walletID: current.walletID, kind: mode == .create ? .created : .restored,
-      session: current.session
-    ) { [weak self] in self?.bridge?.securityLogWorkerCurrent(current) == true }
+    guard let bridge, let current = bridge.captureSecurityLogTicket(), !current.hidden else { return }
+    IOSWalletSecurityLog.shared.record(current, kind: mode == .create ? .created : .restored) { [weak self] in
+      self?.bridge?.securityLogWorkerCurrent(current) == true
+    }
+  }
+
+  /// Main-thread only. Cleared failures waiting for the standard vault's log to be reachable.
+  private var pendingClearedFailures = 0
+
+  /// Records wrong PIN or password entries a successful check cleared, in the standard vault only.
+  func recordClearedFailures(_ count: Int) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.pendingClearedFailures = min(255, self.pendingClearedFailures + count)
+      self.flushClearedFailures(retries: 20)
+    }
+  }
+
+  // An unlock can still be settling when its reply arrives, and the budget is already reset,
+  // so the count waits in memory and is retried briefly; a later report adds to it.
+  private func flushClearedFailures(retries: Int) {
+    guard pendingClearedFailures > 0, let bridge else { return }
+    guard let current = bridge.captureSecurityLogTicket(), !current.hidden else {
+      if retries > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+          self?.flushClearedFailures(retries: retries - 1)
+        }
+      }
+      return
+    }
+    let count = pendingClearedFailures
+    pendingClearedFailures = 0
+    IOSWalletSecurityLog.shared.record(current, kind: .failedUnlock, count: count) { [weak self] in
+      self?.bridge?.securityLogWorkerCurrent(current) == true
+    }
   }
 
   private static func error(code: String, message: String) -> FlutterError {
@@ -26,18 +56,6 @@ final class IOSWalletSecurityLogObserver {
   func wrap(_ call: FlutterMethodCall, original: @escaping FlutterResult) -> FlutterResult {
     guard IOSSecurityLogSource.methods.contains(call.method), let bridge else { return original }
     let initial = bridge.captureSecurityLogTicket()
-    var metadataChanged = true
-    if ["vaultPresentationWrite", "vaultAvatarWrite"].contains(call.method) {
-      metadataChanged = false
-      if initial != nil, let before = bridge.securityLogSelectedPresentation(),
-         let args = call.arguments as? [String: Any] {
-        metadataChanged = call.method == "vaultPresentationWrite"
-          ? (before.name != (args["name"] as? String)) ||
-            (args.keys.contains("avatar") &&
-              (before.avatar == 0 ? nil : String(format: "%02d", before.avatar)) != (args["avatar"] as? String))
-          : (before.avatar == 0 ? nil : String(format: "%02d", before.avatar)) != args["avatar"] as? String
-      }
-    }
     let previous: Bool? = call.method == "oneTimeAddressVerificationSet"
       ? bridge.securityLogOneTimeAddressVerification() : nil
     let previousDelay = initial != nil && call.method == "autoLockSet"
@@ -49,16 +67,14 @@ final class IOSWalletSecurityLogObserver {
       if first, let self, let bridge = self.bridge,
          let kind = IOSSecurityLogSource.event(
           method: call.method, arguments: call.arguments, response: value,
-          previousEnabled: previous, metadataChanged: metadataChanged,
+          previousEnabled: previous,
           eligibleAtStart: initial != nil, previousDelaySeconds: previousDelay),
          let current = call.method == "finishSharedSpend" ? initial :
             IOSSecurityLogSource.completionSession(
               method: call.method, initial: initial?.session, response: value)
               .flatMap { bridge.captureSecurityLogTicket(session: $0) },
-         initial?.walletID == current.walletID {
-        IOSWalletSecurityLog.shared.record(
-          walletID: current.walletID, kind: kind, session: current.session
-        ) { [weak self] in
+         initial?.hidden == current.hidden, initial?.walletID == current.walletID {
+        IOSWalletSecurityLog.shared.record(current, kind: kind) { [weak self] in
           self?.bridge?.securityLogWorkerCurrent(current) == true
         }
       }
@@ -82,15 +98,13 @@ final class IOSWalletSecurityLogObserver {
       return true
     }
     if let kind {
-      IOSWalletSecurityLog.shared.record(
-        walletID: ticket.walletID, kind: kind, session: ticket.session
-      ) { [weak self] in
+      IOSWalletSecurityLog.shared.record(ticket, kind: kind) { [weak self] in
         self?.bridge?.securityLogWorkerCurrent(ticket) == true
       }
       result(nil)
     } else {
       IOSWalletSecurityLog.shared.read(
-        walletID: ticket.walletID, session: ticket.session,
+        ticket,
         current: { [weak self] in
           self?.bridge?.securityLogWorkerCurrent(ticket) == true
         }

@@ -19,6 +19,17 @@ final class IOSWalletBytes {
 }
 
 /// Borrows the Rust-owned packet. Only ciphertext, a private token and numeric status are copied.
+/// Delivers the count of wrong PIN or password entries a successful check cleared.
+enum IOSClearedFailureReports {
+  private static let gate = NSLock()
+  private static var listener: ((Int) -> Void)?
+  static func install(_ value: ((Int) -> Void)?) { gate.lock(); listener = value; gate.unlock() }
+  static func publish(_ count: Int) {
+    gate.lock(); let current = listener; gate.unlock()
+    current?(count)
+  }
+}
+
 final class IOSWalletReply {
   private var buffer: VaultMobileBuffer
   let outcome: UInt32
@@ -1138,8 +1149,11 @@ final class IOSMultiWalletStore {
           Thread.sleep(forTimeInterval: 0.01)
           continue
         }
+        // A successful check reports how many wrong entries it cleared in one extra byte.
+        var cleared = 0
+        if outcome == .ok, acknowledged.extraCount == 1 { cleared = try acknowledged.withExtra { Int($0[0]) } }
         if verificationOnly, outcome == .ok {
-          guard !acknowledged.hasToken, acknowledged.extraCount == 0,
+          guard !acknowledged.hasToken, acknowledged.extraCount == (cleared > 0 ? 1 : 0),
                 acknowledged.counter.isEmpty, acknowledged.document.isEmpty,
                 acknowledged.waitMs == 0 else {
             acknowledged.close()
@@ -1151,6 +1165,7 @@ final class IOSMultiWalletStore {
           continuation: acknowledged.hasToken ? acknowledged.token : Data())
         acknowledged.close()
         if receipt.documentChanged, outcome != .ok { throw IOSVaultFailure.storage }
+        if cleared > 0 { IOSClearedFailureReports.publish(cleared) }
         return result
       }
     } catch {
