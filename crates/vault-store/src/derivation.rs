@@ -62,7 +62,9 @@ pub(crate) fn verify_matching_transparent_account_key(
         seed,
         AccountId::ZERO,
     )
+    .map(crate::inline_key_slot::InlineKeySlot::new)
     .map_err(|_| Error::SeedDoesNotMatchAccount)?
+    .as_ref()
     .to_account_pubkey()
     .serialize()
     .try_into()

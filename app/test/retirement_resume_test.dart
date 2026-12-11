@@ -19,8 +19,10 @@ void main() {
           final rig = RetirementRig();
           addTearDown(rig.dispose);
           await rig.app.refreshInventory();
+          // A lost launch reply remains uncertain. A typed busy refusal with
+          // an exact absent query is a confirmed non-start, covered separately.
           rig.retirement.onLaunch = (_) =>
-              Future.error(const NativeFailure('vault_busy'));
+              Future.error(const NativeFailure('invalid_retirement_response'));
           rig.retirement.onCancel = (_) async =>
               rig.retirement.cancellations.length == 1
               ? RetirementStatus.absent

@@ -1,4 +1,4 @@
-//! Inline ownership for the pinned, non-erasing Sapling and Orchard key types.
+//! Inline ownership for the pinned, non-erasing account and signing key types.
 //!
 //! The closed set below contains only inline values, with no allocations,
 //! references or other resources requiring destruction. `MaybeUninit` permits
@@ -26,6 +26,12 @@ mod sealed {
     // (pallas-pasta) SigningKey. Its Fq scalar ([u64; 4]), Ep point (three Fp
     // [u64; 4] coordinates) and [u8; 32] encoding are inline, without Drop.
     impl InlineKey for orchard::keys::SpendAuthorizingKey {}
+
+    // zakura-transparent 5.4.0 AccountPrivKey wraps bip32 0.6.0
+    // ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>. Its secret scalar,
+    // depth, parent fingerprint, child number and chain code are inline,
+    // without allocations, references or nested destructors.
+    impl InlineKey for transparent::keys::AccountPrivKey {}
 }
 
 // MaybeUninit suppresses nested destructors. A dependency adding one must fail
@@ -34,6 +40,7 @@ const _: () = assert!(!needs_drop::<sapling::zip32::ExtendedSpendingKey>());
 const _: () = assert!(!needs_drop::<sapling::keys::ExpandedSpendingKey>());
 const _: () = assert!(!needs_drop::<orchard::keys::SpendingKey>());
 const _: () = assert!(!needs_drop::<orchard::keys::SpendAuthorizingKey>());
+const _: () = assert!(!needs_drop::<transparent::keys::AccountPrivKey>());
 
 /// One initialized key, borrowed in place and erased before its storage retires.
 /// Assignment of a replacement owner drops and erases the previous owner.
@@ -170,12 +177,71 @@ mod tests {
         orchard::keys::SpendAuthorizingKey::from(&orchard_spending(byte))
     }
 
+    fn public_material() -> crate::native_vault::VaultMaterial {
+        let mut words = [0; crate::native_vault::WORD_COUNT];
+        words[23] = 102;
+        crate::native_vault::VaultDraft::restore_for_network(&words, vault_core::NetworkId::Testnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap()
+    }
+
+    #[test]
+    fn transparent_account_key_is_erased_after_fresh_identity_derivation() {
+        let (result, observations) = observe(|| {
+            crate::native_vault::FreshVaultSigningContext::from_material(public_material(), None)
+        });
+        assert!(result.is_ok());
+        let transparent = observations
+            .into_iter()
+            .filter(|entry| entry.kind == type_name::<transparent::keys::AccountPrivKey>())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            transparent,
+            expected::<transparent::keys::AccountPrivKey>(1)
+        );
+    }
+
+    #[test]
+    fn transparent_account_key_is_erased_on_child_binding_failure() {
+        let mut context =
+            crate::native_vault::FreshVaultSigningContext::from_material(public_material(), None)
+                .unwrap();
+        let children =
+            std::collections::BTreeSet::from([crate::transparent_inputs::TransparentChildId {
+                scope: vault_core::transparent_inputs::TransparentInputScope::External,
+                child_index: 0,
+                pubkey: [0; 33],
+            }]);
+        let (result, observations) =
+            observe(|| context.prepare_signing_keys(children, std::collections::BTreeSet::new()));
+        assert!(result.is_err());
+        let transparent = observations
+            .into_iter()
+            .filter(|entry| entry.kind == type_name::<transparent::keys::AccountPrivKey>())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            transparent,
+            expected::<transparent::keys::AccountPrivKey>(1)
+        );
+    }
+
+    fn transparent_account(byte: u8) -> transparent::keys::AccountPrivKey {
+        transparent::keys::AccountPrivKey::from_seed(
+            &crate::network_params(vault_core::NetworkId::Testnet),
+            &[byte; 32],
+            zip32::AccountId::ZERO,
+        )
+        .unwrap()
+    }
+
     #[test]
     fn drop_erases_every_inline_signing_key_type() {
         check_drop(extended(0x42));
         check_drop(expanded(0x42));
         check_drop(orchard_spending(0x42));
         check_drop(orchard_authorizing(0x42));
+        check_drop(transparent_account(0x42));
     }
 
     #[test]
@@ -184,6 +250,7 @@ mod tests {
         check_error(expanded(0x42));
         check_error(orchard_spending(0x42));
         check_error(orchard_authorizing(0x42));
+        check_error(transparent_account(0x42));
     }
 
     #[test]
@@ -192,5 +259,6 @@ mod tests {
         check_replacement(expanded(0x42), expanded(0x43));
         check_replacement(orchard_spending(0x42), orchard_spending(0x43));
         check_replacement(orchard_authorizing(0x42), orchard_authorizing(0x43));
+        check_replacement(transparent_account(0x42), transparent_account(0x43));
     }
 }

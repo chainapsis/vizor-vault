@@ -1,0 +1,59 @@
+package com.keplr.vizor.vault
+
+import io.flutter.plugin.common.MethodChannel
+import java.lang.reflect.Proxy
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class MainActivityRetirementAdmissionTest {
+    private class Reply : MethodChannel.Result {
+        override fun success(result: Any?) = fail("No credential operation should start")
+        override fun error(code: String, message: String?, details: Any?) =
+            fail("No credential operation should settle")
+        override fun notImplemented() = fail("Unexpected method")
+    }
+
+    @Test fun busyRetirementLaunchPublishesNoNativeAttempt() {
+        val activity = testMainActivityController().get()
+        val sessions = Proxy.newProxyInstance(
+            VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java),
+        ) { _, method, arguments ->
+            if (method.name == "sessionTransition") testSessionReply(arguments)
+            else error("A refused removal must not read native payloads")
+        } as VaultNativeSessions
+        val vault = AndroidVaultCoordinator(
+            { error("A refused removal must not read protected storage") },
+            AndroidRustAdmission(), RoundScheduler(), sessions,
+            { error("A refused removal must not reserve custody") }, {},
+        )
+        ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(vault))
+        val addresses = AndroidVaultAddressScan(
+            vault, RoundScheduler(), { false }, { false },
+            { error("No address scan") }, { error("No address classification") },
+            { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork(), { _ -> null },
+        )
+        ReflectionHelpers.setField(activity, "addressScans\$delegate", lazyOf(addresses))
+        assertFalse(vault.hasCleanupFault)
+        assertFalse(addresses.hasCleanupFault)
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        ReflectionHelpers.setField(activity, "recoveryStarting", true)
+        val admission = CredentialActivityTestClient(activity).start(Reply())
+        var outcome: Result<VaultRetirementOutcome>? = null
+
+        activity.presentRetirement("ab".repeat(32), admission) { outcome = it }
+
+        assertEquals(VaultFailureCode.BUSY, (outcome!!.exceptionOrNull() as VaultFailure).code)
+        assertNull(admission.owner)
+        // cancelVaultRetirement returns absent when this exact wallet flow was
+        // never published. A Dart refusal must preserve a working Close path.
+        assertNull(ReflectionHelpers.getField<Any?>(activity, "walletFlow"))
+        assertNull(ReflectionHelpers.getField<String?>(activity, "walletFlowId"))
+    }
+}
