@@ -84,7 +84,7 @@ void main() {
               final waiting = state == WalletEntryPublicState.waiting;
               final status = find.text(ScreenCopy.retryCloseCheck);
               expect(status, waiting ? findsNothing : findsOneWidget);
-              expect(find.text(ScreenCopy.finishingOnThisPhone), findsNothing);
+              expect(find.text('Finishing on this phone…'), findsNothing);
               expect(find.byType(TextField), findsNothing);
               expect(find.byType(EditableText), findsNothing);
               expect(
@@ -270,7 +270,7 @@ void main() {
       await tester.pumpAndSettle();
       state.value = WalletEntryPublicState.lockFailure;
       await tester.pump();
-      expect(find.text(ScreenCopy.finishingOnThisPhone), findsNothing);
+      expect(find.text('Finishing on this phone…'), findsNothing);
       expect(find.text(ScreenCopy.productName), findsNothing);
       expect(find.text(ScreenCopy.retryCloseCheck), findsOneWidget);
       expect(find.byType(Image), findsNothing);

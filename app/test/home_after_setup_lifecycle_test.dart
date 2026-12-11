@@ -96,7 +96,7 @@ void main() {
     await rig.app.refreshInventory();
     await host(t, rig.app, directFirstRun: true);
     expect(
-      find.text(ScreenCopy.welcomeToVault.replaceFirst(' to ', '\nto ')),
+      find.text('Welcome to the Vizor Vault'.replaceFirst(' to ', '\nto ')),
       findsNothing,
     );
     rig.passphrase.selected = WalletContextKind.base;
@@ -117,7 +117,7 @@ void main() {
     final refresh = rig.app.refreshInventory();
     await t.pump();
     expect(
-      find.text(ScreenCopy.welcomeToVault.replaceFirst(' to ', '\nto ')),
+      find.text('Welcome to the Vizor Vault'.replaceFirst(' to ', '\nto ')),
       findsNothing,
     );
     pending.complete(inventory);

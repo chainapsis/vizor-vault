@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
@@ -38,18 +39,24 @@ void main() {
                   body: SafeArea(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(16),
-                      child: SigningIntentReview(
-                        amountZat: voting
-                            ? round.voting!.delegatedAmountZat
-                            : spend.externalPaymentZat,
-                        action: voting
-                            ? ScreenCopy.youDelegate
-                            : ScreenCopy.youSend,
-                        accountName: alias,
-                        isPassphraseWallet: hidden,
-                        roundReview: voting ? round : null,
-                        review: voting ? null : spend,
-                        detailsContent: const SizedBox.shrink(),
+                      child: VaultIdentityScope(
+                        name: hidden
+                            ? 'Extra word vault'
+                            : (alias).customLabel!,
+                        shortId: null,
+                        child: SigningIntentReview(
+                          amountZat: voting
+                              ? round.voting!.delegatedAmountZat
+                              : spend.externalPaymentZat,
+                          action: voting
+                              ? ScreenCopy.youDelegate
+                              : ScreenCopy.youSend,
+                          accountName: alias,
+                          isPassphraseWallet: hidden,
+                          roundReview: voting ? round : null,
+                          review: voting ? null : spend,
+                          detailsContent: const SizedBox.shrink(),
+                        ),
                       ),
                     ),
                   ),
@@ -61,7 +68,7 @@ void main() {
             );
             expect(
               from.textSpan!.toPlainText(),
-              hidden ? 'From Vault' : 'From Hidden vault',
+              hidden ? 'From Extra word vault' : 'From Hidden vault',
             );
             expect(find.text('Hidden vault'), findsNothing);
             if (hidden) {

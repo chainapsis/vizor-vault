@@ -150,33 +150,38 @@ void main() {
                 home: Builder(
                   builder: (context) => Scaffold(
                     body: SingleChildScrollView(
-                      child: SigningIntentReview(
-                        amountZat: round.internalOutputZat,
-                        action: ScreenCopy.youMove,
-                        roundReview: round,
-                        accountName: AccountDisplayName.defaultAccount0,
-                        walletName: 'Public vault',
-                        isPassphraseWallet: hidden,
-                        detailsContent: const Text('Complete native facts'),
-                        onOpenDetails: (facts) => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (context) => count == 1
-                                ? PaymentDetailsScreen(
-                                    review: round.members.single.review.review,
-                                    account: 'Public vault',
-                                    isPassphraseWallet: hidden,
+                      child: VaultIdentityScope(
+                        name: 'Public vault',
+                        shortId: null,
+                        child: SigningIntentReview(
+                          amountZat: round.internalOutputZat,
+                          action: ScreenCopy.youMove,
+                          roundReview: round,
+                          accountName: AccountDisplayName.defaultAccount0,
+                          walletName: 'Public vault',
+                          isPassphraseWallet: hidden,
+                          detailsContent: const Text('Complete native facts'),
+                          onOpenDetails: (facts) => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (context) => count == 1
+                                  ? PaymentDetailsScreen(
+                                      review:
+                                          round.members.single.review.review,
+                                      account: 'Public vault',
+                                      isPassphraseWallet: hidden,
 
-                                    moveZat: round.internalOutputZat,
-                                    kindLabel: ScreenCopy.move,
-                                    onBack: () => Navigator.of(context).pop(),
-                                  )
-                                : RoundDetailsScreen(
-                                    round: round,
-                                    walletName: 'Public vault',
-                                    isPassphraseWallet: hidden,
+                                      moveZat: round.internalOutputZat,
+                                      kindLabel: ScreenCopy.move,
+                                      onBack: () => Navigator.of(context).pop(),
+                                    )
+                                  : RoundDetailsScreen(
+                                      round: round,
+                                      walletName: 'Public vault',
+                                      isPassphraseWallet: hidden,
 
-                                    onBack: () => Navigator.of(context).pop(),
-                                  ),
+                                      onBack: () => Navigator.of(context).pop(),
+                                    ),
+                            ),
                           ),
                         ),
                       ),
@@ -237,14 +242,18 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
             body: SingleChildScrollView(
-              child: SigningIntentReview(
-                amountZat: round.paymentOutputZat,
-                action: ScreenCopy.youSend,
-                roundReview: round,
-                accountName: AccountDisplayName.defaultAccount0,
-                walletName: 'Public vault',
-                detailsContent: const Text('Details'),
-                onOpenDetails: (_) {},
+              child: VaultIdentityScope(
+                name: 'Public vault',
+                shortId: null,
+                child: SigningIntentReview(
+                  amountZat: round.paymentOutputZat,
+                  action: ScreenCopy.youSend,
+                  roundReview: round,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  walletName: 'Public vault',
+                  detailsContent: const Text('Details'),
+                  onOpenDetails: (_) {},
+                ),
               ),
             ),
           ),
@@ -329,13 +338,17 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
             body: SingleChildScrollView(
-              child: SigningIntentReview(
-                amountZat: round.internalOutputZat,
-                action: ScreenCopy.youMove,
-                roundReview: round,
-                accountName: AccountDisplayName.defaultAccount0,
-                detailsContent: const Text('Full details'),
-                onOpenDetails: (_) {},
+              child: VaultIdentityScope(
+                name: 'Account 0',
+                shortId: null,
+                child: SigningIntentReview(
+                  amountZat: round.internalOutputZat,
+                  action: ScreenCopy.youMove,
+                  roundReview: round,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  detailsContent: const Text('Full details'),
+                  onOpenDetails: (_) {},
+                ),
               ),
             ),
           ),
@@ -363,13 +376,17 @@ void main() {
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: SingleChildScrollView(
-            child: SigningIntentReview(
-              amountZat: round.paymentOutputZat,
-              action: ScreenCopy.youSend,
-              roundReview: round,
-              accountName: AccountDisplayName.defaultAccount0,
-              detailsContent: const Text('Full details'),
-              onOpenDetails: (_) {},
+            child: VaultIdentityScope(
+              name: 'Account 0',
+              shortId: null,
+              child: SigningIntentReview(
+                amountZat: round.paymentOutputZat,
+                action: ScreenCopy.youSend,
+                roundReview: round,
+                accountName: AccountDisplayName.defaultAccount0,
+                detailsContent: const Text('Full details'),
+                onOpenDetails: (_) {},
+              ),
             ),
           ),
         ),

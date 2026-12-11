@@ -567,12 +567,7 @@ class SigningIntentReview extends StatelessWidget {
         ),
       );
     }
-    final alias =
-        VaultIdentityScope.maybeOf(context)?.name ??
-        walletName ??
-        (isPassphraseWallet
-            ? 'Vault'
-            : accountName.customLabel ?? ModelCopy.account0);
+    final alias = VaultIdentityScope.maybeOf(context)!.name;
     final text = Theme.of(context).textTheme;
     final heading = Theme.of(context).colorScheme.onSurface;
     final paymentCollection =

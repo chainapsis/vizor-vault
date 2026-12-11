@@ -201,14 +201,14 @@ void main() {
         expect(
           find.descendant(
             of: rows,
-            matching: find.text(ScreenCopy.backToAccountVerified('Account 0')),
+            matching: find.text('Back to Account 0 · verified by this phone'),
           ),
           findsNothing,
         );
         expect(
           find.descendant(
             of: rows,
-            matching: find.text(ScreenCopy.staysInAccountVerified('Account 0')),
+            matching: find.text('Stays in Account 0 · verified by this phone'),
           ),
           findsNothing,
         );

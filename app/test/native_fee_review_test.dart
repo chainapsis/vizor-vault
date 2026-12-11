@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -333,15 +335,19 @@ void main() {
                   body: SafeArea(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(20),
-                      child: SigningIntentReview(
-                        amountZat: direct.externalPaymentZat,
-                        action: ScreenCopy.youSend,
-                        accountName: AccountDisplayName.defaultAccount0,
-                        review: isRound ? null : direct,
-                        roundReview: isRound ? round : null,
-                        detailsContent: isRound
-                            ? SigningRoundReviewBody(review: round)
-                            : SpendReviewBody(review: direct),
+                      child: VaultIdentityScope(
+                        name: 'Account 0',
+                        shortId: null,
+                        child: SigningIntentReview(
+                          amountZat: direct.externalPaymentZat,
+                          action: ScreenCopy.youSend,
+                          accountName: AccountDisplayName.defaultAccount0,
+                          review: isRound ? null : direct,
+                          roundReview: isRound ? round : null,
+                          detailsContent: isRound
+                              ? SigningRoundReviewBody(review: round)
+                              : SpendReviewBody(review: direct),
+                        ),
                       ),
                     ),
                   ),
@@ -388,12 +394,16 @@ void main() {
           home: Scaffold(
             body: SafeArea(
               child: SingleChildScrollView(
-                child: SigningIntentReview(
-                  amountZat: review.externalPaymentZat,
-                  action: ScreenCopy.youSend,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  review: review,
-                  detailsContent: SpendReviewBody(review: review),
+                child: VaultIdentityScope(
+                  name: 'Account 0',
+                  shortId: null,
+                  child: SigningIntentReview(
+                    amountZat: review.externalPaymentZat,
+                    action: ScreenCopy.youSend,
+                    accountName: AccountDisplayName.defaultAccount0,
+                    review: review,
+                    detailsContent: SpendReviewBody(review: review),
+                  ),
                 ),
               ),
             ),
@@ -474,12 +484,16 @@ void main() {
               ),
               home: Scaffold(
                 body: SingleChildScrollView(
-                  child: SigningIntentReview(
-                    amountZat: round.paymentOutputZat,
-                    action: ScreenCopy.youSend,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    roundReview: round,
-                    detailsContent: SigningRoundReviewBody(review: round),
+                  child: VaultIdentityScope(
+                    name: 'Account 0',
+                    shortId: null,
+                    child: SigningIntentReview(
+                      amountZat: round.paymentOutputZat,
+                      action: ScreenCopy.youSend,
+                      accountName: AccountDisplayName.defaultAccount0,
+                      roundReview: round,
+                      detailsContent: SigningRoundReviewBody(review: round),
+                    ),
                   ),
                 ),
               ),

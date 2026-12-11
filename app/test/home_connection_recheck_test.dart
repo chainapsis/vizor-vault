@@ -152,7 +152,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
+      expect(find.text('Set this phone offline'), findsNothing);
       final panel = find.byType(ConnectionSignalPanel);
       expect(panel, findsOneWidget);
       expect(rig.app.homeConnectionBlocked, isTrue);
@@ -338,7 +338,7 @@ void main() {
             find.text('This phone is connected to a network'),
             findsOneWidget,
           );
-          expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
+          expect(find.text('Set this phone offline'), findsNothing);
           expect(
             vaultControl(VaultSemanticIds.homeIgnoreConnectionWarning)
                 .hitTestable(),

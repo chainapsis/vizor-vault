@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -286,12 +288,16 @@ void main() {
           final review = SpendReview.fromVerifiedFacts(fields);
           await tester.pumpWidget(
             host(
-              SigningIntentReview(
-                amountZat: review.externalPaymentZat,
-                action: ScreenCopy.youSend,
-                accountName: AccountDisplayName.defaultAccount0,
-                review: review,
-                detailsContent: const SizedBox.shrink(),
+              VaultIdentityScope(
+                name: 'Account 0',
+                shortId: null,
+                child: SigningIntentReview(
+                  amountZat: review.externalPaymentZat,
+                  action: ScreenCopy.youSend,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  review: review,
+                  detailsContent: const SizedBox.shrink(),
+                ),
               ),
             ),
           );
@@ -338,12 +344,16 @@ void main() {
         );
         await tester.pumpWidget(
           host(
-            SigningIntentReview(
-              amountZat: round.paymentOutputZat,
-              action: ScreenCopy.youSend,
-              accountName: AccountDisplayName.defaultAccount0,
-              roundReview: round,
-              detailsContent: const SizedBox.shrink(),
+            VaultIdentityScope(
+              name: 'Account 0',
+              shortId: null,
+              child: SigningIntentReview(
+                amountZat: round.paymentOutputZat,
+                action: ScreenCopy.youSend,
+                accountName: AccountDisplayName.defaultAccount0,
+                roundReview: round,
+                detailsContent: const SizedBox.shrink(),
+              ),
             ),
           ),
         );

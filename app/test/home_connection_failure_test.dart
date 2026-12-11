@@ -63,9 +63,12 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
-      expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
+      expect(find.text('Set this phone offline'), findsNothing);
       expect(find.text('This phone is connected to a network'), findsOneWidget);
-      expect(find.text(ScreenCopy.homeLocationSettingsAdvice), findsNothing);
+      expect(
+        find.text('Location Services: system location settings.'),
+        findsNothing,
+      );
       final semantics = tester.ensureSemantics();
       try {
         final wifi = tester

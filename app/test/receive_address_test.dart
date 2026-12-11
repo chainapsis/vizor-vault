@@ -333,7 +333,7 @@ void main() {
         );
         expect(
           find.text(
-            ScreenCopy.receiveWalletExplanation(controller.homeWalletName),
+            'Every address shown here goes to ${controller.homeWalletName}.',
           ),
           findsNothing,
         );
