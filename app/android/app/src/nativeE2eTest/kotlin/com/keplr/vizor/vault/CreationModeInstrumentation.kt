@@ -343,7 +343,7 @@ class CreationModeInstrumentation : Instrumentation() {
         try {
             repeat(accountQrFrameCount) { zeroBased ->
                 val index = zeroBased + 1
-                val label = "Account QR frame $index of $accountQrFrameCount. Scan with your wallet app."
+                val label = "Account QR frame $index of $accountQrFrameCount. Scan with Vizor Wallet."
                 var advances = 0
                 while (flutterNode(FlutterIndexedControlId.accountQrFrame(index)) == null &&
                     advances < accountQrFrameCount) {
@@ -667,7 +667,7 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun currentAccountQrFrame(): Pair<Int, Int>? {
-        val pattern = Regex("^Account QR frame ([1-6]) of ([1-6])\\. Scan with your wallet app\\.$")
+        val pattern = Regex("^Account QR frame ([1-6]) of ([1-6])\\. Scan with Vizor Wallet\\.$")
         val root = uiAutomation.rootInActiveWindow ?: return null
         check(root.packageName?.toString() == targetContext.packageName)
         val matches = mutableListOf<Pair<Pair<Int, Int>, AccessibilityNodeInfo>>()

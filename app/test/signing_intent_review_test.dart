@@ -508,7 +508,7 @@ void main() {
         tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.shield)).color,
         const Color(0xFFA83861),
       );
-      expect(find.text(ScreenCopy.snapshotAndRoundProvenance), findsOneWidget);
+      expect(find.text(ScreenCopy.snapshotFromWallet), findsOneWidget);
       expect(find.text('Raw note amount'), findsNothing);
       expect(tester.takeException(), isNull);
       await service.dispose();
@@ -526,9 +526,7 @@ void main() {
           brightness: brightness,
         ), safeArea: true);
         final review = spendReviewFixture('migration-full-precision');
-        final alias = AccountDisplayName.fromLocalInput(
-          'Daily spending wallet kept offline for family',
-        );
+        final alias = AccountDisplayName.fromLocalInput('Daily spending vault');
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
@@ -1089,7 +1087,7 @@ void main() {
                     action: ScreenCopy.youMove,
                     review: review,
                     accountName: AccountDisplayName.fromLocalInput(
-                      'Daily spending wallet kept offline for family',
+                      'Daily spending vault',
                     ),
                     isPassphraseWallet: passphrase,
                     detailsContent: const SizedBox.shrink(),

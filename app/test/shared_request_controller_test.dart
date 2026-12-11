@@ -1730,6 +1730,7 @@ void main() {
     for (final (code, expected) in [
       ('invalid_input', SharedRequestController.invalidInputMessage),
       ('binding_mismatch', SharedRequestController.bindingMismatchMessage),
+      ('mixed_purpose', SharedRequestController.mixedPurposeMessage),
       ('signing_failed', SharedRequestController.signingFailedMessage),
       (
         'network_mismatch',
@@ -2191,7 +2192,7 @@ void main() {
       await approval;
       expect(
         controllerMessageText(value.controller.message!),
-        contains('Return to your wallet app to prepare a new request'),
+        contains('Return to Vizor Wallet to prepare a new request'),
       );
       expect(
         value.controller.message,
@@ -2228,11 +2229,11 @@ void main() {
       ),
       (
         "orchard_inflow",
-        "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor.",
+        "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor Wallet.",
       ),
       (
         "sapling_new_funds",
-        "This request would put funds into the older Sapling pool. Start a new request on Vizor.",
+        "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.",
       ),
     ]) {
       final value = rig();
@@ -2628,7 +2629,7 @@ void main() {
 
     expect(
       controllerMessageText(signingController.message!),
-      "This request couldn't be signed. Return to your wallet app to prepare a new request.",
+      "This request couldn't be signed. Return to Vizor Wallet to prepare a new request.",
     );
     expect(signingController.supportDiagnostic, isNull);
   });
@@ -2657,7 +2658,7 @@ void main() {
 
       expect(
         controllerMessageText(controller.message!),
-        "This request couldn't be signed. Return to your wallet app to prepare a new request.",
+        "This request couldn't be signed. Return to Vizor Wallet to prepare a new request.",
       );
       expect(controller.supportDiagnostic?.phase, 'signing-round-finish');
       expect(controller.supportDiagnostic?.reason, 'native');

@@ -14,6 +14,7 @@ internal enum class VaultFailureCode {
     NETWORK_MISMATCH,
     INVALID_INPUT,
     BINDING_MISMATCH,
+    MIXED_PURPOSE,
     SIGNING_FAILED,
 }
 

@@ -13,13 +13,11 @@ class SetupBackupIntroductionScreen extends StatelessWidget {
     super.key,
     required this.onShowWords,
     required this.onBack,
-    this.showBiometricReminder = false,
     this.surfaceKey,
   });
 
   final VoidCallback? onShowWords;
   final VoidCallback? onBack;
-  final bool showBiometricReminder;
   final Key? surfaceKey;
 
   @override
@@ -28,7 +26,6 @@ class SetupBackupIntroductionScreen extends StatelessWidget {
     onClose: onBack,
     onPrimary: onShowWords,
     reveal: true,
-    showBiometricReminder: showBiometricReminder,
   );
 }
 

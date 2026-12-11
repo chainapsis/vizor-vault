@@ -729,7 +729,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertLess(release.index("unifiedScans.acknowledgePresentation(command)"), release.index("recordSourcePartRootAcknowledgement(value)"))
 
     def test_ui_and_controller_share_frozen_resource_limit_copy(self):
-        message = "This request exceeds the supported limits. Return to your wallet app to prepare a new request."
+        message = "This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request."
         controller = (ROOT / "app/lib/features/signing/state/shared_request_controller.dart").read_text()
         catalog = (ROOT / "app/lib/core/copy/controller_copy.dart").read_text()
         self.assertRegex(
@@ -747,7 +747,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             r"ControllerMessageCode\.requestResourceLimit\s*=>\s*'"
             + re.escape(message) + r"'",
         )
-        ui_message = "Return to your wallet app to prepare a new request."
+        ui_message = "Return to Vizor Wallet to prepare a new request."
         self.assertTrue(message.endswith(ui_message))
         self.assertIn(
             f'wait("{ui_message}")',

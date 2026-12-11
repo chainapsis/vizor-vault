@@ -339,7 +339,7 @@ fn selected_wallet_rejects_same_selection_from_a_divergent_document() {
     let mut changed_selected_slot = fork();
     let mut changed_plaintext = plain();
     changed_plaintext
-        .set_presentation("changed selected slot", 2)
+        .set_presentation("changed target slot", 2)
         .unwrap();
     changed_selected_slot.slots[0] = changed_selected_slot
         .encrypt_slot(
@@ -878,7 +878,7 @@ fn current_setup_metadata_survives_rewrites() {
         .into_parts()
         .0;
     let selected = doc
-        .rewrite_presentation(&selected, "renamed public fixture", 4)
+        .rewrite_presentation(&selected, "renamed fixture", 4)
         .unwrap();
     let mut change = public_metadata_attempt(&root, AttemptKind::Change, |a| {
         doc.begin_passcode_change(selected.selection(), &old_pin, a)
@@ -896,7 +896,7 @@ fn current_setup_metadata_survives_rewrites() {
         .unwrap()
         .into_parts()
         .1;
-    assert_eq!(reopened.name(), "renamed public fixture");
+    assert_eq!(reopened.name(), "renamed fixture");
     assert_eq!(reopened.avatar(), 4);
     assert!(reopened.0[164..178] == before);
 }
@@ -910,7 +910,12 @@ mod robustness {
         #[test]
         fn arbitrary_slot_plaintext_refuses_or_preserves_its_validated_shape(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
             if let Ok(parsed) = WalletPlaintext::parse(&bytes) {
-                prop_assert_eq!(parsed.0.as_slice(), bytes.as_slice());
+                prop_assert_eq!(&parsed.0[..32], &bytes[..32]);
+                prop_assert_eq!(&parsed.0[162..], &bytes[162..]);
+                let len = usize::from(u16::from_be_bytes([bytes[32], bytes[33]]));
+                let original = std::str::from_utf8(&bytes[34..34 + len]).unwrap();
+                prop_assert_eq!(Some(parsed.name()), name::stored_wallet_name(original));
+                prop_assert!(is_valid_wallet_name(parsed.name()));
                 prop_assert!(parsed.name().len() <= 128);
                 prop_assert!(parsed.avatar() <= 15);
                 prop_assert_eq!(parsed.presentation().len(), WALLET_PRESENTATION_BYTES);
@@ -925,16 +930,73 @@ mod robustness {
             bytes[32..34].copy_from_slice(&length.to_be_bytes());
             bytes[163] = 1;
             if length <= 128 {
-                // Three-byte scalars keep every byte length within the character cap.
-                let name = "\u{AC00}".repeat(usize::from(length) / 3)
-                    + &"a".repeat(usize::from(length) % 3);
-                bytes[34..34 + usize::from(length)].copy_from_slice(name.as_bytes());
+                // NFC combining marks cover every byte length using at most two graphemes.
+                let length = usize::from(length);
+                let prefix = if length == 0 { 0 } else { 2 - length % 2 };
+                let name = "a".repeat(prefix) + &"\u{030D}".repeat((length - prefix) / 2);
+                bytes[34..34 + length].copy_from_slice(name.as_bytes());
                 let parsed = WalletPlaintext::parse(&bytes).unwrap();
-                assert_eq!(parsed.name().len(), usize::from(length));
+                assert_eq!(parsed.name().len(), length);
             } else {
                 assert!(WalletPlaintext::parse(&bytes).is_err());
             }
         }
+    }
+}
+
+#[test]
+fn stored_names_over_twenty_graphemes_unlock_without_an_extra_write() {
+    let family = "👨‍👩‍👧‍👦";
+    for (stored, expected) in [
+        ("a".repeat(21), "a".repeat(20)),
+        ("a".repeat(48), "a".repeat(20)),
+        ("a".repeat(19) + family + "b", "a".repeat(19) + family),
+        ("a".repeat(19) + " b", "a".repeat(19)),
+    ] {
+        let root = RootRecord::generate().unwrap();
+        let mut document = VaultDocument::empty(&root).unwrap();
+        let keys = document.keys(&pin()).unwrap();
+        let mut old = plain();
+        old.0[32..162].fill(0);
+        old.0[32..34].copy_from_slice(&(stored.len() as u16).to_be_bytes());
+        old.0[34..34 + stored.len()].copy_from_slice(stored.as_bytes());
+        document.slots[0] = document
+            .encrypt_slot(0, [1; 16], 1, keys[..32].try_into().unwrap(), &old)
+            .unwrap();
+        document.generation = 1;
+        let encoded = document.seal(&root).unwrap();
+        let mut reopened = VaultDocument::open(&root, &encoded).unwrap();
+        let before = reopened.slots[0].0.clone();
+        let opened = public_metadata_attempt(&root, AttemptKind::Unlock, |attempt| {
+            reopened.unlock(&pin(), attempt)
+        })
+        .unwrap();
+        let (selected, plaintext) = opened.into_parts();
+        assert_eq!(plaintext.name(), expected);
+        assert_eq!(reopened.reopen(&selected).unwrap().name(), expected);
+        assert_eq!(reopened.slots[0].0, before);
+        assert!(is_valid_wallet_name(&expected));
+        assert!(!is_valid_wallet_name(&stored));
+
+        let selected = reopened
+            .rewrite_presentation(&selected, &expected, 2)
+            .unwrap();
+        assert_ne!(reopened.slots[0].0, before);
+        assert_eq!(reopened.reopen(&selected).unwrap().name(), expected);
+        let slot = &reopened.slots[0];
+        let stored = crypt(
+            &selected.key,
+            &slot.0[28..40].try_into().unwrap(),
+            &reopened.slot_aad(0, slot),
+            &slot.0[SLOT_METADATA_BYTES..],
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            usize::from(u16::from_be_bytes([stored[32], stored[33]])),
+            expected.len()
+        );
+        assert_eq!(&stored[34..34 + expected.len()], expected.as_bytes());
     }
 }
 

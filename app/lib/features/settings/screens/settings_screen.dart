@@ -1125,6 +1125,7 @@ class _Section extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 18),
                       child: SizedBox(
+                        width: double.infinity,
                         height: .5,
                         child: ColoredBox(color: c.hairline),
                       ),
@@ -2125,6 +2126,7 @@ class _CurrentSettingsSection extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 18),
                       child: SizedBox(
+                        width: double.infinity,
                         height: .5,
                         child: ColoredBox(color: c.hairline),
                       ),

@@ -5,6 +5,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UnifiedScanContractTest {
+    @Test fun mixedPurposeRefusalHasItsOwnCauseAndErasesTheIntakePacket() {
+        assertEquals("BINDING_MISMATCH", unifiedFailure(3).name)
+        assertEquals("MIXED_PURPOSE", unifiedFailure(30).name)
+        val packet = ByteBuffer.allocate(56).putInt(30).array()
+        val failure = runCatching {
+            UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, 10)
+        }.exceptionOrNull() as VaultFailure
+        assertEquals("MIXED_PURPOSE", failure.code.name)
+        assertTrue(packet.all { it == 0.toByte() })
+        val lease = ByteBuffer.allocate(44).putInt(30).array()
+        assertEquals(VaultFailureCode.MIXED_PURPOSE,
+            (runCatching { consumeUnifiedLease(lease, 10) }.exceptionOrNull() as VaultBeginRejection).code)
+        assertTrue(lease.all { it == 0.toByte() })
+        val malformed = ByteBuffer.allocate(56).putInt(30).put(1).array()
+        assertEquals(VaultFailureCode.STORAGE,
+            (runCatching { UnifiedRoundAdoption.consume(malformed, AndroidQrLifetime.Untimed, 10) }
+                .exceptionOrNull() as VaultFailure).code)
+        assertTrue(malformed.all { it == 0.toByte() })
+    }
+
     private val id = "1".repeat(64)
     private val handle = "2".repeat(64)
     private val selected = "3".repeat(64)

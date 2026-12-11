@@ -328,11 +328,12 @@ impl WalletPlaintext {
         }
         let name = std::str::from_utf8(&bytes[34..34 + len])
             .map_err(|_| MultiWalletError::InvalidDocument)?;
-        if !is_valid_wallet_name(name) {
-            return Err(MultiWalletError::InvalidDocument);
-        }
+        let name = name::stored_wallet_name(name).ok_or(MultiWalletError::InvalidDocument)?;
         let mut value = Self(zero_box());
         value.0.copy_from_slice(bytes);
+        if name.len() != len {
+            value.set_presentation(name, bytes[162])?;
+        }
         let origin = match bytes[164] {
             0 => SetupOrigin::Unknown,
             1 => SetupOrigin::Created,

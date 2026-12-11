@@ -125,7 +125,7 @@ class SpecialRequestReview extends StatelessWidget {
           const Note(ScreenCopy.noFundsSent, tone: NoteTone.ok),
           sectionGap,
           Section(
-            footer: 'Round name and snapshot are from Vizor Wallet.',
+            footer: ScreenCopy.snapshotFromWallet,
             children: [
               DetailRow(
                 label: 'Account',

@@ -1640,7 +1640,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         controller.configurePublicBackup(
           accepted: { [weak owner] in owner?.acceptCreateSave() },
           quizExposed: { [weak self, weak owner] in owner?.quizScopeActive == true && self?.privacyCover.requiresCover == false },
-          transition: { [weak self, weak owner, weak presenter, weak window, weak scene] phase, later in
+          transition: { [weak self, weak owner, weak presenter, weak window, weak scene] phase in
             guard let self, let owner else { return }
             guard let presenter, let window, let scene, self.setupFlow === owner, root.isCurrent,
                   presenter.viewIfLoaded?.window === window, window.windowScene === scene,
@@ -1656,7 +1656,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               owner.interrupt(.inactive)
               return
             }
-            owner.presentBackup(phase, biometricNoticeLater: later)
+            owner.presentBackup(phase)
           })
         Self.setupFlowGeneration = generation
         self.setupFlow = owner
@@ -3040,6 +3040,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if wordCoverReason == nil { wordCoverReason = "suspended" }
     defer { wordCoverReason = priorCoverReason }
     interruptWordDisplay(wordCoverReason!)
+    recoveryPresenter?.suspendRestoreWakeHold()
     privacyCover.require(republish: lifecycleGate.foregroundActive)
     autoLock.didResignActive()
     privateWorkEffects.applyRetirements()

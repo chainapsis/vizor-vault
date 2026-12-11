@@ -60,6 +60,7 @@ const _responseFailureCodes = {
   'native',
   'invalid_input',
   'binding_mismatch',
+  'mixed_purpose',
   'signing_failed',
   'camera_permission',
   'network_mismatch',
@@ -217,6 +218,9 @@ final class SharedRequestController extends ChangeNotifier {
   );
   static const bindingMismatchMessage = ControllerMessage(
     ControllerMessageCode.requestAccountMismatch,
+  );
+  static const mixedPurposeMessage = ControllerMessage(
+    ControllerMessageCode.requestMixedPurpose,
   );
   static const signingFailedMessage = ControllerMessage(
     ControllerMessageCode.requestSigningFailed,
@@ -1926,6 +1930,7 @@ final class SharedRequestController extends ChangeNotifier {
     ),
     NativeFailure(code: 'invalid_input') => invalidInputMessage,
     NativeFailure(code: 'binding_mismatch') => bindingMismatchMessage,
+    NativeFailure(code: 'mixed_purpose') when !signing => mixedPurposeMessage,
     NativeFailure(code: 'signing_failed') => signingFailedMessage,
     NativeFailure(code: 'network_mismatch')
         when !signing &&

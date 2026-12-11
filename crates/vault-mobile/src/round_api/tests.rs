@@ -4844,3 +4844,16 @@ fn reset_cannot_destroy_live_round_owner() {
     assert!(review(begun.review()).is_ok());
     terminal_cancel(begun.terminal_cancel()).unwrap();
 }
+#[test]
+fn mixed_purpose_preparation_has_its_own_status_and_preserves_binding_mismatch() {
+    use vault_core::signing_round_verification::SigningRoundPrepareError;
+    assert_eq!(
+        map_prepare(SigningRoundPrepareError::Binding),
+        VaultNativeStatus::BindingMismatch
+    );
+    assert_eq!(
+        map_prepare(SigningRoundPrepareError::MixedPurpose),
+        VaultNativeStatus::MixedPurpose
+    );
+    assert_eq!(VaultNativeStatus::MixedPurpose as u32, 30);
+}
