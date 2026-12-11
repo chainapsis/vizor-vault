@@ -56,15 +56,15 @@ final class SharedResponseFrameSource implements QrFrameSource {
 
   /// Only the first cycle has them.
   @override
-  bool get hasRepairFrames => _density == 0 && frameCount > 1;
+  int get repairFrameCount => _density == 0 ? response.repairFrameCount : 0;
 
   @override
   bool get isClosed => _closed;
 
   @override
-  Future<QrFrame> load(int index, {bool repair = false}) async {
+  Future<QrFrame> load(int position) async {
     if (_closed) throw const NativeFailure('response_closed');
-    if (index < 0 || index >= frameCount || (repair && !hasRepairFrames)) {
+    if (position < 0 || position >= frameCount + repairFrameCount) {
       throw const NativeFailure('invalid_qr_frame_index');
     }
     _issued.removeWhere((frame) => frame.isClosed);
@@ -73,7 +73,9 @@ final class SharedResponseFrameSource implements QrFrameSource {
     }
     if (_loading != null) throw const NativeFailure('response_frame_busy');
     final load = _loading = Completer<void>();
-    final slot = (repair ? response.repairSlot : _frameOffset) + index;
+    final slot = position < frameCount
+        ? _frameOffset + position
+        : response.repairSlot + position - frameCount;
     try {
       if (_previousLoad case final previous?) await previous;
       if (_closed) throw const NativeFailure('response_closed');

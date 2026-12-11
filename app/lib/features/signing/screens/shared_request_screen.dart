@@ -1067,7 +1067,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 frameInterval: Duration(
                                                   milliseconds:
                                                       response.isSigningRound
-                                                      ? 250
+                                                      ? 167
                                                       : 500,
                                                 ),
                                                 maxSide: responseMaxSide,
@@ -1105,7 +1105,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 frameInterval: Duration(
                                                   milliseconds:
                                                       response.isSigningRound
-                                                      ? 250
+                                                      ? 167
                                                       : 500,
                                                 ),
                                                 semanticsIdentifierForPosition:

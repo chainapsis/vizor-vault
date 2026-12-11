@@ -231,6 +231,23 @@ generates real frames serially and rejects any side above 117. Projected maximum
 side is informational and may differ from real maximum side. Metadata has no
 frame list. No eager flat/batch/linked response is a product fallback.
 
+Frame slots run through the primary cycle of N frames, the coarser cycles, and
+then a repair tail that continues the primary playback; frame count stays N.
+Primary playback shows the N primary frames, then the tail: every m-th frame,
+starting with the first, is the next primary frame in cycle order, with
+m = max(2, round(N / 7)), and repair frames come between them. Repair frames
+are taken from sequences N+1 to 1024 that mix 3 to 5 primary frames, each time
+the one whose primary frames the repair frames before it mixed least per
+primary frame (lowest sequence on a tie), then the rest in sequence order.
+The order depends only on N and the payload CRC32, using upstream's fragment
+choice. The tail ends, and playback starts again, after as many repair frames
+as fit the receiver's 256 unique fragments beside every frame of the cycles,
+so that a density change cannot exhaust that limit. Finish also renders the
+widest tail frame, the one with the largest sequence number, into the maximum
+side. **Scan not working?** cycles stay pure. Kotlin, Swift and Dart mirror the
+tail length to bound slot indices; the side of a tail frame is bounded by the
+primary maximum.
+
 Flutter strictly parses native matrices for the immutable response. Deliberate
 scan acknowledgement/discard clears modules before exact revoke, rendered-hidden
 frame and matching ACK; only successful cleanup permits another request.

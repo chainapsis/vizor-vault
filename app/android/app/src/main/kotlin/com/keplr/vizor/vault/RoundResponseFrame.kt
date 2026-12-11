@@ -7,6 +7,9 @@ internal const val MAX_SIGNING_ROUND_MEMBERS = 40
 internal const val MAX_SIGNING_ROUND_RESPONSE_FRAMES = 32
 internal fun signingRoundResponseFrameCountAllowed(count: Int): Boolean = count in 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES
 
+/** Unique fragments that one receiver admits, which every frame of a response display fits. */
+private const val RESPONSE_UNIQUE_FRAGMENTS = 256
+
 /** Public response facts only; the retained native response pair stays in the adapter. */
 internal data class RoundResponseMetadata(
     val roundDigest: String,
@@ -29,16 +32,33 @@ internal data class RoundResponseMetadata(
         }
     }
 
+    /**
+     * Slots after the cycles where the primary playback continues: one primary frame in every
+     * max(2, round(frameCount / 7)), with repair frames between them, up to the unique fragments
+     * that the cycles leave. The native display defines the same tail.
+     */
+    val repairFrameCount: Int = run {
+        val budget = RESPONSE_UNIQUE_FRAGMENTS - frameCount - coarserFrameCounts.sum()
+        if (frameCount < 2 || budget <= 0) return@run 0
+        val interval = maxOf(2, (2 * frameCount + 7) / 14)
+        budget / (interval - 1) * interval
+    }
+
+    private val repairSlot: Int = frameCount + coarserFrameCounts.sum()
+
     fun countForSlot(index: Int): Int? {
         if (index < 0) return null
         var position = index
-        // Repair frames for the first cycle come last.
-        for (count in listOf(frameCount) + coarserFrameCounts + frameCount) {
+        for (count in listOf(frameCount) + coarserFrameCounts) {
             if (position < count) return count
             position -= count
         }
-        return null
+        return frameCount.takeIf { position < repairFrameCount }
     }
+
+    /** Whether a slot shows the primary density, whose side the metadata bounds. */
+    fun isPrimarySlot(index: Int): Boolean =
+        index in 0 until frameCount || index - repairSlot in 0 until repairFrameCount
 
     companion object {
         fun parse(root: Map<String, Any?>, operation: String, round: Long): RoundResponseMetadata {
@@ -93,7 +113,7 @@ internal fun parseRoundResponseFrame(
         })
     }
     val expectedCount = metadata.countForSlot(requested) ?: invalid()
-    val maximumSide = if (requested < metadata.frameCount) metadata.maxSide else 117
+    val maximumSide = if (metadata.isPrimarySlot(requested)) metadata.maxSide else 117
     if (!signingRoundResponseFrameCountAllowed(metadata.frameCount) ||
         index != requested || count != expectedCount ||
         side !in 21..minOf(117, maximumSide) || side % 4 != 1 || packet.size != 24 + side * side) invalid()

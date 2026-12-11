@@ -72,10 +72,12 @@ Vault round responses are at most 12,800 bytes and start with 600-byte pieces.
 Optional coarser cycles use 200 and 100 bytes and allow at most 64 and 128
 frames respectively. A cycle that would exceed its frame cap is omitted.
 Projection of the original cycle must succeed before review. The original cycle, if it
-has several frames, also has as many repair frames: fountain parts with the sequence
-numbers that follow. A receiver can use one in place of a frame it missed. The coarser
-cycles have none, so that every frame of a response fits the receiver's 256 unique
-fragments.
+has several frames, also has repair frames: fountain parts with later sequence numbers,
+up to 1024, whose mixed pieces follow from the sequence number and CRC32 alone. A
+receiver can use one in place of a frame it missed and needs no schedule. The coarser
+cycles have none. Every unique frame of a response, repair frames included, fits the
+receiver's 256 unique fragments; see the
+[display order](../../docs/QR_TRANSPORT.md#native-signed-response-qr-conversion).
 
 ## Message schemas
 

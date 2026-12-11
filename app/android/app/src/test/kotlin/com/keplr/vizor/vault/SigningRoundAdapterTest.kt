@@ -802,34 +802,37 @@ class SigningRoundAdapterTest {
         assertFalse(response.containsKey("frames"))
         assertEquals(0, f.native.frameCalls)
         val display = response["displayId"] as String
-        for (index in listOf(0, 15, 31)) {
+        // Slots 32 to 311 are the primary playback's repair tail.
+        for (index in listOf(0, 15, 31, 32, 311)) {
             val modules = f.frame(display, index)!!
             assertEquals(117 * 117, modules.size)
             assertEquals(0x31.toByte(), modules[0])
             assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
         }
-        // Slots 32 to 63 are the repair frames.
-        assertNull(f.frame(display, 64))
-        assertEquals(3, f.native.frameCalls)
+        assertNull(f.frame(display, 312))
+        assertEquals(5, f.native.frameCalls)
         assertEquals(1, f.protected.reads)
     }
 
     @Test fun `round-only frame edges preserve one approval and exact display ownership`() {
-        for (count in listOf(1, 12, 13, 32)) {
+        // The primary playback's repair tail follows the cycles; one frame has none.
+        for ((count, repair) in listOf(1 to 0, 12 to 488, 13 to 486, 32 to 280)) {
             val f = Fixture()
             f.native.responseCount = count
             val response = f.response()
             val display = response["displayId"] as String
             val coarseCount = (response["coarserFrameCounts"] as List<*>).sumOf { it as Int }
             assertNotNull(f.frame(display, count - 1))
-            assertNull(f.frame(display, count + coarseCount + count))
-            assertEquals(1, f.native.frameCalls)
+            if (repair > 0) assertNotNull(f.frame(display, count + coarseCount + repair - 1))
+            assertNull(f.frame(display, count + coarseCount + repair))
+            val calls = if (repair > 0) 2 else 1
+            assertEquals(calls, f.native.frameCalls)
             assertTrue(f.conceal(display))
             val redisplay = f.coordinator.redisplay(f.id).getOrThrow()["displayId"] as String
             assertNotEquals(display, redisplay)
             assertNull(f.frame(display, 0))
             assertNotNull(f.frame(redisplay, count - 1))
-            assertEquals(2, f.native.frameCalls)
+            assertEquals(calls + 1, f.native.frameCalls)
             assertEquals(1, f.protected.reads)
             assertEquals(1, f.native.approvals)
         }
