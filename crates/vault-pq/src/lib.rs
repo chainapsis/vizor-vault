@@ -53,7 +53,7 @@ use zcash_protocol::{
     constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID, testnet},
 };
 use zeroize::{Zeroize as _, Zeroizing};
-use zip32::{AccountId, fingerprint::SeedFingerprint};
+use zip32::AccountId;
 
 const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-review/v1\0";
 /// The node's maximum transaction expiry height.
@@ -618,13 +618,7 @@ fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Resul
         .filter(|index| *index != PqKeyIndex::MAX)
         .ok_or(PqError::KeyOrigin)?;
     Ok(Claim {
-        key: PqKeyOrigin {
-            network: NetworkType::Test,
-            account: AccountId::ZERO,
-            policy,
-            scope: PqKeyScope::External,
-            index,
-        },
+        key: keys::origin(index),
         commitment,
     })
 }
@@ -635,10 +629,7 @@ fn prove_ownership(
     account: &PqAccount,
     claims: &[Claim],
 ) -> Result<(), PqError> {
-    let fingerprint = SeedFingerprint::from_seed(seed.expose_secret()).ok_or(PqError::Signing)?;
-    if fingerprint.to_bytes() != account.seed_fingerprint {
-        return Err(PqError::KeyOrigin);
-    }
+    let own = keys::OwnSeed::new(seed, account)?;
     let mut proven: Vec<(PqKeyIndex, [u8; 32])> = Vec::new();
     for Claim {
         key,
@@ -648,7 +639,7 @@ fn prove_ownership(
         let owned = match proven.iter().find(|(index, _)| *index == key.index) {
             Some((_, owned)) => *owned,
             None => {
-                let owned = owned_commitment(seed, key)?;
+                let owned = own.commitment(key.index)?;
                 proven.push((key.index, owned));
                 owned
             }
@@ -658,22 +649,6 @@ fn prove_ownership(
         }
     }
     Ok(())
-}
-
-/// What a coin paid to this account's key commits to. Ownership is proven, and the
-/// receive address made, only from this.
-fn owned_commitment(seed: &SecretVec<u8>, key: &PqKeyOrigin) -> Result<[u8; 32], PqError> {
-    let public_key = signer(seed)?
-        .keygen_public(
-            key.account,
-            key.policy,
-            key.index..key.index.saturating_add(1),
-        )
-        .map_err(|_| PqError::Signing)?
-        .first()
-        .ok_or(PqError::Signing)?
-        .public_key;
-    commitment(&public_key)
 }
 
 fn outputs(
