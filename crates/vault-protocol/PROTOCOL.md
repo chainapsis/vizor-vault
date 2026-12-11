@@ -438,6 +438,11 @@ Governance members keep their Ironwood-only validator.
 | Positive Sapling output to an external recipient | `SpendError::SaplingExternalRecipient` | `SigningRoundPrepareError::ExternalSaplingRecipient` | `ExternalSaplingRecipient` (`27`) |
 | Orchard net inflow | `SpendError::OrchardInflow` | `SigningRoundPrepareError::OrchardInflow` | `OrchardInflow` (`28`) |
 | New Sapling funds | `SpendError::SaplingNewFunds` | `SigningRoundPrepareError::SaplingNewFunds` | `SaplingNewFunds` (`29`) |
+| Payment and voting-delegation members in one request | Purpose mismatch between members or with the signed prefix | `SigningRoundPrepareError::MixedPurpose` | `MixedPurpose` (`30`) |
+
+`MixedPurpose` is a local preparation status, with no QR wire-format change.
+It prevents signing the refused round; it does not revoke signatures or
+responses already produced for an earlier round of that request.
 
 **Orchard.** Verified Orchard output value must not exceed verified Orchard
 input value ([ZIP 2006](https://zips.z.cash/zip-2006#consensus-rules), in force

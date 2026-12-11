@@ -61,7 +61,6 @@ void main() {
           'biometricName': 'Fingerprint',
           'biometricAvailability': 'available',
         },
-        if (value == 'backupIntroduction') 'biometricNotice': 'later',
         if (value == 'quizReady') ...{'round': 1, 'triesLeft': 3},
       };
       mockCredentialMethods(messenger, channel, (call) async {

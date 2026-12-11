@@ -3704,6 +3704,69 @@ void main() {
     );
   }
 
+  testWidgets(
+    'mixed-purpose continuation refusal preserves prior signature truth',
+    (tester) async {
+      late RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        autoClose: false,
+        canonicalRound: true,
+        roundReviewBuilder: (id) => {
+          ...service.defaultRoundReview(id),
+          'roundCount': 2,
+          'final_round': false,
+        },
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      service.emitScanReady(controller.operationId!);
+      await _pumpFrames(tester);
+      await controller.approve();
+      await controller.hideResponse(completedNormally: true);
+      expect(service.approvals, hasLength(1));
+      service.transformReply = (method, reply) {
+        if (method == 'acknowledgeSigningScanHidden') {
+          throw PlatformException(code: 'vault_mixed_purpose');
+        }
+        return reply;
+      };
+      await controller.start();
+      service.emitScanReady(controller.operationId!);
+      await _pumpFrames(tester);
+      expect(controller.message, SharedRequestController.mixedPurposeMessage);
+      expect(controller.visibleRoundIndex, 1);
+      expect(controller.canRedisplayResponse, isTrue);
+      expect(controller.remainingRoundExitFence, isNotNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: () => controller.close(terminal: true),
+            presentationService: _PresentationService(),
+          ),
+        ),
+      );
+      await _pumpFrames(tester);
+      expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
+      expect(find.text(ScreenCopy.requestUnavailable), findsOneWidget);
+      final result = tester.widget<VaultResult>(find.byType(VaultResult));
+      expect(result.detail, ScreenCopy.requestVerificationFailed);
+      expect(result.secondaryActions, isEmpty);
+      expect(service.approvals, hasLength(1));
+      expect(find.byType(SlideToApprove), findsNothing);
+    },
+  );
+
   testWidgets('common request remaining round owns the sole cancel action', (
     tester,
   ) async {

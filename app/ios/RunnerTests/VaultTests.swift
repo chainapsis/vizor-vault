@@ -2710,9 +2710,8 @@ final class VaultTests: XCTestCase {
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     wait(for: [introduction], timeout: 12)
     XCTAssertEqual(snapshot?["phase"] as? String, "backupIntroduction")
-    XCTAssertEqual(snapshot?["biometricNotice"] as? String, "none")
     XCTAssertEqual(Set(snapshot?.keys.map { $0 } ?? []),
-      ["version", "id", "generation", "revision", "phase", "biometricNotice"])
+      ["version", "id", "generation", "revision", "phase"])
     XCTAssertEqual((snapshot?["revision"] as? NSNumber)?.int64Value, 3)
     onMain {
       XCTAssertNil(presenter.presentedViewController); XCTAssertTrue(recovery.testPublicBackupDetached)
@@ -10176,7 +10175,7 @@ final class VaultTests: XCTestCase {
               } else { XCTAssertEqual(result.failure, .cancelled) }
               finished.fulfill()
             }
-          recovery.configurePublicBackup(accepted: {}, transition: { _, _ in })
+          recovery.configurePublicBackup(accepted: {}, transition: { _ in })
           try recovery.start()
         }
         wait(for: [padReady], timeout: 8)

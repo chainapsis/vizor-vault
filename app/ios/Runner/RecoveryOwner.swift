@@ -22,7 +22,7 @@ final class IOSRecoveryOwner {
   private var publicDetached = false
   private var setupWordsRevealed = false
   private var commitBusy = false
-  private var transition: ((IOSSetupBackupPhase, Bool) -> Void)?
+  private var transition: ((IOSSetupBackupPhase) -> Void)?
   private var saveAccepted: (() -> Void)?
   private var quizExposed: () -> Bool = { false }
   private var inputOperation: String?
@@ -62,7 +62,7 @@ final class IOSRecoveryOwner {
 
   func configurePublicBackup(accepted: @escaping () -> Void,
       quizExposed: @escaping () -> Bool = { false },
-      transition: @escaping (IOSSetupBackupPhase, Bool) -> Void) {
+      transition: @escaping (IOSSetupBackupPhase) -> Void) {
     precondition(Thread.isMainThread && !started)
     self.saveAccepted = accepted; self.quizExposed = quizExposed; self.transition = transition
   }
@@ -103,7 +103,7 @@ final class IOSRecoveryOwner {
       submission = IOSRecoverySubmission(session: session, committer: committer)
       publicDetached = true
       if mode == .restore { idle.beginSecret(owner: wakeOwner) }
-      transition?(mode == .restore ? .restoreInput : .backupIntroduction, committer.setupBiometricNotice != nil)
+      transition?(mode == .restore ? .restoreInput : .backupIntroduction)
     } catch { finish(.failure((error as? IOSVaultFailure) ?? .native)) }
   }
 
@@ -263,7 +263,7 @@ final class IOSRecoveryOwner {
       self.saveAccepted?()
     }) { [weak self] in self?.finish($0) }
     if !closed, mode == .create, submission.ownsAcceptedWork {
-      transition?(.saving, false)
+      transition?(.saving)
     }
   }
   func close() {

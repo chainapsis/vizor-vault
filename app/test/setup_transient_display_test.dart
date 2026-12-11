@@ -36,9 +36,6 @@ class _Setup extends RecordingRecoveryService {
         generation: old.generation,
         revision: old.revision! + 1,
         phase: phase,
-        biometricNotice: phase == SetupFlowPhase.backupIntroduction
-            ? SetupBiometricNotice.later
-            : null,
         round: phase == SetupFlowPhase.quizReady
             ? old.round ?? quizRound
             : null,

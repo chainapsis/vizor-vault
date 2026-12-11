@@ -163,7 +163,7 @@ class MainActivitySecretLockTest {
             val overlay = AndroidRecoveryOwner(f.work.effects, f.activity,
                 { sessions++; AndroidRecoverySession(SyntheticRecoveryNative(), { 100L }, AndroidRecoverySession.Mode.RESTORE) },
                 AndroidVaultProfile.TEE, checked.coordinator, mode = AndroidRecoverySession.Mode.RESTORE,
-                safe = { true }, publicPhase = { phase, _ -> parent.publishPublic(phase) }) {}
+                safe = { true }, publicPhase = { phase -> parent.publishPublic(phase) }) {}
             try {
                 f.showRecovery(overlay, checked)
                 set(f.activity, "setupFlow", parent)
@@ -275,7 +275,7 @@ class MainActivitySecretLockTest {
             lateinit var overlay: AndroidRecoveryOwner
             overlay = AndroidRecoveryOwner(f.work.effects, f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
                 mode = AndroidRecoverySession.Mode.CREATE, safe = { true },
-                publicPhase = { actual, _ ->
+                publicPhase = { actual ->
                     assertEquals(phase, actual)
                     assertTrue(overlay.detachForPublic())
                 }) {}
@@ -330,7 +330,7 @@ class MainActivitySecretLockTest {
         val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
         val overlay = AndroidRecoveryOwner(f.work.effects, f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
             mode = AndroidRecoverySession.Mode.RESTORE, safe = { true },
-            publicPhase = { phase, _ -> assertEquals(SetupBackupPhase.RESTORE_INPUT, phase) }) {}
+            publicPhase = { phase -> assertEquals(SetupBackupPhase.RESTORE_INPUT, phase) }) {}
         f.showRecovery(overlay, checkedSetup)
         set(f.activity, "recoveryOwner", overlay)
         f.activity.onBackPressed()
@@ -909,7 +909,7 @@ class MainActivitySecretLockTest {
         val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
         var completions = 0
         val overlay = AndroidRecoveryOwner(f.work.effects, f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-            mode = AndroidRecoverySession.Mode.RESTORE, safe = { true }, publicPhase = { _, _ -> }) {
+            mode = AndroidRecoverySession.Mode.RESTORE, safe = { true }, publicPhase = { _ -> }) {
             assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
             completions++
         }

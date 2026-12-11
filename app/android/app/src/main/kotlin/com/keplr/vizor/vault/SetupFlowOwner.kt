@@ -99,7 +99,6 @@ internal class SetupFlowOwner(
     private var continuation: ((Map<String, Any>) -> Unit)? = null
     private var completionWaiter: ((Map<String, Any>) -> Unit)? = null
     private var terminationWaiter: ((Map<String, Any>) -> Unit)? = null
-    private var publicNotice = "none"
     private var actionInFlight = false
     private var credentialChoices: Pair<WalletCredentialMethod, Boolean>? = null
     // The last admitted public choice survives a return to lockChoice, as on iOS.
@@ -165,7 +164,6 @@ internal class SetupFlowOwner(
                 AndroidVaultBiometrics.Availability.NO_HARDWARE -> "noHardware"
             })
         }
-        if (phase == SetupBackupPhase.INTRODUCTION.wire) put("biometricNotice", publicNotice)
         if (phase == SetupBackupPhase.QUIZ_READY.wire) {
             put("round", checkNotNull(quizRound)); put("triesLeft", checkNotNull(quizTriesLeft))
         }
@@ -344,7 +342,7 @@ internal class SetupFlowOwner(
     }
 
     /** Called only after the native presenter proved concealment and exact detachment. */
-    fun publishPublic(next: SetupBackupPhase, biometricLater: Boolean = false,
+    fun publishPublic(next: SetupBackupPhase,
         round: Int? = null, triesLeft: Int? = null,
         beforeReply: (Map<String, Any>) -> Unit = {}) {
         if (retiring || isTerminal) return
@@ -362,7 +360,6 @@ internal class SetupFlowOwner(
         suspendedDisplay = null
         revision = Math.addExact(revision, 1)
         if (next in setOf(SetupBackupPhase.CONFIRMED, SetupBackupPhase.EXHAUSTED)) quizProtected = false
-        publicNotice = if (biometricLater) "later" else "none"
         actionInFlight = false
         if (next == SetupBackupPhase.SAVING) savingRevision = revision
         if (!reportCurrentPhase()) return

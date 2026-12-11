@@ -124,7 +124,7 @@ void main() {
       SetupBackupIntroductionScreen(onShowWords: _action, onBack: _action),
     ),
     (
-      'backup introduction biometric reminder',
+      'backup introduction exposes its primary action without the retired reminder',
       SetupBackupIntroductionScreen(onShowWords: _action, onBack: _action),
     ),
     ('backup exhausted', SetupBackupExhaustedScreen(onShowWords: _action)),

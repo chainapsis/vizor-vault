@@ -89,9 +89,9 @@ class MainActivityQuizHandoffTest {
             set("setupScope", scope)
             set("setupFlow", parent)
             overlay = AndroidRecoveryOwner(PrivateWorkEffects { TestPrivateWork() }, activity, { session }, AndroidVaultProfile.TEE, checked.coordinator,
-                mode = AndroidRecoverySession.Mode.CREATE, safe = { true }, publicPhase = { phase, later ->
+                mode = AndroidRecoverySession.Mode.CREATE, safe = { true }, publicPhase = { phase ->
                     assertTrue(overlay.detachForPublic())
-                    parent.publishPublic(phase, later, if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,
+                    parent.publishPublic(phase, if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,
                         if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizTriesLeft else null) { snapshot ->
                         if (phase == SetupBackupPhase.WORDS_READY) install(snapshot)
                     }

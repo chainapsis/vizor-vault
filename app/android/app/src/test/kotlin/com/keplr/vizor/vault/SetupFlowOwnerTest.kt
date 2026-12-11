@@ -215,9 +215,9 @@ class SetupFlowOwnerTest {
             { _, _ -> }, {}, backupAction = actions::add)
         val replies = mutableListOf<Map<String, Any>>()
         owner.continueFlow(request(owner), replies::add)
-        owner.publishPublic(SetupBackupPhase.INTRODUCTION, true)
+        owner.publishPublic(SetupBackupPhase.INTRODUCTION)
         owner.awaitTermination(SetupFlowRequest(id, owner.generation)) {}
-        assertEquals("later", replies.single()["biometricNotice"])
+        assertEquals(setOf("version", "id", "generation", "revision", "phase"), replies.single().keys)
         fun action(revision: Long, value: String) = SetupFlowRequest(id, owner.generation, revision, action = value)
         refused(VaultFailureCode.INVALID_INPUT) { owner.continueFlow(action(3, "save")) {} }
         owner.continueFlow(action(3, "revealWords"), replies::add)
