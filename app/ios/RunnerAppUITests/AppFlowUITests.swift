@@ -1148,7 +1148,7 @@ final class AppFlowUITests: XCTestCase {
     holdApproval()
     authenticate("Allow")
     waitForScreen(identifier: "vault.screen.response", expectedText: "Signed response")
-    let qr = "Signed response QR frame 1 of 1. Scan with your wallet app."
+    let qr = "Signed response QR frame 1 of 1. Scan with Vizor Wallet."
     waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
     XCTAssertEqual(qrFrame(identifierPrefix: "vault.qr.response.frame.").label, qr)
     let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -1718,7 +1718,7 @@ final class AppFlowUITests: XCTestCase {
         return
       }
     }
-    reveal("Snapshot and round name are from your wallet app.")
+    reveal("Round name and snapshot are from Vizor Wallet.")
     reveal(hotkeyLabel)
     recordDesignScreen("\(profile)-details.png")
     let backToSummary = element("Back to review")
@@ -1993,7 +1993,7 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     if scenario == "response_render_rejected" {
-      wait("Signed response unavailable. Check your wallet app before signing again.")
+      wait("Signed response unavailable. Check Vizor Wallet before signing again.")
       try proveSigningFaultReplacement()
       return
     }
@@ -2224,7 +2224,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(scan?.label, "Scan request")
     XCTAssertTrue(scan?.isEnabled == true && scan?.isHittable == true)
     XCTAssertFalse(element(
-      "The response QR was closed. Check your wallet app before signing this request again."
+      "The response QR was closed. Check Vizor Wallet before signing this request again."
     ).exists)
     XCTAssertFalse(element(identifier: "vault.action.close").exists)
   }
@@ -2289,7 +2289,7 @@ final class AppFlowUITests: XCTestCase {
     observeUnifiedExit()
 
     tap(identifier: "vault.action.scan_request")
-    wait("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
+    wait("This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request.")
     waitForLockedHome()
     XCTAssertTrue(element(identifier: "vault.action.scan_request").isEnabled)
     XCTAssertFalse(element(identifier: "vault.action.close_request").exists)
@@ -2315,7 +2315,7 @@ final class AppFlowUITests: XCTestCase {
     for index in 0..<4 {
       tap(identifier: "vault.action.scan_request")
       if index == 0 { allowCameraIfPrompted() }
-      wait("Return to your wallet app to prepare a new request.")
+      wait("Return to Vizor Wallet to prepare a new request.")
       tap(identifier: "vault.action.close_request")
       waitForLockedHome()
       tap(identifier: "vault.action.scan_request")
@@ -2338,14 +2338,14 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
 
     let failureMessages = [
-      "Return to your wallet app to prepare a new request.",
+      "Return to Vizor Wallet to prepare a new request.",
       "Couldn't verify this request",
-      "Return to your wallet app to prepare a new request.",
+      "Return to Vizor Wallet to prepare a new request.",
     ]
     for message in failureMessages {
       tap(identifier: "vault.action.scan_request")
       wait(message)
-      if message == "Return to your wallet app to prepare a new request." {
+      if message == "Return to Vizor Wallet to prepare a new request." {
         tap(identifier: "vault.action.close_request")
         waitForLockedHome()
         tap(identifier: "vault.action.scan_request")
@@ -3130,7 +3130,7 @@ final class AppFlowUITests: XCTestCase {
     waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
     func position() -> (Int, Int)? {
       let pattern = "^" + NSRegularExpression.escapedPattern(for: label)
-        + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
+        + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor Wallet\.$"#
       let expression = try! NSRegularExpression(pattern: pattern)
       let text = qrFrame(identifierPrefix: frameIdentifierPrefix).label
       guard let match = expression.firstMatch(
@@ -3156,7 +3156,7 @@ final class AppFlowUITests: XCTestCase {
       waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
       XCTAssertEqual(
         qrFrame(identifierPrefix: frameIdentifierPrefix).label,
-        "\(label) frame \(index) of \(count). Scan with your wallet app."
+        "\(label) frame \(index) of \(count). Scan with Vizor Wallet."
       )
       XCTAssertEqual(position()?.0, index)
       XCTAssertEqual(position()?.1, count)
@@ -3194,7 +3194,7 @@ final class AppFlowUITests: XCTestCase {
     waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
     func position() -> (Int, Int)? {
       let pattern = "^" + NSRegularExpression.escapedPattern(for: label)
-        + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
+        + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor Wallet\.$"#
       let expression = try! NSRegularExpression(pattern: pattern)
       let text = qrFrame(identifierPrefix: frameIdentifierPrefix).label
       guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
@@ -3219,7 +3219,7 @@ final class AppFlowUITests: XCTestCase {
       waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
       XCTAssertEqual(
         qrFrame(identifierPrefix: frameIdentifierPrefix).label,
-        "\(label) frame \(index) of \(count). Scan with your wallet app."
+        "\(label) frame \(index) of \(count). Scan with Vizor Wallet."
       )
       XCTAssertEqual(position()?.0, index)
       let screenshot = app.screenshot()
@@ -3418,7 +3418,7 @@ final class AppFlowUITests: XCTestCase {
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(pattern:
         "^" + NSRegularExpression.escapedPattern(for: label) +
-        #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#)
+        #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor Wallet\.$"#)
       let text = qrFrame(identifierPrefix: frameIdentifierPrefix).label
       guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
             let first = Range(match.range(at: 1), in: text),
@@ -3444,7 +3444,7 @@ final class AppFlowUITests: XCTestCase {
       waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
       XCTAssertEqual(
         qrFrame(identifierPrefix: frameIdentifierPrefix).label,
-        "\(label) frame \(index) of \(count). Scan with your wallet app."
+        "\(label) frame \(index) of \(count). Scan with Vizor Wallet."
       )
       XCTAssertEqual(position()?.0, index)
       XCTAssertEqual(position()?.1, count)
@@ -3917,7 +3917,7 @@ final class AppFlowUITests: XCTestCase {
                   app.state == .runningBackgroundSuspended)
     app.activate()
     waitForNamedHome()
-    XCTAssertFalse(element("Scan with your wallet app").exists)
+    XCTAssertFalse(element("Scan with Vizor Wallet").exists)
   }
 
   func testColdLaunchViewingLifetime() throws {
@@ -4859,7 +4859,7 @@ final class AppFlowUITests: XCTestCase {
     // its bottom Cancel pill, not a pre-scan action or a signed response.
     wait(identifier: "vault.screen.request_scan")
     let screen = element(identifier: "vault.screen.request_scan")
-    let unsupportedText = "This QR isn't a request or address from your wallet app."
+    let unsupportedText = "This QR isn't a request or address from Vizor Wallet."
     // The passive viewport combines the camera and status in one AX node;
     // its center hits the platform camera, so it is not an action witness.
     let statusPublished = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -5096,7 +5096,7 @@ final class AppFlowUITests: XCTestCase {
     app.activate()
     unlockPublicFixtureWithPIN("123456")
     waitForLockedHome()
-    XCTAssertFalse(element("To your wallet app").exists)
+    XCTAssertFalse(element("To Vizor Wallet").exists)
     XCTAssertEqual(selectedWalletName(), baseWalletName)
     XCTAssertFalse(element("Hidden vault").exists)
     XCTAssertFalse(element("Close hidden vault now").exists)
@@ -5104,7 +5104,7 @@ final class AppFlowUITests: XCTestCase {
 
     tap(identifier: "vault.home.connect_wallet")
     waitForScreen(identifier: "vault.screen.account_export", expectedText: "Connect Vizor Wallet")
-    XCTAssertFalse(element("To your wallet app").exists)
+    XCTAssertFalse(element("To Vizor Wallet").exists)
     tapAccountExportButton(credential: .pin("123456"))
     tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
@@ -6206,7 +6206,7 @@ final class AppFlowUITests: XCTestCase {
     waitForQrFrame(identifierPrefix: "vault.qr.account.frame.")
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(
-        pattern: #"^Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
+        pattern: #"^Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor Wallet\.$"#
       )
       let label = qrFrame(identifierPrefix: "vault.qr.account.frame.").label
       let range = NSRange(label.startIndex..<label.endIndex, in: label)
@@ -6231,7 +6231,7 @@ final class AppFlowUITests: XCTestCase {
       waitForQrFrame(identifierPrefix: "vault.qr.account.frame.")
       XCTAssertEqual(
         qrFrame(identifierPrefix: "vault.qr.account.frame.").label,
-        "Account QR frame \(index) of \(count). Scan with your wallet app."
+        "Account QR frame \(index) of \(count). Scan with Vizor Wallet."
       )
       XCTAssertEqual(position()?.0, index)
       XCTAssertEqual(position()?.1, count)
@@ -7133,7 +7133,7 @@ final class AppFlowUITests: XCTestCase {
     waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(
-        pattern: #"^Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#)
+        pattern: #"^Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor Wallet\.$"#)
       let label = qrFrame(identifierPrefix: "vault.qr.response.frame.").label
       let range = NSRange(label.startIndex..<label.endIndex, in: label)
       guard let match = expression.firstMatch(in: label, range: range), match.numberOfRanges == 3,
@@ -7160,7 +7160,7 @@ final class AppFlowUITests: XCTestCase {
       waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
       XCTAssertEqual(
         qrFrame(identifierPrefix: "vault.qr.response.frame.").label,
-        "Signed response QR frame \(index) of \(count). Scan with your wallet app."
+        "Signed response QR frame \(index) of \(count). Scan with Vizor Wallet."
       )
       Thread.sleep(forTimeInterval: 0.1)
       let screenshot = XCTAttachment(screenshot: app.screenshot())
