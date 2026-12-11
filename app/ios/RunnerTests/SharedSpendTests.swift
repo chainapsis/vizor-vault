@@ -488,6 +488,13 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertEqual(shape.countForSlot(start + repair - 1), count)
       }
       XCTAssertNil(shape.countForSlot(start + repair))
+      // Flutter requests every slot of the schedule; the request parser admits each one.
+      let last = start + repair - 1
+      let request: [String: Any] = [
+        "version": 1, "id": String(repeating: "a", count: 64),
+        "displayId": String(repeating: "b", count: 64), "index": last,
+      ]
+      XCTAssertEqual(IOSSigningRoundRequest.frame(request)?.index, last, "\(bytes) bytes")
     }
   }
 
@@ -771,7 +778,9 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(31))?.index, 31)
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(32))?.index, 32)
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(255))?.index, 255)
-    XCTAssertNil(IOSSigningRoundRequest.frame(frame(256)))
+    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(256))?.index, 256)
+    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(Int64(UInt32.max)))?.index, Int(UInt32.max))
+    XCTAssertNil(IOSSigningRoundRequest.frame(frame(Int64(UInt32.max) + 1)))
     for malformed: Any in [true, 1.5, "0", -1] {
       XCTAssertNil(IOSSigningRoundRequest.frame(frame(malformed)))
     }

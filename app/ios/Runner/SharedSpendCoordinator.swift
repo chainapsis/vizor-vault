@@ -55,7 +55,9 @@ enum IOSSigningRoundRequest {
           let index = source["index"] as? NSNumber,
           CFGetTypeID(index) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: index.objCType)),
-          index.int64Value >= 0, index.int64Value < Int64(32 + 64 + 128 + 32)
+          // The response's slot schedule bounds the index where the display is known; here
+          // it only has to be a slot index that Rust receives.
+          index.int64Value >= 0, index.int64Value <= Int64(UInt32.max)
     else { return nil }
     return (id, displayId, index.intValue)
   }
