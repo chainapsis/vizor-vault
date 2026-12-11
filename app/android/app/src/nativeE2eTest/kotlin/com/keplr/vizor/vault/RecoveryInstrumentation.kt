@@ -4128,6 +4128,7 @@ class RecoveryInstrumentation : Instrumentation() {
             return
         }
         progress(backup, 0.08f)
+        RecoveryInputUi(this, activity).awaitVisible()
         assertNoRetiredBiometricReminder()
         capture("restore-words")
         repeat(23) { enterWord(activity, "abandon") }

@@ -3293,6 +3293,41 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(work.pending.isEmpty)
   }
 
+  func testFaultedExplicitLockStillErasesRealSelectedWalletAndViewingState() throws {
+    let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions, admission: admission)
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    let peer = NativeBridgeTestMessenger()
+    peer.automaticPrivacyReady = false
+    onMain { peer.configure(bridge, presenter: nil); bridge.didBecomeActive() }
+    XCTAssertEqual(vault_viewing_status(), 0)
+    XCTAssertNoThrow(try store.selectionSession())
+    XCTAssertEqual(vault_session_snapshot(0).selection, 2)
+    XCTAssertEqual(vault_work_fault(UInt32(VAULT_WORK_CREDENTIAL)), 0)
+    XCTAssertNotEqual(vault_work_faults(), 0)
+
+    let reply = bridgeCall(peer, "lockVaultWallet", ["version": 1])
+    XCTAssertEqual((reply as? FlutterError)?.code, "vault_storage")
+    let locked = vault_session_snapshot(0)
+    XCTAssertEqual(locked.selection, 1, "Failure reporting must not skip Rust viewing erasure")
+    XCTAssertEqual(locked.hidden, 0)
+    XCTAssertEqual(locked.flags & 2, 0, "Lock must revoke wallet-addition authority")
+    XCTAssertEqual(locked.fault, 1, "Erasure must not repair a sticky fault")
+    XCTAssertNotEqual(vault_work_faults(), 0)
+    #if targetEnvironment(simulator) && DEBUG
+    // This test-only reset refuses any retained wallet, viewing or hidden state.
+    // Invoke it only after observing the production fault and cleanup results.
+    XCTAssertEqual(vault_test_reset_session_state(), 0)
+    let selection = try IOSWalletNative.call(15)
+    defer { selection.close() }
+    XCTAssertEqual(selection.outcome, IOSWalletOutcome.stale.rawValue,
+      "The selected-wallet capability in Gate must also be erased")
+    #endif
+  }
+
   func testRustFirstLockExpiryRetainsAndFaultsPendingNativeDebt() throws {
     try checkExplicitLockExpiry(nativeFirst: false, pendingDebt: true)
   }

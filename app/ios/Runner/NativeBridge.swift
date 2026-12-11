@@ -1957,23 +1957,22 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     guard lifecycleGate.foregroundActive else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
-    guard !sessionNativeCleanupFault else {
-      privacyCover.require(republish: true)
-      result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete.")); return
-    }
     let root = storageGate.currentOwner
     let registeredRoot = root.map(privateWorkEffects.ownsRoot) ?? false
     // The existing Rust Lock fence is joinable/retryable; unrelated native
     // resources still need their own registered root before Lock can join them.
     let needsRoot = vault.isBusy || scanPreviewPresentation.hasWork ||
-      recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable ||
+      recoveryAdmission.isBusy || phraseAdmission.isBusy || passphraseAdmission.isBusy ||
       hasAccountReveal || signingRounds.hasOwner || addressScans.hasOwner || unifiedScans.hasOwner ||
       walletAttempt != nil || walletPasscodeChange != nil || responseDisplayId != nil
     guard !storageGate.removalPending, !storageGate.hasObservations, !cameraPermission.isPending,
           root == nil || registeredRoot, !cameraAdmissions.hasOwner || registeredRoot,
           !needsRoot || registeredRoot,
           !credentialOperations.hasPrivateWork || privateWorkEffects.hasWork else {
-      result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
+      let fault = sessionNativeCleanupFault
+      if fault { privacyCover.require(republish: true) }
+      result(Self.flutterError(code: fault ? "vault_storage" : "vault_busy",
+        message: fault ? "Wallet lock did not complete." : "Wallet lock is unavailable now.")); return
     }
     let skipPlate = publicFramePainted && lifecycleGate.foregroundActive && !privacyCover.requiresCover &&
       !privateWorkEffects.hasWork
@@ -1987,6 +1986,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       lease = claimed
     } catch {
+      privateWorkEffects.applyRetirements()
       privacyCover.require(republish: true)
       result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete.")); return
     }
