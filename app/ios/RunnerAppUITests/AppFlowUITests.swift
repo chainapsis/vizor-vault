@@ -1646,7 +1646,7 @@ final class AppFlowUITests: XCTestCase {
       .replacingOccurrences(of: "Full address, ", with: "Delegation recipient, ")
     reveal(hotkeyLabel)
     reveal("No funds are sent")
-    reveal("Account\n\(walletName)")
+    reveal("Account\n\(walletName)", leadingLines: true)
     reveal("Sign vote")
     reveal("Network\nZcash testnet")
     let roundName = try XCTUnwrap(expected["roundName"] as? String)
@@ -2800,7 +2800,7 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertTrue(outputs.allSatisfy {
         ["owned_external_payment", "owned_internal"].contains($0.role)
       })
-      verifyCurrentSharedReviewField(label: "Stays in", value: display.accountName)
+      revealCurrentSharedReview("Stays in\n\(display.accountName)")
       verifyCurrentSharedReviewField(label: "Tx fee", value: corpusZec(display.feeZat))
       verifyCurrentSharedReviewField(label: "Total leaving", value: corpusZec(display.externalDebitZat))
       tap(identifier: "vault.review.transaction_details")
@@ -2889,8 +2889,8 @@ final class AppFlowUITests: XCTestCase {
       revealCurrentSharedReview("Total leaving Account 0")
       revealCurrentSharedReview(corpusZec(display.externalDebitZat))
     }
-    revealCurrentSharedReview("Signing with")
-    revealCurrentSharedReview("\(display.accountName) · Zcash \(expected.network)")
+    revealCurrentSharedReview("Signing with\n\(display.accountName)")
+    revealCurrentSharedReview("Network\nZcash \(expected.network)")
   }
 
   private func isExactCurrentSharedFourChange(_ expected: CurrentSharedExpectedReview) -> Bool {
@@ -3040,7 +3040,8 @@ final class AppFlowUITests: XCTestCase {
 
     for attempt in 0..<24 {
       let matches = app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+        .matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", label, label + "\n"))
+        .allElementsBoundByIndex
       let candidates = matches.filter { element in
         let frame = element.frame
         return element.isHittable && !frame.isEmpty && !frame.isNull &&
@@ -3507,7 +3508,8 @@ final class AppFlowUITests: XCTestCase {
     verifyNativeCorpusGlobalFact("Network fee, \(corpusZec(review.feeZat))")
     if retained.isEmpty { reveal("Back to you\n0 ZEC") }
     verifyNativeCorpusGlobalFact("Total leaving \(nativeCorpusAccountLabel)\n\(corpusZec(review.externalDebitZat))")
-    verifyNativeCorpusGlobalFact("Signing with\n\(nativeCorpusAccountLabel) · Zcash \(expected.network)")
+    verifyNativeCorpusGlobalFact("Signing with\n\(nativeCorpusAccountLabel)")
+    verifyNativeCorpusGlobalFact("Network\nZcash \(expected.network)")
     XCTAssertFalse(element("Expires at block\n\(review.expiryHeight)").exists)
     guard let details = nativeCorpusSupportControl() else { return }
     details.tap()
@@ -3578,8 +3580,8 @@ final class AppFlowUITests: XCTestCase {
   private func verifyNativeCorpusGlobalFact(_ label: String) -> XCUIElement {
     reveal(label)
     let query = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", label))
-    XCTAssertEqual(query.count, 1, "Expected one exact native corpus fact: \(label)")
+      .matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", label, label + "\n"))
+    XCTAssertEqual(query.count, 1, "Expected one native corpus fact with leading lines: \(label)")
     XCTAssertTrue(query.firstMatch.isHittable, "Native corpus fact is not visible: \(label)")
     return query.firstMatch
   }
@@ -7215,9 +7217,12 @@ final class AppFlowUITests: XCTestCase {
     return heading
   }
 
-  private func reveal(_ label: String) {
+  private func reveal(_ label: String, leadingLines: Bool = false) {
     func isVisible() -> Bool {
-      let field = element(label)
+      let field = leadingLines
+        ? app.descendants(matching: .any).matching(NSPredicate(
+          format: "label == %@ OR label BEGINSWITH %@", label, label + "\n")).firstMatch
+        : element(label)
       guard field.exists else { return false }
       let frame = field.frame
       // Flutter keeps clipped semantics with empty frames during scrolling.
