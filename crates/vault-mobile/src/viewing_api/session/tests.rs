@@ -12,9 +12,18 @@ struct Pause {
     released: bool,
 }
 static FINAL_FENCE: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
+static RETIREMENT_FINAL_FENCE: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
 
 pub(super) fn pause_final_fence() {
-    let (state, wake) = FINAL_FENCE.get_or_init(Default::default);
+    pause_fence(&FINAL_FENCE);
+}
+
+pub(super) fn pause_retirement_final_fence() {
+    pause_fence(&RETIREMENT_FINAL_FENCE);
+}
+
+fn pause_fence(fence: &OnceLock<(Mutex<Pause>, std::sync::Condvar)>) {
+    let (state, wake) = fence.get_or_init(Default::default);
     let mut state = state.lock().unwrap();
     if !state.armed {
         return;

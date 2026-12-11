@@ -292,6 +292,98 @@ fn faulted_retirement_preserves_live_native_admission_accounting() {
 }
 
 #[test]
+fn review_pending_hidden_expiry_cannot_discard_failed_lock_retirement() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let admission = call(SESSION_ADMISSION_BEGIN, 0, 0);
+    assert_eq!(admission.status, VaultNativeStatus::Ok);
+    // Model the real submit/prepare-before-commit interval with the same
+    // derived public-fixture owners, without waiting two minutes in a test.
+    {
+        let mut owner = owner().lock().unwrap();
+        let active = owner.active_hidden.take().unwrap();
+        owner.pending_hidden = Some(PendingHiddenContext {
+            opened_at: Instant::now(),
+            token: active.token,
+            target_generation: owner.generation.wrapping_add(1),
+            authorization: Some(active.authorization),
+            staged: Some(active.identity),
+        });
+    }
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_FAILED, 1, lock).status,
+        VaultNativeStatus::Ok
+    );
+    owner()
+        .lock()
+        .unwrap()
+        .pending_hidden
+        .as_mut()
+        .unwrap()
+        .opened_at = Instant::now() - INSTALL_TIMEOUT - Duration::from_secs(1);
+    assert_eq!(
+        call(SESSION_ADMISSION_END, DRAIN_BUDGET_MS + 2, admission.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    assert_erased(&fixture);
+    assert_eq!(
+        call(SESSION_LOCK_RECEIPT, 0, lock).status,
+        VaultNativeStatus::ViewingStale
+    );
+    assert_ne!(call(SESSION_STATE, 0, 0).flags & SESSION_LOCK_PENDING, 0);
+}
+
+#[test]
+fn review_abandoned_retry_cannot_leave_retirement_draining_forever() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let claim = signing_claim();
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+        VaultNativeStatus::Expired
+    );
+    let (state, wake) = RETIREMENT_FINAL_FENCE.get_or_init(Default::default);
+    *state.lock().unwrap() = Pause {
+        armed: true,
+        ..Pause::default()
+    };
+    let release = std::thread::spawn(move || drop(claim));
+    let observed = state.lock().unwrap();
+    let (observed, timed) = wake
+        .wait_timeout_while(observed, Duration::from_secs(3), |state| !state.reached)
+        .unwrap();
+    assert!(!timed.timed_out());
+    drop(observed);
+    let retry = lock_claim(DRAIN_BUDGET_MS + 1);
+    state.lock().unwrap().released = true;
+    wake.notify_all();
+    release.join().unwrap();
+    let draining = owner()
+        .lock()
+        .unwrap()
+        .session_control
+        .retirement_owed
+        .unwrap()
+        .draining;
+    assert_eq!(
+        call(SESSION_LOCK_ABANDON, DRAIN_BUDGET_MS + 2, retry).status,
+        VaultNativeStatus::Ok
+    );
+    assert!(
+        !draining,
+        "a temporary competing executor must requeue the same debt"
+    );
+    assert_erased(&fixture);
+    assert_eq!(
+        call(SESSION_LOCK_RECEIPT, 0, retry).status,
+        VaultNativeStatus::ViewingStale
+    );
+    assert_ne!(call(SESSION_STATE, 0, 0).flags & SESSION_LOCK_PENDING, 0);
+}
+
+#[test]
 fn a_stale_retirement_debt_cannot_erase_a_successor_identity() {
     let _global = crate::global_c_abi_test_guard();
     let fixture = fixture();

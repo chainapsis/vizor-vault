@@ -193,6 +193,8 @@ thread_local! {
 
 // Claims never move threads: the local depth identifies only the new selection's
 // own ACK work, which must not wait for itself during its owned switch drain.
+// Drop only after releasing Gate and Viewing guards: retirement payment takes
+// Viewing even without debt, and Gate -> Viewing when debt is outstanding.
 struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Worker {
     fn begin() -> Self {

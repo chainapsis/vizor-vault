@@ -28,7 +28,9 @@ const MAX_ADMISSIONS: usize = 16;
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RetirementDebt {
     executor: u64,
-    generation: u64,
+    // Before invalidation, install expiry can advance generation without
+    // replacing this wallet. Pin it only once retirement has actually begun.
+    generation: Option<u64>,
     wallet_epoch: u64,
     draining: bool,
 }
@@ -372,7 +374,10 @@ fn retire_failed_lock(id: Option<u64>) {
                     }
                     owner.session_control.retirement_owed = Some(RetirementDebt {
                         executor: id.unwrap_or(0),
-                        generation: owner.generation,
+                        generation: owner
+                            .session_control
+                            .lock_bumped_epoch
+                            .then_some(owner.generation),
                         wallet_epoch: owner.wallet_epoch,
                         draining: false,
                     });
@@ -414,7 +419,9 @@ pub(crate) fn pay_retirement_owed() {
         let Some(mut debt) = owner.session_control.retirement_owed else {
             return Ok(None);
         };
-        if debt.generation != owner.generation
+        if debt
+            .generation
+            .is_some_and(|generation| generation != owner.generation)
             || debt.wallet_epoch != owner.wallet_epoch
             || !owner.session_control.lock_pending
         {
@@ -439,9 +446,9 @@ pub(crate) fn pay_retirement_owed() {
         owner.session_control.retirement_owed = Some(debt);
         let bump = !owner.session_control.lock_bumped_epoch;
         let retirement = begin_invalidation(&mut owner, &mut session, None, true, bump);
-        debt.generation = owner.generation;
         debt.wallet_epoch = owner.wallet_epoch;
         if retirement.is_ok() {
+            debt.generation = Some(owner.generation);
             owner.session_control.lock_bumped_epoch = true;
         } else {
             debt.draining = false;
@@ -470,15 +477,29 @@ pub(crate) fn pay_retirement_owed() {
             return;
         }
     };
+    #[cfg(test)]
+    tests::pause_retirement_final_fence();
     let retired_hidden: Result<_, VaultNativeStatus> = (|| {
         let _gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
         if owner.session_control.retirement_owed != Some(debt)
-            || owner.generation != debt.generation
+            || debt.generation != Some(owner.generation)
             || owner.wallet_epoch != debt.wallet_epoch
             || !owner.session_control.lock_pending
             || owner.session_control.executor.is_some()
         {
+            // A fresh executor can temporarily own the final fence. Preserve
+            // the same owner's debt for its eventual abandon/release hook.
+            if owner.session_control.retirement_owed == Some(debt)
+                && debt.generation == Some(owner.generation)
+                && debt.wallet_epoch == owner.wallet_epoch
+                && owner.session_control.lock_pending
+            {
+                owner.session_control.retirement_owed = Some(RetirementDebt {
+                    draining: false,
+                    ..debt
+                });
+            }
             return Ok(None);
         }
         let finished = finish_invalidation_inner(&mut owner, retirement, None, false);
@@ -969,7 +990,7 @@ pub extern "C" fn vault_session_transition(
                             if event == SESSION_LOCK_FAILED {
                                 control.retirement_owed = Some(RetirementDebt {
                                     executor: ticket,
-                                    generation,
+                                    generation: control.lock_bumped_epoch.then_some(generation),
                                     wallet_epoch,
                                     draining: false,
                                 });
@@ -989,7 +1010,11 @@ pub extern "C" fn vault_session_transition(
             })(),
             _ => return VaultSessionTransitionResult::failure(VaultNativeStatus::InvalidInput),
         };
-        if matches!(event, SESSION_ADMISSION_END | SESSION_LOCK_FAILED) && action.is_ok() {
+        if matches!(
+            event,
+            SESSION_ADMISSION_END | SESSION_LOCK_FAILED | SESSION_LOCK_ABANDON
+        ) && action.is_ok()
+        {
             pay_retirement_owed();
         }
         match action {
