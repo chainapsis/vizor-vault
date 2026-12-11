@@ -368,6 +368,7 @@ void main() {
       ('coarserFrameCounts', [40, 20]),
       ('coarserFrameCounts', [20, 129]),
       ('coarserFrameCounts', [20, 40, 80]),
+      ('coarserFrameCounts', [127, 128]),
       ('coarserFrameCounts', ['20']),
       ('repairFrameCount', -1),
       ('repairFrameCount', 369),
@@ -382,6 +383,32 @@ void main() {
         service.finish(_id, binding),
         _failure('invalid_shared_spend_response'),
         reason: '$key: $bad',
+      );
+    }
+    // Cycles past the 256 frames a receiver admits, which Swift and Kotlin
+    // refuse, fail here first on the bound that the first of two cycles is at
+    // most 64. The widest pair that bound admits, 64 and 128 after 40, still
+    // leaves 24 unique fragments.
+    for (final coarser in [
+      [100, 128],
+      [64, 128],
+    ]) {
+      mockCredentialMethods(
+        messenger,
+        channel,
+        (_) async => {
+          ...limit,
+          'frameCount': 40,
+          'coarserFrameCounts': coarser,
+          'repairFrameCount': 0,
+        },
+      );
+      await expectLater(
+        service.finish(_id, binding),
+        coarser.first > 64
+            ? _failure('invalid_shared_spend_response')
+            : completion(isA<SharedSpendResponse>()),
+        reason: '$coarser',
       );
     }
     for (final key in ['coarserFrameCounts', 'repairFrameCount']) {

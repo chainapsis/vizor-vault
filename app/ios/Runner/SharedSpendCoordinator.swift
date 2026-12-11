@@ -585,8 +585,11 @@ final class IOSSigningRoundMetadata {
           let side = Self.integer(value["maxSide"]), (21...IOSSigningRoundLimits.maximumSide).contains(side), side % 4 == 1,
           let coarser = Self.schedule(value["coarserFrameCounts"], after: count),
           let repair = Self.integer(value["repairFrameCount"]),
-          // A repair tail shows at most two slots for each unique fragment the cycles leave.
-          (0...2 * (IOSSigningRoundLimits.responseUniqueFragments - count - coarser.reduce(0, +))).contains(repair)
+          // A repair tail shows at most two slots for each unique fragment the cycles leave,
+          // and cycles that leave none are refused. No range is built from the sum, which
+          // would trap when it exceeds the budget.
+          case let budget = IOSSigningRoundLimits.responseUniqueFragments - count - coarser.reduce(0, +),
+          budget >= 0, repair >= 0, repair <= 2 * budget
     else { return nil }
     identity = Identity(operationId: value["operationId"] as! String, roundIndex: round,
       roundDigest: value["roundDigest"] as! String, aggregateReviewHash: value["aggregateReviewHash"] as! String,

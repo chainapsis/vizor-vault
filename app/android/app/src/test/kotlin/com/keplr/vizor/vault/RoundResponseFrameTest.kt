@@ -76,10 +76,18 @@ class RoundResponseFrameTest {
         assertEquals(368, RoundResponseMetadata.parse(limit, operation, 0).repairFrameCount)
         for ((key, value) in listOf("coarserFrameCounts" to listOf(12), "coarserFrameCounts" to listOf(40, 20),
             "coarserFrameCounts" to listOf(20, 129), "coarserFrameCounts" to listOf(20, 40, 80),
+            "coarserFrameCounts" to listOf(127, 128),
             "coarserFrameCounts" to listOf(20, "40"), "coarserFrameCounts" to null,
             "repairFrameCount" to -1, "repairFrameCount" to 369, "repairFrameCount" to null)) {
             rejected { RoundResponseMetadata.parse(limit + (key to value), operation, 0) }
         }
+        // Each cycle passes on its own, but past 256 frames in all the cycles exceed what a
+        // receiver admits: refused, even with no repair tail. Exactly 256 leaves no tail.
+        fun cycles(coarser: List<Int>) = limit + mapOf("canonicalBytes" to 24_000, "frameCount" to 40,
+            "coarserFrameCounts" to coarser, "repairFrameCount" to 0)
+        assertEquals(0, RoundResponseMetadata.parse(cycles(listOf(100, 116)), operation, 0).repairFrameCount)
+        rejected { RoundResponseMetadata.parse(cycles(listOf(100, 117)), operation, 0) }
+        rejected { RoundResponseMetadata.parse(cycles(listOf(100, 128)), operation, 0) }
     }
 
     @Test fun coarseSlotsUseTheirOwnCycleCountAndKeepTheLifetime() {

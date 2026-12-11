@@ -520,6 +520,8 @@ final class SharedSpendTests: XCTestCase {
     for (key, bad) in [
       ("coarserFrameCounts", [12] as Any), ("coarserFrameCounts", [40, 20]), ("coarserFrameCounts", [20, 129]),
       ("coarserFrameCounts", [20, 40, 80]), ("coarserFrameCounts", [20, "40"] as [Any]),
+      // Cycles that leave no unique fragments, so no repair tail fits at all.
+      ("coarserFrameCounts", [127, 128]),
       ("coarserFrameCounts", NSNull()), ("repairFrameCount", -1), ("repairFrameCount", 369),
       ("repairFrameCount", NSNull()), ("repairFrameCount", 1.5),
     ] {
@@ -527,6 +529,15 @@ final class SharedSpendTests: XCTestCase {
       value[key] = bad
       XCTAssertNil(parseRoundFrames(value), "\(key): \(bad)")
     }
+    // Each cycle passes on its own, but past 256 frames in all the cycles exceed what a
+    // receiver admits: refused, even with no repair tail. Exactly 256 leaves no tail.
+    func cycles(_ coarser: [Int]) -> IOSSigningRoundMetadata? {
+      parseRoundFrames(roundFrameEnvelope(frameCount: 40, maxSide: 117, canonicalBytes: 24_000,
+        coarserFrameCounts: coarser, repairFrameCount: 0))
+    }
+    XCTAssertNotNil(cycles([100, 116]))
+    XCTAssertNil(cycles([100, 117]))
+    XCTAssertNil(cycles([100, 128]))
   }
 
   func testSigningRoundRepairFramesAreBoundedByThePrimarySide() {
