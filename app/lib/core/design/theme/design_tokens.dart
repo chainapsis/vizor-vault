@@ -19,6 +19,7 @@ abstract final class VaultSizing {
   static const primaryAction = 54.0;
   static const slider = 56.0;
   static const iconTarget = 48.0;
+  static const circularButton = 40.0;
   static const icon = 24.0;
   static const contentWidth = 680.0;
 }
@@ -59,7 +60,7 @@ abstract final class VaultSheetTokens {
   static const closeTop = 7.5;
   static const closeEnd = 8.0;
   static const closeSize = 48.0;
-  static const closeVisualSize = 32.0;
+  static const closeVisualSize = VaultSizing.circularButton;
   static const closeGlyph = 20.0;
   static const gripTop = 8.0;
   static const gripWidth = 36.0;

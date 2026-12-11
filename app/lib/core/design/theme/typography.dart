@@ -85,6 +85,8 @@ class VaultType {
   final TextStyle lead;
   final TextStyle body;
   final TextStyle callout;
+
+  TextStyle get textLink => callout.copyWith(fontWeight: FontWeight.w600);
   final TextStyle footnote;
   final TextStyle caption;
 

@@ -11,6 +11,7 @@ import '../motion/vault_motion.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
+import 'vault_circular_button.dart';
 import 'balanced_text.dart';
 import 'edge_fade.dart';
 import '../motion/reveal.dart';
@@ -541,19 +542,12 @@ class BackChevron extends StatelessWidget {
       onPressed: enabled
           ? onPressed ?? () => Navigator.of(context).maybePop()
           : null,
-      builder: (context, pressed) => SizedBox.square(
-        dimension: 48,
-        child: Center(
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: _roundButton(c, pressed: pressed),
-            child: Icon(
-              apple ? VaultIcons.back : VaultIcons.backAndroid,
-              size: VaultIcons.backSize,
-              color: c.ink,
-            ),
-          ),
+      builder: (context, pressed) => VaultCircularButton(
+        decoration: _roundButton(c, pressed: pressed),
+        child: Icon(
+          apple ? VaultIcons.back : VaultIcons.backAndroid,
+          size: VaultIcons.backSize,
+          color: c.ink,
         ),
       ),
     );
@@ -586,19 +580,12 @@ class CloseButtonRound extends StatelessWidget {
       onPressed: enabled
           ? onPressed ?? () => Navigator.of(context).maybePop()
           : null,
-      builder: (context, pressed) => SizedBox.square(
-        dimension: 48,
-        child: Center(
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: _roundButton(c, pressed: pressed, enabled: enabled),
-            child: Icon(
-              VaultIcons.close,
-              size: 20,
-              color: enabled ? c.ink : c.inkSecondary,
-            ),
-          ),
+      builder: (context, pressed) => VaultCircularButton(
+        decoration: _roundButton(c, pressed: pressed, enabled: enabled),
+        child: Icon(
+          VaultIcons.close,
+          size: 20,
+          color: enabled ? c.ink : c.inkSecondary,
         ),
       ),
     );

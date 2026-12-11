@@ -3,6 +3,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../design/widgets/vault_text_link.dart';
+import '../../design/widgets/vault_circular_button.dart';
+
 import '../qr_frame.dart';
 import '../../design/theme/app_theme.dart';
 import '../../design/theme/theme.dart';
@@ -387,11 +390,13 @@ class _HelpPlaybackControls extends StatelessWidget {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           onPressed: action,
-          child: Semantics(
-            label: label,
-            child: Transform.flip(
-              flipX: previous,
-              child: VaultIcon(icon, size: 22),
+          child: VaultCircularButton(
+            child: Semantics(
+              label: label,
+              child: Transform.flip(
+                flipX: previous,
+                child: VaultIcon(icon, size: 22),
+              ),
             ),
           ),
         ),
@@ -508,16 +513,26 @@ class QrPlaybackControls extends StatelessWidget {
       child: compact
           ? TextButton(
               key: key,
-              style: style,
+              style: style.copyWith(
+                padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+              ),
               onPressed: onPressed,
-              child: Semantics(label: semanticsLabel, child: VaultIcon(icon)),
+              child: VaultCircularButton(
+                child: Semantics(label: semanticsLabel, child: VaultIcon(icon)),
+              ),
             )
-          : TextButton.icon(
+          : VaultTextLink(
               key: key,
               style: style,
               onPressed: onPressed,
-              icon: VaultIcon(icon),
-              label: Text(label, semanticsLabel: semanticsLabel),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  VaultIcon(icon),
+                  const SizedBox(width: 8),
+                  Flexible(child: Text(label, semanticsLabel: semanticsLabel)),
+                ],
+              ),
             ),
     );
     final playback = [
@@ -778,10 +793,7 @@ class ResponseQrControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const foreground = AppColors.lightHeading;
-    final textStyle = Theme.of(context).textTheme.bodyLarge!.copyWith(
-      fontSize: 16,
-      height: 22 / 16,
-      fontWeight: FontWeight.w500,
+    final textStyle = context.type.textLink.copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final buttonStyle =
@@ -816,7 +828,7 @@ class ResponseQrControls extends StatelessWidget {
       required VoidCallback? onPressed,
     }) => VaultIdentifiedSemantics(
       identifier: id,
-      child: TextButton(
+      child: VaultTextLink(
         key: key,
         style: buttonStyle,
         onPressed: onPressed,

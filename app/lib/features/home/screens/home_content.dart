@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+
+import '../../../core/design/widgets/vault_circular_button.dart';
+
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
@@ -11,7 +14,8 @@ import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/copy/screen_copy.dart';
-import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+import '../../../core/design/theme/design_tokens.dart'
+    show VaultMotion, VaultSizing;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
@@ -1682,7 +1686,7 @@ class _GearButton extends StatelessWidget {
 
   final VoidCallback? onPressed;
 
-  static const double size = 40;
+  static const double size = VaultSizing.circularButton;
 
   @override
   Widget build(BuildContext context) {
@@ -1692,27 +1696,19 @@ class _GearButton extends StatelessWidget {
       semanticLabel: 'Settings',
       scale: 0.92,
       onPressed: onPressed,
-      builder: (context, pressed) => SizedBox.square(
-        dimension: 48,
-        child: Center(
-          child: AnimatedContainer(
-            duration: VaultMotion.press,
-            curve: VaultMotion.easeOut,
-            width: size,
-            height: size,
-            decoration: ShapeDecoration(
-              color: c.isDark
-                  ? (pressed ? c.surfacePressed : c.surface)
-                  : (pressed ? c.canvas : c.surface),
-              shape: const CircleBorder(),
-              shadows: c.isDark ? null : _ActionCard._surfaceShadow,
-            ),
-            child: Icon(
-              VaultIcons.settings,
-              size: 22,
-              color: onPressed == null ? c.inkSecondary : c.ink,
-            ),
-          ),
+      builder: (context, pressed) => VaultCircularButton(
+        animated: true,
+        decoration: ShapeDecoration(
+          color: c.isDark
+              ? (pressed ? c.surfacePressed : c.surface)
+              : (pressed ? c.canvas : c.surface),
+          shape: const CircleBorder(),
+          shadows: c.isDark ? null : _ActionCard._surfaceShadow,
+        ),
+        child: Icon(
+          VaultIcons.settings,
+          size: 22,
+          color: onPressed == null ? c.inkSecondary : c.ink,
         ),
       ),
     );

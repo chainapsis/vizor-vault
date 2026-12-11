@@ -4,6 +4,10 @@ import 'dart:ui' as ui show ImageFilter;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/widgets/vault_circular_button.dart';
+
+import '../../../core/design/widgets/vault_text_link.dart';
+
 import '../../../core/design/theme/app_theme.dart';
 import 'qr_camera.dart';
 import '../../../core/copy/controller_messages.dart';
@@ -1364,7 +1368,7 @@ class _ScanCloseControl extends StatelessWidget {
     onTap: onPressed,
     excludeSemantics: true,
     child: showCancelPill
-        ? TextButton(
+        ? VaultTextLink(
             onPressed: onPressed,
             style: TextButton.styleFrom(
               minimumSize: const Size(96, 52),
@@ -1373,13 +1377,15 @@ class _ScanCloseControl extends StatelessWidget {
               disabledBackgroundColor: Colors.white24,
               disabledForegroundColor: Colors.white,
               shape: const StadiumBorder(),
-              textStyle: context.type.headline,
             ),
             child: const Text(ScreenCopy.cancel),
           )
         : IconButton(
             onPressed: onPressed,
-            icon: Opacity(opacity: onPressed == null ? .38 : 1, child: icon),
+            icon: VaultCircularButton(
+              targetSize: 44,
+              child: Opacity(opacity: onPressed == null ? .38 : 1, child: icon),
+            ),
             style: IconButton.styleFrom(
               foregroundColor: foreground,
               padding: EdgeInsets.zero,
