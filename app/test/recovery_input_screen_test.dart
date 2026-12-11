@@ -22,6 +22,8 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_input_client.dart';
 import 'package:vizor_vault/features/setup/screens/recovery_input_screen.dart';
 import 'package:vizor_vault/features/setup/state/setup_flow_controller.dart';
+import 'package:vizor_vault/features/setup/state/recovery_input_draft.dart';
+import 'package:vizor_vault/features/setup/widgets/recovery_entered_words_sheet.dart';
 
 import 'setup_flow_controller_test.dart'
     show ControlledSetupClient, nextMicrotasks;
@@ -62,10 +64,12 @@ class InputActor implements RecoveryInputClient {
   }
 }
 
-Future<(SetupFlowController, ControlledSetupClient)> restoreFlow() async {
+Future<(SetupFlowController, ControlledSetupClient)> restoreFlow({
+  RecoveryProfile profile = RecoveryProfile.iosKeychain,
+}) async {
   final native = ControlledSetupClient();
   final flow = SetupFlowController(native);
-  flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
+  flow.run(RecoveryMode.restore, profile).ignore();
   await nextMicrotasks();
   native.continueReply = Completer()
     ..complete(native.receipt(SetupFlowPhase.restoreInput));
@@ -122,7 +126,135 @@ Future<bool> paintsInk(CustomPainter painter) async {
   return visible;
 }
 
+Future<RecoveryInputDraft> retainEnteredDraft(WidgetTester tester) async {
+  // Public synthetic input: one accepted dictionary index and one prefix.
+  final field = tester.widget<VaultSecretTextField>(
+    find.byType(VaultSecretTextField),
+  );
+  field.controller.replaceRecoveryPrefix(recoveryDictionary[0]);
+  field.onSubmitted!();
+  await tester.pump();
+  field.controller.replaceRecoveryPrefix('abil');
+  await tester.ensureVisible(find.text('View entered'));
+  await tester.tap(find.text('View entered'));
+  await tester.pumpAndSettle();
+  final draft = tester
+      .widget<RecoveryEnteredWordsSheet>(find.byType(RecoveryEnteredWordsSheet))
+      .draft;
+  expect(draft.count, 1);
+  expect(draft.prefix.length, 4);
+  return draft;
+}
+
 void main() {
+  for (final terminal in [SetupFlowPhase.cancelled, SetupFlowPhase.failed]) {
+    for (final replyFirst in [true, false]) {
+      testWidgets(
+        'retained restore owner clears for $terminal with replyFirst=$replyFirst',
+        (tester) async {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          addTearDown(
+            () => tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            ),
+          );
+          final (flow, native) = await restoreFlow(
+            profile: RecoveryProfile.androidTee,
+          );
+          addTearDown(flow.dispose);
+          final input = InputActor();
+          await mount(tester, flow, input);
+          final draft = await retainEnteredDraft(tester);
+          final frame = flow.publicFrame!;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          if (!replyFirst) {
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.paused,
+            );
+          }
+          native.terminations[frame.generation]!.complete(
+            SetupFlowSnapshot(
+              id: frame.id,
+              generation: frame.generation,
+              revision: frame.revision! + 1,
+              phase: terminal,
+              code: terminal == SetupFlowPhase.failed
+                  ? 'vault_recovery_interrupted'
+                  : null,
+            ),
+          );
+          // Do not pump: a backgrounded app need not receive another frame.
+          await nextMicrotasks();
+          expect(flow.active, isFalse);
+          expect(draft.retired, isTrue);
+          expect(draft.count, 0);
+          expect(draft.prefix.isEmpty, isTrue);
+          expect(draft.wordAt(0) == null, isTrue);
+          if (replyFirst) {
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.paused,
+            );
+          }
+          expect(input.cancelled, hasLength(1));
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'retained restore owner clears before cancelled cleanup settles',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final (flow, native) = await restoreFlow(
+        profile: RecoveryProfile.androidTee,
+      );
+      addTearDown(flow.dispose);
+      final input = InputActor();
+      await mount(tester, flow, input);
+      final draft = await retainEnteredDraft(tester);
+      native.cancelReply = Completer<SetupFlowSnapshot>();
+      final cancellation = flow.cancel();
+      try {
+        expect(flow.active, isTrue);
+        expect(draft.retired, isTrue);
+        expect(draft.count, 0);
+        expect(draft.prefix.isEmpty, isTrue);
+      } finally {
+        native.cancelReply!.complete(
+          native.receipt(SetupFlowPhase.cancelled, revision: 4),
+        );
+        await cancellation;
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('retained restore owner clears when its flow is replaced', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final (oldFlow, _) = await restoreFlow(profile: RecoveryProfile.androidTee);
+    addTearDown(oldFlow.dispose);
+    final oldInput = InputActor();
+    await mount(tester, oldFlow, oldInput);
+    final draft = await retainEnteredDraft(tester);
+    final (newFlow, _) = await restoreFlow(profile: RecoveryProfile.androidTee);
+    addTearDown(newFlow.dispose);
+    await mount(tester, newFlow, InputActor());
+    expect(draft.retired, isTrue);
+    expect(draft.count, 0);
+    expect(draft.prefix.isEmpty, isTrue);
+    expect(oldInput.cancelled, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'word 24 stays on input and submission erases every entered word before awaiting native',
     (tester) async {
