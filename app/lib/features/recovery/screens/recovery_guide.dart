@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/widgets/vault_circular_button.dart';
+
 import '../../../app/app_controller.dart';
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/theme/design_tokens.dart';
@@ -63,7 +65,10 @@ class RecoveryGuide extends StatelessWidget {
             identifier: VaultSemanticIds.actionBack,
             child: IconButton(
               onPressed: controller.closeRecoveryGuide,
-              icon: const VaultIcon.headerBack(semanticLabel: ScreenCopy.back),
+              padding: EdgeInsets.zero,
+              icon: const VaultCircularButton(
+                child: VaultIcon.headerBack(semanticLabel: ScreenCopy.back),
+              ),
             ),
           ),
           title: const Text(ScreenCopy.recovery),

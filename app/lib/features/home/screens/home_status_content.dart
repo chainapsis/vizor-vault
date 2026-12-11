@@ -1,6 +1,8 @@
 // Current develop UI retained for Home states awaiting design.
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/widgets/vault_circular_button.dart';
+
 import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/theme/theme.dart';
@@ -122,37 +124,26 @@ class HomeStatusContent extends StatelessWidget {
                                           scale: .92,
                                           onPressed: onSettings,
                                           builder: (context, pressed) =>
-                                              SizedBox.square(
-                                                dimension: 48,
-                                                child: Center(
-                                                  child: AnimatedContainer(
-                                                    duration: VaultMotion.press,
-                                                    curve: VaultMotion.easeOut,
-                                                    width: 40,
-                                                    height: 40,
-                                                    decoration: BoxDecoration(
-                                                      color: colors.isDark
-                                                          ? (pressed
-                                                                ? colors
-                                                                      .surfacePressed
-                                                                : colors
-                                                                      .surface)
-                                                          : (pressed
-                                                                ? colors.surface
-                                                                : colors
-                                                                      .canvas),
-                                                      shape: BoxShape.circle,
-                                                      boxShadow: colors.isDark
-                                                          ? null
-                                                          : VaultShadows
-                                                                .surface,
-                                                    ),
-                                                    child: Icon(
-                                                      VaultIcons.settings,
-                                                      size: 22,
-                                                      color: colors.ink,
-                                                    ),
-                                                  ),
+                                              VaultCircularButton(
+                                                animated: true,
+                                                decoration: BoxDecoration(
+                                                  color: colors.isDark
+                                                      ? (pressed
+                                                            ? colors
+                                                                  .surfacePressed
+                                                            : colors.surface)
+                                                      : (pressed
+                                                            ? colors.surface
+                                                            : colors.canvas),
+                                                  shape: BoxShape.circle,
+                                                  boxShadow: colors.isDark
+                                                      ? null
+                                                      : VaultShadows.surface,
+                                                ),
+                                                child: Icon(
+                                                  VaultIcons.settings,
+                                                  size: 22,
+                                                  color: colors.ink,
                                                 ),
                                               ),
                                         ),

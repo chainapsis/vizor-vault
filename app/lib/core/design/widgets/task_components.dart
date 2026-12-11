@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'vault_text_link.dart';
+
 import '../theme/app_theme.dart';
 import '../theme/theme.dart';
 import '../theme/vault_icons.dart';
@@ -438,7 +440,7 @@ class _VaultSupportDetailsState extends State<VaultSupportDetails> {
       child: MergeSemantics(
         child: Semantics(
           expanded: inline ? _expanded : null,
-          child: TextButton(
+          child: VaultTextLink(
             onPressed: inline
                 ? () => setState(() => _expanded = !_expanded)
                 : () => _open(context),
@@ -454,9 +456,7 @@ class _VaultSupportDetailsState extends State<VaultSupportDetails> {
                   child: Text(
                     ScreenCopy.detailsForSupport,
                     textAlign: TextAlign.center,
-                    style: context.type.callout.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: context.type.textLink,
                   ),
                 ),
                 const SizedBox(width: 4),

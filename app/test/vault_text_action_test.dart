@@ -32,8 +32,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         final label = tester.widget<Text>(find.text('Back to Home'));
-        expect(label.style?.fontSize, 17);
-        expect(label.style?.height, 22 / 17);
+        expect(label.style?.fontSize, 16);
+        expect(label.style?.height, 22 / 16);
         expect(label.style?.fontWeight, FontWeight.w600);
         expect(tester.getSize(find.byType(VaultTextAction)).height, 54);
         expect(

@@ -277,7 +277,7 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
         minimumSize: const Size(48, 48),
         shape: const StadiumBorder(),
         foregroundColor: heading,
-        textStyle: VaultType.action.copyWith(fontFamily: type.body.fontFamily),
+        textStyle: type.textLink,
       ).copyWith(animationDuration: VaultMotion.feedback),
     ),
     iconButtonTheme: IconButtonThemeData(

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
+import 'vault_circular_button.dart';
 
 /// Public keyboard UI state only; it never receives an editor or input value.
 class KeyboardDismissScope extends InheritedWidget {
@@ -115,10 +116,7 @@ class _KeyboardDismissButton extends StatelessWidget {
       semanticLabel: 'Done',
       scale: .92,
       onPressed: onPressed,
-      builder: (context, pressed) => Container(
-        width: 48,
-        height: 48,
-        alignment: Alignment.center,
+      builder: (context, pressed) => VaultCircularButton(
         decoration: BoxDecoration(
           color: pressed ? colors.surfaceSunken : colors.surface,
           shape: BoxShape.circle,

@@ -356,13 +356,24 @@ radius and a 3-point stroke.
   If full-scaled actions consume
   the available height, scroll the body and actions together.
   Elsewhere, show Back only for a real previous step. VaultTextAction supplies
-  quiet secondary text actions, including result actions, with 17/22 semibold
+  quiet secondary text actions, including result actions, with 16/22 semibold
   text and at least 54-point targets, growing when
   words wrap. Keep callback, accessibility identifier and busy-state ownership
   in the caller. Both capsule button implementations use the shared 54-point
   minimum and headline role (17/22, semibold); operational pressed, loading and
-  focus behavior stays with its existing owner. Text-link, dialog text-button
-  and circular control sizing remains separate.
+  focus behavior stays with its existing owner. VaultTextLink shares the
+  callout-based textLink role (16/22, semibold, tracking -0.31) across text
+  links, dialog actions and QR playback labels. Preserve each caller's target,
+  padding, foreground, disabled colors and focus ring.
+  The camera Cancel reuses the primary VaultButton under the app's dark theme,
+  with its frame width supplied from outside, 54-point minimum height and
+  headline label (17/22, semibold). Expanded QR links retain TextButton.icon's gap interpolation
+  from 8 to 4 points as text scale rises from 1 to 2.
+  VaultCircularButton shares VaultSizing.circularButton (40-point visual)
+  across Back, Close, Settings, keyboard Done and icon-only QR/scan controls.
+  Keep the existing 48-point targets (44 on the camera overlay), glyph sizes,
+  colors, shadows, press ownership and semantics. Transparent controls retain
+  their transparent face; PIN keys, status marks and slider thumbs are separate.
   VaultSupportDetails supplies the one support entry: a centered text link with
   the Details for support label and chevron, without a surface.
   On full-page results, VaultSupportActions keeps this link VaultSpacing.md
@@ -870,7 +881,7 @@ input or inactivity removes the check immediately. Other focus exits also remove
 the check. The last
 action shares the row with the check; a secondary method switch keeps symmetric
 clearance while the primary action above remains full width. Use the app's
-raised 48-point round button and press feedback, with a 0.5-point outline and
+raised 40-point round face inside a 48-point target and press feedback, with a 0.5-point outline and
 the tall system check's approximately 21×20-point blue ink bounds (`#0088FF`)
 drawn with round caps and a 2.7-point stroke, 11 points from the trailing safe edge and 16 points above
 the keyboard. Its accessible name is **Done**. Enable pointer and accessibility

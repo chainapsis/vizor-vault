@@ -11,6 +11,7 @@ import 'scroll_affordance.dart';
 import '../accessibility/vault_identified_semantics.dart';
 import '../accessibility/vault_semantic_ids.dart';
 import 'vault_icon.dart';
+import 'vault_circular_button.dart';
 import 'vault_focus_ring.dart';
 
 /// Details retain their content and warnings without nesting another card.
@@ -455,15 +456,12 @@ class _VaultSheetContentsState extends State<VaultSheetContents> {
                         padding: EdgeInsets.zero,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      icon: Container(
-                        key: const ValueKey('vault-sheet-close-circle'),
-                        width: VaultSheetTokens.closeVisualSize,
-                        height: VaultSheetTokens.closeVisualSize,
+                      icon: VaultCircularButton(
+                        visualKey: const ValueKey('vault-sheet-close-circle'),
                         decoration: BoxDecoration(
                           color: theme.colorScheme.surface,
                           shape: BoxShape.circle,
                         ),
-                        alignment: Alignment.center,
                         child: VaultIcon(
                           VaultGlyph.close,
                           size: VaultSheetTokens.closeGlyph,

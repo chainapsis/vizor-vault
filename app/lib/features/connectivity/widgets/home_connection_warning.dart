@@ -414,6 +414,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: BalancedText(
         text,
+        textAlign: TextAlign.center,
         style: context.type.callout.copyWith(
           color: context.colors.inkSecondary,
         ),

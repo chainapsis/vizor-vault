@@ -3,6 +3,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../design/widgets/vault_text_link.dart';
+import '../../design/widgets/vault_circular_button.dart';
+
 import '../qr_frame.dart';
 import '../../design/theme/app_theme.dart';
 import '../../design/theme/theme.dart';
@@ -387,11 +390,13 @@ class _HelpPlaybackControls extends StatelessWidget {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           onPressed: action,
-          child: Semantics(
-            label: label,
-            child: Transform.flip(
-              flipX: previous,
-              child: VaultIcon(icon, size: 22),
+          child: VaultCircularButton(
+            child: Semantics(
+              label: label,
+              child: Transform.flip(
+                flipX: previous,
+                child: VaultIcon(icon, size: 22),
+              ),
             ),
           ),
         ),
@@ -477,6 +482,10 @@ class QrPlaybackControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final focusRing = Theme.of(context).colorScheme.onSurface;
+    // Retain TextButton.icon's implicit 14-point gap normalization.
+    final iconGapScale =
+        (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 2.0) - 1;
+    final iconLabelGap = 8.0 - 4.0 * iconGapScale;
     final style =
         TextButton.styleFrom(
           minimumSize: const Size.square(VaultSizing.iconTarget),
@@ -508,16 +517,26 @@ class QrPlaybackControls extends StatelessWidget {
       child: compact
           ? TextButton(
               key: key,
-              style: style,
+              style: style.copyWith(
+                padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+              ),
               onPressed: onPressed,
-              child: Semantics(label: semanticsLabel, child: VaultIcon(icon)),
+              child: VaultCircularButton(
+                child: Semantics(label: semanticsLabel, child: VaultIcon(icon)),
+              ),
             )
-          : TextButton.icon(
+          : VaultTextLink(
               key: key,
               style: style,
               onPressed: onPressed,
-              icon: VaultIcon(icon),
-              label: Text(label, semanticsLabel: semanticsLabel),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  VaultIcon(icon),
+                  SizedBox(width: iconLabelGap),
+                  Flexible(child: Text(label, semanticsLabel: semanticsLabel)),
+                ],
+              ),
             ),
     );
     final playback = [
@@ -784,6 +803,9 @@ class ResponseQrControls extends StatelessWidget {
       fontWeight: FontWeight.w500,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
+    final linkStyle = context.type.textLink.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     final buttonStyle =
         TextButton.styleFrom(
           foregroundColor: foreground,
@@ -791,7 +813,7 @@ class ResponseQrControls extends StatelessWidget {
           minimumSize: Size.square(minimumTarget),
           padding: EdgeInsets.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          textStyle: textStyle,
+          textStyle: linkStyle,
           shape: const StadiumBorder(),
         ).copyWith(
           side: WidgetStateProperty.resolveWith(
@@ -816,7 +838,7 @@ class ResponseQrControls extends StatelessWidget {
       required VoidCallback? onPressed,
     }) => VaultIdentifiedSemantics(
       identifier: id,
-      child: TextButton(
+      child: VaultTextLink(
         key: key,
         style: buttonStyle,
         onPressed: onPressed,
@@ -838,9 +860,9 @@ class ResponseQrControls extends StatelessWidget {
     );
     final part = ScreenCopy.qrPart(index + 1, count);
     final label = playing ? ScreenCopy.pause : ScreenCopy.play;
-    Size textSize(String value) {
+    Size textSize(String value, {TextStyle? style}) {
       final painter = TextPainter(
-        text: TextSpan(text: value, style: textStyle),
+        text: TextSpan(text: value, style: style ?? linkStyle),
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
       )..layout();
@@ -857,6 +879,7 @@ class ResponseQrControls extends StatelessWidget {
           layoutCount == null
               ? part
               : ScreenCopy.qrPart(layoutCount!, layoutCount!),
+          style: textStyle,
         );
         final visibleActionHeight = math
             .max(

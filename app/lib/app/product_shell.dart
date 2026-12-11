@@ -13,6 +13,8 @@ import 'dart:async';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
+import '../core/design/widgets/vault_text_link.dart';
+
 import '../features/setup/screens/how_it_works_screen.dart';
 import '../features/setup/screens/setup_lock_screen.dart';
 import '../features/setup/screens/setup_backup_screens.dart';
@@ -349,7 +351,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 const SizedBox(height: VaultSpacing.xs),
                 VaultIdentifiedSemantics(
                   identifier: 'vault.setup.discard.confirm',
-                  child: TextButton(
+                  child: VaultTextLink(
                     onPressed: () => Navigator.of(promptContext).pop(true),
                     child: Text(restore ? 'Discard' : 'Discard setup'),
                   ),
@@ -532,7 +534,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 const SizedBox(height: VaultSpacing.xs),
                 VaultIdentifiedSemantics(
                   identifier: VaultSemanticIds.requestCancelRemaining,
-                  child: TextButton(
+                  child: VaultTextLink(
                     style: TextButton.styleFrom(
                       foregroundColor: context.plumForeground,
                     ),
