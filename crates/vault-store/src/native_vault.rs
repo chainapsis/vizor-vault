@@ -173,6 +173,17 @@ fn temporary_ufvk_cleanup() -> (usize, usize) {
     TEMPORARY_UFVK_CLEANUP.with(std::cell::Cell::get)
 }
 
+#[cfg(any(test, feature = "test-authorization"))]
+thread_local! {
+    static SEED_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Synthetic fixtures only: BIP39 seed (PBKDF2) derivations on this thread.
+#[cfg(any(test, feature = "test-authorization"))]
+pub fn seed_derivations_on_this_thread() -> usize {
+    SEED_DERIVATIONS.with(std::cell::Cell::get)
+}
+
 /// Owns an account export whose canonical UFVK is needed only during one
 /// derivation or commitment check.
 struct TemporaryAccountExport(Option<AccountExport>);
@@ -626,6 +637,16 @@ impl VaultDraft {
         self.origin == VaultDraftOrigin::Created && self.quiz.verified()
     }
 
+    pub fn resume_backup_quiz(
+        &mut self,
+        generation: u64,
+    ) -> Result<BackupQuizSnapshot, VaultError> {
+        self.validate_quiz_origin()?;
+        let words = self.material.word_indices()?;
+        self.quiz
+            .resume(&words, generation, Self::quiz_random_sample)
+    }
+
     pub fn complete_backup_quiz(self) -> Result<VaultMaterial, VaultError> {
         if !self.backup_quiz_verified() {
             return Err(VaultError::InvalidConfirmation);
@@ -707,6 +728,8 @@ impl VaultMaterial {
         &self,
         normalized_passphrase: &str,
     ) -> Result<Box<Zeroizing<[u8; 64]>>, VaultError> {
+        #[cfg(any(test, feature = "test-authorization"))]
+        SEED_DERIVATIONS.with(|count| count.set(count.get() + 1));
         Ok(Box::new(Zeroizing::new(
             self.mnemonic()?.to_seed_normalized(normalized_passphrase),
         )))

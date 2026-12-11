@@ -90,6 +90,7 @@ void main() {
       rig.vault.onEntry = () async => const VaultEntryCancelled();
       await rig.app.retryFailure();
       expect(rig.app.failureRetryFailed, isFalse);
+      rig.walletSelections.locking(failed: true);
       rig.app.onNativePrivacyCover(
         const PrivacyCover(6, 2, PrivacyState.unavailable),
       );

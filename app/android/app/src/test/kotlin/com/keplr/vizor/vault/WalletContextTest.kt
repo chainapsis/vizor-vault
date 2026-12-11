@@ -1,36 +1,18 @@
 package com.keplr.vizor.vault
 
-import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.StandardMethodCodec
 import java.nio.ByteBuffer
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
 class WalletContextTest {
-    @Test fun nativeSigningOutcomesTransferTheSameContextToTheirValidatedOwner() {
-        val id = "ab".repeat(32); val replacement = "cd".repeat(32)
-        val context = WalletContext(AndroidPassphraseContextKind.PASSPHRASE, 2uL)
-        for ((outcome, phase, owner) in listOf(Triple("reviewed", "reviewing", id),
-            Triple("replaced", "reviewing", replacement), Triple("replay", "response", id))) {
-            var binding = id to context
-            val result = object : MethodChannel.Result {
-                override fun success(value: Any?) {}
-                override fun error(code: String, message: String?, details: Any?) { fail(code) }
-                override fun notImplemented() { fail() }
-            }
-            val reply = mapOf("version" to 1, "id" to id, "ownerId" to owner, "outcome" to outcome, "phase" to phase)
-            WalletContextRead(context) { context }.wrap(result) { value ->
-                WalletContextRead.successorOwner(binding.first, value)?.let { binding = it to context }
-            }.success(reply)
-            assertEquals(owner to context, binding)
-            for (invalid in listOf(reply + ("id" to replacement), reply + ("ownerId" to "0".repeat(64)),
-                reply + ("phase" to "scanning"), reply + ("outcome" to "unknown"))) {
-                assertNull(WalletContextRead.successorOwner(id, invalid))
-            }
-        }
-    }
-
     @Test fun signingContextFitsTheExistingFlatCredentialWireBound() {
         val id = "ab".repeat(32)
         val fields = mapOf("version" to 1, "id" to id, "reviewId" to id, "binding" to id,
@@ -58,37 +40,47 @@ class WalletContextTest {
         }
     }
 
-    @Test fun completedReadCannotPublishAcrossKindOrGenerationChange() {
-        val hidden = WalletContext(AndroidPassphraseContextKind.PASSPHRASE, 2uL)
-        for (changed in listOf(WalletContext(AndroidPassphraseContextKind.BASE, 3uL),
-            hidden.copy(generation = 4uL), null)) {
-            var current: WalletContext? = hidden
-            var delivered: Any? = null
-            var error: String? = null
-            var publications = 0
-            val read = WalletContextRead(hidden) { current }
-            val reply = read.wrap(object : MethodChannel.Result {
-                override fun success(result: Any?) { delivered = result }
-                override fun error(code: String, message: String?, details: Any?) { error = code }
-                override fun notImplemented() { fail() }
-            }) { publications++ }
-            current = changed
-            reply.success(mapOf("version" to 1))
-            assertEquals("vault_context_changed", error)
-            assertNull(delivered)
-            assertEquals(0, publications)
-        }
+
+    @Test fun oneRustContextDecisionHasAClosedFixedLayoutAndExplicitRejections() {
+        fun result(status: Int = 0, required: Int = 1, kind: Int = 2, reserved: Int = 0, generation: Long = -1L) =
+            ByteBuffer.allocate(24).putInt(status).putInt(required).putInt(kind).putInt(reserved).putLong(generation).array()
+        val checked = SessionContextCheck.decode(result())!!
+        assertTrue(checked.required)
+        assertEquals("18446744073709551615", checked.fields["generation"])
+        assertEquals("passphrase", checked.fields["kind"])
+        assertFalse(SessionContextCheck.decode(result(required = 0, kind = 0, generation = 0))!!.required)
+        val stale = SessionContextCheck.decode(result(status = 15, kind = 0, generation = 0))!!
+        assertEquals(15, stale.status)
+        for (packet in listOf(ByteArray(23), result(required = 2), result(reserved = 1),
+            result(generation = 0), result(status = 9), result(status = 12, kind = 0, generation = 0)))
+            assertNull(SessionContextCheck.decode(packet))
     }
 
-    @Test fun currentReadNamesTheNativeProducerWithoutReplacingItsPurposeFields() {
-        val hidden = WalletContext(AndroidPassphraseContextKind.PASSPHRASE, 2uL)
-        var delivered: Any? = null
-        val result = object : MethodChannel.Result {
-            override fun success(result: Any?) { delivered = result }
-            override fun error(code: String, message: String?, details: Any?) { fail(code) }
-            override fun notImplemented() { fail() }
-        }
-        WalletContextRead(hidden) { hidden }.wrap(result).success(mapOf("version" to 1, "status" to "ready"))
-        assertEquals(mapOf("version" to 1, "status" to "ready", "context" to hidden.fields()), delivered)
+    @Test fun metadataForwardsOnlyBoundedRoutingScalarsWithoutPrivatePayloads() {
+        val id = "ab".repeat(32)
+        val metadata = sessionContextMetadata("acknowledgeSigningScanHidden",
+            mapOf("id" to id, "contextKind" to "passphrase", "contextGeneration" to "7",
+                "primary" to byteArrayOf(1, 2), "privatePayload" to "not forwarded"),
+            mapOf("version" to 1, "id" to id, "ownerId" to "cd".repeat(32),
+                "phase" to "reviewing", "outcome" to "replaced", "display" to byteArrayOf(3)))
+        val fields = JSONObject(metadata.toString(Charsets.UTF_8))
+        assertEquals(setOf("method", "id", "contextKind", "contextGeneration", "reply"), fields.keys().asSequence().toSet())
+        assertEquals(setOf("version", "id", "ownerId", "phase", "outcome"), fields.getJSONObject("reply").keys().asSequence().toSet())
+        val public = JSONObject(sessionContextMetadata("vaultInventory",
+            mapOf("id" to "x".repeat(129), "contextKind" to "é")).toString(Charsets.UTF_8))
+        assertEquals(setOf("method"), public.keys().asSequence().toSet())
+        assertTrue(runCatching { sessionContextMetadata("x".repeat(129), null) }.isFailure)
+    }
+
+    @Test fun snapshotCarriesRustRevisionAndExactContextRatherThanAnEventEpoch() {
+        val packet = ByteBuffer.allocate(40).putInt(0).putInt(2).putInt(2).putInt(0)
+            .putLong(Long.MAX_VALUE).putLong(-1).putInt(2).putInt(0).array()
+        val fields = SessionSnapshot.decode(packet)!!.fields()
+        assertEquals(setOf("version", "revision", "selection", "hidden", "context", "fault", "lockFailed", "addition"), fields.keys)
+        assertEquals(Long.MAX_VALUE.toString(), fields["revision"])
+        assertEquals(mapOf("kind" to "passphrase", "generation" to "18446744073709551615"), fields["context"])
+        for ((offset, value) in listOf(0 to 9, 4 to 0, 8 to 4, 12 to 2, 32 to 3, 36 to 4))
+            assertNull(SessionSnapshot.decode(packet.copyOf().also { ByteBuffer.wrap(it).putInt(offset, value) }))
+        assertNull(SessionSnapshot.decode(packet.copyOf().also { ByteBuffer.wrap(it).putLong(16, 0) }))
     }
 }

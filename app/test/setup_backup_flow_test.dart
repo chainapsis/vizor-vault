@@ -10,6 +10,9 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/state/setup_flow_controller.dart';
 
 final class BackupClient implements RecoveryClient {
+  @override
+  Future<SetupFlowSnapshot> resumeDisplay(SetupFlowSnapshot suspended) async =>
+      next!;
   late SetupFlowSnapshot owner;
   int generation = 0, cancellations = 0, waits = 0;
   final actions = <SetupBackupAction>[];

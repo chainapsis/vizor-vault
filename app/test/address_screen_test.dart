@@ -995,8 +995,9 @@ void main() {
       );
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
+
         accountService: RecordingAccountService(),
         sharedSpendService: RecordingSharedSpendService(),
         addressService: service,
@@ -1081,8 +1082,9 @@ void main() {
       );
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
+
         accountService: RecordingAccountService(),
         sharedSpendService: RecordingSharedSpendService(),
         addressService: service,

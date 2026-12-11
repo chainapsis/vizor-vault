@@ -18,6 +18,10 @@ import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'account_name_app_controller_test.dart'
+    show RecordingAccountDisplayNameStore;
+
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 Future<void> _settle() async {
   await Future<void>.delayed(Duration.zero);
@@ -39,7 +43,11 @@ VaultInventory _lockedInventory() => VaultInventory.fromNative({
 });
 
 final class _LifecycleRig {
-  _LifecycleRig({bool canonicalRound = false, bool remainingRounds = false}) {
+  _LifecycleRig({
+    bool canonicalRound = false,
+    bool remainingRounds = false,
+    AccountDisplayNameClient? names,
+  }) {
     late final RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
       canonicalRound: canonicalRound,
@@ -55,15 +63,17 @@ final class _LifecycleRig {
     request.installChannel();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      accountDisplayNameStore: names,
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
+
       accountService: account,
       phraseService: phrase,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
       addressService: address,
       addressCameraService: RequestCamera(),
-      walletSelectionEvents: walletSelections,
+
       waitForHiddenFrame: () => onHiddenFrame?.call() ?? Future<void>.value(),
     );
   }
@@ -76,7 +86,7 @@ final class _LifecycleRig {
   final account = RecordingAccountService();
   final phrase = RecordingPhraseService();
   final address = RecordingAddressService();
-  final walletSelections = RecordingWalletSelectionEvents();
+  late final walletSelections = vault.sessions;
   late final RecordingSharedSpendService request;
   Future<void> Function()? onHiddenFrame;
   late final AppController app;
@@ -128,6 +138,43 @@ void main() {
   });
 
   tearDown(() => rig.dispose());
+
+  test(
+    'signing OS sheet restores the name after exact request cleanup',
+    () async {
+      await rig.dispose();
+      final names = RecordingAccountDisplayNameStore()
+        ..stored = AccountDisplayName.fromLocalInput('Custom');
+      rig = _LifecycleRig(names: names);
+      await rig.app.refreshInventory();
+      expect(rig.app.signingAccountLabel, 'Custom');
+      await rig.openAt(RequestPhase.reviewing);
+      final released = Completer<void>();
+      rig.request.onFinish = (id, binding) async {
+        await released.future;
+        return rig.request.response(id, binding);
+      };
+      final approval = rig.app.requests.approve();
+      await _settle();
+      final reads = names.loads;
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(
+        names.loads,
+        reads,
+        reason: 'Do not reload through a live request',
+      );
+      released.complete();
+      await approval;
+      await rig.app.closeRequestReview();
+      await _settleUntil(() => rig.app.accountNameAvailable);
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.signingAccountLabel, 'Custom');
+      expect(names.loads, reads + 1);
+    },
+  );
 
   for (final scenario in [
     (phase: RequestPhase.scanning, state: AppLifecycleState.hidden),
@@ -194,14 +241,48 @@ void main() {
 
         expect(rig.request.terminated, [id]);
         expect(rig.app.section, AppSection.home);
-        expect(rig.vault.walletLocks, 1);
+        expect(rig.vault.walletLocks, 0);
         expect(rig.vault.authenticatedInspections, 2);
-        expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
         expect(
-          rig.app.requests.message,
-          isNull,
+          rig.app.requests.hasUnconfirmedResponse,
+          isFalse,
           reason: 'The newly opened wallet cannot inherit old round notices',
         );
+        expect(rig.app.requests.message, isNull);
+      },
+    );
+  }
+
+  for (final phase in [RequestPhase.reviewing, RequestPhase.responded]) {
+    test(
+      'grace-period background from ${phase.name} returns Home after exact request cleanup',
+      () async {
+        await rig.openAt(phase);
+        final id = rig.app.requests.operationId!;
+        final inspections = rig.vault.authenticatedInspections;
+        final hiddenFrame = Completer<void>();
+        addTearDown(() {
+          if (!hiddenFrame.isCompleted) hiddenFrame.complete();
+        });
+        rig.onHiddenFrame = () => hiddenFrame.future;
+
+        // Actual background retires the request, but Rust keeps the base wallet
+        // selected during grace. No invented selection-retirement snapshot.
+        rig.app.onLifecycle(AppLifecycleState.paused);
+        await _settle();
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await _settle();
+        expect(rig.app.stage, AppStage.requestReview);
+        expect(rig.app.requests.hasOwner, isTrue);
+        expect(rig.request.terminated, [id]);
+
+        hiddenFrame.complete();
+        await _settleUntil(() => !rig.app.requests.hasOwner);
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.section, AppSection.home);
+        expect(rig.app.hasViewingContext, isTrue);
+        expect(rig.vault.walletLocks, 0);
+        expect(rig.vault.authenticatedInspections, inspections);
       },
     );
   }
@@ -459,7 +540,7 @@ void main() {
 
     expect(rig.app.recoveryMessage, isNull);
     expect(rig.app.requests.hasOwner, isFalse);
-    expect(rig.vault.walletLocks, 1);
+    expect(rig.vault.walletLocks, 0);
     expect(rig.vault.authenticatedInspections, 2);
   });
 

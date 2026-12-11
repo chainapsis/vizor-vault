@@ -98,6 +98,58 @@ void main() {
     },
   );
 
+  test(
+    'guide background does not defer inventory into a later Face ID readback',
+    () async {
+      final rig = await opened();
+      rig.app.openRecoveryGuide();
+      expect(rig.app.stage, AppStage.recoveryGuide);
+      final inspections = rig.vault.inspections;
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      expect(rig.vault.inspections, inspections);
+      await rig.app.closeRecoveryGuide();
+      expect(rig.app.stage, AppStage.shell);
+
+      final inventory = Completer<VaultInventory>();
+      rig.vault.onInventory = () => inventory.future;
+      addTearDown(() {
+        if (!inventory.isCompleted) {
+          inventory.complete(
+            VaultInventory.fromNative({
+              'version': 1,
+              'state': 'locked',
+              'profile': 'android-strongbox',
+              'recoveryEligible': true,
+            }),
+          );
+        }
+      });
+      rig.vault.onConfigureSigningSettings = (_) async {
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        return VaultSigningConfigurationOutcome.cancelled;
+      };
+      expect(
+        await rig.app.configureVaultSigningSettings(
+          VaultSigningPolicy.credentialThenBiometrics,
+        ),
+        same(_credential),
+      );
+      expect(rig.app.inventoryBusy, isFalse);
+      expect(rig.vault.inspections, inspections);
+      expect(rig.vault.signingSettingsReads, 1);
+
+      // A subsequent real foreground still owns one fresh inventory read.
+      rig.vault.onInventory = null;
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      expect(rig.vault.inspections, inspections + 1);
+    },
+  );
+
   test('late read is rejected after selected wallet retirement', () async {
     final rig = await opened();
     final pending = Completer<VaultSigningSettings>();

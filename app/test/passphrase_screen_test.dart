@@ -17,6 +17,7 @@ import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 
 void main() {
+  // Vault and passphrase fixtures share the native session stream; UI expectations stay unchanged.
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
   testWidgets(
@@ -28,6 +29,7 @@ void main() {
         signer,
         passphraseService: native,
         vaultService: MemoryVaultService(
+          sessions: native.sessions,
           state: VaultState.locked,
           profile: 'android-strongbox',
         ),
@@ -76,6 +78,7 @@ void main() {
       configureCaptureViewport(tester, viewport);
       final native = PassphraseFake()..selected = WalletContextKind.unavailable;
       final vault = MemoryVaultService(
+        sessions: native.sessions,
         state: VaultState.locked,
         profile: 'android-strongbox',
       );
@@ -84,6 +87,7 @@ void main() {
         signer,
         passphraseService: native,
         vaultService: vault,
+
         accountService: RecordingAccountService(),
         addressService: RecordingAddressService(),
         sharedSpendService: RecordingSharedSpendService(),
@@ -151,6 +155,7 @@ void main() {
             signer,
             passphraseService: native,
             vaultService: MemoryVaultService(
+              sessions: native.sessions,
               state: VaultState.locked,
               profile: 'android-strongbox',
             ),

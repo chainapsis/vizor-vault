@@ -296,7 +296,9 @@ radius and a 3-point stroke.
   so a shorter result does not rewrap its label or shift the following rows.
   Expose selection and disabled state to assistive technology. Keep a
   visible focus ring for enabled keyboard-operated controls. Press over the
-  shared 120 ms ease-out. On a pressed Settings removal row use the existing
+  shared 120 ms ease-out. Finish a released press fill while its Settings route
+  is offstage so returning never resumes that feedback. On a pressed Settings
+  removal row use the existing
   danger-glint ink (#2F133A light / #F6ECF9 dark); use primary ink for the
   pressed Offline value. Against the sunken fill, these pairs are respectively
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
@@ -345,22 +347,39 @@ radius and a 3-point stroke.
   header and existing spacing instead of the notice presentation.
   Preserve success badges, no-action locked/removal results, rich address
   verdicts, setup step returns and inline/camera surfaces. Notice sheets retain
-  their existing facts and corrective actions. Use the short Notice header;
-  place a longer factual heading in the scroll body below its neutral information mark.
+  their existing facts and corrective actions. Lead with the neutral information
+  mark, then the centered factual title, body and actions, without a separate
+  top title row. Use VaultSpacing.page (24-point) sides, as the design app's
+  sheets do, with a 32-point top and 24-point bottom for the scroll body,
+  including notices with actions. Do not repeat the sheet title's connection
+  state as a separate path line.
   If full-scaled actions consume
-  the available height, scroll the body and actions together below the header.
+  the available height, scroll the body and actions together.
   Elsewhere, show Back only for a real previous step. VaultTextAction supplies
   quiet secondary text actions, including result actions, with 17/22 semibold
   text and at least 54-point targets, growing when
   words wrap. Keep callback, accessibility identifier and busy-state ownership
-  in the caller; capsule buttons retain only primary and surfaced secondary roles.
+  in the caller. Both capsule button implementations use the shared 54-point
+  minimum and headline role (17/22, semibold); operational pressed, loading and
+  focus behavior stays with its existing owner. Text-link, dialog text-button
+  and circular control sizing remains separate.
   VaultSupportDetails supplies the one support entry: a centered text link with
   the Details for support label and chevron, without a surface.
-  VaultSupportActions keeps this link VaultSpacing.md (16 points) above the
-  first action, with VaultSpacing.sm between actions. Keep support and actions
-  in this same group rather than separating them across the scroll body and dock.
-  The link opens the existing floating sheet, whose fixed header X is the only
-  Close. Use ScreenCopy.detailsForSupport for both labels. A caller may observe its exact sheet route to retain dismissal
+  On full-page results, VaultSupportActions keeps this link VaultSpacing.md
+  (16 points) above the first action, with VaultSpacing.sm between actions.
+  Keep page support and actions in this same group rather than separating
+  them across the scroll body and dock.
+  From a page, the link opens the existing floating sheet, whose fixed header X
+  is the only Close. Inside a sheet, it expands the existing details inline,
+  with no nested route or copy action: a full-width surfaceSunken box
+  (VaultRadius.row corners, VaultSpacing.md inset, VaultSpacing.sm below the
+  link, callout in secondary ink) that reveals over VaultMotion.base, with the
+  chevron pointing down when closed and up when open (right from a page).
+  The chevron sits 1.5 points lower than the label's line center so it
+  matches the lowercase middle (Rowan-approved optical alignment). Expose collapsed/expanded state on the
+  focusable disclosure button. Notice details stay in the scroll body
+  so expanded diagnostics cannot crowd out the actions. Keep the existing text
+  styles. Use ScreenCopy.detailsForSupport for both labels. A caller may observe its exact sheet route to retain dismissal
   and retirement ownership. Keep typed causes, retry admission and exit/cleanup
   guards. Recovery instructions use Full recovery steps for both their row and
   sheet title; their support link remains separate.

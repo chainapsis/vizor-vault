@@ -34,6 +34,7 @@ void main() {
       final vault = MemoryVaultService(state: VaultState.empty, profile: null);
       final rig = RetirementRig(
         vaultService: vault,
+
         prepareExplicitLock: () => frame.future,
       );
       final privacy = PrivacyCoverController(native, clearInput: () {});
@@ -78,7 +79,7 @@ void main() {
         const PrivacyCover(1, 1, PrivacyState.unavailable),
       );
       await rig.app.refreshInventory();
-      expect(rig.vault.walletLocks, 1);
+      expect(rig.vault.walletLocks, 0);
       expect(requestedFrames, 0);
     },
   );
@@ -94,7 +95,9 @@ void main() {
     await rig.app.refreshInventory();
     native.onEntry = () async => const VaultEntryCancelled();
     final pending = rig.app.lockWallet();
-    expect(rig.app.hasViewingContext, isFalse);
+    // Only the subsequent native snapshot retires context. Public controls
+    // are already disabled by this in-flight command.
+    expect(rig.app.hasViewingContext, isTrue);
     expect(rig.app.canManageWallet, isFalse);
     expect(rig.app.preparingExplicitLock, isTrue);
     await settle();

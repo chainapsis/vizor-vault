@@ -59,7 +59,7 @@ class ConnectionSettingsTest {
     }
 
     @Test fun jsonAdmissionRejectsRetiredCommandsAndRetainsOnlyExactReset() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val call = MainActivity::class.java.getDeclaredMethod("nativeCall", ByteArray::class.java)
             .apply { isAccessible = true }
         for (op in listOf("open", "scanbegin", "displayaccount", "cancel", "scanframe", "review")) {
@@ -223,7 +223,7 @@ class ConnectionSettingsTest {
     }
 
     @Test fun queriesAndSettingsDoNotTouchPrivateOwners() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate.process
         val owner = gate.reserveOwner()
         try {

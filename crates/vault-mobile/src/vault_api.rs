@@ -266,13 +266,26 @@ pub(super) fn is_poisoned() -> bool {
 
 /// Terminal erasure only; never clear poison or admit a new draft here.
 pub(super) fn reset_draft() {
+    drop(retire_draft());
+}
+
+pub(super) struct RetiredDraft(DraftOwner);
+
+impl RetiredDraft {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.pending.is_none() && self.0.confirming.is_none()
+    }
+}
+
+/// Detach only; the caller destroys this owner after releasing cross-owner guards.
+pub(super) fn retire_draft() -> RetiredDraft {
     let mut owner = DRAFT
         .get_or_init(|| Mutex::new(DraftOwner::default()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let retired = std::mem::take(&mut *owner);
     drop(owner);
-    drop(retired);
+    RetiredDraft(retired)
 }
 
 pub(super) fn has_draft(now: Instant) -> bool {
@@ -368,14 +381,16 @@ fn derive_restored_payload(draft: VaultDraft) -> Result<Zeroizing<Vec<u8>>, Vaul
 }
 
 fn begin(words: Option<&[u16]>) -> Result<VaultNativeToken, VaultNativeStatus> {
-    // All cross-owner acquisition uses request -> draft order.
-    native_api::with_owner(|owner| {
-        owner.clear_expired(Instant::now());
-        if !owner.is_idle() {
-            return Err(VaultNativeStatus::Pending);
-        }
-        with_draft(|draft| draft.begin(words, Instant::now()))?
-    })?
+    // Serialize admission with Lock in Viewing -> Session -> Draft order.
+    viewing_api::with_recovery_admission(|| {
+        native_api::with_owner(|owner| {
+            owner.clear_expired(Instant::now());
+            if !owner.is_idle() {
+                return Err(VaultNativeStatus::Pending);
+            }
+            with_draft(|draft| draft.begin(words, Instant::now()))?
+        })?
+    })
 }
 
 fn lease_result(result: Result<VaultNativeToken, VaultNativeStatus>) -> VaultNativeLeaseResult {
@@ -543,6 +558,24 @@ pub extern "C" fn vault_custody_quiz_choose(
             with_draft(|draft| {
                 draft.quiz_payload(token, Instant::now(), |phrase| {
                     phrase.choose_backup_word(generation, option_position)
+                })
+            })?
+        })
+        .unwrap_or(Err(VaultNativeStatus::Internal)),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_custody_quiz_resume(
+    token: VaultNativeToken,
+    generation: u64,
+) -> VaultNativeFinishResult {
+    let _network_entry = crate::network_api::entry();
+    buffer_result(
+        catch_unwind(|| {
+            with_draft(|draft| {
+                draft.quiz_payload(token, Instant::now(), |phrase| {
+                    phrase.resume_backup_quiz(generation)
                 })
             })?
         })
@@ -733,6 +766,85 @@ mod tests {
     use super::*;
     use sha2::{Digest as _, Sha256};
 
+    #[test]
+    fn managed_lock_retires_generated_restored_and_confirming_recovery_leases() {
+        let _global = crate::global_c_abi_test_guard();
+        for stage in 0..3 {
+            reset_draft();
+            let begun = if stage == 0 {
+                vault_custody_create()
+            } else {
+                let mut words = [0_u8; WORD_COUNT * 2];
+                words[WORD_COUNT * 2 - 1] = 102;
+                // SAFETY: The exact public fixture stays readable for the bounded call.
+                unsafe { vault_custody_restore(words.as_ptr(), words.len()) }
+            };
+            assert_eq!(begun.status, VaultNativeStatus::Ok);
+            if stage == 2 {
+                let draft =
+                    with_draft(|owner| owner.take_restore_completion(begun.lease, Instant::now()))
+                        .unwrap()
+                        .unwrap();
+                drop(draft);
+            }
+            assert!(has_draft(Instant::now()));
+            let transition = viewing_api::vault_session_transition;
+            let claim = transition(2, 0, 0);
+            assert_eq!(claim.status, VaultNativeStatus::Ok);
+            assert_eq!(transition(3, 1, claim.ticket).status, VaultNativeStatus::Ok);
+            assert_eq!(
+                transition(12, 2, claim.ticket).status,
+                VaultNativeStatus::Ok
+            );
+            assert!(!has_draft(Instant::now()));
+            let words = vault_custody_words(begun.lease);
+            let words_status = words.status;
+            // SAFETY: This is the exact owned ABI buffer, released once without logging it.
+            unsafe { crate::vault_mobile_free(words.response) };
+            assert_eq!(words_status, VaultNativeStatus::InvalidLease);
+            assert!(matches!(
+                with_draft(|owner| owner.commit_confirmation(
+                    begun.lease,
+                    Ok(Zeroizing::new(Vec::new())),
+                    Instant::now()
+                ))
+                .unwrap(),
+                Err(VaultNativeStatus::InvalidLease)
+            ));
+            // Fresh recovery supersedes any undelivered old Lock receipt.
+            let fresh = vault_custody_create();
+            assert_eq!(fresh.status, VaultNativeStatus::Ok);
+            assert_eq!(
+                transition(12, 3, claim.ticket).status,
+                VaultNativeStatus::ViewingStale
+            );
+            assert_eq!(
+                transition(3, 3, claim.ticket).status,
+                VaultNativeStatus::ViewingStale
+            );
+            let words = vault_custody_words(fresh.lease);
+            let words_status = words.status;
+            // SAFETY: The fresh result owns this one allocation through this release.
+            unsafe { crate::vault_mobile_free(words.response) };
+            assert_eq!(words_status, VaultNativeStatus::Ok);
+            assert_eq!(vault_custody_abort(fresh.lease), VaultNativeStatus::Ok);
+        }
+    }
+
+    #[test]
+    fn managed_lock_fence_blocks_empty_recovery_admission_until_completion() {
+        let _global = crate::global_c_abi_test_guard();
+        reset_draft();
+        let transition = viewing_api::vault_session_transition;
+        let claim = transition(2, 0, 0);
+        assert_eq!(claim.status, VaultNativeStatus::Ok);
+        assert_eq!(vault_custody_create().status, VaultNativeStatus::Pending);
+        assert_eq!(transition(3, 1, claim.ticket).status, VaultNativeStatus::Ok);
+        let fresh = vault_custody_create();
+        assert_eq!(fresh.status, VaultNativeStatus::Ok);
+        assert_eq!(vault_custody_abort(fresh.lease), VaultNativeStatus::Ok);
+    }
+
     #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     fn check_secret_source_slot_after_draft_transfer(restored: bool) {
         let _global = crate::global_c_abi_test_guard();
@@ -781,6 +893,62 @@ mod tests {
     #[test]
     fn secret_source_slot_is_clear_after_restore_transfer() {
         check_secret_source_slot_after_draft_transfer(true);
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn quiz_answers_leave_no_bank_in_static_draft_slot_after_terminal_paths() {
+        use vault_store::native_vault::BACKUP_QUIZ_OPTIONS;
+
+        let _global = crate::global_c_abi_test_guard();
+        let mut retained_after = Vec::new();
+        for terminal in ["confirmation", "storage_commit", "retirement"] {
+            reset_draft();
+            let now = Instant::now();
+            let (token, words) = with_draft(|owner| {
+                let token = owner.begin(None, now).unwrap();
+                let words = packet_words(&owner.words(token, now).unwrap());
+                finish_quiz(owner, token, now);
+                std::hint::black_box(&mut *owner);
+                (token, words)
+            })
+            .unwrap();
+            match terminal {
+                "confirmation" => {
+                    let draft = with_draft(|owner| owner.take_quiz_completion(token, now))
+                        .unwrap()
+                        .unwrap();
+                    drop(draft.complete_backup_quiz().unwrap());
+                }
+                "storage_commit" => commit_wallet_storage(token).unwrap(),
+                "retirement" => drop(retire_draft()),
+                _ => unreachable!(),
+            }
+            let residue = with_draft(|owner| {
+                let address = std::ptr::from_ref(owner).cast::<u8>();
+                let length = std::mem::size_of_val(owner);
+                // SAFETY: The mutex guard keeps this entire static allocation
+                // alive, readable and free of concurrent mutation. Byte loads
+                // require no alignment and do not reconstruct moved Rust values.
+                let bytes = unsafe { crate::secret_memory::snapshot(address, length) };
+                let stride = std::mem::size_of::<Option<Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>>>();
+                (0..bytes.len()).any(|start| {
+                    words.iter().enumerate().all(|(index, word)| {
+                        let offset = start + index * stride;
+                        bytes.get(offset..offset + 2) == Some(word.to_ne_bytes().as_slice())
+                    })
+                })
+            })
+            .unwrap();
+            reset_draft();
+            if residue {
+                retained_after.push(terminal);
+            }
+        }
+        assert!(
+            retained_after.is_empty(),
+            "the original static draft slot retained the ordered answer bank after {retained_after:?}"
+        );
     }
 
     fn finish_quiz(owner: &mut DraftOwner, token: VaultNativeToken, now: Instant) {

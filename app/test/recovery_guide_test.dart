@@ -67,8 +67,9 @@ void main() {
           );
           final app = AppController(
             signer,
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             vaultService: vault,
+
             phraseService: phrase,
             accountService: account,
             sharedSpendService: request,
@@ -129,6 +130,17 @@ void main() {
             expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
             expect(tester.takeException(), isNull);
             if (surface.endsWith('guide')) {
+              expect(find.bySemanticsLabel(ScreenCopy.back), findsOneWidget);
+              if (surface == 'security-guide' &&
+                  brightness == Brightness.light &&
+                  !compact) {
+                final pointer = await tester.startGesture(
+                  tester.getCenter(vaultControl(VaultSemanticIds.actionBack)),
+                );
+                await tester.pump(const Duration(seconds: 1));
+                expect(find.byType(Tooltip), findsNothing);
+                await pointer.cancel();
+              }
               expect(
                 tester
                     .widget<VaultPage>(find.byType(VaultPage))

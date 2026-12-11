@@ -23,6 +23,7 @@ private class WalletAdditionActivity : MainActivity() {
     var transferCalls = 0
     var revokeCalls = 0
 
+
     override fun recoveryCustodyFault(): Boolean = false
     override fun recoveryCustodyBusy(): Boolean = false
     override fun inspectOwnedNativeCapacityReached(owner: AndroidVaultStorageGate.Owner): Boolean = full
@@ -62,7 +63,7 @@ private class ClaimedRecoveryFailureActivity : MainActivity() {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35])
+@Config(manifest = Config.NONE, sdk = [35], shadows = [LifecycleResetTestBridge::class])
 class MainActivityWalletAdditionTest {
     private class Reply(
         private val deliveredAction: (() -> Unit)? = null,
@@ -123,6 +124,9 @@ class MainActivityWalletAdditionTest {
         val events = mutableListOf<AppPrivacyTuple>()
         val engine = Any()
         privacy.bind(engine, events::add)
+        // Match the app's window attachment before checking a published tuple.
+        privacy.attach(engine) {}
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(AppPrivacyState.LOCKED, events.last().state)
         val addition = events.last()
         activity.lifecycleWalletLock = { true }
@@ -137,8 +141,9 @@ class MainActivityWalletAdditionTest {
     @Test
     fun publicAdditionPaintPreservesRequiredCoversAndLifecycleProtection() {
         for (covered in listOf(false, true)) {
-            val controller = Robolectric.buildActivity(WalletAdditionActivity::class.java)
+            val controller = testMainActivityController(WalletAdditionActivity::class.java)
             val activity = controller.get()
+            injectPrivateWork(activity)
             activity.setContentView(FrameLayout(activity))
             MainActivity::class.java.getDeclaredField("isForeground").apply {
                 isAccessible = true
@@ -149,6 +154,9 @@ class MainActivityWalletAdditionTest {
             val events = mutableListOf<AppPrivacyTuple>()
             val engine = Any()
             privacy.bind(engine, events::add)
+            // Binding alone does not represent an attached native window.
+            privacy.attach(engine) {}
+            shadowOf(Looper.getMainLooper()).idle()
             if (!covered) assertEquals("released", privacy.ready(engine, events.last()).fields()["status"])
             val reply = Reply()
             activity.handleBeginWalletAddition(mapOf("version" to 1, "publicFramePainted" to true), reply)
@@ -186,13 +194,21 @@ class MainActivityWalletAdditionTest {
     }
 
     private inline fun <reified T : MainActivity> activity(): T =
-        Robolectric.buildActivity(T::class.java).get().also { activity ->
+        testMainActivityController(T::class.java).get().also { activity ->
+            TestActivityPrivateWork(activity)
+            injectPrivateWork(activity)
             activity.setContentView(FrameLayout(activity))
             MainActivity::class.java.getDeclaredField("isForeground").apply {
                 isAccessible = true
                 setBoolean(activity, true)
             }
         }
+
+    private fun injectPrivateWork(activity: MainActivity) {
+        // This fixture models no address JNI work; use the same injected registry as sibling OS tests.
+        val scans = field<Lazy<AndroidVaultAddressScan>>(activity, "addressScans\$delegate")!!.value
+        org.robolectric.util.ReflectionHelpers.setField(scans, "work", TestPrivateWork())
+    }
 
     private fun await(reply: Reply) {
         repeat(200) {

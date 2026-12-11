@@ -12,7 +12,8 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
 | Flutter | Screen selection, transitions, copy, layout, errors, completion screens and verified review |
 | `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
-| `vault-store` | Custody, storage, native session authority and secret signing; depends on core |
+| `vault-store` | Custody, protected storage, key material and secret signing; depends on core |
+| `vault-mobile` | Shared Rust session policy, Auto-lock, Lock/hidden-close executors, privacy permission and context admission; native C/JNI boundary |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
 | Android / iOS native | Only the six native responsibilities below |
 | JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles, non-secret results and only the bounded secret exceptions in Security |
@@ -35,7 +36,8 @@ Native production code is limited to these six responsibilities:
    undocumented app-wide [screenshot shield](SECURITY.md#ios-screenshot-shield)
    and routes screenshot notifications by its live state.
 4. **Lifecycle authority.** Observe actual background, device-lock and capture
-   state, enforce Auto-lock timing, and revoke tokens when locking.
+   state, report them to the shared Rust Auto-lock owner, and revoke tokens
+   when locking.
 5. **Flutter secret presentation.** Recovery input and indexed review,
    extra-word input, word display and backup quiz use their separate
    bounded Flutter exceptions in Security. Native owns their authority.
@@ -264,13 +266,67 @@ Change Confirm uses Back. Setup Set Back returns lockChoice as above.
 #### One global privacy host
 
 `privacyAttach({version:1})` promptly returns exactly `{version:1,attached:true}`;
-native asynchronously publishes its current privacy tuple afterward. The only
-native privacy event is `privacyCover` with exactly
+native asynchronously publishes its current session snapshot and privacy tuple
+afterward. The shared credential-channel incoming handler accepts `sessionState`
+and `privacyCover`. `privacyCover` retains exactly
 `{version:1,coverEpoch,selectionEpoch,state}`. Both epochs are positive int64.
-State is `open|locked|empty|lockUnconfirmed|unavailable`, a native fact rather than
+State is `open|locked|empty|lockUnconfirmed|unavailable`, a Rust fact rather than
 a screen identifier. SelectionEpoch is a lock/selection privacy generation,
 not the Rust selection session. Lock/replacement/removal/custody-state transitions
 advance the privacy generation; a same-vault PIN change does not.
+Each managed Lock, explicit or background, advances selectionEpoch exactly once.
+Rust projects the existing Lock retirement epoch across pending, completion,
+executor retry and late frame acknowledgements; native reports do not recount it.
+An already-painted public Lock retains this accounting without installing a plate.
+
+`sessionState` is exactly `{version:1,revision,selection,hidden,context,fault,
+lockFailed,addition}`. Revision is a positive int64 encoded as a canonical decimal
+string. Selection is `locked|open|switching|locking`; hidden is
+`none|opening|open|closing`; fault is `none|storage`. `lockFailed` and `addition`
+are booleans for the current Rust executor outcome and wallet-addition owner.
+Context is exactly `{kind,generation}`: `unavailable` with `"0"`, or
+`base|passphrase` with a positive uint64 decimal generation. No wallet identity,
+secret, authority handle or presentation instruction is included. Rust observes
+all these facts under the existing viewing mutex and advances revision on a
+changed projection; exhaustion fails closed. A storage-fault report latches the
+existing Rust cleanup fault, while an unavailable OS inventory suppresses the
+viewing echo until a verified observation recovers it without clearing a fault.
+Native publishes this snapshot first in the same main-thread turn before a
+privacy tuple, secret-channel event/reply or main-channel settlement. Publication
+never waits for rendering. Unknown snapshot delivery uses the existing native
+transport-failure retirement, bounded against callback reentry.
+
+Dart adopts only newer revisions, renders their context/Lock facts, and echoes
+that context with wallet-data calls. It does not classify actual background,
+poll hidden status or derive Lock/context replacement from privacy epochs.
+The metadata-only `vault_wallet_context_check` is the sole method classifier and
+data-owner binding check. It validates the exact echoed kind/generation before
+admission and again on successful completion, including scan-owner transfer.
+Native forwards only bounded method, context, id and reply-routing scalars;
+whole requests, credentials or private payloads never enter this JSON parser.
+The fixed snapshot/context results are 40/24 bytes on C and JNI. `selection`
+alone is not viewing admission: an opening/closing/faulted selection can have
+an unavailable context. The privacy tuple still has its separate exact-frame
+release handshake below; neither snapshot grants custody.
+
+The existing Rust viewing owner stores the privacy tuple, window context,
+attachment and removal permission. Native supplies storage-inventory and OS
+safety observations through `vault_privacy_transition`; it does not supply an
+opened-wallet decision or maintain another epoch counter. Its fixed 40-byte
+result carries only status, reply, context, tuple and effect flags. JNI allocates
+the result buffer before admitting a transition. Android supplies a verified
+passive inventory observation before returning that observation to Dart, so a
+completed cold read cannot retain the initial unknown privacy state. Native
+installs protection
+before calling Rust on an OS transition and retains the actual window binding.
+Removal is two-phase: Rust first permits the exact frame, native removes only
+while that binding and OS safety still match, then Rust confirms removal against
+fresh facts. A failed or unknown completion reinstalls protection and fences the
+same context before native can report success. Old-context callbacks cannot
+alter a successor window; only explicit attachment can replace a retired native
+binding. Tuple changes retire any pending permission for the earlier tuple.
+The shared privacy transition fixture binds Rust
+decisions to both native result decoders and the unchanged Dart tuple.
 
 The app host clears input and renders its matching opaque frame, then sends
 `privacyReady` with that exact tuple. Reply is `{version:1,status:released|unsafe}`
@@ -323,8 +379,11 @@ storage, OS biometrics, wake ownership and actual terminal cleanup. A checksum
 failure consumes the token and erases both drafts; Start over opens fresh empty
 input with a new operation/token. Accepted submission retires Dart buffers before
 awaiting native and keeps constant public paint until the existing setup terminal
-reaches Home or failure. Background, capture or the global cover retires local
-input immediately and cancels the exact parent. A screenshot interrupts with
+reaches Home or failure. A transient OS cover conceals the same local input and
+keeps its exact parent/capability, including a capability whose original begin
+reply arrives while covered. It does not mint another token or reset a deadline.
+Actual background, screen-off, Lock, capture or detach retires local input
+immediately and cancels the exact parent. A screenshot interrupts with
 `vault_screenshot_taken`, which does not claim words were captured; there is no
 secret-progress RPC, route presentation ticket or render ACK.
 See [Security](SECURITY.md#flutter-recovery-word-entry) for accepted framework
@@ -366,7 +425,7 @@ exactly one closed alternative:
 - `status:failed,code:invalidRequest|denied|staleRead|busy|inactive|capture|
   exposure|expired|unavailable|cleanupUncertain`.
 - `status:ended,reason:closed|cancelled|continued|interrupted|capture|exposure|
-  expired,cleanup:settled|uncertain`; continued is setup-only. Preserve a
+  expired|suspended,cleanup:settled|uncertain`; continued and suspended are setup-only. Preserve a
   specific exposure cause together with uncertain cleanup.
 
 Register one pending observation before consume, without awaiting it. FIFO
@@ -418,11 +477,12 @@ native/signing gates remain cutover requirements, not host-test claims.
 
 Q uses W's accepted display-word/residue exception. Recovery input uses its
 separate boundary above; extra-word entry is a separate cutover.
-Native/Rust owns the exact create draft, RNG/exclusions, challenge generation,
+Native/Rust owns the exact create draft, RNG, stable per-position choice sets, challenge generation,
 slot verification, three shared mistakes across 24 rounds, completion proof
 and erase. Flutter owns presentation, feedback and reference retirement.
 The shared closed contracts are fixtures/app/quiz_display_v1.json and
-fixtures/app/setup_display_advance_v1.json. word_display_v1.json is unchanged.
+fixtures/app/setup_display_advance_v1.json. word_display_v1.json also defines
+the setup-only suspended terminal.
 
 Retire W synchronously and call wordDisplay.setup.advance with its exact
 wordsReady tuple. Native transfers the existing setup parent's idle/wake hold
@@ -437,7 +497,12 @@ Only one coordinator may then invoke continueSetupFlow(action:beginQuiz)
 with the existing fresh credential child. Native consumes that settled fact
 and rechecks the same parent and safe state before returning quizReady.
 Remove beginQuiz from the general public continueBackup entry. Failed
-beginQuiz cancels the parent; never replay W or a lost/ambiguous action.
+beginQuiz cancels the parent except a definitive `vault_inactive` transient
+refusal, which keeps the same parent for `resumeDisplay`. Never replay a lost
+or ambiguous answer/action. W close's first accepted continued versus suspended
+cause linearizes their race. A settled continued receipt remains continued;
+suspension before acceptance makes old advance stale. A suspended handoff gap
+that has not begun Q resumes at a fresh wordsReady revision.
 
 All new messages use the same /secret StandardMethodCodec and 4096-byte
 pre-decode request/reply cap, including failures. B is exactly
@@ -500,10 +565,26 @@ termination. Do not derive cleanup from a parent receipt callback, which would
 create a cycle. Uncertain cleanup keeps the fence without losing quizEnd.
 Normal terminal advance ends the Q scope, not the still-pending setup observer.
 
-The same parent's Q scope answers privacyReady unsafe and owns the uninterrupted
+The same parent's exposed Q scope answers privacyReady unsafe and owns the
 idle/wake hold throughout W release, open reads, feedback and between rounds.
-Every cover/inactive/pause/stop/screen-off/detach interrupts it even if Dart is
-stalled; creation is cancelled on both platforms and restart uses new words.
+Transient OS cover suspends this presentation, erases native/Dart display
+payloads and selections and releases idle/wake holds, retaining the exact parent.
+Once old read/answer/advance exchanges drain, public
+`continueSetupFlow {version:1,id,generation,revision,action:resumeDisplay}` accepts
+the last known revision from that suspension through the current revision.
+It issues one fresh wordsReady/quizReady/backupConfirmed/backupExhausted snapshot
+without waiting for the later visual readiness acknowledgement. Only the same
+live parent may resume; an earlier suspension's tuple cannot refresh again.
+The new quiz read is not exposed until the ordinary cover release and safe
+foreground (including Android window focus), then obtains a fresh one-use
+borrow. A native accepted answer already changed Rust exactly once; resume
+refreshes that result and never replays choose. Rust's native-only quiz-resume
+packet uses outcome 5 and increments the exact challenge generation without
+changing position, tries or original draft deadline. Retry and resume reshuffle
+the same five distinct options, including distinct initials, for each position.
+Exhausted/complete state cannot become an active challenge through resume.
+Actual background/stop, screen-off, Lock, capture and detach still retire setup
+even if Dart is stalled; those cases restart with new words.
 iOS screenshot classification uses Q scope active and global cover not
 concealing it, including gaps, with its exposure latch retained until the
 existing global public-return privacyReady epoch. No per-screen ACK is added.
@@ -603,12 +684,16 @@ physical QR exchange, actual OS protection, paired-app acceptance or safe funds.
 
 ## Auto-lock lifecycle
 
-The iOS process owner captures the app-wide native preference at actual process
-background: 0, 30 (fresh-install default) or 60 seconds. It uses the existing
-sleep-inclusive monotonic clock and rechecks expiry on foreground return and
-native protected admission, including queued worker currentness. Duplicate
-Scene/AppDelegate callbacks share one background epoch. Temporary inactivity
-does not start a grace period. A stale timer cannot lock a newer epoch.
+One Rust owner in the viewing owner holds the background epoch, the deadline
+and the expiry decision for both platforms. Native reads the app-wide
+preference (0, 30 fresh-install default, or 60 seconds) at actual process
+background and reports each lifecycle event with its sleep-inclusive monotonic
+clock: iOS `CLOCK_MONOTONIC_RAW`, Android `SystemClock.elapsedRealtime`. Rust
+rechecks expiry on foreground return, native protected admission (including
+queued worker currentness on iOS) and each timer. Duplicate background callbacks
+share one epoch. Temporary inactivity does not start a grace period. A stale
+timer carries an old epoch and can neither lock nor reschedule. Native keeps
+callback coalescing, the one timer and the lock request fence.
 
 The global cover and private-input/operation retirement remain immediate during
 grace, including closure of the hidden passphrase context. Only the selected
@@ -628,3 +713,58 @@ Unreadable/corrupt preferences or failed writes force immediate lock and return
 `auto_lock_unavailable`; Dart must not substitute a grace default. The nonsecret
 preference uses the existing protected, backup-excluded app directory. A new
 setting applies to the next background epoch, never extends an existing one.
+
+## Private work cleanup registry
+
+Native private work registers a nonsecret, exact operation ticket in
+`ViewingOwner`. Registration is bounded to 16 concurrent tickets. A failed
+registration refuses the operation and retires any already-acquired lease.
+
+The registry records address scans, secret reveals, signing rounds, unified
+scans, captured credential operations and setup. Native reports an actual
+private or retained phase. Address/reveal work cannot claim retention. Rust
+marks private work retired on transient inactivity, every kind on actual
+background (including grace), and every kind at the existing Lock fence.
+Foreground never revives retired tickets. An inactive process or a pending
+session fence refuses new registrations. Registration does not grant custody
+or wallet-context admission.
+
+Retirement is an instruction for the exact native owner, not cleanup proof.
+`vault_work_retirement` returns its reason; native must destroy/retire its
+actual resources outside the viewing mutex, then call `vault_work_end` with
+the exact ticket. Retired tickets still count in `vault_work_pending` until
+that acknowledgement. Phase updates cannot revive a retired ticket.
+An owner entering a private phase while inactive is retired immediately and
+receives a stale result, rather than publishing private content behind an old
+retained phase.
+
+Unknown end tickets and uncertain cleanup share the session's process-sticky Rust fault;
+new registrations are refused even after the old native owner is replaced.
+Lock, viewing invalidation and terminal poisoned-secret cleanup preserve these
+receipts and faults. The registry's pending mask does not attest camera or
+callback drain. Both bridges bind address, reveal, signing, unified scan,
+credential and setup work to their actual native owner. Captured credentials
+and their retained parent capabilities have separate exact registrations.
+Setup and its restore-input capability use retained setup registrations across
+transient cover; actual display borrows retain separate non-retainable reveal
+registrations. Actual background/Lock retire both. Empty-store bootstrap cleanup runs while the physical root
+remains exclusive, before the new setup registration is admitted. Pending
+account/phrase authorization uses a retained credential parent, which enters
+a private phase before publishing the authorized disclosure; actual word
+borrows have their own reveal registrations. Native applies retirement outside Rust
+locks; foreground UI and OS-resource gates still constrain publication.
+
+Capture records, nested storage-root uses and hidden acknowledgements retain
+their asynchronous cleanup debt. A storage-root registration ends only after
+its exact root requested closure and every accepted child use drained.
+Explicit Lock joins each captured registration's terminal cleanup receipt and
+the exact Rust executor receipt before reporting success. Repeated callers
+share that executor's reply; newly admitted live work requires a fresh Rust
+fence. Lock never waits on the registry's pending mask inside Rust's storage
+step, which would cycle against the last native worker's own cleanup.
+The native join shares the 120-second Lock budget. Expiry reports failure and
+faults undrained captured work without ending its registration or claiming that
+the resource drained. An interrupted receipt clears only its matching native
+executor reference so a later explicit retry can claim a fresh Rust executor.
+Credential-less completions retain a terminal transport receipt without
+requesting new private-work admission after the native purpose has settled.

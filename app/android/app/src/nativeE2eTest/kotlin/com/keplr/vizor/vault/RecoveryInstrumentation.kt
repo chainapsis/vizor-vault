@@ -693,6 +693,10 @@ class RecoveryInstrumentation : Instrumentation() {
             if (sharedSpendPath || signingRoundPath || signingRoundLifetimePath || signingFaultsPath) {
                 runCatching {
                     currentActivity?.let { activity ->
+                        mainNow {
+                            report.putString("privacyFailureDiagnostic",
+                                activity.privacyRuntimeDiagnostic().toString())
+                        }
                         report.putString(
                             "sharedSpendFailureDiagnostic",
                             sendSharedSpendFailureDiagnostic(activity, stage, error).toString(),
@@ -2172,7 +2176,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("Delegation recipient, ${fullAddressLabel(expected.getString("hotkeyAddress")).removePrefix("Full address, ")}")
         revealFlutter("No funds are sent")
         revealFlutter("Account\n${checkNotNull(currentBaseWalletName)}")
-        revealFlutter("Type\nVoting")
+        revealFlutter("Sign vote")
         revealFlutter("Network\nZcash testnet")
         revealFlutter("Voting round\n${expected.getString("roundName")}")
         revealFlutter("Snapshot height\n${reviewBlockHeight(expected.getLong("snapshotHeight"))}")
@@ -3306,7 +3310,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(flutterNode("Vault setup cancelled.") == null)
             } else {
                 // Ordinary cancellation returns to the usable preparation result.
-                awaitFlutter("You confirm")
+                awaitFlutter("You confirmed")
                 awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                 check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
                 check(flutterNode("Vault setup cancelled.") == null)
@@ -4360,13 +4364,15 @@ class RecoveryInstrumentation : Instrumentation() {
                 lifecycle += "lifecycle:${event.name}"
             }
         }
-        val productionLock = mainValue { activity.lifecycleWalletLock }
+        val productionSelection = mainValue { activity.sessionSelection }
         mainNow {
             activity.lifecycle.addObserver(observer)
-            activity.lifecycleWalletLock = {
-                lifecycle += "nativeLock:start"
-                productionLock().also { lifecycle += "nativeLock:result:$it" }
-            }
+            activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+                if (command == SessionCommand.LOCK_STEP) lifecycle += "nativeLock:start"
+                productionSelection.driver.call(command, now, ticket).also {
+                    if (command == SessionCommand.LOCK_STEP) lifecycle += "nativeLock:result:${it.status == 0}"
+                }
+            }, productionSelection::now, productionSelection.pause)
         }
 
         val globalKeys = listOf("airplane_mode_on", "bluetooth_on", "wifi_on")
@@ -4501,7 +4507,7 @@ class RecoveryInstrumentation : Instrumentation() {
         } finally {
             removeMonitor(activityMonitor)
             mainNow {
-                activity.lifecycleWalletLock = productionLock
+                activity.sessionSelection = productionSelection
                 activity.lifecycle.removeObserver(observer)
             }
             executePublicShell("cmd location set-location-enabled $originalLocation")
@@ -4680,7 +4686,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
         revealFlutter("No funds are sent")
         revealFlutter("Account\n${checkNotNull(currentBaseWalletName)}")
-        revealFlutter("Type\nVoting")
+        revealFlutter("Sign vote")
         if (network == "testnet") revealFlutter("Network\nZcash testnet")
         revealFlutter("Voting round\n${facts.roundName}")
         revealFlutter("Snapshot height\n${reviewBlockHeight(facts.snapshotHeight)}")
@@ -5990,7 +5996,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         check(started) { "Actual manual Prepare checks did not enable Check this phone within the action budget" }
-        awaitFlutter("You confirm")
+        awaitFlutter("You confirmed")
         awaitFlutterActions(resultAction)
     }
 
@@ -6010,7 +6016,7 @@ class RecoveryInstrumentation : Instrumentation() {
         SetupBackupUi(this).exit()
         await { !recoveryOwnerActive(activity) }
         scrollFlutterToTop()
-        awaitFlutter("You confirm")
+        awaitFlutter("You confirmed")
         awaitFlutterActions(FlutterControlId.SETUP_CREATE)
         check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
         check(flutterNode("Vault setup cancelled.") == null)
@@ -6996,7 +7002,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAdditionalSensitiveSurfaces(activity: E2EMainActivity, evidence: JSONObject, runNonce: String) {
         fun recovery() = checkNotNull(recoveryOwner(activity))
         fun returnToWelcome() {
-            awaitFlutter("You confirm")
+            awaitFlutter("You confirmed")
             clickFlutter(FlutterControlId.ACTION_BACK)
             awaitFlutter("Prepare this phone")
             clickFlutter(FlutterControlId.ACTION_BACK)
@@ -8193,7 +8199,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     }
                     if (polishCaptureIds == setOf("create-confirm-done")) {
                         closeRecovery()
-                        awaitFlutter("You confirm")
+                        awaitFlutter("You confirmed")
                         awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                         check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
                         check(flutterNode("Vault setup cancelled.") == null)
@@ -8286,7 +8292,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
             closeRecovery()
-            if (!polishFg13) awaitFlutter("You confirm")
+            if (!polishFg13) awaitFlutter("You confirmed")
             awaitFlutterActions(FlutterControlId.SETUP_CREATE)
             if (!polishFg13) check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
             check(flutterNode("Vault setup cancelled.") == null)

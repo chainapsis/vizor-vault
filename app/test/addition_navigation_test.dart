@@ -143,9 +143,17 @@ void main() {
       await rig.app.refreshInventory();
       await rig.app.addWallet();
       rig.app.continueAdditionIntroduction();
+      final locks = rig.vault.walletLocks;
+      final inspections = rig.vault.authenticatedInspections;
       rig.recovery.onLaunch = () =>
           Future.error(const NativeFailure('vault_storage'));
       await restoreThroughPreparation(rig.app);
+      expect(
+        rig.vault.walletLocks,
+        locks + 1,
+        reason: 'A failed restore revokes addition even without a fault event',
+      );
+      expect(rig.vault.authenticatedInspections, inspections);
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.hasViewingContext, isFalse);
     },

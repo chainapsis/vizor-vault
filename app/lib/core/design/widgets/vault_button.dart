@@ -81,7 +81,9 @@ class VaultButton extends StatelessWidget {
             final fill = Color.lerp(bg, pressedFill, progress)!;
             final labelColor = Color.lerp(fg, pressedLabel, progress)!;
             return Container(
-              constraints: const BoxConstraints(minHeight: 54),
+              constraints: const BoxConstraints(
+                minHeight: VaultSizing.primaryAction,
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
               width: expand ? double.infinity : null,
               alignment: expand ? Alignment.center : null,

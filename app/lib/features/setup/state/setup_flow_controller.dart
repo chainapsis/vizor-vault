@@ -50,6 +50,7 @@ final class SetupFlowController extends ChangeNotifier {
   Future<RecoveryOutcome>? get result => _terminal?.future;
   bool _nativeCovered = false;
   bool _advancing = false;
+  Completer<void>? _advanceSettled;
   SetupFlowPhase _wordPreparationPhase = SetupFlowPhase.backupIntroduction;
   SetupFlowPhase get wordPreparationPhase => _wordPreparationPhase;
   bool get nativeCovered => active && _nativeCovered;
@@ -229,18 +230,32 @@ final class SetupFlowController extends ChangeNotifier {
   }
 
   /// The sole beginQuiz caller: no native admission before both W exchanges wipe.
-  Future<void> startQuiz(
+  /// Returns whether a clean suspension left W on its original parent.
+  Future<bool> startQuiz(
     SetupFlowSnapshot frame,
     Future<void> Function() releaseWords,
   ) async {
-    if (!ownsWordDisplay(frame) || !identical(_publicFrame, frame)) return;
+    if (!ownsWordDisplay(frame) || !identical(_publicFrame, frame)) {
+      return false;
+    }
+    var suspended = false;
     await _continue(() async {
-      await releaseWords();
-      if (_cancelRequested || !ownsWordDisplay(frame)) {
-        throw const NativeFailure('vault_recovery_interrupted');
+      try {
+        await releaseWords();
+        if (_cancelRequested || !ownsWordDisplay(frame)) {
+          throw const NativeFailure('vault_recovery_interrupted');
+        }
+        return await _client.continueBackup(frame, SetupBackupAction.beginQuiz);
+      } on SetupDisplaySuspended {
+        suspended = true;
+        rethrow;
+      } on NativeFailure catch (failure) {
+        if (failure.code != 'vault_inactive') rethrow;
+        suspended = true;
+        throw const SetupDisplaySuspended();
       }
-      return _client.continueBackup(frame, SetupBackupAction.beginQuiz);
     });
+    return suspended;
   }
 
   bool ownsQuiz(SetupFlowSnapshot initial) =>
@@ -251,6 +266,37 @@ final class SetupFlowController extends ChangeNotifier {
       _owner?.generation == initial.generation &&
       _owner?.revision == initial.revision &&
       !_cancelRequested;
+
+  /// Native replaces only its suspended display; the setup parent stays exact.
+  Future<bool> resumeDisplay(
+    SetupFlowSnapshot initial, {
+    SetupFlowSnapshot? current,
+  }) async {
+    while (_advancing) {
+      await _advanceSettled!.future;
+    }
+    if (!(ownsWordDisplay(initial) || ownsQuiz(initial))) return true;
+    final latest = current ?? initial;
+    if (latest.id != initial.id ||
+        latest.generation != initial.generation ||
+        latest.phase != initial.phase ||
+        latest.revision == null ||
+        latest.revision! < initial.revision!) {
+      await _failAfterCleanup(const NativeFailure('invalid_recovery_result'));
+      return true;
+    }
+    var inactive = false;
+    await _continue(() async {
+      try {
+        return await _client.resumeDisplay(latest);
+      } on NativeFailure catch (failure) {
+        if (failure.code != 'vault_inactive') rethrow;
+        inactive = true;
+        throw const SetupDisplaySuspended();
+      }
+    });
+    return !inactive;
+  }
 
   /// Only the awaited terminal advance exchange may supply the post-Q frame.
   void completeQuiz(SetupFlowSnapshot initial, SetupFlowSnapshot terminal) {
@@ -283,6 +329,7 @@ final class SetupFlowController extends ChangeNotifier {
 
   Future<void> _continue(Future<SetupFlowSnapshot> Function() invoke) async {
     if (_advancing) return;
+    final settled = _advanceSettled = Completer<void>();
     final terminal = _terminal;
     resultPresented();
     _resultPresentation = Completer<void>();
@@ -298,7 +345,9 @@ final class SetupFlowController extends ChangeNotifier {
         _accept(next);
       }
     } catch (error) {
-      if (identical(_terminal, terminal) && !terminal!.isCompleted) {
+      if (error is! SetupDisplaySuspended &&
+          identical(_terminal, terminal) &&
+          !terminal!.isCompleted) {
         await _failAfterCleanup(error);
       }
     } finally {
@@ -315,6 +364,8 @@ final class SetupFlowController extends ChangeNotifier {
           }.contains(_publicFrame!.phase)) {
         resultPresented();
       }
+      if (identical(_advanceSettled, settled)) _advanceSettled = null;
+      settled.complete();
     }
   }
 

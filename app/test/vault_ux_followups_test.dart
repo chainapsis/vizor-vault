@@ -216,7 +216,7 @@ void main() {
       );
       expect(find.text(ScreenCopy.backToHome), findsNothing);
       expect(find.byType(VaultSheetContents), findsOneWidget);
-      expect(find.byTooltip(ScreenCopy.close), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
       expect(
         vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
         findsOneWidget,
@@ -268,8 +268,9 @@ void main() {
         ..installChannel();
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
+
         retirementService: retirement,
         sharedSpendService: shared,
         requestCameraService: _Camera(),
@@ -338,7 +339,7 @@ void main() {
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.textContaining('this payment again'), findsNothing);
       await capture('migration-home', ['Close']);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(app.pendingHomeAttention, isNull);
       expect(app.requests.hasUnconfirmedResponse, isTrue);
@@ -441,7 +442,7 @@ void main() {
         });
       final app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         vaultService: vault,
       );
       addTearDown(() {

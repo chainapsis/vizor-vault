@@ -122,7 +122,7 @@ class UnifiedScanCoordinatorTest {
     }
 
     internal class Fixture(val timed: Boolean = false, var ready: Boolean = false, val withCapture: Boolean = true,
-        val registrationElapsed: Long = 0, queuedMain: Boolean = false) {
+        val registrationElapsed: Long = 0, queuedMain: Boolean = false, val rootGeneration: Long = 1) {
         val revocations = mutableListOf<Boolean>()
         val targetCancelOrigins = mutableListOf<Boolean>()
         var protections = 0
@@ -221,7 +221,7 @@ class UnifiedScanCoordinatorTest {
             if (begun && withCapture) {
                 val admission = cameras.reserve(42, it)!!; physical = admission
                 captureUse = root.acquireUse()
-                val record = ScanCaptureRecord(ScanCaptureSource(1, id, it, registrations.toLong(), admission), object : ScanCaptureResources {
+                val record = ScanCaptureRecord(ScanCaptureSource(rootGeneration, id, it, registrations.toLong(), admission), object : ScanCaptureResources {
                     override fun stop(record: ScanCaptureRecord) { stops++ }
                     override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
                         rebinds++; return previous == 1L && next == 2L

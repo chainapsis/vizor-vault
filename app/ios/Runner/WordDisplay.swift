@@ -136,6 +136,10 @@ final class IOSWordDisplayBorrow {
   private let read: (@escaping (Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void) -> Void
   private let cleanup: (String, @escaping (Bool) -> Void) -> Void
   private let settled: (Bool) -> Void
+  private let workEffects: IOSPrivateWorkEffects
+  private var privateWork: IOSPrivateWorkRegistration?
+  private var readPending = false
+  private var nativeCleanup: Bool?
   private var observer: Reply?
   private var observed = false
   private(set) var consumed = false
@@ -148,13 +152,14 @@ final class IOSWordDisplayBorrow {
   var isOpen: Bool { terminal == nil }
   func currentFailure() -> IOSVaultFailure? { safe() }
 
-  init?(request: IOSWordDisplayRequest, safe: @escaping () -> IOSVaultFailure?,
+  init?(workEffects: IOSPrivateWorkEffects, request: IOSWordDisplayRequest, safe: @escaping () -> IOSVaultFailure?,
         read: @escaping (@escaping (Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void) -> Void,
         cleanup: @escaping (String, @escaping (Bool) -> Void) -> Void,
         settled: @escaping (Bool) -> Void) {
     precondition(Thread.isMainThread)
     guard Self.active == nil else { return nil }
     self.request = request; self.safe = safe; self.read = read; self.cleanup = cleanup; self.settled = settled
+    self.workEffects = workEffects
     Self.active = self
   }
   func observe(_ reply: @escaping Reply) {
@@ -165,14 +170,25 @@ final class IOSWordDisplayBorrow {
   func consume(_ reply: @escaping Reply) {
     guard observed, observer != nil, !consumed, !closing, isOpen else { reply(request.failed("staleRead")); return }
     guard let failure = safe() else {
+      guard let work = workEffects.begin(VAULT_WORK_SECRET_REVEAL, retire: { [weak self] cause in
+        guard let self else { return }
+        self.end(cause == .inactive && self.request.setup ? "suspended" : "interrupted")
+      }) else {
+        reply(request.failed("busy")); end("unavailable"); return
+      }
+      privateWork = work
       consumed = true
+      readPending = true
       read { [self] outcome in
         precondition(Thread.isMainThread)
+        defer { readPending = false; finishWhenDrained() }
         switch outcome {
         case .failure(let failure):
           reply(request.failed(Self.code(failure))); end(Self.reason(failure))
         case .success(let packet):
-          guard !closing, isOpen else { packet.close(); reply(request.failed("staleRead")); return }
+          guard !closing, isOpen, privateWork?.live == true else {
+            packet.close(); reply(request.failed("staleRead")); end("interrupted"); return
+          }
           if let failure = safe() {
             packet.close(); reply(request.failed(Self.code(failure))); end(Self.reason(failure)); return
           }
@@ -195,17 +211,25 @@ final class IOSWordDisplayBorrow {
     closing = true
     IOSIdlePreferenceController.shared.endSecret(owner: wakeOwner)
     cleanup(reason!) { [self] confirmed in
-      var value = request.fields
-      value["status"] = "ended"; value["reason"] = reason!
-      value["cleanup"] = confirmed ? "settled" : "uncertain"
-      terminal = value
-      if confirmed, Self.active === self { Self.active = nil }
-      settled(confirmed)
-      let reply = observer; observer = nil
-      reply?(value)
-      let waiters = cleanupWaiters; cleanupWaiters.removeAll()
-      waiters.forEach { $0(confirmed) }
+      guard nativeCleanup == nil else { return }
+      nativeCleanup = confirmed
+      finishWhenDrained()
     }
+  }
+  private func finishWhenDrained() {
+    guard !readPending, terminal == nil, let nativeCleanup else { return }
+    let confirmed = privateWork?.end(confirmed: nativeCleanup) ?? nativeCleanup
+    privateWork = nil
+    var value = request.fields
+    value["status"] = "ended"; value["reason"] = reason!
+    value["cleanup"] = confirmed ? "settled" : "uncertain"
+    terminal = value
+    if confirmed, Self.active === self { Self.active = nil }
+    settled(confirmed)
+    let reply = observer; observer = nil
+    reply?(value)
+    let waiters = cleanupWaiters; cleanupWaiters.removeAll()
+    waiters.forEach { $0(confirmed) }
   }
   func cancel() { end(delivered ? "closed" : "cancelled") }
   private static func rank(_ reason: String) -> Int {

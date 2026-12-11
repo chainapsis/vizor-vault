@@ -7,6 +7,82 @@ import UIKit
 final class CredentialChannelTests: XCTestCase {
   private let codec = FlutterStandardMethodCodec.sharedInstance()
 
+  func testSessionProjectionRejectsInvalidAbiWithoutInventingState() throws {
+    XCTAssertEqual(MemoryLayout<VaultSessionSnapshotResult>.size, 40)
+    XCTAssertEqual(MemoryLayout<VaultWalletContextCheckResult>.size, 24)
+    let valid = VaultSessionSnapshotResult(status: 0, selection: 2, hidden: 1, fault: 0,
+      revision: UInt64(Int64.max), generation: 0, kind: 0, flags: 3)
+    let fields = try XCTUnwrap(IOSSessionSnapshot.decode(valid))
+    XCTAssertEqual(fields["selection"] as? String, "open")
+    XCTAssertEqual(fields["revision"] as? String, String(Int64.max))
+    XCTAssertEqual((fields["context"] as? [String: Any])?["kind"] as? String, "unavailable")
+    XCTAssertEqual(fields["lockFailed"] as? Bool, true)
+    XCTAssertEqual(fields["addition"] as? Bool, true)
+    for edit: (inout VaultSessionSnapshotResult) -> Void in [
+      { $0.status = 9 }, { $0.revision = 0 }, { $0.revision = UInt64(Int64.max) + 1 },
+      { $0.selection = 0 }, { $0.selection = 5 }, { $0.hidden = 4 },
+      { $0.fault = 2 }, { $0.flags = 4 }, { $0.kind = 3 }, { $0.generation = 1 }
+    ] {
+      var invalid = valid; edit(&invalid)
+      XCTAssertNil(IOSSessionSnapshot.decode(invalid))
+    }
+  }
+
+  func testContextMetadataCopiesOnlyBoundedRawRoutingScalars() throws {
+    let data = try XCTUnwrap(IOSSessionSnapshot.metadata(method: "publicGuidance",
+      arguments: ["id": String(repeating: "x", count: 129), "contextKind": 1,
+        "contextGeneration": "9", "primary": Data(repeating: 1, count: 4096),
+        "memo": String(repeating: "private", count: 1000)],
+      reply: ["version": true, "id": "raw-id", "ownerId": ["nested": true],
+        "phase": "raw-phase", "outcome": "é", "value": ["secret": true]]))
+    let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(Set(fields.keys), ["method", "contextGeneration", "reply"])
+    let reply = try XCTUnwrap(fields["reply"] as? [String: Any])
+    XCTAssertEqual(Set(reply.keys), ["id", "phase"])
+    XCTAssertEqual(reply["id"] as? String, "raw-id")
+    XCTAssertLessThanOrEqual(data.count, 1024)
+    XCTAssertNil(IOSSessionSnapshot.metadata(method: String(repeating: "x", count: 129), arguments: nil))
+  }
+
+  func testContextAbiValidationAndStagesHaveNoNativeMethodPolicy() throws {
+    var result = VaultWalletContextCheckResult(status: 0, required: 1, kind: 2,
+      reserved: 0, generation: UInt64.max)
+    var stages: [UInt32] = []
+    let snapshot = IOSSessionSnapshot(check: { stage, _ in stages.append(stage); return result })
+    let accepted = try snapshot.contextCheck(stage: 1, method: "arbitraryMethod", arguments: nil).get()
+    XCTAssertTrue(accepted.required)
+    XCTAssertEqual(accepted.context?.generation, UInt64.max)
+    result.required = 0; result.kind = 0; result.generation = 0
+    XCTAssertFalse(try snapshot.contextCheck(stage: 2, method: "arbitraryMethod", arguments: nil).get().required)
+    XCTAssertEqual(stages, [1, 2])
+    for edit: (inout VaultWalletContextCheckResult) -> Void in [
+      { $0.reserved = 1 }, { $0.required = 2 }, { $0.kind = 1 }, { $0.generation = 1 },
+      { $0.status = 15 }, { $0.status = 999 }
+    ] {
+      result = VaultWalletContextCheckResult(status: 0, required: 0, kind: 0, reserved: 0, generation: 0)
+      edit(&result)
+      if case .success = snapshot.contextCheck(stage: 1, method: "anything", arguments: nil) {
+        XCTFail("Malformed ABI response must not authorize a call")
+      }
+    }
+  }
+
+  func testSnapshotPublishesBeforeOutboundEventAndSecretReplyWithoutRecursion() {
+    let messenger = WordDisplayTestMessenger()
+    var trace: [String] = []
+    var channel: IOSCredentialChannel!
+    messenger.sent = { trace.append($0.method) }
+    channel = IOSCredentialChannel(messenger: messenger, publishSessionState: {
+      channel.invoke("sessionState", fields: ["version": 1]) { _ in }
+    }, handler: { _, _, _, reply in reply(["version": 1]) }, didDetach: {})
+    XCTAssertTrue(channel.invoke("privacyCover", fields: ["version": 1]) { _ in })
+    XCTAssertEqual(trace, ["sessionState", "privacyCover"])
+    trace.removeAll()
+    messenger.handler?(codec.encode(FlutterMethodCall(methodName: "fixture", arguments: ["version": 1]))) { _ in trace.append("reply") }
+    XCTAssertEqual(trace, ["sessionState", "reply"])
+    channel.detach()
+  }
+
   func testExtraWordSubmitAloneAdmits256ByteInputBeforeOwnerValidation() throws {
     for (method, count, accepted) in [("extraWord.submit", 256, true),
                                      ("extraWord.submit", 257, false),
@@ -238,6 +314,72 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(h.settled, 1)
   }
 
+  func testParentCancellationNotifiesPeerBeforeSynchronousPurposeSettlement() throws {
+    let h = OperationHarness()
+    try h.start()
+    h.prompt.interrupt(.cancelled)
+    XCTAssertEqual(h.events, ["revoked", "cancel"],
+      "The peer must learn to join before the parent can synchronously settle")
+    XCTAssertNil(h.owner.operationID)
+    guard h.cancellationReasons.count == 1 else {
+      XCTFail("The exact parent must receive one cancellation"); return
+    }
+    XCTAssertNil(h.cancellationReasons[0])
+    try h.call("revoke", ["version": 1, "operation": h.id])
+    XCTAssertEqual((h.replies.last?["result"] as? [String: Any])?["outcome"] as? String, "cancelled")
+    XCTAssertEqual(h.settled, 1)
+  }
+
+  func testDeliberateParentCancellationPreservesCauseAndStillAllowsExactLifecycleNotification() throws {
+    let h = OperationHarness()
+    h.completeCancellation = false
+    try h.start()
+    let unused = try h.packet()
+    h.prompt.interrupt(.cancelled)
+    XCTAssertTrue(h.owner.isRevoked)
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    guard h.cancellationReasons.count == 1 else {
+      XCTFail("The exact parent must receive one cancellation"); return
+    }
+    XCTAssertNil(h.cancellationReasons[0], "Deliberate cancellation is not selection replacement")
+    h.owner.revoke(reason: "background")
+    h.owner.revoke(reason: "lock")
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    XCTAssertEqual(h.cancellations, 1)
+    try h.call("verify", unused)
+    XCTAssertEqual(h.comparisons, 0)
+    try h.call("revoke", ["version": 1, "operation": h.id])
+    XCTAssertEqual(h.owner.operationID, h.id, "The exact child still waits for actual cleanup")
+    h.owner.complete(id: h.id, value: ["status": "cancelled"])
+    XCTAssertNil(h.owner.operationID)
+    XCTAssertEqual((h.replies.last?["result"] as? [String: Any])?["outcome"] as? String, "cancelled")
+    XCTAssertEqual(h.settled, 1)
+  }
+
+  func testParentPromptInterruptionStillPublishesExactRevocationBeforeCleanupSettles() throws {
+    let h = OperationHarness()
+    h.completeCancellation = false
+    try h.start()
+    let unused = try h.packet()
+    h.prompt.interrupt(.recoveryInterrupted)
+    XCTAssertTrue(h.owner.isRevoked)
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    h.owner.revoke(reason: "background")
+    h.owner.revoke(reason: "lock")
+    XCTAssertEqual(h.revocations, ["selectionReplaced"])
+    XCTAssertEqual(h.cancellations, 1, "The exact parent cancellation is idempotent")
+    try h.call("verify", unused)
+    XCTAssertEqual(h.comparisons, 0)
+    try h.call("revoke", ["version": 1, "operation": h.id])
+    XCTAssertEqual(h.owner.operationID, h.id, "Revocation joins actual cleanup")
+    h.owner.complete(id: h.id, value: ["phase": "failed", "code": "vault_recovery_interrupted"])
+    XCTAssertNil(h.owner.operationID)
+    XCTAssertEqual(h.replies.last?["next"] as? String, "done")
+    XCTAssertEqual(((h.replies.last?["result"] as? [String: Any])?["value"] as? [String: Any])?["code"] as? String,
+      "vault_recovery_interrupted")
+    XCTAssertEqual(h.settled, 1)
+  }
+
   func testPreAdmissionPurposeErrorPreservesCodeAndFixedDetailsOnlyOnStart() throws {
     let h = OperationHarness()
     var first: Any?
@@ -356,7 +498,7 @@ final class WordDisplayTests: XCTestCase {
     for detach in [false, true] {
       let messenger = WordDisplayTestMessenger()
       var finish: ((Any?) -> Void)?
-      let channel = IOSCredentialChannel(messenger: messenger, handler: { _, _, _, reply in finish = reply }, didDetach: {})
+      let channel = IOSCredentialChannel(messenger: messenger, publishSessionState: { true }, handler: { _, _, _, reply in finish = reply }, didDetach: {})
       var transport: Data?, replied = false
       messenger.handler?(codec.encode(FlutterMethodCall(methodName: "wordDisplay.phrase.consume", arguments: request.fields))) {
         transport = $0; replied = true
@@ -377,10 +519,32 @@ final class WordDisplayTests: XCTestCase {
     }
   }
 
+  func testSnapshotFailureErasesWordPacketBeforeFailureReply() throws {
+    let messenger = WordDisplayTestMessenger()
+    var finish: ((Any?) -> Void)?
+    let channel = IOSCredentialChannel(messenger: messenger, publishSessionState: { false },
+      handler: { _, _, _, reply in finish = reply }, didDetach: {})
+    var wiped = false
+    var received: [String: Any]?
+    messenger.handler?(codec.encode(FlutterMethodCall(methodName: "wordDisplay.phrase.consume", arguments: request.fields))) { bytes in
+      XCTAssertTrue(wiped, "Erase precedes any failed delivery")
+      received = bytes.flatMap { self.codec.decodeEnvelope($0) as? [String: Any] }
+    }
+    let packet = try IOSWordDisplayPacket(request: request,
+      dictionary: IOSRecoveryDictionary.load(), index: { _ in 0 })
+    packet.afterErase = { wiped = $0.allSatisfy { $0 == 0 } }
+    finish?(packet)
+    XCTAssertTrue(wiped)
+    XCTAssertNil(packet.transportCopy())
+    XCTAssertEqual(received?["code"] as? String, "cleanupUncertain")
+    XCTAssertNil(received?["words"])
+    channel.detach()
+  }
+
   func testObserverDoesNotReadOrBlockChannelAndConsumeIsOneUse() throws {
     let dictionary = try IOSRecoveryDictionary.load()
     var reads = 0, ended = 0
-    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { completion in
+    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { completion in
       reads += 1
       completion(Result { try IOSWordDisplayPacket(request: self.request, dictionary: dictionary, index: { _ in 0 }) }
         .mapError { _ in .native })
@@ -392,7 +556,7 @@ final class WordDisplayTests: XCTestCase {
     borrow.observe { _ in ended += 1 }
     XCTAssertEqual(reads, 0)
     // Unrelated credential work can settle while this reply is parked.
-    let credentials = IOSCredentialOperationOwner(safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
+    let credentials = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
     var credentialDone = false
     XCTAssertTrue(credentials.begin(id: String(repeating: "b", count: 64), current: { true }, cancel: { _, _ in false }) { _ in credentialDone = true })
     credentials.complete(id: String(repeating: "b", count: 64), value: nil)
@@ -412,7 +576,7 @@ final class WordDisplayTests: XCTestCase {
     var deliver: ((Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void)?
     var drain: ((Bool) -> Void)?
     var terminal: [String: Any]?, result: [String: Any]?
-    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil },
+    let borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil },
       read: { deliver = $0 }, cleanup: { _, done in drain = done }, settled: { _ in }))
     borrow.observe { terminal = $0 as? [String: Any] }
     borrow.consume { result = $0 as? [String: Any] }
@@ -429,18 +593,42 @@ final class WordDisplayTests: XCTestCase {
     XCTAssertEqual(terminal?["cleanup"] as? String, "settled")
   }
 
+  func testRustWordRetirementWaitsForLatePacketErasureAndUnknownEndReceipt() throws {
+    for failEnd in [false, true] {
+      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+      var deliver: ((Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void)?
+      var drain: ((Bool) -> Void)?
+      var terminal: [String: Any]?
+      let borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: effects, request: request, safe: { nil },
+        read: { deliver = $0 }, cleanup: { _, done in drain = done }, settled: { _ in }))
+      borrow.observe { terminal = $0 as? [String: Any] }
+      borrow.consume { XCTAssertNil($0 as? IOSWordDisplayPacket) }
+      let ticket = try XCTUnwrap(work.pending.first)
+      work.failEnd = failEnd; work.retirements[ticket] = .inactive
+      effects.applyRetirements()
+      drain?(true); drain = nil
+      XCTAssertEqual(work.pending, [ticket]); XCTAssertNil(terminal)
+      let packet = try IOSWordDisplayPacket(request: request, dictionary: IOSRecoveryDictionary.load(), index: { _ in 0 })
+      var wiped = false
+      packet.afterErase = { wiped = $0.allSatisfy { $0 == 0 } }
+      deliver?(.success(packet)); deliver = nil
+      XCTAssertTrue(wiped); XCTAssertTrue(work.pending.isEmpty)
+      XCTAssertEqual(terminal?["cleanup"] as? String, failEnd ? "uncertain" : "settled")
+    }
+  }
+
   func testDuplicateObserverAndProcessWideReplacementStayFencedUntilDrain() throws {
     var drain: ((Bool) -> Void)?
-    let first = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    let first = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in drain = done }, settled: { _ in }))
     var repeated: Any?
     first.observe { _ in }; first.observe { repeated = $0 }
     XCTAssertEqual((repeated as? [String: Any])?["code"] as? String, "busy")
     first.cancel()
-    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    XCTAssertNil(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
     drain?(true); drain = nil
-    let next = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    let next = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
     next.cancel()
   }
@@ -452,7 +640,8 @@ final class WordDisplayTests: XCTestCase {
     defer { borrow = nil }
     let privacy = IOSAppPrivacyCover(
       safe: { borrow?.isOpen != true && !uncertain },
-      state: { .unavailable }, install: {}, release: { done in releases += 1; done(true) }, send: { _ in })
+      facts: { 3 | 4 | (borrow?.isOpen == true ? 16 : 0) | (uncertain ? 32 : 0) },
+      install: {}, release: { current, done in releases += 1; done(current()) }, send: { _ in })
     func ready() -> String? {
       guard let packet = IOSCredentialWirePacket(codec.encode(FlutterMethodCall(
         methodName: "privacyReady", arguments: privacy.fields))) else {
@@ -467,10 +656,10 @@ final class WordDisplayTests: XCTestCase {
       return result?["status"] as? String
     }
     privacy.attach()
-    borrow = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    borrow = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(false) }, settled: { confirmed in
         uncertain = !confirmed
-        privacy.observeOperationSettlement()
+        privacy.observeWordSettlement()
       }))
     borrow?.observe {
       terminal = $0 as? [String: Any]
@@ -487,7 +676,7 @@ final class WordDisplayTests: XCTestCase {
     XCTAssertEqual(ready(), "unsafe")
     XCTAssertTrue(privacy.requiresCover)
     XCTAssertEqual(releases, 0)
-    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in XCTFail() },
+    XCTAssertNil(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in XCTFail() },
       cleanup: { _, done in done(true) }, settled: { _ in }))
   }
 }
@@ -552,23 +741,28 @@ final class QuizDisplayTests: XCTestCase {
 
   func testAdvanceWaitsForActualReadDrainBeforeInstallingSuccessor() throws {
     var drain: ((Bool) -> Void)?, events: [String] = []
-    let old = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in },
+    let old = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in },
       cleanup: { _, done in drain = done }, settled: { _ in events.append("settled") }))
     old.observe { _ in events.append("observed") }
     old.end("continued") { confirmed in XCTAssertTrue(confirmed); events.append("advance") }
     XCTAssertTrue(events.isEmpty)
-    XCTAssertNil(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
+    XCTAssertNil(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
     drain?(true); drain = nil
     XCTAssertEqual(events, ["settled", "observed", "advance"])
-    let next = try XCTUnwrap(IOSWordDisplayBorrow(request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
+    let next = try XCTUnwrap(IOSWordDisplayBorrow(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil }, read: { _ in }, cleanup: { _, done in done(true) }, settled: { _ in }))
     next.cancel()
   }
 }
 
 private final class WordDisplayTestMessenger: NSObject, FlutterBinaryMessenger {
   var handler: FlutterBinaryMessageHandler?
-  func send(onChannel channel: String, message: Data?) {}
-  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) { callback?(nil) }
+  var sent: ((FlutterMethodCall) -> Void)?
+  func send(onChannel channel: String, message: Data?) { send(onChannel: channel, message: message, binaryReply: nil) }
+  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    if let message { sent?(codec.decodeMethodCall(message)) }
+    callback?(codec.encodeSuccessEnvelope(nil))
+  }
   func setMessageHandlerOnChannel(_ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler?) -> Int64 {
     self.handler = handler; return 1
   }
@@ -582,19 +776,25 @@ private final class OperationHarness {
   var completeCancellation = true
   var comparisons = 0
   var cancellations = 0
+  var cancellationReasons: [String?] = []
+  var events: [String] = []
   var settled = 0
   var lastMethod: IOSWalletCredentialMethod?
   var revocations: [String] = []
   var replies: [[String: Any]] = []
   var prompt: IOSCredentialPrompt!
-  lazy var owner = IOSCredentialOperationOwner(safe: { [unowned self] in safe },
+  lazy var owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, safe: { [unowned self] in safe },
     selectedSession: { "0200000000000000" }, now: { [unowned self] in clock },
-    sendRevoked: { [unowned self] _, reason in revocations.append(reason) })
+    sendRevoked: { [unowned self] _, reason in
+      events.append("revoked"); revocations.append(reason)
+    })
 
   func start(purpose: IOSWalletPINPurpose = .unlock, method: IOSWalletCredentialMethod = .pin,
              feedback: IOSWalletPINFeedback = .none, allowsMethodSelection: Bool = false) throws {
-    XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { [unowned self] _, _ in
+    XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { [unowned self] _, reason in
       cancellations += 1
+      cancellationReasons.append(reason)
+      events.append("cancel")
       if completeCancellation { owner.complete(id: id, value: FlutterError(code: "vault_cancelled", message: nil, details: nil)) }
       return false
     }, reply: { [unowned self] value in if let value = value as? [String: Any] { replies.append(value) } }))

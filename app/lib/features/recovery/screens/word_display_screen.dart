@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_privacy_host.dart';
+import '../../../app/privacy_cover_controller.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/word_display_contract.dart';
 import '../../../core/native/quiz_display_contract.dart';
 import '../../setup/native/recovery_client.dart';
@@ -87,8 +90,16 @@ class SetupWordDisplayScreen extends StatefulWidget {
   State<SetupWordDisplayScreen> createState() => _SetupWordDisplayScreenState();
 }
 
-class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
+class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
+    with WidgetsBindingObserver {
   VoidCallback? _unregisterWords;
+  bool _resumePending = false;
+  bool _continuing = false;
+  bool _resuming = false;
+  bool _retryResume = false;
+  bool _started = false;
+  PrivacyCoverController? _privacy;
+  StreamSubscription<PrivacyCover>? _privacyResume;
   late final _words = WordDisplayController(
     widget.client,
     WordDisplayRequest.setup(
@@ -106,14 +117,44 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _privacyResume = widget.client.privacyCovers.listen((_) {
+      unawaited(_resumeDisplay());
+    });
     _unregisterWords = widget.registerWordRetirement?.call(_words.retire);
-    unawaited(_run());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final privacy = AppPrivacyScope.maybeOf(context);
+    if (!identical(privacy, _privacy)) {
+      _privacy?.removeListener(_privacyChanged);
+      _privacy = privacy;
+      privacy?.addListener(_privacyChanged);
+    }
+    _privacyChanged();
+  }
+
+  void _privacyChanged() {
+    if (!mounted || _privacy?.covered == true) return;
+    if (!_started &&
+        (WidgetsBinding.instance.lifecycleState == null ||
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed)) {
+      _started = true;
+      unawaited(_run());
+    }
+    unawaited(_resumeDisplay());
   }
 
   Future<void> _run() async {
     try {
       final end = await _words.run();
-      if (end.reason != WordDisplayEnd.continued) {
+      if (end.reason == WordDisplayEnd.suspended) {
+        _resumePending = true;
+        _resumeDisplay();
+      } else if (end.reason != WordDisplayEnd.continued) {
         await widget.flow.cancelWordDisplay(widget.frame);
       }
     } on NativeFailure catch (failure) {
@@ -121,20 +162,72 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen> {
     }
   }
 
-  void _continue() {
-    unawaited(
-      widget.flow.startQuiz(widget.frame, () async {
+  Future<void> _resumeDisplay() async {
+    if (!mounted ||
+        !_resumePending ||
+        _continuing ||
+        _privacy?.covered == true ||
+        (WidgetsBinding.instance.lifecycleState != null &&
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed)) {
+      return;
+    }
+    if (_resuming) {
+      _retryResume = true;
+      return;
+    }
+    _resuming = true;
+    try {
+      if (await widget.flow.resumeDisplay(widget.frame)) _resumePending = false;
+    } finally {
+      _resuming = false;
+      if (_retryResume) {
+        _retryResume = false;
+        unawaited(_resumeDisplay());
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _privacyChanged();
+    } else if (state != AppLifecycleState.inactive) {
+      _resumePending = false;
+      if (!_started) {
+        _started = true;
+        unawaited(_words.close());
+      }
+    }
+  }
+
+  Future<void> _continue() async {
+    if (_continuing) return;
+    _continuing = true;
+    try {
+      final suspended = await widget.flow.startQuiz(widget.frame, () async {
         final client = widget.client;
         if (client is! QuizDisplayClient) {
           throw const NativeFailure('recovery_unavailable');
         }
         await _words.releaseForQuiz(client);
-      }),
-    );
+      });
+      if (suspended) _resumePending = true;
+    } finally {
+      _continuing = false;
+      if (widget.flow.ownsWordDisplay(widget.frame) &&
+          (_resumePending || _words.suspended)) {
+        _resumePending = true;
+        _resumeDisplay();
+      }
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _privacy?.removeListener(_privacyChanged);
+    unawaited(_privacyResume?.cancel());
     _unregisterWords?.call();
     _words.dispose();
     super.dispose();

@@ -62,6 +62,28 @@ Explicit Lock, observed device lock and selection change retire them. Actual
 background follows [Auto-lock and background privacy](#auto-lock-and-background-privacy).
 Opening a vault never authorizes later signing or phrase display.
 
+OS and explicit Lock use `vault_session_transition`: Rust owns the admission
+fence, exact drain executor, 120-second attempt budget and completion receipt.
+Native schedules bounded drain steps and checks the exact receipt again before
+publishing completion. Abandonment or attempt expiry preserves a retryable
+fence; a late executor cannot invalidate or unlock a successor. Hidden-context
+close requests coalesce in the same owner with one frozen budget. Lock and
+selection replacement absorb their actual retirement, preserving the exact
+hidden-context receipt. Unknown cleanup results retain a sticky fault, while a
+known stale receipt cancels only its caller. Raw hidden-close tokens remain
+inside Rust. Existing OS work and camera cleanup must still acknowledge their
+own resources; a session receipt does not attest that asynchronous OS callbacks
+have drained. Trusted one-shot custody cleanup joins an existing managed Lock,
+but does not create an orphaned OS executor from its own counted worker.
+
+Transition mutation follows the [Rust lock order](../crates/AGENTS.md). Detach
+owned payloads under those guards, destroy them outside the guards, and
+revalidate the exact executor before the final receipt. Recovery drafts and
+their confirming leases retire in that exact executor's counted payload owner;
+fresh draft admission waits for the session fence. A bounded Rust permit
+protects Android's short native storage-use acquisition from concurrent Lock;
+no OS call runs while a Rust guard is held.
+
 ### Auto-lock and background privacy
 
 Auto-lock is one native-authoritative, app-wide preference: Immediately (0s),
@@ -76,10 +98,11 @@ Do not silently substitute a Dart preference, migrate development state, or
 persist an unlocked session/deadline. A change applies to the next background
 epoch; restart begins locked.
 
-One process-level native owner coalesces lifecycle callbacks and starts a
-sleep-inclusive monotonic deadline only on actual background, not transient
-inactivity during Control Center or a known OS prompt. A timer callback is not
-deadline authority: recheck expiry before foreground/protected admission.
+Native coalesces lifecycle callbacks and reports them with its sleep-inclusive
+monotonic clock to one process-level Rust owner, which starts the deadline only
+on actual background, not transient inactivity during Control Center or a known
+OS prompt. A timer callback is not deadline authority: recheck expiry before
+foreground/protected admission.
 Returning before expiry preserves only the already-open selected base-vault
 session, as confirmed by native readback. Flutter cannot infer that authority
 from its stored delay, an elapsed timer or public locked-storage inventory.
@@ -122,10 +145,11 @@ treats `onPause` with an interactive, unlocked screen as transient; iOS treats
 apply the same rule.
 
 Transient inactivity immediately discards typed PIN, password and extra-word
-values, revealed input, recovery-word display, quiz and restore input,
+values, revealed input, recovery-word display and quiz presentation,
 standalone address scans and account QR disclosure, and revokes keep-awake and
 brightness leases. Behind the cover it keeps the exact admitted operation and
-unused token, the immutable signing review, an approval in progress (its typed
+unused token, the setup restore-input draft and its exact one-use capability,
+the immutable signing review, an approval in progress (its typed
 input is still discarded), a published signing response QR, and unified and
 multi-frame signing scan progress with frame intake paused. On return,
 keep-awake and brightness are reacquired only for retained work that is still
@@ -348,10 +372,20 @@ enabled/disabled or checked semantics. Announce only public remaining tries
 after a wrong answer. Flutter's missing Android API34 data-sensitive-node flag
 has the same accepted W delta: non-tool services can see ordinal-only nodes.
 
-The same setup parent's quiz protection/idle scope starts before W release and
-continues through feedback and between reads. Any global cover installation,
-including transient iOS inactivity, cancels creation with new words required
-on restart, independently of Dart progress. Native cleanup uncertainty keeps
+The same setup parent's quiz protection scope starts before W release and
+continues through feedback and between reads. Transient OS cover preserves that
+exact setup parent and its original deadline and attempt budget, but disposes
+the word/choice display and selection and releases idle/wake holds. After the
+old borrow's settled cleanup, `resumeDisplay` issues a fresh public revision
+without waiting for visual readiness; a fresh one-use borrow still requires a
+safe foreground and the global cover's normal release. A consumed answer is
+applied exactly once before refreshing. Each word position keeps the same five
+options for this draft, reshuffled on retry/resume, so comparing sets cannot
+isolate the answer. Actual background, screen-off, Lock, capture, detach and
+owner replacement still retire setup independently of Dart progress.
+Settings phrase display instead revokes its one-use grant on transient cover;
+the same route's show-again action must authenticate a fresh `launchPhraseView`.
+Native cleanup uncertainty keeps
 the unavailable fence and preserves the specific capture/exposure cause.
 Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
 
@@ -423,8 +457,10 @@ indices; Start over creates an empty Dart owner and a fresh capability.
 Word 24 closes the keyboard on the same input page. Continue erases the Dart
 draft before awaiting native and keeps constant, inert page paint until the
 existing setup termination exchange settles. The existing app-wide privacy
-cover gates admission. New cover, inactivity, lock, cancellation, expiry or
-owner replacement retires input immediately and joins exact native cleanup.
+cover gates admission. Transient OS cover conceals the exact restore-input
+owner without replacing its draft/capability or changing its deadline. Actual
+background, screen-off, Lock, capture, cancellation, expiry or owner replacement
+retires input immediately and joins exact native cleanup.
 Unless the [screenshot shield](#ios-screenshot-shield) is confirmed, an iOS
 screenshot interrupts restore input with screenshot wording that does not claim
 words were captured: native cannot distinguish empty from partial Flutter input
@@ -761,6 +797,13 @@ failed cleanup, latches a custody/storage fault; never broad-reset a possibly
 different owner. Mutex poison is process-sticky. Only terminal cleanup may
 detach and erase poisoned state, and the process must restart before further
 custody work.
+
+Receive-address verification reports its exact work registration and cleanup
+faults to the Rust viewing owner. An unknown registration-end receipt is a
+cleanup fault, including when the other cleanup already succeeded; the hidden
+acknowledgement must report that failure. Lock and owner replacement cannot
+clear the fault. The [registry contract](ARCHITECTURE.md#private-work-cleanup-registry)
+does not replace other features' existing native cleanup gates.
 
 Signing and recovery work use serial native workers. Expensive validation and
 signing occur outside viewing/session locks; generation checks fence

@@ -17,18 +17,39 @@ class WordDisplayOwnerTest {
         val consumed = mutableListOf<WordDisplayReply>()
         val indices = ByteArray(52).also { it[51] = 1 }
         var afterSettled: () -> Unit = {}
-        val owner = WordDisplayOwner(request, engine, { failure }, {
+        val work = TestPrivateWork()
+        val effects = PrivateWorkEffects { work }
+        val owner = WordDisplayOwner(effects, request, engine, { failure }, {
             reads++; read = it
         }, { _, done -> closes++; drain = done }, { settled = it; afterSettled() })
         fun observe() = owner.receive(engine, request, false, terminal::add)
         fun consume() = owner.receive(engine, request, true, consumed::add)
         fun deliver() {
             val words = AndroidPhraseWords(indices)
-            read!!(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
+            val callback = read!!; read = null
+            callback(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }
         override fun close() {
             owner.interrupt()
             drain?.invoke(true)
+            read?.also { read = null }?.invoke(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+        }
+    }
+
+    @Test fun rustRetirementWaitsForLatePacketErasureAndFoldsUnknownEndIntoTerminalCleanup() {
+        for (failEnd in listOf(false, true)) Fixture().use { f ->
+            f.observe(); f.consume()
+            val ticket = f.work.pending.single()
+            f.work.failEnd = failEnd
+            f.work.retirements[ticket] = PrivateWorkRetirement.INACTIVE
+            f.effects.applyRetirements()
+            f.drain!!(true)
+            assertEquals(setOf(ticket), f.work.pending)
+            assertTrue(f.terminal.isEmpty())
+            f.deliver()
+            assertTrue(f.indices.all { it == 0.toByte() })
+            assertTrue(f.work.pending.isEmpty())
+            assertEquals(failEnd, (f.terminal.single() as WordDisplayReply.Ended).uncertain)
         }
     }
 
@@ -141,35 +162,35 @@ class WordDisplayOwnerTest {
 
     @Test fun nativeCoverPrecedesInterruptWithFlutterStalledAndSettlementPublishesAFreshEpoch() {
         Fixture().use { f ->
-            var epoch = 1L
             val events = mutableListOf<String>()
             lateinit var gate: AppPrivacyCoverGate
-            gate = AppPrivacyCoverGate(AppPrivacyTuple(1, 1, AppPrivacyState.OPEN), { ++epoch }, { 2 }, {
+            gate = AppPrivacyCoverGate(TestPrivacyDriver(AppPrivacyState.OPEN), { false }, {
                 events += "covered"
                 if (f.owner.borrowed) { events += "interrupt"; f.owner.interrupt() }
             }, { events += "released" }, { events += "published" })
-            f.afterSettled = { if (gate.held) gate.requireProtection() }
+            gate.attach()
+            f.afterSettled = { gate.wordBorrowSettled() }
             assertEquals(AppPrivacyReadyStatus.RELEASED,
-                gate.ready(gate.current, true, true, true).status)
+                gate.ready(checkNotNull(gate.current), { true }, { true }, { true }, { false }).status)
             f.observe(); f.consume()
             assertEquals(AppPrivacyReadyStatus.UNSAFE,
-                gate.ready(gate.current, true, true, false, f.owner.borrowed).status)
+                gate.ready(checkNotNull(gate.current), { true }, { true }, { false }, { f.owner.borrowed }).status)
             assertFalse("Ordinary W navigation adds no cover", gate.held)
             gate.requireProtection()
             assertTrue(gate.held)
             assertEquals(listOf("covered", "interrupt", "published"), events.takeLast(3))
-            val interruptedEpoch = gate.current.coverEpoch
+            val interruptedEpoch = checkNotNull(gate.current).coverEpoch
             f.deliver()
             assertTrue(f.consumed.single() is WordDisplayReply.Failed)
             assertTrue(f.terminal.isEmpty())
             assertEquals(AppPrivacyReadyStatus.UNSAFE,
-                gate.ready(gate.current, true, true, !f.owner.borrowed).status)
+                gate.ready(checkNotNull(gate.current), { true }, { true }, { !f.owner.borrowed }, { f.owner.borrowed }).status)
             f.drain!!(true)
-            assertTrue(gate.current.coverEpoch > interruptedEpoch)
+            assertTrue(checkNotNull(gate.current).coverEpoch > interruptedEpoch)
             assertTrue(gate.held)
             assertEquals(WordDisplayEnd.INTERRUPTED, (f.terminal.single() as WordDisplayReply.Ended).reason)
             assertEquals(AppPrivacyReadyStatus.RELEASED,
-                gate.ready(gate.current, true, true, !f.owner.borrowed).status)
+                gate.ready(checkNotNull(gate.current), { true }, { true }, { !f.owner.borrowed }, { f.owner.borrowed }).status)
         }
     }
 

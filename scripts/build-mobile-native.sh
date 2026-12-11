@@ -62,7 +62,11 @@ if [[ "$task_action" == clippy ]]; then
   cargo clippy --locked --release -p vault-mobile --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings ${task_clippy_allow[@]+"${task_clippy_allow[@]}"}
   exit 0
 fi
-cargo build --locked --release -p vault-mobile --target "$task_target" --target-dir "$task_root/target"
+task_test_features=()
+if [[ "$lane" == ios && "$task_platform" == iphonesimulator && "${CONFIGURATION:-}" == Debug && "${ENABLE_TESTABILITY:-}" == YES ]]; then
+  task_test_features=(--features native-test-isolation)
+fi
+cargo build --locked --release -p vault-mobile --target "$task_target" --target-dir "$task_root/target" ${task_test_features[@]+"${task_test_features[@]}"}
 python3 "$task_root/scripts/check-rng-backend.py" \
   --library "$lane=$task_root/target/$task_target/release/$task_library" \
   --output "$task_root/artifacts/rng-backend-$task_target.json"

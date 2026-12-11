@@ -271,11 +271,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     'com.keplr.vizor.vault/keyboard_toolbar',
   );
   bool _retired = false;
+  bool _transientInactive = false;
   bool _revealed = false;
   FocusNode get _focusNode => widget.focusNode ?? _ownedFocusNode;
   bool get _enabled =>
       widget.enabled &&
       !_retired &&
+      !_transientInactive &&
       !widget.controller._disposed &&
       !widget.controller._sealed;
 
@@ -422,7 +424,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     final recovery = widget.controller._recoveryWord;
     final visible = _revealed || recovery;
     final placeholder = recovery && widget.controller.isEmpty;
-    final text = placeholder
+    final text = _transientInactive
+        ? ''
+        : placeholder
         ? 'word ${widget.recoveryPosition ?? 1}'
         : visible
         ? widget.controller._value.text
@@ -622,7 +626,18 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _retire();
+    if (state == AppLifecycleState.inactive &&
+        widget.controller._recoveryWord) {
+      // The exact restore draft survives a transient overlay; its IME does not.
+      _transientInactive = true;
+      _closeInput();
+      _focusNode.unfocus();
+      if (mounted) setState(() {});
+    } else if (state == AppLifecycleState.resumed && _transientInactive) {
+      setState(() => _transientInactive = false);
+    } else if (state != AppLifecycleState.resumed) {
+      _retire();
+    }
   }
 
   @override

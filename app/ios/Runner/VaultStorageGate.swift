@@ -19,7 +19,10 @@ final class IOSVaultStorageGate {
     if fault { throw IOSVaultFailure.storage }
   }
   var hasCleanupFault: Bool { synchronized { fault } }
+  func block() { synchronized { fault = true } }
   var removalPending: Bool { synchronized { removal != nil } }
+  var currentOwner: Owner? { synchronized { owner } }
+  var hasObservations: Bool { synchronized { observations != 0 } }
   func hasForeignOwner(_ expected: Owner?) -> Bool {
     synchronized { owner != nil && owner !== expected }
   }
@@ -88,30 +91,37 @@ final class IOSVaultStorageGate {
     /// A closing owner cannot admit work, but must retain its children until
     /// they finish. This grants no new work or storage-access authority.
     func closeAfterDrain() -> Bool {
-      gate.synchronized {
+      let (released, completion): (Bool, (() -> Void)?) = gate.synchronized {
         guard !closed, !gate.fault, gate.removal == nil,
-              let owner, gate.owner === owner else { return false }
+              let owner, gate.owner === owner else { return (false, nil) }
         closed = true
-        owner.releaseChildLocked()
-        return true
+        return (true, owner.releaseChildLocked())
       }
+      completion?()
+      return released
     }
     func close() {
-      gate.synchronized {
-        guard !closed else { return }
+      let completion: (() -> Void)? = gate.synchronized {
+        guard !closed else { return nil }
         closed = true
-        if let owner { owner.releaseChildLocked() }
-        else { precondition(gate.observations > 0); gate.observations -= 1 }
+        if let owner { return owner.releaseChildLocked() }
+        precondition(gate.observations > 0); gate.observations -= 1
+        return nil
       }
+      completion?()
     }
   }
 
   /// Exact root ownership survives UI cancellation until every accepted child
   /// and its cleanup has drained. It carries no seed or platform UI reference.
   final class Owner {
+    // Main-thread correlation for the same root across scan adoption.
+    var privateWork: IOSPrivateWorkRegistration?
     private let gate: IOSVaultStorageGate
     private var children = 0
     fileprivate var closeRequested = false
+    private var drained: Bool?
+    private var drainCallback: ((Bool) -> Void)?
     fileprivate init(gate: IOSVaultStorageGate) { self.gate = gate }
     func belongs(to gate: IOSVaultStorageGate) -> Bool { self.gate === gate }
     var isCurrent: Bool { gate.synchronized { gate.owner === self && !closeRequested && !gate.fault } }
@@ -124,26 +134,54 @@ final class IOSVaultStorageGate {
         return Use(gate: gate, owner: self)
       }
     }
+    /// Exclusion only while the exact public terminal reply returns. Unlike a
+    /// child use, this cannot read storage or delay the private cleanup receipt.
+    func retainTerminalReply() -> Use? {
+      gate.synchronized {
+        guard gate.owner === self else { return nil }
+        gate.observations += 1
+        return Use(gate: gate, owner: nil)
+      }
+    }
     func block() { gate.synchronized { if gate.owner === self { gate.fault = true } } }
     func abandon() {
-      gate.synchronized {
-        guard gate.owner === self else { return }
-        gate.fault = true; closeRequested = true; releaseIfDrainedLocked()
+      let completion: (() -> Void)? = gate.synchronized {
+        guard gate.owner === self else { return nil }
+        gate.fault = true; closeRequested = true
+        return releaseIfDrainedLocked()
       }
+      completion?()
     }
     func close() {
-      gate.synchronized {
-        guard gate.owner === self else { return }
-        closeRequested = true; releaseIfDrainedLocked()
+      let completion: (() -> Void)? = gate.synchronized {
+        guard gate.owner === self else { return nil }
+        closeRequested = true
+        return releaseIfDrainedLocked()
       }
+      completion?()
     }
-    fileprivate func releaseChildLocked() {
+    /// One exact terminal resource receipt, delivered after releasing the lock.
+    func whenDrained(_ completion: @escaping (Bool) -> Void) {
+      let deliver: (() -> Void)? = gate.synchronized {
+        if let drained { return { completion(drained) } }
+        precondition(drainCallback == nil)
+        drainCallback = completion
+        return nil
+      }
+      deliver?()
+    }
+    fileprivate func releaseChildLocked() -> (() -> Void)? {
       precondition(children > 0)
       children -= 1
-      releaseIfDrainedLocked()
+      return releaseIfDrainedLocked()
     }
-    private func releaseIfDrainedLocked() {
-      if closeRequested && children == 0 && gate.owner === self { gate.owner = nil }
+    private func releaseIfDrainedLocked() -> (() -> Void)? {
+      guard closeRequested, children == 0, gate.owner === self else { return nil }
+      gate.owner = nil
+      let result = !gate.fault
+      drained = result
+      let completion = drainCallback; drainCallback = nil
+      return completion.map { callback in { callback(result) } }
     }
   }
 
@@ -185,5 +223,187 @@ final class IOSVaultStorageGate {
         if !running && gate.removal === self { gate.removal = nil }
       }
     }
+  }
+}
+
+/// Rust keeps the process registry of admitted private work and its sticky
+/// cleanup-fault latch. Owners report into it and read the fault back.
+protocol IOSPrivateWork: AnyObject {
+  /// A nonzero ticket, or nil while a fault is latched or the registry is full.
+  func begin() -> UInt64?
+  func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool
+  func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement
+  func end(_ ticket: UInt64)
+  func fault()
+  var faulted: Bool { get }
+}
+
+enum IOSPrivateWorkPhase: UInt32 { case privateContent = 1, retained = 2 }
+enum IOSPrivateWorkRetirement { case live, inactive, background, lock, unknown }
+
+final class IOSRustPrivateWork: IOSPrivateWork {
+  private let kind: UInt32
+  init(kind: UInt32) { self.kind = kind }
+  func begin() -> UInt64? { let ticket = vault_work_begin(kind); return ticket == 0 ? nil : ticket }
+  func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool {
+    vault_work_phase(ticket, phase.rawValue) == 0
+  }
+  func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement {
+    switch vault_work_retirement(ticket) {
+    case 0: return .live
+    case VAULT_WORK_RETIRE_INACTIVE: return .inactive
+    case VAULT_WORK_RETIRE_BACKGROUND: return .background
+    case VAULT_WORK_RETIRE_LOCK: return .lock
+    default: fault(); return .unknown
+    }
+  }
+  func end(_ ticket: UInt64) { if vault_work_end(ticket) != 0 { fault() } }
+  func fault() { _ = vault_work_fault(kind) }
+  var faulted: Bool { vault_work_faults() != 0 }
+}
+
+/// Exact-ticket callback routing only. Rust owns retirement policy; this table
+/// cannot authorize custody or prove that physical resources have drained.
+/// Its coordinators admit, transfer and settle these bindings on the main thread.
+final class IOSPrivateWorkEffects {
+  private let makeWork: (UInt32) -> IOSPrivateWork
+  private var owners: [ObjectIdentifier: IOSPrivateWorkRegistration] = [:]
+  var hasWork: Bool { !owners.isEmpty }
+  var hasLiveWork: Bool { owners.values.contains { $0.live } }
+  func ownsRoot(_ root: IOSVaultStorageGate.Owner) -> Bool {
+    guard let work = root.privateWork else { return false }
+    return owners[ObjectIdentifier(work)] === work
+  }
+
+  init(makeWork: @escaping (UInt32) -> IOSPrivateWork) { self.makeWork = makeWork }
+
+  func begin(_ kind: UInt32, retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
+    begin(kind, using: makeWork(kind), retire: retire)
+  }
+
+  func begin(_ kind: UInt32, using work: IOSPrivateWork,
+             retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
+    guard let ticket = work.begin() else { return nil }
+    let registration = IOSPrivateWorkRegistration(kind: kind, work: work, ticket: ticket, retire: retire) { [weak self] owner in
+      self?.owners.removeValue(forKey: ObjectIdentifier(owner))
+    }
+    owners[ObjectIdentifier(registration)] = registration
+    return registration
+  }
+
+  func bind(_ kind: UInt32, root: IOSVaultStorageGate.Owner,
+            protect: @escaping () -> Void,
+            retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
+    guard root.privateWork == nil, let registration = begin(kind, retire: retire) else { return nil }
+    root.privateWork = registration
+    root.whenDrained { clean in
+      let finish = { if !registration.end(confirmed: clean) { protect() } }
+      if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
+    }
+    return registration
+  }
+
+  func applyRetirements() {
+    // Cleanup can detach this or another binding while effects are dispatched.
+    for owner in Array(owners.values) { owner.applyRetirement() }
+  }
+
+  /// Every result follows that exact owner's real native/resource cleanup.
+  @discardableResult
+  func applyRetirementsAndJoin(_ completion: @escaping (Bool) -> Void) -> () -> Void {
+    let snapshot = Array(owners.values)
+    guard !snapshot.isEmpty else { completion(true); return {} }
+    var remaining = snapshot.count
+    var confirmed = true
+    var replied = false
+    for owner in snapshot {
+      owner.whenEnded { clean in
+        guard !replied else { return }
+        confirmed = confirmed && clean
+        remaining -= 1
+        if remaining == 0 { replied = true; completion(confirmed) }
+      }
+    }
+    snapshot.forEach { $0.applyRetirement() }
+    // Deadline failure never attests cleanup or removes the exact native debt.
+    return {
+      guard !replied else { return }
+      replied = true
+      snapshot.forEach { $0.faultIfPending() }
+      completion(false)
+    }
+  }
+}
+
+final class IOSPrivateWorkRegistration {
+  let kind: UInt32
+  private let work: IOSPrivateWork
+  let ticket: UInt64
+  private var retire: ((IOSPrivateWorkRetirement) -> Void)?
+  private let detach: (IOSPrivateWorkRegistration) -> Void
+  private var retirementApplied = false
+  private var ended = false
+  private var cleanupConfirmed = false
+  private var endWaiters: [(Bool) -> Void] = []
+
+  init(kind: UInt32, work: IOSPrivateWork, ticket: UInt64, retire: @escaping (IOSPrivateWorkRetirement) -> Void,
+       detach: @escaping (IOSPrivateWorkRegistration) -> Void) {
+    self.kind = kind; self.work = work; self.ticket = ticket; self.retire = retire; self.detach = detach
+  }
+
+  var faulted: Bool { work.faulted }
+  var live: Bool { !ended && work.retirement(ticket) == .live }
+  /// Captured on main; workers query only the immutable exact Rust receipt.
+  func liveReceipt() -> () -> Bool {
+    let work = work, ticket = ticket
+    return { work.retirement(ticket) == .live }
+  }
+
+  func phase(_ phase: IOSPrivateWorkPhase) -> Bool {
+    guard !ended, !retirementApplied else { return false }
+    if work.phase(ticket, phase) { return true }
+    let reason = work.retirement(ticket)
+    dispatch(reason == .live ? .unknown : reason)
+    return false
+  }
+
+  func transfer(retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> Bool {
+    guard !ended, !retirementApplied, live else { return false }
+    self.retire = retire
+    return true
+  }
+
+  func applyRetirement() {
+    guard !ended, !retirementApplied else { return }
+    let reason = work.retirement(ticket)
+    guard reason != .live else { return }
+    dispatch(reason)
+  }
+
+  private func dispatch(_ reason: IOSPrivateWorkRetirement) {
+    retirementApplied = true
+    if reason == .unknown { work.fault() }
+    retire?(reason)
+  }
+
+  func fault() { work.fault() }
+  func faultIfPending() { if !ended { work.fault() } }
+  func whenEnded(_ completion: @escaping (Bool) -> Void) {
+    if ended { completion(cleanupConfirmed) } else { endWaiters.append(completion) }
+  }
+
+  /// Only the exact payload/authorization/resource cleanup receipt calls this.
+  @discardableResult
+  func end(confirmed: Bool) -> Bool {
+    guard !ended else { return cleanupConfirmed }
+    ended = true
+    if !confirmed { work.fault() }
+    retire = nil
+    detach(self)
+    work.end(ticket)
+    cleanupConfirmed = confirmed && !work.faulted
+    let waiters = endWaiters; endWaiters.removeAll()
+    waiters.forEach { $0(cleanupConfirmed) }
+    return cleanupConfirmed
   }
 }

@@ -44,7 +44,7 @@ class WordDisplayProtocolTest {
                 assertEquals(request.fields() + mapOf("status" to "failed", "code" to failure.wire),
                     decoded(WordDisplayReply.Failed(request, failure)))
             }
-            WordDisplayEnd.entries.filter { request.setup || it != WordDisplayEnd.CONTINUED }.forEach { reason ->
+            WordDisplayEnd.entries.filter { request.setup || it !in setOf(WordDisplayEnd.CONTINUED, WordDisplayEnd.SUSPENDED) }.forEach { reason ->
                 for (uncertain in listOf(false, true)) assertEquals(request.fields() + mapOf(
                     "status" to "ended", "reason" to reason.wire, "cleanup" to if (uncertain) "uncertain" else "settled"),
                     decoded(WordDisplayReply.Ended(request, reason, uncertain)))

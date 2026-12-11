@@ -349,7 +349,8 @@ void main() {
       final app = AppController(
         signer,
         vaultService: vault,
-        passphraseService: PassphraseFake(),
+
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         sharedSpendService: service,
         requestCameraService: RequestCamera(),
       );
@@ -923,7 +924,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('Cancel remaining requests?'), findsNothing);
-    expect(app.stage, AppStage.loading);
+    // Approved request retirement returns Home during grace after exact cleanup.
+    expect(app.stage, AppStage.shell);
     expect(app.requests.hasOwner, isFalse);
     expect(service.terminated, [id]);
   });
@@ -1022,7 +1024,7 @@ void main() {
             },
           );
           if (!completed) {
-            await tester.tap(find.byTooltip('Close').last);
+            await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
             await tester.pumpAndSettle();
             expect(app.requests.hasUnconfirmedResponse, isTrue);
             expect(app.pendingHomeAttention, isNull);

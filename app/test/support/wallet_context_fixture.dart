@@ -37,6 +37,16 @@ Object? withWalletContext(MethodCall call, Object? value) {
   if (!walletContextMethods.contains(call.method) || value is! Map) {
     return value;
   }
+  final arguments = call.arguments;
+  final context =
+      arguments is Map &&
+          arguments['contextKind'] is String &&
+          arguments['contextGeneration'] is String
+      ? {
+          'kind': arguments['contextKind'],
+          'generation': arguments['contextGeneration'],
+        }
+      : fixtureWalletContext().fields;
   if (value['next'] == 'done' && value['result'] is Map) {
     final result = value['result'] as Map;
     final purpose = result['value'];
@@ -45,12 +55,12 @@ Object? withWalletContext(MethodCall call, Object? value) {
       'result': {
         ...result,
         'value': purpose is Map
-            ? {...purpose, 'context': fixtureWalletContext().fields}
+            ? {...purpose, 'context': purpose['context'] ?? context}
             : purpose,
       },
     };
   }
-  return {...value, 'context': fixtureWalletContext().fields};
+  return {...value, 'context': value['context'] ?? context};
 }
 
 void mockWalletMethods(

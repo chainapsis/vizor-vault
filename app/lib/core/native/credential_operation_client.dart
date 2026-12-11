@@ -7,6 +7,7 @@ import 'secret_payload.dart';
 import 'secret_channel_exchange.dart';
 import 'word_display_contract.dart';
 import 'quiz_display_contract.dart';
+import 'session_state.dart';
 
 abstract interface class CredentialOperationRunner {
   Future<void> revoke(String operation);
@@ -241,7 +242,13 @@ final class PlatformCredentialOperationClient
         message.lengthInBytes <= credentialEnvelopeLimit) {
       try {
         final call = _codec.decodeMethodCall(message);
-        if (call.method == 'privacyCover') {
+        if (call.method == 'sessionState') {
+          final state = SessionState.parse(call.arguments);
+          if (state == null) {
+            throw const CredentialFailure(CredentialFailureCode.transport);
+          }
+          PlatformSessionStateEvents.instance.publish(state);
+        } else if (call.method == 'privacyCover') {
           final cover = PrivacyCover.parse(call.arguments);
           if (cover != null) {
             if (_lastWordPrivacy == null ||

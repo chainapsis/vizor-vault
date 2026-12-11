@@ -127,6 +127,13 @@ void main() {
             AppLifecycleState.inactive,
           );
           await tester.pump(const Duration(milliseconds: 100));
+          expect(native.cancellations, 0);
+          expect(rig.app.setupFlow.saving, isTrue);
+          expect(find.byType(VaultSecretTextField), findsNothing);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.paused,
+          );
+          await tester.pump(const Duration(milliseconds: 100));
           expect(native.cancellations, 1);
           reply.complete(
             codec.encodeSuccessEnvelope({

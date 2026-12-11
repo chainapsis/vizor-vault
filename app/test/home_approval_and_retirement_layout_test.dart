@@ -62,8 +62,9 @@ const _surfaceViewports = <CaptureViewport>[
     app: AppController(
       signer,
       vaultService: vault,
+
       networkService: RemovalNetworkService(),
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       retirementService: retirement,
       accountService: RecordingAccountService(),
     ),

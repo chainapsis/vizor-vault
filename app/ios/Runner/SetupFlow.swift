@@ -5,7 +5,7 @@ enum IOSSetupBackupPhase: String {
 }
 
 enum IOSSetupBackupAction: String {
-  case revealWords, showWordsAgain, beginQuiz, save
+  case revealWords, showWordsAgain, beginQuiz, save, resumeDisplay
 }
 
 enum IOSSetupQuizState {
@@ -89,6 +89,7 @@ struct IOSSetupFlowRequest {
 /// The callbacks retain its exact recovery root/committer; a public return
 /// detaches only the view and never invokes terminal custody cleanup.
 final class IOSSetupFlowOwner {
+  private let work: IOSPrivateWorkRegistration
   typealias Snapshot = [String: Any]
   typealias Reply = (Snapshot) -> Void
   typealias Start = (IOSWalletCredentialMethod, Bool, @escaping () -> Void) throws -> Void
@@ -121,6 +122,11 @@ final class IOSSetupFlowOwner {
   private var biometricNoticeLater = false
   private var deliveredWordsRevision: Int64?
   private var continuedWordsRevision: Int64?
+  private var suspendedRevision: Int64?
+  private var suspendedDisplay: IOSWordDisplayRequest?
+  private var displayAwaitingBorrow = false
+  var displaySuspended: Bool { suspendedRevision != nil }
+  var quizDisplayActive: Bool { quizScopeActive && !displaySuspended && !displayAwaitingBorrow }
   private(set) var quizScopeActive = false
   private(set) var quizReadAnswered = false
   private var quizRound = 0
@@ -136,13 +142,14 @@ final class IOSSetupFlowOwner {
     cancelling && (interruptedFailure == nil || interruptedFailure == .cancelled) && quizCleanup == "settled"
   }
 
-  init(id: String, generation: Int64, mode: IOSRecoverySession.Mode,
+  init(work: IOSPrivateWorkRegistration, id: String, generation: Int64, mode: IOSRecoverySession.Mode,
        capability: IOSVaultBiometrics.SetupCapability,
        idle: IOSIdlePreferenceController = .shared,
        start: @escaping Start, resumeCredential: @escaping Start = { _, _, _ in throw IOSVaultFailure.invalidInput },
        continueBackup: @escaping (IOSSetupBackupAction) throws -> Void,
        cancel: @escaping () -> Void) {
     precondition(generation > 0)
+    self.work = work
     self.id = id; self.generation = generation; self.mode = mode; self.capability = capability
     self.idle = idle
     self.start = start; cancelPresentation = cancel
@@ -158,25 +165,83 @@ final class IOSSetupFlowOwner {
     }
   }
   var isPublicChoice: Bool { !isTerminal && phase != .nativeFlow }
+  func reportCurrentPhase() -> Bool {
+    // The admitted parent survives transient OS cover. Its actual display
+    // borrow still uses non-retainable SECRET_REVEAL and drains separately.
+    work.phase(.retained)
+  }
+  func suspendDisplay() {
+    guard !isTerminal, !cancelling,
+          phase == .wordsReady || phase == .quizReady || quizScopeActive else { return }
+    if suspendedRevision == nil {
+      suspendedRevision = revision
+      if phase == .wordsReady || phase == .quizReady {
+        var request = IOSWordDisplayRequest(id: id, generation: generation, revision: revision)
+        if phase == .quizReady { request.round = Int64(quizRound) }
+        suspendedDisplay = request
+      }
+    }
+    idle.endSecret(owner: quizWakeOwner)
+  }
+  func matchesSuspendedDisplay(_ request: IOSWordDisplayRequest) -> Bool {
+    // A global cover does not turn foreign or stale requests into a resumable frame.
+    !isTerminal && !cancelling && displaySuspended && suspendedDisplay == request
+  }
+  func resumeDisplay(_ request: IOSSetupFlowRequest,
+                     refresh: () throws -> IOSSetupQuizState?, reply: Reply) throws {
+    guard work.live, matches(request), let old = request.revision,
+          let suspendedRevision, old >= suspendedRevision, old <= revision,
+          mode == .create, !isTerminal, !cancelling, pendingContinue == nil,
+          !backupActionInFlight,
+          phase == .wordsReady || phase == .quizReady || phase == .backupConfirmed || phase == .backupExhausted,
+          revision < Int64.max else { throw IOSVaultFailure.cancelled }
+    let state = try refresh()
+    if let state {
+      switch state {
+      case .ready(let round, let tries):
+        guard (1...24).contains(round), (1...3).contains(tries) else { throw IOSVaultFailure.native }
+        phase = .quizReady; quizRound = round; quizTriesLeft = tries; quizScopeActive = true
+      case .confirmed: phase = .backupConfirmed; finishQuizCleanup(confirmed: true)
+      case .exhausted: phase = .backupExhausted; finishQuizCleanup(confirmed: true)
+      }
+    } else {
+      phase = .wordsReady; finishQuizCleanup(confirmed: true)
+    }
+    self.suspendedRevision = nil
+    suspendedDisplay = nil
+    displayAwaitingBorrow = true
+    revision += 1; quizReadAnswered = false
+    deliveredWordsRevision = nil; continuedWordsRevision = nil
+    guard reportCurrentPhase() else { throw IOSVaultFailure.cancelled }
+    reply(snapshot)
+  }
   func matchesWords(_ request: IOSWordDisplayRequest) -> Bool {
-    mode == .create && phase == .wordsReady && !cancelling &&
+    mode == .create && phase == .wordsReady && !cancelling && !displaySuspended &&
       request.id == id && request.generation == generation && request.revision == revision
   }
   func deliveredWords(_ request: IOSWordDisplayRequest) {
     if matchesWords(request) { deliveredWordsRevision = revision }
+  }
+  func displayReadStarted(_ request: IOSWordDisplayRequest) {
+    guard matchesWords(request) || matchesQuiz(request) else { return }
+    displayAwaitingBorrow = false
+    if quizScopeActive { idle.beginSecret(owner: quizWakeOwner) }
   }
 
   func beginQuizScope(_ request: IOSWordDisplayRequest) throws {
     guard matchesWords(request), deliveredWordsRevision == revision,
           !quizScopeActive, terminationWaiter != nil else { throw IOSVaultFailure.invalidInput }
     quizScopeActive = true
+    guard reportCurrentPhase() else { throw IOSVaultFailure.cancelled }
     idle.beginSecret(owner: quizWakeOwner)
   }
   func continuedWords(_ request: IOSWordDisplayRequest) {
-    if matchesWords(request), quizScopeActive { continuedWordsRevision = revision }
+    if phase == .wordsReady, !cancelling, request.id == id,
+       request.generation == generation, request.revision == revision,
+       quizScopeActive { continuedWordsRevision = revision }
   }
   func matchesQuiz(_ request: IOSWordDisplayRequest) -> Bool {
-    quizScopeActive && !cancelling && phase == .quizReady &&
+    quizScopeActive && !cancelling && !displaySuspended && phase == .quizReady &&
       request.id == id && request.generation == generation && request.revision == revision &&
       request.round == Int64(quizRound)
   }
@@ -201,6 +266,7 @@ final class IOSSetupFlowOwner {
     }
     revision += 1; quizReadAnswered = false; nativeReturn = nil; backupActionInFlight = false
     if phase != .quizReady { finishQuizCleanup(confirmed: true) }
+    guard reportCurrentPhase() else { return }
     let reply = pendingContinue; pendingContinue = nil; reply?(snapshot)
   }
   func noteQuizFailure(_ value: IOSVaultFailure) {
@@ -264,6 +330,7 @@ final class IOSSetupFlowOwner {
 
   func proceed(_ request: IOSSetupFlowRequest, admitted: () -> Void = {}, reply: @escaping Reply) throws {
     precondition(Thread.isMainThread)
+    guard work.live else { throw IOSVaultFailure.cancelled }
     if credentialSetCheckpoint {
       guard matches(request), request.revision == revision, !cancelling, pendingContinue == nil,
             request.action == nil, request.method == method, request.useBiometrics == useBiometrics else {
@@ -292,11 +359,13 @@ final class IOSSetupFlowOwner {
         phase = .nativeFlow; revision += 1
         nativeReturn = .words
       }
+      guard reportCurrentPhase() else { return }
       do {
         try continueBackup(action)
         if action == .revealWords || action == .showWordsAgain {
           phase = .wordsReady; revision += 1; deliveredWordsRevision = nil
           backupActionInFlight = false
+          guard reportCurrentPhase() else { return }
           pendingContinue = nil
           reply(snapshot)
         }
@@ -315,6 +384,7 @@ final class IOSSetupFlowOwner {
     phase = .nativeFlow; revision += 1
     nativeReturn = .credentials
     pendingContinue = reply
+    guard reportCurrentPhase() else { return }
     let expected = revision
     do {
       try start(method, useBiometrics) { [weak self] in
@@ -379,6 +449,7 @@ final class IOSSetupFlowOwner {
     if next == .saving { savingRevision = revision }
     self.biometricNoticeLater = biometricNoticeLater
     backupActionInFlight = false
+    guard reportCurrentPhase() else { return }
     let reply = pendingContinue; pendingContinue = nil
     reply?(snapshot)
   }

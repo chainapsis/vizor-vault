@@ -43,15 +43,38 @@ class WordDisplayChannelTest {
     private fun call(method: String, fields: Any?) =
         codec.encodeMethodCall(MethodCall(method, fields)).apply { flip() }
 
+    @Test fun failedSnapshotErasesWordsBeforeReportingTransportUncertainty() {
+        val messenger = Messenger()
+        val source = ByteArray(52).also { it[51] = 1 }
+        val words = AndroidPhraseWords(source)
+        var failures = 0
+        val strictEndpoint = object : CredentialOperationEndpoint {
+            override fun receive(command: CredentialOperationCommand, completed: (CredentialOperationReply) -> Unit) = error("No credential")
+            override fun engineDetached() = Unit
+            override fun transportFailed() { assertTrue(source.all { it == 0.toByte() }); failures++ }
+        }
+        val channel = CredentialOperationChannel(messenger, strictEndpoint,
+            publishSessionState = { false }, sessionDeliveryFailed = {},
+            wordDisplay = { _, _, reply -> reply(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)) })
+        try {
+            messenger.receive(call("wordDisplay.setup.consume", request.fields()))
+            assertEquals(1, failures)
+            assertTrue(source.all { it == 0.toByte() })
+            val result = codec.decodeEnvelope(ByteBuffer.wrap(messenger.engineCopies.single())) as Map<*, *>
+            assertNull(result["words"])
+            assertEquals("failed", result["status"])
+        } finally { channel.close() }
+    }
+
     @Test fun parkedObserverDoesNotBlockConsumeOrAnUnrelatedCredentialRequest() {
         val messenger = Messenger(); val endpoint = Endpoint(); val engine = Any()
         val nativePacket = ByteArray(52).also { it[51] = 1 }
         var nativeDrain: ((Boolean) -> Unit)? = null
-        val owner = WordDisplayOwner(request, engine, { null }, { done ->
+        val owner = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, request, engine, { null }, { done ->
             val words = AndroidPhraseWords(nativePacket)
             done(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }, { _, done -> nativeDrain = done }, {})
-        val channel = CredentialOperationChannel(messenger, endpoint,
+        val channel = CredentialOperationChannel(messenger, endpoint, publishSessionState = { true }, sessionDeliveryFailed = {},
             wordInterrupted = owner::interrupt) { method, fields, reply ->
             owner.receive(engine, fields, method.endsWith(".consume"), reply)
         }
@@ -86,8 +109,8 @@ class WordDisplayChannelTest {
         val messenger = Messenger(); val endpoint = Endpoint(); val engine = Any()
         var nativeRead: ((Result<WordDisplayReply.Words>) -> Unit)? = null
         var nativeDrain: ((Boolean) -> Unit)? = null
-        val owner = WordDisplayOwner(request, engine, { null }, { nativeRead = it }, { _, done -> nativeDrain = done }, {})
-        val channel = CredentialOperationChannel(messenger, endpoint,
+        val owner = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, request, engine, { null }, { nativeRead = it }, { _, done -> nativeDrain = done }, {})
+        val channel = CredentialOperationChannel(messenger, endpoint, publishSessionState = { true }, sessionDeliveryFailed = {},
             wordInterrupted = owner::interrupt) { method, fields, reply -> owner.receive(engine, fields, method.endsWith(".consume"), reply) }
         messenger.receive(call("wordDisplay.setup.awaitTerminal", request.fields()))
         messenger.receive(call("wordDisplay.setup.consume", request.fields()))
@@ -108,7 +131,7 @@ class WordDisplayChannelTest {
         val messenger = Messenger(); val endpoint = Endpoint()
         val packet = ByteArray(52).also { it[51] = 1 }
         var interrupted = 0
-        val channel = CredentialOperationChannel(messenger, endpoint, wordInterrupted = {
+        val channel = CredentialOperationChannel(messenger, endpoint, publishSessionState = { true }, sessionDeliveryFailed = {}, wordInterrupted = {
             interrupted++
             assertTrue(packet.all { it == 0.toByte() })
             messenger.borrowed.forEach { owned ->

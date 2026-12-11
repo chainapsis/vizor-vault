@@ -53,7 +53,8 @@ void main() {
           app = AppController(
             signer,
             vaultService: vault,
-            passphraseService: PassphraseFake(),
+
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             retirementService: retirement,
             networkService: RemovalNetworkService(),
             credentialOperations: credentials,

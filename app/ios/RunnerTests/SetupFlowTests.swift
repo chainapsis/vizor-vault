@@ -6,6 +6,76 @@ import XCTest
 final class SetupFlowTests: XCTestCase {
   private let id = String(repeating: "a", count: 64)
 
+  func testSetupRetainsParentAcrossRevealAndKeepsRootUntilCleanup() throws {
+    for failPhase in [false, true] {
+      let gate = IOSVaultStorageGate(), root = try gate.reserveOwner(), child = try root.acquireUse()
+      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+      var flow: IOSSetupFlowOwner!
+      var cancels = 0, actions = 0, faults = 0
+      let registration = try XCTUnwrap(effects.bind(VAULT_WORK_SETUP, root: root,
+        protect: { faults += 1 }, retire: { flow.interrupt($0 == .unknown ? .storage : .recoveryInterrupted) }))
+      flow = IOSSetupFlowOwner(work: registration, id: id, generation: 1, mode: .create,
+        capability: .init(presentation: .init(displayName: "Biometrics", systemImageName: "faceid"), availability: .noHardware),
+        start: { _, _, _ in }, continueBackup: { _ in actions += 1 }, cancel: { cancels += 1 })
+      XCTAssertTrue(flow.reportCurrentPhase())
+      try flow.proceed(request()) { _ in }
+      flow.presentBackup(.backupIntroduction)
+      XCTAssertEqual(work.phases[registration.ticket], .retained)
+      work.failPhase = failPhase
+      try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
+      XCTAssertEqual(actions, failPhase ? 0 : 1)
+      XCTAssertEqual(cancels, failPhase ? 1 : 0)
+      if !failPhase { XCTAssertEqual(work.phases[registration.ticket], .retained) }
+      root.close()
+      XCTAssertEqual(work.pending, [registration.ticket])
+      child.close()
+      XCTAssertTrue(work.pending.isEmpty)
+      XCTAssertEqual(faults, failPhase ? 1 : 0)
+      flow.settle(.failure(.cancelled))
+    }
+  }
+
+  func testSuspendedWordsResumeOnceAtFreshRevisionWithoutEndingParent() throws {
+    var cancels = 0
+    let flow = owner(cancel: { cancels += 1 })
+    try flow.proceed(request()) { _ in }
+    flow.presentBackup(.backupIntroduction)
+    try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
+    var terminal: [String: Any]?
+    try flow.awaitTermination(request("awaitSetupTermination")) { terminal = $0 }
+    let old = IOSWordDisplayRequest(id: id, generation: 1, revision: flow.revision)
+    flow.suspendDisplay()
+    XCTAssertFalse(flow.matchesWords(old))
+    XCTAssertTrue(flow.matchesSuspendedDisplay(old))
+    var foreignRound = old; foreignRound.round = 1
+    for foreign in [IOSWordDisplayRequest(id: String(repeating: "b", count: 64), generation: 1, revision: flow.revision),
+                    IOSWordDisplayRequest(id: id, generation: 2, revision: flow.revision),
+                    IOSWordDisplayRequest(id: id, generation: 1, revision: flow.revision - 1), foreignRound] {
+      XCTAssertFalse(flow.matchesSuspendedDisplay(foreign))
+    }
+    let resume = request(revision: flow.revision, action: "resumeDisplay")
+    var resumed: [String: Any]?
+    try flow.resumeDisplay(resume, refresh: { nil }) { resumed = $0 }
+    XCTAssertEqual(resumed?["phase"] as? String, "wordsReady")
+    XCTAssertGreaterThan(flow.revision, try XCTUnwrap(old.revision))
+    XCTAssertFalse(flow.displaySuspended)
+    XCTAssertFalse(flow.matchesSuspendedDisplay(old))
+    XCTAssertNil(terminal)
+    XCTAssertEqual(cancels, 0)
+    XCTAssertThrowsError(try flow.resumeDisplay(resume, refresh: { XCTFail(); return nil }) { _ in XCTFail() })
+  }
+
+  func testInterruptedParentCannotResumeSuspendedDisplay() throws {
+    let flow = owner()
+    try flow.proceed(request()) { _ in }
+    flow.presentBackup(.backupIntroduction)
+    try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
+    let resume = request(revision: flow.revision, action: "resumeDisplay")
+    flow.suspendDisplay()
+    flow.interrupt(.recoveryInterrupted)
+    XCTAssertThrowsError(try flow.resumeDisplay(resume, refresh: { XCTFail(); return nil }) { _ in XCTFail() })
+  }
+
   func testOnlyDeliberateCancellationMayRenewAnAddition() {
     let deliberate = owner()
     XCTAssertFalse(deliberate.cancellationAllowsAdditionRetry)
@@ -51,7 +121,7 @@ final class SetupFlowTests: XCTestCase {
                      resume: @escaping IOSSetupFlowOwner.Start = { _, _, _ in },
                      action: @escaping (IOSSetupBackupAction) throws -> Void = { _ in },
                      cancel: @escaping () -> Void = {}) -> IOSSetupFlowOwner {
-    IOSSetupFlowOwner(id: id, generation: 1, mode: mode,
+    IOSSetupFlowOwner(work: testSetupPrivateWork(), id: id, generation: 1, mode: mode,
       capability: .init(presentation: .init(displayName: "Biometrics", systemImageName: "faceid"),
         availability: .noHardware),
       start: start, resumeCredential: resume, continueBackup: action, cancel: cancel)
@@ -111,7 +181,7 @@ final class SetupFlowTests: XCTestCase {
     var returns: [() -> Void] = []
     var admissions: [(IOSWalletCredentialMethod, Bool)] = []
     var replies: [[String: Any]] = []
-    let flow = IOSSetupFlowOwner(id: id, generation: 1, mode: .create,
+    let flow = IOSSetupFlowOwner(work: testSetupPrivateWork(), id: id, generation: 1, mode: .create,
       capability: .init(presentation: .init(displayName: "Face ID", systemImageName: "faceid"), availability: .available),
       start: { method, biometrics, back in admissions.append((method, biometrics)); returns.append(back) },
       continueBackup: { _ in XCTFail("Back cannot enter backup") }, cancel: { XCTFail("Back cannot end the parent") })

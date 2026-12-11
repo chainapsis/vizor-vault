@@ -33,6 +33,8 @@ final class WordDisplayController extends ChangeNotifier
   StreamSubscription<PrivacyCover>? _privacy;
   Future<void>? _closing;
   bool _started = false, _retired = false, _disposed = false, _handoff = false;
+  bool _suspended = false;
+  bool get suspended => _suspended;
 
   Future<WordDisplayTerminal> run() async {
     if (_started || _disposed) throw const NativeFailure('phrase_unavailable');
@@ -43,7 +45,14 @@ final class WordDisplayController extends ChangeNotifier
     _privacy = client.privacyCovers.listen((next) {
       if (privacy != null && !next.supersedes(privacy!)) return;
       privacy = next;
-      unawaited(close());
+      if (const {
+        PrivacyState.lockUnconfirmed,
+        PrivacyState.unavailable,
+      }.contains(next.state)) {
+        unawaited(close());
+      } else {
+        _concealForTransient();
+      }
     });
     try {
       if (const {
@@ -52,8 +61,7 @@ final class WordDisplayController extends ChangeNotifier
       }.contains(client.wordPrivacy?.state)) {
         throw const WordDisplayTerminationFailure('vault_storage', true);
       }
-      if (!isCurrent() ||
-          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      if (!isCurrent()) {
         throw const NativeFailure('vault_phrase_interrupted');
       }
       // Register first, without awaiting the parked reply or serializing sends.
@@ -75,13 +83,26 @@ final class WordDisplayController extends ChangeNotifier
           },
         ),
       );
+      if (WidgetsBinding.instance.lifecycleState != null &&
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        if (WidgetsBinding.instance.lifecycleState ==
+            AppLifecycleState.inactive) {
+          _concealForTransient();
+        } else {
+          await close();
+        }
+        return await _settledTerminal();
+      }
       final reply = await client.consumeWords(request);
       if (reply is OwnedWordDisplay) {
-        if (_retired ||
+        if (_suspended) {
+          reply.dispose();
+        } else if (_retired ||
             _disposed ||
             !isCurrent() ||
-            WidgetsBinding.instance.lifecycleState !=
-                AppLifecycleState.resumed) {
+            (WidgetsBinding.instance.lifecycleState != null &&
+                WidgetsBinding.instance.lifecycleState !=
+                    AppLifecycleState.resumed)) {
           reply.dispose();
           await close();
         } else {
@@ -92,12 +113,14 @@ final class WordDisplayController extends ChangeNotifier
             onPublished?.call();
           }
         }
+      } else if (request.setup &&
+          reply is WordDisplayFailure &&
+          reply.code == WordDisplayFailureCode.inactive) {
+        _concealForTransient();
       } else {
         _end(reply);
       }
-      final terminal = await _terminal.future;
-      if (terminal.failure case final failure?) throw failure;
-      return terminal;
+      return await _settledTerminal();
     } catch (error) {
       retire();
       _recordFailure(error);
@@ -120,7 +143,33 @@ final class WordDisplayController extends ChangeNotifier
     }
   }
 
+  Future<WordDisplayTerminal> _settledTerminal() async {
+    final terminal = await _terminal.future;
+    if (terminal.reason == WordDisplayEnd.suspended) {
+      final observed = await _terminalExchange!.timeout(
+        displayAdvanceJoinLimit,
+      );
+      if (observed is WordDisplayFailure) throw observed.failure;
+      if (observed is WordDisplayTerminal && observed.failure != null) {
+        throw observed.failure!;
+      }
+      if (observed is! WordDisplayTerminal ||
+          observed.uncertain ||
+          observed.reason != WordDisplayEnd.suspended) {
+        throw const WordDisplayTerminationFailure('vault_storage', true);
+      }
+    }
+    if (terminal.failure case final failure?) throw failure;
+    return terminal;
+  }
+
   void _end(WordDisplayReply reply) {
+    if (request.setup &&
+        reply is WordDisplayTerminal &&
+        reply.reason == WordDisplayEnd.suspended &&
+        !reply.uncertain) {
+      _suspended = true;
+    }
     retire();
     if (_terminal.isCompleted) return;
     switch (reply) {
@@ -154,6 +203,11 @@ final class WordDisplayController extends ChangeNotifier
     retire();
   }
 
+  void _concealForTransient() {
+    _suspended = true;
+    retire();
+  }
+
   /// Joins the real transport Futures, not the synthetic route terminal.
   Future<void> releaseForQuiz(QuizDisplayClient quiz) async {
     final pending = _terminalExchange;
@@ -171,6 +225,17 @@ final class WordDisplayController extends ChangeNotifier
     ]).timeout(displayAdvanceJoinLimit);
     final retired = replies[0];
     final terminal = replies[1];
+    if (terminal is WordDisplayTerminal &&
+        !terminal.uncertain &&
+        terminal.reason == WordDisplayEnd.suspended &&
+        (retired is SetupWordsRetired && !retired.uncertain ||
+            retired is QuizDisplayRejected &&
+                const {
+                  WordDisplayFailureCode.staleRead,
+                  WordDisplayFailureCode.inactive,
+                }.contains(retired.code))) {
+      throw const SetupDisplaySuspended();
+    }
     if (retired is QuizDisplayRejected) throw retired.failure;
     if (retired is! SetupWordsRetired ||
         retired.uncertain ||
@@ -182,6 +247,7 @@ final class WordDisplayController extends ChangeNotifier
       }
       throw const WordDisplayTerminationFailure('vault_storage', true);
     }
+    if (_suspended) throw const SetupDisplaySuspended();
   }
 
   Future<void> _cancel() {
@@ -207,7 +273,11 @@ final class WordDisplayController extends ChangeNotifier
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) unawaited(close());
+    if (state == AppLifecycleState.inactive) {
+      _concealForTransient();
+    } else if (state != AppLifecycleState.resumed) {
+      unawaited(close());
+    }
   }
 
   void _notify() {

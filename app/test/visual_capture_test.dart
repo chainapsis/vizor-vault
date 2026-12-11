@@ -51,8 +51,9 @@ Future<_ProductRig> _productRig(String scenario) async {
   );
   final app = AppController(
     signer,
-    passphraseService: PassphraseFake(),
+    passphraseService: PassphraseFake(sessions: vault.sessions),
     vaultService: vault,
+
     accountService: accounts,
     addressService: addresses,
     requestCameraService: RequestCamera(),

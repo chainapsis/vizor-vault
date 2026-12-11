@@ -442,7 +442,6 @@ class _VaultSheetContentsState extends State<VaultSheetContents> {
                     identifier: widget.closeIdentifier,
                     child: IconButton(
                       key: widget.closeKey,
-                      tooltip: widget.closeLabel,
                       onPressed: widget.onClose,
                       style: IconButton.styleFrom(
                         backgroundColor: Colors.transparent,
@@ -465,9 +464,10 @@ class _VaultSheetContentsState extends State<VaultSheetContents> {
                           shape: BoxShape.circle,
                         ),
                         alignment: Alignment.center,
-                        child: const VaultIcon(
+                        child: VaultIcon(
                           VaultGlyph.close,
                           size: VaultSheetTokens.closeGlyph,
+                          semanticLabel: widget.closeLabel,
                         ),
                       ),
                     ),

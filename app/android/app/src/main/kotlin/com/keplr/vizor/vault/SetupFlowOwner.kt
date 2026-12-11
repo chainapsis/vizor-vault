@@ -49,7 +49,7 @@ internal data class SetupFlowRequest(
             if (command != "continueSetupFlow") return SetupFlowRequest(id, generation, revision)
             if ("action" in keys) {
                 val action = fields["action"] as? String ?: return null
-                if (SetupBackupPhase.entries.none { it.action == action }) return null
+                if (action != "resumeDisplay" && SetupBackupPhase.entries.none { it.action == action }) return null
                 return SetupFlowRequest(id, generation, revision, action = action)
             }
             val method = when (fields["method"]) {
@@ -74,6 +74,7 @@ internal data class SetupFlowRequest(
 
 /** Main-thread owner. Terminal delivery follows the driver's exact storage/UI cleanup. */
 internal class SetupFlowOwner(
+    private val work: PrivateWorkRegistration,
     val id: String,
     val biometricName: String,
     val biometricAvailability: AndroidVaultBiometrics.Availability,
@@ -113,6 +114,16 @@ internal class SetupFlowOwner(
     var quizAdvancePending = false
         private set
     private var releasedWordsRevision: Long? = null
+    private var suspendedRevision: Long? = null
+    private var suspendedDisplay: WordDisplayRequest? = null
+    private var displayAwaitingBorrow = false
+    val displaySuspended get() = suspendedRevision != null
+    val quizDisplayActive get() = quizProtected && !displaySuspended && !displayAwaitingBorrow
+
+    fun displayReadStarted(request: WordDisplayRequest) {
+        check(displayFailure(request) == null)
+        displayAwaitingBorrow = false
+    }
     private var quizRound: Int? = null
     private var quizTriesLeft: Int? = null
     private var quizEnd: String? = null
@@ -123,6 +134,18 @@ internal class SetupFlowOwner(
     val isTerminal get() = phase in setOf("completed", "cancelled", "cancelledAfterBackupExhaustion", "failed")
     val isSaving get() = phase == SetupBackupPhase.SAVING.wire
     private val isPublic get() = phase == "lockChoice" || SetupBackupPhase.entries.any { it.wire == phase }
+
+    // Actual display borrows remain non-retainable; only this parent survives transient cover.
+    fun reportCurrentPhase(): Boolean = work.phase(PrivateWorkPhase.RETAINED)
+
+    fun suspendDisplay() {
+        if (retiring || isTerminal || phase !in setOf("wordsReady", "quizReady") && !quizProtected) return
+        if (suspendedRevision == null) {
+            suspendedRevision = revision
+            suspendedDisplay = if (phase in setOf("wordsReady", "quizReady"))
+                WordDisplayRequest(id, generation, revision, if (phase == "quizReady") quizRound else null) else null
+        }
+    }
 
     fun matches(request: SetupFlowRequest): Boolean = request.id == id && request.generation == generation
 
@@ -154,6 +177,9 @@ internal class SetupFlowOwner(
 
     fun displayFailure(request: WordDisplayRequest): WordDisplayFailure? = when {
         request.id != id || request.generation != generation || retiring || isTerminal -> WordDisplayFailure.STALE_READ
+        // Only the exact frame concealed by this cover may drain as interrupted.
+        // Foreign and stale requests must not become resumable merely because a cover is held.
+        displaySuspended -> if (request.copy(slot = null) == suspendedDisplay) WordDisplayFailure.INACTIVE else WordDisplayFailure.STALE_READ
         phase == SetupBackupPhase.WORDS_READY.wire && request.round != null ||
             phase == SetupBackupPhase.QUIZ_READY.wire && request.round == null -> WordDisplayFailure.INVALID_REQUEST
         request.revision != revision || phase == SetupBackupPhase.QUIZ_READY.wire && request.round != quizRound -> WordDisplayFailure.STALE_READ
@@ -164,10 +190,12 @@ internal class SetupFlowOwner(
     fun protectQuizBeforeWordsRelease(request: WordDisplayRequest) {
         check(displayFailure(request) == null && request.round == null && hasTerminationObserver && !quizProtected)
         quizProtected = true
+        if (!reportCurrentPhase()) throw VaultFailure(VaultFailureCode.CANCELLED)
     }
 
     fun wordsReleased(request: WordDisplayRequest) {
-        check(quizProtected && displayFailure(request) == null && request.round == null)
+        check(quizProtected && request.id == id && request.generation == generation &&
+            request.revision == revision && phase == "wordsReady" && !retiring && request.round == null)
         releasedWordsRevision = revision
     }
 
@@ -211,6 +239,22 @@ internal class SetupFlowOwner(
 
     fun continueFlow(request: SetupFlowRequest, completion: (Map<String, Any>) -> Unit,
         admitted: () -> Unit) {
+        if (!work.live) throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (request.action == "resumeDisplay") {
+            val suspended = suspendedRevision ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+            val requested = request.revision ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+            if (!matches(request) || requested !in suspended..revision || retiring || isTerminal ||
+                actionInFlight || continuation != null || quizAdvancePending ||
+                mode != AndroidRecoverySession.Mode.CREATE || phase !in setOf("wordsReady", "quizReady", "backupConfirmed", "backupExhausted"))
+                throw VaultFailure(VaultFailureCode.CANCELLED)
+            admitted()
+            displayAwaitingBorrow = true
+            if (phase == "wordsReady") quizProtected = false
+            continuation = completion; actionInFlight = true
+            phase = "nativeFlow"
+            backupAction?.invoke("resumeDisplay") ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+            return
+        }
         if (credentialRewound) {
             if (!matches(request) || request.revision != revision || phase != "nativeFlow" || retiring ||
                 request.action != null || request.method == null ||
@@ -239,6 +283,7 @@ internal class SetupFlowOwner(
             continuation = completion
             phase = "nativeFlow"
             revision++
+            if (!reportCurrentPhase()) return
             startNative?.invoke(method, request.useBiometrics)
             return
         }
@@ -259,6 +304,7 @@ internal class SetupFlowOwner(
             phase = "nativeFlow"
             revision++
         }
+        if (!reportCurrentPhase()) return
         backupAction?.invoke(checkNotNull(public.action))
     }
 
@@ -312,11 +358,14 @@ internal class SetupFlowOwner(
             quizRound = round; quizTriesLeft = triesLeft; quizReadAnswered = false
         }
         phase = next.wire
+        suspendedRevision = null
+        suspendedDisplay = null
         revision = Math.addExact(revision, 1)
         if (next in setOf(SetupBackupPhase.CONFIRMED, SetupBackupPhase.EXHAUSTED)) quizProtected = false
         publicNotice = if (biometricLater) "later" else "none"
         actionInFlight = false
         if (next == SetupBackupPhase.SAVING) savingRevision = revision
+        if (!reportCurrentPhase()) return
         val callback = continuation
         beforeReply(snapshot())
         continuation = null

@@ -1,5 +1,11 @@
 //! Shared mobile request owner and separate JSON/direct-native boundaries.
 
+#[cfg(all(
+    feature = "native-test-isolation",
+    not(all(target_os = "ios", target_abi = "sim"))
+))]
+compile_error!("native-test-isolation is restricted to the iOS Simulator test host");
+
 mod address_api;
 mod branch_admission;
 mod display;
@@ -53,20 +59,30 @@ pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_
 pub use vault_api::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,
     vault_custody_create, vault_custody_dictionary, vault_custody_network_status,
-    vault_custody_quiz_begin, vault_custody_quiz_choose, vault_custody_quiz_return,
-    vault_custody_render_account, vault_custody_restore, vault_custody_validate,
-    vault_custody_words,
+    vault_custody_quiz_begin, vault_custody_quiz_choose, vault_custody_quiz_resume,
+    vault_custody_quiz_return, vault_custody_render_account, vault_custody_restore,
+    vault_custody_validate, vault_custody_words,
+};
+pub use viewing_api::private_work::{
+    VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_CREDENTIAL, VAULT_WORK_PHASE_PRIVATE,
+    VAULT_WORK_PHASE_RETAINED, VAULT_WORK_RETIRE_BACKGROUND, VAULT_WORK_RETIRE_INACTIVE,
+    VAULT_WORK_RETIRE_LOCK, VAULT_WORK_SECRET_REVEAL, VAULT_WORK_SETUP, VAULT_WORK_SIGNING_ROUND,
+    VAULT_WORK_UNIFIED_SCAN, vault_work_begin, vault_work_end, vault_work_fault, vault_work_faults,
+    vault_work_pending, vault_work_phase, vault_work_retirement,
 };
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
-    VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
-    VaultPassphraseContextStateResult, VaultViewingInstallResult,
-    vault_custody_passphrase_context_prepare, vault_custody_viewing_install_prepare,
-    vault_passphrase_context_begin, vault_passphrase_context_cancel,
-    vault_passphrase_context_close_begin, vault_passphrase_context_close_commit,
-    vault_passphrase_context_commit, vault_passphrase_context_status,
-    vault_passphrase_context_submit, vault_viewing_install_begin, vault_viewing_install_cancel,
-    vault_viewing_install_commit, vault_viewing_invalidate, vault_viewing_status,
+    VaultAutoLockResult, VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
+    VaultPassphraseContextStateResult, VaultPrivacyCoverResult, VaultSessionSnapshotResult,
+    VaultSessionTransitionResult, VaultViewingInstallResult, VaultWalletContextCheckResult,
+    vault_auto_lock_event, vault_custody_passphrase_context_prepare,
+    vault_custody_viewing_install_prepare, vault_passphrase_context_begin,
+    vault_passphrase_context_cancel, vault_passphrase_context_close_begin,
+    vault_passphrase_context_close_commit, vault_passphrase_context_commit,
+    vault_passphrase_context_status, vault_passphrase_context_submit, vault_privacy_transition,
+    vault_session_snapshot, vault_session_transition, vault_viewing_install_begin,
+    vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
+    vault_viewing_status, vault_wallet_context_check,
 };
 pub use wallet_api::vault_wallet_call;
 

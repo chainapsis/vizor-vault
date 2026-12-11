@@ -32,8 +32,9 @@ void main() {
         AppController controller(MemoryVaultService vault) => AppController(
           VaultController(CustodyObservationNative()),
           vaultService: vault,
+
           networkService: RemovalNetworkService(),
-          passphraseService: PassphraseFake()
+          passphraseService: PassphraseFake(sessions: vault.sessions)
             ..selected = WalletContextKind.base,
         );
         Widget host(AppController app) => MaterialApp(

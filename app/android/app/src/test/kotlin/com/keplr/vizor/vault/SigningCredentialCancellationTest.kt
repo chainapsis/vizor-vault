@@ -54,7 +54,8 @@ class SigningCredentialCancellationTest {
             } as VaultProtectedStore
         }, AndroidRustAdmission(), scheduler,
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session read") } as VaultNativeSessions,
+                arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session read") } as VaultNativeSessions,
             { storage }, {}, nativeAccess = native, passcodePresenter = AndroidWalletPasscodePresenter(),
             biometricPresenter = object : WalletBiometricPresenter {
                 override fun captureSigningAuthorization() = WalletSigningAuthorization(
@@ -87,7 +88,7 @@ class SigningCredentialCancellationTest {
             scheduler.drain()
         }
 
-        private fun newChild(digit: String) = CredentialOperationOwner(digit.repeat(64), steps::add,
+        private fun newChild(digit: String) = CredentialOperationOwner(PrivateWorkEffects { TestPrivateWork() }, digit.repeat(64), steps::add,
             { foreground }, { foreground }, {}, { _, _ -> }, {})
 
         fun finish() {

@@ -339,6 +339,9 @@ internal class QrCameraView(
     override fun republishTorch() {
         if (Looper.myLooper() != Looper.getMainLooper() || closed || disposed) return
         lastTorchState = null
+        // The first STREAMING update may have arrived behind the global cover.
+        // Recheck its current native owner before restoring preview/torch metadata.
+        previewView.previewStreamState.value?.let(::previewStreamChanged)
         publishTorchState()
     }
 

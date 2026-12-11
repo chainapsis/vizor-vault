@@ -24,21 +24,9 @@ internal fun releaseWalletFlowNative(
             pause(10)
             walletLocked = runCatching(lockWallet).getOrDefault(false)
         }
-        if (walletLocked) AndroidViewingBootstrapState.removed()
     }
     if (!authorizationReleased || !walletLocked) throw VaultFailure(VaultFailureCode.STORAGE)
 }.also { authorization.fill(0) }
-
-internal fun publishWalletFlowBootstrapOutcome(
-    purpose: Int,
-    outcome: Result<Unit>,
-) {
-    if (purpose != 1) return
-    if (outcome.isSuccess) AndroidViewingBootstrapState.ready()
-    else if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) {
-        AndroidViewingBootstrapState.invalidated()
-    }
-}
 
 internal fun releaseWalletFlowAuthorization(
     authorization: ByteArray,
@@ -296,7 +284,6 @@ internal class AndroidWalletFlow(
                     if (cleared.isSuccess && (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE)
                         Result.success(Unit)
                     else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
-                publishWalletFlowBootstrapOutcome(purpose, outcome)
                 completion(outcome)
                 val callbacks = waiters.toList()
                 waiters.clear()

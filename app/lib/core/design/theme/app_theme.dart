@@ -252,7 +252,7 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(VaultSizing.primaryAction),
         shape: const StadiumBorder(),
-        textStyle: VaultType.action.copyWith(fontFamily: type.body.fontFamily),
+        textStyle: type.headline,
       ).copyWith(animationDuration: VaultMotion.feedback),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(

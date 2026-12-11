@@ -93,14 +93,6 @@ internal fun vaultLauncherIntent(component: ComponentName): Intent = Intent(Inte
     addCategory(Intent.CATEGORY_LAUNCHER)
 }
 
-private val walletSelectionRetirementEpoch = java.util.concurrent.atomic.AtomicLong(0)
-
-internal fun nextWalletSelectionRetiredEvent(): Map<String, Any> {
-    val epoch = walletSelectionRetirementEpoch.incrementAndGet()
-    check(epoch > 0)
-    return linkedMapOf<String, Any>("version" to 1, "epoch" to epoch)
-}
-
 internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (code) {
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
@@ -222,17 +214,63 @@ open class MainActivity : FlutterActivity() {
         var pendingFinish: Boolean? = null
         var credential: CredentialOperationOwner? = null
     }
-    private var walletDataContext: Pair<String, WalletContext>? = null
+    internal var sessionPresentationDriver: SessionPresentationDriver = RustSessionPresentationDriver
     @Volatile private var nativeScope: NativeScope? = null
     private fun reserveScope(kind: ScopeKind, id: String, preserveSetupInterruption: Boolean = false): NativeScope {
-        AndroidWalletLockAdmission.process.requireAdmission()
+        sessionSelection.requireAdmission()
         if (nativeScope != null) throw VaultFailure(VaultFailureCode.BUSY)
         if (!preserveSetupInterruption) pendingSetupInterruption = null
         val generation = ScanCaptureRootGeneration.next()
         return NativeScope(kind, id, AndroidVaultStorageGate.process.reserveOwner(), generation).also {
             nativeScope = it
+            val workKind = when (kind) {
+                ScopeKind.SHARED_SPEND -> RustPrivateWork.SIGNING_ROUND
+                ScopeKind.UNIFIED -> RustPrivateWork.UNIFIED_SCAN
+                ScopeKind.ACCOUNT, ScopeKind.PHRASE -> RustPrivateWork.CREDENTIAL
+                // Empty-store bootstrap Lock must finish before the new setup registration.
+                ScopeKind.RECOVERY -> null
+                ScopeKind.ADDRESS -> RustPrivateWork.ADDRESS_SCAN
+                ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> RustPrivateWork.CREDENTIAL
+                else -> null
+            }
+            if (workKind != null && bindScopeWork(it, workKind) == null) {
+                it.owner.close()
+                if (nativeScope === it) nativeScope = null
+                throw VaultFailure(VaultFailureCode.BUSY)
+            }
         }
     }
+    private fun bindScopeWork(scope: NativeScope, workKind: Int): PrivateWorkRegistration? =
+        privateWorkEffects.bind(workKind, scope.owner,
+                dispatch = { task -> runOnUiThread { task() } },
+                protect = { appPrivacyCover.protectForOsTransition() },
+                retire = { reason -> if (nativeScope === scope) when (scope.kind) {
+                    ScopeKind.RECOVERY -> {
+                        val parent = setupFlow?.takeIf { _ -> setupScope === scope }
+                        if (parent == null) finishScope(scope, reason != PrivateWorkRetirement.UNKNOWN)
+                        else parent.cancel(if (reason == PrivateWorkRetirement.UNKNOWN) VaultFailureCode.STORAGE
+                            else VaultFailureCode.RECOVERY_INTERRUPTED)
+                    }
+                    ScopeKind.ACCOUNT -> {
+                        coverAccountDisplay()
+                        qrPresentation.revoke(scope.id)
+                        accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to scope.id))
+                        if (accountRevealId == scope.id) {
+                            accountRevealId = null
+                            nativeVault.cancel { cleanup -> finishScope(scope, cleanup.isSuccess) }
+                        }
+                    }
+                    ScopeKind.PHRASE -> wordDisplay?.interrupt()
+                    ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> {
+                        scope.credential?.retire(if (reason == PrivateWorkRetirement.LOCK) "lock" else "background")
+                        if (scope.kind == ScopeKind.WALLET) {
+                            walletFlow?.close()
+                            if (biometricConfiguration?.scope === scope) cancelBiometricConfigurationForLifecycle()
+                        } else if (scope.kind == ScopeKind.PASSPHRASE) extraWordInput?.close()
+                    }
+                    else -> interruptScanOwners()
+                } })
+
     private fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
         if (nativeScope !== scope) { runCatching(delivery); return }
         val capture = currentCapture?.takeIf { it.source.rootGeneration == scope.captureRootGeneration }
@@ -267,7 +305,12 @@ open class MainActivity : FlutterActivity() {
         // both this owner and its scope must be released before that callback.
         if (!verified) scope.owner.abandon() else scope.owner.close()
         if (nativeScope === scope) nativeScope = null
-        runCatching(delivery)
+        val work = scope.owner.privateWork
+        if (work == null) runCatching(delivery)
+        else work.whenEnded { clean ->
+            if (!clean) appPrivacyCover.protectForOsTransition()
+            runCatching(delivery)
+        }
     }
     private fun finishScope(kind: ScopeKind, id: String, verified: Boolean, delivery: () -> Unit) {
         val scope = nativeScope?.takeIf { it.kind == kind && it.id == id }
@@ -278,9 +321,8 @@ open class MainActivity : FlutterActivity() {
         "phase" to "error", "result" to mapOf("code" to code),
     )
     private val probeExecutor = Executors.newSingleThreadExecutor()
-    internal var lifecycleWalletLock: () -> Boolean = WalletNative::lock
-    internal var lifecycleWalletLockNow: () -> Long = android.os.SystemClock::elapsedRealtime
-    internal var lifecycleWalletLockPause: (Long) -> Unit = Thread::sleep
+    internal var sessionSelection: SessionSelection = AndroidSessionSelection.process
+    internal var privacyTransitionDriver: PrivacyTransitionDriver = RustPrivacyTransitionDriver
     private val presentationStore get() = AndroidVaultPresentationStore(VaultNamespace.directory(
         applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1"))
     private var autoLockOwner: AndroidAutoLockOwner? = null
@@ -318,168 +360,204 @@ open class MainActivity : FlutterActivity() {
             }
         }
     }
-    private val walletLockDraining=java.util.concurrent.atomic.AtomicBoolean(false)
-    private var walletLockTicket: WalletLockAdmission.Ticket? = null
+    // This is a native worker resource, not selected-session authority.
+    private var sessionLockTask: SessionSelection.Lease? = null
+    // Exact executor reply fan-out only; Rust still owns admission and success.
+    private val sessionLockWaiters = mutableMapOf<Long, MutableList<(SessionTransitionResult) -> Unit>>()
+    private var sessionLockReply: Pair<Long, SessionTransitionResult>? = null
     private fun showWalletLockFailureGuidance() {
         launchDrawHold?.close()
-        appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED)
+        appPrivacyCover.safeReturn()
+        if (credentialOperationChannel != null) publishSessionState()
     }
 
-    /** One-way authority notification; OS privacy readiness has its own global owner. */
-    private fun publishWalletRetirement(
-        method: String,
-        retired: Map<String, Any> = nextWalletSelectionRetiredEvent(),
-        publicFramePainted: Boolean = false,
-    ) {
+    private var sessionDeliveryFailed = false
+    private fun sessionDeliveryDidFail() {
+        if (sessionDeliveryFailed) return
+        // Terminal transport binding failure, not a second session authority.
+        // Latch before effects: cleanup can synchronously publish revocations.
+        sessionDeliveryFailed = true
+        AndroidVaultStorageGate.process.block()
+        runCatching { sessionPresentationDriver.snapshot(true) }
+        runCatching { appPrivacyCover.protectForOsTransition() }
+        runCatching { credentialOperations?.transportFailed() }
+        runCatching { retirePrivateForInactivity(preserveNativeVault = false, stopped = true) }
+        runCatching { lockWalletForLifecycle() }
+    }
+    private fun publishSessionState(): Boolean {
+        if (sessionDeliveryFailed) return false
+        val snapshot = runCatching { sessionPresentationDriver.snapshot(custodyFault) }.getOrNull()
+        val delivered = snapshot != null && credentialOperationChannel?.sessionState(snapshot.fields()) == true
+        if (!delivered) sessionDeliveryDidFail()
+        return delivered && !sessionDeliveryFailed
+    }
+
+    private fun publishSessionRetirement(publicFramePainted: Boolean = false) {
         if (!publicFramePainted || !isForeground || appPrivacyCover.held)
-            appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
-        accountChannel?.invokeMethod(method, retired)
+            appPrivacyCover.selectionTransition(selectionRetired = true)
+        if (credentialOperationChannel != null) publishSessionState()
     }
 
     private fun retryWalletLockOnForeground() {
-        if (AndroidWalletLockAdmission.process.isDraining()) lockWalletForLifecycle()
+        if (sessionSelection.isDraining()) lockWalletForLifecycle()
     }
 
     private fun shutdownLifecycleLockOwner() {
-        walletLockTicket?.let { ticket ->
-            if (AndroidWalletLockAdmission.process.abandon(ticket)) {
-                AndroidViewingBootstrapState.invalidated()
+        sessionLockTask?.let(sessionSelection::abandon)
+        sessionLockTask = null
+        probeExecutor.shutdownNow()
+    }
+
+    /** One scheduled executor drives exact Rust steps. Deadline and completion
+     * are Rust facts; no guard or native authority flag survives between polls. */
+    private fun driveSessionLock(
+        lease: SessionSelection.Lease,
+        synchronousFirst: Boolean,
+        completion: (SessionTransitionResult) -> Unit,
+    ) {
+        sessionLockReply?.takeIf { it.first == lease.id }?.let { completion(it.second); return }
+        sessionLockWaiters[lease.id]?.let { it.add(completion); return }
+        sessionLockWaiters[lease.id] = mutableListOf(completion)
+        fun terminal(result: SessionTransitionResult) {
+            if (result.status !in setOf(0, 5, 15)) sessionSelection.failed(lease)
+            runOnUiThread {
+                sessionLockReply = lease.id to result
+                val callbacks = sessionLockWaiters.remove(lease.id).orEmpty()
+                callbacks.forEach { runCatching { it(result) } }
             }
         }
-        walletLockTicket = null
-        probeExecutor.shutdownNow()
+        val first = if (synchronousFirst) sessionSelection.step(lease) else null
+        if (first != null && first.status != 4) { terminal(first); return }
+        try {
+            probeExecutor.execute {
+                val result = runCatching {
+                    var next = first ?: sessionSelection.step(lease)
+                    while (next.status == 4) {
+                        sessionSelection.pause(10)
+                        next = sessionSelection.step(lease)
+                    }
+                    next
+                }.getOrDefault(SessionTransitionResult.unavailable())
+                terminal(result)
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            terminal(SessionTransitionResult.unavailable())
+        }
     }
 
     private fun lockWalletForLifecycle() {
         requestKeepAwake.revokeAll()
         qrPresentation.revokeAll()
-        val admission = AndroidWalletLockAdmission.process
-        val ticket = admission.begin() ?: return
-        val retired = nextWalletSelectionRetiredEvent()
-        runOnUiThread {
-            publishWalletRetirement("walletSelectionRetired", retired)
-        }
-        walletLockDraining.set(true)
-        val locked = try {
-            admission.lockIfCurrent(ticket, lifecycleWalletLock) ?: return
-        } catch (_: Exception) {
-            admission.complete(ticket, false)
-            walletLockDraining.set(true)
-            AndroidViewingBootstrapState.invalidated()
-            runOnUiThread(::showWalletLockFailureGuidance)
-            return
-        }
-        if (locked) {
-            admission.complete(ticket, true)
-            AndroidViewingBootstrapState.removed()
-            walletLockDraining.set(false)
+        val lease = try { sessionSelection.begin() } catch (_: Exception) {
+            runOnUiThread(::showWalletLockFailureGuidance); return
+        } ?: return
+        sessionLockTask = lease
+        runOnUiThread { privateWorkEffects.applyRetirements(); publishSessionRetirement() }
+        driveSessionLock(lease, synchronousFirst = true) { result ->
             runOnUiThread {
-                appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
-            }
-            return
-        }
-        walletLockTicket = ticket
-        try { probeExecutor.execute {
-            val deadline=lifecycleWalletLockNow()+120_000
-            val clean=runCatching{
-                var complete=false
-                while (!complete && lifecycleWalletLockNow() < deadline) {
-                    lifecycleWalletLockPause(10)
-                    complete = admission.lockIfCurrent(ticket, lifecycleWalletLock)
-                        ?: return@runCatching false
-                }
-                complete
-            }.getOrDefault(false)
-            val accepted = admission.complete(ticket, clean)
-            runOnUiThread {
-                if (walletLockTicket === ticket) walletLockTicket = null
-                if (!accepted) return@runOnUiThread
-                if (clean) {
-                    AndroidViewingBootstrapState.removed()
-                    appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
-                }
-                else {
-                    AndroidViewingBootstrapState.invalidated()
+                if (sessionLockTask?.id != lease.id) return@runOnUiThread
+                sessionLockTask = null
+                if (result.status == 0) {
+                    if (sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
+                } else if (result.status != 15) {
                     showWalletLockFailureGuidance()
                 }
-                walletLockDraining.set(!clean)
             }
-        } } catch (_: java.util.concurrent.RejectedExecutionException) {
-            admission.complete(ticket, false)
-            if (walletLockTicket === ticket) walletLockTicket = null
-            walletLockDraining.set(true)
-            AndroidViewingBootstrapState.invalidated()
-            runOnUiThread(::showWalletLockFailureGuidance)
         }
     }
-    /** Explicit Lock settles its request without publishing a self-retirement event. */
+
+    private fun registeredLockResources(): Boolean {
+        val gate = AndroidVaultStorageGate.process
+        val root = gate.currentOwner
+        if (gate.removalPending || gate.hasObservations || cameraPermission.isPending) return false
+        if (root != null && !privateWorkEffects.ownsRoot(root)) return false
+        if (cameraAdmissions.hasOwner && root == null) return false
+        val needsRoot = frozenPreview.hasOwner || nativeVault.isBusy || walletFlow != null ||
+            biometricConfiguration != null || recoveryStarting || setupBeginPending || setupFlow != null ||
+            recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false ||
+            extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null ||
+            sharedSpends.hasOwner || addressScans.hasOwner || addressPrivacyId != null ||
+            unifiedScans.hasOwner || unifiedPrivacyId != null
+        if (needsRoot && root == null) return false
+        return credentialOperations?.hasPrivateWork != true || privateWorkEffects.hasWork
+    }
+
+    /** Explicit Lock joins Rust's executor and each exact native cleanup receipt. */
     private fun lockWalletExplicitly(result: MethodChannel.Result, publicFramePainted: Boolean = false) {
-        val admission = AndroidWalletLockAdmission.process
-        val ticket = admission.begin()
-        if (ticket == null) {
-            result.error("vault_busy", "Wallet lock is unavailable now.", null)
-            return
+        // A completed Rust receipt can outlive its native cleanup. Newly admitted
+        // work needs a new Rust fence rather than joining that earlier receipt.
+        val lease = try { sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork } ?: sessionSelection.begin() } catch (_: Exception) {
+            result.error("vault_storage", "Wallet lock did not complete.", null); return
         }
-        walletLockTicket = ticket
-        val skipPlate = publicFramePainted && isForeground && !appPrivacyCover.held
-        walletLockDraining.set(true)
-        if (!skipPlate) appPrivacyCover.nativeState(AppPrivacyState.LOCK_UNCONFIRMED, selectionRetired = true)
-        fun finished(clean: Boolean) {
-            val accepted = admission.complete(ticket, clean)
-            runOnUiThread {
-                if (walletLockTicket === ticket) walletLockTicket = null
-                if (!accepted) {
-                    result.error("vault_inactive", "Wallet lock was interrupted.", null)
-                } else if (clean) {
-                    walletLockDraining.set(false)
-                    AndroidViewingBootstrapState.removed()
-                    if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(AppPrivacyState.LOCKED)
-                    else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
-                    result.success(mapOf("version" to 1, "status" to "locked"))
-                } else {
-                    walletLockDraining.set(true)
-                    AndroidViewingBootstrapState.invalidated()
+        if (lease == null) {
+            result.error("vault_busy", "Wallet lock is unavailable now.", null); return
+        }
+        sessionLockTask = lease
+        val skipPlate = publicFramePainted && isForeground && !appPrivacyCover.held && !privateWorkEffects.hasWork
+        if (!skipPlate) appPrivacyCover.selectionTransition(selectionRetired = true)
+        var cleanup: Boolean? = null
+        var receipt: SessionTransitionResult? = null
+        var replied = false
+        var deadline: Runnable? = null
+        fun finish() {
+            val closed = receipt ?: return
+            if (replied || closed.status == 0 && cleanup == null) return
+            replied = true
+            deadline?.let(accountHandler::removeCallbacks)
+            val replaced = sessionLockTask != null && sessionLockTask?.id != lease.id
+            if (sessionLockTask?.id == lease.id) sessionLockTask = null
+            if (replaced || closed.status == 15 ||
+                closed.status == 0 && !sessionSelection.current(lease)) {
+                result.error("vault_inactive", "Wallet lock was interrupted.", null); return
+            }
+            if (closed.status == 0 && cleanup == true && !custodyFault) {
+                if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
+                else appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
+                result.success(mapOf("version" to 1, "status" to "locked"))
+            } else {
+                showWalletLockFailureGuidance()
+                result.error(if (closed.status == 5) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
+            }
+        }
+        val expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean -> cleanup = clean; finish() }
+        deadline = Runnable {
+            if (!replied) {
+                expireJoin()
+                if (!replied) {
+                    replied = true
+                    if (sessionLockTask?.id == lease.id) sessionLockTask = null
+                    sessionSelection.failed(lease)
                     showWalletLockFailureGuidance()
                     result.error("vault_storage", "Wallet lock did not complete.", null)
                 }
             }
         }
-        try {
-            probeExecutor.execute {
-                val clean = runCatching {
-                    val deadline = lifecycleWalletLockNow() + 120_000
-                    var locked = admission.lockIfCurrent(ticket, lifecycleWalletLock) ?: false
-                    while (!locked && lifecycleWalletLockNow() < deadline) {
-                        lifecycleWalletLockPause(10)
-                        locked = admission.lockIfCurrent(ticket, lifecycleWalletLock) ?: return@runCatching false
-                    }
-                    locked
-                }.getOrDefault(false)
-                finished(clean)
-            }
-        } catch (_: java.util.concurrent.RejectedExecutionException) { finished(false) }
+        if (!replied) accountHandler.postDelayed(checkNotNull(deadline), 120_000)
+        driveSessionLock(lease, synchronousFirst = false) { closed -> receipt = closed; finish() }
     }
 
     private fun screenIsInteractive(): Boolean =
         AndroidAutoLock.deviceSafe(this)
     private fun cancelCredentialForScreenOff(leavingForeground: Boolean = true) {
         appPrivacyCover.protectForOsTransition()
-        credentialOperations?.retire("lock")
         requestAutoLockImmediately()
         if (leavingForeground || !screenIsInteractive()) isForeground = false
         cameraPermission.background()
         vaultInspectEpoch += 1
         frozenPreview.clearAll()
         qrPresentation.revokeAll()
-        interruptScanOwners()
+        privateWorkEffects.applyRetirements()
+        addressScans.applyRetirements()
+        val capture = currentCapture
+        val scope = nativeScope
+        // Retirement posted the exact stop; preserve its closed/never-started
+        // admission until that resource receipt and root cleanup actually drain.
+        val retainedCapture = scope != null && privateWorkEffects.ownsRoot(scope.owner) &&
+            (capture == null || capture.source.rootGeneration == scope.captureRootGeneration)
+        if (!retainedCapture) cameraAdmissions.invalidate()?.invoke()
         nativeVault.retireForInactivity()
-        walletFlow?.close()
-        interruptSetupFlow()
-        recoveryOwner?.interrupt()
-        wordDisplay?.interrupt()
-        extraWordInput?.close()
-
     }
+
     private val idlePreferences = AndroidIdlePreferenceController(
         { window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
         { enabled ->
@@ -494,6 +572,8 @@ open class MainActivity : FlutterActivity() {
     }
     private val cameraAdmissions = CameraAdmissionRegistry()
     private val rustAdmission = AndroidRustAdmission()
+    internal var privateWorkFactory: (Int) -> PrivateWork = ::RustPrivateWork
+    private val privateWorkEffects = PrivateWorkEffects { privateWorkFactory(it) }
     internal val nativeVault: AndroidVaultCoordinator by lazy { createNativeVault(
         rustAdmission,
         { nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY) },
@@ -508,7 +588,8 @@ open class MainActivity : FlutterActivity() {
         { handle -> rustAdmission.transition { NativeBridge.cancelNativeHandle(handle) } },
         { id, userCancelled -> addressPrivacyId = id; revokeScan("addressScan", id, userCancelled) },
         { coverReviewDisplay() },
-        NativeBridge::signerNetwork,
+        { NativeBridge.signerNetwork() }, RustPrivateWork(RustPrivateWork.ADDRESS_SCAN),
+        { id -> checkNotNull(nativeScope?.takeIf { it.kind == ScopeKind.ADDRESS && it.id == id }?.owner?.privateWork) },
     ) }
     private val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
         SystemVaultScheduler(), nativeVault, { isForeground },
@@ -541,7 +622,9 @@ open class MainActivity : FlutterActivity() {
             }
             override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
                 stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = rustAdmission.transition {
-                addressScans.adoptCandidate(id, lease, address, stop, network).map { adopted ->
+                val parentWork = nativeScope?.takeIf { it.id == id }?.owner?.privateWork
+                    ?: throw VaultFailure(VaultFailureCode.STORAGE)
+                addressScans.adoptCandidate(id, lease, address, stop, network, parentWork).map { adopted ->
                     mapOf("version" to 1, "id" to id, "handle" to adopted.handle,
                         "lifetime" to (adopted.lifetime.channelValue(SystemClock.elapsedRealtime()) ?: throw VaultFailure(VaultFailureCode.EXPIRED)))
                 }
@@ -773,7 +856,7 @@ open class MainActivity : FlutterActivity() {
     private var addressPrivacyId: String? = null
     private var unifiedPrivacyId: String? = null
     private val custodyFault get() = currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
-    private val custodyUnavailable get() = walletFlow != null || biometricConfiguration != null || walletLockDraining.get() || AndroidWalletLockAdmission.process.isDraining() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
+    private val custodyUnavailable get() = walletFlow != null || biometricConfiguration != null || sessionSelection.isDraining() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
     private val custodyBusy get() = frozenPreview.hasOwner || custodyUnavailable || sharedSpends.hasOwner || sharedSpends.hasCleanupFault ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || unifiedScans.hasOwner || unifiedPrivacyId != null
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
@@ -835,7 +918,6 @@ open class MainActivity : FlutterActivity() {
                 val status = rustAdmission.transition { NativeBridge.networkSwitchCommit(checkNotNull(token)) }
                 if (status != 0) throw VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
                 token?.fill(0); token = null
-                AndroidViewingBootstrapState.ready()
             } catch (error: Exception) { terminal = error }
             var released = true
             token?.let { owned ->
@@ -851,7 +933,6 @@ open class MainActivity : FlutterActivity() {
                 if (code in setOf(VaultFailureCode.CUSTODY_CORRUPT, VaultFailureCode.CUSTODY_MISSING,
                         VaultFailureCode.STORAGE, VaultFailureCode.NETWORK_MISMATCH)) {
                     if (NativeBridge.viewingInvalidate() != 0) { scope.owner.block(); released = false }
-                    AndroidViewingBootstrapState.invalidated()
                 }
             }
             finishScope(scope, released) {
@@ -1197,7 +1278,7 @@ open class MainActivity : FlutterActivity() {
                 val captureClosed = cleanup.isSuccess && retireDirectCapture(id)
                 val deliver = {
                     if (cleanup.isFailure) result.error("vault_storage", "Private address closure was not confirmed.", null)
-                    else if (!captureClosed) result.error("vault_storage", "Camera closure was not confirmed.", null)
+                    else if (!captureClosed || scope?.owner?.privateWork?.faulted == true) result.error("vault_storage", "Camera closure was not confirmed.", null)
                     else result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
                 }
                 if (captureClosed) clearScanPrivacy(ScopeKind.ADDRESS, id)
@@ -1386,7 +1467,7 @@ open class MainActivity : FlutterActivity() {
                             return@fold
                         }
                         // Cleared public entry paint may already cover this transfer; OS/fault plates still win.
-                        publishWalletRetirement("walletAdditionRetired", publicFramePainted = painted)
+                        publishSessionRetirement(publicFramePainted = painted)
                         probeExecutor.execute {
                             var transfer = runCatching { beginNativeWalletAddition(::current) }
                             var lockConfirmed = transfer.isSuccess
@@ -1403,12 +1484,10 @@ open class MainActivity : FlutterActivity() {
                             runOnUiThread {
                                 val deliveredCurrent = current()
                                 if (lockConfirmed) {
-                                    AndroidViewingBootstrapState.removed()
-                                    if (painted && transfer.isSuccess && deliveredCurrent && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(AppPrivacyState.LOCKED)
-                                    else appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
+                                    if (painted && transfer.isSuccess && deliveredCurrent && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
+                                    else appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                                 } else {
                                     if (owner.isCurrent) owner.block()
-                                    AndroidViewingBootstrapState.invalidated()
                                     showWalletLockFailureGuidance()
                                 }
                                 // Release the storage owner before publishing a
@@ -1560,7 +1639,10 @@ open class MainActivity : FlutterActivity() {
             val recoveryNative = createRecoveryNative {
                 rustAdmission.dispatch(ownerTicket) { resetNativeOwner() } ?: false
             }
-            val accepted = SetupFlowOwner(request.id, setupBiometricName(), setupBiometricAvailability(),
+            val setupWork = bindScopeWork(scope, RustPrivateWork.SETUP)
+                ?: throw VaultFailure(VaultFailureCode.BUSY)
+            if (!setupWork.phase(PrivateWorkPhase.RETAINED)) throw VaultFailure(VaultFailureCode.INACTIVE)
+            val accepted = SetupFlowOwner(setupWork, request.id, setupBiometricName(), setupBiometricAvailability(),
                 startNative = start@{ method, biometrics ->
                     try {
                         if (credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)
@@ -1570,7 +1652,7 @@ open class MainActivity : FlutterActivity() {
                             return@start
                         }
                         lateinit var overlay: AndroidRecoveryOwner
-                        overlay = AndroidRecoveryOwner(this, {
+                        overlay = AndroidRecoveryOwner(privateWorkEffects, this, {
                             AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
                                 .also { session = it }
                         }, profile, nativeVault, mode = mode,
@@ -1723,8 +1805,16 @@ open class MainActivity : FlutterActivity() {
                     "continueSetupFlow" -> {
                         if (!isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
                         val parent = owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                        if (parent.displaySuspended && request.action != "resumeDisplay") throw VaultFailure(VaultFailureCode.INACTIVE)
                         val scope = setupScope?.takeIf { nativeScope === it && it.owner.isCurrent }
                             ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                        if (request.action == "resumeDisplay") {
+                            if (wordDisplay?.isTerminal == false || wordDisplay?.cleanupUncertain == true ||
+                                parent.quizAdvancePending || recoveryCustodyFault() || !screenIsInteractive() || !nativeWindowFocused)
+                                throw VaultFailure(VaultFailureCode.INACTIVE)
+                            parent.continueFlow(request, result::success)
+                            return
+                        }
                         val admission = result as? CredentialOperationAdmission ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
                         parent.continueFlow(request, result::success, admitted = {
                             scope.credential = admission.admit(
@@ -1781,7 +1871,7 @@ open class MainActivity : FlutterActivity() {
         val request = WordDisplayRequest(parent.id, parent.generation, snapshot["revision"] as Long,
             if (quiz) snapshot["round"] as Int else null)
         lateinit var display: WordDisplayOwner
-        display = WordDisplayOwner(request, engine,
+        display = WordDisplayOwner(privateWorkEffects, request, engine,
             admission = {
                 val current = parent.snapshot()
                 when {
@@ -1793,11 +1883,22 @@ open class MainActivity : FlutterActivity() {
                     else -> null
                 }
             }, read = { reply ->
+                parent.displayReadStarted(request)
+                if (quiz) idlePreferences.beginSecret(parent)
                 if (!quiz) idlePreferences.beginSecret(display)
                 reply(runCatching { if (quiz) overlay.consumePublicQuiz(request) else overlay.consumePublicWords(request) }
                     .onFailure { if (quiz) parent.recordQuizFailure((it as? VaultFailure)?.code) })
             },
             closeNative = { reason, done ->
+                if (reason == WordDisplayEnd.SUSPENDED) {
+                    parent.suspendDisplay()
+                    val clean = runCatching(overlay::suspendDisplay).isSuccess
+                    idlePreferences.endSecret(display)
+                    idlePreferences.endSecret(parent)
+                    done(clean)
+                    if (!clean) parent.cancel(VaultFailureCode.STORAGE)
+                    return@WordDisplayOwner
+                }
                 if (quiz) {
                     // The read's own indices were wiped after synchronous packet encoding.
                     // Do not erase the successor that Rust prepared during choose.
@@ -1867,7 +1968,7 @@ open class MainActivity : FlutterActivity() {
                 parent.protectQuizBeforeWordsRelease(identity)
                 idlePreferences.beginSecret(parent)
                 display.close(WordDisplayEnd.CONTINUED) { clean ->
-                    if (clean && setupFlow === parent && parent.displayFailure(identity) == null) parent.wordsReleased(identity)
+                    if (clean && setupFlow === parent && !parent.isTerminal) parent.wordsReleased(identity)
                     else parent.cancel(VaultFailureCode.STORAGE)
                     reply(WordDisplayReply.Retired(identity, !clean))
                 }
@@ -1880,17 +1981,21 @@ open class MainActivity : FlutterActivity() {
                 parent.beginQuizAdvance(identity)
                 fun advance(clean: Boolean) {
                     try {
-                        if (!clean || setupFlow !== parent || parent.displayFailure(identity) != null || !wordDisplaySafe(engine)) {
-                            if (!clean) parent.cancel(VaultFailureCode.STORAGE)
-                            reject(if (clean) WordDisplayFailure.STALE_READ else WordDisplayFailure.CLEANUP_UNCERTAIN); return
+                        if (!clean) {
+                            parent.cancel(VaultFailureCode.STORAGE)
+                            reject(WordDisplayFailure.CLEANUP_UNCERTAIN); return
                         }
+                        if (setupFlow !== parent) { reject(WordDisplayFailure.STALE_READ); return }
+                        parent.displayFailure(identity)?.let { reject(it); return }
+                        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
                         if (!first) overlay.advancePublicQuiz()
                         // Public publication can synchronously install the global cover and
                         // retire this parent. Never deliver or install its successor after that.
                         if (setupFlow !== parent || parent.isTerminal || nativeScope !== scope ||
-                            !scope.owner.isCurrent || !wordDisplaySafe(engine)) {
+                            !scope.owner.isCurrent) {
                             reject(WordDisplayFailure.STALE_READ); return
                         }
+                        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
                         val snapshot = parent.snapshot()
                         if (snapshot["phase"] == SetupBackupPhase.QUIZ_READY.wire) {
                             installSetupWordDisplay(snapshot, scope, overlay, parent)
@@ -1936,7 +2041,7 @@ open class MainActivity : FlutterActivity() {
         val request = WordDisplayRequest(id)
         var authorized = false
         lateinit var display: WordDisplayOwner
-        display = WordDisplayOwner(request, engine,
+        display = WordDisplayOwner(privateWorkEffects, request, engine,
             admission = {
                 when {
                     nativeScope !== scope || !scope.owner.isCurrent || wordDisplay !== display -> WordDisplayFailure.STALE_READ
@@ -1981,7 +2086,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private val phraseDictionary by lazy { consumeRecoveryDictionary(NativeBridge.vaultDictionary()) }
-    private fun wordDisplaySafe(engine: Any) = credentialFlutterEngine === engine && isForeground &&
+    private fun wordDisplaySafe(engine: Any) = credentialFlutterEngine === engine && isForeground && nativeWindowFocused &&
         screenIsInteractive() && !isDestroyed && !isFinishing && window.decorView.isAttachedToWindow && !appPrivacyCover.held
     private fun awaitPhrasePrivacy(engine: Any, display: WordDisplayOwner, publish: () -> Unit) {
         if (credentialFlutterEngine !== engine || wordDisplay !== display || display.isTerminal)
@@ -1990,13 +2095,14 @@ open class MainActivity : FlutterActivity() {
         phraseAuthorizationReady = {
             if (wordDisplay === display && !display.isTerminal && !custodyFault && wordDisplaySafe(engine)) {
                 phraseAuthorizationReady = null
-                publish()
+                val root = nativeScope?.takeIf { it.kind == ScopeKind.PHRASE && it.id == display.request.id }?.owner
+                if (root?.privateWork?.phase(PrivateWorkPhase.PRIVATE) == true) publish()
             }
         }
         phraseAuthorizationReady?.invoke()
     }
     private fun wordBorrowSettled(clean: Boolean) {
-        if (!clean) appPrivacyCover.nativeState(AppPrivacyState.UNAVAILABLE)
+        if (!clean) appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
         appPrivacyCover.wordBorrowSettled()
     }
     private fun wordDisplayEnd(error: Throwable?): WordDisplayEnd = when ((error as? VaultFailure)?.code) {
@@ -2030,10 +2136,10 @@ open class MainActivity : FlutterActivity() {
         ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffReceiverRegistered = true
-        autoLockOwner = AndroidAutoLock.process(this).also { owner ->
+        autoLockOwner = AndroidAutoLock.process(this, sessionSelection::fence).also { owner ->
             owner.attach(this) {
                 // A resume may already have drained this request synchronously.
-                if (AndroidWalletLockAdmission.process.isDraining()) lockWalletForLifecycle()
+                if (sessionSelection.isDraining()) lockWalletForLifecycle()
                 walletFlow?.close()
             }
             runCatching { AndroidAutoLock.read(presentationStore) }.onFailure { owner.lockImmediately() }
@@ -2086,21 +2192,41 @@ open class MainActivity : FlutterActivity() {
     private var credentialOperationChannel: CredentialOperationChannel? = null
     private var launchDrawHold: LaunchDrawHold? = null
     private var launchInventoryObserved = false
+    private var nativeWindowFocused = true
+    private var transientWordCover = false
+    private fun protectTransientOsCover() {
+        val prior = transientWordCover
+        transientWordCover = screenIsInteractive()
+        try { appPrivacyCover.protectForOsTransition() }
+        finally { transientWordCover = prior }
+    }
     private val appPrivacyCover by lazy {
-        AppPrivacyCover(this, { isForeground && screenIsInteractive() }, {
-            setupFlow?.quizProtected != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
+        AppPrivacyCover(this, { isForeground && nativeWindowFocused && screenIsInteractive() }, {
+            setupFlow?.quizDisplayActive != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
         }, { null },
             {
-                if (setupFlow?.quizProtected == true) interruptSetupFlow()
-                wordDisplay?.takeIf { it.borrowed }?.interrupt()
-            }, { setupFlow?.quizProtected == true || wordDisplay?.borrowed == true },
-            { launchDrawHold?.close() })
+                val parent = setupFlow
+                if (transientWordCover && parent != null && !parent.isTerminal) {
+                    parent.suspendDisplay()
+                    recoveryOwner?.suspendDisplay()
+                    idlePreferences.endSecret(parent)
+                    val display = wordDisplay
+                    if (display?.request?.setup == true) display.close(WordDisplayEnd.SUSPENDED)
+                    else display?.takeIf { it.borrowed }?.interrupt()
+                } else {
+                    if (parent?.quizProtected == true) interruptSetupFlow()
+                    wordDisplay?.takeIf { it.borrowed }?.interrupt()
+                }
+            }, { setupFlow?.quizDisplayActive == true || wordDisplay?.borrowed == true },
+            { launchDrawHold?.close() },
+            driver = privacyTransitionDriver,
+            faulted = { custodyFault })
     }
 
     private fun readyAppPrivacy(engine: Any, tuple: AppPrivacyTuple): CredentialOperationReply {
         // Word/native cleanup may fail after its credential child already settled.
         // Recheck the native fault before accepting any later public-frame proof.
-        if (custodyFault) appPrivacyCover.nativeState(AppPrivacyState.UNAVAILABLE)
+        if (custodyFault) appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
         val wasHeld = appPrivacyCover.held
         val reply = appPrivacyCover.ready(engine, tuple)
         if (reply is CredentialOperationReply.Privacy && reply.status == AppPrivacyReadyStatus.RELEASED) {
@@ -2117,6 +2243,7 @@ open class MainActivity : FlutterActivity() {
         credentialFlutterEngine = flutterEngine
         lateinit var operationTransport: CredentialOperationChannel
         val registry = CredentialOperationRegistry(
+            workEffects = privateWorkEffects,
             safe = { credentialFlutterEngine === flutterEngine && isForeground && screenIsInteractive() && !isDestroyed && !isFinishing },
             protect = { if (credentialFlutterEngine === flutterEngine) appPrivacyCover.protectForOsTransition() },
             revoked = { operation, reason ->
@@ -2127,6 +2254,8 @@ open class MainActivity : FlutterActivity() {
         )
         credentialOperations = registry
         operationTransport = CredentialOperationChannel(flutterEngine.dartExecutor.binaryMessenger, registry,
+            publishSessionState = ::publishSessionState,
+            sessionDeliveryFailed = { if (credentialOperationChannel === operationTransport) sessionDeliveryDidFail() },
             wordInterrupted = {
                 extraWordInput?.close()
                 if (recoveryOwner?.restoreInputActive == true) interruptSetupFlow()
@@ -2160,24 +2289,49 @@ open class MainActivity : FlutterActivity() {
         MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, registry::transportFailed), CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { incoming, originalResult ->
-                val contextual = incoming.method in WalletContextRead.methods
-                val context = if (contextual) rustAdmission.withPolicyBarrier { nativeVault.walletContext() } else null
-                val contextArguments = incoming.arguments as? Map<*, *>
-                val contextId = contextArguments?.get("id") as? String
-                if (contextual && (context == null || contextArguments?.get("contextKind") != context.fields()["kind"] ||
-                    contextArguments?.get("contextGeneration") != context.fields()["generation"] ||
-                    incoming.method !in WalletContextRead.starts && walletDataContext != (contextId to context))) {
-                    originalResult.error("vault_cancelled", "Wallet context changed.", null)
+                if (credentialFlutterEngine !== flutterEngine) {
+                    originalResult.error("vault_inactive", "The host engine changed.", null)
                     return@setMethodCallHandler
                 }
-                val observed = context?.let { WalletContextRead(it) { rustAdmission.withPolicyBarrier { nativeVault.walletContext() } } }
+                if (custodyFault) sessionPresentationDriver.snapshot(true)
+                val metadata = runCatching { sessionContextMetadata(incoming.method, incoming.arguments) }.getOrNull()
+                val admitted = if (metadata == null) null else sessionPresentationDriver.check(1, metadata)
+                if (metadata != null && admitted == null) sessionDeliveryDidFail()
+                if (admitted == null || admitted.status != 0) {
+                    if (admitted?.status == 9) sessionDeliveryDidFail()
+                    val published = publishSessionState()
+                    originalResult.error(if (published) "vault_cancelled" else "vault_storage", "Wallet context changed.", null)
+                    return@setMethodCallHandler
+                }
+                val contextual = admitted.required
+                val contextArguments = incoming.arguments as? Map<*, *>
                 val incoming = if (contextual) MethodCall(incoming.method, contextArguments!! - setOf("contextKind", "contextGeneration")) else incoming
-                fun observeContext(reply: MethodChannel.Result): MethodChannel.Result = observed?.wrap(reply) { value ->
-                    if (incoming.method in WalletContextRead.starts && contextId != null) walletDataContext = contextId to context!!
-                    else if (incoming.method == "acknowledgeSigningScanHidden" && contextId != null && walletDataContext?.first == contextId) {
-                        WalletContextRead.successorOwner(contextId, value)?.let { walletDataContext = it to context!! }
+                fun observeContext(reply: MethodChannel.Result): MethodChannel.Result = object : MethodChannel.Result {
+                    override fun success(value: Any?) {
+                        if (credentialFlutterEngine !== flutterEngine) {
+                            reply.error("vault_inactive", "The host engine changed.", null); return
+                        }
+                        val checked = if (contextual) runCatching { sessionPresentationDriver.check(2,
+                            sessionContextMetadata(incoming.method, contextArguments, value)) }.getOrNull() else admitted
+                        if (contextual && (checked == null || checked.status == 9)) sessionDeliveryDidFail()
+                        if (contextual && (checked == null || checked != admitted)) {
+                            error("vault_context_changed", "Wallet context changed.", null); return
+                        }
+                        if (!publishSessionState()) { reply.error("vault_storage", "Session state is unavailable.", null); return }
+                        reply.success(if (contextual && value is Map<*, *>) value + ("context" to admitted.fields) else value)
                     }
-                } ?: reply
+                    override fun error(code: String, message: String?, details: Any?) {
+                        if (credentialFlutterEngine !== flutterEngine) {
+                            reply.error("vault_inactive", "The host engine changed.", null); return
+                        }
+                        if (publishSessionState()) reply.error(code, message, details)
+                        else reply.error("vault_storage", "Session state is unavailable.", null)
+                    }
+                    override fun notImplemented() {
+                        if (credentialFlutterEngine === flutterEngine) publishSessionState()
+                        reply.notImplemented()
+                    }
+                }
                 val operation = (incoming.arguments as? Map<*, *>)?.get("operation")
                 val converted = incoming.method in CredentialWorkMessenger.starts
                 if (converted && !CredentialOperationProtocol.operation(operation)) {
@@ -2192,7 +2346,7 @@ open class MainActivity : FlutterActivity() {
                             WalletPresentation.read().session else null
                     }, nativeFailure = { code ->
                         if (code in setOf("vault_storage", "vault_custody_missing", "vault_custody_corrupt"))
-                            appPrivacyCover.nativeState(AppPrivacyState.UNAVAILABLE)
+                            appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
                     }, observeCompletion = { observeContext(securityLogObserver.wrap(call, it)) })
                     else observeContext(securityLogObserver.wrap(call, originalResult))
                 AndroidAutoLock.checkBeforeAdmission()
@@ -2438,7 +2592,6 @@ open class MainActivity : FlutterActivity() {
                             else result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
                         }
                     }
-                    "passphraseWalletStatus" -> handlePassphraseWalletStatus(call.arguments, result)
                     "closePassphraseWallet" -> {
                         val arguments = call.arguments as? Map<*, *>
                         val id = arguments?.get("id") as? String
@@ -2558,10 +2711,19 @@ open class MainActivity : FlutterActivity() {
                                     else if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy || storageTicket == null ||
                                         !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket))
                                         result.error("vault_inactive", "Vault inventory was interrupted.", null)
-                                    else if (inventory.state == VaultInventoryState.LOCKED) {
-                                        pendingSetupInterruption = null
-                                        result.success(inventory.wire())
-                                    } else result.success(inventoryWithSetupInterruption(inventory))
+                                    else {
+                                        // Feed the verified OS observation before Dart can
+                                        // complete cold entry under an unknown privacy fact.
+                                        appPrivacyCover.observeInventory(when (inventory.state) {
+                                            VaultInventoryState.EMPTY -> PrivacyInventory.EMPTY
+                                            VaultInventoryState.LOCKED -> PrivacyInventory.OCCUPIED
+                                            else -> PrivacyInventory.UNAVAILABLE
+                                        })
+                                        if (inventory.state == VaultInventoryState.LOCKED) {
+                                            pendingSetupInterruption = null
+                                            result.success(inventory.wire())
+                                        } else result.success(inventoryWithSetupInterruption(inventory))
+                                    }
                                 }
                             }
                         }
@@ -2595,7 +2757,7 @@ open class MainActivity : FlutterActivity() {
                         val painted = PresentationRequest.lockWallet(call.arguments)
                         if (painted == null)
                             result.error("invalid_argument", "Invalid wallet lock request.", null)
-                        else if (!isForeground || custodyBusy || custodyFault)
+                        else if (!isForeground || custodyFault || !registeredLockResources())
                             result.error("vault_busy", "Wallet lock is unavailable now.", null)
                         else lockWalletExplicitly(result, painted)
                     }
@@ -2778,7 +2940,8 @@ open class MainActivity : FlutterActivity() {
         }
         accountObservation?.close()
         val observation = AccountRevealObservationOwner(id, engine, {
-            nativeScope === scope && scope.owner.isCurrent && accountDisplayId == id && !custodyFault
+            nativeScope === scope && scope.owner.isCurrent && scope.owner.privateWork?.live == true &&
+                accountDisplayId == id && !custodyFault
         })
         accountObservation = observation
         scope.committed = true
@@ -2809,6 +2972,8 @@ open class MainActivity : FlutterActivity() {
             val accepted = completion.getOrThrow()
             val lifetime = accepted.second
             val display = runCatching {
+                if (scope.owner.privateWork?.phase(PrivateWorkPhase.PRIVATE) != true)
+                    throw VaultFailure(VaultFailureCode.CANCELLED)
                 if (!isForeground) throw VaultFailure(VaultFailureCode.CANCELLED)
                 lifetime.failure(SystemClock.elapsedRealtime())?.let { throw VaultFailure(it) }
                 accepted.first ?: throw VaultFailure(VaultFailureCode.NATIVE)
@@ -2872,10 +3037,10 @@ open class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         homePresentationEffects?.resume()
-        AndroidAutoLock.checkBeforeAdmission()
+        autoLockOwner?.checkBeforeAdmission(AutoLockEvent.ACTIVE)
         if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
         isForeground = true
-        appPrivacyCover.safeReturn()
+        protectTransientOsCover()
         credentialOperations?.resume()
         recoveryOwner?.resume()
         retryWalletLockOnForeground()
@@ -2888,12 +3053,6 @@ open class MainActivity : FlutterActivity() {
         // A retained review, scan or input owner keeps custody busy; otherwise
         // reset the idle generic session.
         if (!cameraPermissionReturn && !custodyBusy) resetNativeSession()
-    }
-
-    /** Transient inactivity: unified scans, their selected owner and signing rounds stay behind the cover. */
-    private fun interruptTransientScanOwners() {
-        requestKeepAwake.revokeAll()
-        if (!unifiedScans.hasOwner) addressScans.interrupt()
     }
 
     private fun interruptScanOwners(preserveShared: Boolean = false) {
@@ -2909,6 +3068,9 @@ open class MainActivity : FlutterActivity() {
     override fun onPause() {
         launchDrawHold?.close()
         homePresentationEffects?.pause()
+        protectTransientOsCover()
+        isForeground = false
+        autoLockOwner?.pause()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
         if (!cameraPermissionTransition) cameraPermission.background()
         retirePrivateForInactivity(cameraPermissionTransition, stopped = false)
@@ -2916,58 +3078,39 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        appPrivacyCover.protectForOsTransition()
+        autoLockOwner?.stop(this)
         retirePrivateForInactivity(preserveNativeVault = false, stopped = true)
         cameraPermission.background()
-        autoLockOwner?.stop(this)
         super.onStop()
     }
 
     private fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) {
-        appPrivacyCover.protectForOsTransition()
-        // Transient inactivity: covered but not stopped, and the screen is on and unlocked.
-        // See docs/SECURITY.md#transient-inactivity.
-        val transient = !stopped && !custodyFault && screenIsInteractive()
-        val retainedParent = walletFlow?.hasRetainedCredentialCheckpoint == true ||
-            setupFlow?.isTerminal == false && nativeScope === setupScope && setupScope?.owner?.isCurrent == true
-        if (transient && (credentialOperations?.hasPrivateWork == true || retainedParent) &&
-            recoveryOwner?.restoreInputActive != true && wordDisplay?.borrowed != true && setupFlow?.quizProtected != true && extraWordInput?.hasWork != true) {
-            isForeground = false
-            frozenPreview.clearAll()
-            requestKeepAwake.revokeAll()
-            qrPresentation.revokeAll()
-            cameraAdmissions.invalidate()?.invoke()
-            return
-        }
-        if (stopped) credentialOperations?.retire("background")
-        frozenPreview.clearAll()
+        if (!stopped) protectTransientOsCover() else appPrivacyCover.protectForOsTransition()
         isForeground = false
-        cancelBiometricConfigurationForLifecycle()
-        if (!screenIsInteractive()) cancelCredentialForScreenOff()
-        if (!preserveNativeVault) {
-            vaultInspectEpoch += 1
-            walletFlow?.close()
-        }
+        frozenPreview.clearAll()
+        requestKeepAwake.revokeAll()
         qrPresentation.revokeAll()
-        val ownedReview = sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
-        if (transient) interruptTransientScanOwners() else interruptScanOwners()
-        accountDisplayId?.let { id ->
-            coverAccountDisplay()
-            if (!stopped) accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
-        }
-        interruptSetupFlow()
-        recoveryOwner?.interrupt()
-        wordDisplay?.interrupt()
-        // Flutter discards typed extra words; transient inactivity keeps the entry capability.
-        if (!transient) extraWordInput?.close()
-        if (!preserveNativeVault) {
+        if (!screenIsInteractive()) cancelCredentialForScreenOff()
+        privateWorkEffects.applyRetirements()
+        addressScans.applyRetirements()
+        // Rust reports which exact owners remain live. Native only pauses their
+        // OS resources and keeps their original cleanup owners.
+        val liveWork = privateWorkEffects.hasLiveWork
+        if (!liveWork) cancelBiometricConfigurationForLifecycle()
+        if (!preserveNativeVault && !liveWork) {
+            vaultInspectEpoch += 1
             if (stopped) nativeVault.stop() else nativeVault.pause()
         }
-        // A retained scan keeps its camera admission; frame intake stays closed until foreground.
-        val retainedCamera = unifiedScans.hasOwner || transient && sharedSpends.hasOwner
-        if (retainedCamera) currentCapture?.pauseTorch()
+        val capture = currentCapture
+        val scope = nativeScope
+        // Retired work still owns its exact stopped/never-started receipt until
+        // cleanup drains. Clearing admission here can erase a queued stop's proof.
+        val retainedCapture = scope != null && privateWorkEffects.ownsRoot(scope.owner) &&
+            (capture == null || capture.source.rootGeneration == scope.captureRootGeneration)
+        if (retainedCapture) capture?.pauseTorch()
         else cameraAdmissions.invalidate()?.invoke()
-        if (!ownedReview && !preserveNativeVault) resetNativeSession()
-    }
+        if (!liveWork && nativeScope == null && !preserveNativeVault) resetNativeSession()    }
 
     /**
      * A focus-only interval, such as a notification shade that does not pause the
@@ -2975,7 +3118,11 @@ open class MainActivity : FlutterActivity() {
      * transient inactivity and report its state when focus returns.
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) currentCapture?.pauseTorch()
+        nativeWindowFocused = hasFocus
+        if (!hasFocus) {
+            currentCapture?.pauseTorch()
+            protectTransientOsCover()
+        } else if (setupFlow?.displaySuspended == true) protectTransientOsCover()
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) currentCapture?.republishTorch()
     }
@@ -2985,14 +3132,13 @@ open class MainActivity : FlutterActivity() {
             super.onUserLeaveHint()
             return
         }
-        appPrivacyCover.protectForOsTransition()
-        credentialOperations?.retire("background")
+        protectTransientOsCover()
         isForeground = false
-        interruptSetupFlow()
         cameraPermission.background()
-        vaultInspectEpoch += 1
         frozenPreview.clearAll()
-        walletFlow?.close()
+        requestKeepAwake.revokeAll()
+        qrPresentation.revokeAll()
+        // onPause/onStop report the actual OS event to Rust.
         super.onUserLeaveHint()
     }
 
@@ -3513,18 +3659,6 @@ open class MainActivity : FlutterActivity() {
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
 
-    internal fun handlePassphraseWalletStatus(arguments: Any?, result: MethodChannel.Result) {
-        val request = arguments as? Map<*, *>
-        if (request == null || request.size != 1 || request["version"] != 1) {
-            result.error("invalid_argument", "Invalid hidden vault status request.", null)
-        } else {
-            // Context status is an observation. Serialize it with mutations
-            // without invalidating the completed entry's unchanged selection.
-            val context = rustAdmission.withPolicyBarrier { nativeVault.walletContext() }
-            result.success(mapOf("version" to 1) + (context?.fields() ?: mapOf("kind" to "unavailable", "generation" to "0")))
-        }
-    }
-
     private fun readPresentation(result:MethodChannel.Result) {
         if(!isForeground||custodyFault||custodyBusy){result.error("vault_inactive","Account name is unavailable now.",null);return}
         try {
@@ -3872,7 +4006,7 @@ open class MainActivity : FlutterActivity() {
 
     private fun inspectVaultWithViewing(result: MethodChannel.Result) {
         if (custodyFault) {
-            appPrivacyCover.nativeState(AppPrivacyState.UNAVAILABLE)
+            appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
             result.error("vault_storage", "Custody cleanup was not confirmed.", null)
             return
         }
@@ -3897,8 +4031,8 @@ open class MainActivity : FlutterActivity() {
                 }
                 if (inventory.state != VaultInventoryState.LOCKED) {
                     launchInventoryObserved = true
-                    appPrivacyCover.nativeState(if (inventory.state == VaultInventoryState.EMPTY)
-                        AppPrivacyState.EMPTY else AppPrivacyState.UNAVAILABLE)
+                    appPrivacyCover.observeInventory(if (inventory.state == VaultInventoryState.EMPTY)
+                        PrivacyInventory.EMPTY else PrivacyInventory.UNAVAILABLE)
                     result.success(VaultInspectContract.observed(inventory))
                     return@runOnUiThread
                 }
@@ -3906,12 +4040,12 @@ open class MainActivity : FlutterActivity() {
                 launchInventoryObserved = true
                 when (nativeEntry.first) {
                     VaultInspectContract.NativeEntry.OPENED -> {
-                        appPrivacyCover.observeOperationSettlement(AppPrivacyState.OPEN)
+                        appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
                         result.success(VaultInspectContract.opened(inventory))
                         return@runOnUiThread
                     }
                     VaultInspectContract.NativeEntry.UNAVAILABLE -> {
-                        appPrivacyCover.nativeState(AppPrivacyState.UNAVAILABLE)
+                        appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
                         result.error(vaultChannelCode(checkNotNull(nativeEntry.second)),
                             "Vault inspection did not complete.", null)
                         return@runOnUiThread
@@ -3924,7 +4058,7 @@ open class MainActivity : FlutterActivity() {
                     }
                     VaultInspectContract.NativeEntry.UNLOCK -> Unit
                 }
-                appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
+                appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                 presentVaultInspectUnlock(requestEpoch, result)
             }
         }
@@ -3938,7 +4072,7 @@ open class MainActivity : FlutterActivity() {
         return VaultInspectContract.nativeEntry(
             viewingFailure,
             selectedWalletReady,
-            AndroidWalletLockAdmission.process.isDraining(),
+            sessionSelection.isDraining(),
         ) to viewingFailure
     }
 
@@ -3964,7 +4098,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun presentVaultInspectUnlockNow(requestEpoch: Long, result: MethodChannel.Result) {
-        appPrivacyCover.nativeState(AppPrivacyState.LOCKED)
+        appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
         presentWalletAction(1, admission = result as? CredentialOperationAdmission) { outcome ->
             if (requestEpoch != vaultInspectEpoch) {
                 result.error("vault_inactive", "Vault inspection was interrupted.", null)
@@ -3993,7 +4127,7 @@ open class MainActivity : FlutterActivity() {
                             refreshedEntry != VaultInspectContract.NativeEntry.OPENED) {
                             result.error("vault_unavailable", "Vault inspection did not complete.", null)
                         } else {
-                            appPrivacyCover.nativeState(AppPrivacyState.OPEN)
+                            appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                             result.success(VaultInspectContract.opened(refreshed))
                         }
                     }

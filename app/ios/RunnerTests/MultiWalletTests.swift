@@ -709,8 +709,7 @@ final class MultiWalletTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(admission: admission)
-    let bridge = NativeBridge(
-      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let session = try store.selectionSession()
     var ticket: UInt64 = 0
     onMain {
@@ -2337,8 +2336,7 @@ final class MultiWalletTests: XCTestCase {
     let admission = IOSRustAdmission()
     let gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(admission: admission, storageGate: gate)
-    let bridge = NativeBridge(
-      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     var failed = false
     walletFiles.testStage = { stage in
       guard case .written = stage, !failed else { return }
@@ -2404,8 +2402,7 @@ final class MultiWalletTests: XCTestCase {
     let admission = IOSRustAdmission()
     let gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(admission: admission, storageGate: gate)
-    let bridge = NativeBridge(
-      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     var replacements = 0
     walletFiles.testStage = { stage in
       guard case .replaced = stage else { return }
@@ -3308,7 +3305,7 @@ final class MultiWalletTests: XCTestCase {
     let locked = expectation(description: "multi-wallet selected cache locked")
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(admission: admission)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission)
     bridge.testMultiWalletBackgroundLock = { locked.fulfill() }
 
     bridge.resetSensitiveState()
@@ -3320,7 +3317,7 @@ final class MultiWalletTests: XCTestCase {
     _ label: String
   ) throws -> (NativeBridge, URL) {
     let admission = IOSRustAdmission()
-    let bridge = NativeBridge(testVault: IOSVaultCoordinator(admission: admission), admission: admission)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(admission: admission), admission: admission)
     let path = FileManager.default.temporaryDirectory
       .appendingPathComponent("background-task-\(label)-\(UUID().uuidString)", isDirectory: true)
     let store = IOSVaultPresentationStore(directory: path)
@@ -3400,7 +3397,7 @@ final class MultiWalletTests: XCTestCase {
     let allowLockToFinish = DispatchSemaphore(value: 0)
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(admission: admission)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission)
     var resumeNotifications = 0
     let resumeObserver = NotificationCenter.default.addObserver(
       forName: NativeBridge.custodyResumed, object: nil, queue: .main
@@ -3435,11 +3432,15 @@ final class MultiWalletTests: XCTestCase {
     let firstAttemptFinished = expectation(description: "timed-out background lock finished")
     let retryFinished = expectation(description: "foreground background-lock retry finished")
     let allowTimeout = DispatchSemaphore(value: 0)
+    let allowRetry = DispatchSemaphore(value: 0)
+    defer { allowTimeout.signal(); allowRetry.signal() }
+    let timeLock = NSLock()
+    var now: TimeInterval = 100
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(admission: admission)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let coordinator = IOSVaultCoordinator(admission: admission,
+      now: { timeLock.lock(); defer { timeLock.unlock() }; return now })
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission)
     var attempts = 0
-    bridge.testMultiWalletBackgroundLockDeadline = { IOSMonotonicClock.now() - 1 }
     bridge.testMultiWalletBackgroundLockDidFinish = {
       if attempts == 1 { firstAttemptFinished.fulfill() }
       else { retryFinished.fulfill() }
@@ -3449,7 +3450,9 @@ final class MultiWalletTests: XCTestCase {
       if attempts == 1 {
         firstAttemptStarted.fulfill()
         _ = allowTimeout.wait(timeout: .now() + 1)
-        throw IOSVaultFailure.busy
+        timeLock.lock(); now = 221; timeLock.unlock()
+      } else {
+        _ = allowRetry.wait(timeout: .now() + 1)
       }
     }
 
@@ -3460,10 +3463,11 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [firstAttemptFinished], timeout: 1)
     onMain {
       XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending,
-        "A timed-out keyless drain must retain its local admission fence")
+        "A timed-out keyless drain must retain its Rust admission fence")
       XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault,
-        "A command-6 timeout cannot latch a global custody storage fault")
+        "Rust attempt expiry cannot latch a global custody storage fault")
     }
+    allowRetry.signal()
     wait(for: [retryFinished], timeout: 1)
     onMain {
       XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
@@ -4225,8 +4229,7 @@ final class MultiWalletTests: XCTestCase {
     let gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(admission: admission, storageGate: gate)
     XCTAssertFalse(gate.hasCleanupFault)
-    let bridge = NativeBridge(
-      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     var writes = 0
     walletFiles.testStage = { stage in
       guard case .written = stage else { return }
