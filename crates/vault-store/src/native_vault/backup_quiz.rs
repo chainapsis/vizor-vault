@@ -45,7 +45,10 @@ pub(super) struct BackupQuiz {
     generation: u64,
     // One set per word position for this exact draft, including Show again.
     // Drawing new distractors would disclose the answer by set intersection.
-    choices: [Option<Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>>; WORD_COUNT],
+    // Keep secret indices in a stable allocation: moving/taking the draft must
+    // not leave an inline answer bank in its old owner slot. Each populated
+    // entry is erased in this allocation before the box is released.
+    choices: Box<[Option<Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>>; WORD_COUNT]>,
 }
 
 impl BackupQuiz {
