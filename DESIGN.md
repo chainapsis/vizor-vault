@@ -28,6 +28,13 @@ colors:
   warn-soft: "#FBF1D6"
   danger: "#AB40BF"
   danger-soft: "#F6ECF9"
+  danger-ink: "#772E89"
+  information-accent: "#A83861"
+  destructive-button-fill: "#772E89"
+  destructive-button-pressed-fill: "#5E2673"
+  on-destructive-button: "#E6C5EC"
+  destructive-focus: "#9338A7"
+  camera-verifying-scrim: "#000000B3"
 typography:
   display-large: {fontFamily: Young Serif, fontSize: 48px, lineHeight: 52px, fontWeight: 500, letterSpacing: -1px}
   display: {fontFamily: Young Serif, fontSize: 36px, lineHeight: 40px, fontWeight: 500, letterSpacing: -0.7px}
@@ -96,13 +103,25 @@ Use the product contracts for verified facts, custody and QR behavior.
 
 ## Colors
 
-`VaultColors` in `app/lib/core/design/theme/tokens.dart` owns the color roles.
-The Material `ColorScheme` is derived from it: `error` uses `danger` and
-`tertiary` uses `ok`. There is no separate Material palette. Operational
-`dangerInk`, `informationAccent`, destructive-button finishes and focus ink,
-and `cameraVerifyingScrim` retain the app's existing values. These are app-specific
-roles, distinct from the prototype palette; keep their values unchanged when
-moving a consumer to the shared source.
+`VaultColors` in `app/lib/core/design/theme/tokens.dart` owns Flutter's color
+roles. Flutter's Material `ColorScheme` is derived from it: `error` uses
+`danger` and `tertiary` uses `ok`, with no separate Flutter Material palette.
+Operational `dangerInk`, `informationAccent`, destructive-button finishes and
+focus ink, and `cameraVerifyingScrim` retain the app's existing values. Their
+exact light values are in the front matter and dark values in the table below.
+These are app-specific roles; light `informationAccent` reuses the prototype's
+`VizorCrimson.p300Light`, also used by `accent` and `accentInk`. The other retained
+values do not equal a complete prototype color token. Light `dangerInk` shares
+the app's `destructiveButtonFill` value. `destructiveFocus` shares the RGB of
+light `dangerWash`, but is opaque rather than its alpha tint. Eight-digit
+front-matter and table values use `#RRGGBBAA`: `cameraVerifyingScrim` is
+`#000000B3`, the same color as Dart's `Color(0xB3000000)`, in both themes.
+
+The native error roles in
+[iOS NativeSecretPresentation.swift](app/ios/Runner/NativeSecretPresentation.swift)
+and [Android NativeVizorPresentation.kt](app/android/app/src/main/kotlin/com/keplr/vizor/vault/NativeVizorPresentation.kt)
+still use `#963E49` in light mode and `#ED9FA7` in dark mode. This Flutter color
+unification does not change those native definitions.
 
 Use the semantic role for its surface and state. Grouped pages lift cards off
 the page ground. Recessed wells hold secondary controls or exact values.
@@ -138,6 +157,10 @@ overlays and pages without an app bar.
 | Caution fill | `#F0BF5E` | Caution ink | `#EFC66E` |
 | On caution | `#141818` | Soft caution | `#3A2E12` |
 | Danger | `#C06ECE` | Soft danger | `#2F133A` |
+| Danger ink | `#C48AD4` | Information accent | `#D9718F` |
+| Destructive button fill | `#772E89` | Pressed destructive button fill | `#5E2673` |
+| On destructive button | `#E6C5EC` | Destructive focus | `#9338A7` |
+| Camera verifying scrim | `#000000B3` | | |
 
 Use the canvas for the launch surface on both platforms (`#F7F7F7` in light
 appearance and `#1B1F1F` in dark). iOS uses `VaultLaunchGround` in the launch
