@@ -838,6 +838,56 @@ void main() {
     });
   }
 
+  testWidgets('an Android finish refused for an unowned key shows its cause', (
+    tester,
+  ) async {
+    // After admission Android's credential reply is closed to
+    // vault_unavailable, and the round then closes. Only the coded error
+    // event, sent before the round closes, names the cause.
+    final service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {
+        ..._review(),
+        'operation_id': id,
+        'review_binding': sharedSpendFixtureHandle,
+      },
+    );
+    service.onFinish = (id, _) async {
+      service.emitError(id, 'pq_transparent_not_owned');
+      service.emitRevoked(id);
+      await Future<void>.value();
+      throw const NativeFailure('vault_unavailable');
+    };
+    service.installChannel();
+    final controller = SharedRequestController(
+      service,
+      expectedNetwork: SpendNetwork.testnet,
+      camera: _AllowedCamera(),
+      waitForHiddenFrame: () async {},
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    Future<void> frames() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    await controller.start();
+    service.emitScanReady(controller.operationId!);
+    await frames();
+    unawaited(controller.approve());
+    await frames();
+    expect(controller.response, isNull);
+    expect(
+      controller.message,
+      SharedRequestController.quantumStorageNotOwnedMessage,
+    );
+  });
+
   testWidgets(
     'a Quantum storage address the seed does not own ends the request',
     (tester) async {

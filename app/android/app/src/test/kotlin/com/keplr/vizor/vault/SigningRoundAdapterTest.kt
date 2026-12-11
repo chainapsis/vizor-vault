@@ -372,6 +372,20 @@ class SigningRoundAdapterTest {
         assertEquals(VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED, failure.code)
         assertEquals("vault_pq_transparent_not_owned", androidVaultChannelCode(failure.code))
         assertEquals(0, f.native.displays)
+        // After admission the credential reply is closed, so the cause reaches Flutter
+        // only as the round's coded error event, before it closes.
+        val error = f.events.first { it["phase"] == "error" }
+        assertEquals(mapOf("code" to "pq_transparent_not_owned"), error["result"])
+        assertTrue(f.events.indexOf(error) < f.events.indexOfFirst { it["phase"] == "revoked" })
+    }
+
+    @Test fun aCancelledFinishPublishesNoErrorEvent() {
+        val f = Fixture()
+        val review = f.reviewed()
+        f.protected.failure = VaultFailureCode.CANCELLED
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { }
+        f.scheduler.drain()
+        assertTrue(f.events.none { it["phase"] == "error" })
     }
 
     @Test fun hiddenAcknowledgementPreservesNetworkCauseAndOtherFailureCleanup() {

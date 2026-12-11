@@ -507,6 +507,13 @@ internal class AndroidSigningRoundAdapter(
                     } finally { bytes.fill(0) }
                 }
                 if (replied.isFailure) {
+                    // After admission the credential reply is closed, so the cause reaches
+                    // Flutter only as this coded event, as on iOS.
+                    val code = (replied.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+                    if (code != VaultFailureCode.CANCELLED) scheduler.main {
+                        event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to current.id, "phase" to "error",
+                            "result" to mapOf("code" to code.name.lowercase(java.util.Locale.ROOT))))
+                    }
                     terminate(id) { completion(replied) }
                 } else {
                     protected.cancel { cleanup ->
