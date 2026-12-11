@@ -7287,6 +7287,32 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
+  func testAccountPairingStatusThreeIsABindingMismatchThatKeepsViewing() throws {
+    // Export finish and render read no protected record, so Rust's 3 there never means a
+    // record that fails to derive the authorized identity: it is no custody fault.
+    for render in [false, true] {
+      let keychain = SyntheticVaultKeychain()
+      let sessions = FaultVaultSessions()
+      let (coordinator, _, directory) = try actualMultiWalletCoordinator(
+        sessions: sessions, testLegacyKeychain: keychain)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      onMain { coordinator.didBecomeActive() }
+      if render {
+        sessions.pairingRenderOverride = {
+          VaultNativeDisplayResult(
+            status: 3, display: VaultMobileBuffer(data: nil, len: 0), lifetime_kind: 0, remaining_ms: 0)
+        }
+      } else {
+        sessions.pairingExportOverride = {
+          VaultNativeFinishResult(status: 3, response: VaultMobileBuffer(data: nil, len: 0))
+        }
+      }
+      XCTAssertNil(export(coordinator, expected: .bindingMismatch), "render \(render)")
+      XCTAssertEqual(sessions.viewingStatus(), 0, "render \(render): viewing stays installed")
+      XCTAssertFalse(coordinator.hasCleanupFault, "render \(render)")
+    }
+  }
+
   func testExpiringAccountPairingDisclosureKeepsItsOriginalDeadline() throws {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
