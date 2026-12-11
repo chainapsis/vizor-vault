@@ -2,31 +2,17 @@
 //! transaction, and every refusal that one coin cannot show. Each refusal is asserted for
 //! review and, separately, for signing.
 
-use vault_pq::{PqAccount, PqError, PqReview, PqSpend, review, sign};
+use vault_pq::{PqError, PqSpend, review, sign};
 use vault_protocol::{
-    AccountCommitment, NetworkId, RequestId, ReviewHash,
+    NetworkId, RequestId, ReviewHash,
     pq_transparent::{MAX_PQ_PCZT_BYTES, PqTransparentRequest, PqTransparentResponse},
 };
 use vault_test_host::pq_wallet::{
     COIN_VALUE, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned, without_signatures,
 };
 
-const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
-
-fn wallet() -> PqWallet {
-    PqWallet::public("").unwrap()
-}
-
-/// What viewing data says about the wallet's account.
-fn account() -> PqAccount {
-    PqAccount {
-        network: NetworkId::Testnet,
-        commitment: COMMITMENT,
-        seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
-        transparent_account: wallet().account_public_key().unwrap(),
-        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
-    }
-}
+mod common;
+use common::*;
 
 fn request(pczt: &[u8], funding: &[Vec<u8>]) -> PqTransparentRequest {
     let funding: Vec<&[u8]> = funding.iter().map(Vec::as_slice).collect();
@@ -42,10 +28,6 @@ fn request(pczt: &[u8], funding: &[Vec<u8>]) -> PqTransparentRequest {
 
 fn export(unsigned: &Unsigned) -> PqTransparentRequest {
     request(&unsigned.pczt, &unsigned.funding)
-}
-
-fn accept(request: &PqTransparentRequest) -> PqReview {
-    review(account(), request).unwrap()
 }
 
 /// The refusal, which review and signing must agree on.
@@ -83,35 +65,6 @@ fn complete(unsigned: &Unsigned, response: &[u8]) -> Vec<u8> {
         .map(|value| (value.input_index(), value.signature()))
         .collect();
     unsigned.complete(&signatures).unwrap()
-}
-
-fn varint(mut value: u64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    while value >= 0x80 {
-        bytes.push(value as u8 | 0x80);
-        value >>= 7;
-    }
-    bytes.push(value as u8);
-    bytes
-}
-
-fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    let mut at = bytes
-        .windows(from.len())
-        .enumerate()
-        .filter(|(_, window)| *window == from)
-        .map(|(position, _)| position);
-    let position = at.next().expect("pattern present");
-    assert_eq!(at.next(), None, "pattern is unique");
-    [&bytes[..position], to, &bytes[position + from.len()..]].concat()
-}
-
-/// One more zatoshi of fee in the global, which ZIP 374 states explicitly. It is followed
-/// by no burn, Testnet's coin type, no modifiable flag or proprietary field, and the
-/// transparent bundle.
-fn with_fee_plus_one(pczt: &[u8], fee: u64) -> Vec<u8> {
-    let global = |fee| [varint(fee), vec![0, 1, 0, 0, 1]].concat();
-    replace_once(pczt, &global(fee), &global(fee + 1))
 }
 
 #[test]

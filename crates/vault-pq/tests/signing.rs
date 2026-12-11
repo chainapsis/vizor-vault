@@ -3,38 +3,17 @@
 //! ownership claim passes review, which has no seed, and is refused at signing.
 
 use sha2::{Digest as _, Sha256};
-use vault_pq::{PqAccount, PqError, PqOutputKind, PqReview, review, sign};
+use vault_pq::{PqAccount, PqError, PqOutputKind, review, sign};
 use vault_protocol::{
     AccountCommitment, NetworkId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
 use vault_test_host::pq_wallet::{
-    COIN_VALUE, EXPIRY_HEIGHT, Origin, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
+    COIN_VALUE, EXPIRY_HEIGHT, Origin, Output, Payment, Receiver, SEND_VALUE, Unsigned,
 };
 
-const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
-/// Testnet NU8 activation: the earliest expiry a post-quantum request may carry.
-const TESTNET_NU8: u32 = 4_726_000;
-
-fn wallet() -> PqWallet {
-    PqWallet::public("").unwrap()
-}
-
-/// What viewing data says about the wallet's account.
-fn account() -> PqAccount {
-    PqAccount {
-        network: NetworkId::Testnet,
-        commitment: COMMITMENT,
-        seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
-        transparent_account: wallet().account_public_key().unwrap(),
-        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
-    }
-}
-
-/// The same public words with a passphrase: another seed.
-fn other_wallet() -> PqWallet {
-    PqWallet::public("other").unwrap()
-}
+mod common;
+use common::*;
 
 fn request(pczt: &[u8], funding: &[u8]) -> PqTransparentRequest {
     PqTransparentRequest::new(
@@ -49,10 +28,6 @@ fn request(pczt: &[u8], funding: &[u8]) -> PqTransparentRequest {
 
 fn export(unsigned: &Unsigned) -> PqTransparentRequest {
     request(&unsigned.pczt, &unsigned.funding[0])
-}
-
-fn accept(request: &PqTransparentRequest) -> PqReview {
-    review(account(), request).unwrap()
 }
 
 /// The refusal, which review and signing must agree on.
@@ -80,27 +55,6 @@ fn complete(unsigned: &Unsigned, response: &PqTransparentResponse) -> Result<Vec
         .map(|value| (value.input_index(), value.signature()))
         .collect();
     unsigned.complete(&signatures).map_err(|e| e.to_string())
-}
-
-fn varint(mut value: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    while value >= 0x80 {
-        bytes.push(value as u8 | 0x80);
-        value >>= 7;
-    }
-    bytes.push(value as u8);
-    bytes
-}
-
-fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    let mut at = bytes
-        .windows(from.len())
-        .enumerate()
-        .filter(|(_, window)| *window == from)
-        .map(|(position, _)| position);
-    let position = at.next().expect("pattern present");
-    assert_eq!(at.next(), None, "pattern is unique");
-    [&bytes[..position], to, &bytes[position + from.len()..]].concat()
 }
 
 #[test]
@@ -267,8 +221,8 @@ fn missing_and_foreign_input_origins_are_refused() {
     let mut payment = wallet.payment().unwrap();
     payment.inputs[0].origin = Some(with(ours, |o| o.key_index = 7));
     let unsigned = wallet.build(&payment).unwrap();
-    let named = |coin_type, index| {
-        let numbers = [varint(333), varint(coin_type), vec![0, 0], varint(index)];
+    let named = |coin_type: u32, index: u32| {
+        let numbers = [varint(333u32), varint(coin_type), vec![0, 0], varint(index)];
         [ours.seed_fingerprint.to_vec(), numbers.concat()].concat()
     };
     for patched in [named(1, 1 << 31), named(133, 7)] {
@@ -656,7 +610,7 @@ fn what_review_cannot_show_is_refused_in_a_wallet_built_request() {
     let ours = wallet.origin(0).unwrap();
     let origin = [
         &ours.seed_fingerprint[..],
-        &varint(333),
+        &varint(333u32),
         &[1, 0, 0, 0, 1, 0],
     ]
     .concat();

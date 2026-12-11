@@ -3,41 +3,20 @@
 //! separately, for signing. Only a false claim to a post-quantum key passes review,
 //! which has no seed, and is refused at signing.
 
-use vault_pq::{PqAccount, PqError, PqOutputKind, PqReview, PqSpend, review, sign};
+use vault_pq::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
 use vault_protocol::{
     AccountCommitment, NetworkId, PoolId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
 use vault_test_host::pq_wallet::{
-    COIN_VALUE, Coin, EXPIRY_HEIGHT, Origin, Output, Payment, PqWallet, Receiver, SEND_VALUE,
+    COIN_VALUE, Coin, EXPIRY_HEIGHT, Origin, Output, Payment, Receiver, SEND_VALUE,
 };
 
-const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
-/// Testnet NU8 activation: the earliest expiry a post-quantum request may carry.
-const TESTNET_NU8: u32 = 4_726_000;
-const HARDENED: u32 = 1 << 31;
+mod common;
+use common::*;
+
 /// How every P2PKH script begins, after its length.
 const P2PKH: [u8; 4] = [25, 0x76, 0xa9, 20];
-
-fn wallet() -> PqWallet {
-    PqWallet::public("").unwrap()
-}
-
-/// The same public words with a passphrase: another seed.
-fn other_wallet() -> PqWallet {
-    PqWallet::public("other").unwrap()
-}
-
-/// What viewing data says about the wallet's account.
-fn account() -> PqAccount {
-    PqAccount {
-        network: NetworkId::Testnet,
-        commitment: COMMITMENT,
-        seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
-        transparent_account: wallet().account_public_key().unwrap(),
-        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
-    }
-}
 
 fn request_with(network: NetworkId, pczt: &[u8], funding: &[&[u8]]) -> PqTransparentRequest {
     PqTransparentRequest::new(RequestId::new([9; 32]), network, COMMITMENT, pczt, funding).unwrap()
@@ -49,10 +28,6 @@ fn request(pczt: &[u8]) -> PqTransparentRequest {
 
 fn export(payment: &Payment) -> PqTransparentRequest {
     request(&wallet().build(payment).unwrap().pczt)
-}
-
-fn accept(request: &PqTransparentRequest) -> PqReview {
-    review(account(), request).unwrap()
 }
 
 /// The refusal, which review and signing must agree on.
@@ -93,35 +68,6 @@ fn returning(scope: u32, child: u32) -> Output {
         value: Some(SEND_VALUE),
         origin: None,
     }
-}
-
-fn varint(mut value: u64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    while value >= 0x80 {
-        bytes.push(value as u8 | 0x80);
-        value >>= 7;
-    }
-    bytes.push(value as u8);
-    bytes
-}
-
-fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    let mut at = bytes
-        .windows(from.len())
-        .enumerate()
-        .filter(|(_, window)| *window == from)
-        .map(|(position, _)| position);
-    let position = at.next().expect("pattern present");
-    assert_eq!(at.next(), None, "pattern is unique");
-    [&bytes[..position], to, &bytes[position + from.len()..]].concat()
-}
-
-/// One more zatoshi of fee in the global, which ZIP 374 states explicitly. It is followed
-/// by no burn, Testnet's coin type, no modifiable flag or proprietary field, and the
-/// transparent bundle.
-fn with_fee_plus_one(pczt: &[u8], fee: u64) -> Vec<u8> {
-    let global = |fee| [varint(fee), vec![0, 1, 0, 0, 1]].concat();
-    replace_once(pczt, &global(fee), &global(fee + 1))
 }
 
 #[test]
@@ -394,9 +340,9 @@ fn only_plain_unsigned_coins_are_signed() {
     let head = [&[0xa0; 32][..], &[1]].concat();
     let before = [&head[..], &[0, 0, 0, 0]].concat();
     let after = |fields: &[u8]| replace_once(&pczt, &before, &[&head, fields].concat());
-    let time = varint(500_000_000);
-    let last = varint(u32::MAX.into());
-    let penultimate = varint((u32::MAX - 1).into());
+    let time = varint(500_000_000u32);
+    let last = varint(u32::MAX);
+    let penultimate = varint(u32::MAX - 1);
     // An explicit final sequence is the same coin.
     accept(&request(&after(&[&[1][..], &last, &[0, 0, 0]].concat())));
     let mut refused = vec![
@@ -421,12 +367,7 @@ fn only_plain_unsigned_coins_are_signed() {
     // After the path: four preimage maps and the proprietary one.
     let mut path = derivation.seed_fingerprint.to_vec();
     path.push(5);
-    path.extend(
-        derivation
-            .path
-            .iter()
-            .flat_map(|step| varint((*step).into())),
-    );
+    path.extend(derivation.path.iter().flat_map(|step| varint(*step)));
     let before = [&path[..], &[0; 5]].concat();
     for at in 0..5 {
         let mut changed = before.clone();
@@ -553,7 +494,7 @@ fn other_networks_accounts_and_expiries_are_refused() {
     let mut of_mainnet = payment;
     of_mainnet.mainnet = true;
     assert_eq!(refusal(&of_mainnet), PqError::WrongNetwork);
-    let expiry = varint(EXPIRY_HEIGHT.into());
+    let expiry = varint(EXPIRY_HEIGHT);
 
     let other = PqAccount {
         commitment: AccountCommitment::new([8; 32]),
@@ -566,12 +507,12 @@ fn other_networks_accounts_and_expiries_are_refused() {
         (500_000_000, PqError::ExpiryOutOfRange),
         (TESTNET_NU8 - 1, PqError::ExpiresBeforeActivation),
     ] {
-        let expiring = replace_once(&pczt, &expiry, &varint(height.into()));
+        let expiring = replace_once(&pczt, &expiry, &varint(height));
         assert_eq!(refusal_for(testnet, &request(&expiring)), expected);
     }
     // Both bounds are inclusive.
     for height in [TESTNET_NU8, 499_999_999] {
-        let expiring = replace_once(&pczt, &expiry, &varint(height.into()));
+        let expiring = replace_once(&pczt, &expiry, &varint(height));
         assert!(review(testnet, &request(&expiring)).is_ok(), "{height}");
     }
 }
@@ -586,7 +527,7 @@ fn a_move_in_with_a_lock_time_or_a_burn_is_refused() {
     // modifiable flags.
     let global = |burn: u8| {
         [
-            varint(EXPIRY_HEIGHT.into()),
+            varint(EXPIRY_HEIGHT),
             varint(unsigned.fee),
             vec![burn, 1, 0],
         ]

@@ -3,29 +3,16 @@
 
 use vault_pq::{PqAccount, PqError, account_keys, receive_address, review, sign};
 use vault_protocol::{
-    AccountCommitment, NetworkId, RequestId, pq_keys::ACCOUNT_QR_PQ_KEYS,
-    pq_transparent::PqTransparentRequest,
+    NetworkId, RequestId, pq_keys::ACCOUNT_QR_PQ_KEYS, pq_transparent::PqTransparentRequest,
 };
 use vault_test_host::pq_wallet::{PqWallet, Receiver, Unsigned};
 use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
 use zcash_protocol::consensus::NetworkType;
 
-const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
+mod common;
+use common::*;
+
 const ID: RequestId = RequestId::new([9; 32]);
-
-fn wallet() -> PqWallet {
-    PqWallet::public("").unwrap()
-}
-
-fn account() -> PqAccount {
-    PqAccount {
-        network: NetworkId::Testnet,
-        commitment: COMMITMENT,
-        seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
-        transparent_account: wallet().account_public_key().unwrap(),
-        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
-    }
-}
 
 fn payment(unsigned: &Unsigned) -> PqTransparentRequest {
     PqTransparentRequest::new(
