@@ -492,16 +492,6 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(words.status, 0)
   }
 
-  func testNativeVaultIconsLoadApprovedTemplateAssets() {
-    XCTAssertEqual(IOSVaultIcon.allCases.map(\.rawValue),
-      ["close"])
-    for icon in IOSVaultIcon.allCases {
-      XCTAssertFalse(icon.image.isSymbolImage, "\(icon.rawValue) must not fall back to an SF Symbol")
-      XCTAssertEqual(icon.image.renderingMode, .alwaysTemplate)
-      XCTAssertEqual(icon.image.size, CGSize(width: 24, height: 24))
-    }
-  }
-
   #if VAULT_NATIVE_POLISH_CAPTURE
 
   #endif

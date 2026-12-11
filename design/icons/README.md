@@ -13,6 +13,12 @@ temporary directory and compares them byte for byte with the checked-in files.
 In Swift, spell out `IOSVaultIcon` at the call site so the checker can distinguish
 local template icons from other UIKit cases.
 
+A platform with no native callers has no generated templates. If iOS has no
+callers, remove its `IOSVaultIcon` enum and image sets together; unresolved enum
+references and stale image sets still fail the check. The shared `native`
+declaration is the union of iOS and Android callers, so retain it while either
+platform uses the glyph. Flutter declarations and outputs remain independent.
+
 ```sh
 python3 scripts/generate-vault-icons.py --check
 ```

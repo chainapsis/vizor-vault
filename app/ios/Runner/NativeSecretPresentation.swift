@@ -1,16 +1,5 @@
 import UIKit
 
-enum IOSVaultIcon: String, CaseIterable {
-  case close
-
-  var image: UIImage {
-    guard let image = UIImage(named: "VaultIcon_\(rawValue)") else {
-      preconditionFailure("Missing Vault icon asset: \(rawValue)")
-    }
-    return image.withRenderingMode(.alwaysTemplate)
-  }
-}
-
 /// The bridge reads this gate from both the main and Rust dispatch queues.
 final class IOSRecoveryAdmission {
   private let lock = NSLock()
