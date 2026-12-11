@@ -3878,30 +3878,39 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.settings.name")
     let input = textField(identifier: "vault.settings.name.input")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
+    let originalName = try XCTUnwrap(input.value as? String)
+    XCTAssertFalse(originalName.isEmpty)
     input.tap()
-    input.typeText(String(repeating: "n", count: 49))
+    input.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue,
+                          count: originalName.utf16.count))
+    input.typeText(String(repeating: "n", count: 21))
     tap(identifier: "vault.settings.name.save")
-    wait("This name is too long. Try a shorter name.")
-    tap(identifier: "vault.settings.name.cancel")
+    wait("Name or picture could not be saved.")
+    tap(identifier: "vault.action.back")
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
-    reveal("Account 0")
+    XCTAssertTrue(element(identifier: "vault.settings.name").label.contains(originalName))
 
     tap(identifier: "vault.settings.name")
     let validInput = textField(identifier: "vault.settings.name.input")
     XCTAssertTrue(validInput.waitForExistence(timeout: 10))
+    XCTAssertEqual(validInput.value as? String, originalName)
     validInput.tap()
+    validInput.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+    validInput.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue,
+                               count: originalName.utf16.count))
     validInput.typeText("Field signer")
     tap(identifier: "vault.settings.name.save")
-    wait("Field signer")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     tap(identifier: "vault.action.back")
-    wait("Field signer (Account\u{00A0}0)")
+    waitForNamedHome()
 
     app.terminate()
     app.launchArguments = [
       "--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-presentation-preferences-e2e", "--vault-presentation-resume",
     ]
     launchOnFixtureNetwork()
-    wait("Field signer (Account\u{00A0}0)")
+    waitForNamedHome()
 
     revealAccountQr(credential: .pin("123456"))
     let brightnessApplied = DarwinSignal(
@@ -3957,7 +3966,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func waitForNamedHome() {
     waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
-    wait("Field signer (Account\u{00A0}0)")
+    XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, "Field signer")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
