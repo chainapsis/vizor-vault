@@ -101,8 +101,9 @@ private final class IOSRecoveryBytes {
   }
 }
 
-/// Owns native-only bounded secret indices and input. The painter resolves one
-/// public dictionary entry at a time; there is no complete-phrase getter.
+/// Owns native-only bounded secret indices and input. The word-display packet
+/// builder resolves one public dictionary entry at a time; there is no
+/// complete-phrase getter.
 final class IOSRecoverySession {
   enum Mode { case create, restore }
   enum Phase {

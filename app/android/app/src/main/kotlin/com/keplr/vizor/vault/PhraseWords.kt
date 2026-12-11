@@ -3,7 +3,8 @@ package com.keplr.vizor.vault
 import java.nio.ByteBuffer
 
 /// Borrows the coordinator's exact native-only result. No complete phrase is
-/// materialized; the native painter resolves one public dictionary word.
+/// materialized; the word-display packet builder resolves one public
+/// dictionary word at a time for the Flutter display exception.
 internal class AndroidPhraseWords(
     private val packet: ByteArray,
 ) : AutoCloseable {

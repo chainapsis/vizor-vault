@@ -1090,8 +1090,9 @@ internal class AndroidMultiWalletStore(
                 if (packet.size != 52) throw VaultFailure(VaultFailureCode.NATIVE)
                 checkStatus(ByteBuffer.wrap(packet).int)
                 AndroidPhraseWords.validate(packet)
-                // The native painter borrows this exact status-prefixed packet
-                // from the coordinator until its existing close/retirement path.
+                // The word-display packet builder borrows this exact
+                // status-prefixed packet from the coordinator until its
+                // existing close/retirement path.
                 transferred = true
                 packet
             } finally {

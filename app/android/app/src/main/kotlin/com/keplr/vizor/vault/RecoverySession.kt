@@ -149,8 +149,8 @@ internal class AndroidRecoverySession(
         erasePrefix()
     }
 
-    // The native painter resolves one public dictionary entry at a time. It
-    // never receives the phrase, entropy or a joined recovery string.
+    // The word-display packet builder resolves one public dictionary entry at a
+    // time. It never receives the phrase, entropy or a joined recovery string.
     fun wordIndex(position: Int): Int? {
         requireLive()
         if (phase !in setOf(Phase.ENTERING, Phase.REVEALING) ||
