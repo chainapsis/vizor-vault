@@ -109,10 +109,8 @@ void main() {
           await tester.ensureVisible(find.text(ScreenCopy.transactionDetails));
           await tester.tap(find.text(ScreenCopy.transactionDetails));
           await tester.pumpAndSettle();
-          expect(
-            find.text('Hidden vault'),
-            hidden ? findsOneWidget : findsNothing,
-          );
+          expect(find.text('Hidden vault'), findsNothing);
+          expect(find.text('Public vault'), findsOneWidget);
           expect(find.text('Type'), findsNothing);
           expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
           final addresses = tester
