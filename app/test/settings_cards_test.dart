@@ -39,6 +39,7 @@ import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
+import 'package:vizor_vault/core/design/theme/tokens.dart';
 
 class _Names implements AccountDisplayNameClient {
   @override
@@ -1385,8 +1386,8 @@ void main() {
         final dark = brightness == Brightness.dark;
         for (final ink in [
           theme.colorScheme.onSurface,
-          dark ? AppColors.darkSecondary : AppColors.lightSecondary,
-          dark ? AppColors.darkPlumForeground : AppColors.lightPlumForeground,
+          dark ? VaultColors.dark.inkSecondary : VaultColors.light.inkSecondary,
+          dark ? VaultColors.dark.dangerInk : VaultColors.light.dangerInk,
         ]) {
           expect(
             ratio(ink, theme.colorScheme.surface),

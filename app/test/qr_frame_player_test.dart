@@ -14,6 +14,8 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/design_capture.dart';
 import 'support/vault_icon_finders.dart';
 
+import 'package:vizor_vault/core/design/theme/tokens.dart';
+
 List<QrFrame> _frames(int count) => List.generate(
   count,
   (_) => QrFrame.fromNative({'size': 21, 'modules': '0' * (21 * 21)}),
@@ -394,9 +396,9 @@ void main() {
   testWidgets('time-left pill uses a flat surface and readable type', (
     tester,
   ) async {
-    for (final (brightness, card, heading) in const [
-      (Brightness.light, AppColors.lightBase, AppColors.lightHeading),
-      (Brightness.dark, AppColors.darkBase, AppColors.darkHeading),
+    for (final (brightness, card, heading) in [
+      (Brightness.light, VaultColors.light.surface, VaultColors.light.ink),
+      (Brightness.dark, VaultColors.dark.surface, VaultColors.dark.ink),
     ]) {
       await tester.pumpWidget(_pillHost(brightness));
 

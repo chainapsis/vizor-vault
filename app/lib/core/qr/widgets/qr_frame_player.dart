@@ -17,6 +17,7 @@ import '../../design/accessibility/vault_identified_semantics.dart';
 import '../../design/accessibility/vault_semantic_ids.dart';
 import '../../design/widgets/vault_icon.dart';
 import '../../design/widgets/vault_icon_paths.g.dart' show vaultIconPath;
+import '../../design/theme/tokens.dart';
 
 class QrFramePlayer extends StatefulWidget {
   const QrFramePlayer({
@@ -711,7 +712,7 @@ class ResponseQrPresentation extends StatelessWidget {
       final hasControls = count > 1;
       final reserveControls = playbackLayoutCount != null;
       final decoration = BoxDecoration(
-        color: AppColors.lightBase,
+        color: VaultColors.light.surface,
         borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
       );
       final card = Container(
@@ -796,7 +797,7 @@ class ResponseQrControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const foreground = AppColors.lightHeading;
+    final foreground = VaultColors.light.ink;
     final textStyle = Theme.of(context).textTheme.bodyLarge!.copyWith(
       fontSize: 16,
       height: 22 / 16,
@@ -821,7 +822,7 @@ class ResponseQrControls extends StatelessWidget {
                 states.contains(WidgetState.focused) &&
                     FocusManager.instance.highlightMode ==
                         FocusHighlightMode.traditional
-                ? const BorderSide(
+                ? BorderSide(
                     color: foreground,
                     width: 2,
                     strokeAlign: BorderSide.strokeAlignOutside,

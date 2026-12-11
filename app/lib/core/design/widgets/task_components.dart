@@ -9,7 +9,7 @@ import '../theme/theme.dart';
 import '../theme/vault_icons.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
-import '../theme/tokens.dart' show VaultRadius, VaultSpace;
+import '../theme/tokens.dart' show VaultColors, VaultRadius, VaultSpace;
 import '../motion/vault_motion.dart';
 import 'vault_components.dart';
 import 'vault_sheet.dart';
@@ -98,16 +98,16 @@ class _VaultButtonState extends State<VaultButton> {
     final disabledStates = <WidgetState>{WidgetState.disabled};
     final disabledForeground =
         inheritedStyle?.foregroundColor?.resolve(disabledStates) ??
-        (dark ? AppColors.darkBody : AppColors.lightBody);
+        (dark ? VaultColors.dark.ink : VaultColors.light.ink);
     final disabledBackground =
         inheritedStyle?.backgroundColor?.resolve(disabledStates) ??
         context.raisedSurface;
     final primaryForeground = dark
-        ? AppColors.darkGround
-        : AppColors.lightRaised;
+        ? VaultColors.dark.canvas
+        : VaultColors.light.surfaceSunken;
     final primaryPressedForeground = dark
-        ? AppColors.lightGround
-        : AppColors.lightRaised;
+        ? VaultColors.light.canvas
+        : VaultColors.light.surfaceSunken;
     final subtleStroke = BorderSide(
       color: Colors.white.withValues(alpha: .10),
       width: 1.5,
@@ -128,7 +128,7 @@ class _VaultButtonState extends State<VaultButton> {
               return disabledBackground;
             }
             if (states.contains(WidgetState.pressed)) {
-              return AppColors.primaryPressed;
+              return VaultColors.light.primaryPressed;
             }
             return scheme.primary;
           }),
@@ -143,11 +143,11 @@ class _VaultButtonState extends State<VaultButton> {
           }),
         );
     final secondaryBackground = dark
-        ? AppColors.darkRaised
-        : AppColors.lightBase;
+        ? VaultColors.dark.surfaceSunken
+        : VaultColors.light.surface;
     final secondaryPressed = dark
-        ? AppColors.darkSecondaryPressed
-        : AppColors.lightRaised;
+        ? VaultColors.dark.surfacePressed
+        : VaultColors.light.surfaceSunken;
     final secondaryStyle =
         FilledButton.styleFrom(
           minimumSize: const Size.fromHeight(VaultSizing.primaryAction),
@@ -167,8 +167,8 @@ class _VaultButtonState extends State<VaultButton> {
         );
     final destructiveStyle =
         FilledButton.styleFrom(
-          backgroundColor: AppColors.destructiveButton,
-          foregroundColor: AppColors.onDestructiveButton,
+          backgroundColor: VaultColors.destructiveButtonFill,
+          foregroundColor: VaultColors.onDestructiveButton,
           disabledBackgroundColor: disabledBackground,
           disabledForegroundColor: disabledForeground,
           side: BorderSide(
@@ -182,9 +182,9 @@ class _VaultButtonState extends State<VaultButton> {
               return disabledBackground;
             }
             if (states.contains(WidgetState.pressed)) {
-              return AppColors.destructiveButtonPressed;
+              return VaultColors.destructiveButtonPressedFill;
             }
-            return AppColors.destructiveButton;
+            return VaultColors.destructiveButtonFill;
           }),
         );
     final style = switch (widget.kind) {
@@ -239,7 +239,7 @@ class _VaultButtonState extends State<VaultButton> {
     return VaultFocusRing(
       enabled: action != null,
       color: widget.kind == VaultButtonKind.destructive && !dark
-          ? AppColors.destructiveFocusLight
+          ? VaultColors.destructiveFocus
           : null,
       child: VaultIdentifiedSemantics(
         identifier: widget.semanticsIdentifier,
@@ -820,7 +820,7 @@ class VaultListRow extends StatelessWidget {
                   destructive &&
                       focused &&
                       Theme.of(context).brightness == Brightness.dark
-                  ? AppColors.onDestructiveButton
+                  ? VaultColors.onDestructiveButton
                   : context.plumForeground;
               final labelText = Text(
                 label,
@@ -992,12 +992,12 @@ class _VaultChevron extends StatelessWidget {
   const _VaultChevron();
 
   @override
-  Widget build(BuildContext context) => const ExcludeSemantics(
+  Widget build(BuildContext context) => ExcludeSemantics(
     child: VaultIcon(
       VaultGlyph.chevronRight,
-      key: ValueKey('vault-chevron'),
+      key: const ValueKey('vault-chevron'),
       size: 16,
-      color: AppColors.lightControlOutline,
+      color: VaultColors.light.inkTertiary,
     ),
   );
 }

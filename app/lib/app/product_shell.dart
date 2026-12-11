@@ -75,6 +75,7 @@ import '../core/design/accessibility/vault_identified_semantics.dart';
 import '../core/design/widgets/vault_icon.dart';
 import '../core/design/widgets/vault_toast.dart';
 import 'vault_toast_presenter.dart';
+import '../core/design/theme/tokens.dart';
 
 /// All wallet-owned routes live below this boundary. Replacing its Navigator
 /// disposes sheets, dialogs and pushed pages in the first locked frame, without
@@ -1740,10 +1741,10 @@ class _HomeGuidanceAction extends StatelessWidget {
           child: Row(
             children: [
               Expanded(child: Text(label)),
-              const VaultIcon(
+              VaultIcon(
                 VaultGlyph.chevronRight,
                 size: 16,
-                color: AppColors.lightControlOutline,
+                color: VaultColors.light.inkTertiary,
               ),
             ],
           ),

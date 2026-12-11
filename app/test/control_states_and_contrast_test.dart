@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/core/design/theme/tokens.dart';
 
 double _contrast(Color foreground, Color background) {
   final foregroundLuminance = foreground.computeLuminance();
@@ -69,7 +70,7 @@ Future<ButtonStyle> _heldStyle(WidgetTester tester, String label) async {
 
 void main() {
   test('the ordinary dark plum token remains scoped to ordinary content', () {
-    expect(AppColors.darkPlumForeground, const Color(0xFFC48AD4));
+    expect(VaultColors.dark.dangerInk, const Color(0xFFC48AD4));
   });
 
   for (final brightness in Brightness.values) {
@@ -88,7 +89,7 @@ void main() {
 
       expect(
         primaryHeld.backgroundColor!.resolve({WidgetState.pressed}),
-        AppColors.primaryPressed,
+        VaultColors.light.primaryPressed,
       );
       final primaryRestForeground = primary.foregroundColor!.resolve({})!;
       final primaryRestBackground = primary.backgroundColor!.resolve({})!;
@@ -100,11 +101,11 @@ void main() {
       })!;
       expect(
         primaryRestForeground,
-        dark ? AppColors.darkGround : AppColors.lightRaised,
+        dark ? VaultColors.dark.canvas : VaultColors.light.surfaceSunken,
       );
       expect(
         primaryHeldForeground,
-        dark ? AppColors.lightGround : AppColors.lightRaised,
+        dark ? VaultColors.light.canvas : VaultColors.light.surfaceSunken,
       );
       expect(
         _contrast(primaryRestForeground, primaryRestBackground),
@@ -120,23 +121,25 @@ void main() {
       );
       expect(
         secondary.backgroundColor!.resolve({}),
-        dark ? AppColors.darkRaised : AppColors.lightBase,
+        dark ? VaultColors.dark.surfaceSunken : VaultColors.light.surface,
       );
       expect(
         secondaryHeld.backgroundColor!.resolve({WidgetState.pressed}),
-        dark ? AppColors.darkSecondaryPressed : AppColors.lightRaised,
+        dark
+            ? VaultColors.dark.surfacePressed
+            : VaultColors.light.surfaceSunken,
       );
       expect(
         destructive.backgroundColor!.resolve({}),
-        AppColors.destructiveButton,
+        VaultColors.destructiveButtonFill,
       );
       expect(
         destructiveHeld.backgroundColor!.resolve({WidgetState.pressed}),
-        AppColors.destructiveButtonPressed,
+        VaultColors.destructiveButtonPressedFill,
       );
       expect(
         destructive.foregroundColor!.resolve({}),
-        AppColors.onDestructiveButton,
+        VaultColors.onDestructiveButton,
       );
       expect(
         destructive.side!.resolve({})!,
@@ -258,8 +261,8 @@ void main() {
         await containsColor(
           tester.getRect(primary),
           brightness == Brightness.dark
-              ? AppColors.darkGround
-              : AppColors.lightRaised,
+              ? VaultColors.dark.canvas
+              : VaultColors.light.surfaceSunken,
         ),
         isTrue,
       );
@@ -267,16 +270,16 @@ void main() {
         (
           primary,
           'Primary',
-          AppColors.primaryPressed,
+          VaultColors.light.primaryPressed,
           brightness == Brightness.dark
-              ? AppColors.lightGround
-              : AppColors.lightRaised,
+              ? VaultColors.light.canvas
+              : VaultColors.light.surfaceSunken,
         ),
         (
           destructive,
           'Destructive',
-          AppColors.destructiveButtonPressed,
-          AppColors.onDestructiveButton,
+          VaultColors.destructiveButtonPressedFill,
+          VaultColors.onDestructiveButton,
         ),
       ]) {
         final rect = tester.getRect(finder);
@@ -332,12 +335,12 @@ void main() {
         final dark = brightness == Brightness.dark;
         expect(
           color,
-          dark ? AppColors.onDestructiveButton : AppColors.lightPlumForeground,
+          dark ? VaultColors.onDestructiveButton : VaultColors.light.dangerInk,
         );
         expect(
           _contrast(
             color,
-            dark ? const Color(0xFF3E4242) : AppColors.lightRaised,
+            dark ? const Color(0xFF3E4242) : VaultColors.light.surfaceSunken,
           ),
           greaterThanOrEqualTo(4.5),
         );

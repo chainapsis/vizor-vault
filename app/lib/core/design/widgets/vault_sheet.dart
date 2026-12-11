@@ -3,8 +3,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../theme/app_theme.dart';
-
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
 import 'scroll_affordance.dart';
@@ -13,6 +11,7 @@ import '../accessibility/vault_semantic_ids.dart';
 import 'vault_icon.dart';
 import 'vault_circular_button.dart';
 import 'vault_focus_ring.dart';
+import '../theme/tokens.dart';
 
 /// Details retain their content and warnings without nesting another card.
 class VaultSheetScope extends InheritedWidget {
@@ -72,8 +71,8 @@ class _VaultRowPressState extends State<VaultRowPress> {
       controller: Material.of(context),
       referenceBox: reference,
       color: Theme.of(context).brightness == Brightness.dark
-          ? AppColors.darkHeading.withValues(alpha: .08)
-          : AppColors.lightHeading.withValues(alpha: .06),
+          ? VaultColors.dark.ink.withValues(alpha: .08)
+          : VaultColors.light.ink.withValues(alpha: .06),
       textDirection: Directionality.of(context),
       shape: BoxShape.rectangle,
       borderRadius: BorderRadius.circular(12),

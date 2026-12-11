@@ -263,11 +263,11 @@ class SharedScanPresentation extends StatelessWidget {
                                     maxHeight: bounds.maxHeight,
                                     camera: cameraReady
                                         ? camera
-                                        : const ColoredBox(
-                                            key: ValueKey(
+                                        : ColoredBox(
+                                            key: const ValueKey(
                                               'scan-entry-camera-placeholder',
                                             ),
-                                            color: AppColors.darkGround,
+                                            color: VaultColors.dark.canvas,
                                           ),
                                     message: message,
                                     contextLabel: contextLabel,
@@ -579,7 +579,7 @@ class SharedScanViewport extends StatelessWidget {
           children: [
             ColoredBox(
               key: const ValueKey('shared-scan-black-backing'),
-              color: fullScreen ? Colors.black : AppColors.darkBase,
+              color: fullScreen ? Colors.black : VaultColors.dark.surface,
             ),
             ExcludeSemantics(child: ExcludeFocus(child: camera)),
             if (!fullScreen)
@@ -589,12 +589,12 @@ class SharedScanViewport extends StatelessWidget {
             if (completionVisual case final visual?)
               ColoredBox(
                 key: const ValueKey('scan-completion-dim'),
-                color: (fullScreen ? Colors.black : AppColors.lightHeading)
+                color: (fullScreen ? Colors.black : VaultColors.light.ink)
                     .withValues(alpha: .6 * visual.backdropProgress),
               ),
             if (completionVisual == null && verifying)
               const IgnorePointer(
-                child: ColoredBox(color: AppColors.cameraBusyShade),
+                child: ColoredBox(color: VaultColors.cameraVerifyingScrim),
               ),
             if (connectionOnline)
               Positioned(
@@ -639,7 +639,7 @@ class SharedScanViewport extends StatelessWidget {
                             !fullScreen &&
                                 completionVisual == null &&
                                 (mutedCorners || verifying)
-                            ? AppColors.lightControlOutline
+                            ? VaultColors.light.inkTertiary
                             : Colors.white,
                       ),
                     ),

@@ -17,6 +17,8 @@ import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/vault_icon_finders.dart';
 
+import 'package:vizor_vault/core/design/theme/tokens.dart';
+
 void main() {
   setUpAll(loadCaptureFonts);
 
@@ -355,15 +357,15 @@ void main() {
     final details = tester.widget<Text>(find.text('Details'));
     final detailsValue = tester.widget<Text>(find.text('Secure chip'));
     expect(account.style!.fontSize, 17);
-    expect(account.style!.color, AppColors.lightHeading);
+    expect(account.style!.color, VaultColors.light.ink);
     expect(accountValue.style!.fontSize, 16);
     expect(accountValue.style!.fontWeight, FontWeight.w400);
-    expect(accountValue.style!.color, AppColors.lightSecondary);
+    expect(accountValue.style!.color, VaultColors.light.inkSecondary);
     expect(details.style!.fontSize, 16);
     expect(details.style!.fontWeight, FontWeight.w400);
-    expect(details.style!.color, AppColors.lightHeading);
+    expect(details.style!.color, VaultColors.light.ink);
     expect(detailsValue.style!.fontSize, 16);
-    expect(detailsValue.style!.color, AppColors.lightSecondary);
+    expect(detailsValue.style!.color, VaultColors.light.inkSecondary);
     final transaction = tester.widget<Text>(find.text('Transaction details'));
     expect(transaction.style!.fontSize, 16);
     expect(transaction.style!.height, 22 / 16);
@@ -440,13 +442,13 @@ void main() {
       expect(label.style!.fontWeight, FontWeight.w400);
       expect(
         label.style!.color,
-        dark ? AppColors.darkSecondary : AppColors.lightSecondary,
+        dark ? VaultColors.dark.inkSecondary : VaultColors.light.inkSecondary,
       );
       expect(value.style!.fontSize, 16);
       expect(value.style!.fontWeight, FontWeight.w500);
       expect(
         value.style!.color,
-        dark ? AppColors.darkHeading : AppColors.lightHeading,
+        dark ? VaultColors.dark.ink : VaultColors.light.ink,
       );
       expect(
         tester.getRect(labelFinder).right,
@@ -482,7 +484,7 @@ void main() {
       const Size.square(40),
     );
     final closeDecoration = surface.decoration! as BoxDecoration;
-    expect(closeDecoration.color, AppColors.lightBase);
+    expect(closeDecoration.color, VaultColors.light.surface);
     expect(closeDecoration.shape, BoxShape.circle);
     expect(closeDecoration.boxShadow, isNotEmpty);
     expect(tester.takeException(), isNull);
