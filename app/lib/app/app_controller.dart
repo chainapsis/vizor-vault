@@ -2645,14 +2645,21 @@ class AppController extends ChangeNotifier {
       !(_selectionDraining || _privacyUnavailable || _sessionLockFailed);
 
   Future<void> _drainInventory({bool routeExit = false}) async {
-    if (routeExit && _foregroundReadDeferred && _inventoryDrainReady) {
-      _foregroundReadDeferred = false;
+    // A deferred foreground read starts only from a restored Home/Settings
+    // surface; from another origin it would replace that origin.
+    if (routeExit &&
+        _foregroundReadDeferred &&
+        stage == AppStage.shell &&
+        _inventoryDrainReady) {
       _pendingInventory ??= (
         reason: _InventoryReason.foreground,
         authenticate: false,
       );
     }
     if (_pendingInventory == null || !_inventoryDrainReady) return;
+    // A read starting on Home/Settings after the deferral observes the same
+    // post-background state and reloads its presentation, so it settles it.
+    if (stage == AppStage.shell) _foregroundReadDeferred = false;
     final request = _pendingInventory!;
     _pendingInventory = null;
     final flight = _InventoryFlight(request);
