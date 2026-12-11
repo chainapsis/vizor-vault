@@ -21,8 +21,12 @@ pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
 pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 600;
 const ACCOUNT_DENSITY_FRAME_COUNTS: [usize; 3] = [2, 4, 8];
 const MAX_ACCOUNT_FRAMES: usize = 8;
-pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 32;
-pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize = 12_800;
+/// A response of three post-quantum signatures (23,524 bytes) is 40 frames. Phones read
+/// 40 frames at the response's interval; docs/QR_TRANSPORT.md has the measurement.
+pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 40;
+/// Every frame carries at most 600 bytes, so the byte bound follows from the frame bound.
+pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize =
+    MAX_SIGNING_ROUND_RESPONSE_FRAMES * SPEND_RESPONSE_FRAGMENT_BYTES;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 
@@ -559,7 +563,8 @@ mod tests {
 
     #[test]
     fn response_slots_span_three_bounded_cycles() {
-        let bytes = MAX_SIGNING_ROUND_RESPONSE_BYTES;
+        // The largest response with all three cycles.
+        let bytes = 12_800;
         for (start, size, count) in [(0, 600, 22), (22, 200, 64), (86, 100, 128)] {
             assert_eq!(
                 signing_round_response_slot(bytes, start),
@@ -580,6 +585,26 @@ mod tests {
             );
         }
         assert_eq!(signing_round_response_slot(bytes, 277), None);
+        // Past it the 100-byte cycle would exceed the fragment cap and is left out. The
+        // largest response has two cycles, then 114 slots of repair tail.
+        let bytes = MAX_SIGNING_ROUND_RESPONSE_BYTES;
+        for (start, size, count) in [(0, 600, 40), (40, 200, 120)] {
+            assert_eq!(
+                signing_round_response_slot(bytes, start),
+                Some((size, count, 0))
+            );
+            assert_eq!(
+                signing_round_response_slot(bytes, start + count - 1),
+                Some((size, count, count - 1))
+            );
+        }
+        assert_eq!(primary_repair_budget(bytes), 96);
+        assert_eq!(signing_round_response_slot(bytes, 160), Some((600, 40, 40)));
+        assert_eq!(
+            signing_round_response_slot(bytes, 273),
+            Some((600, 40, 153))
+        );
+        assert_eq!(signing_round_response_slot(bytes, 274), None);
         // A receiver admits every unique frame of any response in one scan.
         for bytes in 1..=MAX_SIGNING_ROUND_RESPONSE_BYTES {
             let primary = bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);

@@ -327,13 +327,13 @@ final class SharedSpendTests: XCTestCase {
       ("ok", 1), ("kind", "signingResponse"), ("protocolVersion", true),
       ("roundIndex", -1), ("roundIndex", 1.5), ("roundIndex", UInt64(UInt32.max) + 1),
       ("itemCount", 0), ("itemCount", 41), ("canonicalBytes", 0), ("canonicalBytes", 70 * 1024 + 1),
-      ("frameCount", 0), ("frameCount", 33), ("frameCount", true), ("frameCount", 1.5),
+      ("frameCount", 0), ("frameCount", 41), ("frameCount", true), ("frameCount", 1.5),
       ("maxSide", 20), ("maxSide", 22), ("maxSide", 121), ("maxSide", "21"),
       ("roundDigest", String(repeating: "AB", count: 32)), ("acceptedPrefixDigest", NSNull()),
     ] { var value = exact; value[key] = bad; XCTAssertNil(parseRoundFrames(value), "\(key): \(bad)") }
     var eager = exact; eager["frames"] = [["size":21,"modules":String(repeating:"0",count:441)]]
     XCTAssertNil(parseRoundFrames(eager))
-    var maximum = exact; maximum["frameCount"] = 32; maximum["maxSide"] = 117; maximum["canonicalBytes"] = 70 * 1024
+    var maximum = exact; maximum["frameCount"] = 40; maximum["maxSide"] = 117; maximum["canonicalBytes"] = 70 * 1024
     XCTAssertNotNil(parseRoundFrames(maximum))
     XCTAssertTrue(parseRoundFrames(exact)!.matches(roundReview(operationId:String(repeating:"ab",count:32),roundIndex:0)))
     var wrong = exact; wrong["aggregateReviewHash"] = String(repeating:"00",count:32)
@@ -381,14 +381,14 @@ final class SharedSpendTests: XCTestCase {
 
     var derivedAtLimit = fixture.review
     var geometry = derivedAtLimit["projected_response_geometry"] as! [String: Any]
-    geometry["fragment_count"] = 32
+    geometry["fragment_count"] = 40
     derivedAtLimit["projected_response_geometry"] = geometry
     let reviewAtLimit = try! XCTUnwrap(
       parseRustSchemaTwoRound(derivedAtLimit, binding: fixture.binding)
     )
 
     var finalAtLimit = roundFrameEnvelope(
-      frameCount: 32, maxSide: 117, canonicalBytes: geometry["canonical_bytes"] as! Int
+      frameCount: 40, maxSide: 117, canonicalBytes: geometry["canonical_bytes"] as! Int
     )
     finalAtLimit["operationId"] = derivedAtLimit["operation_id"]
     finalAtLimit["aggregateReviewHash"] = derivedAtLimit["review_binding"]
@@ -397,12 +397,12 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertTrue(metadataAtLimit.matches(reviewAtLimit))
 
     var derivedOneOver = derivedAtLimit
-    geometry["fragment_count"] = 33
+    geometry["fragment_count"] = 41
     derivedOneOver["projected_response_geometry"] = geometry
     XCTAssertNil(parseRustSchemaTwoRound(derivedOneOver, binding: fixture.binding))
 
     var wrongProjection = finalAtLimit
-    wrongProjection["frameCount"] = 31
+    wrongProjection["frameCount"] = 39
     XCTAssertFalse(try! XCTUnwrap(parseRoundFrames(wrongProjection)).matches(reviewAtLimit))
     wrongProjection = finalAtLimit
     wrongProjection["canonicalBytes"] = (geometry["canonical_bytes"] as! Int) + 1
@@ -476,6 +476,7 @@ final class SharedSpendTests: XCTestCase {
     // repair tail and the first slot past it.
     for (bytes, count, coarser, repair) in [
       (7_890, 14, [40, 79], 246), (12_800, 22, [64, 128], 63),
+      (15_707, 27, [79], 200), (23_524, 40, [118], 114), (24_000, 40, [120], 114),
       (7_266, 13, [37, 73], 266), (600, 1, [3, 6], 0),
     ] {
       let shape = roundFrames(frameCount: count, maxSide: 117, canonicalBytes: bytes).identity
@@ -487,6 +488,13 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertEqual(shape.countForSlot(start + repair - 1), count)
       }
       XCTAssertNil(shape.countForSlot(start + repair))
+      // Flutter requests every slot of the schedule; the request parser admits each one.
+      let last = start + repair - 1
+      let request: [String: Any] = [
+        "version": 1, "id": String(repeating: "a", count: 64),
+        "displayId": String(repeating: "b", count: 64), "index": last,
+      ]
+      XCTAssertEqual(IOSSigningRoundRequest.frame(request)?.index, last, "\(bytes) bytes")
     }
   }
 
@@ -770,7 +778,9 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(31))?.index, 31)
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(32))?.index, 32)
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(255))?.index, 255)
-    XCTAssertNil(IOSSigningRoundRequest.frame(frame(256)))
+    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(256))?.index, 256)
+    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(Int64(UInt32.max)))?.index, Int(UInt32.max))
+    XCTAssertNil(IOSSigningRoundRequest.frame(frame(Int64(UInt32.max) + 1)))
     for malformed: Any in [true, 1.5, "0", -1] {
       XCTAssertNil(IOSSigningRoundRequest.frame(frame(malformed)))
     }

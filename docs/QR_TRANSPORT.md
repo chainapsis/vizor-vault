@@ -221,9 +221,12 @@ response bytes; raw CBOR stays native. EC M, square binary modules and explicit
 white quiet zone are mandatory. Like the account QR, the UR is drawn in uppercase.
 
 Round responses are lazy metadata plus one regenerated indexed frame: at most
-12,800 bytes, with 600-byte fragment data and 117-module sides. Protocol policy
-caps the round at 40 members, 96 aggregate signatures, 64 signatures per child
-and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
+24,000 bytes and 40 frames, with 600-byte fragment data and 117-module sides.
+Phones were measured reading 40 primary frames at 167 ms. Responses above
+12,800 bytes have no 100-byte cycle, which would exceed the fragment cap, and
+their 200-byte cycle has 65 to 120 frames; that cycle was not measured.
+Protocol policy caps the round at 40 members, 96 aggregate signatures, 64
+signatures per child and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
 Actual encoder frame count is authoritative; not every maximum-member shape fits.
 
 Before review, project exact canonical byte count and `UrFragmentEncoder` frame

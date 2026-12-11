@@ -229,7 +229,7 @@ void main() {
       selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
-    for (final count in [1, 32, 33, 64]) {
+    for (final count in [1, 40, 41, 64]) {
       mockCredentialMethods(
         messenger,
         channel,
@@ -246,7 +246,7 @@ void main() {
         'reviewId': _handle,
         'binding': _handle,
       });
-      if (count <= 32) {
+      if (count <= 40) {
         expect((await service.finish(_id, binding)).frameCount, count);
       } else {
         await expectLater(

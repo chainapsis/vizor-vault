@@ -316,18 +316,18 @@ fn assert_frame_shows(
 /// Reads every displayed frame. The modules must be those of the response's own
 /// fragments, and the fragments must reassemble into a response.
 pub(super) fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
-    displayed_in(handle, [(600, 14), (200, 40), (100, 79)])
+    displayed_in(handle, &[(600, 14), (200, 40), (100, 79)])
 }
 
 /// The same, in cycles of this fragment size and count.
 fn displayed_in(
     handle: VaultRoundResponseHandle,
-    cycles: [(usize, usize); 3],
+    cycles: &[(usize, usize)],
 ) -> (Value, PqTransparentResponse) {
     let (metadata, canonical) = responded(handle);
     let response = PqTransparentResponse::decode(&canonical).unwrap();
     let mut slot = 0;
-    for (size, count) in cycles {
+    for &(size, count) in cycles {
         let mut encoder = UrFragmentEncoder::for_pq_transparent_response(&response, size).unwrap();
         assert_eq!(encoder.fragment_count(), count);
         let mut reassembler = PqTransparentReassembler::responses(ReassemblyLifetime::Untimed);
@@ -377,13 +377,13 @@ pub(super) fn assert_repair_tail_shows(
 }
 
 pub(super) fn completes(unsigned: &Unsigned, response: &PqTransparentResponse, wallet: &PqWallet) {
-    let [signature] = response.signatures() else {
-        panic!("one signature")
-    };
+    let signatures: Vec<_> = response
+        .signatures()
+        .iter()
+        .map(|signature| (signature.input_index(), signature.signature()))
+        .collect();
     assert_eq!(
-        unsigned
-            .complete(&[(signature.input_index(), signature.signature())])
-            .unwrap(),
+        unsigned.complete(&signatures).unwrap(),
         wallet.sign_itself(unsigned).unwrap()
     );
 }
@@ -407,7 +407,7 @@ fn completes_shielding(unsigned: &Unsigned, response: &PqTransparentResponse, wa
 
 /// The response to [`move_in`].
 fn displayed_move_in(handle: VaultRoundResponseHandle) -> (Value, PqTransparentResponse) {
-    displayed_in(handle, [(600, 1), (200, 2), (100, 3)])
+    displayed_in(handle, &[(600, 1), (200, 2), (100, 3)])
 }
 
 /// The seed's own transparent keys, through upstream, make the same signatures.
@@ -900,23 +900,53 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
     }
 }
 
-/// The response display holds one post-quantum signature.
+/// The response display holds up to three post-quantum signatures. Their responses leave
+/// out the 100-byte cycle, which would exceed the fragment cap.
 #[test]
-fn more_coins_than_the_response_can_show_are_refused_before_review() {
+fn two_and_three_coins_are_reviewed_signed_and_shown() {
     let _guard = crate::lock_process_owner_for_test();
-    let _selection = install_testnet();
+    let selection = install_testnet();
     enable(true);
     let wallet = wallet();
-    for inputs in [2, 3] {
-        for mut payment in [
-            wallet.payment().unwrap(),
-            wallet.move_out(0, 0).unwrap(),
-            wallet.shield().unwrap(),
+    for (inputs, bytes, cycles) in [
+        (2, 15_707, [(600, 27), (200, 79)]),
+        (3, 23_524, [(600, 40), (200, 118)]),
+    ] {
+        for (mut payment, shields) in [
+            (wallet.payment().unwrap(), false),
+            (wallet.move_out(0, 0).unwrap(), false),
+            (wallet.shield().unwrap(), true),
         ] {
             payment.inputs = vec![wallet.input(0).unwrap(); inputs];
-            let request = request(0x51, &wallet.build(&payment).unwrap());
-            let refused = review(&request).err();
-            assert_eq!(refused, Some(VaultNativeStatus::ResponseLimit));
+            let unsigned = wallet.build(&payment).unwrap();
+            let request = request(0x51, &unsigned);
+            let reviewed = review(&request).unwrap();
+            let (shown, _) = reviewed.shown().unwrap();
+            let geometry = &shown["projected_response_geometry"];
+            assert_eq!(geometry["canonical_bytes"], bytes);
+            assert_eq!(geometry["fragment_count"], cycles[0].1);
+
+            let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
+            let (metadata, response) = displayed_in(handle, &cycles);
+            assert_eq!(metadata["canonicalBytes"], bytes);
+            assert_eq!(metadata["frameCount"], cycles[0].1);
+            assert_eq!(response.signatures().len(), inputs);
+            response.verify_binding(&request).unwrap();
+            if shields {
+                // The wallet's own signature of a shielded bundle is random.
+                let signatures: Vec<_> = response
+                    .signatures()
+                    .iter()
+                    .map(|signature| (signature.input_index(), signature.signature()))
+                    .collect();
+                unsigned.complete(&signatures).unwrap();
+            } else {
+                completes(&unsigned, &response, &wallet);
+            }
+            assert_eq!(
+                crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+                VaultNativeStatus::Ok
+            );
             assert_retired();
         }
     }
