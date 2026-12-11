@@ -922,9 +922,9 @@ class SigningRoundAdapterTest {
         assertEquals(0, f.native.rollbacks)
     }
 
-    @Test fun `thirty three frame projection is refused before approval`() {
+    @Test fun `forty one frame projection is refused before approval`() {
         val f = Fixture()
-        f.native.responseCount = 33
+        f.native.responseCount = 41
         val reviewed = runCatching { f.reviewed() }
         assertEquals(VaultFailureCode.NATIVE, (reviewed.exceptionOrNull() as VaultFailure).code)
         assertEquals(0, f.native.approvals)

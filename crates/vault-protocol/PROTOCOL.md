@@ -67,9 +67,10 @@ session-wide unique-fragment budgets carry over. A matching single-part frame
 may finish a partial multipart scan. A different message is still a mixed
 session. Signing requests retain one geometry for the entire scan.
 
-Vault round responses are at most 12,800 bytes and start with 600-byte pieces.
-Optional coarser cycles use 200 and 100 bytes and allow at most 64 and 128
-frames respectively. A cycle that would exceed its frame cap is omitted.
+Vault round responses are at most 24,000 bytes and 40 frames and start with 600-byte pieces.
+Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
+when both are present the 200-byte cycle has at most 64. A cycle that would
+exceed its frame cap is omitted.
 Projection of the original cycle must succeed before review. The original cycle, if it
 has several frames, also has repair frames: fountain parts with later sequence numbers,
 up to 1024, whose mixed pieces follow from the sequence number and CRC32 alone. A
@@ -315,12 +316,11 @@ exactly 70 canonical bytes; two add 138 (key 11, list and entry headers, scope
 and 64-byte strings included). Vault projects that cost and the actual
 signature coordinates before approval, without deriving keys. The 70 KiB
 envelope, response frame/piece limits, review bounds and 40-member/96-signature
-limits are unchanged. The v1 direct-body transport admits exactly 12,800
-canonical response bytes at 32/64/128 source frames for 400/200/100-byte
-pieces; 12,801 needs 33/65/129 and is refused before approval. The maximum
-known-field structural projection uses 96 signatures, 40 nonempty children,
-two scopes and widest integer fields; it fits the unchanged 32/64/128-frame
-caps at every density. A projection that is only one byte over is refused, and
+limits are unchanged. The v1 direct-body transport admits exactly 24,000
+canonical response bytes, 40 source frames of 600-byte pieces; 24,001 needs 41
+and is refused before approval. The maximum known-field structural projection
+uses 96 signatures, 40 nonempty children, two scopes and widest integer fields;
+it fits that cap. A projection that is only one byte over is refused, and
 density changes never enlarge the response byte budget. Unknown information
 metadata is not emitted as native response padding. An over-cap response is
 refused before protected key access, never truncated or split into an
@@ -356,9 +356,10 @@ Response: `{2:request_id b32, 3:request_hash b32,
 key 5 for a move-in, never both, and never carries the PCZT.
 
 - Key 4 has one entry per input, in input order. The canonical body is 7,890 bytes for
-  one input, 15,707 for two and 23,524 for three. One input takes 20, 40 and 79 frames
-  at the round response's 400, 200 and 100-byte pieces. The round response's limit of
-  12,800 bytes applies, so Vault refuses two or three inputs before approval.
+  one input, 15,707 for two and 23,524 for three. At the round response's 600 and
+  200-byte pieces they take 14 and 40, 27 and 79, and 40 and 118 frames; one input also
+  has a 100-byte cycle of 79 frames. All three fit the round response's limit of 24,000
+  bytes and 40 frames.
 - Key 5 has one entry per input, in input order, as a round response would: pool 1
   and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
   bytes for one input and 1,453 bytes for 20: 4, 8 and 15 frames.

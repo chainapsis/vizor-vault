@@ -4,7 +4,7 @@ import java.nio.ByteBuffer
 import io.flutter.plugin.common.MethodChannel
 
 internal const val MAX_SIGNING_ROUND_MEMBERS = 40
-internal const val MAX_SIGNING_ROUND_RESPONSE_FRAMES = 32
+internal const val MAX_SIGNING_ROUND_RESPONSE_FRAMES = 40
 internal fun signingRoundResponseFrameCountAllowed(count: Int): Boolean = count in 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES
 
 /** Unique fragments that one receiver admits, which every frame of a response display fits. */

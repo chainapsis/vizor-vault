@@ -428,7 +428,7 @@ fn sapling_payments_project_native_destination_and_debit() {
 }
 
 #[test]
-fn pre_review_projection_accepts_current_shapes_and_enforces_the_32_frame_cap() {
+fn pre_review_projection_accepts_current_shapes_and_enforces_the_40_frame_cap() {
     for (shape, expected_count) in [
         (SigningRoundCapacityShape::LowIndices, 12),
         (SigningRoundCapacityShape::HighIndices, 12),
@@ -444,22 +444,22 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_the_32_frame_cap() 
         assert_eq!(count, expected_count);
         assert_eq!(validate_projected_response_fragment_count(count), Ok(()));
     }
-    assert_eq!(validate_projected_response_fragment_count(32), Ok(()));
+    assert_eq!(validate_projected_response_fragment_count(40), Ok(()));
     assert_eq!(
-        validate_projected_response_fragment_count(33),
+        validate_projected_response_fragment_count(41),
         Err(VaultNativeStatus::ResponseLimit)
     );
 }
 
 #[test]
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
-    assert_eq!(validate_projected_response_geometry(12_800, 22), Ok(()));
+    assert_eq!(validate_projected_response_geometry(24_000, 40), Ok(()));
     assert_eq!(
-        validate_projected_response_geometry(12_800, 21),
+        validate_projected_response_geometry(24_000, 39),
         Err(VaultNativeStatus::ResponseLimit)
     );
     assert_eq!(
-        validate_projected_response_geometry(12_801, 22),
+        validate_projected_response_geometry(24_001, 41),
         Err(VaultNativeStatus::ResponseLimit)
     );
     assert_eq!(
@@ -475,7 +475,7 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     // Raw geometry override exercises the refusal path; this is not an
     // encoded current-schema fixture or an authorization-valid response.
-    let over_limit_geometry = (12_801, 22);
+    let over_limit_geometry = (24_001, 41);
 
     PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
     assert!(matches!(

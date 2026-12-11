@@ -175,14 +175,14 @@ class SigningRoundReviewProjectionTest {
         assertTrue(valid(projection(40).also { it["roundCount"] = 41; it["final_round"] = false }))
     }
 
-    @Test fun derivedRoundProjectionAcceptsThirtyTwoFragmentsAndRejectsThirtyThree() {
+    @Test fun derivedRoundProjectionAcceptsFortyFragmentsAndRejectsFortyOne() {
         fun geometry(count: Any, bytes: Int = 12_651) = mapOf("canonical_bytes" to bytes,
             "fragment_count" to count, "max_qr_side" to null, "qr_payload_bytes" to null)
-        for (count in listOf(1, 12, 13, 32)) {
+        for (count in listOf(1, 12, 13, 32, 40)) {
             assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(count) }))
         }
-        assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(32, 12_747) }))
-        for (count in listOf<Any>(0, -1, 33, 32.0, true, Long.MAX_VALUE)) {
+        assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(40, 24_000) }))
+        for (count in listOf<Any>(0, -1, 41, 40.0, true, Long.MAX_VALUE)) {
             assertFalse(valid(projection(40).also { it["projected_response_geometry"] = geometry(count) }))
         }
     }

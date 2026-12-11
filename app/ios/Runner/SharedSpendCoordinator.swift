@@ -228,7 +228,7 @@ final class IOSSharedSpendFrame {
 }
 
 enum IOSSigningRoundLimits {
-  static let maximumFrames = 32
+  static let maximumFrames = 40
   static let maximumMembers = 40
   static let maximumSide = 117
   /// Unique fragments that one receiver admits, which every frame of a response display fits.

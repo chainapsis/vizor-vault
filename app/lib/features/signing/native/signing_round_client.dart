@@ -840,7 +840,7 @@ SharedSpendResponse _response(
       frameCount is! int ||
       frameCount < 1 ||
       !signingRound ||
-      frameCount > 32) {
+      frameCount > 40) {
     throw const FormatException();
   }
   final coarser = <int>[];
