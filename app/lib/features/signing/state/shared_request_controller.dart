@@ -61,6 +61,7 @@ const _responseFailureCodes = {
   'invalid_input',
   'binding_mismatch',
   'signing_failed',
+  'pq_transparent_not_owned',
   'camera_permission',
   'network_mismatch',
   'resource_limit',
@@ -223,6 +224,9 @@ final class SharedRequestController extends ChangeNotifier {
   );
   static const signingFailedMessage = ControllerMessage(
     ControllerMessageCode.requestSigningFailed,
+  );
+  static const quantumStorageNotOwnedMessage = ControllerMessage(
+    ControllerMessageCode.quantumStorageNotOwned,
   );
   static const resourceLimitMessage = ControllerMessage(
     ControllerMessageCode.requestResourceLimit,
@@ -1936,6 +1940,8 @@ final class SharedRequestController extends ChangeNotifier {
     NativeFailure(code: 'invalid_input') => invalidInputMessage,
     NativeFailure(code: 'binding_mismatch') => bindingMismatchMessage,
     NativeFailure(code: 'signing_failed') => signingFailedMessage,
+    NativeFailure(code: 'pq_transparent_not_owned') =>
+      quantumStorageNotOwnedMessage,
     NativeFailure(code: 'network_mismatch')
         when !signing &&
             (phase == RequestPhase.scanning ||

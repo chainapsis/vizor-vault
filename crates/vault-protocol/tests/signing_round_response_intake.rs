@@ -188,6 +188,26 @@ fn response_encoder_exhausts_after_the_frames_upstream_would_emit() {
 }
 
 #[test]
+fn a_single_frame_has_no_repair_frames_and_two_frames_have_no_low_degree_pool() {
+    let response = Message::SigningRoundResponse(Box::new(fixture_rounds().remove(0).1));
+    let body = response.encode().unwrap();
+    let mut single = UrFragmentEncoder::new(&response, body.len()).unwrap();
+    assert_eq!(single.fragment_count(), 1);
+    assert_eq!(single.repair_tail(256), Ok(Vec::new()));
+    let only = single.fragment_with_sequence(1).unwrap();
+    assert_eq!(
+        single.fragment_with_sequence(2),
+        Err(Error::SequenceNumberLimit(2))
+    );
+    assert_eq!(single.next_fragment().unwrap(), only);
+
+    // Two pieces mix at most two, so the repair frames follow in sequence order.
+    let pair = UrFragmentEncoder::new(&response, body.len().div_ceil(2)).unwrap();
+    assert_eq!(pair.fragment_count(), 2);
+    assert_eq!(pair.repair_tail(4).unwrap(), vec![1, 3, 2, 4, 1, 5, 2, 6]);
+}
+
+#[test]
 fn structural_completion_does_not_claim_signature_or_binding_verification() {
     let (request, response) = fixture_rounds().remove(0);
     let expected_aggregate = response.aggregate_review_hash();

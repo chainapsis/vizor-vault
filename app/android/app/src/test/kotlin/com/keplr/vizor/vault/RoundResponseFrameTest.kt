@@ -67,8 +67,9 @@ class RoundResponseFrameTest {
     @Test fun coarseSlotsUseTheirOwnCycleCountAndKeepTheLifetime() {
         val full = metadata.copy(canonicalBytes = 12_800, frameCount = 32)
         assertEquals(listOf(64, 128), full.coarserFrameCounts)
-        // The last 32 are repair frames for the first cycle.
-        for ((index, count) in listOf(32 to 64, 95 to 64, 96 to 128, 223 to 128, 224 to 32, 255 to 32)) {
+        // The primary playback's repair tail comes last.
+        assertEquals(40, full.repairFrameCount)
+        for ((index, count) in listOf(32 to 64, 95 to 64, 96 to 128, 223 to 128, 224 to 32, 263 to 32)) {
             val frame = parseRoundResponseFrame(packet(index = index, count = count),
                 index, full, AndroidQrLifetime.Timed(2000), 100)
             assertEquals(index, frame.index)
@@ -80,8 +81,40 @@ class RoundResponseFrameTest {
             32, full, AndroidQrLifetime.Timed(2000), 100) }
         rejected { parseRoundResponseFrame(packet(index = 224, count = 128),
             224, full, AndroidQrLifetime.Timed(2000), 100) }
-        rejected { parseRoundResponseFrame(packet(index = 256, count = 32),
-            256, full, AndroidQrLifetime.Timed(2000), 100) }
+        rejected { parseRoundResponseFrame(packet(index = 264, count = 32),
+            264, full, AndroidQrLifetime.Timed(2000), 100) }
+    }
+
+    @Test fun repairTailFillsOneReceiversUniqueFragmentsLikeTheNativeDisplay() {
+        // Vectors shared with the Rust display: canonical bytes, frame count, coarser cycles,
+        // repair tail and the first slot past it.
+        data class Shape(val bytes: Int, val count: Int, val coarser: List<Int>, val repair: Int)
+        for ((bytes, count, coarser, repair) in listOf(
+            Shape(7_890, 14, listOf(40, 79), 246), Shape(12_800, 22, listOf(64, 128), 63),
+            Shape(7_266, 13, listOf(37, 73), 266), Shape(600, 1, listOf(3, 6), 0))) {
+            val shape = metadata.copy(canonicalBytes = bytes, frameCount = count)
+            assertEquals(coarser, shape.coarserFrameCounts)
+            assertEquals(repair, shape.repairFrameCount)
+            val start = count + coarser.sum()
+            if (repair > 0) {
+                assertEquals(count, shape.countForSlot(start))
+                assertEquals(count, shape.countForSlot(start + repair - 1))
+            }
+            assertNull(shape.countForSlot(start + repair))
+        }
+    }
+
+    @Test fun repairFramesAreBoundedByThePrimarySideAndCoarseFramesByTheLimit() {
+        val one = metadata.copy(canonicalBytes = 7_890, frameCount = 14, maxSide = 101)
+        fun parse(index: Int, count: Int, side: Int) = parseRoundResponseFrame(
+            packet(index = index, count = count, side = side), index, one, AndroidQrLifetime.Timed(2000), 100)
+        for ((index, count) in listOf(0 to 14, 133 to 14, 150 to 14, 378 to 14)) {
+            parse(index, count, 101).close()
+            rejected { parse(index, count, 105) }
+        }
+        parse(14, 40, 117).close()
+        parse(54, 79, 117).close()
+        rejected { parse(379, 14, 101) }
     }
 
     @Test fun firstMiddleAndLastFramesAreMutableExclusiveCopies() {

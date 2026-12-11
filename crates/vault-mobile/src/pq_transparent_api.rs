@@ -316,10 +316,14 @@ fn map_review(error: PqError) -> VaultNativeStatus {
 
 /// After authorization, `BindingMismatch` means that the protected record is not
 /// the selected vault. A false claim in the request is not that fault.
+///
+/// Review already checked ordinary keys against the stored account key, so
+/// `NotOwned` here means the seed doesn't own a claimed post-quantum key.
 fn map_signing(error: VaultPqError) -> VaultNativeStatus {
     match error {
         VaultPqError::IdentityMismatch => VaultNativeStatus::BindingMismatch,
         VaultPqError::Request(PqError::WrongNetwork) => VaultNativeStatus::NetworkMismatch,
+        VaultPqError::Request(PqError::NotOwned) => VaultNativeStatus::PqTransparentNotOwned,
         VaultPqError::Material(_) | VaultPqError::Request(_) => VaultNativeStatus::SigningFailed,
     }
 }

@@ -35,6 +35,27 @@ abstract final class ScreenCopy {
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const pqTransparentSigningSetting = 'Quantum-Safe signing';
+  static const quantumStorage = 'Quantum storage';
+  static const moveToQuantumStorage = 'Move to Quantum storage';
+  static const withdrawFromQuantumStorage = 'Withdraw from Quantum storage';
+  static const sendFromQuantumStorage = 'Send from Quantum storage';
+  static const backToQuantumStorage = 'Back to Quantum storage';
+  static const quantumStorageCheckedAtSigning =
+      'Vault checks that the Quantum storage address is yours when you sign.';
+  static const quantumStorageChangeCheckedAtSigning =
+      'Vault checks that the Quantum storage change address is yours when you sign.';
+  static const quantumStorageNotOwnedTitle =
+      "Quantum storage address doesn't match";
+  static const quantumStorageMoveInNote =
+      'Funds in Quantum storage are public. Moving them out costs a higher fee.';
+  static const quantumStorageShieldNote =
+      'This move is public. Once shielded, your funds stay private.';
+  static const quantumStorageMoveOutNote =
+      'This move is public, and so is your transparent balance.';
+  static const quantumStoragePaymentNote =
+      'Your recipient and amount are public.';
+  static const shieldedYours = 'Shielded · yours';
+  static const transparentYours = 'Transparent · yours';
   static const settingOff = 'Off';
   static const checkThisPhone = 'Check this phone';
   static const setPhoneOffline = 'Set this phone offline';
@@ -575,9 +596,6 @@ abstract final class ScreenCopy {
   static String delegateAmountVerb(String amount) =>
       'delegate ${amountWithUnit(amount)}';
   static const thisAccount = 'This account';
-  static const thisAccountQuantumSafe = 'This account · Quantum-Safe';
-  static const thisAccountTransparent = 'This account · Transparent';
-  static const thisAccountShielded = 'This account · Shielded';
   static const stepTwoOfTwo = 'Step 2 of 2';
   static const continueVotingDelegation = 'Continue voting delegation';
   static const delegateVotingPower = 'Delegate voting power';
@@ -596,7 +614,6 @@ abstract final class ScreenCopy {
   static const signingRequest = 'Signing request';
   static const votingPower = 'Voting power';
   static const to = 'To';
-  static const from = 'From';
   static const reviewClosesIn = 'Review closes in';
   static const reviewOneMinuteAnnouncement =
       'One minute left to review this request.';

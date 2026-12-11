@@ -449,10 +449,11 @@ final class SharedSpendTests: XCTestCase {
     check(96,mutate:{$0.frame_count=128})
     check(223,mutate:{$0.frame_count=128})
     check(224,mutate:{$0.frame_count=128},expect:.native)
-    // The last 32 are repair frames for the first cycle.
+    // The primary playback's repair tail comes last.
+    XCTAssertEqual(metadata.repairFrameCount, 40)
     check(224)
-    check(255)
-    check(256,expect:.native)
+    check(263)
+    check(264,expect:.native)
     check(0,mutate:{$0.index=1},expect:.native)
     check(0,mutate:{$0.frame_count=31},expect:.native)
     check(0,mutate:{$0.side=113},expect:.native)
@@ -468,6 +469,52 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(buffer.copy(index:0,metadata:metadata,lifetime:.untimed,now:100).failure,error)
       buffer.close()
     }
+  }
+
+  func testSigningRoundRepairTailFillsOneReceiversUniqueFragmentsLikeTheNativeDisplay() {
+    // Vectors shared with the Rust display: canonical bytes, frame count, coarser cycles,
+    // repair tail and the first slot past it.
+    for (bytes, count, coarser, repair) in [
+      (7_890, 14, [40, 79], 246), (12_800, 22, [64, 128], 63),
+      (7_266, 13, [37, 73], 266), (600, 1, [3, 6], 0),
+    ] {
+      let shape = roundFrames(frameCount: count, maxSide: 117, canonicalBytes: bytes).identity
+      XCTAssertEqual(shape.coarserFrameCounts, coarser)
+      XCTAssertEqual(shape.repairFrameCount, repair)
+      let start = count + coarser.reduce(0, +)
+      if repair > 0 {
+        XCTAssertEqual(shape.countForSlot(start), count)
+        XCTAssertEqual(shape.countForSlot(start + repair - 1), count)
+      }
+      XCTAssertNil(shape.countForSlot(start + repair))
+    }
+  }
+
+  func testSigningRoundRepairFramesAreBoundedByThePrimarySide() {
+    let metadata = roundFrames(frameCount: 14, maxSide: 101, canonicalBytes: 7_890).identity
+    func copy(_ index: Int, count: Int, side: Int) -> IOSVaultFailure? {
+      let length = side * side
+      let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: length)
+      bytes.initialize(repeating: 0x30, count: length)
+      let native = VaultRoundFrameResult(
+        status: 0, modules: VaultMobileBuffer(data: bytes, len: length), index: UInt32(index),
+        frame_count: UInt32(count), side: UInt32(side), lifetime_kind: 2, remaining_ms: 0)
+      let buffer = IOSSigningRoundFrameBuffer(native, free: { owned in
+        XCTAssertEqual(owned.data, bytes)
+        bytes.deallocate()
+      })
+      defer { buffer.close() }
+      let result = buffer.copy(index: index, metadata: metadata, lifetime: .untimed, now: 100)
+      if case .success(let (frame, _)) = result { frame.close(); return nil }
+      return result.failure
+    }
+    for index in [0, 133, 150, 378] {
+      XCTAssertNil(copy(index, count: 14, side: 101), "slot \(index)")
+      XCTAssertEqual(copy(index, count: 14, side: 105), .native, "slot \(index)")
+    }
+    XCTAssertNil(copy(14, count: 40, side: 117))
+    XCTAssertNil(copy(54, count: 79, side: 117))
+    XCTAssertEqual(copy(379, count: 14, side: 101), .native)
   }
 
   func testSigningRoundReviewRequiresConsistentRoundCount() {
@@ -998,6 +1045,44 @@ final class SharedSpendTests: XCTestCase {
     ])
     XCTAssertEqual(review?.operationId, digest)
     XCTAssertEqual(review?.finalRound, true)
+  }
+
+  func testAQuantumStorageKeyTheSeedDoesNotOwnEndsTheRoundWithItsCause() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      let aliases = ["1", "2", "3"].map { String(repeating: $0, count: 64) }
+      var nextAlias = 0
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
+      var finishCompletion: ((Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void)?
+      var events: [[String: Any]] = []
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let held = roundReview(operationId: String(repeating: "ab", count: 32), roundIndex: 0)
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        now: { 100 }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
+        review: { _, _, _, completion in completion(.success((held, self.roundLifetime(now: 100)))) },
+        finish: { _, _, _, _, _, _, completion in finishCompletion = completion },
+        redisplay: { _, _, _, _, completion in completion(.failure(.unavailable)) },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
+        concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
+        makeAlias: { defer { nextAlias += 1 }; return aliases[nextAlias] }, event: { events.append($0) }
+      )
+      let scan = try! coordinator.adopt(id: id, begin: roundScan(30), storageOwner: owner).get()
+      _ = coordinator.acceptFrame(roundScan(30, state: 3, unique: 1, expected: 1), handle: scan.handle)
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: scan.handle, result: roundHidden(31), completeCamera: { true }))
+      var reviewed: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: scan.handle) { reviewed = try? $0.get() }
+      acknowledgement?(roundReviewed(32))
+      var failure: IOSVaultFailure?
+      coordinator.finish(id: id, reviewId: reviewed!["reviewId"] as! String,
+        binding: reviewed!["binding"] as! String) { failure = $0.failure }
+      finishCompletion?(.failure(IOSVaultFailure.ownerFailure(32)!))
+      XCTAssertEqual(failure, .pqTransparentNotOwned)
+      XCTAssertEqual(
+        (events.last?["result"] as? [String: Any])?["code"] as? String, "pq_transparent_not_owned")
+      XCTAssertFalse(events.contains { $0["phase"] as? String == "response" })
+    }
   }
 
   func testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup() {

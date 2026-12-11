@@ -345,23 +345,35 @@ fn displayed_in(
         }
         assert_eq!(reassembled.as_ref(), Some(&response));
     }
-    // Repair frames for the primary cycle follow, when it has more than one frame.
-    let (size, count) = cycles[0];
-    if count > 1 {
-        let mut encoder = UrFragmentEncoder::for_pq_transparent_response(&response, size).unwrap();
-        for _ in 0..count {
-            encoder.next_fragment().unwrap();
-        }
-        for _ in 0..count {
-            assert_frame_shows(handle, (slot, count), &encoder.next_fragment().unwrap());
-            slot += 1;
-        }
-    }
+    // The primary playback continues with its repair tail.
+    let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, cycles[0].0).unwrap();
+    let slot = assert_repair_tail_shows(handle, slot, &encoder);
     assert_ne!(
         crate::vault_round_response_frame(handle, slot).status,
         VaultNativeStatus::Ok
     );
     (metadata, response)
+}
+
+/// Reads the start and end of the repair tail that follows the cycles from `start`, which
+/// must show the encoder's scheduled fragments. Returns the slot after the tail.
+pub(super) fn assert_repair_tail_shows(
+    handle: VaultRoundResponseHandle,
+    start: u32,
+    encoder: &UrFragmentEncoder,
+) -> u32 {
+    let count = encoder.fragment_count();
+    let tail = encoder
+        .repair_tail(vault_protocol::MAX_UNIQUE_FRAGMENTS - start as usize)
+        .unwrap();
+    let interval = vault_protocol::repair_interval(count);
+    let checked =
+        (0..tail.len()).filter(|position| *position < 2 * interval || *position + 1 == tail.len());
+    for position in checked {
+        let fragment = encoder.fragment_with_sequence(tail[position]).unwrap();
+        assert_frame_shows(handle, (start + position as u32, count), &fragment);
+    }
+    start + tail.len() as u32
 }
 
 pub(super) fn completes(unsigned: &Unsigned, response: &PqTransparentResponse, wallet: &PqWallet) {
@@ -917,7 +929,7 @@ fn refused_at_signing(selection: &InstalledSelection, unsigned: &Unsigned) -> Va
     let lease = reviewed.approve().unwrap();
     assert!(matches!(
         finish_with(lease, selection),
-        Err(VaultNativeStatus::SigningFailed)
+        Err(VaultNativeStatus::PqTransparentNotOwned)
     ));
     // The refusal itself ended the request: nothing to show, retry or cancel.
     assert_eq!(

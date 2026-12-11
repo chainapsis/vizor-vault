@@ -30,6 +30,7 @@ enum ControllerMessageCode {
   requestMalformed,
   requestAccountMismatch,
   requestSigningFailed,
+  quantumStorageNotOwned,
   unsupportedRequest,
   unsupportedRequestVersion,
   roundContinuationUnavailable,

@@ -183,7 +183,11 @@ void main() {
       _failure('invalid_shared_spend_frame'),
     );
     await expectLater(
-      service.responseFrame(_id, response, 4),
+      service.responseFrame(
+        _id,
+        response,
+        response.repairSlot + response.repairFrameCount,
+      ),
       _failure('invalid_shared_spend_frame'),
     );
     expect(calls, before);
@@ -714,6 +718,7 @@ void main() {
           'vault_pq_transparent_signing_disabled',
           'pq_transparent_signing_disabled',
         ),
+        ('vault_pq_transparent_not_owned', 'pq_transparent_not_owned'),
         ('unsupported_request', 'unsupported_request'),
         ('unsupported_version', 'unsupported_version'),
         ('vault_unsupported_request', 'unsupported_request'),

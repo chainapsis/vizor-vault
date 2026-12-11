@@ -5,10 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
+import 'package:vizor_vault/features/signing/review/pq_transparent_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/pq_transparent_review.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
@@ -142,6 +145,14 @@ Map<String, dynamic> _shielding() => _review(
   outputs: [
     _output('pq_transparent', _change, _returned, claimed: true),
     _output('shielded', _shielded, _sent),
+  ],
+);
+
+/// Post-quantum coins to two of the account's own post-quantum keys.
+Map<String, dynamic> _moveWithin() => _review(
+  outputs: [
+    _output('pq_transparent', _change, _sent, claimed: true),
+    _output('pq_transparent', _change, _returned, claimed: true),
   ],
 );
 
@@ -384,231 +395,292 @@ void main() {
     }
   });
 
-  testWidgets('every output shows its whole address and its amount', (
-    tester,
-  ) async {
+  Future<void> pumpReview(
+    WidgetTester tester,
+    Map<String, dynamic> source, {
+    double scale = 1.0,
+    VoidCallback? onOpenDetails,
+  }) async {
+    configureCaptureViewport(tester, (
+      name: 'narrow',
+      size: const Size(320, 740),
+      textScale: scale,
+      brightness: Brightness.light,
+    ), safeArea: true);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: SingleChildScrollView(
             child: PqTransparentReview(
-              review: _parse(_review(feeAboveStandard: true)).pqTransparent!,
-              walletName: 'Public vault',
+              review: _parse(source).pqTransparent!,
+              onOpenDetails: onOpenDetails,
             ),
           ),
         ),
       ),
     );
-    final cards = tester.widgetList<PayeeCard>(find.byType(PayeeCard)).toList();
-    expect(cards.map((card) => (card.address, card.kind)), [
-      (_payee, ScreenCopy.transparentAddress),
-      (_change, ScreenCopy.thisAccount),
-    ]);
-    // A claim is not shown as verified: this review cannot verify it.
-    expect(find.text(ScreenCopy.verifiedThisAccount), findsNothing);
-    DetailRow row(String label) => tester
-        .widgetList<DetailRow>(find.byType(DetailRow))
-        .singleWhere((row) => row.label == label);
-    expect(row(ScreenCopy.toRecipient).value, startsWith('0.005 '));
-    expect(row(ScreenCopy.backToYou).value, startsWith('0.00735 '));
-    expect(row('Tx fee').value, startsWith('0.00265 '));
-    expect(row('Total leaving').value, startsWith('0.00765 '));
-    expect(row('Expires at block').value, '5,000,100');
-    expect(row(ScreenCopy.networkLabel).value, ScreenCopy.zcashTestnet);
-    // Testnet and experimental are said above the amount.
-    final mark = find.text('${ScreenCopy.zcashTestnet} · Experimental');
-    expect(
-      tester.getRect(mark).bottom,
-      lessThan(
-        tester.getRect(find.byKey(const ValueKey('review-action-amount'))).top,
+    expect(tester.takeException(), isNull);
+  }
+
+  List<(String, String, String?, bool)> cards(WidgetTester tester) => [
+    for (final card in tester.widgetList<PayeeCard>(find.byType(PayeeCard)))
+      (card.address, card.kind, card.amount?.label, card.quantumSafe),
+  ];
+
+  DetailRow row(WidgetTester tester, String label) => tester
+      .widgetList<DetailRow>(find.byType(DetailRow))
+      .singleWhere((row) => row.label == label);
+
+  ReviewActionAmount headline(WidgetTester tester) =>
+      tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount));
+
+  testWidgets('Transaction details names the vault and the network', (
+    tester,
+  ) async {
+    var opened = 0;
+    await pumpReview(tester, _review(), onOpenDetails: () => opened++);
+    final link = find.text(ScreenCopy.transactionDetails);
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    expect(opened, 1);
+
+    var backs = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: PqTransparentDetailsScreen(
+          review: _parse(_review()).pqTransparent!,
+          walletName: 'Public vault',
+          onBack: () => backs++,
+        ),
       ),
     );
-    expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(find.text(ScreenCopy.signingWith), findsOne);
+    expect(find.text('Public vault'), findsOne);
+    expect(row(tester, ScreenCopy.networkLabel).value, ScreenCopy.zcashTestnet);
+    expect(
+      row(tester, 'Inputs · ${ScreenCopy.quantumStorage}').value,
+      startsWith('0.015 '),
+    );
+    expect(row(tester, ScreenCopy.toRecipient).value, startsWith('0.005 '));
+    expect(
+      row(tester, ScreenCopy.backToQuantumStorage).value,
+      startsWith('0.00735 '),
+    );
+    expect(row(tester, 'Fee').value, startsWith('0.00265 '));
+    expect(row(tester, 'Expires at block').value, '5,000,100');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: PqTransparentDetailsScreen(
+          review: _parse(_moveIn()).pqTransparent!,
+          walletName: 'Public vault',
+          onBack: () => backs++,
+        ),
+      ),
+    );
+    // A move-in puts coins into Quantum storage; nothing comes back to it.
+    expect(find.text('Inputs · ${ScreenCopy.transparent}'), findsOne);
+    expect(find.text('To ${ScreenCopy.quantumStorage}'), findsOne);
+    expect(find.text(ScreenCopy.backToQuantumStorage), findsNothing);
+    final back = find.text('Back to review');
+    await tester.ensureVisible(back);
+    await tester.tap(back);
+    expect(backs, 1);
+  });
+
+  testWidgets('a payment leads with its recipient and amount', (tester) async {
+    await pumpReview(tester, _review(feeAboveStandard: true));
+    expect(headline(tester).action, ScreenCopy.youSend);
+    expect(headline(tester).amountZat, _sent);
+    // The vault and network are in Transaction details, not on the review.
+    expect(find.textContaining(ScreenCopy.zcashTestnet), findsNothing);
+    expect(
+      find.widgetWithText(Note, ScreenCopy.quantumStoragePaymentNote),
+      findsOne,
+    );
+    // The single recipient's amount is the headline, so its card repeats none.
+    expect(cards(tester), [
+      (_payee, ScreenCopy.transparentAddress, null, false),
+      (
+        _change,
+        ScreenCopy.quantumStorage,
+        ScreenCopy.backToQuantumStorage,
+        true,
+      ),
+    ]);
+    expect(
+      row(tester, ScreenCopy.backToQuantumStorage).value,
+      startsWith('0.00735 '),
+    );
+    expect(row(tester, 'Tx fee').value, startsWith('0.00265 '));
+    expect(find.byType(NetworkFeeWarning), findsOne);
+    expect(row(tester, 'Total leaving').value, startsWith('0.00765 '));
+    expect(row(tester, 'Expires at block').value, '5,000,100');
+    expect(find.textContaining('Experimental'), findsNothing);
+    expect(
+      find.text(ScreenCopy.quantumStorageChangeCheckedAtSigning),
+      findsOne,
+    );
   });
 
   for (final scale in [1.0, 2.0]) {
-    testWidgets('a move-in says which address is which at $scale', (
+    testWidgets('a move-in leads with Quantum storage at $scale', (
       tester,
     ) async {
-      configureCaptureViewport(tester, (
-        name: 'narrow',
-        size: const Size(320, 740),
-        textScale: scale,
-        brightness: Brightness.light,
-      ), safeArea: true);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: PqTransparentReview(
-                review: _parse(_moveIn()).pqTransparent!,
-                walletName: 'Public vault',
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(tester.takeException(), isNull);
-      final headline = tester.widget<ReviewActionAmount>(
-        find.byType(ReviewActionAmount),
-      );
-      expect(headline.action, ScreenCopy.youMove);
-      expect(headline.amountZat, _returned);
-      final cards = tester
-          .widgetList<PayeeCard>(find.byType(PayeeCard))
-          .toList();
-      expect(cards.map((card) => (card.address, card.kind)), [
-        (_payee, ScreenCopy.thisAccountTransparent),
-        (_change, ScreenCopy.thisAccountQuantumSafe),
+      await pumpReview(tester, _moveIn(), scale: scale);
+      expect(headline(tester).action, ScreenCopy.youMove);
+      expect(headline(tester).amountZat, _returned);
+      expect(find.text(ScreenCopy.quantumStorageMoveInNote), findsOne);
+      expect(cards(tester), [
+        (_change, ScreenCopy.quantumStorage, null, true),
+        (_payee, ScreenCopy.transparentYours, ScreenCopy.backToYou, false),
       ]);
-      expect(cards.map((card) => card.amount!.label).toSet(), {
-        ScreenCopy.backToYou,
-      });
-      // A claim is not shown as verified: this review cannot verify it.
-      expect(find.text(ScreenCopy.verifiedThisAccount), findsNothing);
-      expect(find.text(ScreenCopy.retainedPublicInputPrivacy), findsOneWidget);
-      DetailRow row(String label) => tester
-          .widgetList<DetailRow>(find.byType(DetailRow))
-          .singleWhere((row) => row.label == label);
-      expect(row(ScreenCopy.from).value, ScreenCopy.transparent);
-      expect(row('Total leaving').value, startsWith('0.00265 '));
+      expect(row(tester, 'Total leaving').value, startsWith('0.00265 '));
+      expect(find.text(ScreenCopy.quantumStorageCheckedAtSigning), findsOne);
     });
-  }
 
-  for (final scale in [1.0, 2.0]) {
-    testWidgets('a move-out verifies an address but not a claim at $scale', (
+    testWidgets('a move-out leads with where the coins go at $scale', (
       tester,
     ) async {
-      configureCaptureViewport(tester, (
-        name: 'narrow',
-        size: const Size(320, 740),
-        textScale: scale,
-        brightness: Brightness.light,
-      ), safeArea: true);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: PqTransparentReview(
-                review: _parse(_moveOut(changeIndexUnusual: true))
-                    .pqTransparent!,
-                walletName: 'Public vault',
-              ),
-            ),
-          ),
+      await pumpReview(
+        tester,
+        _moveOut(changeIndexUnusual: true),
+        scale: scale,
+      );
+      expect(headline(tester).action, ScreenCopy.youMove);
+      expect(headline(tester).amountZat, _sent);
+      expect(find.text(ScreenCopy.quantumStorageMoveOutNote), findsOne);
+      expect(cards(tester), [
+        (_payee, ScreenCopy.transparentYours, null, false),
+        (
+          _change,
+          ScreenCopy.quantumStorage,
+          ScreenCopy.backToQuantumStorage,
+          true,
         ),
-      );
-      expect(tester.takeException(), isNull);
-      final headline = tester.widget<ReviewActionAmount>(
-        find.byType(ReviewActionAmount),
-      );
-      expect(headline.action, ScreenCopy.youMove);
-      expect(headline.amountZat, _sent);
-      expect(
-        tester
-            .widgetList<PayeeCard>(find.byType(PayeeCard))
-            .map((card) => (card.address, card.kind, card.amount!.label)),
-        [
-          (
-            _payee,
-            ScreenCopy.thisAccountTransparent,
-            ScreenCopy.verifiedThisAccount,
-          ),
-          (_change, ScreenCopy.thisAccountQuantumSafe, ScreenCopy.backToYou),
-        ],
-      );
-      expect(find.text(ScreenCopy.retainedPublicInputPrivacy), findsOneWidget);
-      expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOneWidget);
-      expect(find.text(ScreenCopy.from), findsNothing);
-      final leaving = tester
-          .widgetList<DetailRow>(find.byType(DetailRow))
-          .singleWhere((row) => row.label == 'Total leaving');
-      expect(leaving.value, startsWith('0.00265 '));
+      ]);
+      expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOne);
+      expect(row(tester, 'Total leaving').value, startsWith('0.00265 '));
     });
-  }
 
-  for (final scale in [1.0, 2.0]) {
-    testWidgets('shielding verifies an address but not a claim at $scale', (
+    testWidgets('shielding leads with the shielded address at $scale', (
       tester,
     ) async {
-      configureCaptureViewport(tester, (
-        name: 'narrow',
-        size: const Size(320, 740),
-        textScale: scale,
-        brightness: Brightness.light,
-      ), safeArea: true);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: PqTransparentReview(
-                review: _parse(_shielding()).pqTransparent!,
-                walletName: 'Public vault',
-              ),
-            ),
-          ),
+      await pumpReview(tester, _shielding(), scale: scale);
+      expect(headline(tester).action, ScreenCopy.youShield);
+      expect(headline(tester).amountZat, _sent);
+      expect(find.text(ScreenCopy.quantumStorageShieldNote), findsOne);
+      expect(cards(tester), [
+        (_shielded, ScreenCopy.shieldedYours, null, false),
+        (
+          _change,
+          ScreenCopy.quantumStorage,
+          ScreenCopy.backToQuantumStorage,
+          true,
         ),
-      );
-      expect(tester.takeException(), isNull);
-      final headline = tester.widget<ReviewActionAmount>(
-        find.byType(ReviewActionAmount),
-      );
-      expect(headline.action, ScreenCopy.youShield);
-      expect(headline.amountZat, _sent);
-      expect(
-        tester
-            .widgetList<PayeeCard>(find.byType(PayeeCard))
-            .map(
-              (card) => (
-                card.address,
-                card.kind,
-                card.amount!.label,
-                card.transparent,
-              ),
-            ),
-        [
-          (
-            _change,
-            ScreenCopy.thisAccountQuantumSafe,
-            ScreenCopy.backToYou,
-            true,
-          ),
-          (
-            _shielded,
-            ScreenCopy.thisAccountShielded,
-            ScreenCopy.verifiedThisAccount,
-            false,
-          ),
-        ],
-      );
-      expect(find.text(ScreenCopy.retainedPublicInputPrivacy), findsOneWidget);
+      ]);
       expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsNothing);
-      final leaving = tester
-          .widgetList<DetailRow>(find.byType(DetailRow))
-          .singleWhere((row) => row.label == 'Total leaving');
-      expect(leaving.value, startsWith('0.00265 '));
+      expect(row(tester, 'Total leaving').value, startsWith('0.00265 '));
     });
   }
 
-  testWidgets('a payment has no source row', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: PqTransparentReview(
-              review: _parse(_review()).pqTransparent!,
-              walletName: 'Public vault',
-            ),
-          ),
-        ),
+  testWidgets('a payment of two recipients gives each its amount', (
+    tester,
+  ) async {
+    await pumpReview(
+      tester,
+      _review(
+        outputs: [
+          _output('transparent', _payee, _sent),
+          _output('pq_transparent', _change, _sent),
+          _output('pq_transparent', _change, _returned, claimed: true),
+        ],
       ),
     );
-    expect(find.text(ScreenCopy.from), findsNothing);
+    expect(headline(tester).amountZat, _sent * 2);
+    expect(cards(tester), [
+      (_payee, ScreenCopy.transparentAddress, ScreenCopy.toRecipient, false),
+      (_change, ScreenCopy.quantumStorage, ScreenCopy.toRecipient, true),
+      (
+        _change,
+        ScreenCopy.quantumStorage,
+        ScreenCopy.backToQuantumStorage,
+        true,
+      ),
+    ]);
+  });
+
+  testWidgets('a move inside Quantum storage names no recipient', (
+    tester,
+  ) async {
+    await pumpReview(tester, _moveWithin());
+    expect(headline(tester).action, ScreenCopy.youMove);
+    expect(find.text(ScreenCopy.quantumStorageMoveInNote), findsOne);
+    expect(cards(tester), [
+      (
+        _change,
+        ScreenCopy.quantumStorage,
+        ScreenCopy.backToQuantumStorage,
+        true,
+      ),
+      (
+        _change,
+        ScreenCopy.quantumStorage,
+        ScreenCopy.backToQuantumStorage,
+        true,
+      ),
+    ]);
+    expect(find.text(ScreenCopy.toRecipient), findsNothing);
+  });
+
+  testWidgets('an external Quantum storage recipient gets no ownership note', (
+    tester,
+  ) async {
+    await pumpReview(
+      tester,
+      _review(
+        outputs: [
+          _output('pq_transparent', _change, _sent),
+          _output('transparent_change', _payee, _returned),
+        ],
+      ),
+    );
+    expect(
+      find.text(ScreenCopy.quantumStorageChangeCheckedAtSigning),
+      findsNothing,
+    );
+    expect(find.text(ScreenCopy.quantumStorageCheckedAtSigning), findsNothing);
+    await pumpReview(
+      tester,
+      _review(
+        outputs: [
+          _output('pq_transparent', _change, _sent),
+          _output('pq_transparent', _change, _returned, claimed: true),
+        ],
+      ),
+    );
+    expect(
+      find.text(ScreenCopy.quantumStorageChangeCheckedAtSigning),
+      findsOne,
+    );
+  });
+
+  testWidgets('without a Quantum storage output there is no signing note', (
+    tester,
+  ) async {
+    await pumpReview(
+      tester,
+      _review(
+        outputs: [
+          _output('transparent', _payee, _sent),
+          _output('transparent_change', _payee, _returned),
+        ],
+      ),
+    );
+    expect(find.text(ScreenCopy.quantumStorageCheckedAtSigning), findsNothing);
   });
 
   testWidgets('signing names how many recipients it pays', (tester) async {
@@ -670,9 +742,24 @@ void main() {
   });
 
   final requests = <String, (Map<String, dynamic> Function(), String)>{
-    'a payment': (_review, ScreenCopy.reviewPayment),
-    'a move-out': (_moveOut, ScreenCopy.reviewInternalMove),
-    'shielding': (_shielding, ScreenCopy.reviewShielding),
+    'a payment': (_review, ScreenCopy.sendFromQuantumStorage),
+    // Its change leaves Quantum storage, but it still pays someone else.
+    'a payment with transparent change': (
+      () => _review(
+        outputs: [
+          _output('transparent', _payee, _sent),
+          _output('transparent_change', _payee, _returned),
+        ],
+      ),
+      ScreenCopy.sendFromQuantumStorage,
+    ),
+    'a move-in': (_moveIn, ScreenCopy.moveToQuantumStorage),
+    'a move inside Quantum storage': (
+      _moveWithin,
+      ScreenCopy.moveToQuantumStorage,
+    ),
+    'a move-out': (_moveOut, ScreenCopy.withdrawFromQuantumStorage),
+    'shielding': (_shielding, ScreenCopy.withdrawFromQuantumStorage),
   };
   for (final (name, scale) in [
     for (final name in requests.keys)
@@ -750,4 +837,67 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets(
+    'a Quantum storage address the seed does not own ends the request',
+    (tester) async {
+      final service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => {
+          ..._review(),
+          'operation_id': id,
+          'review_binding': sharedSpendFixtureHandle,
+        },
+      );
+      service.onFinish = (_, _) async =>
+          throw const NativeFailure('pq_transparent_not_owned');
+      service.installChannel();
+      final controller = SharedRequestController(
+        service,
+        expectedNetwork: SpendNetwork.testnet,
+        camera: _AllowedCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      Future<void> frames() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      }
+
+      await controller.start();
+      service.emitScanReady(controller.operationId!);
+      await frames();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: () async {},
+          ),
+        ),
+      );
+      await frames();
+      unawaited(controller.approve());
+      await frames();
+      expect(
+        controller.message,
+        SharedRequestController.quantumStorageNotOwnedMessage,
+      );
+      expect(controller.response, isNull);
+      expect(find.text(ScreenCopy.quantumStorageNotOwnedTitle), findsOne);
+      expect(
+        find.text('Nothing was signed. Create a new request in Vizor Wallet.'),
+        findsOne,
+      );
+      // Signing again cannot help: the wallet has to prepare a new request.
+      expect(find.text(ScreenCopy.tryAgain), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

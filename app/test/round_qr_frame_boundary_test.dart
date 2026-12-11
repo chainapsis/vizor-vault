@@ -430,11 +430,20 @@ void main() {
         service: service,
         response: descriptor,
       );
-      for (final index in [0, 16, 31]) {
-        (await source.load(index)).close();
+      // The primary playback continues with 280 repair frames, which these
+      // cycle-less 32 frames leave of one receiver's 256 unique fragments.
+      expect(source.repairFrameCount, 280);
+      for (final position in [0, 16, 31, 32, 311]) {
+        (await source.load(position)).close();
       }
-      await expectLater(source.load(32), throwsA(isA<NativeFailure>()));
-      expect(service.frameRequests.map((call) => call.index), [0, 16, 31]);
+      await expectLater(source.load(312), throwsA(isA<NativeFailure>()));
+      expect(service.frameRequests.map((call) => call.index), [
+        0,
+        16,
+        31,
+        32,
+        311,
+      ]);
       source.close();
     },
   );

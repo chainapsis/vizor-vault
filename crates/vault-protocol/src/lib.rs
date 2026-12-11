@@ -50,6 +50,34 @@ pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = 2_048;
 pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize = 2 * 1024 * 1024;
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Primary frames mixed into each repair frame that a response display schedules first.
+const REPAIR_DEGREES: std::ops::RangeInclusive<usize> = 3..=5;
+
+/// After the original cycle of a response with this many frames, a display shows the next
+/// primary frame once in every this many frames: the larger of 2 and `fragment_count / 7`,
+/// rounded.
+pub const fn repair_interval(fragment_count: usize) -> usize {
+    let interval = (2 * fragment_count + 7) / 14;
+    if interval < 2 { 2 } else { interval }
+}
+
+/// How many frames a response display shows after its original cycle before it starts
+/// again, so that at most `unique_budget` of them are repair frames, and no more than the
+/// sequence numbers after the cycle. None follow a single frame.
+pub const fn repair_tail_len(fragment_count: usize, unique_budget: usize) -> usize {
+    if fragment_count < 2 {
+        return 0;
+    }
+    let available = (MAX_SEQUENCE_NUMBER as usize).saturating_sub(fragment_count);
+    let budget = if unique_budget < available {
+        unique_budget
+    } else {
+        available
+    };
+    let interval = repair_interval(fragment_count);
+    budget / (interval - 1) * interval
+}
+
 #[derive(Clone, Copy)]
 struct UrAdmissionLimits {
     source_parts: u32,
@@ -909,6 +937,34 @@ impl UrFragmentEncoder {
         self.fragment_count
     }
 
+    /// The fragment of a response with this sequence number, as an unbounded upstream cycle
+    /// would emit it. A response of one frame has only sequence 1; others have every sequence
+    /// up to [`MAX_SEQUENCE_NUMBER`]. Fails once [`Self::next_fragment`] has emitted its cycle
+    /// and erased the payload.
+    pub fn fragment_with_sequence(&self, sequence: u32) -> Result<String, Error> {
+        self.sensitive
+            .as_ref()
+            .ok_or(Error::UnsupportedRequest)?
+            .fragment_with_sequence(sequence)
+    }
+
+    /// The sequence numbers that a display of a response shows after its original cycle,
+    /// before it starts again: [`repair_tail_len`] frames, of which at most `unique_budget`
+    /// are repair frames. Every [`repair_interval`]th frame, starting with the first, is the
+    /// next primary frame in cycle order. Repair frames that mix 3 to 5 primary frames come
+    /// between them, each time the one whose primary frames the repair frames before it mixed
+    /// least, per primary frame, and the lowest sequence number on a tie. Other sequence
+    /// numbers follow in order, should those run out.
+    ///
+    /// Each repair frame's primary frames are upstream's choice from its sequence number and
+    /// the payload checksum, so a receiver decodes these frames unchanged.
+    pub fn repair_tail(&self, unique_budget: usize) -> Result<Vec<u32>, Error> {
+        self.sensitive
+            .as_ref()
+            .ok_or(Error::UnsupportedRequest)?
+            .repair_tail(unique_budget)
+    }
+
     pub fn next_fragment(&mut self) -> Result<String, Error> {
         if self.emitted >= MAX_SEQUENCE_NUMBER as usize {
             return Err(Error::EncoderExhausted);
@@ -980,11 +1036,16 @@ impl SensitiveEncoder {
         })
     }
 
-    fn next_fragment(&mut self) -> Result<String, Error> {
-        let total = match self.fragment_count {
+    /// The cycle that `next_fragment` emits before it erases the payload.
+    fn total(&self) -> usize {
+        match self.fragment_count {
             1 => 1,
             count => 2 * count,
-        };
+        }
+    }
+
+    fn next_fragment(&mut self) -> Result<String, Error> {
+        let total = self.total();
         if self.emitted >= total {
             return Err(Error::EncoderExhausted);
         }
@@ -999,6 +1060,98 @@ impl SensitiveEncoder {
             self.payload.zeroize();
         }
         Ok(fragment)
+    }
+
+    fn fragment_with_sequence(&self, sequence: u32) -> Result<String, Error> {
+        // The payload is erased once the cycle has been emitted.
+        if self.emitted >= self.total() {
+            return Err(Error::EncoderExhausted);
+        }
+        let last = if self.fragment_count == 1 {
+            1
+        } else {
+            MAX_SEQUENCE_NUMBER
+        };
+        if sequence == 0 || sequence > last {
+            return Err(Error::SequenceNumberLimit(sequence));
+        }
+        if self.fragment_count == 1 {
+            encode_single_primary_fragment(&self.payload, self.ur_type)
+        } else {
+            self.encode_multipart_fragment(sequence as usize)
+        }
+    }
+
+    fn repair_tail(&self, unique_budget: usize) -> Result<Vec<u32>, Error> {
+        let length = repair_tail_len(self.fragment_count, unique_budget);
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        let interval = repair_interval(self.fragment_count);
+        let order = self.repair_order(length - length / interval)?;
+        (0..length)
+            .map(|position| {
+                if position % interval == 0 {
+                    u32::try_from(position / interval % self.fragment_count + 1)
+                        .map_err(|_| Error::UrEncode)
+                } else {
+                    order
+                        .get(position - position / interval - 1)
+                        .copied()
+                        .ok_or(Error::UrEncode)
+                }
+            })
+            .collect()
+    }
+
+    /// The first `count` sequence numbers after the original cycle, in the order that a
+    /// display shows them: first the frames that mix 3 to 5 pieces, each time the one whose
+    /// pieces the frames before it mixed least, per piece (the lowest sequence number on a
+    /// tie); then the rest in sequence order.
+    fn repair_order(&self, count: usize) -> Result<Vec<u32>, Error> {
+        let sequence_count = u32::try_from(self.fragment_count).map_err(|_| Error::UrEncode)?;
+        let mut pool = Vec::new();
+        let mut rest = Vec::new();
+        for sequence in sequence_count + 1..=MAX_SEQUENCE_NUMBER {
+            let pieces = self.pieces(sequence, sequence_count)?;
+            if pieces.iter().any(|piece| *piece >= self.fragment_count) {
+                return Err(Error::UrEncode);
+            }
+            if REPAIR_DEGREES.contains(&pieces.len()) {
+                pool.push((sequence, pieces));
+            } else {
+                rest.push(sequence);
+            }
+        }
+        let mut mixed = vec![0_usize; self.fragment_count];
+        let mut order = Vec::with_capacity(count);
+        while order.len() < count && !pool.is_empty() {
+            let score = |pieces: &[usize]| {
+                let sum: usize = pieces.iter().map(|piece| mixed[*piece]).sum();
+                (sum, pieces.len())
+            };
+            let mut best = 0;
+            let mut best_score = score(&pool[0].1);
+            for (position, (_, pieces)) in pool.iter().enumerate().skip(1) {
+                let (sum, degree) = score(pieces);
+                // A smaller sum per piece, compared without division. The pool is in
+                // sequence order, so a tie keeps the lower sequence number.
+                if sum * best_score.1 < best_score.0 * degree {
+                    best = position;
+                    best_score = (sum, degree);
+                }
+            }
+            let (sequence, pieces) = pool.remove(best);
+            for piece in pieces {
+                mixed[piece] += 1;
+            }
+            order.push(sequence);
+        }
+        order.extend(rest.into_iter().take(count.saturating_sub(order.len())));
+        if order.len() != count {
+            return Err(Error::UrEncode);
+        }
+        Ok(order)
     }
 
     fn encode_multipart_fragment(&self, sequence: usize) -> Result<String, Error> {
@@ -1742,6 +1895,40 @@ mod boundary_tests {
             } else {
                 assert_eq!(over.unwrap().fragment_count(), cap + 1);
             }
+        }
+    }
+
+    #[test]
+    fn repair_schedule_degrees_are_the_pieces_that_upstream_decodes() {
+        let body: Vec<u8> = (0..7_890_u32)
+            .map(|value| (value * 31 % 251) as u8)
+            .collect();
+        let kind = UrMessageType::PqResponse.as_str();
+        let encoder =
+            UrFragmentEncoder::from_sensitive_envelope(Zeroizing::new(body.clone()), 600, kind)
+                .unwrap();
+        let count = encoder.fragment_count();
+        assert_eq!(count, 14);
+        let sensitive = encoder.sensitive.as_ref().unwrap();
+        let mut upstream =
+            ur::Encoder::new(&encode_ur_bytes_payload(&body).unwrap(), 600, kind).unwrap();
+        let mut scheduled = 0;
+        for sequence in 1..=MAX_SEQUENCE_NUMBER {
+            let fragment = upstream.next_part().unwrap();
+            let (_, cbor) = ur::decode(&fragment).unwrap();
+            let part: ur::fountain::Part = minicbor::decode(&cbor).unwrap();
+            let pieces = sensitive.pieces(sequence, count as u32).unwrap();
+            assert_eq!(pieces, part.indexes(), "sequence {sequence}");
+            if sequence as usize > count && REPAIR_DEGREES.contains(&pieces.len()) {
+                scheduled += 1;
+            }
+        }
+        // A display of one signature shows 123 repair frames, all from that pool.
+        assert!(scheduled > 123, "{scheduled}");
+        let tail = encoder.repair_tail(123).unwrap();
+        for sequence in tail.iter().filter(|sequence| **sequence as usize > count) {
+            let degree = sensitive.pieces(*sequence, count as u32).unwrap().len();
+            assert!(REPAIR_DEGREES.contains(&degree), "sequence {sequence}");
         }
     }
 

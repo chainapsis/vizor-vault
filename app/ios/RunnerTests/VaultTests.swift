@@ -5875,6 +5875,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.requestRefusal(31), .pqTransparentSigningDisabled)
     XCTAssertEqual(IOSVaultFailure.ownerFailure(31), .pqTransparentSigningDisabled)
     XCTAssertEqual(IOSVaultFailure.pqTransparentSigningDisabled.channelCode, "pq_transparent_signing_disabled")
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(32), .pqTransparentNotOwned)
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(32), .pqTransparentNotOwned)
+    XCTAssertEqual(IOSVaultFailure.pqTransparentNotOwned.channelCode, "vault_pq_transparent_not_owned")
     XCTAssertEqual(IOSVaultFailure.requestRefusal(28), .orchardInflow)
     XCTAssertEqual(IOSVaultFailure.ownerFailure(28), .orchardInflow)
     XCTAssertEqual(IOSVaultFailure.orchardInflow.channelCode, "vault_orchard_inflow")
@@ -5885,7 +5888,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.ownerFailure(26), .roundContinuationUnavailable)
     XCTAssertEqual(IOSVaultFailure.roundContinuationUnavailable.channelCode,
                    "vault_round_continuation_unavailable")
-    for status: UInt32 in [24, 25, 32] {
+    for status: UInt32 in [24, 25, 33] {
       XCTAssertNil(IOSVaultFailure.requestRefusal(status))
     }
   }
