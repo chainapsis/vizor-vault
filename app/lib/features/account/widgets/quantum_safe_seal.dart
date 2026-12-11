@@ -142,15 +142,17 @@ class _QuantumSafeSealState extends State<QuantumSafeSeal>
   @override
   Widget build(BuildContext context) {
     final shader = _shader;
+    final colors = context.colors;
+    final light = !colors.isDark;
     final plate = shader == null
-        ? const DecoratedBox(
+        ? DecoratedBox(
             decoration: BoxDecoration(
-              color: Color(0xFF0F0F11),
-              borderRadius: BorderRadius.all(Radius.circular(24)),
+              color: light ? colors.surface : const Color(0xFF0F0F11),
+              borderRadius: const BorderRadius.all(Radius.circular(24)),
             ),
           )
         : CustomPaint(
-            painter: _SealPainter(shader, _time, _open),
+            painter: _SealPainter(shader, _time, _open, light: light),
             child: const SizedBox.expand(),
           );
     final idle = !widget.opening;
@@ -203,7 +205,9 @@ class _SealLabel extends StatelessWidget {
       text,
       textAlign: TextAlign.center,
       style: context.type.callout.copyWith(
-        color: const Color(0xFFD6D4E0),
+        color: context.colors.isDark
+            ? const Color(0xFFD6D4E0)
+            : context.colors.ink,
         fontWeight: FontWeight.w600,
       ),
     ),
@@ -211,12 +215,13 @@ class _SealLabel extends StatelessWidget {
 }
 
 class _SealPainter extends CustomPainter {
-  _SealPainter(this.shader, this.time, this.open)
+  _SealPainter(this.shader, this.time, this.open, {required this.light})
     : super(repaint: Listenable.merge([time, open]));
 
   final ui.FragmentShader shader;
   final ValueListenable<double> time;
   final Animation<double> open;
+  final bool light;
   _Scatter? _scatter;
 
   static double _clamp(double v) => v.clamp(0.0, 1.0).toDouble();
@@ -243,39 +248,52 @@ class _SealPainter extends CustomPainter {
     float(spin);
     float(1);
     float(1);
+    float(light ? 1 : 0);
     final rect = Offset.zero & size;
+    // The seal reaches a little past the plate it covers, so the QR plate's
+    // own antialiased edge cannot show through as a light line.
+    final cover = rect.inflate(_Scatter.bleed);
     final paint = Paint()..shader = shader;
     if (scatter <= 0) {
-      canvas.drawRect(rect, paint);
+      canvas.drawRect(cover, paint);
       return;
     }
-    final pieces = _scatter ??= _Scatter(size);
-    canvas.saveLayer(rect, Paint());
-    canvas.drawRect(rect, paint);
+    final pieces = _scatter ??= _Scatter(size, light: light);
+    canvas.saveLayer(cover, Paint());
+    canvas.drawRect(cover, paint);
     canvas.drawPath(
       pieces.launched(scatter),
       Paint()..blendMode = BlendMode.dstOut,
     );
     canvas.restore();
     final drift = pieces.drift(x);
-    // Modulating with white keeps each square's own color and alpha.
+    // Modulating with white keeps each square's own color and alpha. The
+    // squares stay inside the plate; past its edge they would read as stray
+    // pixels on the page.
     if (drift != null) {
-      canvas.drawVertices(
-        drift,
-        BlendMode.modulate,
-        Paint()..color = const Color(0xFFFFFFFF),
-      );
+      canvas
+        ..save()
+        ..clipRRect(RRect.fromRectAndRadius(rect, const Radius.circular(24)))
+        ..drawVertices(
+          drift,
+          BlendMode.modulate,
+          Paint()..color = const Color(0xFFFFFFFF),
+        )
+        ..restore();
     }
   }
 
   @override
   bool shouldRepaint(_SealPainter old) =>
-      old.shader != shader || old.time != time || old.open != open;
+      old.shader != shader ||
+      old.time != time ||
+      old.open != open ||
+      old.light != light;
 }
 
 /// The plate as small squares, each leaving at its own moment.
 class _Scatter {
-  _Scatter(Size size) {
+  _Scatter(Size size, {required bool light}) {
     final side = size.width;
     final n = math.max(1, (side / 6).round());
     final cell = side / n;
@@ -295,13 +313,20 @@ class _Scatter {
         _pieces.add(
           _Piece(
             rect: Rect.fromLTWH(col * cell, row * cell, cell, cell),
+            // Squares on the edge also take the seal's bleed with them.
+            hole: Rect.fromLTRB(
+              col == 0 ? -bleed : col * cell,
+              row == 0 ? -bleed : row * cell,
+              col == n - 1 ? side + bleed : (col + 1) * cell,
+              row == n - 1 ? side + bleed : (row + 1) * cell,
+            ),
             order: order,
             vx: math.cos(angle) * speed,
             vy: math.sin(angle) * speed - 25,
             life: .18 + random.nextDouble() * .1,
             size: cell * (.7 + random.nextDouble() * .5),
             color: _roundedRect(qx, qy, side)
-                ? _colorAt(qx * scale, qy * scale, cs, sn)
+                ? _colorAt(qx * scale, qy * scale, cs, sn, light: light)
                 : null,
           ),
         );
@@ -311,6 +336,9 @@ class _Scatter {
   }
 
   final _pieces = <_Piece>[];
+
+  /// How far the seal is drawn past the plate it covers, in logical pixels.
+  static const bleed = 2.0;
 
   static bool _roundedRect(double x, double y, double side) {
     final qx = x.abs() - side / 2 + 24, qy = y.abs() - side / 2 + 24;
@@ -332,9 +360,28 @@ class _Scatter {
   }
 
   // A still estimate of the shader's color at a point.
-  static Color _colorAt(double px, double py, double cs, double sn) {
+  static Color _colorAt(
+    double px,
+    double py,
+    double cs,
+    double sn, {
+    required bool light,
+  }) {
     final bx = cs * px - sn * py, by = sn * px + cs * py;
     final sd = _hexagon(bx, by, 50) - 14;
+    if (light) {
+      final glow = sd < 0
+          ? math.exp(sd / 13) * .225
+          : (1 - math.exp(-1.3 * .9)) * math.exp(-sd / (18 * .9));
+      // Pieces start a little deeper so they still show over the white QR.
+      final g = math.max(.3, glow);
+      return Color.from(
+        alpha: 1,
+        red: 1 - .353 * g,
+        green: 1 - .376 * g,
+        blue: 1 - .173 * g,
+      );
+    }
     if (sd < 0) {
       final rim = math.exp(sd / 13) * .45;
       return Color.fromARGB(
@@ -359,7 +406,7 @@ class _Scatter {
     final path = Path();
     for (final piece in _pieces) {
       if (piece.order > scatter) break;
-      path.addRect(piece.rect.inflate(.5));
+      path.addRect(piece.hole.inflate(.5));
     }
     return path;
   }
@@ -382,7 +429,11 @@ class _Scatter {
             piece.vx * seconds,
             piece.vy * seconds - 30 * seconds * seconds,
           );
-      final half = piece.size * (1 - .65 * age) / 2;
+      // A square lifts off as large as the hole it leaves, so no ring of the
+      // plate shows around it, then takes its own size.
+      final hole = piece.rect.width + 1;
+      final start = hole + (piece.size - hole) * math.min(1.0, age * 5);
+      final half = start * (1 - .65 * age) / 2;
       final tinted = color.withValues(alpha: math.pow(1 - age, 1.4).toDouble());
       final a = center + Offset(-half, -half), b = center + Offset(half, -half);
       final c = center + Offset(half, half), d = center + Offset(-half, half);
@@ -397,6 +448,7 @@ class _Scatter {
 class _Piece {
   _Piece({
     required this.rect,
+    required this.hole,
     required this.order,
     required this.vx,
     required this.vy,
@@ -405,7 +457,7 @@ class _Piece {
     required this.color,
   });
 
-  final Rect rect;
+  final Rect rect, hole;
   final double order, vx, vy, life, size;
   final Color? color;
 }
