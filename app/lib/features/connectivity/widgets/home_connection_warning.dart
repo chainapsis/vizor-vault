@@ -204,6 +204,22 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     },
   );
 
+  // iOS shows the interface only through the decorative panel; expose the
+  // existing path text to assistive technology without visible change.
+  Widget _labelSignal({required Widget child}) {
+    final observation = widget.connections.observation;
+    final path = observation.support == ConnectionSupport.observed
+        ? null
+        : ModelCopy.connectionPath(observation);
+    if (path == null) return child;
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: path,
+      child: child,
+    );
+  }
+
   Widget _frame(
     BuildContext context, {
     required bool online,
@@ -222,30 +238,32 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              LayoutBuilder(
-                builder: (context, bounds) {
-                  final panel = ConnectionSignalPanel(
-                    signal: ConnectionSignal.active,
-                    height: 144,
-                    surface: context.colors.canvas,
-                  );
-                  if (widget.connections.observation.support !=
-                          ConnectionSupport.observed ||
-                      MediaQuery.textScalerOf(context).scale(16) <= 24) {
-                    return panel;
-                  }
-                  return SizedBox(
-                    height: 64,
-                    child: FittedBox(
-                      fit: BoxFit.contain,
-                      child: SizedBox(
-                        width: bounds.maxWidth,
-                        height: 144,
-                        child: panel,
+              _labelSignal(
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    final panel = ConnectionSignalPanel(
+                      signal: ConnectionSignal.active,
+                      height: 144,
+                      surface: context.colors.canvas,
+                    );
+                    if (widget.connections.observation.support !=
+                            ConnectionSupport.observed ||
+                        MediaQuery.textScalerOf(context).scale(16) <= 24) {
+                      return panel;
+                    }
+                    return SizedBox(
+                      height: 64,
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: SizedBox(
+                          width: bounds.maxWidth,
+                          height: 144,
+                          child: panel,
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
               Flexible(
                 key: const ValueKey('connection-remediation-body'),
