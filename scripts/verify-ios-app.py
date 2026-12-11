@@ -252,7 +252,7 @@ def main():
     if not isinstance(pairing_frames, list) or not 1 <= len(pairing_frames) <= 6 or \
             not 1 <= pairing_cbor.stat().st_size <= 2048:
         raise RuntimeError("Strict account-context fixture exceeds its source bounds")
-    captures = json.loads(export_attachment(result, REQUIRED_TEST, "*app-account-capture.json*", 4096))
+    captures = json.loads(export_attachment(result, REQUIRED_TEST, "*app-account-capture_*.json", 4096))
     if set(captures) != {"schema", "frameCount", "sampleCount"} or \
             captures["schema"] != "vault.ios-account-qr-captures.v1" or \
             type(captures["frameCount"]) is not int or captures["frameCount"] != len(pairing_frames) or \
@@ -262,7 +262,7 @@ def main():
         raise RuntimeError("Invalid account QR capture receipt")
     total_capture_bytes = 0
     for index in range(1, captures["sampleCount"] + 1):
-        capture = export_attachment(result, REQUIRED_TEST, f"*app-account-sample-{index}.png*", 16 * 1024 * 1024)
+        capture = export_attachment(result, REQUIRED_TEST, f"*app-account-sample-{index}_*.png", 16 * 1024 * 1024)
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Account pairing QR app capture is not PNG")
         total_capture_bytes += len(capture)
