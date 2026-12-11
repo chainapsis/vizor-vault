@@ -1058,7 +1058,7 @@ zeroizing transient owner. Only approved QR matrices cross Dart; raw keys,
 response bytes and UR text never enter logs, exceptions, clipboard or durable
 storage. Vizor removes proof-generation keys before persisting working/proven
 PCZTs or checkpoints. These are owned-buffer guarantees only.
-App-held Orchard `SpendingKey`/`SpendAuthorizingKey` values live in inline key slots erased on drop. Copies inside upstream Orchard code (ZIP-32 derivation intermediates, FVK derivation and the randomized `rsk` during signing) and transparent `AccountPrivKey` values are accepted under the dependency-copy exception; their app-owned byte encodings still require zeroizing owners.
+App-held Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPrivKey` values live in inline key slots erased on drop. Copies inside upstream derivation and signing code (including ZIP-32/BIP-32 intermediates, FVK derivation and the randomized `rsk`) remain under the dependency-copy exception; app-owned byte encodings still require zeroizing owners.
 
 ## Recovery, phrase access and hidden passphrases
 

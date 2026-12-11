@@ -184,6 +184,7 @@ class _RetirementAttempt {
   _RetirementAttempt(this.id);
   final String id;
   RetirementStatus? receipt;
+  bool launchRefused = false;
   bool selectionRetired = false;
   bool backgrounded = false;
   Completer<RetirementStatus>? pending;
@@ -4615,6 +4616,11 @@ class AppController extends ChangeNotifier {
       try {
         _recordRetirement(attempt, await _retirement.launch(attempt.id));
       } catch (error) {
+        // A typed admission refusal can leave no native attempt. Only an
+        // exact absent query may release that refusal; unknown replies retain
+        // their existing unconfirmed-removal recovery path.
+        attempt.launchRefused =
+            error is NativeFailure && error.code == 'vault_busy';
         _retainRetirementFailure(attempt, error);
         await _queryRetirement(attempt);
       }
@@ -4657,7 +4663,7 @@ class AppController extends ChangeNotifier {
       throw const NativeFailure('vault_storage');
     }
     if (!identical(_retirementAttempt, attempt)) return;
-    if (status == RetirementStatus.absent) {
+    if (status == RetirementStatus.absent && !attempt.launchRefused) {
       throw const NativeFailure('retirement_unconfirmed');
     }
     attempt.receipt = status;
@@ -4734,7 +4740,8 @@ class AppController extends ChangeNotifier {
     try {
       final status = await reply;
       if (_disposed || !identical(_retirementAttempt, attempt)) return;
-      if (status == RetirementStatus.cancelled) {
+      if (status == RetirementStatus.cancelled ||
+          (status == RetirementStatus.absent && attempt.launchRefused)) {
         _retirementAttempt = null;
         if (attempt.selectionRetired) {
           // Keep the public cancellation result until Keep. Native context stays
@@ -4817,8 +4824,9 @@ class AppController extends ChangeNotifier {
   Future<void> closeRetirement() async {
     if (_disposed || !_active || stage != AppStage.retirement) return;
     if (_retirementAttempt case final attempt?) {
+      final task = attempt.task ?? _awaitRetirement(attempt);
       await _queryRetirement(attempt);
-      await attempt.task;
+      await task;
       if (_disposed ||
           _retirementAttempt != null ||
           stage != AppStage.retirement) {
