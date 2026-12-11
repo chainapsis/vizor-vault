@@ -13,7 +13,8 @@ use vault_test_host::pq_wallet::{
 };
 
 const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
-const TESTNET_NU7: u32 = 4_465_026;
+/// Testnet NU8 activation: the earliest expiry a post-quantum request may carry.
+const TESTNET_NU8: u32 = 4_726_000;
 const HARDENED: u32 = 1 << 31;
 /// How every P2PKH script begins, after its length.
 const P2PKH: [u8; 4] = [25, 0x76, 0xa9, 20];
@@ -550,7 +551,7 @@ fn other_networks_accounts_and_expiries_are_refused() {
     for (height, expected) in [
         (0, PqError::ExpiryOutOfRange),
         (500_000_000, PqError::ExpiryOutOfRange),
-        (TESTNET_NU7 - 1, PqError::ExpiresBeforeActivation),
+        (TESTNET_NU8 - 1, PqError::ExpiresBeforeActivation),
     ] {
         let expiring = replace_once(&pczt, &expiry, &varint(height.into()));
         assert_eq!(refusal_for(testnet, &request(&expiring)), expected);

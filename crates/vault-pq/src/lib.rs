@@ -340,8 +340,7 @@ fn admit(
     Ok(())
 }
 
-/// Testnet with NU8 treated as active. NU8 is unscheduled upstream and cannot
-/// precede NU7, so the NU7 height is the earliest it could be.
+/// Testnet as upstream schedules it, with NU8 as the signing era.
 #[derive(Clone, Copy)]
 struct Nu8Testnet;
 
@@ -359,10 +358,7 @@ impl Parameters for Nu8Testnet {
     }
 
     fn activation_height(&self, upgrade: NetworkUpgrade) -> Option<BlockHeight> {
-        TestNetwork.activation_height(match upgrade {
-            NetworkUpgrade::Nu8 => NetworkUpgrade::Nu7,
-            other => other,
-        })
+        TestNetwork.activation_height(upgrade)
     }
 }
 

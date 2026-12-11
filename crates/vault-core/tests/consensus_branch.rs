@@ -77,12 +77,17 @@ fn nu8_is_admitted_by_its_exact_branch_id() {
 }
 
 #[test]
-fn nu8_expiry_is_bounded_by_the_nu7_floor_and_the_node_maximum() {
-    for (network, floor) in [
-        (NetworkId::Mainnet, 3_543_405),
-        (NetworkId::Testnet, 4_465_026),
+fn nu8_expiry_is_bounded_by_its_floor_and_the_node_maximum() {
+    // Testnet schedules NU8, so its floor is the NU8 activation height. Mainnet has
+    // no NU8 height, so NU8 cannot start before NU7 there.
+    for (network, nu7, floor) in [
+        (NetworkId::Mainnet, 3_543_405, 3_543_405),
+        (NetworkId::Testnet, 4_465_026, 4_726_000),
     ] {
-        for expiry in [1, floor - 1] {
+        for expiry in [1, nu7, floor - 1] {
+            if expiry >= floor {
+                continue;
+            }
             assert!(
                 matches!(
                     Branch::Nu8.validate_expiry(network, expiry),
@@ -106,10 +111,10 @@ fn nu8_expiry_is_bounded_by_the_nu7_floor_and_the_node_maximum() {
         // NU7 is unchanged: zero and every height from its activation up pass.
         Branch::Nu7.validate_expiry(network, 0).unwrap();
         assert!(matches!(
-            Branch::Nu7.validate_expiry(network, floor - 1),
+            Branch::Nu7.validate_expiry(network, nu7 - 1),
             Err(Error::ConsensusBranchExpiry)
         ));
-        for expiry in [floor, 499_999_999, 500_000_000, u32::MAX] {
+        for expiry in [nu7, 499_999_999, 500_000_000, u32::MAX] {
             Branch::Nu7.validate_expiry(network, expiry).unwrap();
         }
     }

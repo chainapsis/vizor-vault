@@ -262,15 +262,17 @@ fn select(network: vault_protocol::NetworkId) -> fixture_tests::InstalledSelecti
     selection
 }
 
-fn nu7_activation(network: vault_protocol::NetworkId) -> u32 {
+/// The lowest NU8 expiry: NU8 activation on Testnet, and NU7 on Mainnet, which has
+/// no NU8 height.
+fn nu8_floor(network: vault_protocol::NetworkId) -> u32 {
     match network {
         vault_protocol::NetworkId::Mainnet => 3_543_405,
-        vault_protocol::NetworkId::Testnet => 4_465_026,
+        vault_protocol::NetworkId::Testnet => 4_726_000,
     }
 }
 
 #[test]
-fn nu8_expiry_outside_the_nu7_floor_and_node_maximum_is_refused_before_review() {
+fn nu8_expiry_outside_the_floor_and_node_maximum_is_refused_before_review() {
     for network in [
         vault_protocol::NetworkId::Mainnet,
         vault_protocol::NetworkId::Testnet,
@@ -278,7 +280,7 @@ fn nu8_expiry_outside_the_nu7_floor_and_node_maximum_is_refused_before_review() 
         for (expiry, expected) in [
             (0, VaultNativeStatus::ExpiryOutOfRange),
             (
-                nu7_activation(network) - 1,
+                nu8_floor(network) - 1,
                 VaultNativeStatus::ConsensusBranchExpiry,
             ),
             (500_000_000, VaultNativeStatus::ExpiryOutOfRange),
@@ -317,7 +319,7 @@ fn nu8_request_with_an_expiry_inside_the_window_is_signed_on_both_networks() {
         let pczt = fresh_pczt();
         let expiry = *pczt::Pczt::parse(pczt).unwrap().global().expiry_height();
         assert!(
-            expiry >= nu7_activation(network) && expiry <= 499_999_999,
+            expiry >= nu8_floor(network) && expiry <= 499_999_999,
             "{network:?} fixture expiry={expiry}"
         );
         let request =

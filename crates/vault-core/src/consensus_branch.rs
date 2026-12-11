@@ -45,13 +45,15 @@ impl SupportedConsensusBranch {
         }
         if self == Self::Nu8 {
             // Zero (no expiry) and anything above the node's maximum are refused as
-            // out of range. NU8 cannot activate before NU7, so an expiry below the NU7
-            // activation height expires before NU8 can start on any chain.
+            // out of range. An expiry below NU8 activation expires before NU8 starts.
+            // Mainnet has no NU8 height, and NU8 cannot activate before NU7 there.
             if expiry == 0 || expiry > MAX_EXPIRY_HEIGHT {
                 return Err(Error::ExpiryOutOfRange);
             }
-            let floor = network_params(network)
-                .activation_height(NetworkUpgrade::Nu7)
+            let params = network_params(network);
+            let floor = params
+                .activation_height(NetworkUpgrade::Nu8)
+                .or_else(|| params.activation_height(NetworkUpgrade::Nu7))
                 .ok_or(Error::UnsupportedConsensusBranch)?;
             if expiry < u32::from(floor) {
                 return Err(Error::ConsensusBranchExpiry);

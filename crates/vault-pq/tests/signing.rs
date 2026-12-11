@@ -13,7 +13,8 @@ use vault_test_host::pq_wallet::{
 };
 
 const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
-const TESTNET_NU7: u32 = 4_465_026;
+/// Testnet NU8 activation: the earliest expiry a post-quantum request may carry.
+const TESTNET_NU8: u32 = 4_726_000;
 
 fn wallet() -> PqWallet {
     PqWallet::public("").unwrap()
@@ -476,11 +477,11 @@ fn expiry_is_bounded() {
         (500_000_000, PqError::ExpiryOutOfRange),
         (u32::MAX, PqError::ExpiryOutOfRange),
         (1, PqError::ExpiresBeforeActivation),
-        (TESTNET_NU7 - 1, PqError::ExpiresBeforeActivation),
+        (TESTNET_NU8 - 1, PqError::ExpiresBeforeActivation),
     ] {
         assert_eq!(refusal_for(account(), &expiring(height)), expected);
     }
-    for height in [TESTNET_NU7, 499_999_999] {
+    for height in [TESTNET_NU8, 499_999_999] {
         assert_eq!(accept(&expiring(height)).expiry_height(), height);
     }
 }

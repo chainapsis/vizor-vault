@@ -803,10 +803,11 @@ fn nu7_and_nu8_full_signing_proves_extracts_and_exports() {
 }
 
 #[test]
-fn nu8_expiry_outside_the_nu7_floor_and_node_maximum_is_refused_before_approval() {
+fn nu8_expiry_outside_the_floor_and_node_maximum_is_refused_before_approval() {
+    // Testnet's floor is NU8 activation; Mainnet has no NU8 height, so NU7's.
     for (network, floor) in [
         (NetworkId::Mainnet, 3_543_405u32),
-        (NetworkId::Testnet, 4_465_026u32),
+        (NetworkId::Testnet, 4_726_000u32),
     ] {
         let mut words = [0; 24];
         words[23] = 102;

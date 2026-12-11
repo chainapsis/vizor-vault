@@ -385,7 +385,7 @@ Review refuses, without the seed, and signing refuses again:
 - a transparent output with BIP 32 derivations, unless the request is a payment and
   the output has exactly one, which proves the address the account's own as a
   move-in's input is proven below;
-- expiry 0, above 499,999,999, or below Testnet's NU7 height.
+- expiry 0, above 499,999,999, or below Testnet's NU8 height.
 
 An Ironwood bundle must only shield value to the account. A payment is also refused
 for a bundle:

@@ -631,9 +631,10 @@ Admission selects exactly NU6.3, NU7 or NU8 from bounded PCZT data. Unknown or
 mixed round branches fail closed. Governance also binds the selected network's
 snapshot-height branch. Nonzero NU7 expiry before that network's activation is
 invalid; zero keeps its consensus no-expiry meaning. NU8 activates on Testnet
-at height 4,726,000 and has no Mainnet height. It cannot activate before NU7, so
-its expiry must be at least the network's NU7 activation height, and zero or a
-height above 499,999,999 is refused as out of range. Signer-side NU7 and NU8 support does not establish
+at height 4,726,000 and has no Mainnet height. On Testnet its expiry must be at
+least that height. On Mainnet it cannot activate before NU7, so its expiry must be
+at least the NU7 activation height. Zero or a height above 499,999,999 is refused
+as out of range. Signer-side NU7 and NU8 support does not establish
 support in the pinned online voting producer.
 
 Reference-vector shape does not limit the current validator to one input,
