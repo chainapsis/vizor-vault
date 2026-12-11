@@ -12,7 +12,7 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
 | Flutter | Screen selection, transitions, copy, layout, errors, completion screens and verified review |
 | `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
-| `vault-pq` | Experimental post-quantum transparent review, signing, public keys (for a request or the account QR) and the key-0 receive address over its own NU8 dependency family; no custody or storage |
+| `vault-pq` | Experimental post-quantum transparent review, signing, public keys for the account QR and the key-0 receive address over its own NU8 dependency family; no custody or storage |
 | `vault-store` | Custody, protected storage, key material and secret signing; depends on core and pq |
 | `vault-mobile` | Shared Rust session policy, Auto-lock, Lock/hidden-close executors, privacy permission and context admission; native C/JNI boundary |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
@@ -629,7 +629,7 @@ and [hash definitions](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
 Do not redeclare preimages or invent compatibility formats here. Mobile signing
 intake admits `vv-round-request` and, behind its
 [setting](SECURITY.md#experimental-post-quantum-transparent-signing),
-`vv-pq-request` and `vv-pq-keys-request`; one round owner carries each. TEX dependencies travel inside
+`vv-pq-request`; one round owner carries each. TEX dependencies travel inside
 rounds.
 Account export uses `vv-account`. Plain address verification has its own native
 purpose and preserves complete receiver coverage.

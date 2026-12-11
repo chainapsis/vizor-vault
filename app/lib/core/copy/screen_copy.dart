@@ -35,7 +35,6 @@ abstract final class ScreenCopy {
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const pqTransparentSigningSetting = 'Quantum-Safe signing';
-  static const sharePublicKeys = 'Share public keys';
   static const quantumStorage = 'Quantum storage';
   static const moveToQuantumStorage = 'Move to Quantum storage';
   static const withdrawFromQuantumStorage = 'Withdraw from Quantum storage';
@@ -57,14 +56,6 @@ abstract final class ScreenCopy {
       'Your recipient and amount are public.';
   static const shieldedYours = 'Shielded · yours';
   static const transparentYours = 'Transparent · yours';
-  static const sharePublicKeysVerb = 'share public keys';
-  static const slideToShare = 'Slide to share';
-  static const sharingPublicKeys = 'Sharing public keys';
-  static const sharingLabel = 'Sharing';
-  static String publicKeyCount(int count) =>
-      count == 1 ? '1 public key' : '$count public keys';
-  static const publicKeysAccess =
-      'Vizor Wallet can make receiving addresses with these keys and see payments to them.';
   static const settingOff = 'Off';
   static const checkThisPhone = 'Check this phone';
   static const setPhoneOffline = 'Set this phone offline';
@@ -616,9 +607,7 @@ abstract final class ScreenCopy {
   static const reviewOneTimePayment = 'Review one-time payment';
   static const reviewMigration = 'Review migration';
   static const signedResponseQr = 'Signed response QR';
-  static const responseQr = 'Response QR';
   static const signed = 'Signed';
-  static const shared = 'Shared';
   static String signedOf(int index, int count) => 'Signed $index of $count';
   static String closesIn(int minutes, int seconds) =>
       'Closes in $minutes:${seconds.toString().padLeft(2, '0')}';
@@ -655,8 +644,6 @@ abstract final class ScreenCopy {
       'Response boundary: $boundary';
   static String failureCode(String code) => supportCode(code);
   static String signingPhase(String phase) => 'Signing phase: $phase';
-  static String sharingPhase(String phase) =>
-      'Sharing phase: ${phase.replaceFirst('signing-', '')}';
   static String failureReason(String reason) => 'Failure reason: $reason';
   static String keychainStatus(int status) => 'Keychain OSStatus: $status';
   static String nativeStatus(int status) => 'Native status: $status';
@@ -667,7 +654,6 @@ abstract final class ScreenCopy {
   static const signedResponseExpiredBody =
       'This response is no longer available on this phone. Start a new request in your wallet app.';
   static const signedResponseUnavailable = 'Signed response unavailable';
-  static const responseUnavailable = 'Response unavailable';
   static const reviewExpired = 'Review expired';
   static const wrongNetwork = 'Wrong network';
   static const cameraAccessNeeded = 'Camera access needed';
@@ -746,10 +732,6 @@ abstract final class ScreenCopy {
       'Verifying the request before review.';
   static const reviewReadyAnnouncement =
       'Request ready for review. Check the request details before signing.';
-  static const keysReviewReadyAnnouncement =
-      'Request ready for review. Check the request details.';
-  static const responseAnnouncement =
-      'Response ready. Scan it with your wallet app.';
   static const signedResponseAnnouncement =
       'Signed response ready. Scan it with your wallet app.';
 

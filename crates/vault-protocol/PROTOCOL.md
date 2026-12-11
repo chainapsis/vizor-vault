@@ -10,12 +10,9 @@ starting and ending with a letter or digit. The current UR types are:
 - `vv-round-request` / `vv-round-response`
 - `vv-pq-request` / `vv-pq-response`, experimental; see
   [post-quantum transparent messages](#vv-pq-request-and-vv-pq-response)
-- `vv-pq-keys-request` / `vv-pq-keys-response`, experimental; see
-  [post-quantum public keys](#vv-pq-keys-request-and-vv-pq-keys-response)
 
 The families above are the SDK codecs. The Vault accepts `vv-round-request` for
-signing intake, and `vv-pq-request` and `vv-pq-keys-request` while their setting
-is on. The retired flat
+signing intake, and `vv-pq-request` while its setting is on. The retired flat
 `vv-sign-*` and `vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
@@ -123,12 +120,11 @@ derived from the UFVK.
 
 Key 23 carries the account's experimental post-quantum public keys, so that a
 wallet can receive at them; it cannot derive them from viewing data. Its value
-holds the fields of a
-[response to a request for keys](#vv-pq-keys-request-and-vv-pq-keys-response):
-`{1:scheme u8, 2:profile u8, 3:start_index u32, 4:[public_key b40]}`. Scheme is
-`1`, Bonsai, profile `0`, regular, and the start index `0`; there are 1 to 10
-keys of exactly 40 bytes, in index order. Any other value, field or type
-refuses the account QR.
+is `{1:scheme u8, 2:profile u8, 3:start_index u32, 4:[public_key b40]}`. Scheme
+is `1`, Bonsai, and profile `0`, regular, as in the key derivation; the start
+index is `0`. There are 1 to 10 keys of exactly 40 bytes, in index order, and
+they are the keys that signing accepts for account 0. Any other value, field or
+type refuses the account QR.
 
 The keys are information, outside the account ID and account equality: an
 account QR with them and the same one without import as the same account. An
@@ -420,28 +416,6 @@ as staying in the account; see
 post-quantum or shielded output is shown as the unified address of its one receiver.
 The fee is the spent value less every output.
 
-### `vv-pq-keys-request` and `vv-pq-keys-response`
-
-Public keys for experimental post-quantum transparent addresses, behind the same
-[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
-A wallet cannot derive these keys from viewing data. These families follow the
-rules above for native classification and transport.
-
-Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:start_index u32,
-6:count u8}`. `count` is 1 to 10, and `start_index + count` is at most
-`2^31 - 1`. Every key is required.
-
-Response: `{2:request_id b32, 3:request_hash b32, 4:network u8,
-5:account_id b32, 6:seed_fingerprint b32, 7:scheme u8, 8:profile u8,
-9:start_index u32, 10:[public_key b40]}`. It holds exactly `count` keys, in index
-order. `seed_fingerprint` is the ZIP 32 fingerprint of the seed the keys came
-from. `scheme` is `1`, Bonsai, and `profile` is `0`, regular, as in the key
-derivation. The canonical body is at most 575 bytes: 2, 3 and 6 frames.
-
-Review refuses, without the seed, and derivation refuses again, Mainnet in the
-request or the selected account, and any other account. The keys are those that
-signing accepts for account 0.
-
 ### Refused message types
 
 The flat `vv-sign-request`, `vv-sign-response`, `vv-batch-request` and
@@ -494,13 +468,6 @@ information keys are never hash inputs.
   `kind_u8 || claimed_u8 || value_u64_be || address_length_u32_be || address`,
   with kind `1` transparent, `2` post-quantum, `3` a transparent address proven
   the account's own or `4` shielded to the account. This hash stays on the device.
-- **Post-quantum keys request hash**:
-  `SHA256("zcash-offline-signer/pq-keys-request/v1" || NUL ||
-  dcbor([request_id, network, account_id, start_index, count]))`.
-- **Post-quantum keys review**:
-  `SHA256("zcash-offline-signer/pq-keys-review/v1" || NUL ||
-  request_hash || seed_fingerprint || scheme_u8 || profile_u8)`. This hash stays
-  on the device.
 - **Spend review**: `SHA256("zcash-offline-signer/spend-review/v3" || NUL ||
   encode_review_cbor(review))`. Schema 3 is the only review schema.
   The encoder in `vault-core/src/spend.rs::encode_review_cbor` emits a

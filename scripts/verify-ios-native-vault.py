@@ -116,8 +116,6 @@ SIGNING_TESTS = [
     "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",
     "SharedSpendTests/testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference()",
-    "SharedSpendTests/testOnlyAHeldPublicKeyReviewIsReportedAsOne()",
-    "SharedSpendTests/testPublicKeyRequestHasItsOwnPurposeAndNoAmount()",
     "SharedSpendTests/testQrLifetimeTagsAndChannelValuesAreStrict()",
     "SharedSpendTests/testRoundMembersRequireVerifiedShieldedAddressSource()",
     "SharedSpendTests/testSigningRoundActualMixedSourceFixturePreservesAmountsAndBinding()",

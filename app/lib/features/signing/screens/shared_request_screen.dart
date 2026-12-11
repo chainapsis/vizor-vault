@@ -405,7 +405,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     if (pending) {
       return _ReviewPhaseSemantics(
         phase: completing ? RequestPhase.verifying : controller.phase,
-        sharesKeys: controller.sharesPublicKeys,
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
           connectionOnline: widget.connectionOnline,
@@ -653,7 +652,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
       final pqTransparent = roundReview?.pqTransparent;
-      final pqKeys = roundReview?.pqKeys;
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
           value.members.single.review.review,
@@ -697,9 +695,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final addedReviewDesign =
           !showingResponse &&
           specialReview == null &&
-          (pqTransparent != null ||
-              pqKeys != null ||
-              roundReview?.isPayment == true);
+          (pqTransparent != null || roundReview?.isPayment == true);
       final familyReview = fidelityReview || addedReviewDesign;
       final currentPresentation =
           !showingResponse && !(designedReview || addedReviewDesign);
@@ -754,9 +750,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               : null) ??
           0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
-      final approvalAction = pqKeys != null
-          ? ScreenCopy.sharePublicKeysVerb
-          : votingRound != null
+      final approvalAction = votingRound != null
           ? ScreenCopy.delegateAmountVerb(approvalAmount)
           : shielding
           ? ScreenCopy.protectAmountVerb(approvalAmount)
@@ -771,9 +765,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     presentationReview.paymentDestinations.isEmpty)
           ? ScreenCopy.moveAmountVerb(approvalAmount)
           : ScreenCopy.sendAmountVerb(approvalAmount);
-      final pendingDescription = pqKeys != null
-          ? null
-          : votingRound != null
+      final pendingDescription = votingRound != null
           ? ScreenCopy.approvingAmount(
               ScreenCopy.votingPower.toLowerCase(),
               approvalAmount,
@@ -828,8 +820,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final pageTitle = showingReview
           ? specialReview != null
                 ? specialReview.title
-                : pqKeys != null
-                ? ScreenCopy.sharePublicKeys
                 : pqTransparent != null
                 ? (!pqTransparent.isMove
                       ? ScreenCopy.sendFromQuantumStorage
@@ -912,7 +902,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   absorbing: controller.presentationPending,
                   child: _ReviewPhaseSemantics(
                     phase: controller.phase,
-                    sharesKeys: pqKeys != null,
                     child: SafeArea(
                       child: LayoutBuilder(
                         builder: (context, bounds) {
@@ -951,8 +940,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                     roundReview.roundIndex + 1,
                                     roundReview.roundCount,
                                   )
-                                : controller.sharesPublicKeys
-                                ? ScreenCopy.shared
                                 : _signedResponseLabel(controller);
                             final labelStyle = context.type.headline.copyWith(
                               fontWeight: MediaQuery.boldTextOf(context)
@@ -1057,10 +1044,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 onHelp: openResponseHelp,
                                                 source: source,
 
-                                                label: pqKeys != null
-                                                    ? ScreenCopy.responseQr
-                                                    : ScreenCopy
-                                                          .signedResponseQr,
+                                                label:
+                                                    ScreenCopy.signedResponseQr,
                                                 maximumFrameCount:
                                                     response.isSigningRound
                                                     ? 128
@@ -1095,10 +1080,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
 
                                                 maxSide: responseMaxSide,
                                                 platePadding: 16,
-                                                label: pqKeys != null
-                                                    ? ScreenCopy.responseQr
-                                                    : ScreenCopy
-                                                          .signedResponseQr,
+                                                label:
+                                                    ScreenCopy.signedResponseQr,
                                                 maximumFrameCount:
                                                     response.isSigningRound
                                                     ? 128
@@ -1266,15 +1249,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   ),
                                                 ),
                                               ),
-                                            )
-                                          else if (pqKeys != null)
-                                            PqKeysReview(
-                                              review: pqKeys,
-                                              walletName: _reviewWalletName,
-                                              isPassphraseWallet:
-                                                  widget.isPassphraseWallet,
-                                              connectionWarning:
-                                                  widget.connectionWarning,
                                             )
                                           else if (collection != null)
                                             PaymentCollectionReview(
@@ -1476,18 +1450,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       binding:
                           '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                       enabled: presentationReady && controller.canApprove,
-                      progressLabel: !authorizing
-                          ? null
-                          : pqKeys != null
-                          ? ScreenCopy.sharingPublicKeys
-                          : ScreenCopy.signingRequest,
+                      progressLabel: authorizing
+                          ? ScreenCopy.signingRequest
+                          : null,
                       progressDescription: authorizing
                           ? pendingDescription
                           : null,
                       label: ScreenCopy.slideTo(approvalAction),
-                      presentationLabel: pqKeys != null
-                          ? ScreenCopy.slideToShare
-                          : familyReview
+                      presentationLabel: familyReview
                           ? ScreenCopy.slideToSign
                           : null,
                       foundationAppearance: familyReview,
@@ -1694,11 +1664,7 @@ Widget? _supportDetails(SharedRequestController controller) {
         Text(ScreenCopy.responseBoundary(boundary.supportLabel)),
       if (code != null) Text(ScreenCopy.failureCode(code)),
       if (diagnostic != null) ...[
-        Text(
-          controller.sharesPublicKeys
-              ? ScreenCopy.sharingPhase(diagnostic.phase)
-              : ScreenCopy.signingPhase(diagnostic.phase),
-        ),
+        Text(ScreenCopy.signingPhase(diagnostic.phase)),
         Text(ScreenCopy.failureReason(diagnostic.reason)),
         if (diagnostic.osStatus case final status?)
           Text(ScreenCopy.keychainStatus(status)),
@@ -1722,7 +1688,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.bindingMismatchMessage,
       SharedRequestController.signingFailedMessage,
       SharedRequestController.quantumStorageNotOwnedMessage,
-      SharedRequestController.publicKeysNotSharedMessage,
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
@@ -1749,20 +1714,10 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     return (icon: VaultGlyph.qrScan, title: ScreenCopy.scanARequest);
   }
   if (controller.signedResponseExpired) {
-    return (
-      icon: VaultGlyph.timerOff,
-      title: controller.sharesPublicKeys
-          ? ScreenCopy.responseUnavailable
-          : ScreenCopy.signedResponseExpired,
-    );
+    return (icon: VaultGlyph.timerOff, title: ScreenCopy.signedResponseExpired);
   }
   if (controller.hasUnconfirmedResponse) {
-    return (
-      icon: VaultGlyph.qr,
-      title: controller.sharesPublicKeys
-          ? ScreenCopy.responseUnavailable
-          : ScreenCopy.signedResponseUnavailable,
-    );
+    return (icon: VaultGlyph.qr, title: ScreenCopy.signedResponseUnavailable);
   }
   if (message == SharedRequestController.expiredMessage) {
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.reviewExpired);
@@ -1850,7 +1805,6 @@ bool _requestStatusShowsSupport(SharedRequestController controller) {
   if (controller.hasUnconfirmedResponse) return true;
   return {
     ControllerMessageCode.requestSigningFailed,
-    ControllerMessageCode.publicKeysNotShared,
     ControllerMessageCode.sharedCleanupUnconfirmed,
     ControllerMessageCode.requestCleanupUnconfirmed,
     ControllerMessageCode.walletAccessFailed,
@@ -1861,7 +1815,6 @@ bool _requestStatusShowsSupport(SharedRequestController controller) {
     ControllerMessageCode.signedResponseUnavailable,
     ControllerMessageCode.unconfirmedSigningResponse,
     ControllerMessageCode.unconfirmedVotingSignature,
-    ControllerMessageCode.unconfirmedPublicKeys,
   }.contains(controller.message?.code);
 }
 
@@ -1881,11 +1834,9 @@ class _ReviewPhaseSemantics extends StatelessWidget {
   const _ReviewPhaseSemantics({
     required this.phase,
     required this.child,
-    this.sharesKeys = false,
     this.ownsScreenIdentifier = true,
   });
   final RequestPhase phase;
-  final bool sharesKeys;
   final Widget child;
   final bool ownsScreenIdentifier;
 
@@ -1893,10 +1844,6 @@ class _ReviewPhaseSemantics extends StatelessWidget {
   Widget build(BuildContext context) {
     final announcement = switch (phase) {
       RequestPhase.verifying => ScreenCopy.verifyingRequestAnnouncement,
-      RequestPhase.reviewing when sharesKeys =>
-        ScreenCopy.keysReviewReadyAnnouncement,
-      RequestPhase.authorizing when sharesKeys => ScreenCopy.sharingPublicKeys,
-      RequestPhase.responded when sharesKeys => ScreenCopy.responseAnnouncement,
       RequestPhase.reviewing => ScreenCopy.reviewReadyAnnouncement,
       RequestPhase.authorizing => ScreenCopy.signingRequest,
       RequestPhase.responded => ScreenCopy.signedResponseAnnouncement,

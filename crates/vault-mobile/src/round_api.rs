@@ -2373,8 +2373,6 @@ mod pq_account_tests;
 #[cfg(test)]
 mod pq_address_tests;
 #[cfg(test)]
-mod pq_keys_tests;
-#[cfg(test)]
 mod pq_tests;
 
 #[cfg(test)]

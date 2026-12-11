@@ -75,7 +75,7 @@ internal class AndroidSigningRoundAdapter(
     private class Review(
         val id: String, val handle: ByteArray, val retire: ByteArray,
         val binding: ByteArray, val prior: Boolean, var lifetime: AndroidQrLifetime, val roundIndex: Long,
-        val prefix: String, val itemCount: Int, val canonicalBytes: Int, val frameCount: Int, val publicKeys: Boolean,
+        val prefix: String, val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
     ) {
         fun erase() { handle.fill(0); retire.fill(0); binding.fill(0) }
     }
@@ -108,7 +108,6 @@ internal class AndroidSigningRoundAdapter(
     private var fault = false
     val hasOwner get() = synchronized(this) { operation != null }
     val hasCleanupFault get() = synchronized(this) { fault }
-    val reviewsPublicKeys get() = synchronized(this) { operation?.review?.publicKeys == true }
     fun owns(id: String) = synchronized(this) { operation?.id == id }
     @Synchronized fun ownsStage(id: String, alias: String) = operation?.let {
         it.id == id && it.phase != Phase.CLOSING && it.stage?.let { stage -> stage.alias == alias && stage.phase != Phase.CLOSING } == true
@@ -399,7 +398,6 @@ internal class AndroidSigningRoundAdapter(
                                     ((facts.third["end_ordinal"] as Number).toLong() - (facts.third["first_ordinal"] as Number).toLong()).toInt(),
                                     ((facts.third["projected_response_geometry"] as Map<*, *>)["canonical_bytes"] as Number).toInt(),
                                     ((facts.third["projected_response_geometry"] as Map<*, *>)["fragment_count"] as Number).toInt(),
-                                    facts.third["purpose"] == "pq_keys",
                                 )
                                 current.review = review
                                 current.phase = Phase.REVIEW
@@ -1066,7 +1064,6 @@ internal fun validSigningRoundReview(
             }
             return rawSum == raw && delegatedSum == delegated && ballotSum == ballots
         }
-        "pq_keys" -> return content.keys == setOf("members")
         else -> return false
     }
 }

@@ -25,7 +25,7 @@ use vault_test_host::pq_wallet::{
     COIN_VALUE, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
 };
 
-pub(super) type Refusal = VaultNativeStatus;
+type Refusal = VaultNativeStatus;
 
 /// Already in NFKD, so the wallet and the vault derive the same seed from it.
 pub(super) const HIDDEN: &str = "Cafe\u{301}";
@@ -45,7 +45,7 @@ pub(super) fn wallet() -> PqWallet {
     PqWallet::public("").unwrap()
 }
 
-pub(super) fn unsigned() -> Unsigned {
+fn unsigned() -> Unsigned {
     wallet().build(&wallet().payment().unwrap()).unwrap()
 }
 
@@ -145,7 +145,7 @@ fn request_for(
     .unwrap()
 }
 
-pub(super) fn request(id: u8, unsigned: &Unsigned) -> PqTransparentRequest {
+fn request(id: u8, unsigned: &Unsigned) -> PqTransparentRequest {
     request_for(id, NetworkId::Testnet, testnet_account(None), unsigned)
 }
 
@@ -158,7 +158,7 @@ fn fragments(request: &PqTransparentRequest) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn frame(scan: VaultNativeToken, fragment: &str) -> Result<(), Refusal> {
+fn frame(scan: VaultNativeToken, fragment: &str) -> Result<(), Refusal> {
     // SAFETY: The fragment remains readable for this call.
     let result = unsafe { crate::vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len()) };
     match result.status {
@@ -167,14 +167,11 @@ pub(super) fn frame(scan: VaultNativeToken, fragment: &str) -> Result<(), Refusa
     }
 }
 
-fn scan(request: &PqTransparentRequest) -> Result<VaultNativeToken, Refusal> {
-    scan_frames(&fragments(request))
-}
-
 /// Scans every frame as the camera does, from a neutral scan.
-pub(super) fn scan_frames(fragments: &[String]) -> Result<VaultNativeToken, Refusal> {
+fn scan(request: &PqTransparentRequest) -> Result<VaultNativeToken, Refusal> {
     let neutral = crate::vault_unified_scan_begin();
     assert_eq!(neutral.status, VaultNativeStatus::Ok);
+    let fragments = fragments(request);
     // SAFETY: The fragment remains readable for this call.
     let adopted = unsafe {
         crate::vault_unified_scan_adopt_round(
@@ -183,12 +180,7 @@ pub(super) fn scan_frames(fragments: &[String]) -> Result<VaultNativeToken, Refu
             fragments[0].len(),
         )
     };
-    let adopting = if fragments.len() == 1 {
-        VaultNativeStatus::Ok
-    } else {
-        VaultNativeStatus::Pending
-    };
-    if adopted.status != adopting {
+    if adopted.status != VaultNativeStatus::Pending {
         assert_eq!(adopted.scan.bytes, [0; 32]);
         return Err(adopted.status);
     }
@@ -199,14 +191,14 @@ pub(super) fn scan_frames(fragments: &[String]) -> Result<VaultNativeToken, Refu
 }
 
 pub(super) struct Reviewed {
-    pub(super) outcome: u32,
-    pub(super) review: VaultNativeToken,
-    pub(super) request_retire: VaultNativeToken,
+    outcome: u32,
+    review: VaultNativeToken,
+    request_retire: VaultNativeToken,
     pub(super) terminal_cancel: VaultNativeToken,
     response: VaultRoundResponseHandle,
 }
 
-pub(super) fn acknowledge(scan: VaultNativeToken) -> Result<Reviewed, Refusal> {
+fn acknowledge(scan: VaultNativeToken) -> Result<Reviewed, Refusal> {
     let hidden = crate::vault_round_camera_stopped(scan);
     check(hidden.status)?;
     let result = crate::vault_round_acknowledge_hidden(hidden.hidden);
@@ -220,7 +212,7 @@ pub(super) fn acknowledge(scan: VaultNativeToken) -> Result<Reviewed, Refusal> {
     })
 }
 
-pub(super) fn review(request: &PqTransparentRequest) -> Result<Reviewed, Refusal> {
+fn review(request: &PqTransparentRequest) -> Result<Reviewed, Refusal> {
     acknowledge(scan(request)?)
 }
 
@@ -236,7 +228,7 @@ pub(super) fn take(buffer: VaultMobileBuffer) -> Vec<u8> {
 
 impl Reviewed {
     /// What native code hands to Flutter, and the binding it approves.
-    pub(super) fn shown(&self) -> Result<(Value, [u8; 32]), Refusal> {
+    fn shown(&self) -> Result<(Value, [u8; 32]), Refusal> {
         let result = crate::vault_custody_round_review(self.review);
         check(result.status)?;
         Ok((
@@ -245,12 +237,12 @@ impl Reviewed {
         ))
     }
 
-    pub(super) fn approve(&self) -> Result<VaultNativeToken, Refusal> {
+    fn approve(&self) -> Result<VaultNativeToken, Refusal> {
         let (_, binding) = self.shown()?;
         self.approve_observed(&binding)
     }
 
-    pub(super) fn approve_observed(&self, binding: &[u8; 32]) -> Result<VaultNativeToken, Refusal> {
+    fn approve_observed(&self, binding: &[u8; 32]) -> Result<VaultNativeToken, Refusal> {
         // SAFETY: The binding remains readable for this call.
         let result =
             unsafe { crate::vault_round_approve(self.review, binding.as_ptr(), binding.len()) };
@@ -259,7 +251,7 @@ impl Reviewed {
     }
 }
 
-pub(super) fn finish_with(
+fn finish_with(
     lease: VaultNativeToken,
     selection: &InstalledSelection,
 ) -> Result<VaultRoundResponseHandle, Refusal> {
@@ -285,7 +277,7 @@ pub(super) fn sign(
 }
 
 /// The metadata native code receives, and the response bytes it never sees.
-pub(super) fn responded(handle: VaultRoundResponseHandle) -> (Value, Vec<u8>) {
+fn responded(handle: VaultRoundResponseHandle) -> (Value, Vec<u8>) {
     let shown = crate::vault_round_redisplay(handle);
     assert_eq!(shown.status, VaultNativeStatus::Ok);
     let metadata: Value = serde_json::from_slice(&take(shown.metadata_json)).unwrap();
@@ -301,7 +293,7 @@ pub(super) fn responded(handle: VaultRoundResponseHandle) -> (Value, Vec<u8>) {
 }
 
 /// Reads one displayed frame, which must show exactly this fragment.
-pub(super) fn assert_frame_shows(
+fn assert_frame_shows(
     handle: VaultRoundResponseHandle,
     (slot, count): (u32, usize),
     fragment: &str,

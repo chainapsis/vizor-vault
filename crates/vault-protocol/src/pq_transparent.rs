@@ -34,7 +34,7 @@ pub const PQ_SIGNATURE_BYTES: usize = 7_812;
 
 const REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-request/v1";
 
-pub(crate) fn encode_exact(
+fn encode_exact(
     body: impl Fn(&mut Encoder<&mut dyn Write<Error = ()>>) -> Result<(), Error>,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
     let mut counter = CountingWriter::default();
@@ -410,7 +410,7 @@ fn read_pq_signatures(bytes: &[u8]) -> Result<Vec<PqInputSignature>, Error> {
     Ok(signatures)
 }
 
-pub(crate) fn check_envelope(body: &[u8]) -> Result<(), Error> {
+fn check_envelope(body: &[u8]) -> Result<(), Error> {
     if body.is_empty() || body.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
@@ -484,7 +484,7 @@ impl PqTransparentReassembler<PqTransparentResponse> {
 }
 
 impl<T> PqTransparentReassembler<T> {
-    pub(crate) fn new(
+    fn new(
         lifetime: ReassemblyLifetime,
         family: UrMessageType,
         decode: fn(&[u8]) -> Result<T, Error>,

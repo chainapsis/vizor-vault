@@ -43,8 +43,6 @@ enum ControllerMessageCode {
   cameraAccessRetry,
   unconfirmedSigningResponse,
   unconfirmedVotingSignature,
-  unconfirmedPublicKeys,
-  publicKeysNotShared,
   requestVerificationRetry,
   requestVerificationRescan,
   signingNotApproved,

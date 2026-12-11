@@ -8,8 +8,7 @@ use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
     Message, NetworkId, RequestDigest, RequestId, ReviewHash, UrFragmentEncoder, UrMessageType,
-    pq_keys::PqKeysResponse, pq_transparent::PqTransparentResponse,
-    signing_round::SigningRoundResponse,
+    pq_transparent::PqTransparentResponse, signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -290,19 +289,6 @@ pub(crate) fn pq_transparent_response_geometry(
     })
 }
 
-/// Geometry of a response with public keys, under the same limits.
-pub(crate) fn pq_keys_response_geometry(
-    response: &PqKeysResponse,
-) -> Result<SigningRoundResponseGeometry, StableError> {
-    let canonical_bytes = response
-        .encode()
-        .map_err(|_| StableError::TransportLimit)?
-        .len();
-    response_geometry(canonical_bytes, &|size| {
-        UrFragmentEncoder::for_pq_keys_response(response, size)
-    })
-}
-
 fn response_geometry(
     canonical_bytes: usize,
     encoder: ResponseEncoder<'_>,
@@ -466,16 +452,6 @@ pub(crate) fn pq_transparent_response_frame(
 ) -> Result<SigningRoundQrFrame, StableError> {
     response_frame(expected, index, &|size| {
         UrFragmentEncoder::for_pq_transparent_response(response, size)
-    })
-}
-
-pub(crate) fn pq_keys_response_frame(
-    response: &PqKeysResponse,
-    expected: SigningRoundResponseGeometry,
-    index: usize,
-) -> Result<SigningRoundQrFrame, StableError> {
-    response_frame(expected, index, &|size| {
-        UrFragmentEncoder::for_pq_keys_response(response, size)
     })
 }
 
@@ -870,7 +846,7 @@ mod tests {
         // piece. Take the longest of each that a response display can show: a full
         // 600-byte piece and a four-digit sequence number, each in three CBOR bytes.
         let cbor = 1 + 3 + 1 + 3 + 5 + 3 + SPEND_RESPONSE_FRAGMENT_BYTES;
-        let header = format!("ur:{}/1024-22/", UrMessageType::PqKeysResponse.as_str());
+        let header = format!("ur:{}/1024-22/", UrMessageType::RoundResponse.as_str());
         let text = header + &"a".repeat(2 * (cbor + 4));
         assert!(signing_round_qr_frame(&text).unwrap().side <= MAX_SIDE);
     }

@@ -11,16 +11,10 @@ const _maximumRoundNameBytes = 384;
 const _maximumAddressBytes = 128;
 const _votingUnitZat = 12500000;
 const _maximumPqOutputs = 16;
-const _maximumPqKeys = 10;
 const _maximumBallots = _maximumMoney ~/ _votingUnitZat;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 
-enum NativeSigningRoundPurpose {
-  payment,
-  votingDelegation,
-  pqTransparent,
-  pqKeys,
-}
+enum NativeSigningRoundPurpose { payment, votingDelegation, pqTransparent }
 
 final class NativeSigningRoundPool {
   const NativeSigningRoundPool._({
@@ -216,12 +210,6 @@ final class NativePqTransparentContent {
           .fold(0, (sum, output) => sum + output.amountZat);
 }
 
-/// A request for post-quantum public keys. It is not a payment and has no amount.
-final class NativePqKeysContent {
-  const NativePqKeysContent._({required this.keyCount});
-  final int keyCount;
-}
-
 final class NativeSigningRoundReview {
   factory NativeSigningRoundReview.fromNative(
     Object? value, {
@@ -259,7 +247,6 @@ final class NativeSigningRoundReview {
           NativeSigningRoundPurpose.pqTransparent,
         'payment' => NativeSigningRoundPurpose.payment,
         'voting_delegation' => NativeSigningRoundPurpose.votingDelegation,
-        'pq_keys' => NativeSigningRoundPurpose.pqKeys,
         _ => throw const FormatException(),
       };
       final binding = _hex(map['review_binding'], 32);
@@ -318,11 +305,8 @@ final class NativeSigningRoundReview {
         NativeSigningRoundPurpose.pqTransparent
             when roundCount == 1 && firstOrdinal == 0 && endOrdinal == 1 =>
           _pqTransparent(content),
-        NativeSigningRoundPurpose.pqKeys
-            when roundCount == 1 && firstOrdinal == 0 && endOrdinal == 1 =>
-          _pqKeys(content),
-        NativeSigningRoundPurpose.pqTransparent ||
-        NativeSigningRoundPurpose.pqKeys => throw const FormatException(),
+        NativeSigningRoundPurpose.pqTransparent =>
+          throw const FormatException(),
       };
       return NativeSigningRoundReview._(
         purpose: purpose,
@@ -340,7 +324,6 @@ final class NativeSigningRoundReview {
         payment: parsed.payment,
         voting: parsed.voting,
         pqTransparent: parsed.pqTransparent,
-        pqKeys: parsed.pqKeys,
         network: parsed.network,
         accountCommitmentHex: parsed.accountCommitmentHex,
       );
@@ -365,7 +348,6 @@ final class NativeSigningRoundReview {
     required _PaymentContent? payment,
     required this.voting,
     required this.pqTransparent,
-    required this.pqKeys,
     required this.network,
     required this.accountCommitmentHex,
   }) : _paymentContent = payment;
@@ -384,7 +366,6 @@ final class NativeSigningRoundReview {
   final _PaymentContent? _paymentContent;
   final NativeVotingRoundContent? voting;
   final NativePqTransparentContent? pqTransparent;
-  final NativePqKeysContent? pqKeys;
   final SpendNetwork network;
   final String accountCommitmentHex;
 
@@ -539,14 +520,12 @@ final class _ParsedContent {
     this.payment,
     this.voting,
     this.pqTransparent,
-    this.pqKeys,
     required this.network,
     required this.accountCommitmentHex,
   });
   final _PaymentContent? payment;
   final NativeVotingRoundContent? voting;
   final NativePqTransparentContent? pqTransparent;
-  final NativePqKeysContent? pqKeys;
   final SpendNetwork network;
   final String accountCommitmentHex;
 }
@@ -982,25 +961,6 @@ _ParsedContent _pqTransparent(Map<String, dynamic> content) {
       totalLeavingZat: leaving,
       expiryHeight: expiry,
       outputs: List.unmodifiable(outputs),
-    ),
-    network: SpendNetwork.testnet,
-    accountCommitmentHex: _hex(member['account_commitment'], 32),
-  );
-}
-
-_ParsedContent _pqKeys(Map<String, dynamic> content) {
-  _keys(content, const {'members'});
-  final envelope = _object(_list(content['members'], 1).single);
-  _keys(envelope, const {'global_ordinal', 'review'});
-  final member = _object(envelope['review']);
-  _keys(member, const {'network', 'account_commitment', 'key_count'});
-  if (envelope['global_ordinal'] != 0 ||
-      _network(member['network']) != SpendNetwork.testnet) {
-    throw const FormatException();
-  }
-  return _ParsedContent(
-    pqKeys: NativePqKeysContent._(
-      keyCount: _positiveUint(member['key_count'], _maximumPqKeys),
     ),
     network: SpendNetwork.testnet,
     accountCommitmentHex: _hex(member['account_commitment'], 32),

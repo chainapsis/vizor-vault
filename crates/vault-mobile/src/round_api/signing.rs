@@ -1,6 +1,6 @@
 use super::*;
-use crate::pq_transparent_api::{PqKeysPrepared, PqPrepared};
-use vault_protocol::{pq_keys::PqKeysRequest, pq_transparent::PqTransparentRequest};
+use crate::pq_transparent_api::PqPrepared;
+use vault_protocol::pq_transparent::PqTransparentRequest;
 
 #[derive(Clone, Copy)]
 enum GuardedPhase {
@@ -293,9 +293,6 @@ fn review_request(
     let request = match request {
         RoundRequest::Round(request) => *request,
         RoundRequest::Pq(request) => return review_pq_request(identity, request, request_identity),
-        RoundRequest::PqKeys(request) => {
-            return review_pq_keys_request(identity, request, request_identity);
-        }
     };
     let policy = policy.resolve(&request)?;
     let prepared = match prior {
@@ -426,47 +423,6 @@ fn review_pq_request(
     };
     Ok(ReviewedRequest {
         prepared: RoundPrepared::Pq(Box::new(prepared)),
-        review,
-        binding,
-    })
-}
-
-fn review_pq_keys_request(
-    identity: &VaultProcessViewingIdentity,
-    request: PqKeysRequest,
-    request_identity: RoundRequestIdentity,
-) -> Result<ReviewedRequest, VaultNativeStatus> {
-    let (prepared, experimental) = PqKeysPrepared::new(identity, request)?;
-    let canonical_bytes = prepared.projected_response_bytes()?;
-    let geometry = review_geometry(
-        canonical_bytes,
-        canonical_bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES),
-    )?;
-    let review_json = spend_api::encode_pq_keys_review_json(
-        prepared.request(),
-        prepared.review(),
-        geometry.canonical_bytes,
-        geometry.fragment_count,
-    )?;
-    let review = Arc::new(RoundReviewData {
-        payload: Zeroizing::default(),
-        review_json,
-        binding: RoundReviewBinding::PqKeys(prepared.review()),
-        fee_zat: 0,
-        total_leaving_zat: 0,
-        pools: Vec::new(),
-        verified_intermediates: Vec::new(),
-        geometry,
-    });
-    let binding = RoundOwnerBinding {
-        experimental,
-        request: request_identity,
-        review: review.binding,
-        prefix: AcceptedPrefixDigest::new(*prepared.request().request_digest().as_bytes()),
-        final_round: true,
-    };
-    Ok(ReviewedRequest {
-        prepared: RoundPrepared::PqKeys(prepared),
         review,
         binding,
     })

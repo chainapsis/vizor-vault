@@ -10,8 +10,7 @@ enum SecurityEventKind {
   cellular(6, 'Network detected (cellular)'),
   network(7, 'Network detected'),
   ignored(8, 'Online warning ignored'),
-  settings(9, 'Settings changed'),
-  sharedKeys(10, 'Shared public keys');
+  settings(9, 'Settings changed');
 
   const SecurityEventKind(this.tag, this.label);
   final int tag;

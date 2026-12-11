@@ -135,7 +135,6 @@ class SecurityLogEntry extends StatelessWidget {
   static const circle = 32.0;
   IconData get icon => switch (event.kind) {
     SecurityEventKind.signed => VaultIcons.sign,
-    SecurityEventKind.sharedKeys => VaultIcons.key,
     SecurityEventKind.wifi || SecurityEventKind.network => VaultIcons.wifi,
     SecurityEventKind.bluetooth => VaultIcons.bluetooth,
     SecurityEventKind.cellular => VaultIcons.network,

@@ -1,14 +1,9 @@
-//! Review projections of one post-quantum payment and of one request for public
-//! keys.
+//! Review projection of one post-quantum payment.
 //!
-//! Native code validates a payment as a payment round of one member, without
-//! reading that member. Flutter recognizes the member by its `kind`. A request
-//! for keys has its own purpose, so nothing takes it for a payment.
+//! Native code validates it as a payment round of one member, without reading
+//! that member. Flutter recognizes the member by its `kind`.
 use super::*;
-use vault_protocol::{
-    RequestDigest, RequestId, ReviewHash, pq_keys::PqKeysRequest,
-    pq_transparent::PqTransparentRequest,
-};
+use vault_protocol::{RequestDigest, RequestId, ReviewHash, pq_transparent::PqTransparentRequest};
 use vault_store::native_vault::pq_transparent::{PqOutputKind, PqReview, PqSpend};
 
 #[derive(Serialize)]
@@ -77,7 +72,6 @@ pub(crate) fn encode_pq_transparent_review_json(
         .ok_or(VaultNativeStatus::InvalidInput)?;
     let account = request.account_commitment();
     let json = encode_single_round(
-        "payment",
         request.request_id(),
         request.request_digest(),
         review.hash(),
@@ -140,55 +134,6 @@ pub(crate) fn encode_pq_transparent_review_json(
     Ok((json, total_leaving_zat))
 }
 
-#[derive(Serialize)]
-struct PqKeysContent<'a> {
-    members: [PqKeysMemberEnvelope<'a>; 1],
-}
-
-#[derive(Serialize)]
-struct PqKeysMemberEnvelope<'a> {
-    global_ordinal: u32,
-    review: PqKeysMemberJson<'a>,
-}
-
-#[derive(Serialize)]
-struct PqKeysMemberJson<'a> {
-    network: &'static str,
-    account_commitment: HexBytes<'a>,
-    key_count: u8,
-}
-
-pub(crate) fn encode_pq_keys_review_json(
-    request: &PqKeysRequest,
-    review: ReviewHash,
-    projected_response_canonical_bytes: usize,
-    projected_response_fragment_count: usize,
-) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
-    let account = request.account_commitment();
-    encode_single_round(
-        "pq_keys",
-        request.request_id(),
-        request.request_digest(),
-        review,
-        RoundResponseGeometryJson {
-            canonical_bytes: projected_response_canonical_bytes,
-            fragment_count: projected_response_fragment_count,
-            max_qr_side: None,
-            qr_payload_bytes: None,
-        },
-        PqKeysContent {
-            members: [PqKeysMemberEnvelope {
-                global_ordinal: 0,
-                review: PqKeysMemberJson {
-                    network: testnet(request.network())?,
-                    account_commitment: HexBytes(account.as_bytes()),
-                    key_count: request.count(),
-                },
-            }],
-        },
-    )
-}
-
 fn testnet(network: NetworkId) -> Result<&'static str, VaultNativeStatus> {
     match network {
         NetworkId::Mainnet => Err(VaultNativeStatus::NetworkMismatch),
@@ -198,7 +143,6 @@ fn testnet(network: NetworkId) -> Result<&'static str, VaultNativeStatus> {
 
 /// Wraps one post-quantum request as the only round of its own operation.
 fn encode_single_round(
-    purpose: &'static str,
     request_id: RequestId,
     digest: RequestDigest,
     review: ReviewHash,
@@ -209,7 +153,7 @@ fn encode_single_round(
         &RoundReviewJson {
             schema_version: 2,
             profile: "signing_round_v1",
-            purpose,
+            purpose: "payment",
             operation_id: HexBytes(request_id.as_bytes()),
             manifest_digest: HexBytes(digest.as_bytes()),
             round_index: 0,

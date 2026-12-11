@@ -4,7 +4,7 @@ import Foundation
 
 /// Fixed local activity kinds, never request-derived text or hidden-vault events.
 enum IOSSecurityEventKind: UInt8, CaseIterable {
-  case created = 1, restored, signed, wifi, bluetooth, cellular, network, ignored, settings, sharedKeys
+  case created = 1, restored, signed, wifi, bluetooth, cellular, network, ignored, settings
 }
 struct IOSSecurityLogEvent: Equatable {
   let kind: IOSSecurityEventKind
@@ -215,7 +215,7 @@ struct IOSSecurityLogTicket {
 enum IOSSecurityLogSource {
   static let methods: Set<String> = ["finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
     "oneTimeAddressVerificationSet", "autoLockSet", "pqTransparentSigningSet", "launchVaultPasscodeChange", "configureVaultBiometrics"]
-  static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, metadataChanged: Bool = true, eligibleAtStart: Bool = true, previousDelaySeconds: Int? = nil, publicKeys: Bool = false) -> IOSSecurityEventKind? {
+  static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, metadataChanged: Bool = true, eligibleAtStart: Bool = true, previousDelaySeconds: Int? = nil) -> IOSSecurityEventKind? {
     guard eligibleAtStart else { return nil }
     guard let value = response as? [String: Any] else { return nil }
     let args = arguments as? [String: Any]
@@ -226,7 +226,7 @@ enum IOSSecurityLogSource {
             IOSPresentationRequest.autoLockSet(response) == requested,
             requested != previousDelaySeconds else { return nil }
       return .settings
-    case "finishSharedSpend": return value["phase"] as? String == "response" ? (publicKeys ? .sharedKeys : .signed) : nil
+    case "finishSharedSpend": return value["phase"] as? String == "response" ? .signed : nil
     case "vaultPresentationWrite", "vaultAvatarWrite": return metadataChanged && value["version"] as? Int == 2 && value["session"] is String ? .settings : nil
     case "launchVaultPasscodeChange": return value["status"] as? String == "changed" ? .settings : nil
     case "configureVaultBiometrics": return value["status"] as? String == "configured" ? .settings : nil

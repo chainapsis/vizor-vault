@@ -100,11 +100,7 @@ fn top_keys_are_known(kind: UrMessageType, bytes: &[u8]) -> bool {
         match kind {
             UrMessageType::Account => (2..=6).contains(&key) || matches!(key, 21 | 22),
             UrMessageType::RoundRequest | UrMessageType::RoundResponse => (2..=10).contains(&key),
-            UrMessageType::PqRequest
-            | UrMessageType::PqResponse
-            | UrMessageType::PqKeysRequest
-            | UrMessageType::PqKeysResponse
-            | UrMessageType::Unknown => false,
+            UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => false,
         }
     })
 }

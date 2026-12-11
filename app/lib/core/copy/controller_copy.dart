@@ -73,9 +73,6 @@ String controllerMessageText(
     'Check your wallet app before signing this transaction again.',
   ControllerMessageCode.unconfirmedVotingSignature =>
     'Check your wallet app before requesting another voting signature.',
-  ControllerMessageCode.unconfirmedPublicKeys =>
-    'Check your wallet app before sharing public keys again.',
-  ControllerMessageCode.publicKeysNotShared => ScreenCopy.prepareNewRequest,
   ControllerMessageCode.requestVerificationRetry =>
     'The request could not be verified. Try scanning again.',
   ControllerMessageCode.requestVerificationRescan =>

@@ -178,12 +178,8 @@ pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
     let kind = vault_protocol::ur_message_type_bytes(bytes);
     match kind {
         UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => 8,
-        UrMessageType::PqRequest | UrMessageType::PqKeysRequest => {
-            UrMessageType::RoundRequest as u32
-        }
-        UrMessageType::PqResponse | UrMessageType::PqKeysResponse => {
-            UrMessageType::RoundResponse as u32
-        }
+        UrMessageType::PqRequest => UrMessageType::RoundRequest as u32,
+        UrMessageType::PqResponse => UrMessageType::RoundResponse as u32,
         kind => kind as u32,
     }
 }
@@ -851,12 +847,7 @@ mod tests {
             unsupported_request_status("ur:vv-future/body"),
             VaultNativeStatus::UnsupportedVersion
         );
-        for (frame, expected) in [
-            ("ur:vv-pq-request/body", 4),
-            ("ur:vv-pq-response/body", 5),
-            ("ur:vv-pq-keys-request/body", 4),
-            ("ur:vv-pq-keys-response/body", 5),
-        ] {
+        for (frame, expected) in [("ur:vv-pq-request/body", 4), ("ur:vv-pq-response/body", 5)] {
             assert_eq!(native_ur_message_type(frame.as_bytes()), expected);
             assert_eq!(
                 unsupported_request_status(frame),

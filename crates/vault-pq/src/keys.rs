@@ -1,15 +1,14 @@
-//! Review and derivation of the public keys and the address a wallet receives at.
+//! Derivation of the public keys and the address a wallet receives at.
 //!
 //! A wallet cannot derive these keys from viewing data. They come from the same
 //! signer and policy as [`crate::sign`], so a coin paid to one can be spent.
 
 use secrecy::{ExposeSecret as _, SecretVec};
-use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    NetworkId, ReviewHash, SeedFingerprint,
+    NetworkId,
     pq_keys::{
         ACCOUNT_QR_PQ_KEYS, AccountPqKeys, PQ_PROFILE_REGULAR, PQ_PUBLIC_KEY_BYTES,
-        PQ_SCHEME_BONSAI, PqKeysRequest, PqKeysResponse,
+        PQ_SCHEME_BONSAI,
     },
 };
 use zakura_pq_keys::{PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqProvisioningSigner as _};
@@ -17,7 +16,7 @@ use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
 use zcash_protocol::consensus::NetworkType;
 use zip32::AccountId;
 
-use crate::{PqAccount, PqError, admit, owned_commitment, signer};
+use crate::{PqAccount, PqError, owned_commitment, signer};
 
 /// The Testnet address of the account's first post-quantum key, the only key that
 /// upstream issues to an account. Signing re-derives the key in the same way, so a
@@ -44,43 +43,6 @@ pub fn receive_address(seed: &[u8], account: &PqAccount) -> Result<String, PqErr
         NetworkType::Test,
         PqReceiver::new(PqScheme::Bonsai, commitment),
     ))
-}
-
-const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-keys-review/v1\0";
-
-/// Checks a request without the seed. The hash commits to the whole request and
-/// to the seed and key policy that will answer it.
-pub fn review_keys(account: PqAccount, request: &PqKeysRequest) -> Result<ReviewHash, PqError> {
-    admit(&account, request.network(), request.account_commitment())?;
-    let policy = PqKeyPolicy::first_slice();
-    let mut hash = Sha256::new();
-    hash.update(REVIEW_DOMAIN);
-    hash.update(request.request_digest().as_bytes());
-    hash.update(account.seed_fingerprint);
-    hash.update([policy.scheme.code(), policy.profile.code()]);
-    Ok(ReviewHash::new(hash.finalize().into()))
-}
-
-/// Repeats every check, requires the result to be the approved review, then
-/// derives the public keys.
-pub fn derive_keys(
-    seed: &[u8],
-    account: PqAccount,
-    request: &PqKeysRequest,
-    approved: ReviewHash,
-) -> Result<PqKeysResponse, PqError> {
-    if review_keys(account, request)? != approved {
-        return Err(PqError::ReviewChanged);
-    }
-    let policy = PqKeyPolicy::first_slice();
-    PqKeysResponse::new(
-        request,
-        SeedFingerprint::new(account.seed_fingerprint),
-        policy.scheme.code(),
-        policy.profile.code(),
-        public_keys(seed, &account, request.start_index(), request.count())?,
-    )
-    .map_err(|_| PqError::Signing)
 }
 
 /// Keys 0 and 1 of the account, for an account QR to carry. Testnet only, as for

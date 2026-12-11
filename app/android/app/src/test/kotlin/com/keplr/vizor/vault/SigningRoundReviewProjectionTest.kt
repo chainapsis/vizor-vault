@@ -168,16 +168,6 @@ class SigningRoundReviewProjectionTest {
         assertTrue(valid(review))
     }
 
-    @Test fun publicKeyRequestHasItsOwnPurposeAndNoAmount() {
-        val member = mapOf("global_ordinal" to 0, "review" to mapOf(
-            "network" to "testnet", "account_commitment" to "12".repeat(32), "key_count" to 10))
-        fun review(content: Map<String, Any?>) = projection(1) + mapOf("purpose" to "pq_keys", "content" to content)
-        val content = mapOf("members" to listOf(member))
-        assertTrue(valid(review(content)))
-        assertFalse(valid(review(content + ("total_leaving_zat" to 0))))
-        assertFalse(valid(review(content) + ("purpose" to "payment")))
-    }
-
     @Test fun derivedProjectionBoundsFortyMembersIndependentlyOfLogicalRoundCount() {
         assertTrue(valid(projection(40)))
         assertFalse(valid(projection(41)))

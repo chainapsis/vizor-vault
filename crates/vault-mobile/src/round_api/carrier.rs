@@ -1,16 +1,14 @@
 //! The kinds of request one round owner can carry.
 //!
-//! A request is an ordinary signing round, one experimental post-quantum payment
-//! or one request for post-quantum public keys. The owner's scan, session, lease,
-//! lifetime, replay and cleanup are the same for all and never ask which one they
-//! hold. To native code a post-quantum request is a complete operation of one
-//! round with one member: a payment, or for public keys a purpose with no amount.
+//! A request is an ordinary signing round or one experimental post-quantum
+//! payment. The owner's scan, session, lease, lifetime, replay and cleanup are the
+//! same for both and never ask which one they hold. To native code a post-quantum
+//! request is a complete operation of one round with one member, a payment.
 
 use super::*;
-use crate::pq_transparent_api::{self, PqKeysExported, PqKeysPrepared, PqPrepared, PqSigned};
+use crate::pq_transparent_api::{self, PqPrepared, PqSigned};
 use vault_protocol::{
     ReassemblyLifetime, RequestDigest, RequestId, ReviewHash, UrMessageType,
-    pq_keys::PqKeysRequest,
     pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus, PqTransparentRequest},
 };
 use vault_store::native_vault::{VaultMaterial, VaultSigningRoundFinishError};
@@ -18,7 +16,6 @@ use vault_store::native_vault::{VaultMaterial, VaultSigningRoundFinishError};
 pub(super) enum RoundRequest {
     Round(Box<SigningRoundRequest>),
     Pq(PqTransparentRequest),
-    PqKeys(PqKeysRequest),
 }
 
 /// A post-quantum request as the only round of its own operation.
@@ -51,12 +48,6 @@ impl RoundRequest {
                 request.account_commitment(),
                 request.request_digest(),
             )),
-            Self::PqKeys(request) => Ok(single_round(
-                request.request_id(),
-                request.network(),
-                request.account_commitment(),
-                request.request_digest(),
-            )),
         }
     }
 }
@@ -82,7 +73,6 @@ pub(super) struct RoundReassembler {
 enum SelectedReassembler {
     Round(Box<SigningRoundRequestReassembler>),
     Pq(Box<PqTransparentReassembler<PqTransparentRequest>>),
-    PqKeys(Box<PqTransparentReassembler<PqKeysRequest>>),
 }
 
 fn pq_received<T>(
@@ -126,10 +116,7 @@ impl RoundReassembler {
         now: Duration,
     ) -> Result<RoundReceived, VaultNativeStatus> {
         let kind = vault_protocol::ur_message_type(fragment);
-        if matches!(
-            kind,
-            UrMessageType::PqRequest | UrMessageType::PqKeysRequest
-        ) {
+        if kind == UrMessageType::PqRequest {
             pq_transparent_api::admit_scan()?;
         }
         let lifetime = self.lifetime;
@@ -137,9 +124,6 @@ impl RoundReassembler {
             UrMessageType::PqRequest => {
                 SelectedReassembler::Pq(Box::new(PqTransparentReassembler::requests(lifetime)))
             }
-            UrMessageType::PqKeysRequest => SelectedReassembler::PqKeys(Box::new(
-                PqTransparentReassembler::key_requests(lifetime),
-            )),
             _ => SelectedReassembler::Round(Box::new(match lifetime {
                 ReassemblyLifetime::Timed => SigningRoundRequestReassembler::new(),
                 ReassemblyLifetime::Untimed => SigningRoundRequestReassembler::new_untimed(),
@@ -171,9 +155,6 @@ impl RoundReassembler {
             SelectedReassembler::Pq(reassembler) => reassembler
                 .receive(fragment, now)
                 .map(|status| pq_received(status, RoundRequest::Pq)),
-            SelectedReassembler::PqKeys(reassembler) => reassembler
-                .receive(fragment, now)
-                .map(|status| pq_received(status, RoundRequest::PqKeys)),
         };
         received.map_err(|error| intake::map_receive(fragment, error))
     }
@@ -184,14 +165,13 @@ impl RoundReassembler {
 pub enum RoundReviewBinding {
     Round(SigningRoundReviewBinding),
     Pq(ReviewHash),
-    PqKeys(ReviewHash),
 }
 
 impl RoundReviewBinding {
     pub const fn as_bytes(&self) -> &[u8; 32] {
         match self {
             Self::Round(binding) => binding.as_bytes(),
-            Self::Pq(hash) | Self::PqKeys(hash) => hash.as_bytes(),
+            Self::Pq(hash) => hash.as_bytes(),
         }
     }
 }
@@ -199,7 +179,6 @@ impl RoundReviewBinding {
 pub(super) enum RoundPrepared {
     Round(Box<PreparedSigningRound>),
     Pq(Box<PqPrepared>),
-    PqKeys(PqKeysPrepared),
 }
 
 impl RoundPrepared {
@@ -226,12 +205,6 @@ impl RoundPrepared {
                 let lease = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
                 Ok((RoundOperation::Pq(prepared), lease))
             }
-            (Self::PqKeys(prepared), RoundReviewBinding::PqKeys(observed))
-                if observed == prepared.review() =>
-            {
-                let lease = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
-                Ok((RoundOperation::PqKeys(prepared), lease))
-            }
             _ => Err(VaultNativeStatus::BindingMismatch),
         }
     }
@@ -240,7 +213,6 @@ impl RoundPrepared {
 pub(super) enum RoundOperation {
     Round(Box<NativeSigningRoundOperation>),
     Pq(Box<PqPrepared>),
-    PqKeys(PqKeysPrepared),
 }
 
 /// A signed response, before it is published.
@@ -254,7 +226,6 @@ impl RoundOperation {
         match self {
             Self::Round(operation) => RoundPrepared::Round(Box::new(operation.into_prepared())),
             Self::Pq(prepared) => RoundPrepared::Pq(prepared),
-            Self::PqKeys(prepared) => RoundPrepared::PqKeys(prepared),
         }
     }
 
@@ -272,17 +243,6 @@ impl RoundOperation {
                 let digest = *prepared.request().request_digest().as_bytes();
                 return Ok(RoundCompleted {
                     response: RoundResponse::Pq(prepared.sign(
-                        material,
-                        authorization.passphrase(),
-                        &identity,
-                    )?),
-                    prefix: RoundPrefix::Pq(digest),
-                });
-            }
-            Self::PqKeys(prepared) => {
-                let digest = *prepared.request().request_digest().as_bytes();
-                return Ok(RoundCompleted {
-                    response: RoundResponse::PqKeys(prepared.export(
                         material,
                         authorization.passphrase(),
                         &identity,
@@ -327,7 +287,6 @@ impl RoundOperation {
 pub(super) enum RoundResponse {
     Round(CompletedSigningRoundResponse),
     Pq(PqSigned),
-    PqKeys(PqKeysExported),
 }
 
 impl RoundResponse {
@@ -335,7 +294,6 @@ impl RoundResponse {
         match self {
             Self::Round(response) => response.canonical_response(),
             Self::Pq(signed) => signed.canonical(),
-            Self::PqKeys(exported) => exported.canonical(),
         }
     }
 
@@ -345,7 +303,6 @@ impl RoundResponse {
         match self {
             Self::Round(response) => display::signing_round_response_geometry(response.response()),
             Self::Pq(signed) => display::pq_transparent_response_geometry(signed.response()),
-            Self::PqKeys(exported) => display::pq_keys_response_geometry(exported.response()),
         }
     }
 
@@ -363,12 +320,6 @@ impl RoundResponse {
                 signed.review(),
                 geometry,
             ),
-            Self::PqKeys(exported) => display::pq_response_display(
-                exported.response().request_id(),
-                exported.response().request_digest(),
-                exported.review(),
-                geometry,
-            ),
         }
     }
 
@@ -384,9 +335,6 @@ impl RoundResponse {
             Self::Pq(signed) => {
                 display::pq_transparent_response_frame(signed.response(), expected, index)
             }
-            Self::PqKeys(exported) => {
-                display::pq_keys_response_frame(exported.response(), expected, index)
-            }
         }
     }
 
@@ -394,7 +342,7 @@ impl RoundResponse {
     pub(super) fn response(&self) -> &SigningRoundResponse {
         match self {
             Self::Round(response) => response.response(),
-            Self::Pq(_) | Self::PqKeys(_) => panic!("ordinary round response"),
+            Self::Pq(_) => panic!("ordinary round response"),
         }
     }
 }
