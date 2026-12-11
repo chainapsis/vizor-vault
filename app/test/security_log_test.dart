@@ -39,7 +39,7 @@ void main() {
       null,
     ),
   );
-  test('native reply admits only twenty exact kind/timestamp entries for the requested session', () async {
+  test('native reply admits only twenty exact kind/day/count rows for the requested session', () async {
     Object? reply;
     messenger.setMockMethodCallHandler(PlatformCapabilityClient.channel, (
       call,
@@ -49,15 +49,29 @@ void main() {
       return reply;
     });
     const client = PlatformSecurityLogClient();
-    final event = {'kind': 3, 'timestamp': 100};
+    final event = {'kind': 3, 'day': 20000, 'count': 1};
     reply = {
       'version': 1,
       'session': session,
       'events': List.generate(20, (_) => event),
     };
-    expect(await client.read(session), hasLength(20));
+    final events = await client.read(session);
+    expect(events, hasLength(20));
+    expect(events.first.kind, SecurityEventKind.signed);
+    expect(events.first.date, DateTime.utc(2024, 10, 4));
+    reply = {
+      'version': 1,
+      'session': session,
+      'events': [
+        {'kind': 8, 'day': 2932896, 'count': 255},
+      ],
+    };
+    final saturated = (await client.read(session)).single;
+    expect(saturated.kind, SecurityEventKind.failedUnlock);
+    expect(saturated.count, 255);
     for (final invalid in [
       {'version': true, 'session': session, 'events': []},
+      {'version': 2, 'session': session, 'events': []},
       {'version': 1, 'session': '0200000000000000', 'events': []},
       {
         'version': 1,
@@ -65,11 +79,15 @@ void main() {
         'events': List.generate(21, (_) => event),
       },
       for (final bad in [
-        {'kind': true, 'timestamp': 100},
-        {'kind': 10, 'timestamp': 100},
-        {'kind': 3, 'timestamp': -1},
-        {'kind': 3, 'timestamp': 8640000000000001},
-        {'kind': 3, 'timestamp': 100, 'address': 'not-admitted'},
+        {'kind': true, 'day': 1, 'count': 1},
+        {'kind': 0, 'day': 1, 'count': 1},
+        {'kind': 9, 'day': 1, 'count': 1},
+        {'kind': 3, 'day': -1, 'count': 1},
+        {'kind': 3, 'day': 2932897, 'count': 1},
+        {'kind': 3, 'day': 1, 'count': 0},
+        {'kind': 3, 'day': 1, 'count': 256},
+        {'kind': 3, 'timestamp': 100, 'count': 1},
+        {'kind': 3, 'day': 1, 'count': 1, 'address': 'not-admitted'},
       ])
         {
           'version': 1,
@@ -81,7 +99,31 @@ void main() {
       await expectLater(client.read(session), throwsA(isA<NativeFailure>()));
     }
   });
-  test('Flutter can record only radio or ignored signals without a timestamp or private fields', () async {
+  test('labels and warning colours follow the eight kinds', () {
+    expect(SecurityEventKind.values.map((k) => k.tag), [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+    ]);
+    expect(SecurityEventKind.network.label, 'Network detected');
+    expect(SecurityEventKind.settings.label, 'Security settings changed');
+    expect(SecurityEventKind.phraseViewed.label, 'Recovery phrase viewed');
+    expect(
+      SecurityEventKind.failedUnlock.label,
+      'Wrong PIN or password entered',
+    );
+    expect(SecurityEventKind.values.where((k) => k.warning), [
+      SecurityEventKind.network,
+      SecurityEventKind.ignored,
+      SecurityEventKind.failedUnlock,
+    ]);
+  });
+  test('Flutter can record only network or ignored signals without a day or private fields', () async {
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(PlatformCapabilityClient.channel, (
       call,
@@ -91,7 +133,7 @@ void main() {
     });
     const client = PlatformSecurityLogClient();
     for (final kind in SecurityEventKind.values) {
-      if (kind.warning) {
+      if (kind.signal) {
         await client.recordSignal(session, kind);
         expect(calls.last.method, 'securityLogRecordSignal');
         expect(calls.last.arguments, {
@@ -106,9 +148,55 @@ void main() {
         );
       }
     }
-    expect(calls, hasLength(5));
+    expect(calls, hasLength(2));
   });
-  test('Home signal observations deduplicate, never infer iOS radios, and suppress hidden replay', () async {
+  test(
+    'Home observations record one network event each time a network appears',
+    () async {
+      final client = RecordingSecurityLog();
+      final signals = SecurityLogSignals(client);
+      const wifi = ConnectionObservation.networkPath(
+        NetworkConnectionStatus.detected,
+        {ConnectionInterface.wifi},
+      );
+      signals.observe(wifi, session: session);
+      signals.observe(wifi, session: session);
+      signals.observe(
+        const ConnectionObservation.networkPath(
+          NetworkConnectionStatus.unknown,
+        ),
+        session: session,
+      );
+      signals.observe(
+        const ConnectionObservation.networkPath(
+          NetworkConnectionStatus.detected,
+          {ConnectionInterface.cellular},
+        ),
+        session: session,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(client.signals, [
+        (session, SecurityEventKind.network),
+        (session, SecurityEventKind.network),
+      ]);
+      signals.observe(
+        const ConnectionObservation.networkPath(
+          NetworkConnectionStatus.detected,
+          {ConnectionInterface.wifi, ConnectionInterface.cellular},
+        ),
+        session: session,
+      );
+      signals.ignored(session);
+      signals.ignored(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(client.signals, [
+        (session, SecurityEventKind.network),
+        (session, SecurityEventKind.network),
+        (session, SecurityEventKind.ignored),
+      ]);
+    },
+  );
+  test('the extra-word vault records its own network events through the same request', () async {
     final client = RecordingSecurityLog();
     final signals = SecurityLogSignals(client);
     const wifi = ConnectionObservation.networkPath(
@@ -116,41 +204,14 @@ void main() {
       {ConnectionInterface.wifi},
     );
     signals.observe(wifi, session: session);
-    signals.observe(wifi, session: session);
-    signals.observe(
-      const ConnectionObservation.networkPath(NetworkConnectionStatus.unknown),
-      session: session,
-    );
-    signals.observe(
-      const ConnectionObservation.networkPath(
-        NetworkConnectionStatus.detected,
-        {ConnectionInterface.cellular},
-      ),
-      session: session,
-      hidden: true,
-    );
-    signals.observe(
-      const ConnectionObservation.networkPath(
-        NetworkConnectionStatus.detected,
-        {ConnectionInterface.cellular},
-      ),
-      session: session,
-    );
-    await Future<void>.delayed(Duration.zero);
-    expect(client.signals, [(session, SecurityEventKind.wifi)]);
-    signals.observe(
-      const ConnectionObservation.networkPath(
-        NetworkConnectionStatus.notDetected,
-      ),
-      session: session,
-    );
-    signals.observe(wifi, session: session);
+    // Opening the extra-word vault starts its own log, so a network already present is recorded there too.
+    signals.observe(wifi, session: session, hidden: true);
+    signals.observe(wifi, session: session, hidden: true);
     signals.ignored(session);
-    signals.ignored(null);
     await Future<void>.delayed(Duration.zero);
     expect(client.signals, [
-      (session, SecurityEventKind.wifi),
-      (session, SecurityEventKind.wifi),
+      (session, SecurityEventKind.network),
+      (session, SecurityEventKind.network),
       (session, SecurityEventKind.ignored),
     ]);
   });
@@ -166,11 +227,11 @@ void main() {
     signals.observe(wifi, session: '0200000000000000');
     await Future<void>.delayed(Duration.zero);
     expect(client.signals, [
-      (session, SecurityEventKind.wifi),
-      ('0200000000000000', SecurityEventKind.wifi),
+      (session, SecurityEventKind.network),
+      ('0200000000000000', SecurityEventKind.network),
     ]);
   });
-  test('Android observations record only observed radios; failures never propagate to the action', () async {
+  test('Android observations record one network event; failures never propagate to the action', () async {
     final client = RecordingSecurityLog()..fail = true;
     final signals = SecurityLogSignals(client);
     const observed = ConnectionObservation(
@@ -185,8 +246,7 @@ void main() {
     signals.ignored(session);
     await Future<void>.delayed(Duration.zero);
     expect(client.signals.map((e) => e.$2), [
-      SecurityEventKind.wifi,
-      SecurityEventKind.bluetooth,
+      SecurityEventKind.network,
       SecurityEventKind.ignored,
     ]);
   });

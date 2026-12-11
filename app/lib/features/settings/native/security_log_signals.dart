@@ -4,12 +4,15 @@ import '../../connectivity/native/connection_state_client.dart';
 import 'security_log_client.dart';
 
 /// Consume existing observations only: no new radio query or inferred state.
+/// One "Network detected" event is requested each time a network appears; native
+/// sends it to the open vault's log (in memory for the extra-word vault).
 final class SecurityLogSignals {
   SecurityLogSignals(this.client);
   final SecurityLogClient client;
   ConnectionObservation? _lastObservation;
   String? _session;
-  Set<SecurityEventKind> _active = {};
+  bool _hidden = false;
+  bool _detected = false;
 
   void observe(
     ConnectionObservation observation, {
@@ -18,42 +21,25 @@ final class SecurityLogSignals {
     bool hidden = false,
   }) {
     if (session == null) return;
-    if (_session != session) {
+    if (_session != session || _hidden != hidden) {
       _session = session;
+      _hidden = hidden;
       _lastObservation = null;
-      _active = {};
+      _detected = false;
     }
-    if (!eligible && !hidden) return;
-    final kinds = <SecurityEventKind>{};
-    if (observation.support == ConnectionSupport.iosPath) {
-      if (observation.networkStatus == NetworkConnectionStatus.detected) {
-        if (observation.interfaces.contains(ConnectionInterface.wifi)) {
-          kinds.add(SecurityEventKind.wifi);
-        }
-        if (observation.interfaces.contains(ConnectionInterface.cellular)) {
-          kinds.add(SecurityEventKind.cellular);
-        }
-        if (kinds.isEmpty) kinds.add(SecurityEventKind.network);
-      }
-    } else if (observation.support == ConnectionSupport.observed) {
-      if (observation.wifi == ConnectionSetting.on) {
-        kinds.add(SecurityEventKind.wifi);
-      }
-      if (observation.bluetooth == ConnectionSetting.on) {
-        kinds.add(SecurityEventKind.bluetooth);
-      }
-    }
-    if (identical(_lastObservation, observation)) return;
-    final added = kinds.difference(_active);
+    if (!eligible || identical(_lastObservation, observation)) return;
     _lastObservation = observation;
-    _active = kinds;
-    // Hidden observations are consumed for their underlying base session, but
-    // ordinary Settings/setup observations remain eligible on arrival at Home.
-    if (!hidden && eligible) {
-      for (final kind in added) {
-        _record(session, kind);
-      }
-    }
+    final detected = switch (observation.support) {
+      ConnectionSupport.iosPath =>
+        observation.networkStatus == NetworkConnectionStatus.detected,
+      ConnectionSupport.observed =>
+        observation.wifi == ConnectionSetting.on ||
+            observation.bluetooth == ConnectionSetting.on,
+      _ => false,
+    };
+    final appeared = detected && !_detected;
+    _detected = detected;
+    if (appeared) _record(session, SecurityEventKind.network);
   }
 
   void ignored(String? session) {

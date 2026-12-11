@@ -491,8 +491,7 @@ class AppController extends ChangeNotifier {
           _active &&
           stage == AppStage.shell &&
           _walletEntryState == WalletEntryState.opened &&
-          hasViewingContext &&
-          !hasPassphraseWallet
+          hasViewingContext
       ? WalletSelectionController.latest
       : null;
 
@@ -2044,6 +2043,10 @@ class AppController extends ChangeNotifier {
   bool get canManageWalletSecurity =>
       canManageWallet && section == AppSection.settings && !hasPassphraseWallet;
   bool get canReadWalletUnlockSettings =>
+      canManageWallet && section == AppSection.settings;
+
+  /// The open vault's own log, standard or extra-word; both use the same screen.
+  bool get canReadSecurityLog =>
       canManageWallet && section == AppSection.settings;
 
   ({_SettingsPresentationKey key, SettingsPresentation value})?
