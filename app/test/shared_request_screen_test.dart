@@ -485,7 +485,7 @@ final class _ScreenRig {
     null => null,
   };
   int? responseLifetimeMs;
-  bool untimedLifetime = false;
+  bool untimedLifetime = true;
   int reviewLifetimeMs = 300000;
   int finishCalls = 0;
 
@@ -977,7 +977,7 @@ void main() {
       'local refusal $code shows its cause and the appropriate next action',
       (tester) async {
         var exits = 0;
-        final service = RecordingSharedSpendService();
+        final service = RecordingSharedSpendService(autoClose: false);
         service.onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
         final controller = SharedRequestController(
@@ -1129,7 +1129,7 @@ void main() {
       ),
     ]) {
       testWidgets('refusal $scenario at ${viewport.name}', (tester) async {
-        final service = RecordingSharedSpendService();
+        final service = RecordingSharedSpendService(autoClose: false);
         service.onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
         final controller = SharedRequestController(
@@ -1409,6 +1409,7 @@ void main() {
         ).readAsStringSync(),
       ) as Map<String, dynamic>;
       final service = RecordingSharedSpendService(
+        autoClose: true,
         canonicalRound: true,
         roundReviewBuilder: (id) => {
           ...native,
@@ -1478,6 +1479,7 @@ void main() {
       final isShielding = kind == 'shielding';
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
+        autoClose: false,
         canonicalRound: true,
         review: kind == 'migration'
             ? _nativeMigrationReview('migration-orchard')
@@ -1745,7 +1747,7 @@ void main() {
     ]) {
       testWidgets('Pool refusal $code ${viewport.name}', (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
-        final service = RecordingSharedSpendService()
+        final service = RecordingSharedSpendService(autoClose: false)
           ..onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
         final controller = SharedRequestController(
@@ -2890,7 +2892,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'lifetime': {'kind': 'untimed'},
       });
       await signing;
       await _pumpFrames(tester, count: 8);
@@ -2923,6 +2925,7 @@ void main() {
           final boundary = GlobalKey();
           late RecordingSharedSpendService service;
           service = RecordingSharedSpendService(
+            autoClose: false,
             canonicalRound: true,
             roundReviewBuilder: (id) =>
                 service.votingRoundReview(id, memberCount: memberCount),
@@ -3013,6 +3016,7 @@ void main() {
               .readAsStringSync(),
         ) as Map<String, dynamic>;
         final service = RecordingSharedSpendService(
+          autoClose: false,
           canonicalRound: true,
           roundReviewBuilder: (id) => {
             ...native,
@@ -3125,6 +3129,7 @@ void main() {
       }
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
+        autoClose: false,
         canonicalRound: true,
         roundReviewBuilder: (id) => shieldingRoundMembersForDisplay(
           service.defaultRoundReview(id),
@@ -3207,6 +3212,7 @@ void main() {
           configureCaptureViewport(tester, viewport, safeArea: true);
           late RecordingSharedSpendService service;
           service = RecordingSharedSpendService(
+            autoClose: false,
             canonicalRound: true,
             roundReviewBuilder: (id) => shieldingRoundMembersForDisplay(
               service.defaultRoundReview(id),
@@ -3280,6 +3286,7 @@ void main() {
       (tester) async {
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
+          autoClose: false,
           canonicalRound: true,
           roundReviewBuilder: (id) => _sameRoundLinkedTexReview(
             service.defaultRoundReview(id),
@@ -3416,6 +3423,7 @@ void main() {
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
+      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => zeroExternalPaymentRoundMembersForDisplay(
         service.defaultRoundReview(id),
@@ -3474,6 +3482,7 @@ void main() {
     ) as Map<String, dynamic>;
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
+      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => {
         ...source,
@@ -3542,6 +3551,7 @@ void main() {
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
+      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => internalMoveRoundMembersForDisplay(
         service.defaultRoundReview(id),
@@ -3597,6 +3607,7 @@ void main() {
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
+      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => {
         ...service.defaultRoundReview(id),
@@ -3685,7 +3696,7 @@ void main() {
           'id': value.id,
           'handle': _handle,
           'phase': 'scanning',
-          'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+          'lifetime': {'kind': 'untimed'},
           'stagedFinalCandidate': false,
           'signingRound': true,
         }, value.id!);
@@ -3705,7 +3716,7 @@ void main() {
         value.controller.commitUnifiedSelection(
           value.controller.prepareUnifiedSelectionCommit(
             adoption,
-            const TimedQrLifetime(Duration(seconds: 120)),
+            const UntimedQrLifetime(),
           ),
         );
         await _mountScreen(tester, value);
@@ -3953,7 +3964,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'lifetime': {'kind': 'untimed'},
       });
       await value.flush();
       await _pumpFrames(tester);
@@ -3995,7 +4006,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'lifetime': {'kind': 'untimed'},
       });
       await signing;
       await _pumpFrames(tester);
@@ -4026,7 +4037,7 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 1,
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      'lifetime': {'kind': 'untimed'},
     });
     await signing;
     await _pumpFrames(tester);
@@ -4382,19 +4393,22 @@ void main() {
               find.text(ScreenCopy.signNextRound),
               more ? findsOneWidget : findsNothing,
             );
-            await captureDesignSurface(
-              tester,
-              boundaryKey: boundary,
-              scenario: more ? 'voting-response-next' : 'voting-response-final',
-              viewport: viewport,
-              primaryControls: [exitLabel],
-              evidence: {
-                'fixture': 'frozen public QR raster for presentation only',
-                'roundCount': more ? 2 : 1,
-                'approvalCount': service.approvals.length,
-                'plateSide': plate.width,
-              },
-            );
+            if (!timed)
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario: more
+                    ? 'voting-response-next'
+                    : 'voting-response-final',
+                viewport: viewport,
+                primaryControls: [exitLabel],
+                evidence: {
+                  'fixture': 'frozen public QR raster for presentation only',
+                  'roundCount': more ? 2 : 1,
+                  'approvalCount': service.approvals.length,
+                  'plateSide': plate.width,
+                },
+              );
             await _closeController(tester, controller);
           },
         );
@@ -4422,7 +4436,8 @@ void main() {
     tester,
   ) async {
     var now = Duration.zero;
-    final value = rig(now: () => now)..responseLifetimeMs = 1000;
+    final value = (rig(now: () => now)..untimedLifetime = false)
+      ..responseLifetimeMs = 1000;
     await _reachReview(tester, value);
     await value.controller.approve();
     await value.flush();
@@ -4445,7 +4460,7 @@ void main() {
     'timed response shows retained time below its card without live-announcing ticks',
     (tester) async {
       var now = Duration.zero;
-      final value = rig(now: () => now)
+      final value = (rig(now: () => now)..untimedLifetime = false)
         ..responseLifetimeMs = 125000
         ..captureFrames = [
           {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
@@ -4809,7 +4824,7 @@ void main() {
     'review countdown appears at 60 seconds and keeps the original expiry',
     (tester) async {
       var now = Duration.zero;
-      final value = rig(now: () => now);
+      final value = (rig(now: () => now)..untimedLifetime = false);
       await _reachReview(tester, value);
       final boundReview = value.controller.review;
       for (final (elapsed, label) in <(int, String?)>[
@@ -4853,10 +4868,11 @@ void main() {
   );
 
   testWidgets(
-    'passcode cancellation restores the same review for a fresh slide',
+    'timed review cancellation restores the same review for a fresh slide',
     (tester) async {
       var now = Duration.zero;
-      final value = rig(cancelFirstPasscode: true, now: () => now);
+      final value = rig(cancelFirstPasscode: true, now: () => now)
+        ..untimedLifetime = false;
       await _reachReview(tester, value);
       final review = value.controller.review;
 
@@ -4900,7 +4916,7 @@ void main() {
     'last-minute review announcement is not delayed until foreground',
     (tester) async {
       var now = Duration.zero;
-      final value = rig(now: () => now);
+      final value = (rig(now: () => now)..untimedLifetime = false);
       await _reachReview(tester, value);
       final binding = tester.binding;
       addTearDown(
@@ -4937,7 +4953,8 @@ void main() {
     tester,
   ) async {
     var now = Duration.zero;
-    final expired = rig(now: () => now)..responseLifetimeMs = 1000;
+    final expired = (rig(now: () => now)..untimedLifetime = false)
+      ..responseLifetimeMs = 1000;
     await _reachReview(tester, expired);
     await expired.controller.approve();
     await _pumpFrames(tester);
@@ -5080,7 +5097,7 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 1,
-      'lifetime': {'kind': 'timed', 'remainingMs': 300000},
+      'lifetime': {'kind': 'untimed'},
     });
     await value.flush();
     await _pumpFrames(tester, count: 6);
@@ -5738,7 +5755,9 @@ void main() {
       'review',
       'review-last-minute',
     ]) {
-      testWidgets('request design $scene ${viewport.name}', (tester) async {
+      final kind = scene.endsWith('last-minute') ? 'timed boundary' : 'design';
+      testWidgets('request $kind $scene ${viewport.name}', (tester) async {
+        final finiteBoundary = scene.endsWith('last-minute');
         configureCaptureViewport(tester, viewport, safeArea: true);
         tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
         tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
@@ -5751,6 +5770,7 @@ void main() {
           });
         }
         final value = rig(hiddenFrameGate: hidden);
+        value.untimedLifetime = !finiteBoundary;
         final publicQr = jsonDecode(
           File('../fixtures/native-vault/response-display.json')
               .readAsStringSync(),
@@ -5792,7 +5812,7 @@ void main() {
             await tester.pump(const Duration(milliseconds: 1));
           }
           expect(matrix, findsOneWidget);
-          if (viewport.textScale > 1) {
+          if (viewport.textScale > 1 && finiteBoundary) {
             final position = (tester.state<ScrollableState>(
               find.byType(Scrollable).first,
             )).position;
@@ -5854,7 +5874,10 @@ void main() {
           );
         }
         if (scene == 'response' || scene == 'last-minute') {
-          expect(find.textContaining('Closes in'), findsOneWidget);
+          expect(
+            find.textContaining('Closes in'),
+            finiteBoundary ? findsOneWidget : findsNothing,
+          );
           if (timerScroll case final saved?) {
             saved.position.jumpTo(saved.offset);
             await _pumpFrames(tester);
@@ -5901,8 +5924,9 @@ void main() {
           expect(plate.top, greaterThanOrEqualTo(scroll.top));
           expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
         }
-        if ((scene != 'scan' && scene != 'verifying') ||
-            const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+        if (!finiteBoundary &&
+            ((scene != 'scan' && scene != 'verifying') ||
+                const bool.fromEnvironment('UIUX_ROUND2_CAPTURE'))) {
           await captureDesignSurface(
             tester,
             boundaryKey: value.boundaryKey,
@@ -5929,29 +5953,6 @@ void main() {
               'currentPairingOrMultipartAcceptance': false,
             },
           );
-          if (viewport.textScale > 1 &&
-              (scene == 'response' || scene == 'last-minute')) {
-            await tester.ensureVisible(
-              find.byKey(const ValueKey('qr-time-left')),
-            );
-            await _pumpFrames(tester);
-            expect(find.textContaining('Closes in'), findsOneWidget);
-            await captureDesignSurface(
-              tester,
-              boundaryKey: value.boundaryKey,
-              scenario: 'request-design-$scene-timer-position',
-              viewport: viewport,
-              primaryControls: const ['Done'],
-              evidence: const {
-                'safeAreaTop': 47,
-                'safeAreaBottom': 34,
-                'nativeAuthenticationExecuted': false,
-                'qrFixture': 'frozen public native-vault response-display; one static frame repeated for control geometry only',
-                'currentPairingOrMultipartAcceptance': false,
-                'capturePosition': 'large-text scroll position with the time-left pill visible; primary capture preserves QR plate geometry',
-              },
-            );
-          }
         }
         final preparingPlate = scene == 'preparing'
             ? tester.getRect(find.byKey(const ValueKey('qr-plate-square')))

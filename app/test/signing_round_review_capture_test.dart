@@ -116,6 +116,7 @@ void main() {
       ) async {
         late final RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
+          autoClose: false,
           canonicalRound: true,
           roundReviewBuilder: switch (scenario) {
             'payment-single' => null,
