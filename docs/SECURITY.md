@@ -1069,8 +1069,9 @@ mid-request. The request still captures the native claim before review and
 rechecks it at approval, before the seed is used and before returning a
 response; these checks refuse with `32` only as defence in depth.
 
-All are limited to Testnet because upstream key derivation is provisional.
-Rust refuses Mainnet at scan, at review and when the seed is used. The round owner
+All are limited to Testnet by the Vault's own checks, not upstream's: Rust
+refuses Mainnet at scan, at review and when the seed is used. NU8 has no Mainnet
+activation height yet. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
 cleanup and response rules are those of a signing round. Native code cannot tell a
 payment or move-in from one. Post-quantum types and dependencies stay inside

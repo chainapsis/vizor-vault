@@ -15,7 +15,7 @@ license.workspace = true
 orchard = { package = "zakura-orchard", version = "=7.0.0-alpha.8", git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1", default-features = false, features = ["backend-halo2", "wallet"] }
 # ZIP 374 PCZT version 3 parsing and PQ signature digests. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
 pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "03ec5e85f21878f7fd43977be93e6fcf0972119c", default-features = false, features = ["v3"] }
-# Provisional Bonsai key derivation and signing. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
+# ZIP 333 Bonsai key derivation and signing. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
 zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "03ec5e85f21878f7fd43977be93e6fcf0972119c", default-features = false }
 # ECDSA signing of ordinary inputs, with the key types that upstream derives. rust-bitcoin; CC0-1.0.
 secp256k1 = "=0.33.1"

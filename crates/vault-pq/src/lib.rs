@@ -5,9 +5,9 @@
 //! of the account to its own post-quantum keys. Spent post-quantum coins can also move
 //! to the account's own transparent or shielded balance.
 //!
-//! Testnet only. Upstream key derivation is provisional and NU8 has no Mainnet
-//! activation height, so Mainnet is refused on both the review and the signing
-//! path, and no value of this crate describes Mainnet.
+//! Testnet only, by this crate's own checks: review and signing refuse any account or
+//! request that is not Testnet, and no value of this crate describes Mainnet. NU8 also
+//! has no Mainnet activation height yet.
 //!
 //! Review and signing run the same checks over the same request bytes. A review
 //! commits to the whole request; signing recomputes it and refuses any difference.
@@ -546,7 +546,8 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
         | Error::InvalidPq(ParseError::NullPrevout | ParseError::DuplicatePrevout(_)) => {
             PqError::Outpoint
         }
-        // Preflight refuses any other scope first, with the same error.
+        // `claim` refuses any scope but the external one, with the same error, so the
+        // parser's own scope refusal is not reached.
         Error::InvalidPq(ParseError::InvalidKeyOrigin) | Error::UnsupportedKeyScope => {
             PqError::KeyOrigin
         }
