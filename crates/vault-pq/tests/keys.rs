@@ -61,8 +61,16 @@ fn a_coin_paid_to_an_account_qr_key_can_be_spent() {
 }
 
 /// The receive address of the public test mnemonic ("abandon" 23 times, then "art", with
-/// no passphrase), for comparison with a wallet restored from it.
-const PUBLIC_RECEIVE_ADDRESS: &str = "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy";
+/// no passphrase), for comparison with a wallet restored from it. This test pins the
+/// fixture that the other crates and the iOS tests read.
+fn public_receive_address() -> String {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/mobile/pq-public-vault-testnet.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture["schema"], "vizor.pq-public-vault.v1");
+    fixture["receiveAddress"].as_str().unwrap().to_owned()
+}
 
 /// The commitment is computed here, because the test wallet uses the library under test.
 #[test]
@@ -70,7 +78,7 @@ fn the_receive_address_is_the_first_key_and_a_coin_paid_to_it_can_be_spent() {
     let wallet = wallet();
     let address = receive_address(wallet.seed(), &account()).unwrap();
     println!("Testnet receive address of the public test mnemonic: {address}");
-    assert_eq!(address, PUBLIC_RECEIVE_ADDRESS);
+    assert_eq!(address, public_receive_address());
     // The script that spends the first key: push it, then OP_CHECKPQSIG.
     let script = [&[40], &wallet.public_keys(0, 1).unwrap()[0][..], &[0xba]].concat();
     let first: [u8; 32] = blake2b_simd::Params::new()

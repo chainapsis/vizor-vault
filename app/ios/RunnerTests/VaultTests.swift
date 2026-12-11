@@ -7363,9 +7363,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
     XCTAssertEqual(display["network"] as? String, "testnet")
-    // Key 0 of the public test seed, as vault-mobile pins it.
+    // Key 0 of the public test seed, as vault-pq pins it.
     XCTAssertEqual(display["address"] as? String,
-      "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy")
+      try publicQuantumSafeAddress())
     let frame = try XCTUnwrap(display["frame"] as? [String: Any])
     let size = try XCTUnwrap(frame["size"] as? Int)
     XCTAssertEqual((frame["modules"] as? String)?.count, size * size)
@@ -12937,7 +12937,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
     XCTAssertEqual(display["network"] as? String, "testnet")
     XCTAssertEqual(display["address"] as? String,
-      "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy")
+      try publicQuantumSafeAddress())
     XCTAssertTrue(IOSQrLifetime.validatesChannelValue(value["lifetime"]))
     XCTAssertEqual(biometricChecks, 0, "Credential-only signing policy; the phrase-only biometric rule does not apply")
     XCTAssertEqual(context.sessions.pqReceiveAddressCalls, 1)
@@ -13487,6 +13487,16 @@ final class VaultTests: XCTestCase {
       XCTAssertNoThrow(try finishCreatedQuiz(draft.lease))
     }
     return (draft.lease, Data())
+  }
+
+  /// The public test mnemonic's Quantum-Safe address, from the fixture that vault-pq pins.
+  private func publicQuantumSafeAddress() throws -> String {
+    let url = try XCTUnwrap(
+      Bundle(for: VaultTests.self).url(forResource: "pq-public-vault-testnet", withExtension: "json"))
+    let fixture = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    XCTAssertEqual(fixture["schema"] as? String, "vizor.pq-public-vault.v1")
+    return try XCTUnwrap(fixture["receiveAddress"] as? String)
   }
 
   private func fixture(_ name: String, _ ext: String) -> Data {

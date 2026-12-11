@@ -19,9 +19,15 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 
-/// The address of the public test mnemonic without a passphrase, which `vault-pq`
-/// pins against the test wallet.
-const PUBLIC_RECEIVE_ADDRESS: &str = "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy";
+/// The address of the public test mnemonic without a passphrase, from the fixture
+/// that `vault-pq` pins against the test wallet.
+fn public_receive_address() -> String {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/mobile/pq-public-vault-testnet.json"
+    ))
+    .unwrap();
+    fixture["receiveAddress"].as_str().unwrap().to_owned()
+}
 
 /// The address after an unused protected read of the record for it, as native code
 /// calls it.
@@ -79,7 +85,7 @@ fn the_address_of_key_zero_is_shown_and_nothing_is_kept() {
     assert_eq!(shown["network"], "testnet");
     let text = shown["address"].as_str().unwrap();
     assert!(text.starts_with("tutest1"));
-    assert_eq!(text, PUBLIC_RECEIVE_ADDRESS);
+    assert_eq!(text, public_receive_address());
     assert_eq!(text, derived(None));
     // The QR is the address itself.
     let qr = QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
@@ -196,7 +202,7 @@ fn the_record_of_another_vault_is_refused() {
     );
     assert_eq!(
         address(&selection.payload).unwrap()["address"],
-        PUBLIC_RECEIVE_ADDRESS
+        public_receive_address()
     );
 }
 
@@ -209,7 +215,7 @@ fn a_hidden_vault_shows_its_own_address() {
     let shown = address(&selection.payload).unwrap();
     let hidden = shown["address"].as_str().unwrap();
     assert!(hidden.starts_with("tutest1"));
-    assert_ne!(hidden, PUBLIC_RECEIVE_ADDRESS);
+    assert_ne!(hidden, public_receive_address());
     assert_eq!(hidden, derived(Some(HIDDEN)));
 }
 
