@@ -88,6 +88,9 @@ fn displayed(handle: VaultRoundResponseHandle) -> (Value, PqKeysResponse) {
         }
         assert_eq!(reassembled.as_ref(), Some(&response));
     }
+    // The primary playback continues with its repair tail.
+    let encoder = UrFragmentEncoder::for_pq_keys_response(&response, 600).unwrap();
+    let slot = super::pq_tests::assert_repair_tail_shows(handle, slot, &encoder);
     assert_ne!(
         crate::vault_round_response_frame(handle, slot).status,
         VaultNativeStatus::Ok
