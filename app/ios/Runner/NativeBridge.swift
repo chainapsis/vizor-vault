@@ -542,7 +542,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private func bootstrapExperimentalSettings() {
     for setting in [oneTimeAddressVerification, pqTransparentSigning] where !setting.isInitialized {
-      rustAdmission.withPolicyBarrier { _ = setting.read() }
+      _ = rustAdmission.withPolicyBarrier { setting.bootstrap() }
     }
   }
 
@@ -3601,7 +3601,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard let setting = experimentalSetting(call.method), IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting read.")); return
       }
-      result(Self.experimentalResponse(setting.read(), setting.preference))
+      result(Self.experimentalResponse(rustAdmission.withPolicyBarrier { setting.read() }, setting.preference))
     case "oneTimeAddressVerificationSet", "pqTransparentSigningSet":
       guard let setting = experimentalSetting(call.method),
             let enabled = IOSPresentationRequest.experimentalSet(call.arguments) else {

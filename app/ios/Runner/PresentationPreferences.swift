@@ -505,57 +505,65 @@ protocol IOSExperimentalPreferenceStoring {
   func commitExperimentalMutation(_ preference: IOSExperimentalPreference) throws -> IOSExperimentalCommitDurability
 }
 
-/// The bridge holds its admission barrier across bootstrap and each write.
+/// The bridge holds its admission barrier across bootstrap, each read and each write.
 /// A setting fault is local to this optional feature, never custody admission.
+/// Same states as Android's `ExperimentalSettings`: a refused publication is not
+/// latched, and a refused OFF after a failed change is published again first.
 final class IOSExperimentalSettings {
   private let store: IOSExperimentalPreferenceStoring
   let preference: IOSExperimentalPreference
   private let publish: (Bool) -> UInt32
-  private var cached: Result<Bool, IOSPresentationFailure>?
-  var isInitialized: Bool { cached != nil }
+  private var initialized = false
+  private var acknowledged = false
+  private var unavailable = false
+  var isInitialized: Bool { initialized }
 
   init(store: IOSExperimentalPreferenceStoring, preference: IOSExperimentalPreference,
        publish: @escaping (Bool) -> UInt32) {
     self.store = store; self.preference = preference; self.publish = publish
   }
 
-  func read() -> Result<Bool, IOSPresentationFailure> {
-    if let cached { return cached }
-    guard publish(false) == 0 else { return remember(.failure(.unavailable)) }
-    do {
-      let enabled = try store.readExperimental(preference)
-      if enabled, publish(true) != 0 { throw IOSPresentationFailure.unavailable }
-      return remember(.success(enabled))
-    } catch {
-      _ = publish(false)
-      return remember(.failure(.unavailable))
+  @discardableResult
+  func bootstrap() -> Bool {
+    if unavailable {
+      if !initialized { initialized = publish(false) == 0 }
+      return initialized
     }
+    if initialized { return true }
+    var failed = false
+    let enabled: Bool
+    do { enabled = try store.readExperimental(preference) } catch { failed = true; enabled = false }
+    guard publish(enabled) == 0 else { return false }
+    acknowledged = enabled; unavailable = failed; initialized = true
+    return true
+  }
+
+  func read() -> Result<Bool, IOSPresentationFailure> {
+    guard bootstrap() else { return .failure(.busy) }
+    return unavailable ? .failure(.unavailable) : .success(acknowledged)
   }
 
   func set(_ enabled: Bool) -> Result<Bool, IOSPresentationFailure> {
-    _ = read()
+    guard bootstrap() else { return .failure(.busy) }
     // Revoke first: an uncertain write or failed ON publication cannot retain ON.
     let admission = publish(false)
     guard admission == 0 else {
       return .failure(admission == 4 ? .busy : .unavailable)
     }
+    acknowledged = false; unavailable = true
     do {
       try store.beginExperimentalMutation(preference)
       try store.writeExperimental(preference, enabled: enabled)
       if enabled, publish(true) != 0 { throw IOSPresentationFailure.unavailable }
       _ = try store.commitExperimentalMutation(preference)
-      return remember(.success(enabled))
+      acknowledged = enabled; unavailable = false
+      return .success(enabled)
     } catch {
-      _ = publish(false)
       // PENDING remains durable across a failed value/publication/commit. It
       // blocks ON bootstrap even if the canonical value was already renamed.
-      return remember(.failure(.unavailable))
+      initialized = publish(false) == 0
+      return .failure(.unavailable)
     }
-  }
-
-  private func remember(_ value: Result<Bool, IOSPresentationFailure>) -> Result<Bool, IOSPresentationFailure> {
-    cached = value
-    return value
   }
 }
 

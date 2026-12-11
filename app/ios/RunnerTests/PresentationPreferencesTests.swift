@@ -795,6 +795,69 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
     XCTAssertTrue(store.writes.isEmpty)
   }
 
+  func testRefusedBootstrapPublicationIsRetriedOnTheNextCall() throws {
+    for stored in [false, true] {
+      let store = OneTimeAddressVerificationTestStore()
+      store.enabled = stored
+      var policy: Bool?
+      var refusals = 1
+      let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) {
+        if refusals > 0 { refusals -= 1; return 4 }
+        policy = $0; return 0
+      }
+      XCTAssertEqual(settings.read(), .failure(.busy))
+      XCTAssertFalse(settings.isInitialized, "The bridge bootstraps again on its next call")
+      XCTAssertNil(policy)
+      XCTAssertEqual(try settings.read().get(), stored)
+      XCTAssertTrue(settings.isInitialized)
+      XCTAssertEqual(policy, stored)
+    }
+  }
+
+  func testWriteDuringARefusedBootstrapIsBusyAndWritesNothing() throws {
+    let store = OneTimeAddressVerificationTestStore()
+    var policy: Bool?
+    var refusals = 1
+    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) {
+      if refusals > 0 { refusals -= 1; return 4 }
+      policy = $0; return 0
+    }
+    XCTAssertEqual(settings.set(true), .failure(.busy))
+    XCTAssertTrue(store.writes.isEmpty)
+    XCTAssertFalse(store.pending)
+    XCTAssertNil(policy)
+    XCTAssertFalse(settings.isInitialized)
+    XCTAssertTrue(try settings.set(true).get())
+    XCTAssertEqual(policy, true)
+    XCTAssertEqual(store.writes, [true])
+  }
+
+  func testRefusedRevokeAfterPublishedOnIsRepublishedOffBeforeTheNextRead() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root, experimentalFault: {
+      if $0 == .beforeCommitUnlink { throw IOSPresentationFailure.storage }
+    })
+    var policy = false
+    var publications: [Bool] = []
+    var refuseNextOff = false
+    let settings = IOSExperimentalSettings(store: store, preference: .oneTimeAddressVerification) {
+      publications.append($0)
+      if !$0 && refuseNextOff { refuseNextOff = false; return 4 }
+      if $0 { refuseNextOff = true }
+      policy = $0; return 0
+    }
+    XCTAssertFalse(try settings.read().get())
+    XCTAssertEqual(settings.set(true), .failure(.unavailable))
+    XCTAssertTrue(policy, "Commit failed after ON was published and the revoke was refused")
+    XCTAssertFalse(settings.isInitialized, "The refused revoke is recorded for the next bootstrap")
+    publications.removeAll()
+    XCTAssertEqual(settings.read(), .failure(.unavailable))
+    XCTAssertFalse(policy)
+    XCTAssertEqual(publications, [false], "Only OFF is retried; the store is not read again")
+    XCTAssertTrue(settings.isInitialized)
+  }
+
   func testPendingAndRenamedOnStayOffAtColdStartUntilExplicitRepair() throws {
     let cuts: [IOSExperimentalStoreFaultPoint] = [
       .afterPendingRename, .afterValueRename, .beforeCommitUnlink,
