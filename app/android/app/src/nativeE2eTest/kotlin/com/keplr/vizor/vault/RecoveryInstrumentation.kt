@@ -5086,8 +5086,8 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString("currentPairedOwnedAddressChecks", addressEvidence.toString())
         revealFlutter("Total leaving Account 0")
         revealFlutter("${formatZat(review.getLong("external_debit_zat"))} ZEC")
-        revealFlutter("Signing with")
-        revealFlutter("Account 0 · Zcash ${review.getString("network")}")
+        revealFlutter("Signing with\nAccount 0")
+        revealFlutter("Network\nZcash ${review.getString("network")}")
         revealFlutter("Expires at block")
         revealFlutter(review.getLong("expiry_height").toString())
     }
@@ -6412,7 +6412,7 @@ class RecoveryInstrumentation : Instrumentation() {
         fun matches(node: AccessibilityNodeInfo): Boolean {
             if (node.text?.toString() == label) return true
             val description = node.contentDescription?.toString() ?: return false
-            if (description == label) return true
+            if (description == label || description.startsWith("$label\n")) return true
             // Android joins a Flutter label and its semantic state with a comma.
             return description.lineSequence().any { it == label } || description.startsWith("$label, ")
         }
