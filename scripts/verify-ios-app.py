@@ -85,14 +85,17 @@ def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
         raise RuntimeError("The required app UI test was not the passing test")
 
 
+# Shared-budget reset/refund policy: docs/SECURITY.md:542-551. Initial setup's
+# unmatched duplicate probe uses the reset at the first successful network PIN.
+# Later correct PINs refund their own reservation within that same hour.
 BASIC_CHECKPOINTS = [
-    ("coldPending", 0), ("coldHome", 3), ("accountHidden", 1), ("addresses", 0),
-    ("phraseCancelled", 0), ("phraseWrong", 1), ("phraseDone", 2), ("phraseClosed", 2),
-    ("phraseInterrupted", 2), ("keep", 0), ("removeBack", 0), ("removeBackRetry", 0),
-    ("removed", 1), ("emptyPending", 0), ("restored", 4),
-    ("faultInjected", 0), ("faultPending", 0), ("fault", 1), ("guide", 0),
-    ("guideBackground", 0), ("faultBack", 0), ("faultBackground", 0),
-    ("coldFaultPending", 0), ("coldFault", 1),
+    ("coldPending", 0, 0), ("coldHome", 3, 0), ("accountHidden", 1, 0), ("addresses", 0, 0),
+    ("phraseCancelled", 0, 0), ("phraseWrong", 1, 1), ("phraseDone", 2, 1), ("phraseClosed", 2, 1),
+    ("phraseInterrupted", 2, 1), ("keep", 0, 1), ("removeBack", 0, 1), ("removeBackRetry", 0, 1),
+    ("removed", 1, 1), ("emptyPending", 0, 1), ("restored", 4, 2),
+    ("faultInjected", 0, 2), ("faultPending", 0, 2), ("fault", 1, 2), ("guide", 0, 2),
+    ("guideBackground", 0, 2), ("faultBack", 0, 2), ("faultBackground", 0, 2),
+    ("coldFaultPending", 0, 2), ("coldFault", 1, 2),
 ]
 
 
@@ -111,7 +114,7 @@ def verify_basic_recovery_gate(gate):
     fault_inode = None
     reads = 0
     disclosures = 0
-    for record, (step, delta) in zip(checkpoints, BASIC_CHECKPOINTS):
+    for record, (step, delta, failures) in zip(checkpoints, BASIC_CHECKPOINTS):
         if not isinstance(record, dict) or set(record) != keys or record["step"] != step:
             raise RuntimeError("Reordered or substituted current-store checkpoint")
         if step in ("coldPending", "emptyPending", "coldFaultPending"):
@@ -122,7 +125,7 @@ def verify_basic_recovery_gate(gate):
             disclosures += 1
         covers = 1 if step in ("guideBackground", "faultBack") else 2 if step == "faultBackground" else 0
         expected = {"protectedReads": reads, "readDelta": delta,
-                    "attemptFailures": 1 if step == "phraseWrong" else 0,
+                    "attemptFailures": failures,
                     "documentBytes": 1652, "phraseDisclosures": disclosures,
                     "faultCoverObservations": covers}
         if any(type(record[key]) is not int or record[key] != value for key, value in expected.items()):
@@ -135,12 +138,13 @@ def verify_basic_recovery_gate(gate):
         root = root or record["rootSha256"]
         if record["rootSha256"] != root:
             raise RuntimeError("Root64 was removed, replaced or corrupted")
-        if type(record["nativeIdle"]) is not bool:
-            raise RuntimeError("Invalid native owner observation")
+        idle = step not in ("coldPending", "phraseWrong", "faultPending", "coldFaultPending")
+        if record["nativeIdle"] is not idle:
+            raise RuntimeError("Unexpected native owner observation")
         if step == "faultInjected":
             fault_document = record["documentSha256"]
             fault_inode = record["documentInode"]
-            if fault_document == checkpoints[BASIC_CHECKPOINTS.index(("restored", 4))]["documentSha256"]:
+            if fault_document == checkpoints[BASIC_CHECKPOINTS.index(("restored", 4, 2))]["documentSha256"]:
                 raise RuntimeError("Document fault did not change the actual document")
         if fault_document is not None:
             if record["documentSha256"] != fault_document or record["documentInode"] != fault_inode or \
@@ -194,7 +198,7 @@ def verify_custody_fault_cases(cases):
                 "expectedNativeCode": "vault_custody_corrupt", "classificationSource": "flutterCorruptSurface",
                 "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide",
                           "exposureGuide", "background", "back", "coldRelaunch"]}
-    if not isinstance(cases, dict) or cases != expected:
+    if not isinstance(cases, dict) or cases != expected or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
         raise RuntimeError("Missing actual Flutter custody-corrupt surface and cold-relaunch assertions")
 
 

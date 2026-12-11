@@ -18,7 +18,7 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
                       "address": cases[name], "stopped": True} for index, name in enumerate(names)]
         checkpoints = []
         reads = disclosures = 0
-        for step, delta in M["BASIC_CHECKPOINTS"]:
+        for step, delta, failures in M["BASIC_CHECKPOINTS"]:
             if step in ("coldPending", "emptyPending", "coldFaultPending"):
                 reads = disclosures = 0
             reads += delta
@@ -30,11 +30,11 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
             faulty = restored and step != "restored"
             checkpoints.append({
                 "step": step, "protectedReads": reads, "readDelta": delta,
-                "attemptFailures": 1 if step == "phraseWrong" else 0,
+                "attemptFailures": failures,
                 "rootSha256": "a" * 64,
                 "documentSha256": ("d" if faulty else "c" if restored else "b" if retired else "a") * 64,
                 "documentBytes": 1652, "documentInode": 3 if restored else 2 if retired else 1,
-                "nativeIdle": step not in ("faultPending", "coldFaultPending"),
+                "nativeIdle": step not in ("coldPending", "phraseWrong", "faultPending", "coldFaultPending"),
                 "phraseDisclosures": disclosures, "faultOffset": 12 if faulty else None,
                 "faultCoverObservations": 1 if step in ("guideBackground", "faultBack") else
                                          2 if step == "faultBackground" else 0,
