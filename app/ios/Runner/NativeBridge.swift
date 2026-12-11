@@ -3032,6 +3032,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if wordCoverReason == nil { wordCoverReason = "suspended" }
     defer { wordCoverReason = priorCoverReason }
     interruptWordDisplay(wordCoverReason!)
+    recoveryPresenter?.suspendDisplay()
     privacyCover.require(republish: lifecycleGate.foregroundActive)
     autoLock.didResignActive()
     privateWorkEffects.applyRetirements()

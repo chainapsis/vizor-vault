@@ -24,7 +24,6 @@ class WordDisplayScreen extends StatelessWidget {
     required this.onClose,
     this.onContinue,
     this.vaultLabel,
-    this.showBiometricReminder = false,
     this.preparing,
   });
   const WordDisplayScreen.concealed({
@@ -33,7 +32,6 @@ class WordDisplayScreen extends StatelessWidget {
     required this.onClose,
     this.onContinue,
     this.vaultLabel,
-    this.showBiometricReminder = false,
   }) : controller = null,
        preparing = null;
   final Key? surfaceKey;
@@ -41,7 +39,6 @@ class WordDisplayScreen extends StatelessWidget {
   final VoidCallback? onClose;
   final VoidCallback? onContinue;
   final String? vaultLabel;
-  final bool showBiometricReminder;
   final Widget? preparing;
 
   @override
@@ -65,7 +62,6 @@ class WordDisplayScreen extends StatelessWidget {
             : onContinue,
         setup: onContinue != null,
         vaultLabel: vaultLabel,
-        showBiometricReminder: showBiometricReminder,
       );
     },
   );
@@ -273,7 +269,6 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
         ? widget.onBack ?? () => unawaited(_words.close())
         : null,
     onContinue: _continue,
-    showBiometricReminder: widget.flow.biometricReminder,
     preparing:
         widget.flow.wordPreparationPhase == SetupFlowPhase.backupExhausted
         ? const SetupBackupExhaustedScreen(onShowWords: null)
@@ -281,7 +276,6 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
             surfaceKey: widget.surfaceKey,
             onShowWords: null,
             onBack: null,
-            showBiometricReminder: widget.flow.biometricReminder,
           ),
   );
 }

@@ -35,6 +35,7 @@ import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -3640,6 +3641,65 @@ void main() {
     expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
     await _closeController(tester, controller);
   });
+  for (final priorRound in [false, true]) {
+    testWidgets(
+      'mixed-purpose refusal has no guidance priorRound=$priorRound',
+      (tester) async {
+        late RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          autoClose: false,
+          canonicalRound: true,
+          roundReviewBuilder: (id) => {
+            ...service.defaultRoundReview(id),
+            'roundCount': 2,
+            'final_round': false,
+          },
+        )..installChannel();
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
+        );
+        addTearDown(() async {
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        if (priorRound) {
+          await controller.start();
+          service.emitScanReady(controller.operationId!);
+          await _pumpFrames(tester);
+          await controller.approve();
+          await controller.hideResponse(completedNormally: true);
+        }
+        final approvalsBeforeRefusal = service.approvals.length;
+        service.onStart = (_) async =>
+            throw const NativeFailure('mixed_purpose');
+        await controller.start();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: SharedRequestScreen(
+              controller: controller,
+              onExit: () => controller.close(terminal: true),
+              presentationService: _PresentationService(),
+            ),
+          ),
+        );
+        await _pumpFrames(tester);
+        expect(find.text(ScreenCopy.requestVerificationFailed), findsOneWidget);
+        expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
+        final result = tester.widget<VaultResult>(find.byType(VaultResult));
+        expect(result.detail, isEmpty);
+        expect(result.supportDetails, isNull);
+        expect(result.secondaryActions, isEmpty);
+        expect(find.text(ScreenCopy.otherWalletRefusalDetail), findsNothing);
+        expect(find.byType(SlideToApprove), findsNothing);
+        expect(service.approvals.length, approvalsBeforeRefusal);
+      },
+    );
+  }
+
   testWidgets('common request remaining round owns the sole cancel action', (
     tester,
   ) async {

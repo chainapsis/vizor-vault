@@ -175,11 +175,7 @@ void main() {
     (tester) async {
       await mount(
         tester,
-        const SetupBackupIntroductionScreen(
-          onShowWords: null,
-          onBack: null,
-          showBiometricReminder: true,
-        ),
+        const SetupBackupIntroductionScreen(onShowWords: null, onBack: null),
       );
       expect(
         find.text('You can turn this on later in Settings › Unlock method.'),
@@ -364,11 +360,7 @@ void main() {
   for (final (name, screen, action) in <(String, Widget, String)>[
     (
       'introduction',
-      SetupBackupIntroductionScreen(
-        onShowWords: () {},
-        onBack: () {},
-        showBiometricReminder: true,
-      ),
+      SetupBackupIntroductionScreen(onShowWords: () {}, onBack: () {}),
       'Show words',
     ),
     (

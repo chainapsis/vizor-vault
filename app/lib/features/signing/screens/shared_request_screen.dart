@@ -457,7 +457,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         (controller.visibleRoundIndex ?? 0) == 0 &&
         !controller.hasUnconfirmedResponse &&
         !controller.signedResponseExpired;
-    final refusalPresentation = beforeApproval
+    final refusalPresentation =
+        (beforeApproval ||
+            controller.message == SharedRequestController.mixedPurposeMessage)
         ? requestRefusalPresentation(
             controller.message,
             walletName: widget.walletName,
@@ -1650,6 +1652,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     {
       SharedRequestController.wrongNetworkMessage,
       SharedRequestController.bindingMismatchMessage,
+      SharedRequestController.mixedPurposeMessage,
       SharedRequestController.signingFailedMessage,
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,

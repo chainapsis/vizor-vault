@@ -23,12 +23,11 @@ class WordDisplaySurface extends StatelessWidget {
     this.setup = true,
     this.reveal = false,
     this.vaultLabel,
-    this.showBiometricReminder = false,
   });
   final OwnedWordDisplay? words;
   final VoidCallback? onClose;
   final VoidCallback? onPrimary;
-  final bool setup, reveal, showBiometricReminder;
+  final bool setup, reveal;
   final String? vaultLabel;
 
   @override

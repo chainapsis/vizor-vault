@@ -723,8 +723,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         VaultSemanticIds.screenSetupBackupIntroduction,
         SetupBackupIntroductionScreen(
           surfaceKey: _setupWordSurfaceKey,
-          showBiometricReminder:
-              frame.biometricNotice == SetupBiometricNotice.later,
           onShowWords: action(SetupBackupAction.revealWords),
           onBack: back,
         ),

@@ -600,7 +600,6 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
     final preparing = WordDisplayScreen.concealed(
       onClose: () => unawaited(widget.flow.cancel()),
       onContinue: () {},
-      showBiometricReminder: widget.flow.biometricReminder,
     );
     return _quiz == null
         ? preparing

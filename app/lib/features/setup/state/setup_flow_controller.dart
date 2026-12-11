@@ -75,7 +75,6 @@ final class SetupFlowController extends ChangeNotifier {
   bool cleanupUncertain = false;
   SetupCredentialMethod method = SetupCredentialMethod.pin;
   bool useBiometrics = false;
-  bool biometricReminder = false;
   NativeFailure? _wordFailure;
 
   bool get canContinue => canEdit;
@@ -141,7 +140,6 @@ final class SetupFlowController extends ChangeNotifier {
     result.ignore();
     _terminal = terminal;
     _mode = mode;
-    biometricReminder = false;
     _resumedDisplayFrame = null;
     _wordFailure = null;
     _advancing = false;
@@ -526,9 +524,6 @@ final class SetupFlowController extends ChangeNotifier {
       SetupFlowPhase.saving,
     }.contains(frame.phase)) {
       _lastPublicFrame = frame;
-    }
-    if (frame.phase == SetupFlowPhase.backupIntroduction) {
-      biometricReminder = frame.biometricNotice == SetupBiometricNotice.later;
     }
     final quizCause = switch (frame.quizEnd) {
       SetupQuizEnd.capture => 'vault_screen_capture_active',

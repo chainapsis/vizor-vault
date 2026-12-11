@@ -3064,6 +3064,15 @@ open class MainActivity : FlutterActivity() {
         // A retained review, scan or input owner keeps custody busy; otherwise
         // reset the idle generic session.
         if (!cameraPermissionReturn && !custodyBusy) resetNativeSession()
+        restoreInputKeepAwakeIfSafe()
+    }
+
+    private fun restoreInputKeepAwakeIfSafe() {
+        val parent = setupFlow ?: return
+        if (isForeground && nativeWindowFocused && screenIsInteractive() &&
+            !isDestroyed && !isFinishing && !parent.isTerminal &&
+            parent.snapshot()["phase"] == SetupBackupPhase.RESTORE_INPUT.wire &&
+            recoveryOwner?.restoreInputActive == true) idlePreferences.beginSecret(parent)
     }
 
     private fun interruptScanOwners(preserveShared: Boolean = false) {
@@ -3136,6 +3145,7 @@ open class MainActivity : FlutterActivity() {
         } else if (setupFlow?.displaySuspended == true) protectTransientOsCover()
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) currentCapture?.republishTorch()
+        if (hasFocus) restoreInputKeepAwakeIfSafe()
     }
 
     override fun onUserLeaveHint() {
