@@ -103,6 +103,16 @@ pub(super) struct SessionControl {
 }
 
 impl SessionControl {
+    /// Invalidating the same wallet advances its epoch without replacing the
+    /// closing owner. Never carry stale debt across a selection switch.
+    pub(super) fn advance_retirement_epoch(&mut self, previous: u64, current: u64) {
+        if let Some(debt) = &mut self.retirement_owed
+            && debt.wallet_epoch == previous
+        {
+            debt.wallet_epoch = current;
+        }
+    }
+
     pub(super) fn discard_retirement_debt(&mut self) {
         self.retirement_owed = None;
     }
@@ -465,7 +475,8 @@ pub(crate) fn pay_retirement_owed() {
         }
     };
     drop(retired_gate);
-    vault_api::reset_draft();
+    #[cfg(test)]
+    tests::pause_after_retired_gate_drop();
     let retirement = match retirement {
         None => {
             erase_terminal_owned_state();
@@ -482,24 +493,25 @@ pub(crate) fn pay_retirement_owed() {
     let retired_hidden: Result<_, VaultNativeStatus> = (|| {
         let _gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
+        // A concurrent invalidation may have advanced this exact debt while
+        // payloads dropped. Only the stored debt can attest the new epoch.
+        let debt = RetirementDebt {
+            wallet_epoch: owner.wallet_epoch,
+            ..debt
+        };
         if owner.session_control.retirement_owed != Some(debt)
             || debt.generation != Some(owner.generation)
-            || owner.wallet_epoch != debt.wallet_epoch
             || !owner.session_control.lock_pending
-            || owner.session_control.executor.is_some()
         {
+            return Ok(None);
+        }
+        if owner.session_control.executor.is_some() {
             // A fresh executor can temporarily own the final fence. Preserve
             // the same owner's debt for its eventual abandon/release hook.
-            if owner.session_control.retirement_owed == Some(debt)
-                && debt.generation == Some(owner.generation)
-                && debt.wallet_epoch == owner.wallet_epoch
-                && owner.session_control.lock_pending
-            {
-                owner.session_control.retirement_owed = Some(RetirementDebt {
-                    draining: false,
-                    ..debt
-                });
-            }
+            owner.session_control.retirement_owed = Some(RetirementDebt {
+                draining: false,
+                ..debt
+            });
             return Ok(None);
         }
         let finished = finish_invalidation_inner(&mut owner, retirement, None, false);
@@ -841,7 +853,16 @@ pub(super) fn lock_once() -> VaultNativeStatus {
     };
     if !managed {
         let status = invalidate_viewing(None, true);
-        crate::vault_api::reset_draft();
+        if status == VaultNativeStatus::Internal
+            && let Ok(mut owner) = healthy_lock()
+            && owner.round.worker_faulted()
+        {
+            owner.session_control.report_cleanup_fault();
+            drop(owner);
+            erase_terminal_owned_state();
+        } else {
+            crate::vault_api::reset_draft();
+        }
         return status;
     }
     let claim = (|| {
@@ -862,14 +883,24 @@ pub(super) fn lock_once() -> VaultNativeStatus {
         }
     };
     let status = lock_step(id, None);
+    #[cfg(test)]
+    if claimed && status == VaultNativeStatus::Pending {
+        tests::pause_before_executor_release();
+    }
     if claimed
         && status != VaultNativeStatus::Ok
-        && let Ok(_gate) = crate::wallet_api::transition_gate()
+        && let Ok(gate) = crate::wallet_api::transition_gate()
         && let Ok(mut owner) = healthy_lock()
     {
-        owner
+        let released = owner
             .session_control
             .release_executor(id, status != VaultNativeStatus::Pending);
+        drop(owner);
+        drop(gate);
+        // The last worker may have returned while our executor blocked payment.
+        if released {
+            pay_retirement_owed();
+        }
     }
     status
 }

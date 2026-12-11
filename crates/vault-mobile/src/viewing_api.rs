@@ -770,10 +770,11 @@ fn begin_invalidation(
         owner.wallet = None;
         owner.wallet_identity = None;
         if bump_wallet_epoch {
-            owner.wallet_epoch = owner
-                .wallet_epoch
-                .checked_add(1)
-                .ok_or(VaultNativeStatus::Internal)?;
+            let previous = owner.wallet_epoch;
+            owner.wallet_epoch = previous.checked_add(1).ok_or(VaultNativeStatus::Internal)?;
+            owner
+                .session_control
+                .advance_retirement_epoch(previous, owner.wallet_epoch);
         }
         owner.wallet_transition = false;
     }

@@ -13,6 +13,8 @@ struct Pause {
 }
 static FINAL_FENCE: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
 static RETIREMENT_FINAL_FENCE: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
+static RETIRED_GATE_DROPPED: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
+static BEFORE_EXECUTOR_RELEASE: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
 
 pub(super) fn pause_final_fence() {
     pause_fence(&FINAL_FENCE);
@@ -20,6 +22,14 @@ pub(super) fn pause_final_fence() {
 
 pub(super) fn pause_retirement_final_fence() {
     pause_fence(&RETIREMENT_FINAL_FENCE);
+}
+
+pub(super) fn pause_after_retired_gate_drop() {
+    pause_fence(&RETIRED_GATE_DROPPED);
+}
+
+pub(super) fn pause_before_executor_release() {
+    pause_fence(&BEFORE_EXECUTOR_RELEASE);
 }
 
 fn pause_fence(fence: &OnceLock<(Mutex<Pause>, std::sync::Condvar)>) {

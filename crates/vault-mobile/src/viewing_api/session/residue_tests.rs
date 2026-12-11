@@ -134,6 +134,7 @@ fn failed_lock_pays_retirement_when_the_signing_claim_releases() {
         call(SESSION_ADMISSION_BEGIN, DRAIN_BUDGET_MS, 0).status,
         VaultNativeStatus::Ok
     );
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Pending);
     drop(claim);
     assert_erased(&fixture);
     let failed = call(SESSION_STATE, 0, 0);
@@ -146,6 +147,123 @@ fn failed_lock_pays_retirement_when_the_signing_claim_releases() {
     );
     let retry = lock_claim(DRAIN_BUDGET_MS + 1);
     drain_lock(retry, DRAIN_BUDGET_MS + 2);
+}
+
+fn run_paused<T>(
+    fence: &OnceLock<(Mutex<Pause>, std::sync::Condvar)>,
+    worker: impl FnOnce() -> VaultNativeStatus + Send + 'static,
+    while_paused: impl FnOnce() -> T,
+) -> (VaultNativeStatus, T) {
+    let (state, wake) = fence.get_or_init(Default::default);
+    *state.lock().unwrap() = Pause {
+        armed: true,
+        ..Pause::default()
+    };
+    let worker = std::thread::spawn(worker);
+    let (observed, timed) = wake
+        .wait_timeout_while(state.lock().unwrap(), Duration::from_secs(3), |s| {
+            !s.reached
+        })
+        .unwrap();
+    drop(observed);
+    assert!(!timed.timed_out());
+    let result = while_paused();
+    state.lock().unwrap().released = true;
+    wake.notify_all();
+    (worker.join().unwrap(), result)
+}
+
+#[test]
+fn late_retirement_preserves_the_successor_recovery_draft() {
+    let _global = crate::global_c_abi_test_guard();
+    let admission = call(SESSION_ADMISSION_BEGIN, 0, 0);
+    assert_eq!(admission.status, VaultNativeStatus::Ok);
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_FAILED, 1, lock).status,
+        VaultNativeStatus::Ok
+    );
+    let (status, fresh) = run_paused(
+        &RETIRED_GATE_DROPPED,
+        move || call(SESSION_ADMISSION_END, 2, admission.ticket).status,
+        || {
+            drain_lock(lock_claim(3), 4);
+            crate::vault_custody_create()
+        },
+    );
+    assert_eq!(status, VaultNativeStatus::Ok);
+    assert_eq!(fresh.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_custody_abort(fresh.lease),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn viewing_invalidation_during_retirement_keeps_the_final_claim_responsible() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let claim = signing_claim();
+    let lock = lock_claim(0);
+    let (status, invalidation) = run_paused(
+        &RETIREMENT_FINAL_FENCE,
+        move || call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+        || vault_viewing_invalidate(),
+    );
+    assert_eq!(status, VaultNativeStatus::Expired);
+    assert_eq!(invalidation, VaultNativeStatus::Pending);
+    drop(claim);
+    assert_erased(&fixture);
+}
+
+#[test]
+fn temporary_executor_pays_retirement_after_the_last_claim_drops() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let claim = signing_claim();
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+        VaultNativeStatus::Expired
+    );
+    let (status, ()) = run_paused(&BEFORE_EXECUTOR_RELEASE, wallet_selection::lock, || {
+        drop(claim)
+    });
+    assert_eq!(status, VaultNativeStatus::Pending);
+    assert_erased(&fixture);
+    let flags = call(SESSION_STATE, 0, 0).flags;
+    assert_ne!(flags & SESSION_LOCK_PENDING, 0);
+    assert_eq!(flags & SESSION_LOCK_IN_FLIGHT, 0);
+    assert_eq!(
+        call(SESSION_LOCK_RECEIPT, 0, lock).status,
+        VaultNativeStatus::ViewingStale
+    );
+}
+
+#[test]
+fn one_shot_lock_erases_owned_state_when_the_signing_ledger_is_faulted() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let claim = signing_claim();
+    owner()
+        .lock()
+        .unwrap()
+        .round
+        .set_worker_fault_for_test(true);
+    assert_eq!(wallet_selection::lock(), VaultNativeStatus::Internal);
+    {
+        let owner = owner().lock().unwrap();
+        assert_eq!(owner.round.worker_count(), 1);
+        assert!(owner.active_hidden.is_none());
+        assert!(owner.session_control.cleanup_faulted());
+    }
+    drop(claim);
+    assert_erased(&fixture);
+    let owner = owner().lock().unwrap();
+    assert_eq!(owner.round.worker_count(), 0);
+    assert!(owner.round.worker_faulted());
+    assert!(owner.session_control.cleanup_faulted());
+    assert!(!owner.session_control.lock_pending);
 }
 
 #[test]
