@@ -44,6 +44,26 @@ struct QrFrame {
     modules: String,
 }
 
+// Own the QR library's returned module allocation until its final use.
+struct QrColors(Vec<Color>);
+
+impl Drop for QrColors {
+    fn drop(&mut self) {
+        for index in 0..self.0.capacity() {
+            // SAFETY: This guard exclusively owns the live Vec allocation.
+            // Every slot through capacity is valid, aligned writable storage.
+            // qrcode 0.14.1 Color is a Copy enum with no resources or Drop;
+            // writing Light initializes spare slots and erases populated ones
+            // without reading uninitialized values. Vec releases storage once
+            // after this guard returns.
+            unsafe { self.0.as_mut_ptr().add(index).write_volatile(Color::Light) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
+        tests::observe_colors(self.0.as_ptr(), self.0.capacity());
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SigningRoundResponseGeometry {
     pub(crate) canonical_bytes: usize,
@@ -90,6 +110,7 @@ pub(super) fn receive_address_display(
     let qr = QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
         .map_err(|_| StableError::TransportLimit)?;
     let size = qr.width();
+    let colors = QrColors(qr.into_colors());
     if size > MAX_SIDE {
         return Err(StableError::TransportLimit);
     }
@@ -103,10 +124,10 @@ pub(super) fn receive_address_display(
         address,
         frame: QrFrame {
             size,
-            modules: qr
-                .into_colors()
-                .into_iter()
-                .map(|color| if color == Color::Dark { '1' } else { '0' })
+            modules: colors
+                .0
+                .iter()
+                .map(|color| if *color == Color::Dark { '1' } else { '0' })
                 .collect(),
         },
     })
@@ -158,7 +179,9 @@ fn account_message_display(
     if account.network != selected_network() {
         return Err(StableError::WrongNetwork);
     }
-    let canonical = Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?);
+    let canonical = message
+        .encode_sensitive()
+        .map_err(|_| StableError::InvalidAccount)?;
     if account.account_index != 0 || canonical.as_slice() != bytes {
         return Err(StableError::InvalidAccount);
     }
@@ -235,13 +258,14 @@ fn ur_qr_code(fragment: &str) -> Result<QrCode, StableError> {
 fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
     let qr = ur_qr_code(fragment)?;
     let side = qr.width();
+    let colors = QrColors(qr.into_colors());
     if side > MAX_SIDE {
         return Err(StableError::TransportLimit);
     }
-    let modules = qr
-        .into_colors()
-        .into_iter()
-        .map(|color| if color == Color::Dark { b'1' } else { b'0' })
+    let modules = colors
+        .0
+        .iter()
+        .map(|color| if *color == Color::Dark { b'1' } else { b'0' })
         .collect();
     Ok(SigningRoundQrFrame {
         side,
@@ -401,15 +425,16 @@ fn qr_frames_from_encoder(
             );
             let qr = ur_qr_code(&frame)?;
             let size = qr.width();
+            let colors = QrColors(qr.into_colors());
             if size > MAX_SIDE {
                 return Err(StableError::TransportLimit);
             }
             Ok(QrFrame {
                 size,
-                modules: qr
-                    .into_colors()
-                    .into_iter()
-                    .map(|color| if color == Color::Dark { '1' } else { '0' })
+                modules: colors
+                    .0
+                    .iter()
+                    .map(|color| if *color == Color::Dark { '1' } else { '0' })
                     .collect(),
             })
         })
@@ -420,16 +445,54 @@ fn bounded_output(display: &impl Serialize) -> Result<Vec<u8>, StableError> {
     bounded_output_with_limit(display, MAX_DISPLAY_BYTES)
 }
 
+// A fixed-capacity display writer owns partial JSON until it transfers the
+// successful output. A limit/error cannot grow or abandon an earlier buffer.
+struct DisplayJsonWriter {
+    bytes: Zeroizing<Vec<u8>>,
+    limit: usize,
+    overflow: bool,
+}
+
+impl std::io::Write for DisplayJsonWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.limit - self.bytes.len() {
+            self.overflow = true;
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for DisplayJsonWriter {
+    fn drop(&mut self) {
+        self.bytes.zeroize();
+        #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
+        tests::observe_json(self.bytes.as_ptr(), self.bytes.capacity());
+    }
+}
+
 fn bounded_output_with_limit(
     display: &impl Serialize,
     max_bytes: usize,
 ) -> Result<Vec<u8>, StableError> {
-    let mut output = serialize_json(display)?;
-    if output.len() > max_bytes {
-        output.zeroize();
-        return Err(StableError::TransportLimit);
+    let mut writer = DisplayJsonWriter {
+        bytes: Zeroizing::new(Vec::with_capacity(max_bytes)),
+        limit: max_bytes,
+        overflow: false,
+    };
+    if serde_json::to_writer(&mut writer, display).is_err() {
+        return Err(if writer.overflow {
+            StableError::TransportLimit
+        } else {
+            StableError::InternalError
+        });
     }
-    Ok(output)
+    Ok(std::mem::take(&mut *writer.bytes))
 }
 
 #[cfg(test)]
@@ -444,6 +507,135 @@ mod tests {
     };
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[derive(Clone, Copy, Debug, Default)]
+    struct DisplayErasure {
+        colors: usize,
+        uncleared_colors: usize,
+        json: usize,
+        uncleared_json: usize,
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    thread_local! {
+        static ERASURE: std::cell::Cell<Option<DisplayErasure>> = const {
+            std::cell::Cell::new(None)
+        };
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    pub(super) fn observe_colors(address: *const Color, capacity: usize) {
+        ERASURE.with(|state| {
+            let Some(mut observed) = state.get() else {
+                return;
+            };
+            // qrcode 0.14.1 Color is one byte, Light=0 and Dark=1.
+            assert_eq!(std::mem::size_of::<Color>(), 1);
+            // SAFETY: The guard still exclusively owns this readable Vec
+            // allocation. Its capacity bounds every byte, byte loads need no
+            // alignment, and field destruction/free occurs after this observer.
+            let bytes = unsafe { crate::secret_memory::snapshot(address.cast::<u8>(), capacity) };
+            observed.colors += 1;
+            observed.uncleared_colors += usize::from(bytes.iter().any(|byte| *byte != 0));
+            state.set(Some(observed));
+        });
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    pub(super) fn observe_json(address: *const u8, capacity: usize) {
+        ERASURE.with(|state| {
+            let Some(mut observed) = state.get() else {
+                return;
+            };
+            if capacity == 0 {
+                return;
+            }
+            // SAFETY: The writer's unique Vec still owns this entire allocated
+            // capacity, including spare bytes. The architectural observer does
+            // not reconstruct uninitialized Rust values; no writer races this
+            // byte read and deallocation follows only after Drop returns.
+            let bytes = unsafe { crate::secret_memory::snapshot(address, capacity) };
+            observed.json += 1;
+            observed.uncleared_json += usize::from(bytes.iter().any(|byte| *byte != 0));
+            state.set(Some(observed));
+        });
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    fn observe_display<R>(action: impl FnOnce() -> R) -> (R, DisplayErasure) {
+        ERASURE.with(|state| {
+            assert!(state.get().is_none());
+            state.set(Some(DisplayErasure::default()));
+        });
+        let result = action();
+        (result, ERASURE.with(|state| state.take().unwrap()))
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn owned_display_color_allocations_are_erased_after_account_rendering() {
+        let _process_owner = crate::global_c_abi_test_guard();
+        let message = public_account_message(selected_network());
+        let encoded = message.encode_sensitive().unwrap();
+        let (result, observed) = observe_display(|| account_bytes_display(&encoded));
+        let output = Zeroizing::new(result.unwrap());
+        assert!(!output.is_empty());
+        assert_eq!(
+            observed.colors,
+            ACCOUNT_DENSITY_FRAME_COUNTS.iter().sum::<usize>()
+        );
+        assert_eq!(observed.uncleared_colors, 0);
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn owned_display_colors_are_erased_when_qr_geometry_is_rejected() {
+        let input = "A".repeat(2500);
+        let (result, observed) = observe_display(|| signing_round_qr_frame(&input));
+        assert!(matches!(result, Err(StableError::TransportLimit)));
+        assert_eq!(observed.colors, 1);
+        assert_eq!(observed.uncleared_colors, 0);
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn owned_display_color_guard_erases_unused_capacity() {
+        let mut colors = vec![Color::Dark; 16];
+        colors.truncate(4);
+        let ((), observed) = observe_display(|| drop(QrColors(colors)));
+        assert_eq!(observed.colors, 1);
+        assert_eq!(observed.uncleared_colors, 0);
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn owned_display_json_is_erased_on_partial_serialization_error() {
+        struct Failing;
+        impl Serialize for Failing {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeSeq as _;
+                let mut sequence = serializer.serialize_seq(Some(2))?;
+                sequence.serialize_element("public synthetic QR modules 0101")?;
+                Err(serde::ser::Error::custom("public synthetic failure"))
+            }
+        }
+        let (result, observed) =
+            observe_display(|| bounded_output_with_limit(&Failing, MAX_DISPLAY_BYTES));
+        assert!(matches!(result, Err(StableError::InternalError)));
+        assert_eq!(observed.json, 1);
+        assert_eq!(observed.uncleared_json, 0);
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn owned_display_json_is_erased_when_the_bound_is_reached() {
+        let (result, observed) =
+            observe_display(|| bounded_output_with_limit(&"public synthetic QR modules", 4));
+        assert!(matches!(result, Err(StableError::TransportLimit)));
+        assert_eq!(observed.json, 1);
+        assert_eq!(observed.uncleared_json, 0);
+    }
 
     fn public_account_message(network: NetworkId) -> Message {
         let mut words = [0; WORD_COUNT];
