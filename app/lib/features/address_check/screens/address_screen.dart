@@ -26,6 +26,7 @@ import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/tokens.dart';
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -332,7 +333,7 @@ class _AddressCheckingCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     height: height,
     decoration: BoxDecoration(
-      color: AppColors.darkBase,
+      color: VaultColors.dark.surface,
       borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
     ),
     padding: const EdgeInsets.all(VaultSpacing.lg),
@@ -343,7 +344,7 @@ class _AddressCheckingCard extends StatelessWidget {
           ScreenCopy.verifyingReceiveAddress,
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodyLarge
-              ?.copyWith(color: AppColors.darkBody),
+              ?.copyWith(color: VaultColors.dark.ink),
         ),
       ],
     ),

@@ -4,6 +4,7 @@ import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/design/theme/tokens.dart';
 
 /// Public selection context only; does not identify or open a wallet.
 class PassphraseWalletBadge extends StatelessWidget {
@@ -22,7 +23,7 @@ class PassphraseWalletBadge extends StatelessWidget {
   static Color _ink(BuildContext context) {
     final theme = Theme.of(context);
     return theme.brightness == Brightness.dark
-        ? AppColors.lightGround
+        ? VaultColors.light.canvas
         : theme.colorScheme.onSurface;
   }
 

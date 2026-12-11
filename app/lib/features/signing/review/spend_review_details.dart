@@ -14,6 +14,7 @@ import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import 'verified_value_flow.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/design/theme/tokens.dart';
 
 /// Presents the immutable review, with no transaction or authority changes.
 class SpendReviewDetails extends StatelessWidget {
@@ -1011,8 +1012,8 @@ class SpendRecipientSummary extends StatelessWidget {
     final iconColor = publicRecipient
         ? context.warningMark
         : Theme.of(context).brightness == Brightness.dark
-        ? AppColors.recipientShieldedDark
-        : AppColors.accent;
+        ? VaultColors.dark.accentInk
+        : VaultColors.light.accent;
     final heading = count == 1
         ? ScreenCopy.toRecipient
         : ScreenCopy.recipientOf(index + 1, count);

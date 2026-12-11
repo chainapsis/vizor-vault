@@ -43,6 +43,8 @@ class VaultColors {
     required this.dangerWash,
     required this.dangerDim,
     required this.dangerGlint,
+    required this.dangerInk,
+    required this.informationAccent,
   });
 
   final Brightness brightness;
@@ -136,6 +138,25 @@ class VaultColors {
   final Color dangerDim;
   final Color dangerGlint;
 
+  /// Operational destructive text retained at its existing reading contrast.
+  /// App-specific; separate from the prototype's danger marks and slide ink.
+  final Color dangerInk;
+
+  /// The existing tint of one-time address information badges.
+  /// App-specific; the prototype's brand accent keeps its own role.
+  final Color informationAccent;
+
+  /// Existing operational button finishes, retained without changing their
+  /// states. These app-specific values are not prototype palette roles.
+  static const destructiveButtonFill = Color(0xFF772E89);
+  static const destructiveButtonPressedFill = Color(0xFF5E2673);
+  static const onDestructiveButton = Color(0xFFE6C5EC);
+  static const destructiveFocus = Color(0xFF9338A7);
+
+  /// Existing verifying-camera mask. Keep its exact alpha; this operational
+  /// scrim is distinct from the prototype's normal camera dimming.
+  static const cameraVerifyingScrim = Color(0xB3000000);
+
   bool get isDark => brightness == Brightness.dark;
 
   static const light = VaultColors(
@@ -168,6 +189,8 @@ class VaultColors {
     dangerWash: VizorPlum.p400Alpha15Light,
     dangerDim: VizorPlum.p200Light,
     dangerGlint: VizorPlum.p800Light,
+    dangerInk: destructiveButtonFill,
+    informationAccent: VizorCrimson.p300Light,
   );
 
   static const dark = VaultColors(
@@ -201,6 +224,8 @@ class VaultColors {
     dangerWash: VizorPlum.p400Alpha25Dark,
     dangerDim: VizorPlum.p600Dark,
     dangerGlint: VizorPlum.p900Dark,
+    dangerInk: Color(0xFFC48AD4),
+    informationAccent: Color(0xFFD9718F),
   );
 }
 

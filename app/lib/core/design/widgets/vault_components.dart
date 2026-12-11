@@ -15,6 +15,7 @@ import '../accessibility/vault_identified_semantics.dart';
 import 'vault_icon.dart';
 import 'vault_toast.dart';
 import 'step_scaffold.dart' show CloseButtonRound;
+import '../theme/tokens.dart';
 
 PreferredSizeWidget vaultAppBar(
   BuildContext context, {
@@ -422,16 +423,14 @@ class VaultCautionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final foreground = dark
-        ? AppColors.cautionInkDark
-        : AppColors.cautionInkLight;
+        ? VaultColors.dark.warnInk
+        : VaultColors.light.warnInk;
     return Semantics(
       container: true,
       child: DecoratedBox(
         key: const ValueKey('vault-caution-card'),
         decoration: BoxDecoration(
-          color: dark
-              ? AppColors.cautionSurfaceDark
-              : AppColors.cautionSurfaceLight,
+          color: dark ? VaultColors.dark.warnSoft : VaultColors.light.warnSoft,
           borderRadius: BorderRadius.circular(16),
         ),
         child: Padding(

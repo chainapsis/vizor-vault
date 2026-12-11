@@ -2,8 +2,6 @@ import '../native/unified_scan_client.dart' show UnifiedScanPurpose;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/design/theme/app_theme.dart';
-
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -14,6 +12,7 @@ import '../widgets/shared_scan_layout.dart';
 import '../../signing/state/shared_request_controller.dart';
 import '../state/unified_scan_controller.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/tokens.dart';
 
 final class UnifiedScanScreen extends StatelessWidget {
   const UnifiedScanScreen({
@@ -176,9 +175,9 @@ final class UnifiedScanScreen extends StatelessWidget {
   }
 }
 
-const _entryCameraPlaceholder = ColoredBox(
-  key: ValueKey('scan-entry-camera-placeholder'),
-  color: AppColors.darkGround,
+final _entryCameraPlaceholder = ColoredBox(
+  key: const ValueKey('scan-entry-camera-placeholder'),
+  color: VaultColors.dark.canvas,
 );
 
 class _IdleCamera extends StatelessWidget {
@@ -187,7 +186,7 @@ class _IdleCamera extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       VaultPageTransition.entryCompleteOf(context)
-      ? const ColoredBox(color: AppColors.darkBase)
+      ? ColoredBox(color: VaultColors.dark.surface)
       : _entryCameraPlaceholder;
 }
 

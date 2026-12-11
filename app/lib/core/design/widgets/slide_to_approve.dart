@@ -16,6 +16,7 @@ import '../theme/theme.dart';
 import 'vault_icon.dart';
 import 'metal_knob.dart';
 import 'step_scaffold.dart' show Dock;
+import '../theme/tokens.dart';
 
 enum ApprovalTone { signing, neutral, destructive }
 
@@ -600,7 +601,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     final fill = switch (widget.tone) {
       ApprovalTone.signing => scheme.primary,
       ApprovalTone.neutral => scheme.primary,
-      ApprovalTone.destructive => AppColors.lightPlumForeground,
+      ApprovalTone.destructive => VaultColors.light.dangerInk,
     };
     final foundation = widget.foundationAppearance ? context.colors : null;
     final destructive = widget.tone == ApprovalTone.destructive;
@@ -611,7 +612,7 @@ class _SlideToApproveState extends State<SlideToApprove>
         ? Color.alphaBlend(foundation.dangerWash, foundation.surfaceSunken)
         : foundation.surfaceSunken;
     final knobColor = foundation == null
-        ? (destructive ? AppColors.destructiveTrack : scheme.onPrimary)
+        ? (destructive ? VaultColors.light.dangerSoft : scheme.onPrimary)
         : destructive
         ? foundation.danger
         : held

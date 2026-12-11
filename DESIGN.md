@@ -96,6 +96,14 @@ Use the product contracts for verified facts, custody and QR behavior.
 
 ## Colors
 
+`VaultColors` in `app/lib/core/design/theme/tokens.dart` owns the color roles.
+The Material `ColorScheme` is derived from it: `error` uses `danger` and
+`tertiary` uses `ok`. There is no separate Material palette. Operational
+`dangerInk`, `informationAccent`, destructive-button finishes and focus ink,
+and `cameraVerifyingScrim` retain the app's existing values. These are app-specific
+roles, distinct from the prototype palette; keep their values unchanged when
+moving a consumer to the shared source.
+
 Use the semantic role for its surface and state. Grouped pages lift cards off
 the page ground. Recessed wells hold secondary controls or exact values.
 Primary actions use the primary fill and on-primary ink. On press, use the

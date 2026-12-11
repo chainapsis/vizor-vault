@@ -44,6 +44,8 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
+import 'package:vizor_vault/core/design/theme/tokens.dart';
+
 const _externalTitle = 'This address belongs to Vault 1';
 
 Finder _chunkedAddress(String address) => find.byWidgetPredicate(
@@ -325,7 +327,7 @@ void main() {
       expect((scopeSpans.first as TextSpan).style!.fontWeight, FontWeight.w500);
       expect(
         (scopeSpans.last as TextSpan).style!.color,
-        AppColors.lightSecondary,
+        VaultColors.light.inkSecondary,
       );
       expect(find.text(ScreenCopy.verifyingReceiveAddress), findsOneWidget);
       final cancel = vaultControl(VaultSemanticIds.actionCancel);

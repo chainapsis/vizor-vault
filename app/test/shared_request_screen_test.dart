@@ -67,6 +67,8 @@ import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 
+import 'package:vizor_vault/core/design/theme/tokens.dart';
+
 const _channel = MethodChannel('com.keplr.vizor.vault/native');
 const _codec = StandardMethodCodec();
 const _handle =
@@ -3738,7 +3740,7 @@ void main() {
         final ground = find.byKey(const ValueKey('scan-completion-ground'));
         expect(
           tester.widget<ColoredBox>(ground).color,
-          initialVerifying ? AppColors.darkGround : AppColors.lightGround,
+          initialVerifying ? VaultColors.dark.canvas : VaultColors.light.canvas,
         );
         expect(
           tester.getSize(ground),
