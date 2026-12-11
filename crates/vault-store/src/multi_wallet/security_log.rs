@@ -63,11 +63,18 @@ fn aad(selection: WalletSelection) -> Vec<u8> {
     .concat()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Row {
     kind: u8,
     day: u32,
     count: u8,
+}
+impl zeroize::DefaultIsZeroes for Row {}
+
+/// Rows live in an erased buffer sized for a full log plus one new row, so
+/// inserting never reallocates and leaves an unerased copy behind.
+fn row_buffer() -> Zeroizing<Vec<Row>> {
+    Zeroizing::new(Vec::with_capacity(ACTIVITY_ROWS + 1))
 }
 
 /// Plaintext layout: `[format][rows]` then `[kind][day u32 BE][count]` per row, newest first.
@@ -88,18 +95,21 @@ fn plain_length(bytes: &[u8]) -> Result<usize, MultiWalletError> {
     Ok(length)
 }
 
-fn decode(bytes: &[u8]) -> Result<Vec<Row>, MultiWalletError> {
+fn decode(bytes: &[u8]) -> Result<Zeroizing<Vec<Row>>, MultiWalletError> {
     if plain_length(bytes)? != bytes.len() {
         return Err(MultiWalletError::InvalidInput);
     }
-    Ok(bytes[HEADER_BYTES..]
-        .chunks_exact(ROW_BYTES)
-        .map(|row| Row {
-            kind: row[0],
-            day: u32::from_be_bytes(row[1..5].try_into().expect("fixed activity day")),
-            count: row[5],
-        })
-        .collect())
+    let mut rows = row_buffer();
+    rows.extend(
+        bytes[HEADER_BYTES..]
+            .chunks_exact(ROW_BYTES)
+            .map(|row| Row {
+                kind: row[0],
+                day: u32::from_be_bytes(row[1..5].try_into().expect("fixed activity day")),
+                count: row[5],
+            }),
+    );
+    Ok(rows)
 }
 
 fn encode(rows: &[Row]) -> Zeroizing<Vec<u8>> {
@@ -139,7 +149,7 @@ pub fn activity_append(
     }
     let mut rows = match existing {
         Some(bytes) => decode(bytes)?,
-        None => Vec::new(),
+        None => row_buffer(),
     };
     expire(&mut rows, today);
     if let Some(newest) = rows.first_mut()
@@ -184,7 +194,7 @@ pub fn activity_visible(
     }
     let mut rows = match plain {
         Some(bytes) => decode(bytes)?,
-        None => Vec::new(),
+        None => row_buffer(),
     };
     expire(&mut rows, today);
     Ok(encode(&rows))
@@ -271,7 +281,7 @@ mod policy_tests {
     fn rows(plain: &[u8]) -> Vec<(u8, u32, u8)> {
         decode(plain)
             .unwrap()
-            .into_iter()
+            .iter()
             .map(|row| (row.kind, row.day, row.count))
             .collect()
     }
@@ -434,6 +444,20 @@ mod policy_tests {
             rows(&activity_visible(Some(&next), DAY + 200).unwrap()),
             [(4, DAY + 150, 1), (3, DAY + 200, 1)]
         );
+    }
+
+    #[test]
+    fn decoded_rows_are_erased_and_never_reallocated() {
+        fn erased<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        let plain = encode(&[Row {
+            kind: 3,
+            day: DAY,
+            count: 1,
+        }]);
+        let rows = decode(&plain).unwrap();
+        erased(&rows);
+        // Room for a full log plus the new row, so inserting never moves the rows.
+        assert!(rows.capacity() > ACTIVITY_ROWS);
     }
 
     #[test]
