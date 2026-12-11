@@ -895,6 +895,62 @@ mod tests {
         check_secret_source_slot_after_draft_transfer(true);
     }
 
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn quiz_answers_leave_no_bank_in_static_draft_slot_after_terminal_paths() {
+        use vault_store::native_vault::BACKUP_QUIZ_OPTIONS;
+
+        let _global = crate::global_c_abi_test_guard();
+        let mut retained_after = Vec::new();
+        for terminal in ["confirmation", "storage_commit", "retirement"] {
+            reset_draft();
+            let now = Instant::now();
+            let (token, words) = with_draft(|owner| {
+                let token = owner.begin(None, now).unwrap();
+                let words = packet_words(&owner.words(token, now).unwrap());
+                finish_quiz(owner, token, now);
+                std::hint::black_box(&mut *owner);
+                (token, words)
+            })
+            .unwrap();
+            match terminal {
+                "confirmation" => {
+                    let draft = with_draft(|owner| owner.take_quiz_completion(token, now))
+                        .unwrap()
+                        .unwrap();
+                    drop(draft.complete_backup_quiz().unwrap());
+                }
+                "storage_commit" => commit_wallet_storage(token).unwrap(),
+                "retirement" => drop(retire_draft()),
+                _ => unreachable!(),
+            }
+            let residue = with_draft(|owner| {
+                let address = std::ptr::from_ref(owner).cast::<u8>();
+                let length = std::mem::size_of_val(owner);
+                // SAFETY: The mutex guard keeps this entire static allocation
+                // alive, readable and free of concurrent mutation. Byte loads
+                // require no alignment and do not reconstruct moved Rust values.
+                let bytes = unsafe { crate::secret_memory::snapshot(address, length) };
+                let stride = std::mem::size_of::<Option<Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>>>();
+                (0..bytes.len()).any(|start| {
+                    words.iter().enumerate().all(|(index, word)| {
+                        let offset = start + index * stride;
+                        bytes.get(offset..offset + 2) == Some(word.to_ne_bytes().as_slice())
+                    })
+                })
+            })
+            .unwrap();
+            reset_draft();
+            if residue {
+                retained_after.push(terminal);
+            }
+        }
+        assert!(
+            retained_after.is_empty(),
+            "the original static draft slot retained the ordered answer bank after {retained_after:?}"
+        );
+    }
+
     fn finish_quiz(owner: &mut DraftOwner, token: VaultNativeToken, now: Instant) {
         let words = packet_words(&owner.words(token, now).unwrap());
         let mut state = owner

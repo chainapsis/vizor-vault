@@ -1902,6 +1902,10 @@ class AppController extends ChangeNotifier {
       _resume?.complete();
       _resume = null;
       _discardClosedSessionRequestNotice();
+      // This foreground owns the background observation, even when its route
+      // cannot refresh. Do not replay it after a later native prompt resumes.
+      final foregroundReadPending = _foregroundReadPending;
+      _foregroundReadPending = false;
       if (!networkBusy &&
           !recoveryBusy &&
           !_inventoryAuthenticating &&
@@ -1916,8 +1920,7 @@ class AppController extends ChangeNotifier {
           stage != AppStage.accountReveal &&
           stage != AppStage.recoveryGuide &&
           stage != AppStage.retirement) {
-        if (_foregroundReadPending) {
-          _foregroundReadPending = false;
+        if (foregroundReadPending) {
           unawaited(_refreshSessionInventory());
         } else {
           unawaited(_drainInventory());
