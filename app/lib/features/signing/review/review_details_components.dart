@@ -10,6 +10,7 @@ import '../../../core/design/widgets/vault_components.dart';
 import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
+import '../../../core/design/theme/tokens.dart';
 
 /// A group inside the existing details sheet, never another review step.
 class ReviewDetailsSection extends StatelessWidget {
@@ -79,17 +80,17 @@ class ReviewInputAddressBadge extends StatelessWidget {
       ReviewInputAddressKind.shielded => (
         ScreenCopy.shieldedAddress,
         VaultGlyph.shield,
-        dark ? AppColors.darkBody : AppColors.lightBody,
+        dark ? VaultColors.dark.ink : VaultColors.light.ink,
       ),
       ReviewInputAddressKind.transparent => (
         ScreenCopy.transparentAddress,
         VaultGlyph.globe,
-        dark ? AppColors.warning : AppColors.lightWarning,
+        dark ? VaultColors.dark.warnInk : VaultColors.light.warnInk,
       ),
       ReviewInputAddressKind.tex => (
         ScreenCopy.texAddress,
         VaultGlyph.arrowOutward,
-        dark ? AppColors.warning : AppColors.lightWarning,
+        dark ? VaultColors.dark.warnInk : VaultColors.light.warnInk,
       ),
       ReviewInputAddressKind.oneTime => (
         ScreenCopy.oneTimeAddress,

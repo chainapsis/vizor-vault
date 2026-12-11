@@ -5,6 +5,8 @@ import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart
 
 import 'support/design_capture.dart' show loadCaptureFonts;
 
+import 'package:vizor_vault/core/design/theme/tokens.dart';
+
 void main() {
   setUpAll(loadCaptureFonts);
   for (final brightness in Brightness.values) {
@@ -53,21 +55,21 @@ void main() {
         expect(
           decoration.color,
           brightness == Brightness.dark
-              ? AppColors.darkBase
-              : AppColors.lightBase,
+              ? VaultColors.dark.surface
+              : VaultColors.light.surface,
         );
         expect(
           (decoration.border! as Border).top.color,
           brightness == Brightness.dark
-              ? AppColors.darkBorder
-              : AppColors.lightBorder,
+              ? VaultColors.dark.hairline
+              : VaultColors.light.hairline,
         );
         final text = tester.widget<Text>(find.text('Hidden vault'));
         expect(
           text.style!.color,
           brightness == Brightness.dark
-              ? AppColors.lightGround
-              : AppColors.lightHeading,
+              ? VaultColors.light.canvas
+              : VaultColors.light.ink,
         );
       });
     }

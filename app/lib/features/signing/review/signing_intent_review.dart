@@ -35,6 +35,7 @@ import 'verified_value_flow.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import 'review_pool_flow.dart';
 import 'owned_move_presentation.dart';
+import '../../../core/design/theme/tokens.dart';
 
 // Owned zero-value padding remains in the frozen facts and details, but is
 // not a destination for a validated self-only Sapling move.
@@ -1289,9 +1290,9 @@ class _IntentMark extends StatelessWidget {
     final color = switch (tone) {
       _IntentMarkTone.source => Theme.of(context).colorScheme.onSurface,
       _IntentMarkTone.shielded =>
-        dark ? AppColors.recipientShieldedDark : AppColors.accent,
+        dark ? VaultColors.dark.accentInk : VaultColors.light.accent,
       _IntentMarkTone.transparent =>
-        dark ? AppColors.cautionInkDark : AppColors.lightWarning,
+        dark ? VaultColors.dark.warnInk : VaultColors.light.warnInk,
     };
     return ExcludeSemantics(
       child: Container(
@@ -1301,7 +1302,9 @@ class _IntentMark extends StatelessWidget {
           color: Theme.of(context).colorScheme.surface,
           shape: BoxShape.circle,
           border: Border.all(
-            color: dark ? AppColors.darkRaised : AppColors.lightRaised,
+            color: dark
+                ? VaultColors.dark.surfaceSunken
+                : VaultColors.light.surfaceSunken,
           ),
         ),
         child: VaultIcon(icon, size: 20, color: color),
