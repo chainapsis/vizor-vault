@@ -886,26 +886,8 @@ void main() {
       );
       expect(spoken, contains(reviewAddressGroups(address).take(2).join(' ')));
       final verification = controller.verification;
-      await tester.scrollUntilVisible(
-        find.text(ScreenCopy.addressCheckConfirms),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text(ScreenCopy.addressCheckConfirms));
-      await tester.pumpAndSettle();
-      expect(find.byType(BottomSheet), findsOneWidget);
-      expect(
-        find.textContaining('It cannot verify your wallet app'),
-        findsOneWidget,
-      );
-      expect(service.acknowledgements, isEmpty);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(BottomSheet),
-          matching: vaultControl(VaultSemanticIds.actionClose),
-        ),
-      );
-      await tester.pumpAndSettle();
+      expect(find.text('What this check confirms'), findsNothing);
+      expect(find.textContaining('Checked the first 256'), findsNothing);
       expect(find.byType(BottomSheet), findsNothing);
       expect(controller.verification, same(verification));
       expect(service.acknowledgements, isEmpty);
