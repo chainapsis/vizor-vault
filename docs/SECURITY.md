@@ -1236,7 +1236,9 @@ once, in the open standard vault's log, as wrong PIN or password entered with
 that count. Extra-word entry does not use the budget and is not counted. Until
 the standard log is reachable, the count waits in process memory only (never on
 disk, never in an extra-word log) and is written by the next Security log
-request or foreground return. Like the budget it is store-wide, so after Lock it
+request or foreground return. A write that fails before the file is replaced
+puts the count back; once replaced, it counts as written even if the following
+sync or protection check fails, so it is never recorded twice. Like the budget it is store-wide, so after Lock it
 can land in the log of the next standard vault opened; process exit drops it.
 
 Use one sidecar per 16-byte vault ID, named by a domain-separated SHA-256. Rust

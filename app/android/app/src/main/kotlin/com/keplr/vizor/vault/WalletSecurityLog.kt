@@ -38,6 +38,7 @@ internal class WalletSecurityLog(
     private val today: () -> Long = { localEpochDay() },
     private val schedule: (() -> Unit) -> Unit = { worker.execute(it) },
     private val native: (Int, ByteArray, ByteArray, String, ByteArray) -> ByteArray = ::nativeOperation,
+    private val syncDirectory: (Path) -> Unit = ::forceDirectory,
 ) {
     private val fileGate = Any()
     private val revision = AtomicLong()
@@ -72,13 +73,17 @@ internal class WalletSecurityLog(
             try {
                 synchronized(fileGate) {
                     if (generation != revision.get() || key in retired || !current()) return@synchronized
+                    var landed = false
                     written = runCatching {
                         val existing = readSealed(key) ?: ByteArray(0)
                         try {
                             val sealed = native(28, existing, event, ticket.session, walletId)
-                            try { require(sealed.size == SEALED_BYTES); replace(key, sealed) } finally { sealed.fill(0) }
+                            try {
+                                require(sealed.size == SEALED_BYTES)
+                                replace(key, sealed) { landed = true }
+                            } finally { sealed.fill(0) }
                         } finally { existing.fill(0) }
-                    }.isSuccess
+                    }.isSuccess || landed // Once in the file, it is written even if a later step fails.
                 }
             } finally {
                 walletId.fill(0)
@@ -137,7 +142,7 @@ internal class WalletSecurityLog(
             require(!Files.isSymbolicLink(directory) && Files.isDirectory(directory, NOFOLLOW_LINKS))
             Files.deleteIfExists(directory.resolve(key))
             Files.deleteIfExists(directory.resolve(".$key.tmp"))
-            syncDirectory()
+            syncDirectory(directory)
         }
     }
 
@@ -162,7 +167,7 @@ internal class WalletSecurityLog(
         }
     }
 
-    private fun replace(key: String, bytes: ByteArray) {
+    private fun replace(key: String, bytes: ByteArray, landed: () -> Unit) {
         Files.createDirectories(directory)
         require(!Files.isSymbolicLink(directory) && Files.isDirectory(directory, NOFOLLOW_LINKS))
         Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"))
@@ -176,10 +181,10 @@ internal class WalletSecurityLog(
                 channel.force(true)
             }
             Files.move(temporary, directory.resolve(key), ATOMIC_MOVE, REPLACE_EXISTING)
-            syncDirectory()
+            landed()
+            syncDirectory(directory)
         } finally { Files.deleteIfExists(temporary) }
     }
-    private fun syncDirectory() { FileChannel.open(directory, READ).use { it.force(true) } }
 
     companion object {
         const val CAP = 20
@@ -195,6 +200,7 @@ internal class WalletSecurityLog(
             instance = it
             it.discard(context.noBackupFilesDir.toPath().resolve("security-log-v1"))
         }
+        private fun forceDirectory(directory: Path) { FileChannel.open(directory, READ).use { it.force(true) } }
         /** The device's local calendar date, counted in days from 1970-01-01. */
         fun localEpochDay(clock: java.time.Clock = java.time.Clock.systemDefaultZone()): Long =
             LocalDate.now(clock).toEpochDay()

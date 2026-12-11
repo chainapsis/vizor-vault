@@ -1020,8 +1020,10 @@ final class SecurityLogTests: XCTestCase {
   private lazy var b = IOSSecurityLogTicket(walletID: Data(repeating: 2, count: 16), session: session)
   private lazy var extraWord = IOSSecurityLogTicket(walletID: Data(repeating: 7, count: 8), session: session, hidden: true)
   private func store(directory: URL, rust: FakeSecurityLogRust = FakeSecurityLogRust(), today: @escaping () -> Int = { 20_000 },
-                     schedule: @escaping (@escaping () -> Void) throws -> Void = { $0() }) -> IOSWalletSecurityLog {
+                     schedule: @escaping (@escaping () -> Void) throws -> Void = { $0() },
+                     verifyFault: @escaping (URL, Bool) throws -> Void = { _, _ in }) -> IOSWalletSecurityLog {
     IOSWalletSecurityLog(directory: directory, today: today, schedule: schedule, verify: { path, isDirectory in
+      try verifyFault(path, isDirectory)
       let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
       guard (attributes[.posixPermissions] as? NSNumber)?.intValue == (isDirectory ? 0o700 : 0o600),
             try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
@@ -1254,16 +1256,44 @@ final class SecurityLogTests: XCTestCase {
     retiring.record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
     XCTAssertEqual(failures, 4)
   }
+  func testAReplaceThatLandsBeforeItsFinalCheckFailsCountsAsWritten() throws {
+    var faults = 1, failures = 0
+    let store = store(directory: try directory(), verifyFault: { path, isDirectory in
+      // Only the final file, once: by then the rename has already happened.
+      guard !isDirectory, !path.lastPathComponent.hasPrefix("."), faults > 0 else { return }
+      faults -= 1; throw IOSVaultFailure.storage
+    })
+    store.record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
+    // The row is already in the file, so putting the count back would record it twice.
+    XCTAssertEqual(failures, 0)
+    XCTAssertEqual(try XCTUnwrap(read(store, a)).get(), [IOSSecurityLogEvent(kind: .failedUnlock, day: 20_000, count: 3)])
+  }
+  private final class Host: IOSSecurityLogHost {
+    let ticket: IOSSecurityLogTicket
+    init(_ ticket: IOSSecurityLogTicket) { self.ticket = ticket }
+    func captureSecurityLogTicket(session: String?) -> IOSSecurityLogTicket? { ticket }
+    func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
+    func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
+    func securityLogOneTimeAddressVerification() -> Bool? { nil }
+    func securityLogAutoLockDelay() -> Int? { nil }
+  }
+  func testAFailedObserverWriteOfTheWaitingCountPutsItBack() throws {
+    _ = IOSClearedFailureReports.take()
+    defer { _ = IOSClearedFailureReports.take() }
+    IOSClearedFailureReports.publish(4)
+    let blocked = try directory().appendingPathComponent("not-a-directory")
+    try Data([1]).write(to: blocked)
+    var jobs: [() -> Void] = []
+    let host = Host(a)
+    let observer = IOSWalletSecurityLogObserver(bridge: host, log: store(directory: blocked, schedule: { jobs.append($0) }))
+    XCTAssertTrue(observer.handle(
+      FlutterMethodCall(methodName: "securityLogRead", arguments: ["version": 1, "session": session])) { _ in })
+    // Taken for the queued write, then put back when that write fails.
+    XCTAssertEqual(IOSClearedFailureReports.pending(), 0)
+    while !jobs.isEmpty { jobs.removeFirst()() }
+    XCTAssertEqual(IOSClearedFailureReports.pending(), 4)
+  }
   func testOpeningTheLogWritesAWaitingCountBeforeReadingIt() throws {
-    final class Host: IOSSecurityLogHost {
-      let ticket: IOSSecurityLogTicket
-      init(_ ticket: IOSSecurityLogTicket) { self.ticket = ticket }
-      func captureSecurityLogTicket(session: String?) -> IOSSecurityLogTicket? { ticket }
-      func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
-      func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
-      func securityLogOneTimeAddressVerification() -> Bool? { nil }
-      func securityLogAutoLockDelay() -> Int? { nil }
-    }
     _ = IOSClearedFailureReports.take()
     defer { _ = IOSClearedFailureReports.take() }
     // A count left waiting while the extra-word vault was open.

@@ -130,15 +130,17 @@ final class IOSWalletSecurityLog {
       try schedule { [self] in
         fileGate.lock(); defer { fileGate.unlock() }
         guard generation() == expected, !retired.contains(key), current() else { return failed() }
+        var landed = false
         do {
           var existing = try readSealed(key) ?? Data()
           defer { existing.resetBytes(in: 0..<existing.count) }
           var sealed = try native(28, existing, event, ticket.session, ticket.walletID)
           defer { sealed.resetBytes(in: 0..<sealed.count) }
-          try replace(key, sealed: sealed)
+          try replace(key, sealed: sealed) { landed = true }
         } catch {
-          // Activity recording never changes a protected action's outcome.
-          failed()
+          // Activity recording never changes a protected action's outcome. Once in the
+          // file, the event is written even if a later step fails.
+          if !landed { failed() }
         }
       }
     } catch { failed() }
@@ -239,7 +241,7 @@ final class IOSWalletSecurityLog {
     guard encrypted.count == Self.sealedBytes else { throw IOSVaultFailure.storage }
     return encrypted
   }
-  private func replace(_ key: String, sealed: Data) throws {
+  private func replace(_ key: String, sealed: Data, landed: () -> Void) throws {
     guard sealed.count == Self.sealedBytes else { throw IOSVaultFailure.storage }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.complete])
@@ -251,6 +253,7 @@ final class IOSWalletSecurityLog {
     try protect(temporary, false); try verify(temporary, false); try sync(temporary)
     let destination = directory.appendingPathComponent(key)
     guard rename(temporary.path, destination.path) == 0 else { throw IOSVaultFailure.storage }
+    landed()
     try protect(destination, false); try verify(destination, false)
     try sync(directory)
   }

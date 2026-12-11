@@ -226,6 +226,23 @@ class CredentialWorkSecurityLogTest {
         } finally { ClearedFailureReports.listener = listener }
     }
 
+    @Test fun aFailedWriteOfTheWaitingCountPutsItBack() {
+        val listener = ClearedFailureReports.listener
+        // A file where the log directory should be: every write fails.
+        ReflectionHelpers.setStaticField(WalletSecurityLog::class.java, "instance",
+            WalletSecurityLog(temporary.newFile().toPath(), { 20_000L }, { it() }, rust::call))
+        try {
+            ClearedFailureReports.listener = null
+            ClearedFailureReports.publish(4)
+            driver.activity.flushClearedFailures()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(4, ClearedFailureReports.pending())
+        } finally {
+            ClearedFailureReports.listener = listener
+            ClearedFailureReports.take()
+        }
+    }
+
     @Test fun openingTheLogWritesAWaitingCountBeforeReadingIt() {
         val listener = ClearedFailureReports.listener
         try {
