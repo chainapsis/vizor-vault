@@ -1143,17 +1143,38 @@ mod tests {
             BranchId::Nu7,
         );
         assert_eq!(
-            BranchId::for_height(&TEST_NETWORK, BlockHeight(u32::MAX)),
-            BranchId::Nu7,
-        );
-        assert_eq!(
             BranchId::Nu6_3.height_bounds(&TEST_NETWORK),
             Some((BlockHeight(4_134_000), Some(BlockHeight(4_465_026)))),
         );
         assert_eq!(
             BranchId::Nu7.height_bounds(&TEST_NETWORK),
-            Some((BlockHeight(4_465_026), None)),
+            Some((BlockHeight(4_465_026), Some(BlockHeight(4_726_000)))),
         );
+    }
+
+    #[test]
+    fn nu8_testnet_activation_height() {
+        assert_eq!(
+            TEST_NETWORK.activation_height(NetworkUpgrade::Nu8),
+            Some(BlockHeight(4_726_000)),
+        );
+        assert_eq!(
+            BranchId::for_height(&TEST_NETWORK, BlockHeight(4_725_999)),
+            BranchId::Nu7,
+        );
+        assert_eq!(
+            BranchId::for_height(&TEST_NETWORK, BlockHeight(4_726_000)),
+            BranchId::Nu8,
+        );
+        assert_eq!(
+            BranchId::for_height(&TEST_NETWORK, BlockHeight(u32::MAX)),
+            BranchId::Nu8,
+        );
+        assert_eq!(
+            BranchId::Nu8.height_bounds(&TEST_NETWORK),
+            Some((BlockHeight(4_726_000), None)),
+        );
+        assert_eq!(MAIN_NETWORK.activation_height(NetworkUpgrade::Nu8), None);
     }
 
     #[test]
