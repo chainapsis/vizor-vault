@@ -379,13 +379,17 @@ class SigningRoundAdapterTest {
         assertTrue(f.events.indexOf(error) < f.events.indexOfFirst { it["phase"] == "revoked" })
     }
 
-    @Test fun aCancelledFinishPublishesNoErrorEvent() {
-        val f = Fixture()
-        val review = f.reviewed()
-        f.protected.failure = VaultFailureCode.CANCELLED
-        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { }
-        f.scheduler.drain()
-        assertTrue(f.events.none { it["phase"] == "error" })
+    @Test fun aFinishFailureThatIsNoRequestRefusalKeepsTheRevokedClose() {
+        for (code in listOf(VaultFailureCode.CANCELLED, VaultFailureCode.STORAGE, VaultFailureCode.DENIED,
+            VaultFailureCode.EXPIRED, VaultFailureCode.BUSY, VaultFailureCode.BIOMETRIC_POLICY_CHANGED_FINGERPRINT,
+            VaultFailureCode.NATIVE)) {
+            val f = Fixture()
+            val review = f.reviewed()
+            f.protected.failure = code
+            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { }
+            f.scheduler.drain()
+            assertTrue("$code", f.events.none { it["phase"] == "error" })
+        }
     }
 
     @Test fun hiddenAcknowledgementPreservesNetworkCauseAndOtherFailureCleanup() {

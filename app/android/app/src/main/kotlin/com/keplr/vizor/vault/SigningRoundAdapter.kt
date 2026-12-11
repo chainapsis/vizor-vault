@@ -39,6 +39,18 @@ internal object DirectSigningRoundNative : SigningRoundNative {
 }
 
 /** Presentation adapter for the existing Rust owner, not a second verifier. */
+/** Rust request refusals that a finish can end with, each with copy of its own in Flutter. */
+private val roundRefusals = setOf(
+    VaultFailureCode.INVALID_INPUT, VaultFailureCode.BINDING_MISMATCH, VaultFailureCode.MIXED_PURPOSE,
+    VaultFailureCode.SIGNING_FAILED, VaultFailureCode.RESOURCE_LIMIT, VaultFailureCode.UNSUPPORTED_ADDRESS,
+    VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT, VaultFailureCode.ORCHARD_INFLOW, VaultFailureCode.SAPLING_NEW_FUNDS,
+    VaultFailureCode.UNSUPPORTED_REQUEST, VaultFailureCode.UNSUPPORTED_VERSION,
+    VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, VaultFailureCode.NETWORK_MISMATCH,
+    VaultFailureCode.CONSENSUS_BRANCH_EXPIRY, VaultFailureCode.EXPIRY_OUT_OF_RANGE,
+    VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED, VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
+    VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
+)
+
 internal class AndroidSigningRoundAdapter(
     private val scheduler: VaultScheduler,
     private val native: SigningRoundNative,
@@ -507,12 +519,13 @@ internal class AndroidSigningRoundAdapter(
                     } finally { bytes.fill(0) }
                 }
                 if (replied.isFailure) {
-                    // After admission the credential reply is closed, so the cause reaches
-                    // Flutter only as this coded event, as on iOS.
-                    val code = (replied.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                    if (code != VaultFailureCode.CANCELLED) scheduler.main {
+                    // After admission the credential reply is closed, so a request refusal's
+                    // cause reaches Flutter only as this coded event, as on iOS. Other failures
+                    // keep the revoked close and the credential reply.
+                    val code = (replied.exceptionOrNull() as? VaultFailure)?.code
+                    if (code in roundRefusals) scheduler.main {
                         event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to current.id, "phase" to "error",
-                            "result" to mapOf("code" to code.name.lowercase(java.util.Locale.ROOT))))
+                            "result" to mapOf("code" to code!!.name.lowercase(java.util.Locale.ROOT))))
                     }
                     terminate(id) { completion(replied) }
                 } else {
