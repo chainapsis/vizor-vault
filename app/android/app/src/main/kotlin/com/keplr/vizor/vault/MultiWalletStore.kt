@@ -1109,7 +1109,10 @@ internal class AndroidMultiWalletStore(
             val packet =
                 native.roundFinish(lease, terminal, it)
             try {
-                if (packet.size >= 4 && ByteBuffer.wrap(packet).int == 0) onPublished()
+                val status = if (packet.size >= 4) ByteBuffer.wrap(packet).int else null
+                if (status == 0) onPublished()
+                // A request refusal keeps its cause, which the round reports to Flutter.
+                status?.let(vaultRequestRefusals::get)?.let { throw VaultFailure(it) }
             } catch (failure: Exception) {
                 packet.fill(0)
                 throw failure

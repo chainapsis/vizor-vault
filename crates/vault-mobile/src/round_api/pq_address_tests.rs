@@ -139,6 +139,35 @@ fn the_record_alone_reveals_no_address() {
 }
 
 #[test]
+fn a_grant_is_used_up_by_any_refusal_and_ends_with_the_session() {
+    use crate::pq_transparent_api::grant_reveal_for_test as grant;
+    let _guard = crate::lock_process_owner_for_test();
+    let refused = Err(VaultNativeStatus::BindingMismatch);
+    let selection = install_testnet();
+    // A reveal refused before anything else, here for the setting, still uses its grant.
+    grant(5, &selection.payload);
+    assert_eq!(
+        ungranted_address(&selection.payload),
+        Err(VaultNativeStatus::PqTransparentSigningDisabled)
+    );
+    enable(true);
+    assert_eq!(ungranted_address(&selection.payload), refused);
+    // A grant from before Lock reveals nothing once the same vault is unlocked again.
+    grant(5, &selection.payload);
+    assert_eq!(
+        crate::viewing_api::wallet_selection::lock(),
+        VaultNativeStatus::Ok
+    );
+    crate::install_viewing_for_test(&selection.payload);
+    enable(true);
+    assert_eq!(ungranted_address(&selection.payload), refused);
+    // A read in the new session reveals.
+    grant(5, &selection.payload);
+    assert!(ungranted_address(&selection.payload).is_ok());
+    assert_retired();
+}
+
+#[test]
 fn the_setting_off_refuses_before_the_record_is_read() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
