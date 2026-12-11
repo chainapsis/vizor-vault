@@ -25,7 +25,6 @@ import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
-import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 class AddressScreen extends StatelessWidget {
@@ -156,17 +155,6 @@ class AddressScreen extends StatelessWidget {
                                             ? walletName
                                             : null,
                                       ),
-                                      const SizedBox(height: 12),
-                                      VaultSurface(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: VaultSpacing.md,
-                                        ),
-                                        child: VaultDetailsRow(
-                                          label:
-                                              ScreenCopy.addressCheckConfirms,
-                                          child: Text(_details(result)),
-                                        ),
-                                      ),
                                     ] else ...[
                                       _AddressCheckingCard(
                                         height: math.min(
@@ -268,15 +256,6 @@ class _AddressOutcome extends StatelessWidget {
                   _AddressWell(
                     address: value.address,
                     kind: _addressKindLabel(value),
-                  ),
-                  const SizedBox(height: 12),
-                  VaultListRow(
-                    label: ScreenCopy.addressCheckConfirms,
-                    onTap: () => showVaultDetailsSheet<void>(
-                      context,
-                      title: ScreenCopy.addressCheckConfirms,
-                      child: Text(_details(value)),
-                    ),
                   ),
                   if (message != null) ...[
                     const SizedBox(height: 16),
@@ -538,21 +517,6 @@ bool _shieldedOwnershipUnconfirmed(AddressVerification result) =>
     result.verdict == AddressVerdict.foreign &&
     result.receiverMask == 1 &&
     result.orchardState == AddressComponentState.foreign;
-
-String _details(AddressVerification result) {
-  final base =
-      result.verdict == AddressVerdict.ownedReceive ||
-          result.verdict == AddressVerdict.ownedChange ||
-          result.verdict == AddressVerdict.ownedMixed
-      ? ScreenCopy.addressCheckedWhole
-      : ScreenCopy.addressNotCheckedWhole;
-  final searched =
-      result.transparentState == AddressComponentState.notFoundInWindow &&
-          result.searchLimit == 256
-      ? ScreenCopy.addressSearchWindow
-      : '';
-  return '$base$searched${ScreenCopy.addressCheckLimit}';
-}
 
 String _addressKindLabel(AddressVerification result) => switch (result.kind) {
   AddressKind.ua when result.receiverMask & ~0x05 == 0 =>
