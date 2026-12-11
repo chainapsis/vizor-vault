@@ -105,18 +105,26 @@ pub(crate) fn grant_reveal_for_test(purpose: u8, record: &[u8]) {
     );
 }
 
-/// Takes the grant of the read made for this reveal. A record copied from another
-/// read, or kept after its reveal, reveals nothing.
-fn take_reveal_grant(purpose: u8, record: &[u8]) -> Result<(), VaultNativeStatus> {
-    let generation = viewing_generation();
-    let grant = REVEAL_GRANT
+/// Takes the reveal grant out, so that no later call can use it whatever this one returns.
+fn take_reveal_grant() -> Result<Option<RevealGrant>, VaultNativeStatus> {
+    Ok(REVEAL_GRANT
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?
-        .take()
-        .ok_or(VaultNativeStatus::BindingMismatch)?;
+        .take())
+}
+
+/// Requires the grant of the read made for this reveal, in this generation. A record
+/// copied from another read, or kept after its reveal, reveals nothing.
+fn check_reveal_grant(
+    grant: Option<RevealGrant>,
+    purpose: u8,
+    record: &[u8],
+    generation: u64,
+) -> Result<(), VaultNativeStatus> {
+    let grant = grant.ok_or(VaultNativeStatus::BindingMismatch)?;
     if grant.purpose != purpose
         || grant.deadline <= Instant::now()
-        || generation != Some(grant.generation)
+        || grant.generation != generation
         || *grant.record != *record_digest(record)
     {
         return Err(VaultNativeStatus::BindingMismatch);
@@ -126,8 +134,9 @@ fn take_reveal_grant(purpose: u8, record: &[u8]) -> Result<(), VaultNativeStatus
 
 /// The selected authorization and the protected record of the selected vault,
 /// under the Quantum-Safe opt-in it returns. The record must come from an unused
-/// protected read made for this reveal, whose grant the call uses up first, so a
-/// refused call uses it up too.
+/// protected read made for this reveal in this session. The call takes that read's
+/// grant at its start, so a refused call uses it up too, and checks it after the
+/// setting, network and selection, in the documented order.
 fn authorized_read(
     payload: &[u8],
     purpose: u8,
@@ -139,14 +148,17 @@ fn authorized_read(
     ),
     VaultNativeStatus,
 > {
-    take_reveal_grant(purpose, payload)?;
+    let grant = take_reveal_grant()?;
     let claim = POLICY.capture(true)?;
     // Mainnet selected is no custody signal, unlike a record bound to another
     // network, so it is reported as unavailable.
     require_testnet(selected_network()).map_err(|_| VaultNativeStatus::Unavailable)?;
     let authorization = {
         let viewing = viewing_api::healthy_lock()?;
-        viewing_api::selected_authorization_claim(&viewing, viewing.generation)?
+        let authorization =
+            viewing_api::selected_authorization_claim(&viewing, viewing.generation)?;
+        check_reveal_grant(grant, purpose, payload, viewing.generation)?;
+        authorization
     };
     let material = vault_api::selected_material(payload)?;
     if !viewing_api::selected_authorization_is_current(&authorization)? {
