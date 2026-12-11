@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/copy/app_messages.dart';
+
 import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
 
 import 'support/setup_test_steps.dart';
@@ -285,6 +287,64 @@ void main() {
       },
     );
   }
+
+  for (final blocked in [false, true]) {
+    test(
+      'busy removal launch with no native attempt can close blocked=$blocked',
+      () async {
+        if (blocked) await rig.fault();
+        final origin = rig.app.stage;
+        final fault = rig.app.custodyFault;
+        final reads = rig.vault.inspections;
+        rig.retirement.onLaunch = (_) =>
+            Future.error(const NativeFailure('vault_busy'));
+        rig.retirement.onCancel = (_) async => RetirementStatus.absent;
+        rig.app.openRetirement();
+        await rig.app.launchRetirement();
+        expect(rig.app.retirementBusy, isFalse);
+        expect(rig.vault.inspections, reads);
+        expect(rig.retirement.cancellations, rig.retirement.launches);
+
+        await rig.app.closeRetirement();
+        expect(rig.app.stage, origin);
+        expect(rig.app.custodyFault, same(fault));
+        expect(rig.app.canCheckRetirement, isFalse);
+        expect(rig.app.stage, isNot(AppStage.walletRemoved));
+      },
+    );
+  }
+
+  test(
+    'Close consumes a later absent query after a refused launch query failed',
+    () async {
+      rig.retirement.onLaunch = (_) =>
+          Future.error(const NativeFailure('vault_busy'));
+      rig.retirement.onCancel = (_) =>
+          Future.error(const NativeFailure('vault_busy'));
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      expect(rig.app.retirementMessage, AppMessage.removalUnconfirmed);
+      rig.retirement.onCancel = (_) async => RetirementStatus.absent;
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.canCheckRetirement, isFalse);
+    },
+  );
+
+  test(
+    'Close keeps an absent query unconfirmed after an unknown launch failure',
+    () async {
+      rig.retirement.onLaunch = (_) =>
+          Future.error(const NativeFailure('invalid_retirement_response'));
+      rig.retirement.onCancel = (_) async => RetirementStatus.absent;
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      await rig.app.closeRetirement();
+      expect(rig.app.stage, AppStage.retirement);
+      expect(rig.app.canCheckRetirement, isTrue);
+      expect(rig.app.retirementMessage, AppMessage.removalUnconfirmed);
+    },
+  );
 
   test(
     'fullscreen native modal pause is not actual background retirement',
