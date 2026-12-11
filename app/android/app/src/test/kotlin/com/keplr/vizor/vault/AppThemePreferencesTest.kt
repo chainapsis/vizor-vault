@@ -3,6 +3,8 @@ package com.keplr.vizor.vault
 import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -18,6 +20,37 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [30, 31, 35])
 class AppThemePreferencesTest {
+    @Test fun failedCommitRestoresThePreviousValueBeforeAnyReadback() = withActivity { activity ->
+        val stored = activity.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
+        for (previous in listOf(null, "light")) {
+            stored.edit().clear().apply { if (previous != null) putString("theme", previous) }.commit()
+            var firstCommit = true
+            val failing = object : SharedPreferences by stored {
+                override fun edit(): SharedPreferences.Editor {
+                    val editor = stored.edit()
+                    return object : SharedPreferences.Editor by editor {
+                        override fun commit(): Boolean {
+                            // A false result may already have mutated the in-memory map.
+                            val result = editor.commit()
+                            if (firstCommit) { firstCommit = false; return false }
+                            return result
+                        }
+                        override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                            editor.putString(key, value)
+                            return this
+                        }
+                    }
+                }
+            }
+            val context = object : ContextWrapper(activity) {
+                override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = failing
+            }
+            assertThrows(IllegalStateException::class.java) { AppThemePreferences.write(context, AppTheme.DARK) }
+            assertEquals(previous, stored.all["theme"])
+            assertEquals(if (previous == null) AppTheme.SYSTEM else AppTheme.LIGHT, AppThemePreferences.read(context))
+        }
+    }
+
     private fun withActivity(block: (Activity) -> Unit) {
         val owner = Robolectric.buildActivity(Activity::class.java).setup()
         val preferences = owner.get().getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)

@@ -714,6 +714,43 @@ Unreadable/corrupt preferences or failed writes force immediate lock and return
 preference uses the existing protected, backup-excluded app directory. A new
 setting applies to the next background epoch, never extends an existing one.
 
+## App appearance
+
+The public `com.keplr.vizor.vault/app_appearance` MethodChannel is separate
+from vault-context and credential authority. It accepts only
+`appAppearanceRead {version:1}` or
+`appAppearanceWrite {version:1,theme:"system"|"light"|"dark"}` and replies with
+exactly `{version:1,theme:"system"|"light"|"dark"}` after native readback.
+Reject booleans, floats, extra keys and unsupported values. Native failures
+use `invalid_argument` or `app_appearance_unavailable`.
+
+This nonsecret installation preference is shared by every vault, including
+extra-word contexts, and records no Security log event. Android uses private
+`vizor_app_appearance` SharedPreferences (`theme`), excluded from backup and
+transfer with all shared preferences. A failed commit restores the previous
+in-memory value before any readback or native appearance repaint. iOS uses
+`app-theme.v1` in the same protected, backup-excluded presentation directory as
+Auto-lock: exactly version byte 1 followed by System 0, Light 1 or Dark 2,
+with the existing atomic-write/readback and file-protection checks. It does
+not use UserDefaults or migrate development data.
+
+Flutter holds its first owned frame until the initial read completes, fails
+or reaches the existing 1500 ms public-read budget. Initial failure starts
+with local System selection without overwriting native storage; later read
+failure keeps a confirmed selection. Late replies are ignored. Writes and
+their one readback attempt use the same bound; Dart never repeats a write
+after a lost reply. Settings exposes an unconfirmed read with its existing
+Check setting state and retains keyboard focus during a pending save while
+activation remains disabled.
+
+API 31+ applies the application-local UiModeManager night-mode override;
+AUTO removes it for System. API 30 resolves app-owned native colors directly.
+iOS applies light/dark/unspecified to registered app-owned windows. Existing
+native privacy covers follow those palettes without changing their authority.
+API 30's pre-code starting window and iOS's static launch screen may follow
+the OS before the first app-owned frame. See the
+[appearance security boundary](SECURITY.md#app-appearance).
+
 ## Private work cleanup registry
 
 Native private work registers a nonsecret, exact operation ticket in

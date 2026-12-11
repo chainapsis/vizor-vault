@@ -21,7 +21,16 @@ internal object AppThemePreferences {
         AppTheme.parse(preferences(context).all["theme"]) ?: AppTheme.SYSTEM
 
     fun write(context: Context, theme: AppTheme): AppTheme {
-        check(preferences(context).edit().putString("theme", theme.wire).commit())
+        val stored = preferences(context)
+        val previous = stored.getString("theme", null)
+        if (!stored.edit().putString("theme", theme.wire).commit()) {
+            // commit() publishes to memory before disk and can then report a
+            // failure. Restore that map before Dart's readback or cover paint.
+            val rollback = stored.edit()
+            if (previous == null) rollback.remove("theme") else rollback.putString("theme", previous)
+            rollback.commit()
+            throw IllegalStateException("Theme persistence failed")
+        }
         return read(context).also { applyFrameworkMode(context, it) }
     }
 

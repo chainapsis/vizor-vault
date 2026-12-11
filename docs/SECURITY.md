@@ -92,6 +92,25 @@ fresh draft admission waits for the session fence. A bounded Rust permit
 protects Android's short native storage-use acquisition from concurrent Lock;
 no OS call runs while a Rust guard is held.
 
+### App appearance
+
+System, Light and Dark are one nonsecret installation preference, independent
+of vault selection and extra-word context. The dedicated public appearance
+channel conveys no vault/session authority or private data and records no
+Security log event. Native persistence is excluded from backup and transfer:
+Android's private SharedPreferences follow the existing extraction exclusions;
+iOS uses Auto-lock's protected, backup-excluded presentation directory and
+atomic file writer, never UserDefaults. Native appearance changes do not
+recreate Android's Activity or weaken the global cover, FLAG_SECURE,
+screenshot shield, input retirement, authentication or lock policy.
+
+Cosmetic preference failure must not hold launch indefinitely: initial read
+failure or timeout permits local System presentation without writing a new
+native preference, while an already confirmed choice survives later read
+failure. This fallback grants no protected admission. The
+[appearance architecture contract](ARCHITECTURE.md#app-appearance) owns the
+strict public protocol, storage format and bounded read/write behavior.
+
 ### Auto-lock and background privacy
 
 Auto-lock is one native-authoritative, app-wide preference: Immediately (0s),

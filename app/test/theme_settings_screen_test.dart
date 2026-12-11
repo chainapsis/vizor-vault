@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
+import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
 
@@ -18,7 +21,148 @@ Future<void> openTheme(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+final class _DelayedAppearance implements AppAppearanceClient {
+  AppAppearance value = AppAppearance.system;
+  Completer<void>? pendingWrite;
+  bool failReads = false;
+  int writeCalls = 0;
+
+  @override
+  Future<AppAppearance> read() {
+    if (failReads) throw StateError('synthetic public read failure');
+    return Future.value(value);
+  }
+
+  @override
+  Future<AppAppearance> write(AppAppearance requested) async {
+    writeCalls++;
+    final pending = pendingWrite;
+    pendingWrite = null;
+    if (pending != null) await pending.future;
+    return value = requested;
+  }
+}
+
+Pressable themePressable(WidgetTester tester, String identifier) =>
+    tester.widget<Pressable>(
+      find.ancestor(
+        of: vaultControl(identifier),
+        matching: find.byType(Pressable),
+      ),
+    );
+
 void main() {
+  testWidgets(
+    'an arrow choice keeps focus across a save lasting multiple frames',
+    (tester) async {
+      final pending = Completer<void>();
+      final native = _DelayedAppearance()..pendingWrite = pending;
+      await mountSettings(
+        tester,
+        readyProfile: true,
+        appearanceService: native,
+      );
+      await openTheme(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      final duringWrite = themePressable(
+        tester,
+        'vault.settings.theme.light',
+      ).focusNode!.hasFocus;
+      expect(
+        themePressable(tester, 'vault.settings.theme.light').onPressed,
+        isNull,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(native.writeCalls, 1);
+      expect(find.text('Applies to this app on this device.'), findsOneWidget);
+      pending.complete();
+      await tester.pumpAndSettle();
+      final afterWrite = themePressable(
+        tester,
+        'vault.settings.theme.light',
+      ).focusNode!.hasFocus;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      final nextValue = native.value;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(duringWrite, isTrue);
+      expect(afterWrite, isTrue);
+      expect(nextValue, AppAppearance.dark);
+      expect(find.text('Applies to this app on this device.'), findsNothing);
+      expect(
+        themePressable(
+          tester,
+          VaultSemanticIds.settingsTheme,
+        ).focusNode!.hasFocus,
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets('Escape during a save restores focus to Theme before the reply', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    final native = _DelayedAppearance()..pendingWrite = pending;
+    await mountSettings(tester, readyProfile: true, appearanceService: native);
+    await openTheme(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    final restoredDuringWrite = themePressable(
+      tester,
+      VaultSemanticIds.settingsTheme,
+    ).focusNode!.hasFocus;
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(restoredDuringWrite, isTrue);
+    expect(native.value, AppAppearance.light);
+    expect(
+      themePressable(
+        tester,
+        VaultSemanticIds.settingsTheme,
+      ).focusNode!.hasFocus,
+      isTrue,
+    );
+  });
+
+  testWidgets(
+    'a failed initial read shows the existing unconfirmed row until rechecked',
+    (tester) async {
+      final native = _DelayedAppearance()..failReads = true;
+      await mountSettings(
+        tester,
+        readyProfile: true,
+        appearanceService: native,
+      );
+      final row = vaultControl(VaultSemanticIds.settingsTheme);
+      expect(
+        find.descendant(of: row, matching: find.text('Check setting')),
+        findsOneWidget,
+      );
+      native.failReads = false;
+      await openTheme(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(VaultSheetContents),
+          matching: find.text('Check setting again'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: row, matching: find.text('System')),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets(
     'keyboard arrows apply without closing; Enter closes and Escape retains the choice',
     (tester) async {

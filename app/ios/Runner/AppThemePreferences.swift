@@ -5,6 +5,23 @@ import UIKit
 enum AppTheme: String, CaseIterable {
   case system, light, dark
 
+  var storedValue: UInt8 {
+    switch self {
+    case .system: return 0
+    case .light: return 1
+    case .dark: return 2
+    }
+  }
+
+  init?(storedValue: UInt8) {
+    switch storedValue {
+    case 0: self = .system
+    case 1: self = .light
+    case 2: self = .dark
+    default: return nil
+    }
+  }
+
   var interfaceStyle: UIUserInterfaceStyle {
     switch self {
     case .system: return .unspecified
@@ -17,22 +34,21 @@ enum AppTheme: String, CaseIterable {
 /// Public installation preferences; no wallet, session, log or Rust dependency.
 final class AppThemePreferences {
   static let shared = AppThemePreferences()
-  static let key = "vizor.app.appearance"
-  private let defaults: UserDefaults
+  private let store: IOSVaultPresentationStore
   private let windows = NSHashTable<UIWindow>.weakObjects()
   private var channel: FlutterMethodChannel?
 
-  init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+  init(store: IOSVaultPresentationStore = .forApp()) { self.store = store }
 
-  func read() -> AppTheme {
-    defaults.string(forKey: Self.key).flatMap(AppTheme.init(rawValue:)) ?? .system
+  func read() throws -> AppTheme {
+    try store.readAppTheme()
   }
 
   @discardableResult
-  func write(_ theme: AppTheme) -> AppTheme {
+  func write(_ theme: AppTheme) throws -> AppTheme {
     precondition(Thread.isMainThread)
-    defaults.set(theme.rawValue, forKey: Self.key)
-    let observed = read()
+    try store.writeAppTheme(theme)
+    let observed = try read()
     for window in windows.allObjects { window.overrideUserInterfaceStyle = observed.interfaceStyle }
     return observed
   }
@@ -40,7 +56,7 @@ final class AppThemePreferences {
   func register(_ window: UIWindow) {
     precondition(Thread.isMainThread)
     windows.add(window)
-    window.overrideUserInterfaceStyle = read().interfaceStyle
+    window.overrideUserInterfaceStyle = ((try? read()) ?? .system).interfaceStyle
   }
 
   func bind(messenger: FlutterBinaryMessenger) {
@@ -64,14 +80,18 @@ final class AppThemePreferences {
             !CFNumberIsFloatType(version), version.intValue == 1 else {
         result(FlutterError(code: "invalid_argument", message: "Invalid theme request.", details: nil)); return
       }
-      let observed: AppTheme
-      if write {
-        guard let value = map["theme"] as? String, let theme = AppTheme(rawValue: value) else {
-          result(FlutterError(code: "invalid_argument", message: "Invalid theme request.", details: nil)); return
-        }
-        observed = self.write(theme)
-      } else { observed = self.read() }
-      result(["version": 1, "theme": observed.rawValue])
+      do {
+        let observed: AppTheme
+        if write {
+          guard let value = map["theme"] as? String, let theme = AppTheme(rawValue: value) else {
+            result(FlutterError(code: "invalid_argument", message: "Invalid theme request.", details: nil)); return
+          }
+          observed = try self.write(theme)
+        } else { observed = try self.read() }
+        result(["version": 1, "theme": observed.rawValue])
+      } catch {
+        result(FlutterError(code: "app_appearance_unavailable", message: "Theme is unavailable.", details: nil))
+      }
     }
   }
 }

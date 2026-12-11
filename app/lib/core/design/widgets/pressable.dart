@@ -20,6 +20,7 @@ class Pressable extends StatefulWidget {
     this.selected,
     this.checked,
     this.focusNode,
+    this.keepFocusWhenDisabled = false,
   }) : assert(child != null || builder != null);
 
   final VoidCallback? onPressed;
@@ -31,6 +32,7 @@ class Pressable extends StatefulWidget {
   final bool? selected;
   final bool? checked;
   final FocusNode? focusNode;
+  final bool keepFocusWhenDisabled;
 
   @override
   State<Pressable> createState() => _PressableState();
@@ -66,7 +68,7 @@ class _PressableState extends State<Pressable> {
       onTap: widget.onPressed,
       child: FocusableActionDetector(
         focusNode: widget.focusNode,
-        enabled: _enabled,
+        enabled: _enabled || widget.keepFocusWhenDisabled,
         onShowFocusHighlight: (focused) => setState(() => _focused = focused),
         actions: <Type, Action<Intent>>{
           ActivateIntent: CallbackAction<ActivateIntent>(
@@ -102,7 +104,7 @@ class _PressableState extends State<Pressable> {
               child: DecoratedBox(
                 position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
-                  border: _focused && _enabled
+                  border: _focused && (_enabled || widget.keepFocusWhenDisabled)
                       ? Border.all(
                           color:
                               DefaultTextStyle.of(context).style.color ??

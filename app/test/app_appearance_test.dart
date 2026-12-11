@@ -104,8 +104,18 @@ void main() {
     await tester.pump();
     expect(tester.binding.sendFramesToEngine, isFalse);
     reply.complete({'version': 1, 'theme': 'dark'});
-    await tester.pumpAndSettle();
+    await tester.pump();
+    // A channel reply can arrive after this frame's build. Paint the newly
+    // admitted app without advancing the theme animation clock.
+    if (find.byType(ProductShell).evaluate().isEmpty) {
+      await tester.pump();
+    }
     expect(tester.binding.sendFramesToEngine, isTrue);
+    expect(
+      Theme.of(tester.element(find.byType(ProductShell))).brightness,
+      Brightness.dark,
+    );
+    await tester.pump(const Duration(milliseconds: 16));
     expect(
       Theme.of(tester.element(find.byType(ProductShell))).brightness,
       Brightness.dark,

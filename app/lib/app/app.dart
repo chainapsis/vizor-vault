@@ -312,65 +312,68 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: _appController.appearance,
-      builder: (context, _) => MaterialApp(
-        navigatorKey: _navigatorKey,
-        title: ShellCopy.vizorVault,
-        debugShowCheckedModeBanner: false,
-        theme: buildAppTheme(Brightness.light),
-        darkTheme: buildAppTheme(Brightness.dark),
-        themeMode: _appController.appearance.themeMode,
-        scrollBehavior: const VaultScrollBehavior(),
-        builder: (context, child) => ListenableBuilder(
-          listenable: Listenable.merge([_appController, _credentials]),
-          builder: (context, _) => VaultIdentityScope(
-            name: _appController.homeWalletName,
-            shortId: _appController.walletDisplayIdentity?.shortId,
-            child: AppPrivacyHost(
-              privacy: _privacy,
-              lockFailure: _appController.privacyLockFailure,
-              preparingExplicitLock:
-                  _appController.preparingExplicitLock &&
-                  !_credentials.hasOpaquePresentation,
-              explicitLockFrameKey: ObjectKey(_explicitLockFrame),
-              onExplicitLockPresented: () {
-                final frame = _explicitLockFrame;
-                if (frame != null && !frame.isCompleted) frame.complete();
-              },
-              retrying: _appController.failureRetryChecking,
-              retryFailed: _appController.failureRetryFailed,
-              onRetry: _appController.canRetryFailure
-                  ? _appController.retryFailure
-                  : null,
-              child: VaultKeyboardToolbar(
-                child: SetupProgressScope(
-                  listenable: _appController,
-                  shouldReset: () => _appController.stage == AppStage.welcome,
-                  builder: (context) => CredentialRoutePresenter(
-                    credentials: _credentials,
-                    destinationIdentity: (
-                      _appController.walletPresentationEpoch,
-                      _appController.stage,
-                      _appController.section,
-                      _appController.requests.phase,
-                      _appController.accountDisplay,
-                      _appController.setupFlow.publicFrame,
+      builder: (context, _) => !_appController.appearance.ready
+          ? const SizedBox.shrink()
+          : MaterialApp(
+              navigatorKey: _navigatorKey,
+              title: ShellCopy.vizorVault,
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(Brightness.light),
+              darkTheme: buildAppTheme(Brightness.dark),
+              themeMode: _appController.appearance.themeMode,
+              scrollBehavior: const VaultScrollBehavior(),
+              builder: (context, child) => ListenableBuilder(
+                listenable: Listenable.merge([_appController, _credentials]),
+                builder: (context, _) => VaultIdentityScope(
+                  name: _appController.homeWalletName,
+                  shortId: _appController.walletDisplayIdentity?.shortId,
+                  child: AppPrivacyHost(
+                    privacy: _privacy,
+                    lockFailure: _appController.privacyLockFailure,
+                    preparingExplicitLock:
+                        _appController.preparingExplicitLock &&
+                        !_credentials.hasOpaquePresentation,
+                    explicitLockFrameKey: ObjectKey(_explicitLockFrame),
+                    onExplicitLockPresented: () {
+                      final frame = _explicitLockFrame;
+                      if (frame != null && !frame.isCompleted) frame.complete();
+                    },
+                    retrying: _appController.failureRetryChecking,
+                    retryFailed: _appController.failureRetryFailed,
+                    onRetry: _appController.canRetryFailure
+                        ? _appController.retryFailure
+                        : null,
+                    child: VaultKeyboardToolbar(
+                      child: SetupProgressScope(
+                        listenable: _appController,
+                        shouldReset: () =>
+                            _appController.stage == AppStage.welcome,
+                        builder: (context) => CredentialRoutePresenter(
+                          credentials: _credentials,
+                          destinationIdentity: (
+                            _appController.walletPresentationEpoch,
+                            _appController.stage,
+                            _appController.section,
+                            _appController.requests.phase,
+                            _appController.accountDisplay,
+                            _appController.setupFlow.publicFrame,
+                          ),
+                          child: child!,
+                        ),
+                      ),
                     ),
-                    child: child!,
                   ),
                 ),
               ),
+              home: ProductShell(
+                controller: _appController,
+                connectionState: _connectionState,
+                cameraBuilder: widget.cameraBuilder,
+                wordClient: _secretClient is WordDisplayClient
+                    ? _secretClient as WordDisplayClient
+                    : null,
+              ),
             ),
-          ),
-        ),
-        home: ProductShell(
-          controller: _appController,
-          connectionState: _connectionState,
-          cameraBuilder: widget.cameraBuilder,
-          wordClient: _secretClient is WordDisplayClient
-              ? _secretClient as WordDisplayClient
-              : null,
-        ),
-      ),
     );
   }
 }

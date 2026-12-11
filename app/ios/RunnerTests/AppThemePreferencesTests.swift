@@ -6,10 +6,10 @@ import Flutter
 @MainActor
 final class AppThemePreferencesTests: XCTestCase {
   func testDedicatedChannelValidatesOnlyThePublicEnum() throws {
-    let suite = "vault-theme-test-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let preference = AppThemePreferences(defaults: defaults)
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    let preference = AppThemePreferences(store: store)
     let messenger = ThemeTestMessenger()
     preference.bind(messenger: messenger)
     for arguments: Any in [
@@ -17,31 +17,31 @@ final class AppThemePreferencesTests: XCTestCase {
       ["version": 1, "theme": "Dark"], ["version": 1, "theme": "dark", "session": "extra"],
     ] {
       XCTAssertEqual(messenger.call("appAppearanceWrite", arguments: arguments)?.first, 1)
-      XCTAssertEqual(preference.read(), .system)
+      XCTAssertEqual(try preference.read(), .system)
     }
     XCTAssertEqual(messenger.call("appAppearanceWrite", arguments: ["version": 1, "theme": "dark"])?.first, 0)
-    XCTAssertEqual(preference.read(), .dark)
+    XCTAssertEqual(try preference.read(), .dark)
     XCTAssertEqual(messenger.call("appAppearanceRead", arguments: ["version": 1])?.first, 0)
   }
 
   func testPreferencePersistsOutsideVaultSelectionAndReachesEveryRegisteredWindow() throws {
-    let suite = "vault-theme-test-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let preference = AppThemePreferences(defaults: defaults)
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    let preference = AppThemePreferences(store: store)
     let first = UIWindow()
     let second = UIWindow()
     preference.register(first)
     preference.register(second)
-    XCTAssertEqual(preference.read(), .system)
+    XCTAssertEqual(try preference.read(), .system)
     XCTAssertEqual(first.overrideUserInterfaceStyle, .unspecified)
 
     for mode in AppTheme.allCases {
-      XCTAssertEqual(preference.write(mode), mode)
+      XCTAssertEqual(try preference.write(mode), mode)
       XCTAssertEqual(first.overrideUserInterfaceStyle, mode.interfaceStyle)
       XCTAssertEqual(second.overrideUserInterfaceStyle, mode.interfaceStyle)
-      let freshOwner = AppThemePreferences(defaults: defaults)
-      XCTAssertEqual(freshOwner.read(), mode)
+      let freshOwner = AppThemePreferences(store: store)
+      XCTAssertEqual(try freshOwner.read(), mode)
       let nextWindow = UIWindow()
       freshOwner.register(nextWindow)
       XCTAssertEqual(nextWindow.overrideUserInterfaceStyle, mode.interfaceStyle)
@@ -49,10 +49,10 @@ final class AppThemePreferencesTests: XCTestCase {
   }
 
   func testSystemRemovesTheWindowOverrideAndTheExistingCoverInheritsIt() throws {
-    let suite = "vault-theme-test-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let preference = AppThemePreferences(defaults: defaults)
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    let preference = AppThemePreferences(store: store)
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)
     window.rootViewController = UIViewController()
@@ -62,24 +62,80 @@ final class AppThemePreferencesTests: XCTestCase {
     let cover = IOSPrivacyCoverAppearance.makeCover(frame: window.bounds)
     window.addSubview(cover)
 
-    preference.write(.dark)
+    try preference.write(.dark)
     window.layoutIfNeeded()
     XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
     XCTAssertEqual(cover.traitCollection.userInterfaceStyle, .dark)
-    preference.write(.light)
+    try preference.write(.light)
     window.layoutIfNeeded()
     XCTAssertEqual(cover.traitCollection.userInterfaceStyle, .light)
-    preference.write(.system)
+    try preference.write(.system)
     XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
   }
 
-  func testUnknownPublicPreferenceUsesTheSystemDefault() throws {
-    let suite = "vault-theme-test-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    defaults.set("unsupported", forKey: AppThemePreferences.key)
-    XCTAssertEqual(AppThemePreferences(defaults: defaults).read(), .system)
+  func testThemeFileUsesTheAutoLockProtectionAndBackupExclusion() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    let preference = AppThemePreferences(store: store)
+    try store.writeAutoLockDelay(30)
+    XCTAssertEqual(try preference.write(.dark), .dark)
+    let file = path.appendingPathComponent("app-theme.v1")
+    XCTAssertEqual(try Data(contentsOf: file), Data([1, 2]))
+    let autoLockAttributes = try FileManager.default.attributesOfItem(atPath: path.appendingPathComponent("auto-lock.v1").path)
+    let referenceProtection = (autoLockAttributes[.protectionKey] as? FileProtectionType)?.rawValue
+      ?? (autoLockAttributes[.protectionKey] as? String)
+    #if targetEnvironment(simulator)
+    // Like the existing storage measurement, report what this runtime exposes;
+    // the Simulator cannot establish physical file-protection enforcement.
+    print("THEME_PROTECTION_MEASUREMENT protection=\(String(describing: referenceProtection))")
+    #else
+    XCTAssertEqual(referenceProtection, FileProtectionType.complete.rawValue)
+    #endif
+    for target in [path, path.appendingPathComponent("auto-lock.v1"), file] {
+      XCTAssertEqual(try target.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+      let attributes = try FileManager.default.attributesOfItem(atPath: target.path)
+      let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
+        ?? (attributes[.protectionKey] as? String)
+      XCTAssertEqual(protection, referenceProtection)
+      if let protection { XCTAssertEqual(protection, FileProtectionType.complete.rawValue) }
+      let permissions = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber).intValue
+      XCTAssertEqual(permissions & 0o777, target == path ? 0o700 : 0o600)
+    }
+    XCTAssertEqual(try store.readAutoLockDelay(), 30)
   }
+
+  func testCorruptStorageIsReportedWhileANewWindowUsesSystem() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let preference = AppThemePreferences(store: IOSVaultPresentationStore(directory: path))
+    try preference.write(.dark)
+    let messenger = ThemeTestMessenger()
+    preference.bind(messenger: messenger)
+    for bad in [Data(), Data([1]), Data([2, 0]), Data([1, 3]), Data([1, 0, 0])] {
+      try bad.write(to: path.appendingPathComponent("app-theme.v1"))
+      XCTAssertThrowsError(try preference.read())
+      let window = UIWindow()
+      preference.register(window)
+      XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
+      XCTAssertEqual(messenger.call("appAppearanceRead", arguments: ["version": 1])?.first, 1)
+    }
+  }
+
+  func testFailedStorageWriteDoesNotChangeRegisteredWindows() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: path) }
+    try Data([0]).write(to: path)
+    let preference = AppThemePreferences(store: IOSVaultPresentationStore(directory: path))
+    let window = UIWindow()
+    preference.register(window)
+    XCTAssertThrowsError(try preference.write(.dark))
+    XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
+    let messenger = ThemeTestMessenger()
+    preference.bind(messenger: messenger)
+    XCTAssertEqual(messenger.call("appAppearanceWrite", arguments: ["version": 1, "theme": "dark"])?.first, 1)
+  }
+
 }
 
 private final class ThemeTestMessenger: NSObject, FlutterBinaryMessenger {

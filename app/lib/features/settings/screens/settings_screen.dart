@@ -906,9 +906,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: VaultIcons.contrast,
                     title: 'Theme',
                     focusNode: _themeFocus,
+                    keepFocusWhenDisabled: true,
                     value:
-                        controller.appearance.selection?.label ??
-                        'Check setting',
+                        controller.appearance.failure ==
+                            AppAppearanceFailure.read
+                        ? 'Check setting'
+                        : controller.appearance.selection?.label ??
+                              'Check setting',
                     identifier: VaultSemanticIds.settingsTheme,
                     onPressed: controller.appearance.busy
                         ? null
@@ -1124,6 +1128,7 @@ class _ThemeChoicesState extends State<_ThemeChoices> {
                     onKeyEvent: (_, event) => _key(mode, event),
                     child: _Row(
                       focusNode: _focus[mode],
+                      keepFocusWhenDisabled: true,
                       title: mode.label,
                       value: widget.preference.selection == mode
                           ? 'Selected'
@@ -1417,9 +1422,11 @@ class _Row extends StatelessWidget {
     this.disabledReason,
     this.valueIdentity,
     this.focusNode,
+    this.keepFocusWhenDisabled = false,
   });
   final String title;
   final FocusNode? focusNode;
+  final bool keepFocusWhenDisabled;
   final String? identifier;
   final IconData? icon;
   final String? value;
@@ -1488,6 +1495,8 @@ class _Row extends StatelessWidget {
         pressedValueColor: pressedValueColor,
         chevron: chevron,
         onPressed: onPressed,
+        focusNode: focusNode,
+        keepFocusWhenDisabled: keepFocusWhenDisabled,
       );
     }
     final c = context.colors;
@@ -1495,6 +1504,7 @@ class _Row extends StatelessWidget {
     return Pressable(
       identifier: controlIdentifier,
       focusNode: focusNode,
+      keepFocusWhenDisabled: keepFocusWhenDisabled,
       semanticLabel: value == null ? title : '$title, $value',
       scale: 1,
       onPressed: onPressed,
@@ -2322,6 +2332,8 @@ class _CurrentSettingsRow extends StatelessWidget {
     this.pressedValueColor,
     this.chevron = true,
     this.onPressed,
+    this.focusNode,
+    this.keepFocusWhenDisabled = false,
   });
   final String title;
   final String? identifier;
@@ -2336,6 +2348,8 @@ class _CurrentSettingsRow extends StatelessWidget {
   final Color? pressedValueColor;
   final bool chevron;
   final VoidCallback? onPressed;
+  final FocusNode? focusNode;
+  final bool keepFocusWhenDisabled;
 
   @override
   Widget build(BuildContext context) {
@@ -2343,6 +2357,8 @@ class _CurrentSettingsRow extends StatelessWidget {
     final t = context.type;
     return Pressable(
       identifier: identifier,
+      focusNode: focusNode,
+      keepFocusWhenDisabled: keepFocusWhenDisabled,
       semanticLabel: value == null ? title : '$title, $value',
       scale: 1,
       onPressed: onPressed,

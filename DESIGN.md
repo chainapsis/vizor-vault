@@ -319,6 +319,8 @@ radius and a 3-point stroke.
   enabled/tap state, checked/selected role and enclosing MergeSemantics group.
   A choice group may pass an owned focus node to Pressable for keyboard
   traversal while retaining the shared focus highlight and activation.
+  An asynchronous public-setting save may keep that node focusable while
+  pointer, keyboard and accessibility activation remain disabled.
   Pass checkbox identifiers into ConfirmRow so its name, checked state and
   action share the identified node; preserve separate screen/content owners.
 - **Grouped rows.** Use a leading section label, a grouped card and dividers
