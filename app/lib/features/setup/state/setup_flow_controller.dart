@@ -345,10 +345,12 @@ final class SetupFlowController extends ChangeNotifier {
         _accept(next);
       }
     } catch (error) {
-      if (error is! SetupDisplaySuspended &&
-          identical(_terminal, terminal) &&
-          !terminal!.isCompleted) {
-        await _failAfterCleanup(error);
+      if (identical(_terminal, terminal) && !terminal!.isCompleted) {
+        if (error is SetupDisplaySuspended) {
+          _nativeCovered = false;
+        } else {
+          await _failAfterCleanup(error);
+        }
       }
     } finally {
       if (identical(_terminal, terminal)) {

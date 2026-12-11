@@ -450,8 +450,14 @@ void main() {
     final original = flow.publicFrame!;
     expect(await flow.startQuiz(original, () async {}), isTrue);
     expect(flow.ownsWordDisplay(original), isTrue);
+    expect(
+      flow.nativeCovered,
+      isFalse,
+      reason: 'A suspended exchange no longer owns a native presentation',
+    );
     expect(native.cancellations, 0);
     expect(await flow.resumeDisplay(original), isFalse);
+    expect(flow.nativeCovered, isFalse);
     expect(flow.publicFrame, same(original));
     expect(native.resumes, hasLength(1));
     expect(await flow.resumeDisplay(original), isTrue);
