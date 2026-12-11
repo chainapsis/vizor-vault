@@ -579,7 +579,7 @@ radius and a 3-point stroke.
 The shared ease-out curve is `(0.23, 1, 0.32, 1)` and the ease-in-out
 curve is `(0.77, 0, 0.175, 1)`. The spring uses unit mass, damping ratio
 1 and a 0.4 s response. Use Reveal for entrance, Swap for sequential label
-changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
+changes, Shaker for feedback, Pressable
 for press states, and ResultBadge for result animation. Flutter haptics use
 the platform HapticFeedback API. StepScaffold can disable heading reveal
 separately from content reveal when a frame persists across an in-place update.
