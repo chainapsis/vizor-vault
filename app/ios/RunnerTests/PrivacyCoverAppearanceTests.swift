@@ -173,65 +173,6 @@ final class PrivacyCoverAppearanceTests: XCTestCase {
     }
   }
 
-  func testOpaqueSuccessorRetiresTheAdjacentCoverAndCancelsItsExactFadeGeneration() throws {
-    try onMain {
-      for fading in [false, true] {
-        let rig = Rig(), window = window()
-        let successor = UIView(frame: window.bounds)
-        successor.isOpaque = true; successor.backgroundColor = IOSRecoveryStyle.ground
-        window.addSubview(successor)
-        rig.appearance.install(in: window, tag: tag)
-        let original = try XCTUnwrap(window.viewWithTag(tag))
-        if fading {
-          rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
-            captureSafe: true, cleanupRequiresCover: false)
-        }
-        let stale = rig.animators.first
-        XCTAssertTrue(rig.appearance.retireUnderOpaqueSuccessor(in: window, tag: tag,
-          successor: successor, foregroundActive: true, captureSafe: true, cleanupRequiresCover: false))
-        XCTAssertNil(original.superview)
-        XCTAssertTrue(window.subviews.last === successor)
-        if fading { XCTAssertEqual(stale?.stoppedWithoutFinishing, true) }
-        rig.appearance.install(in: window, tag: tag)
-        let replacement = try XCTUnwrap(window.viewWithTag(tag))
-        stale?.complete()
-        XCTAssertTrue(window.viewWithTag(tag) === replacement,
-          "A late fade completion cannot remove a newly installed background cover")
-        XCTAssertEqual(replacement.alpha, 1)
-        XCTAssertTrue(replacement.isOpaque)
-      }
-    }
-  }
-
-  func testOpaqueSuccessorRefusesUnsafeIncompleteAndUnknownOverlayProofs() throws {
-    try onMain {
-      for invalid in 0..<9 {
-        let rig = Rig(), window = window()
-        let successor = UIView(frame: window.bounds)
-        successor.isOpaque = true; successor.backgroundColor = IOSRecoveryStyle.ground
-        window.addSubview(successor)
-        rig.appearance.install(in: window, tag: tag)
-        let cover = try XCTUnwrap(window.viewWithTag(tag))
-        switch invalid {
-        case 3: successor.isHidden = true
-        case 4: successor.isOpaque = false
-        case 5: successor.alpha = 0.5
-        case 6: successor.frame.size.height /= 2
-        case 7: window.addSubview(UIView(frame: .zero))
-        case 8: window.insertSubview(UIView(frame: .zero), aboveSubview: successor)
-        default: break
-        }
-        XCTAssertFalse(rig.appearance.retireUnderOpaqueSuccessor(in: window, tag: tag,
-          successor: successor, foregroundActive: invalid != 0, captureSafe: invalid != 1,
-          cleanupRequiresCover: invalid == 2))
-        XCTAssertTrue(window.viewWithTag(tag) === cover)
-        XCTAssertTrue(cover.superview === window)
-        XCTAssertEqual(cover.alpha, 1)
-        XCTAssertTrue(rig.animators.isEmpty)
-      }
-    }
-  }
-
   func testInstallUsesVaultGroundAndIsSynchronouslyOpaqueAndTopmost() throws {
     try onMain {
       for style in [UIUserInterfaceStyle.light, .dark] {

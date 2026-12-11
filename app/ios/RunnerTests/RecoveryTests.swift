@@ -1,7 +1,5 @@
 import XCTest
 import Flutter
-import CoreText
-import CryptoKit
 import UIKit
 import LocalAuthentication
 @testable import Runner
@@ -502,89 +500,6 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(icon.image.renderingMode, .alwaysTemplate)
       XCTAssertEqual(icon.image.size, CGSize(width: 24, height: 24))
     }
-  }
-
-  func testNativeHeaderCloseUsesApprovedAssetAndPreservesAction() throws {
-    try onMain {
-      let button = UIButton(type: .custom); button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
-      var callbacks = 0
-      button.addAction(UIAction { _ in callbacks += 1 }, for: .touchUpInside)
-      IOSRecoveryStyle.configureCloseButton(button); button.layoutIfNeeded()
-      let image = try XCTUnwrap(button.image(for: .normal))
-      XCTAssertEqual(image.size, CGSize(width: 24, height: 24))
-      XCTAssertFalse(image.isSymbolImage); XCTAssertEqual(image.renderingMode, .alwaysTemplate)
-      XCTAssertEqual(button.backgroundColor, .clear)
-      XCTAssertEqual(button.bounds.size, CGSize(width: 44, height: 44))
-      XCTAssertEqual(button.imageView?.bounds.size, CGSize(width: 24, height: 24))
-      XCTAssertEqual(button.imageView?.contentMode, .scaleAspectFit)
-      for style in [UIUserInterfaceStyle.light, .dark] {
-        button.overrideUserInterfaceStyle = style
-        XCTAssertEqual(button.tintColor.resolvedColor(with: button.traitCollection),
-          IOSRecoveryStyle.buttonFill.resolvedColor(with: button.traitCollection))
-      }
-      button.sendActions(for: .touchUpInside); XCTAssertEqual(callbacks, 1)
-    }
-  }
-
-  // Native presentation tests still exercise the bundled font fixtures; the
-  // Flutter-owned product screens no longer register fonts through UIKit.
-  private func registerFixtureFonts() throws {
-    for name in ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "GeistMono-Regular",
-                 IOSRecoveryStyle.serifPostScriptName] {
-      if UIFont(name: name, size: 16) != nil { continue }
-      let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
-      let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))
-      let url = try XCTUnwrap(bundle.url(
-        forResource: name, withExtension: "ttf", subdirectory: "flutter_assets/assets/fonts"))
-      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-      _ = try XCTUnwrap(UIFont(name: name, size: 16))
-    }
-  }
-
-  func testOnlyYoungSerifMediumRegistersBundledFontWithLiningFigures() throws {
-    try registerFixtureFonts()
-    let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
-    let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))
-    let url = try XCTUnwrap(bundle.url(
-      forResource: "YoungSerif-Medium", withExtension: "ttf",
-      subdirectory: "flutter_assets/assets/fonts"))
-    let data = try Data(contentsOf: url)
-    XCTAssertEqual(data.count, 280128)
-    XCTAssertEqual(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-      "f9e187cffb65be6295fd52653890f83b1983a47196df8e4c2ffaddefed8aec29")
-
-    let uiFont = IOSRecoveryStyle.serif(24)
-    XCTAssertEqual(uiFont.fontName, "YoungSerif-Medium")
-    let font = CTFontCreateWithName(uiFont.fontName as CFString, uiFont.pointSize, nil)
-    XCTAssertEqual(CTFontCopyPostScriptName(font) as String, "YoungSerif-Medium")
-    XCTAssertTrue((CTFontCopyName(font, kCTFontVersionNameKey) as String?)?.contains("6.002") == true)
-    let registeredUrl = try XCTUnwrap(CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL)
-    XCTAssertEqual(try Data(contentsOf: registeredUrl), data,
-      "The actual native lookup must use the pinned bundled Medium font, not a fallback")
-
-    let settings = try XCTUnwrap(
-      uiFont.fontDescriptor.fontAttributes[.featureSettings]
-        as? [[UIFontDescriptor.FeatureKey: Any]])
-    XCTAssertTrue(settings.contains { setting in
-      (setting[.type] as? NSNumber)?.intValue == kNumberCaseType
-        && (setting[.selector] as? NSNumber)?.intValue == kUpperCaseNumbersSelector
-    })
-
-    func glyphs(_ value: String, font: UIFont) -> [CGGlyph] {
-      let line = CTLineCreateWithAttributedString(
-        NSAttributedString(string: value, attributes: [.font: font]))
-      return (CTLineGetGlyphRuns(line) as! [CTRun]).flatMap { run in
-        let count = CTRunGetGlyphCount(run)
-        var result = [CGGlyph](repeating: 0, count: count)
-        CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &result)
-        return result
-      }
-    }
-    let defaultMedium = try XCTUnwrap(UIFont(name: "YoungSerif-Medium", size: 28))
-    XCTAssertNotEqual(glyphs("0", font: uiFont), glyphs("0", font: defaultMedium),
-      "The selected number-case feature must resolve the font's distinct lining zero")
-    XCTAssertNotEqual(glyphs("0", font: uiFont), glyphs("o", font: uiFont),
-      "The lining zero must stay distinct from lowercase o")
   }
 
   #if VAULT_NATIVE_POLISH_CAPTURE

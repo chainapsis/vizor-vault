@@ -1,4 +1,3 @@
-import CoreText
 import UIKit
 
 enum IOSVaultIcon: String, CaseIterable {
@@ -37,68 +36,29 @@ final class IOSRecoveryAdmission {
 }
 
 enum IOSRecoveryStyle {
-  static let serifPostScriptName = "YoungSerif-Medium"
   static let surfaceRadius: CGFloat = 16
   static func role(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor { traits in let rgb = traits.userInterfaceStyle == .dark ? dark : light
       return UIColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
                      blue: CGFloat(rgb & 255) / 255, alpha: 1) }
   }
-  static let ground = role(0xF7F7F7, 0x1B1F1F), base = role(0xFFFFFF, 0x232828)
-  static let heading = role(0x141818, 0xFFFFFF), body = role(0x4D5252, 0xC2C3C3)
+  static let ground = role(0xF7F7F7, 0x1B1F1F)
+  static let body = role(0x4D5252, 0xC2C3C3)
   static let success = role(0x007F49, 0x83D9AC)
   static let warning = role(0x825B29, 0xD7B481)
-  static let secondary = role(0x626767, 0xA3A4A4), buttonFill = role(0x2E3232, 0xF7F7F7)
-  static let buttonInk = role(0xF7F7F7, 0x1B1F1F)
-  static let disabledFill = role(0xEBEBEB, 0x2D3232)
   static let divider = role(0xEBEBEB, 0x2D3232)
   static let phraseCard = role(0x2E3232, 0x2E3232)
   static let phraseWord = UIColor.white
   static let phraseNumber = UIColor.white.withAlphaComponent(0.6)
-  static let controlOutline = role(0x858686, 0x858686)
-  static let primaryPressedFill = UIColor(
-    red: 0x86 / 255, green: 0x2D / 255, blue: 0x4E / 255, alpha: 1)
   static let crimson = role(0xA83861, 0xD9718F)
   static let inputRadius: CGFloat = 12
   static let wordInputRadius: CGFloat = 14
   static let recoveryDanger = role(0xAB40BF, 0xC06ECE)
   static let plumFill = role(0x772E89, 0x772E89)
   static let plumForeground = role(0x772E89, 0xC48AD4)
-  static func configureCloseButton(_ button: UIButton) {
-    button.setImage(IOSVaultIcon.close.image, for: .normal)
-    button.imageView?.contentMode = .scaleAspectFit
-    button.imageView?.widthAnchor.constraint(equalToConstant: 20).isActive = true
-    button.imageView?.heightAnchor.constraint(equalToConstant: 20).isActive = true
-    button.tintColor = buttonFill
-    button.backgroundColor = .clear
-    button.layer.cornerRadius = 22
-  }
-
-  static func serif(
-    _ size: CGFloat,
-    compatibleWith traits: UITraitCollection? = nil
-  ) -> UIFont {
-    let font = UIFont(name: serifPostScriptName, size: size)!
-    let descriptor = font.fontDescriptor.addingAttributes([.featureSettings: [
-      [UIFontDescriptor.FeatureKey.type: kNumberCaseType,
-       UIFontDescriptor.FeatureKey.selector: kUpperCaseNumbersSelector]
-    ]])
-    return UIFontMetrics(forTextStyle: size == 24 ? .title2 : .title1).scaledFont(
-      for: UIFont(descriptor: descriptor, size: size), compatibleWith: traits)
-  }
-  static func confirmationWordFont(compatibleWith traits: UITraitCollection? = nil) -> UIFont {
-    serif(28, compatibleWith: traits)
-  }
   static func valueFont(_ size: CGFloat, compatibleWith traits: UITraitCollection) -> UIFont {
     UIFontMetrics(forTextStyle: .body).scaledFont(
       for: UIFont(name: "GeistMono-Regular", size: size)!, compatibleWith: traits)
-  }
-  static func font(_ size: CGFloat, _ weight: String) -> UIFont {
-    UIFontMetrics(forTextStyle: size == 28 ? .title1 : .body).scaledFont(for: UIFont(name: "Geist-\(weight)", size: size)!)
-  }
-  static func font(_ size: CGFloat, _ weight: String, compatibleWith traits: UITraitCollection) -> UIFont {
-    UIFontMetrics(forTextStyle: size == 28 ? .title1 : .body).scaledFont(
-      for: UIFont(name: "Geist-\(weight)", size: size)!, compatibleWith: traits)
   }
 }
 
