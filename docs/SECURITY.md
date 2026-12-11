@@ -381,7 +381,9 @@ without waiting for visual readiness; a fresh one-use borrow still requires a
 safe foreground and the global cover's normal release. A consumed answer is
 applied exactly once before refreshing. Each word position keeps the same five
 options for this draft, reshuffled on retry/resume, so comparing sets cannot
-isolate the answer. Actual background, screen-off, Lock, capture, detach and
+isolate the answer. Rust stores each set in its last displayed order and checks
+a choice against the draft's word, so no fixed slot or kept position marks the
+answer. Actual background, screen-off, Lock, capture, detach and
 owner replacement still retire setup independently of Dart progress.
 Settings phrase display instead revokes its one-use grant on transient cover;
 the same route's show-again action must authenticate a fresh `launchPhraseView`.
