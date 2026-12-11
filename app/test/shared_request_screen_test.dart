@@ -6,7 +6,6 @@ import 'package:vizor_vault/features/signing/review/payment_details_screen.dart'
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 
-import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
 
@@ -1663,7 +1662,6 @@ void main() {
             findsNothing,
           );
 
-          expect(find.byType(CurrentAddressBlock), findsNothing);
           expect(find.byType(CurrentReviewActionAmount), findsNothing);
           expect(
             tester.widget<PayeeCard>(find.byType(PayeeCard)).address,
@@ -1719,8 +1717,6 @@ void main() {
         await _reachReview(tester, value, walletName: 'Vault 1');
         if (board == 'R2') {
           expect(find.text(heading), findsOneWidget);
-          expect(find.byType(CurrentAmountHero), findsNothing);
-          expect(find.byType(CurrentDetailsLink), findsNothing);
           expect(find.byType(DetailsLink), findsOneWidget);
           expect(find.byType(KindChip), findsNothing);
           expect(find.text('Type'), findsNothing);
@@ -2049,7 +2045,6 @@ void main() {
               await tester.tap(row);
               await tester.pumpAndSettle();
               expect(find.byType(SlideToApprove), findsNothing);
-              expect(find.byType(CurrentAmountHero), findsNothing);
               expect(
                 tester.widget<AmountHero>(find.byType(AmountHero)).amount,
                 formatReviewZecAmount(output.amountZat),
@@ -2243,7 +2238,6 @@ void main() {
               tester.widget<AmountHero>(find.byType(AmountHero)).amount,
               amount,
             );
-            expect(find.byType(CurrentDetailsLink), findsNothing);
             expect(find.byType(DetailsLink), findsOneWidget);
             expect(
               tester
@@ -4500,7 +4494,6 @@ void main() {
               find.text('Voting power · Round 1 of ${more ? 2 : 1}'),
               findsOneWidget,
             );
-            expect(find.byType(CurrentDetailsLink), findsNothing);
             expect(find.byType(DetailsLink), findsOneWidget);
             final frozen = controller.review;
             await controller.approve();

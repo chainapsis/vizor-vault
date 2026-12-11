@@ -8,7 +8,6 @@ import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
@@ -59,7 +58,7 @@ void main() {
   for (final width in [272.0, 342.0]) {
     for (final scale in [1.0, 2.0]) {
       for (final direction in TextDirection.values) {
-        for (final kind in ['shared', 'current', 'ordinary']) {
+        for (final kind in ['shared', 'ordinary']) {
           testWidgets(
             'address groups preserve columns boundaries and one reading order $kind/$width/$scale/$direction',
             (tester) async {
@@ -67,7 +66,6 @@ void main() {
               try {
                 final widget = switch (kind) {
                   'shared' => const AddressBlock(publicAddress),
-                  'current' => const CurrentAddressBlock(publicAddress),
                   _ => VaultChunkedValue(
                     publicAddress,
                     semanticsLabel: ScreenCopy.fullAddress(publicAddress),

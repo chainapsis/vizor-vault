@@ -10,7 +10,6 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/reveal_consent.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
@@ -356,7 +355,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(rig.app.stage, AppStage.phraseView);
         expect(rig.phrase.launches, hasLength(1));
-        expect(find.byType(RevealConsent), findsNothing);
         expect(find.byType(SlideToApprove), findsNothing);
         expect(find.byType(EditableText), findsNothing);
         expect(vaultControl(VaultSemanticIds.screenPhrase), findsOneWidget);
