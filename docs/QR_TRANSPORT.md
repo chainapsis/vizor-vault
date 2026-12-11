@@ -248,9 +248,12 @@ choice. The tail ends, and playback starts again, after as many repair frames
 as fit the receiver's 256 unique fragments beside every frame of the cycles,
 so that a density change cannot exhaust that limit. Finish also renders the
 widest tail frame, the one with the largest sequence number, into the maximum
-side. **Scan not working?** cycles stay pure. Kotlin, Swift and Dart mirror the
-tail length to bound slot indices; the side of a tail frame is bounded by the
-primary maximum.
+side. **Scan not working?** cycles stay pure. Rust sends the schedule in the
+response metadata, as `coarserFrameCounts` and `repairFrameCount`, and Kotlin,
+Swift and Dart look slots up in it instead of deriving it. They keep only its
+bounds: at most two coarser cycles, each longer than the one before and at most
+128 frames, and a tail of at most twice the 256-fragment budget the cycles leave.
+The side of a tail frame is bounded by the primary maximum.
 
 Flutter strictly parses native matrices for the immutable response. Deliberate
 scan acknowledgement/discard clears modules before exact revoke, rendered-hidden
