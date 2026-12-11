@@ -212,8 +212,11 @@ final class IOSRecoveryOwner {
       index: { try session.wordIndex(at: $0) })
   }
   func retireWordDisplay() { session?.discardDisplayWords() }
-  func suspendDisplay() {
+  func suspendRestoreWakeHold() {
     if mode == .restore { idle.endSecret(owner: wakeOwner) }
+  }
+  func suspendDisplay() {
+    suspendRestoreWakeHold()
     session?.discardDisplayWords()
     session?.discardDisplayChoices()
   }
