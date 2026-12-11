@@ -1,5 +1,8 @@
+import '../native/app_appearance_client.dart';
+import '../state/app_appearance_controller.dart';
+import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/task_components.dart'
-    show showVaultDetailsSheet;
+    show showVaultDetailsSheet, showVaultSheet;
 import '../../../core/wallet/wallet_selection_controller.dart';
 import 'security_log_screen.dart';
 import 'vault_signing_settings_screen.dart';
@@ -9,6 +12,8 @@ import '../state/auto_lock_controller.dart';
 // Layout adapted from Nikita's lib/features/settings/settings_screen.dart and
 // settings_widgets.dart. Values and actions come from Vault's selected wallet.
 import 'dart:async';
+
+import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -30,7 +35,8 @@ import '../../../core/copy/screen_copy.dart';
 import '../../connectivity/widgets/home_connection_warning.dart';
 import '../../wallet/screens/wallet_name_screen.dart';
 import '../../../core/design/theme/theme.dart';
-import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+import '../../../core/design/theme/design_tokens.dart'
+    show VaultMotion, VaultSheetTokens;
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/pressable.dart';
@@ -77,6 +83,7 @@ typedef _ProfileSummary = ({
 });
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  final _themeFocus = FocusNode();
   static const _avatarSize = 56.0;
   AppController get controller => widget.controller;
   bool _networkSelectionFailed = false;
@@ -233,9 +240,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    _themeFocus.dispose();
     controller.removeListener(_loadUnlockSettingsWhenAvailable);
     _connectionWarning?.retire();
     super.dispose();
+  }
+
+  Future<void> _showTheme() async {
+    await showVaultSheet<void>(
+      context,
+      builder: (sheetContext, close) => VaultSheetContents(
+        title: 'Theme',
+        onClose: close,
+        child: _ThemeChoices(
+          preference: controller.appearance,
+          onSelected: () {
+            if (sheetContext.mounted) close?.call();
+          },
+        ),
+      ),
+    );
+    if (mounted) _themeFocus.requestFocus();
   }
 
   _ProfileSummary _currentProfile() {
@@ -875,6 +900,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               gap,
               _Section(
+                label: 'Display',
+                children: [
+                  _Row(
+                    icon: VaultIcons.contrast,
+                    title: 'Theme',
+                    focusNode: _themeFocus,
+                    value:
+                        controller.appearance.selection?.label ??
+                        'Check setting',
+                    identifier: VaultSemanticIds.settingsTheme,
+                    onPressed: controller.appearance.busy
+                        ? null
+                        : () => unawaited(_showTheme()),
+                  ),
+                ],
+              ),
+              gap,
+              _Section(
                 label: 'Experimental',
                 children: [
                   _BoolRow(
@@ -998,6 +1041,121 @@ String _autoLockLabel(AutoLockDelay delay) => switch (delay) {
   AutoLockDelay.thirtySeconds => 'After 30 seconds',
   AutoLockDelay.oneMinute => 'After 1 minute',
 };
+
+class _ThemeChoices extends StatefulWidget {
+  const _ThemeChoices({required this.preference, required this.onSelected});
+  final AppAppearanceController preference;
+  final VoidCallback onSelected;
+
+  @override
+  State<_ThemeChoices> createState() => _ThemeChoicesState();
+}
+
+class _ThemeChoicesState extends State<_ThemeChoices> {
+  final _focus = {for (final mode in AppAppearance.values) mode: FocusNode()};
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.preference.ready && !widget.preference.busy) {
+      unawaited(widget.preference.load());
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _focus[widget.preference.selection ?? AppAppearance.system]!
+            .requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final node in _focus.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  KeyEventResult _key(AppAppearance mode, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final step = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowDown || LogicalKeyboardKey.arrowRight => 1,
+      LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowLeft => -1,
+      _ => 0,
+    };
+    if (step == 0) return KeyEventResult.ignored;
+    if (!widget.preference.busy && widget.preference.ready) {
+      final next = AppAppearance
+          .values[(mode.index + step) % AppAppearance.values.length];
+      _focus[next]!.requestFocus();
+      unawaited(widget.preference.set(next));
+    }
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _select(AppAppearance mode) async {
+    final confirmed = await widget.preference.set(mode);
+    if (mounted && confirmed) widget.onSelected();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.preference,
+    builder: (context, _) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Applies to this app on this device.',
+          style: context.type.callout.copyWith(
+            color: context.colors.inkSecondary,
+          ),
+        ),
+        const SizedBox(height: VaultSheetTokens.titleGap),
+        _Section(
+          children: [
+            for (final mode in AppAppearance.values)
+              MergeSemantics(
+                child: Semantics(
+                  checked: widget.preference.selection == mode,
+                  inMutuallyExclusiveGroup: true,
+                  child: Focus(
+                    canRequestFocus: false,
+                    onKeyEvent: (_, event) => _key(mode, event),
+                    child: _Row(
+                      focusNode: _focus[mode],
+                      title: mode.label,
+                      value: widget.preference.selection == mode
+                          ? 'Selected'
+                          : null,
+                      identifier: 'vault.settings.theme.${mode.name}',
+                      chevron: false,
+                      onPressed:
+                          widget.preference.busy || !widget.preference.ready
+                          ? null
+                          : () => unawaited(_select(mode)),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (widget.preference.failure != null) ...[
+          const SizedBox(height: VaultSheetTokens.titleGap),
+          const _PreferenceNotice(
+            text: 'Couldn’t confirm the change. Check the setting again.',
+          ),
+          VaultButton(
+            label: ShellCopy.checkSettingAgain,
+            onPressed: widget.preference.busy
+                ? null
+                : () => unawaited(widget.preference.load()),
+          ),
+        ],
+      ],
+    ),
+  );
+}
 
 class _AutoLockSettings extends StatefulWidget {
   const _AutoLockSettings({required this.controller});
@@ -1256,8 +1414,10 @@ class _Row extends StatelessWidget {
     this.onDisabledPressed,
     this.disabledReason,
     this.valueIdentity,
+    this.focusNode,
   });
   final String title;
+  final FocusNode? focusNode;
   final String? identifier;
   final IconData? icon;
   final String? value;
@@ -1332,6 +1492,7 @@ class _Row extends StatelessWidget {
     final t = context.type;
     return Pressable(
       identifier: controlIdentifier,
+      focusNode: focusNode,
       semanticLabel: value == null ? title : '$title, $value',
       scale: 1,
       onPressed: onPressed,

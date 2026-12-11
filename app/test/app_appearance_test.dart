@@ -1,5 +1,7 @@
 import 'support/credential_terminal_fixture.dart';
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,24 +14,16 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'support/custody_fakes.dart';
 
 void main() {
-  testWidgets('app follows OS appearance without reading a stored override', (
+  testWidgets('the first owned frame waits for the persisted theme reply', (
     tester,
   ) async {
-    const channel = MethodChannel('com.keplr.vizor.vault/native');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final reply = Completer<Object?>();
+    const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final appearanceCalls = <String>[];
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'appAppearanceRead' ||
-          call.method == 'appAppearanceWrite') {
-        appearanceCalls.add(call.method);
-        return {'version': 1, 'theme': 'dark'};
-      }
-      throw MissingPluginException(call.method);
-    });
+    messenger.setMockMethodCallHandler(channel, (_) => reply.future);
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
     final signer = VaultController(CustodyObservationNative());
     addTearDown(signer.dispose);
     await tester.pumpWidget(
@@ -43,16 +37,72 @@ void main() {
       ),
     );
     await tester.pump();
-    Brightness renderedBrightness() =>
-        Theme.of(tester.element(find.byType(ProductShell))).brightness;
-    expect(renderedBrightness(), Brightness.light);
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    expect(tester.binding.sendFramesToEngine, isFalse);
+    reply.complete({'version': 1, 'theme': 'dark'});
     await tester.pumpAndSettle();
-    expect(renderedBrightness(), Brightness.dark);
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
-    await tester.pumpAndSettle();
-    expect(renderedBrightness(), Brightness.light);
-    expect(appearanceCalls, isEmpty);
+    expect(tester.binding.sendFramesToEngine, isTrue);
+    expect(
+      Theme.of(tester.element(find.byType(ProductShell))).brightness,
+      Brightness.dark,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+    await tester.pump(const Duration(seconds: 2));
   });
+
+  for (final selection in ['system', 'light', 'dark']) {
+    testWidgets(
+      'app loads $selection before following or overriding OS appearance',
+      (tester) async {
+        const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final appearanceCalls = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'appAppearanceRead') {
+            appearanceCalls.add(call.method);
+            return {'version': 1, 'theme': selection};
+          }
+          throw MissingPluginException(call.method);
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+        tester.platformDispatcher.platformBrightnessTestValue =
+            Brightness.light;
+        final signer = VaultController(CustodyObservationNative());
+        addTearDown(signer.dispose);
+        await tester.pumpWidget(
+          VaultApp(
+            credentialClient: appCredentialClient(),
+            controller: signer,
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: RecoveryProfile.androidStrongBox.wireId,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        Brightness renderedBrightness() =>
+            Theme.of(tester.element(find.byType(ProductShell))).brightness;
+        for (final os in [
+          Brightness.light,
+          Brightness.dark,
+          Brightness.light,
+        ]) {
+          tester.platformDispatcher.platformBrightnessTestValue = os;
+          await tester.pumpAndSettle();
+          expect(
+            renderedBrightness(),
+            selection == 'system'
+                ? os
+                : selection == 'dark'
+                ? Brightness.dark
+                : Brightness.light,
+          );
+        }
+        expect(appearanceCalls, ['appAppearanceRead']);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 }

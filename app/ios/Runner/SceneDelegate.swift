@@ -34,6 +34,7 @@ class SceneDelegate: FlutterSceneDelegate {
   override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                       options connectionOptions: UIScene.ConnectionOptions) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
+    if let window { AppThemePreferences.shared.register(window) }
     window?.backgroundColor = IOSRecoveryStyle.ground
     // App-wide from launch, like Android FLAG_SECURE. Until the window is
     // hosted this reports pending and activation retries it. The simulator

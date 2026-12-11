@@ -317,6 +317,8 @@ radius and a 3-point stroke.
   Give each Pressable its own semantics boundary so its label and action do
   not become a page or sheet action. Preserve the visible name, identifier,
   enabled/tap state, checked/selected role and enclosing MergeSemantics group.
+  A choice group may pass an owned focus node to Pressable for keyboard
+  traversal while retaining the shared focus highlight and activation.
   Pass checkbox identifiers into ConfirmRow so its name, checked state and
   action share the identified node; preserve separate screen/content owners.
 - **Grouped rows.** Use a leading section label, a grouped card and dividers

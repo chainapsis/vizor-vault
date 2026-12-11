@@ -6,11 +6,14 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 
-/** Live system appearance helpers; never opens storage custody or a native owner. */
+/** Public app appearance; never opens storage custody or a native owner. */
 internal object AppAppearance {
-    fun isDark(context: Context): Boolean =
-        context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+    fun isDark(context: Context): Boolean = when (AppThemePreferences.read(context)) {
+        AppTheme.DARK -> true
+        AppTheme.LIGHT -> false
+        AppTheme.SYSTEM -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES
+    }
 
     fun themedContext(base: Context): Context = base
 

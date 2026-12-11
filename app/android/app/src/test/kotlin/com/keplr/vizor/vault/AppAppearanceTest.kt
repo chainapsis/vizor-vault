@@ -20,6 +20,45 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31, 35])
 class AppAppearanceTest {
+    @Test fun existingPrivacyCoverRepaintsWithTheAppPreference() = withActivity { activity ->
+        val preferences = activity.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
+        val cover = nativeVizorPrivacyCover(activity)
+        try {
+            for (theme in listOf(AppTheme.DARK, AppTheme.LIGHT)) {
+                AppThemePreferences.write(activity, theme)
+                refreshNativeAppearanceTree(cover)
+                assertEquals(Color.parseColor(if (theme == AppTheme.DARK) "#1B1F1F" else "#F7F7F7"),
+                    (cover.background as ColorDrawable).color)
+                assertTrue(cover.isClickable)
+                assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+                    cover.importantForAccessibility)
+            }
+        } finally { preferences.edit().clear().commit() }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun appWidePreferenceControlsAppearanceBeforeTheFirstWindow() = withActivity { activity ->
+        val preferences = activity.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
+        try {
+            for (case in listOf(
+                AppearanceCase("dark", Configuration.UI_MODE_NIGHT_NO, true, "#1B1F1F"),
+                AppearanceCase("light", Configuration.UI_MODE_NIGHT_YES, false, "#F7F7F7"),
+            )) {
+                assertTrue(preferences.edit().putString("theme", case.saved).commit())
+                val configuration = Configuration(activity.resources.configuration).apply {
+                    uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or case.night
+                }
+                activity.resources.updateConfiguration(configuration, activity.resources.displayMetrics)
+                assertEquals(case.expectedDark, AppAppearance.isDark(activity))
+                AppAppearance.applyWindowBackground(activity)
+                assertEquals(Color.parseColor(case.color),
+                    (activity.window.decorView.background as ColorDrawable).color)
+            }
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
     private fun withActivity(block: (Activity) -> Unit) {
         val owner = Robolectric.buildActivity(Activity::class.java).setup()
         try { block(owner.get()) } finally { owner.pause().stop().destroy() }
