@@ -10,6 +10,28 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class PresentationPreferencesTest {
+    @Test fun displayProjectionRequiresExactSessionAndCanonicalViewingGeneration() {
+        val source = mapOf("version" to 2, "session" to "0100000000000000", "viewingGeneration" to "18446744073709551615")
+        val valid = PresentationRequest.displayIdentity(source)!!
+        assertArrayEquals(byteArrayOf(1, 0, 0, 0, 0, 0, 0, 0), valid.first)
+        assertEquals(ULong.MAX_VALUE, valid.second)
+        assertNull(PresentationRequest.displayIdentity(source - "viewingGeneration"))
+        for (invalid in listOf("0", "01", "+1", "-1", "18446744073709551616", "1\n", 1, true)) {
+            assertNull(PresentationRequest.displayIdentity(source + ("viewingGeneration" to invalid)))
+        }
+        assertNull(PresentationRequest.displayIdentity(source + ("hidden" to true)))
+    }
+    @Test fun displayProjectionDecodesOnlyCanonicalIdAndBoundedAvatar() {
+        val valid = "3BBB E910".encodeToByteArray() + byteArrayOf(15)
+        assertEquals("3BBB E910" to 15, WalletPresentation.decodeDisplayIdentity(valid))
+        val malformed = listOf(valid.dropLast(1).toByteArray(), valid + byteArrayOf(0),
+            valid.copyOf().also { it[4] = 0 }, valid.copyOf().also { it[0] = 'g'.code.toByte() },
+            valid.copyOf().also { it[0] = 'b'.code.toByte() }, valid.copyOf().also { it[9] = 0 },
+            valid.copyOf().also { it[9] = 16 })
+        for (bytes in malformed) assertThrows(VaultFailure::class.java) {
+            WalletPresentation.decodeDisplayIdentity(bytes)
+        }
+    }
     @Test fun lockPaintFlagIsOptionalPublicBooleanAndHasNoOtherFields() {
         assertEquals(false, PresentationRequest.lockWallet(mapOf("version" to 1)))
         for (painted in listOf(false, true))

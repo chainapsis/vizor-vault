@@ -605,6 +605,14 @@ enum IOSPresentationRequest {
     else { return nil }
     return IOSWalletSelectionSession(wire: wire)
   }
+  static func selectedDisplayIdentity(_ value: Any?) -> (IOSWalletSelectionSession, UInt64)? {
+    guard var source = value as? [String: Any],
+          Set(source.keys) == ["version", "session", "viewingGeneration"],
+          let wire = source.removeValue(forKey: "viewingGeneration") as? String,
+          wire.utf8.count <= 20, let generation = UInt64(wire), generation > 0,
+          String(generation) == wire, let session = selectedSummary(source) else { return nil }
+    return (session, generation)
+  }
 
   static func beginQR(_ value: Any?) -> (String, Bool)? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "id", "boostBrightness"],

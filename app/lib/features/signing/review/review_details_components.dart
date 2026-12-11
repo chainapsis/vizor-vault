@@ -2,12 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/screen_copy.dart';
-import '../../../core/copy/model_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/widgets/vault_components.dart';
-import '../../wallet/widgets/passphrase_wallet_badge.dart';
+import '../../../core/design/widgets/vault_identity.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/theme/tokens.dart';
@@ -153,9 +152,7 @@ class ReviewSigningAccountFacts extends StatelessWidget {
             valueChild: Align(
               alignment: stacked ? Alignment.centerLeft : Alignment.centerRight,
               child: ReviewSigningAccountValue(
-                accountLabel: isPassphraseWallet
-                    ? ModelCopy.account0
-                    : accountLabel,
+                accountLabel: accountLabel,
                 isPassphraseWallet: isPassphraseWallet,
                 alignment: stacked ? WrapAlignment.start : WrapAlignment.end,
               ),
@@ -179,26 +176,10 @@ class ReviewSigningAccountValue extends StatelessWidget {
   final String accountLabel;
   final bool isPassphraseWallet;
   @override
-  Widget build(BuildContext context) => Wrap(
-    alignment: alignment,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: VaultSpacing.xs,
-    runSpacing: VaultSpacing.xxs,
-    children: [
-      Text(
-        key: const ValueKey('review-route-source-icon'),
-        accountLabel,
-        textAlign: alignment == WrapAlignment.end
-            ? TextAlign.end
-            : TextAlign.start,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: Theme.of(context).colorScheme.onSurface,
-          fontSize: 16,
-          height: 22 / 16,
-        ),
-      ),
-      if (isPassphraseWallet) const PassphraseWalletBadge(),
-    ],
+  Widget build(BuildContext context) => VaultIdentityValue(
+    key: const ValueKey('review-route-source-icon'),
+    fallbackName: accountLabel,
+    alignEnd: alignment == WrapAlignment.end,
   );
 }
 

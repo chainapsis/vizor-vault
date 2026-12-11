@@ -75,6 +75,14 @@ internal object PresentationRequest {
     fun sessionBytes(value: String): ByteArray? = value.takeIf(sessionPattern::matches)?.let { hex ->
         ByteArray(8) { index -> hex.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
     }
+    fun displayIdentity(arguments: Any?): Pair<ByteArray, ULong>? {
+        val source = arguments as? Map<*, *> ?: return null
+        val session = session(source, setOf("version", "session", "viewingGeneration")) ?: return null
+        val wire = source["viewingGeneration"] as? String ?: return null
+        if (wire.length !in 1..20) return null
+        val generation = wire.toULongOrNull()?.takeIf { it > 0uL && it.toString() == wire } ?: return null
+        return (sessionBytes(session) ?: return null) to generation
+    }
 
     fun beginQr(arguments: Any?): Pair<String, Boolean>? {
         val source = arguments as? Map<*, *> ?: return null

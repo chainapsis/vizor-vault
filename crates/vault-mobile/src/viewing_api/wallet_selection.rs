@@ -753,6 +753,47 @@ pub(crate) fn selected_wallet_summary(expected: &[u8]) -> Result<[u8; 2], MultiW
     Ok([wallet.selection().slot() + 1, wallet.occupied_count()])
 }
 
+/// Display-only projection of the currently selected viewing account. Neither
+/// the commitment nor its digest crosses the ABI. This grants no private work.
+pub(crate) fn selected_display_identity(
+    expected: &[u8],
+    generation: &[u8],
+) -> Result<[u8; 10], MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if expected != owner.wallet_epoch.to_le_bytes()
+        || generation != owner.generation.to_le_bytes()
+        || selection_mutation_pending(&owner)
+        || owner.wallet.is_none()
+    {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let identity = selected_identity(&owner).ok_or(MultiWalletError::StaleSelection)?;
+    Ok(display_identity(
+        identity
+            .signing_account()
+            .account_context()
+            .account_commitment()
+            .as_bytes(),
+    ))
+}
+
+fn display_identity(commitment: &[u8; 32]) -> [u8; 10] {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::new()
+        .chain_update(b"vizor-vault/display-identity/v1\0")
+        .chain_update(commitment)
+        .finalize();
+    let mut projection = [b' '; 10];
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for (i, byte) in digest[..4].iter().enumerate() {
+        let offset = i * 2 + usize::from(i >= 2);
+        projection[offset] = HEX[(byte >> 4) as usize];
+        projection[offset + 1] = HEX[(byte & 15) as usize];
+    }
+    projection[9] = digest[0] % 15 + 1;
+    projection
+}
+
 pub(crate) fn begin_presentation_action(expected: &[u8]) -> Result<WalletAction, MultiWalletError> {
     let action = begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
     if expected != action.epoch.to_le_bytes() {
@@ -944,6 +985,30 @@ mod tests {
     use super::*;
     use vault_store::multi_wallet::{AttemptBudget, AttemptKind, Clock, RootRecord};
 
+    #[test]
+    fn display_identity_is_deterministic_domain_separated_and_bounded() {
+        use sha2::{Digest, Sha256};
+        let commitment = std::array::from_fn(|i| i as u8);
+        let projection = display_identity(&commitment);
+        assert_eq!(&projection[..9], b"3BBB E910");
+        assert_eq!(projection[9], 15);
+        assert_eq!(projection, display_identity(&commitment));
+        let plain_hash = Sha256::digest(commitment);
+        assert_ne!(&projection[..4], &plain_hash[..4]);
+        assert_ne!(projection, display_identity(&[0; 32]));
+        assert!(
+            projection[..9]
+                .iter()
+                .enumerate()
+                .all(|(i, byte)| if i == 4 {
+                    *byte == b' '
+                } else {
+                    byte.is_ascii_digit() || (b'A'..=b'F').contains(byte)
+                })
+        );
+        assert!((1..=15).contains(&projection[9]));
+    }
+
     fn clock(ms: u64) -> Clock {
         Clock {
             boot: [1; 16],
@@ -1015,14 +1080,30 @@ mod tests {
         };
         let first = select(b"123456", 2);
         assert_eq!(selected_wallet_summary(&first), Ok([1, 2]));
+        let first_generation = healthy_lock().unwrap().generation.to_le_bytes();
+        let first_display = selected_display_identity(&first, &first_generation).unwrap();
         assert_eq!(lock(), VaultNativeStatus::Ok);
+        assert!(selected_display_identity(&first, &first_generation).is_err());
         let other = select(b"234567", 3);
+        let other_generation = healthy_lock().unwrap().generation.to_le_bytes();
         assert_eq!(selected_wallet_summary(&other), Ok([2, 2]));
+        // Both fixture slots restore the same public words: identity follows
+        // the key, not a slot, credential or selection generation.
+        assert_eq!(
+            selected_display_identity(&other, &other_generation).unwrap(),
+            first_display
+        );
+        assert!(selected_display_identity(&first, &first_generation).is_err());
         assert!(selected_wallet_summary(&first).is_err());
         assert_eq!(lock(), VaultNativeStatus::Ok);
         let reopened = select(b"123456", 4);
+        let reopened_generation = healthy_lock().unwrap().generation.to_le_bytes();
         assert_ne!(first, reopened);
         assert_eq!(selected_wallet_summary(&reopened), Ok([1, 2]));
+        assert_eq!(
+            selected_display_identity(&reopened, &reopened_generation).unwrap(),
+            first_display
+        );
         assert!(selected_wallet_summary(&other).is_err());
         assert_eq!(lock(), VaultNativeStatus::Ok);
     }

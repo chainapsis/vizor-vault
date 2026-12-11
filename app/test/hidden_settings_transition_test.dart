@@ -83,7 +83,6 @@ void main() {
 
         Future<void> frames(String phase, {bool hidden = false}) async {
           final pictures = <ui.Image>[];
-          double? previousOpacity;
           for (var ms = 0; ms <= 224; ms += 16) {
             await tester.pump(Duration(milliseconds: ms == 0 ? 0 : 16));
             expect(
@@ -100,15 +99,8 @@ void main() {
               tester.getRect(vaultControl(VaultSemanticIds.settingsName)),
               profileBounds,
             );
-            if (hidden) expect(find.text('Close hidden vault'), findsOneWidget);
-            final opacity = alpha(tester, find.text('Show secret passphrase'));
-            if (phase == 'closing') {
-              expect(opacity, closeTo(.4, .001));
-            } else if (phase == 'base-adopted') {
-              expect(opacity, greaterThanOrEqualTo(previousOpacity ?? .4));
-              if (ms == 16) expect(opacity, lessThan(1));
-              previousOpacity = opacity;
-            }
+            expect(find.text('Open with extra word'), findsOneWidget);
+            expect(alpha(tester, find.text('Show secret passphrase')), 1);
             if (_capture.isNotEmpty) {
               await tester.runAsync(() async {
                 final render =

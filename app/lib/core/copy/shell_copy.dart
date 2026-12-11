@@ -72,8 +72,8 @@ abstract final class ShellCopy {
   static const couldnTLoadTapToRetry = 'Couldn’t load. Tap to retry.';
   static const protection = 'Protection';
   static const checkSettingAgain = 'Check setting again';
-  static const closePassphraseWallet = 'Close hidden vault';
-  static const openAPassphraseWallet = 'Open hidden vault';
+  static const closePassphraseWallet = 'Open with extra word';
+  static const openAPassphraseWallet = 'Open with extra word';
   static const unavailable = 'Unavailable';
   static const physicallyChecked = 'Physically checked';
   static const checkedByTheApp = 'Checked by the app';

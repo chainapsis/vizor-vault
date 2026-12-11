@@ -64,27 +64,9 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
     builder: (context, _) {
       if (!_current) return const SizedBox.shrink();
       if (_failed) {
-        void close() => Navigator.of(context).pop();
-        return Semantics(
-          identifier: VaultSemanticIds.screenSecurityLog,
-          container: true,
-          child: VaultResult(
-            variant: VaultResultVariant.retry,
-            title: ScreenCopy.securityLogCouldNotBeLoaded,
-            detail: 'Local events only. No amounts or addresses stored.',
-            onClose: close,
-            primaryAction: VaultResultAction(
-              label: ScreenCopy.tryAgain,
-              onPressed: _read,
-            ),
-            secondaryActions: [
-              VaultResultAction(
-                label: ScreenCopy.close,
-                onPressed: close,
-                identifier: VaultSemanticIds.actionPageClose,
-              ),
-            ],
-          ),
+        return SecurityLogFailure(
+          onClose: () => Navigator.of(context).pop(),
+          onRetry: _read,
         );
       }
       return Semantics(
@@ -125,6 +107,39 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
         ),
       );
     },
+  );
+}
+
+/// Shared error presentation for opening or reading the existing log.
+class SecurityLogFailure extends StatelessWidget {
+  const SecurityLogFailure({
+    super.key,
+    required this.onClose,
+    required this.onRetry,
+  });
+  final VoidCallback onClose, onRetry;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    identifier: VaultSemanticIds.screenSecurityLog,
+    container: true,
+    child: VaultResult(
+      variant: VaultResultVariant.retry,
+      title: ScreenCopy.securityLogCouldNotBeLoaded,
+      detail: 'Local events only. No amounts or addresses stored.',
+      onClose: onClose,
+      primaryAction: VaultResultAction(
+        label: ScreenCopy.tryAgain,
+        onPressed: onRetry,
+      ),
+      secondaryActions: [
+        VaultResultAction(
+          label: ScreenCopy.close,
+          onPressed: onClose,
+          identifier: VaultSemanticIds.actionPageClose,
+        ),
+      ],
+    ),
   );
 }
 

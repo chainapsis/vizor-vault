@@ -134,7 +134,7 @@ void main() {
       final source = fixture();
       final display = AccountDisplay.fromNative(
         source,
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+        lifetime: const UntimedQrLifetime(),
       );
       final account = RecordingAccountService()..onReveal = () async => display;
       final signer = VaultController(CustodyObservationNative());
@@ -210,7 +210,7 @@ void main() {
       final source = fixture();
       final display = AccountDisplay.fromNative(
         source,
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+        lifetime: const UntimedQrLifetime(),
       );
       addTearDown(display.close);
       final key = GlobalKey();
@@ -282,7 +282,7 @@ void main() {
           final account = RecordingAccountService();
           final display = AccountDisplay.fromNative(
             fixture(),
-            lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+            lifetime: const UntimedQrLifetime(),
           );
           account.onReveal = () async => display;
           final signer = VaultController(CustodyObservationNative());

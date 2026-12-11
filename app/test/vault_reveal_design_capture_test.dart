@@ -60,7 +60,7 @@ void main() {
         final account = RecordingAccountService();
         account.onReveal = () async => AccountDisplay.fromNative(
           fixture(),
-          lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+          lifetime: const UntimedQrLifetime(),
         );
         final presentation = _Presentation();
         if (scene == 'account-preparing') {

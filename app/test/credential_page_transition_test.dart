@@ -136,8 +136,7 @@ class _Rig {
   }) {
     context = CredentialContext(
       flow,
-      hiddenVault: hidden,
-      vault: CredentialVaultLabel('Public vault', 1),
+      vault: CredentialVaultLabel(hidden ? 'Vault' : 'Public vault', 1),
       signing: flow == CredentialFlow.signing
           ? const CredentialSigningHeader.request()
           : null,

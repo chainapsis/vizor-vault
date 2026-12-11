@@ -92,7 +92,11 @@ class _RecordingSecurityLog implements SecurityLogClient {
 const _groups = <String, List<(String, String, IconData?)>>{
   'Vault': [
     ('Show secret passphrase', VaultSemanticIds.phraseEntry, VaultIcons.key),
-    ('Open hidden vault', VaultSemanticIds.passphraseEntry, null),
+    (
+      'Open with extra word',
+      VaultSemanticIds.passphraseEntry,
+      VaultIcons.layers,
+    ),
     ('Add another vault', VaultSemanticIds.settingsAddWallet, VaultIcons.add),
     ('Lock Vizor Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
   ],
@@ -117,8 +121,9 @@ const _groups = <String, List<(String, String, IconData?)>>{
   ],
 };
 
-Finder _section(String title) =>
-    find.ancestor(of: find.text(title), matching: find.byType(Column)).first;
+Finder _section(String title) => find
+    .ancestor(of: find.text(title).last, matching: find.byType(Column))
+    .first;
 
 Future<GlobalKey> _mount(
   WidgetTester tester,
@@ -178,11 +183,11 @@ Future<GlobalKey> _mount(
 
 Future<void> _show(WidgetTester tester, String label) async {
   await tester.scrollUntilVisible(
-    find.text(label),
+    find.text(label).last,
     180,
     scrollable: find.byType(Scrollable).first,
   );
-  await tester.ensureVisible(find.text(label));
+  await tester.ensureVisible(find.text(label).last);
   await tester.pumpAndSettle();
 }
 
@@ -311,28 +316,18 @@ void main() {
                 of: row,
                 matching: find.text(expected),
               );
-              expect(value, findsOneWidget);
-              final text = tester.widget<Text>(value);
-              expect(text.maxLines, isNull);
-              expect(text.overflow, isNot(TextOverflow.ellipsis));
-              if (scale == 1 && platform == TargetPlatform.android) {
-                final title = find.descendant(
-                  of: row,
-                  matching: find.text(
-                    id == VaultSemanticIds.settingsUnlockMethod
-                        ? 'Unlock method'
-                        : 'Ask before signing',
-                  ),
-                );
-                expect(
-                  tester.getRect(title).height,
-                  lessThanOrEqualTo(24),
-                  reason:
-                      'At standard text size the value wraps before the title',
-                );
-              }
+              expect(value, findsNothing);
+              final title = find.descendant(
+                of: row,
+                matching: find.text(
+                  id == VaultSemanticIds.settingsUnlockMethod
+                      ? 'Unlock method'
+                      : 'Ask before signing',
+                ),
+              );
+              expect(title, findsOneWidget);
               expect(
-                tester.getRect(value).width,
+                tester.getRect(title).width,
                 lessThanOrEqualTo(tester.getRect(row).width),
               );
               expect(tester.takeException(), isNull);
@@ -453,7 +448,6 @@ void main() {
       testWidgets(
         'every Settings row admits or dims hidden=$hidden online=$online',
         (tester) async {
-          const hiddenReason = 'Close the hidden vault first';
           final service = ConnectionFake();
           if (online) {
             service.result = const ConnectionObservation(
@@ -535,15 +529,10 @@ void main() {
           );
           final semantics = tester.ensureSemantics();
           final blocked = <String>{
-            if (online) VaultSemanticIds.settingsConnectWallet,
-            if (online || hidden) VaultSemanticIds.phraseEntry,
-            if (online && !hidden) VaultSemanticIds.passphraseEntry,
-            if (hidden) ...[
-              VaultSemanticIds.settingsUnlockMethod,
-              VaultSemanticIds.settingsSigning,
-              VaultSemanticIds.settingsSecurityLog,
-              VaultSemanticIds.retirementEntry,
-              VaultSemanticIds.settingsTestnet,
+            if (online) ...[
+              VaultSemanticIds.settingsConnectWallet,
+              VaultSemanticIds.phraseEntry,
+              VaultSemanticIds.passphraseEntry,
             ],
           };
           const allRows = [
@@ -586,6 +575,7 @@ void main() {
                 expect(dim, findsOneWidget, reason: '$id must look disabled');
               }
               if (hidden &&
+                  !blocked.contains(id) &&
                   [
                     VaultSemanticIds.phraseEntry,
                     VaultSemanticIds.settingsUnlockMethod,
@@ -594,42 +584,42 @@ void main() {
                     VaultSemanticIds.retirementEntry,
                     VaultSemanticIds.settingsTestnet,
                   ].contains(id)) {
-                expect(data.hint, hiddenReason);
+                expect(data.hint, isEmpty);
                 await tester.tap(row);
                 await tester.pump();
                 await tester.pump();
                 await tester.pump(const Duration(milliseconds: 400));
-                expect(find.text(hiddenReason), findsOneWidget);
-                expect(find.byType(BottomSheet), findsNothing);
+                expect(
+                  find.text('Not available in this vault'),
+                  findsOneWidget,
+                );
+                expect(find.byType(BottomSheet), findsOneWidget);
+                await tester.tap(find.text('Done'));
+                await tester.pumpAndSettle();
                 await tester.pump(const Duration(seconds: 5));
                 await tester.pump(const Duration(milliseconds: 250));
               }
             }
             expect(find.textContaining('Restarts on Mainnet'), findsNothing);
             if (hidden) {
-              expect(
-                find.ancestor(
-                  of: find.textContaining('Removes only'),
-                  matching: find.byWidgetPredicate(
-                    (w) => w is AnimatedOpacity && w.opacity == 0,
-                  ),
-                ),
-                findsOneWidget,
-              );
-              expect(reads, (0, 0, 0));
+              expect(find.textContaining('Removes only'), findsNothing);
+              expect(reads, (1, 0, 0));
               expect(app.canViewRecoveryWords, isFalse);
               app.openPhraseView();
               await app.launchPhraseView();
-              expect(await app.readVaultUnlockSettings(), isNull);
+              expect(await app.readVaultUnlockSettings(), vault.unlockSettings);
               expect(await app.readVaultSigningSettings(), isNull);
               expect(app.securityLogSession, isNull);
               app.openRetirement();
               expect(app.stage, AppStage.shell);
-              expect((
-                vault.unlockSettingsReads,
-                vault.signingSettingsReads,
-                log.reads,
-              ), reads);
+              expect(
+                (
+                  vault.unlockSettingsReads,
+                  vault.signingSettingsReads,
+                  log.reads,
+                ),
+                (reads.$1 + 1, reads.$2, reads.$3),
+              );
               for (final id in [
                 VaultSemanticIds.settingsUnlockMethod,
                 VaultSemanticIds.settingsSigning,
@@ -846,7 +836,7 @@ void main() {
             }
           }
           if (!failRead) {
-            expect(find.text('PIN, then Face ID'), findsOneWidget);
+            expect(find.text('PIN, then Face ID'), findsNothing);
             expect(find.text('v0.1.0'), findsOneWidget);
           }
           final about = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
@@ -893,7 +883,7 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.actionBack));
             await tester.pumpAndSettle();
-            expect(find.text('PIN, then Face ID'), findsOneWidget);
+            expect(find.text('PIN, then Face ID'), findsNothing);
           }
           app.onLifecycle(AppLifecycleState.paused);
           expect(tester.takeException(), isNull);
@@ -1112,6 +1102,20 @@ void main() {
             final title = tester.getRect(
               find.descendant(of: row, matching: find.text(label)),
             );
+            if (id == VaultSemanticIds.settingsUnlockMethod) {
+              expect(
+                find.descendant(of: row, matching: find.text(value)),
+                findsNothing,
+              );
+              expect(
+                find.descendant(
+                  of: row,
+                  matching: find.byIcon(VaultIcons.chevronRight),
+                ),
+                findsOneWidget,
+              );
+              continue;
+            }
             final fact = tester.getRect(
               find.descendant(of: row, matching: find.text(value)),
             );
@@ -1511,16 +1515,7 @@ void main() {
           );
           expect(tester.getTopLeft(control).dy, greaterThanOrEqualTo(bottom));
           bottom = tester.getBottomLeft(control).dy;
-          if (id == VaultSemanticIds.passphraseEntry) {
-            final icon = find.descendant(
-              of: control,
-              matching: find.byType(VaultIcon),
-            );
-            expect(
-              tester.widget<VaultIcon>(icon).glyph,
-              VaultGlyph.hiddenVaultClosed,
-            );
-          } else if (glyph != null) {
+          if (glyph != null) {
             expect(
               find.descendant(of: control, matching: find.byIcon(glyph)),
               findsOneWidget,
@@ -1795,7 +1790,7 @@ void main() {
               );
               await tester.pumpAndSettle();
               expect(
-                find.text('Close hidden vault').hitTestable(),
+                find.text('Open with extra word').hitTestable(),
                 findsOneWidget,
               );
               expect(find.text('Close now'), findsNothing);
