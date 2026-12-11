@@ -28,7 +28,7 @@ class UnifiedScanContractTest {
             .exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, failure.code)
         assertTrue(packet.all { it == 0.toByte() })
-        for (status in listOf(24, 25, 32)) {
+        for (status in listOf(24, 25, 33)) {
             val unknown = ByteBuffer.allocate(56).putInt(status).array()
             assertEquals(VaultFailureCode.STORAGE, (runCatching {
                 UnifiedRoundAdoption.consume(unknown, AndroidQrLifetime.Untimed, 10)

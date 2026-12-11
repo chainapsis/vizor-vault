@@ -47,6 +47,7 @@ const _stableErrorCodes = {
   'sapling_new_funds',
   'one_time_address_verification_disabled',
   'pq_transparent_signing_disabled',
+  'pq_transparent_not_owned',
   'consensus_branch_expiry',
   'expiry_out_of_range',
 };

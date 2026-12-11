@@ -1882,6 +1882,7 @@ final class IOSSigningRoundCoordinator {
     case .expiryOutOfRange: return "expiry_out_of_range"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
     case .pqTransparentSigningDisabled: return "pq_transparent_signing_disabled"
+    case .pqTransparentNotOwned: return "pq_transparent_not_owned"
     default: return "native"
     }
   }

@@ -549,7 +549,8 @@ response QR. Other existing local refusals remain `InvalidInput`,
 local UI statuses, not wire messages. `PqTransparentSigningDisabled` (`31`) is
 the refusal of a post-quantum request while its
 [setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
-is off.
+is off. `PqTransparentNotOwned` (`32`) is the refusal at signing when the seed
+does not own a claimed post-quantum key.
 
 Account and request admission supports account index 0 only. Shielded and
 transparent ownership is re-derived from the selected account. Transparent

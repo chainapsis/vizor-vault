@@ -31,6 +31,7 @@ import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/qr/widgets/lazy_qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../review/payment_details_screen.dart';
+import '../review/pq_transparent_details_screen.dart';
 import '../review/pq_transparent_review.dart';
 import '../review/round_details_screen.dart';
 import '../review/payment_collection_review.dart';
@@ -829,6 +830,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ? specialReview.title
                 : pqKeys != null
                 ? ScreenCopy.sharePublicKeys
+                : pqTransparent != null
+                ? (!pqTransparent.isMove
+                      ? ScreenCopy.sendFromQuantumStorage
+                      : pqTransparent.isMoveOut
+                      ? ScreenCopy.withdrawFromQuantumStorage
+                      : ScreenCopy.moveToQuantumStorage)
                 : collection != null
                 ? collection.title(roundReview!)
                 : votingRound != null
@@ -1240,11 +1247,25 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                           else if (pqTransparent != null)
                                             PqTransparentReview(
                                               review: pqTransparent,
-                                              walletName: _reviewWalletName,
                                               isPassphraseWallet:
                                                   widget.isPassphraseWallet,
                                               connectionWarning:
                                                   widget.connectionWarning,
+                                              onOpenDetails: () => unawaited(
+                                                _openBoundReviewPage(
+                                                  frozen,
+                                                  (
+                                                    back,
+                                                  ) => PqTransparentDetailsScreen(
+                                                    review: pqTransparent,
+                                                    walletName:
+                                                        _reviewWalletName,
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
+                                                    onBack: back,
+                                                  ),
+                                                ),
+                                              ),
                                             )
                                           else if (pqKeys != null)
                                             PqKeysReview(
@@ -1700,6 +1721,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.wrongNetworkMessage,
       SharedRequestController.bindingMismatchMessage,
       SharedRequestController.signingFailedMessage,
+      SharedRequestController.quantumStorageNotOwnedMessage,
       SharedRequestController.publicKeysNotSharedMessage,
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
@@ -1773,6 +1795,12 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   }
   if (message == SharedRequestController.signingFailedMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestSigningFailed);
+  }
+  if (message == SharedRequestController.quantumStorageNotOwnedMessage) {
+    return (
+      icon: VaultGlyph.poolQuantumSafe,
+      title: ScreenCopy.quantumStorageNotOwnedTitle,
+    );
   }
   if (message == SharedRequestController.resourceLimitMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestExceedsLimits);

@@ -1078,6 +1078,44 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parse(["members": [member]], purpose: "payment"))
   }
 
+  func testAQuantumStorageKeyTheSeedDoesNotOwnEndsTheRoundWithItsCause() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      let aliases = ["1", "2", "3"].map { String(repeating: $0, count: 64) }
+      var nextAlias = 0
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
+      var finishCompletion: ((Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void)?
+      var events: [[String: Any]] = []
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let held = roundReview(operationId: String(repeating: "ab", count: 32), roundIndex: 0)
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        now: { 100 }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
+        review: { _, _, _, completion in completion(.success((held, self.roundLifetime(now: 100)))) },
+        finish: { _, _, _, _, _, _, completion in finishCompletion = completion },
+        redisplay: { _, _, _, _, completion in completion(.failure(.unavailable)) },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
+        concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
+        makeAlias: { defer { nextAlias += 1 }; return aliases[nextAlias] }, event: { events.append($0) }
+      )
+      let scan = try! coordinator.adopt(id: id, begin: roundScan(30), storageOwner: owner).get()
+      _ = coordinator.acceptFrame(roundScan(30, state: 3, unique: 1, expected: 1), handle: scan.handle)
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: scan.handle, result: roundHidden(31), completeCamera: { true }))
+      var reviewed: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: scan.handle) { reviewed = try? $0.get() }
+      acknowledgement?(roundReviewed(32))
+      var failure: IOSVaultFailure?
+      coordinator.finish(id: id, reviewId: reviewed!["reviewId"] as! String,
+        binding: reviewed!["binding"] as! String) { failure = $0.failure }
+      finishCompletion?(.failure(IOSVaultFailure.ownerFailure(32)!))
+      XCTAssertEqual(failure, .pqTransparentNotOwned)
+      XCTAssertEqual(
+        (events.last?["result"] as? [String: Any])?["code"] as? String, "pq_transparent_not_owned")
+      XCTAssertFalse(events.contains { $0["phase"] as? String == "response" })
+    }
+  }
+
   func testOnlyAHeldPublicKeyReviewIsReportedAsOne() {
     onMain {
       let digest = String(repeating: "ab", count: 32)

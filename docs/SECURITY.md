@@ -1054,7 +1054,8 @@ the seed before the review would mean authenticating twice. Instead:
 - The approved review hash commits to the whole request and to each label.
 - Signing, after authentication, repeats every check, requires the same hash,
   and re-derives the key of every spent post-quantum coin and of every claimed
-  output. One false claim refuses the request before any signature exists.
+  output. One false claim refuses the request before any signature exists, with
+  `PqTransparentNotOwned` (`32`), so the screen can name the cause.
 
 So no signature exists for a review that showed a false label. A host can make the
 user approve a request that is then refused; it cannot make the vault sign one whose

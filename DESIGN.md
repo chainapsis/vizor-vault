@@ -381,7 +381,14 @@ radius and a 3-point stroke.
   on the decision review, never in Details. A fact and its warning share one
   card child through ReviewFactWithWarning, so no divider separates them.
   Pool signs use the approved shield-Z
-  and dashed-circle-Z geometry. Collection rows place the pool below the amount.
+  and dashed-circle-Z geometry.
+  A Quantum storage (post-quantum, Testnet only) address card is PayeeCard
+  with `quantumSafe`: the Quantum-Safe pool sign beside "Quantum storage" in
+  primary ink, not the transparent warning ink. Its address and amount are still
+  public on chain; the review's info note under the amount says so. The note at
+  the end that Vault checks the address at signing appears only for Quantum
+  storage outputs claimed as this vault's, since signing checks no others.
+  Collection rows place the pool below the amount.
   A multi-recipient transaction uses Review payment and the recipient-count
   caption. Batch Transaction rows open the shared single-payment review with
   that member's immutable facts and native terminal-change warning flag, then

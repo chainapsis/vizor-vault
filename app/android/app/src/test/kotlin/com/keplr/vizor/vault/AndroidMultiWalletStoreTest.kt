@@ -1203,6 +1203,24 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun aQuantumStorageKeyTheSeedDoesNotOwnKeepsItsCauseAtSigning() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.native.signingStatus = 32
+        val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x44 }, ByteArray(32) { 0x54 }) {}
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+        expect(VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED) {
+            prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
+        }
+        assertEquals(1, fixture.native.roundFinishes)
+        assertEquals("vault_pq_transparent_not_owned",
+            androidVaultChannelCode(VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED))
+        lifetime.cancel(ticket)
+        prepared.close()
+        fixture.close()
+    }
+
     @Test fun accountVerificationUsesKindEightAndTheExactLeaseWithoutReadingSecretMaterial() {
         val fixture = fixture(); fixture.installRootAndDocument()
         val lease = ByteArray(32) { 0x43 }
