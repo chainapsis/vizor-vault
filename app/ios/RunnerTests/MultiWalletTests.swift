@@ -3498,6 +3498,122 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testQueuedForegroundLockRetryIsConsumedOnceBeforeAnotherForegroundRequest() {
+    let firstStarted = expectation(description: "first executor started")
+    let twoExpired = expectation(description: "two requested attempts expired")
+    twoExpired.expectedFulfillmentCount = 2
+    let thirdFinished = expectation(description: "fresh foreground executor finished")
+    let unrequestedAttempt = expectation(description: "expiry cannot request another executor")
+    unrequestedAttempt.isInverted = true
+    let releaseFirst = DispatchSemaphore(value: 0)
+    defer { releaseFirst.signal() }
+    let state = NSLock()
+    var now: TimeInterval = 100
+    var attempts = 0
+    var allowThird = false
+    var completions = 0
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(admission: admission, now: {
+      state.lock(); defer { state.unlock() }; return now
+    })
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: coordinator, admission: admission)
+    bridge.testMultiWalletBackgroundLock = {
+      state.lock()
+      attempts += 1
+      let attempt = attempts
+      let requested = allowThird
+      state.unlock()
+      if attempt == 1 {
+        firstStarted.fulfill()
+        _ = releaseFirst.wait(timeout: .now() + 2)
+        state.lock(); now = 221; state.unlock()
+      } else if attempt == 2 {
+        state.lock(); now = 342; state.unlock()
+      } else if !requested {
+        unrequestedAttempt.fulfill()
+      }
+    }
+    bridge.testMultiWalletBackgroundLockDidFinish = {
+      completions += 1
+      if completions <= 2 { twoExpired.fulfill() }
+      else { thirdFinished.fulfill() }
+    }
+
+    onMain { bridge.resetSensitiveState() }
+    wait(for: [firstStarted], timeout: 1)
+    onMain { bridge.didBecomeActive() }
+    releaseFirst.signal()
+    wait(for: [twoExpired], timeout: 2)
+    wait(for: [unrequestedAttempt], timeout: 0.1)
+    onMain {
+      state.lock(); let count = attempts; allowThird = true; state.unlock()
+      XCTAssertEqual(count, 2)
+      XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending,
+        "Expiry retains the Rust fence until a fresh request completes retirement")
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault)
+      bridge.didBecomeActive()
+    }
+    wait(for: [thirdFinished], timeout: 1)
+    onMain {
+      state.lock(); let count = attempts; state.unlock()
+      XCTAssertEqual(count, 3)
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault)
+    }
+  }
+
+  func testInactivityDiscardsQueuedLockRetryUntilAnotherForegroundReturn() {
+    let started = expectation(description: "background executor started")
+    let expired = expectation(description: "inactive executor expired")
+    let finished = expectation(description: "next foreground executor finished")
+    let unexpected = expectation(description: "inactive completion cannot retry")
+    unexpected.isInverted = true
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    let state = NSLock()
+    var now: TimeInterval = 100
+    var attempts = 0
+    var returned = false
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(admission: admission, now: {
+      state.lock(); defer { state.unlock() }; return now
+    })
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: coordinator, admission: admission)
+    bridge.testMultiWalletBackgroundLock = {
+      state.lock(); attempts += 1; let attempt = attempts; let active = returned; state.unlock()
+      if attempt == 1 {
+        started.fulfill()
+        _ = release.wait(timeout: .now() + 2)
+        state.lock(); now = 221; state.unlock()
+      } else if !active { unexpected.fulfill() }
+    }
+    bridge.testMultiWalletBackgroundLockDidFinish = {
+      state.lock(); let count = attempts; state.unlock()
+      if count == 1 { expired.fulfill() } else { finished.fulfill() }
+    }
+    onMain { bridge.resetSensitiveState() }
+    wait(for: [started], timeout: 1)
+    onMain { bridge.didBecomeActive(); bridge.willResignActive() }
+    release.signal()
+    wait(for: [expired], timeout: 1)
+    wait(for: [unexpected], timeout: 0.1)
+    onMain {
+      state.lock(); let count = attempts; returned = true; state.unlock()
+      XCTAssertEqual(count, 1)
+      XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
+      bridge.didBecomeActive()
+    }
+    wait(for: [finished], timeout: 1)
+    onMain {
+      state.lock(); let count = attempts; state.unlock()
+      XCTAssertEqual(count, 2)
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault)
+    }
+  }
+
   func testRecoveryDuplicateRetriesBeforeDurableDraftAddition() {
     let gate = IOSVaultStorageGate()
     let owner = try! gate.reserveOwner()
@@ -4299,7 +4415,7 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [retried], timeout: 4)
     XCTAssertNotEqual(savedPresentation?.session, originalPresentation.session)
     XCTAssertThrowsError(try store.updateSelectedPresentation(
-      name: "Stale editor must fail", avatar: 4,
+      name: "Stale editor", avatar: 4,
       expectedSession: originalPresentation.session,
       current: { true }
     )) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
@@ -4336,7 +4452,7 @@ final class MultiWalletTests: XCTestCase {
     }
 
     XCTAssertThrowsError(try store.updateSelectedPresentation(
-      name: "Uncertain replacement", avatar: 2, expectedSession: session,
+      name: "Uncertain rename", avatar: 2, expectedSession: session,
       current: { true }
     )) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
     walletFiles.testStage = nil
