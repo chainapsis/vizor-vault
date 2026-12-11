@@ -499,9 +499,17 @@ open class MainActivity : FlutterActivity() {
         var receipt: SessionTransitionResult? = null
         var replied = false
         var deadline: Runnable? = null
+        var expireJoin: (() -> Unit)? = null
         fun finish() {
             val closed = receipt ?: return
             if (replied || closed.status == 0 && cleanup == null) return
+            if (closed.status == 5 && cleanup == null) {
+                // Either deadline settles the same exact native cleanup facts.
+                // Clear before invoking: the cleanup callback may finish synchronously.
+                val expire = expireJoin; expireJoin = null
+                expire?.invoke()
+                if (replied) return
+            }
             replied = true
             deadline?.let(accountHandler::removeCallbacks)
             val replaced = sessionLockTask != null && sessionLockTask?.id != lease.id
@@ -516,19 +524,21 @@ open class MainActivity : FlutterActivity() {
                 result.success(mapOf("version" to 1, "status" to "locked"))
             } else {
                 showWalletLockFailureGuidance()
-                result.error(if (closed.status == 5) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
+                val expiredCleanly = closed.status == 5 && cleanup == true && !custodyFault
+                result.error(if (expiredCleanly) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
             }
         }
-        val expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean -> cleanup = clean; finish() }
+        expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean -> cleanup = clean; finish() }
         deadline = Runnable {
             if (!replied) {
-                expireJoin()
+                val expire = expireJoin; expireJoin = null
+                expire?.invoke()
                 if (!replied) {
                     replied = true
                     if (sessionLockTask?.id == lease.id) sessionLockTask = null
                     sessionSelection.failed(lease)
                     showWalletLockFailureGuidance()
-                    result.error("vault_storage", "Wallet lock did not complete.", null)
+                    result.error(if (cleanup == true && !custodyFault) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
                 }
             }
         }

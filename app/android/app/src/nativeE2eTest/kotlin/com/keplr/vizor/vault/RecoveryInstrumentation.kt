@@ -4114,18 +4114,21 @@ class RecoveryInstrumentation : Instrumentation() {
             capture("set-password")
             enterPassword(password)
         }
-        // The fixture reports unavailable enrollment after the single method-page opt-in.
-        // No second biometric-choice page is allowed.
-        if (!entryWaitingCapture && !publicPresentationOnly) await { descendants(window).filterIsInstance<TextView>().any {
-            it.isShown && it.text.toString() == activity.getString(R.string.native_biometric_setup_later)
-        } }
+        // Unavailable optional enrollment continues directly to the existing next step.
+        fun assertNoRetiredBiometricReminder() {
+            check(descendants(window).filterIsInstance<TextView>().none {
+                it.isShown && it.text.toString() == "Biometrics are off. You can turn them on later in Settings › Unlock method."
+            })
+        }
         if (creating) {
             await { SetupBackupUi(this).introductionVisible() }
+            assertNoRetiredBiometricReminder()
             capture("backup")
             report.putString("stream", "Public synthetic credential setup passed through Back up.\n")
             return
         }
         progress(backup, 0.08f)
+        assertNoRetiredBiometricReminder()
         capture("restore-words")
         repeat(23) { enterWord(activity, "abandon") }
         enterWord(activity, "art")
