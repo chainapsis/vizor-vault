@@ -347,8 +347,10 @@ radius and a 3-point stroke.
   verdicts, setup step returns and inline/camera surfaces. Notice sheets retain
   their existing facts and corrective actions. Lead with the neutral information
   mark, then the centered factual title, body and actions, without a separate
-  top title row. Use the screenshot notice's 16-point sides, 32-point top and
-  24-point bottom for the scroll body, including notices with actions.
+  top title row. Use VaultSpacing.page (24-point) sides, as the design app's
+  sheets do, with a 32-point top and 24-point bottom for the scroll body,
+  including notices with actions. Do not repeat the sheet title's connection
+  state as a separate path line.
   If full-scaled actions consume
   the available height, scroll the body and actions together.
   Elsewhere, show Back only for a real previous step. VaultTextAction supplies

@@ -17,7 +17,6 @@ import '../../../core/design/motion/swap.dart';
 
 import '../native/connection_state_client.dart';
 import '../../../app/app_controller.dart';
-import 'connection_path_notice.dart';
 import 'connection_signal_panel.dart';
 import '../state/connection_state_controller.dart';
 import '../../../core/copy/controller_copy.dart';
@@ -435,8 +434,6 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           ],
         ),
         if (incomplete != null) Note(incomplete),
-        if (!android && ModelCopy.connectionPath(observation) != null)
-          ConnectionPathNotice(observation),
         if (android)
           AndroidConnectionFacts(
             observation: observation,

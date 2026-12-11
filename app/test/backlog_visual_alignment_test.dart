@@ -12,7 +12,6 @@ import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
-import 'package:vizor_vault/features/connectivity/widgets/connection_path_notice.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 import 'package:vizor_vault/features/connectivity/widgets/home_connection_warning.dart';
 import 'package:vizor_vault/features/signing/screens/request_refusal_presentation.dart';
@@ -116,17 +115,6 @@ void main() {
     await t.tap(find.text('Continue'));
     await t.pumpAndSettle();
     expect(find.byType(BottomSheet), findsNothing);
-  });
-
-  testWidgets('the concrete connection path is ordinary body text', (t) async {
-    await t.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: const Scaffold(body: ConnectionPathNotice(_online)),
-      ),
-    );
-    expect(find.byType(VaultCautionCard), findsNothing);
-    expect(find.textContaining('Wi-Fi'), findsOneWidget);
   });
 
   testWidgets(
@@ -327,6 +315,9 @@ void main() {
       );
       await t.tap(find.text('Open'));
       await t.pumpAndSettle();
+      // The sheet title already states the connection; no path line repeats it.
+      expect(find.textContaining('connection detected'), findsNothing);
+      expect(find.byType(VaultCautionCard), findsNothing);
       await capture('connection');
     });
   }

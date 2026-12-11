@@ -199,9 +199,9 @@ class VaultResult extends StatelessWidget {
     );
     final paddedContent = Padding(
       padding: const EdgeInsets.fromLTRB(
-        VaultSheetTokens.side,
+        VaultSpace.page,
         VaultSheetTokens.top,
-        VaultSheetTokens.side,
+        VaultSpace.page,
         VaultSheetTokens.bottom,
       ),
       child: content,
