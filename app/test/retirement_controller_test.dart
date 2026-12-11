@@ -1,5 +1,3 @@
-import 'package:vizor_vault/core/copy/app_messages.dart';
-
 import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
 
 import 'support/setup_test_steps.dart';
