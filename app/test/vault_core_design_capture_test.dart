@@ -138,7 +138,8 @@ void main() {
         } else if (scene == 'settings') {
           expect(find.text('Name and picture'), findsOneWidget);
           expect(find.text('Vault'), findsOneWidget);
-          expect(find.text('Theme'), findsNothing);
+          expect(find.text('Display'), findsOneWidget);
+          expect(find.text('Theme'), findsOneWidget);
         }
         if (scene == 'name') {
           await tester.tap(vaultControl(VaultSemanticIds.settingsName));

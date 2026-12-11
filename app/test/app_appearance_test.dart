@@ -12,8 +12,73 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/connection_state_fake.dart';
 
 void main() {
+  for (final failure in [
+    'missing plugin',
+    'platform exception',
+    'malformed reply',
+    'no reply',
+  ]) {
+    testWidgets('startup releases its frame in System after $failure', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.detached,
+        ),
+      );
+      final pending = Completer<Object?>();
+      const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async {
+        switch (failure) {
+          case 'missing plugin':
+            throw MissingPluginException();
+          case 'platform exception':
+            throw PlatformException(code: 'synthetic');
+          case 'malformed reply':
+            return {'version': 1, 'theme': 'unknown'};
+          default:
+            return pending.future;
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      final signer = VaultController(CustodyObservationNative());
+      addTearDown(signer.dispose);
+      await tester.pumpWidget(
+        VaultApp(
+          credentialClient: appCredentialClient(),
+          controller: signer,
+          connectionStateService: ConnectionFake(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      final released = tester.binding.sendFramesToEngine;
+      // Settle the synthetic transport without letting a late value take effect.
+      if (!pending.isCompleted) {
+        pending.complete({'version': 1, 'theme': 'light'});
+      }
+      await tester.pumpAndSettle();
+      final rendered = Theme.of(tester.element(find.byType(ProductShell)))
+          .brightness;
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(released, isTrue);
+      expect(rendered, Brightness.dark);
+    });
+  }
+
   testWidgets('the first owned frame waits for the persisted theme reply', (
     tester,
   ) async {

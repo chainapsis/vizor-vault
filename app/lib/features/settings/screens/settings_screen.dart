@@ -1142,8 +1142,10 @@ class _ThemeChoicesState extends State<_ThemeChoices> {
         ),
         if (widget.preference.failure != null) ...[
           const SizedBox(height: VaultSheetTokens.titleGap),
-          const _PreferenceNotice(
-            text: 'Couldn’t confirm the change. Check the setting again.',
+          _PreferenceNotice(
+            text: widget.preference.failure == AppAppearanceFailure.read
+                ? 'This setting could not be checked. Try again.'
+                : 'Couldn’t confirm the change. Check the setting again.',
           ),
           VaultButton(
             label: ShellCopy.checkSettingAgain,

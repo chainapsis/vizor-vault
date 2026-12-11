@@ -7,6 +7,9 @@ enum AppAppearanceFailure { read, save }
 /// One app-wide native preference, independent of vault selection and custody.
 final class AppAppearanceController extends ChangeNotifier {
   AppAppearanceController(this._client);
+  // Match the existing public connection-state read budget. Cosmetic storage
+  // must never hold the launch frame or a Settings action indefinitely.
+  static const requestTimeout = Duration(milliseconds: 1500);
   final AppAppearanceClient _client;
   AppAppearance? selection;
   AppAppearanceFailure? failure;
@@ -25,12 +28,15 @@ final class AppAppearanceController extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
-      final observed = await _client.read();
+      final observed = await _client.read().timeout(requestTimeout);
       if (_disposed) return;
       selection = observed;
       failure = null;
     } catch (_) {
-      if (!_disposed) failure = AppAppearanceFailure.read;
+      if (!_disposed) {
+        selection ??= AppAppearance.system;
+        failure = AppAppearanceFailure.read;
+      }
     } finally {
       busy = false;
       if (!_disposed) notifyListeners();
@@ -44,14 +50,14 @@ final class AppAppearanceController extends ChangeNotifier {
     failure = null;
     notifyListeners();
     try {
-      final observed = await _client.write(value);
+      final observed = await _client.write(value).timeout(requestTimeout);
       if (_disposed) return false;
       selection = observed;
       if (observed != value) failure = AppAppearanceFailure.save;
     } catch (_) {
       // A lost reply can follow a committed preference. Read; never repeat it.
       try {
-        final observed = await _client.read();
+        final observed = await _client.read().timeout(requestTimeout);
         if (!_disposed) selection = observed;
       } catch (_) {
         // Retain the last observed mode while a public-setting retry is shown.

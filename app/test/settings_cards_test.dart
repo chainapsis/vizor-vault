@@ -104,6 +104,7 @@ const _groups = <String, List<(String, String, IconData?)>>{
     ('Unlock method', VaultSemanticIds.settingsUnlockMethod, VaultIcons.pin),
     ('Offline check', VaultSemanticIds.settingsProtection, VaultIcons.airplane),
   ],
+  'Display': [('Theme', VaultSemanticIds.settingsTheme, VaultIcons.contrast)],
   'Experimental': [
     ('Testnet', VaultSemanticIds.settingsTestnet, VaultIcons.experimental),
     (
@@ -1470,7 +1471,7 @@ void main() {
       );
       final profile = vaultControl(VaultSemanticIds.settingsName);
       expect(profile, findsOneWidget);
-      for (final retired in ['Account', 'Appearance', 'Protection', 'Theme']) {
+      for (final retired in ['Account', 'Appearance', 'Protection']) {
         expect(find.text(retired), findsNothing);
       }
       double previousBottom = tester.getRect(profile).bottom;
