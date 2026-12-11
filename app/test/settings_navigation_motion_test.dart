@@ -25,6 +25,59 @@ void main() {
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
 
+  testWidgets(
+    'Unlock method return does not resume a parked row press animation',
+    (tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      rig.app.selectSection(AppSection.settings);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final row = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+      await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+      await tester.pumpAndSettle();
+      Color rowColor() => tester
+          .widgetList<DecoratedBox>(
+            find.descendant(of: row, matching: find.byType(DecoratedBox)),
+          )
+          .map((box) => (box.decoration as BoxDecoration).color)
+          .whereType<Color>()
+          .first;
+      final resting = rowColor();
+      final pointer = await tester.startGesture(tester.getCenter(row));
+      await tester.pumpAndSettle();
+      expect(
+        rowColor(),
+        isNot(resting),
+        reason: 'The real pointer hold must paint the pressed row first',
+      );
+      await pointer.up();
+      await tester.pumpAndSettle();
+      final biometrics = vaultControl(VaultSemanticIds.settingsBiometrics);
+      await tester.ensureVisible(biometrics);
+      await tester.tap(biometrics);
+      await tester.pumpAndSettle();
+      await tester.tap(vaultControl(VaultSemanticIds.actionBack).last);
+      for (final elapsed in [0, 16, 32, 64, 120]) {
+        await tester.pump(Duration(milliseconds: elapsed));
+        expect(
+          rowColor(),
+          resting,
+          reason: 'No released press may flash on return at ${elapsed}ms',
+        );
+      }
+    },
+  );
+
   for (final page in [
     ('about', VaultSemanticIds.settingsOfflineUpdate),
     ('unlock', VaultSemanticIds.settingsUnlockMethod),

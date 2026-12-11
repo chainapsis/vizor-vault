@@ -296,7 +296,9 @@ radius and a 3-point stroke.
   so a shorter result does not rewrap its label or shift the following rows.
   Expose selection and disabled state to assistive technology. Keep a
   visible focus ring for enabled keyboard-operated controls. Press over the
-  shared 120 ms ease-out. On a pressed Settings removal row use the existing
+  shared 120 ms ease-out. Finish a released press fill while its Settings route
+  is offstage so returning never resumes that feedback. On a pressed Settings
+  removal row use the existing
   danger-glint ink (#2F133A light / #F6ECF9 dark); use primary ink for the
   pressed Offline value. Against the sunken fill, these pairs are respectively
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.

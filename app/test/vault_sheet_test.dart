@@ -19,6 +19,48 @@ Finder sheetSurface() => find.descendant(
 
 void main() {
   testWidgets(
+    'sheet Close keeps its spoken name without a long-press tooltip',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: VaultFloatingSheet(
+                maxHeight: 500,
+                child: VaultSheetContents(
+                  title: 'Public details',
+                  onClose: () {},
+                  child: const Text('Public fixture'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final close = vaultControl(VaultSemanticIds.actionClose);
+        final spoken = find.bySemanticsLabel('Close');
+        expect(spoken, findsOneWidget);
+        expect(
+          tester
+              .getSemantics(spoken)
+              .getSemanticsData()
+              .flagsCollection
+              .isButton,
+          isTrue,
+        );
+        final pointer = await tester.startGesture(tester.getCenter(close));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(Tooltip), findsNothing);
+        expect(find.bySemanticsLabel('Close'), findsOneWidget);
+        await pointer.cancel();
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+  testWidgets(
     'keyboard scroll-mode changes preserve a public draft and focus',
     (t) async {
       t.view.physicalSize = const Size(320, 568);

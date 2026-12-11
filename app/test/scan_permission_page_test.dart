@@ -143,11 +143,20 @@ void main() {
             expect(title.top - mark.bottom, closeTo(20, .01));
             expect(body.top - title.bottom, closeTo(12, .01));
           }
-          expect(find.byTooltip(ScreenCopy.close), findsOneWidget);
+          expect(find.byTooltip(ScreenCopy.close), findsNothing);
           final semantics = tester.ensureSemantics();
           try {
             await tester.pump();
-            expect(closeButtonData(tester, close).tooltip, ScreenCopy.close);
+            expect(closeButtonData(tester, close).label, ScreenCopy.close);
+            expect(closeButtonData(tester, close).tooltip, isEmpty);
+            if (pending && viewport.name == '390-light') {
+              final pointer = await tester.startGesture(
+                tester.getCenter(close),
+              );
+              await tester.pump(const Duration(seconds: 1));
+              expect(find.byType(Tooltip), findsNothing);
+              await pointer.cancel();
+            }
           } finally {
             semantics.dispose();
           }
@@ -234,7 +243,8 @@ void main() {
         final close = vaultControl(VaultSemanticIds.requestCancel);
         expect(close, findsOneWidget);
         final data = closeButtonData(tester, close);
-        expect(data.tooltip, ScreenCopy.close);
+        expect(data.label, ScreenCopy.close);
+        expect(data.tooltip, isEmpty);
         expect(data.hasAction(SemanticsAction.tap), isFalse);
         final icon = tester.widget<IconButton>(
           find.descendant(of: close, matching: find.byType(IconButton)),
