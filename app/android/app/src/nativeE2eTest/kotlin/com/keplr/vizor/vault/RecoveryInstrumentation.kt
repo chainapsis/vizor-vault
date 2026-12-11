@@ -9174,7 +9174,7 @@ class RecoveryInstrumentation : Instrumentation() {
             when (id) {
                 R.id.vault_native_recovery_primary -> words.continueBackup()
                 R.id.vault_native_phrase_done -> words.hide()
-                R.id.vault_native_recovery_close, R.id.vault_native_phrase_close -> words.back()
+                R.id.vault_native_recovery_close -> words.back()
                 else -> error("A native control cannot drive the Flutter word display")
             }
             return
