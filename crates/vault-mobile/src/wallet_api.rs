@@ -182,6 +182,9 @@ impl Publication {
 }
 struct Prepared {
     remaining_delay_ms: u64,
+    /// Wrong PIN or password entries since the previous successful check, reported
+    /// only from FAILED_UNLOCK_THRESHOLD and saturated at 255; otherwise 0.
+    cleared_failures: u8,
     original_document: Vec<u8>,
     document: Vec<u8>,
     counter: Vec<u8>,
@@ -427,6 +430,26 @@ fn response(
     }
     bytes
 }
+/// Fewer wrong entries than this are not reported to the activity log.
+const FAILED_UNLOCK_THRESHOLD: u32 = 3;
+
+fn reported_failures(cleared: u32) -> u8 {
+    if cleared < FAILED_UNLOCK_THRESHOLD {
+        0
+    } else {
+        u8::try_from(cleared).unwrap_or(u8::MAX)
+    }
+}
+
+/// A successful unlock or PIN check carries one byte of wrong entries when there are enough to report.
+fn cleared_extra(cleared_failures: u8) -> Vec<u8> {
+    if cleared_failures == 0 {
+        Vec::new()
+    } else {
+        vec![cleared_failures]
+    }
+}
+
 fn refused(error: MultiWalletError) -> Vec<u8> {
     let (code, delay) = outcome(&error);
     response(code, delay, EMPTY_TOKEN, &[], &[], &[])
@@ -889,11 +912,14 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 }
             }
         };
-        match reserved.budget.complete(attempt, clock(f[5])?) {
-            Ok(()) => {}
-            Err(MultiWalletError::InvalidAttempt) => reserved.budget.abandon()?,
+        let cleared_failures = match reserved.budget.complete(attempt, clock(f[5])?) {
+            Ok(cleared) => reported_failures(cleared),
+            Err(MultiWalletError::InvalidAttempt) => {
+                reserved.budget.abandon()?;
+                0
+            }
             Err(error) => return Err(error),
-        }
+        };
         let counter = reserved.budget.seal(&root)?;
         let original_document = reserved.snapshot.clone();
         let staged = match &publication {
@@ -933,6 +959,7 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             handle,
             Entry::Prepared(Prepared {
                 remaining_delay_ms,
+                cleared_failures,
                 original_document,
                 document: staged,
                 counter,
@@ -955,6 +982,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         return Err(MultiWalletError::InvalidAttempt);
     };
+    let cleared_failures = prepared.cleared_failures;
     let must_lock_on_failure = matches!(
         &prepared.publication,
         Publication::Changed(..) | Publication::Removal(_) | Publication::RemovalDraining(_)
@@ -1035,7 +1063,14 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 ));
                 gate.busy = false;
                 gate.entry_deadline = None;
-                return Ok(response(OK, 0, token, &[], &[], &[]));
+                return Ok(response(
+                    OK,
+                    0,
+                    token,
+                    &[],
+                    &[],
+                    &cleared_extra(cleared_failures),
+                ));
             }
             Publication::AdditionRetry(error, ticket) => {
                 selection::return_addition_setup(ticket)
@@ -1063,7 +1098,14 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 gate.change = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
-                return Ok(response(OK, 0, token, &[], &[], &[]));
+                return Ok(response(
+                    OK,
+                    0,
+                    token,
+                    &[],
+                    &[],
+                    &cleared_extra(cleared_failures),
+                ));
             }
             Publication::ReadAuthorization(auth) => {
                 if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
@@ -1074,7 +1116,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let reply = response(OK, 0, *token, &[], &[], &[]);
+                let reply = response(OK, 0, *token, &[], &[], &cleared_extra(cleared_failures));
                 gate.read = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
@@ -1158,7 +1200,14 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             return Err(MultiWalletError::StaleSelection);
         }
         clear_claim(epoch);
-        Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+        Ok(response(
+            OK,
+            0,
+            EMPTY_TOKEN,
+            &[],
+            &[],
+            &cleared_extra(cleared_failures),
+        ))
     })();
     if result.is_err() {
         if must_lock_on_failure {
@@ -1246,6 +1295,7 @@ fn finish_addition(
             handle,
             Entry::Prepared(Prepared {
                 remaining_delay_ms: 0,
+                cleared_failures: 0,
                 original_document: f[1].to_vec(),
                 document: bytes,
                 counter: auth.counter,
@@ -1433,22 +1483,53 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     match command {
         17 | 18 => addition_entry(command, f),
         26 => renew_addition(f),
-        23..=25 => {
+        25 => {
             if f[6].len() != 8
                 || f[7].len() != 16
-                || f[4].len() > 211
-                || (command == 25 && !f[4].is_empty())
                 || f.iter()
                     .enumerate()
-                    .any(|(i, field)| ![4, 6, 7].contains(&i) && !field.is_empty())
+                    .any(|(i, field)| ![6, 7].contains(&i) && !field.is_empty())
             {
                 return Err(MultiWalletError::InvalidInput);
             }
-            let value = if command == 25 {
-                selection::activity_is_current(f[6], f[7])?;
-                Zeroizing::new(Vec::new())
-            } else {
-                selection::activity_cipher(f[6], f[7], f[4], command == 23)?
+            selection::activity_is_current(f[6], f[7])?;
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+        }
+        // Security log: 28 append and 29 read the standard vault's sealed file bytes;
+        // 30 append and 31 read the extra-word vault's log held only in memory.
+        28..=31 => {
+            let hidden = command >= 30;
+            let append = matches!(command, 28 | 30);
+            let sealed_bytes = vault_store::multi_wallet::security_log_sealed_bytes();
+            if f[6].len() != 8
+                || f[7].len() != if hidden { 0 } else { 16 }
+                || f[5].len() != if append { 6 } else { 4 }
+                || (hidden && !f[4].is_empty())
+                || (!f[4].is_empty() && f[4].len() != sealed_bytes)
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![4, 5, 6, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let day = u32::from_be_bytes(
+                f[5][usize::from(append)..usize::from(append) + 4]
+                    .try_into()
+                    .map_err(|_| MultiWalletError::InvalidInput)?,
+            );
+            let event = selection::ActivityEvent {
+                kind: f[5][0],
+                day,
+                count: *f[5].last().ok_or(MultiWalletError::InvalidInput)?,
+            };
+            let value = match (hidden, append) {
+                (false, true) => selection::activity_append(f[6], f[7], f[4], event)?,
+                (false, false) => selection::activity_read(f[6], f[7], f[4], day)?,
+                (true, true) => {
+                    selection::hidden_activity_append(f[6], event)?;
+                    Zeroizing::new(Vec::new())
+                }
+                (true, false) => selection::hidden_activity_read(f[6], day)?,
             };
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &value))
         }
@@ -1646,6 +1727,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     handle,
                     Entry::Prepared(Prepared {
                         remaining_delay_ms: 0,
+                        cleared_failures: 0,
                         original_document: f[1].to_vec(),
                         document: bytes.clone(),
                         counter: counter.clone(),
@@ -2194,39 +2276,152 @@ mod tests {
         assert_eq!(opened.code, OK);
         let session = call(15, [&[]; 8]).extra;
         let identity = call(22, [&[]; 8]).extra;
-        let fields = [
+        // Signed request on day 20000, count 1.
+        let event = [3, 0, 0, 0x4e, 0x20, 1];
+        let day = [0, 0, 0x4e, 0x20];
+        let append = [
             &[][..],
             &[],
             &[],
             &[],
-            &[1, 0],
             &[],
+            &event,
             session.as_slice(),
             &identity[1..],
         ];
-        let mut current = fields;
-        current[4] = &[];
+        let mut current = append;
+        current[5] = &[];
         assert_eq!(call(25, current).code, OK);
-        assert_ne!(call(25, fields).code, OK);
-        let encrypted = call(23, fields);
-        assert_eq!(encrypted.code, OK);
-        assert_eq!(encrypted.extra.len(), 211);
-        let mut decrypt = fields;
-        decrypt[4] = &encrypted.extra;
-        assert_eq!(call(24, decrypt).extra.as_slice(), &[1, 0]);
-        let mut wrong = fields;
+        assert_ne!(call(25, append).code, OK);
+        let sealed = call(28, append);
+        assert_eq!(sealed.code, OK);
+        assert_eq!(sealed.extra.len(), 211);
+        let mut read = append;
+        read[4] = &sealed.extra;
+        read[5] = &day;
+        assert_eq!(
+            call(29, read).extra.as_slice(),
+            &[1, 1, 3, 0, 0, 0x4e, 0x20, 1]
+        );
+        let mut again = append;
+        again[4] = &sealed.extra;
+        let merged = call(28, again);
+        assert_eq!(merged.code, OK);
+        read[4] = &merged.extra;
+        assert_eq!(
+            call(29, read).extra.as_slice(),
+            &[1, 1, 3, 0, 0, 0x4e, 0x20, 2]
+        );
+        // The retired v1 commands no longer exist.
+        assert_ne!(call(23, append).code, OK);
+        assert_ne!(call(24, read).code, OK);
+        let mut wrong = append;
         wrong[7] = &[0; 16];
-        assert_ne!(call(23, wrong).code, OK);
-        wrong = fields;
+        assert_ne!(call(28, wrong).code, OK);
+        wrong = append;
         wrong[0] = &[1];
-        assert_ne!(call(23, wrong).code, OK);
-        wrong = fields;
+        assert_ne!(call(28, wrong).code, OK);
+        wrong = append;
         wrong[4] = &[0; 212];
-        assert_ne!(call(23, wrong).code, OK);
+        assert_ne!(call(28, wrong).code, OK);
+        wrong = append;
+        wrong[5] = &day;
+        assert_ne!(call(28, wrong).code, OK);
+        wrong = read;
+        wrong[5] = &event;
+        assert_ne!(call(29, wrong).code, OK);
+        for invalid in [
+            [0, 0, 0, 0x4e, 0x20, 1],
+            [9, 0, 0, 0x4e, 0x20, 1],
+            [3, 0, 0, 0x4e, 0x20, 0],
+        ] {
+            wrong = append;
+            wrong[5] = &invalid;
+            assert_ne!(call(28, wrong).code, OK);
+        }
+        // Without an open extra-word vault the in-memory commands refuse.
+        let mut hidden = append;
+        hidden[7] = &[];
+        assert_ne!(call(30, hidden).code, OK);
+        let mut hidden_read = hidden;
+        hidden_read[5] = &day;
+        assert_ne!(call(31, hidden_read).code, OK);
+        wrong = hidden;
+        wrong[4] = &sealed.extra;
+        assert_ne!(call(30, wrong).code, OK);
         call(6, [&[]; 8]);
-        assert_ne!(call(23, fields).code, OK);
-        assert_ne!(call(24, decrypt).code, OK);
+        assert_ne!(call(28, append).code, OK);
+        assert_ne!(call(29, read).code, OK);
         assert_ne!(call(25, current).code, OK);
+    }
+
+    #[test]
+    fn cleared_failures_are_reported_from_three_and_saturate() {
+        assert_eq!(reported_failures(0), 0);
+        assert_eq!(reported_failures(2), 0);
+        assert_eq!(reported_failures(3), 3);
+        assert_eq!(reported_failures(255), 255);
+        assert_eq!(reported_failures(300), 255);
+        assert_eq!(reported_failures(u32::MAX), 255);
+        assert!(cleared_extra(0).is_empty());
+        assert_eq!(cleared_extra(3), [3]);
+    }
+
+    fn wrong_then_right(
+        root: &[u8],
+        doc: &[u8],
+        counter: &[u8],
+        wrong: usize,
+        intent: &[u8],
+        session: &[u8],
+    ) -> (Reply, Reply) {
+        let (mut doc, mut counter) = (doc.to_vec(), counter.to_vec());
+        for _ in 0..wrong {
+            let (prepared, refused) = reauthorize(root, &doc, &counter, b"999999", intent, session);
+            assert_eq!(refused.code, MISMATCH);
+            (doc, counter) = (prepared.doc.clone(), prepared.counter.clone());
+        }
+        reauthorize(root, &doc, &counter, b"012345", intent, session)
+    }
+
+    #[test]
+    fn a_successful_pin_check_reports_the_wrong_entries_since_the_last_one() {
+        let _serial = crate::global_c_abi_test_guard();
+        let mut intent = [17; 33];
+        intent[0] = 3;
+        // Creating the vault leaves its new-PIN uniqueness check charged; it is not a wrong entry.
+        for (wrong, reported) in [(2, &[][..]), (3, &[3][..]), (4, &[4][..])] {
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (opened, done) =
+                round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            let session = call(15, [&[]; 8]).extra;
+            let (cleared, granted) = wrong_then_right(
+                &root,
+                &opened.doc,
+                &opened.counter,
+                wrong,
+                &intent,
+                &session,
+            );
+            assert_eq!(granted.code, OK);
+            assert_eq!(granted.extra.as_slice(), reported, "{wrong} wrong entries");
+            // Release the read grant this check produced before the next check.
+            assert_eq!(
+                call(10, [&[], &[], &[], &[], &[], &[], &granted.token, &[]]).code,
+                OK
+            );
+            if wrong == 3 {
+                // Wrong entries are reported again even though the hourly budget reset is not.
+                let (_, again) =
+                    wrong_then_right(&root, &cleared.doc, &cleared.counter, 3, &intent, &session);
+                assert_eq!(again.code, OK);
+                assert_eq!(again.extra.as_slice(), [3]);
+            }
+        }
+        call(6, [&[]; 8]);
     }
 
     fn admit_next_addition() {

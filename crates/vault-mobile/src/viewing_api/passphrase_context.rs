@@ -285,6 +285,7 @@ pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> 
             token: pending.token,
             identity: pending.staged.ok_or(VaultNativeStatus::Pending)?,
             authorization: pending.authorization.ok_or(VaultNativeStatus::Pending)?,
+            activity: None,
         });
         Ok(VaultNativeStatus::Ok)
     })
