@@ -268,12 +268,12 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
       explicitChildNodes: true,
       child: StepScaffold(
         handlesSystemBack: false,
-        navigationTitle: 'Open hidden vault',
+        navigationTitle: 'Open with extra word',
         onBack: () => unawaited(controller.cancel()),
         backFenced: checking,
         content: [
           Text(
-            "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault.",
+            "Your 24 words plus an extra word open another vault. The extra word isn't stored, and a typo opens an empty vault.",
             style: context.type.body.copyWith(
               color: context.colors.inkSecondary,
             ),

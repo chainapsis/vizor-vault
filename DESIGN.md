@@ -333,26 +333,35 @@ radius and a 3-point stroke.
   danger-glint ink (#2F133A light / #F6ECF9 dark); use primary ink for the
   pressed Offline value. Against the sunken fill, these pairs are respectively
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
-- **Unavailable Settings rows.** Keep hidden-vault restrictions in place at
-  40% opacity, including danger ink. A tap explains Close the hidden vault first.
-  Do not load or display base-vault security values while hidden. Network-blocked
-  Open uses the connection notice and ignored-risk policy; Close stays available.
-  A full five-slot inventory dims Add. Temporary busy states retain resting ink.
-  Unlock method and Ask before signing share the same wrapping value layout and
-  credential/biometric step wording. At standard text size reserve each full title
-  before wrapping its value; large text may stack the pair. The inner credential-change
-  value stays plain. Hidden contexts omit the base-vault removal footer.
-- **Hidden vault identity.** Home and Settings retain the confirmed base vault
-  name and picture as display-only identity while the hidden context is open.
-  Home uses the non-interactive Hidden vault badge with the solid keyhole-safe
-  glyph in its existing 44-point notice row. The Settings profile uses plain
-  Hidden vault text in the same place, size and secondary ink as Name and picture.
-  Keep its layout and height, with no chip, icon or special gap.
-  Settings alone closes the hidden vault. Its Open row uses the symmetric dashed keyhole safe; Close and
-  the badge use its solid form with a transparent keyhole cut-out. Use the
-  existing Swap motion. Both share a 19-point optical box on the 24-point grid,
-  with a 2-point dashed outline that centers one dash on every rounded corner.
-  Scale to the badge's 13-point mark and inherit the current theme's ink.
+- **Unavailable Settings rows.** Restrictions remain authoritative, but a restricted
+  selection uses ordinary ink, icons and chevrons. Tapping profile, recovery,
+  Unlock method, Ask before signing, Security log, Testnet or Remove opens the
+  same neutral sheet: Not available in this vault / This option can't be used in
+  the current vault. / Done. Keep connection and capacity restrictions distinct.
+  Unlock method, Ask before signing and Security log have no right-hand values
+  in any vault. Testnet keeps its visible on/off control in every vault.
+- **Vault display identity.** Every vault uses its own name, short ID and picture
+  in the same positions. An extra-word selection defaults to Vault N, using the
+  selected base slot's number, and never borrows its custom name or picture.
+  A base vault preserves its editable name and
+  chosen picture; its default picture and every short ID come from the selected
+  public account projection. Show uppercase hex as XXXX XXXX, using callout
+  16/22, secondary ink and tabular figures. Identity fact values use the existing
+  callout 16/22 at weight 500 on Account QR, address results and signing details,
+  with the ID beneath the name. Inside review cards the name inherits the
+  sibling value style; the secondary ID remains below, and the label centers
+  on the two-line value as in Round details. Payment amount heroes have no
+  account caption or ID; Transaction details owns that identity.
+  Home uses the existing 40 picture, 12 name gap and 2 name-to-ID gap. Settings
+  uses its existing profile geometry and a chevron in every vault.
+  VaultIdentityScope carries display text only, has no selection-kind field,
+  and grants no authority. Captured modal themes carry the same displayed
+  identity; lifecycle and selection bindings still retire stale paint.
+  Do not render a mode badge, mode-specific profile subtitle or mode-labelled
+  notices. Settings uses Open with extra word and the layers glyph in every
+  vault. In an extra-word selection, that row confirms Return to <base name>?
+  before invoking the existing close. Use VaultSheet and existing primary and
+  secondary buttons. The Remove row has no other-vault footer.
 - **Glyphs.** Use filled Material Symbols Rounded for matched shared glyphs.
   Use approved vectors for the brand and unmatched glyphs, including the
   scan flashlight. Store the vectors in `design/icons/` and declare their
@@ -637,11 +646,10 @@ Failure guidance and the app-wide protection handshake keep their precedence.
 Closing a hidden vault retains its confirmed public identity with actions
 disabled until the base context and presentation have been checked. Bound
 post-close adoption to 15 seconds and reject late results after expiry.
-Settings remains fully painted at its current scroll offset through hidden
-context opening and closure. Closing keeps its public hidden labels until base
-adoption, then changes once: the profile detail and Open/Close label use a
-200 ms public-label Swap, disabled rows return to full opacity over the same
-duration, and the Remove footer fades in within reserved space. Private profile
+Settings remains fully painted at its current scroll offset through extra-word
+context opening and closure. The common extra-word row title and ordinary
+restricted-row appearance remain unchanged across the transition. The selected
+name, ID and picture update under their existing bindings. Private profile
 or setting values are replaced immediately under their current bindings;
 never crossfade retained hidden data. Credential page entry fades
 the complete opaque canvas and header over the still-painted current page in

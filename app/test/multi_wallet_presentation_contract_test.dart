@@ -150,7 +150,7 @@ void main() {
     expect(tester.widget<Semantics>(unlockMethod).properties.enabled, isTrue);
     expect(
       find.descendant(of: unlockMethod, matching: find.text('Password')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(change, findsNothing);
     expect(biometrics, findsNothing);
@@ -368,7 +368,17 @@ void main() {
         of: unlock,
         matching: find.text('Password, then Face ID'),
       ),
-      findsOneWidget,
+      findsNothing,
+    );
+    await tester.tap(unlock);
+    await tester.pumpAndSettle();
+    expect(find.text('Change password'), findsOneWidget);
+    expect(
+      tester
+          .widget<Semantics>(vaultControl(VaultSemanticIds.settingsBiometrics))
+          .properties
+          .toggled,
+      isTrue,
     );
   });
 }

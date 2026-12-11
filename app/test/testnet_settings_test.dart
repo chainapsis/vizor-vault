@@ -14,7 +14,6 @@ import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
-import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/features/wallet/widgets/testnet_badge.dart';
 
 import 'support/account_avatar_fakes.dart';
@@ -230,8 +229,8 @@ void main() {
         await mount(tester, app, platform);
         expect(app.hasPassphraseWallet, isTrue);
         expect(state(tester).toggled, isTrue);
-        expect(state(tester).enabled, isFalse);
-        expect(state(tester).hint, contains('Close the hidden vault'));
+        expect(state(tester).enabled, isTrue);
+        expect(state(tester).hint, isNull);
         expect(find.textContaining('Restarts on Mainnet'), findsNothing);
         final row = vaultControl(VaultSemanticIds.settingsTestnet);
         expect(
@@ -241,12 +240,14 @@ void main() {
               (w) => w is Opacity && w.opacity == .4,
             ),
           ),
-          findsOneWidget,
+          findsNothing,
         );
         calls.clear();
         await tester.tap(row);
         await tester.pumpAndSettle();
-        expect(find.text('Close the hidden vault first'), findsOneWidget);
+        expect(find.text('Not available in this vault'), findsOneWidget);
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
         await finish(tester, app.switchNetwork(false));
         expect(kSignerNetwork, 'testnet');
         expect(app.hasPassphraseWallet, isTrue);
@@ -286,17 +287,15 @@ void main() {
       expect(find.byType(TestnetBadge), findsOneWidget);
       expect(tester.getRect(lock), before);
       await finish(tester, app.openPassphraseWallet());
-      final testnet = tester.getRect(find.byType(TestnetBadge));
-      final hidden = tester.getRect(find.byType(PassphraseWalletBadge));
-      expect(testnet.center.dy, closeTo(hidden.center.dy, 1));
-      expect(testnet.overlaps(hidden), isFalse);
+      expect(find.byType(TestnetBadge), findsOneWidget);
+      expect(find.text('Hidden vault'), findsNothing);
       expect(tester.getRect(lock), before);
       for (final scroll in tester.stateList<ScrollableState>(
         find.byType(Scrollable),
       )) {
         expect(scroll.position.maxScrollExtent, 0);
       }
-      expect(find.text('Daily spending'), findsOneWidget);
+      expect(find.text('Daily spending'), findsNothing);
       expect(tester.takeException(), isNull);
       await finish(tester, app.lockWallet());
       expect(

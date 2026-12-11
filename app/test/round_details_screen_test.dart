@@ -9,7 +9,6 @@ import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/review_format.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
-import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
@@ -45,7 +44,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(PassphraseWalletBadge), findsOneWidget);
+        expect(find.text('Hidden vault'), findsNothing);
         expect(find.text('Vault 1'), findsOneWidget);
         expect(find.text('3,428,194'), findsNWidgets(2));
         expect(find.text(ScreenCopy.crossPoolPrivacy), findsOneWidget);

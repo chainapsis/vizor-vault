@@ -4,7 +4,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/semantics.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +14,6 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/screens/account_avatar_picker.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
@@ -99,6 +97,9 @@ void main() {
             return {'version': 1, 'session': '0100000000000000'};
           }
           if (call.method == 'networkSwitch') return activation!.future;
+          if (call.method == 'selectedWalletSummary') {
+            return {'version': 2, 'number': 1, 'count': 1};
+          }
           throw MissingPluginException();
         });
     await verifyNativeSignerNetwork();
@@ -213,7 +214,7 @@ void main() {
         find.semantics.byPredicate(
           (node) => node.label.contains('Hidden vault'),
         ),
-        findsOneWidget,
+        findsNothing,
       );
     } finally {
       semantics.dispose();
@@ -239,14 +240,14 @@ void main() {
     );
     expect(settingsReveal, findsNothing);
     expect(app.hasViewingContext, isFalse);
-    expect(find.text('Hidden vault'), findsOneWidget);
-    expect(find.text('Close hidden vault'), findsOneWidget);
+    expect(find.text('Hidden vault'), findsNothing);
+    expect(find.text('Open with extra word'), findsOneWidget);
     expect(find.byType(WalletEntryPublicScreen), findsNothing);
-    // This is the existing confirmed base profile, never hidden account data.
-    expect(find.text('Daily spending'), findsOneWidget);
+    expect(find.text('Daily spending'), findsNothing);
+    expect(find.text('Vault'), findsWidgets);
     closed.complete();
     await tester.pump();
-    expect(find.text('Hidden vault'), findsNWidgets(2));
+    expect(find.text('Hidden vault'), findsNothing);
     expect(app.busy, isTrue);
     passphrase.selected = WalletContextKind.base;
     observed.complete(AccountDisplayName.fromLocalInput('Daily spending'));
@@ -262,10 +263,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('credential context labels the selected hidden vault', () async {
-    expect(app.credentialContext(CredentialFlow.account).hiddenVault, isFalse);
+  test('credential context uses the selected vault display name without a mode flag', () async {
     await app.openPassphraseWallet();
-    expect(app.credentialContext(CredentialFlow.account).hiddenVault, isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(app.homeWalletName, 'Vault 1');
+    expect(
+      app.credentialContext(CredentialFlow.account).vault?.name,
+      isNot('Daily spending'),
+    );
   });
 
   testWidgets('compact hidden wallet header remains clear of the dial', (
@@ -347,26 +352,17 @@ void main() {
   for (final scale in [1.0, 2.0]) {
     for (final brightness in Brightness.values) {
       testWidgets(
-        'Home and Settings identify the hidden vault with display-only base identity at $scale $brightness',
+        'Home and Settings use the selected vault own identity at $scale $brightness',
         (tester) async {
           await tester.runAsync(app.openPassphraseWallet);
           await host(tester, scale: scale, brightness: brightness);
-          expect(find.text('Hidden vault'), findsOneWidget);
-          expect(find.text('Daily spending'), findsOneWidget);
+          expect(find.text('Hidden vault'), findsNothing);
+          expect(find.text('Daily spending'), findsNothing);
           final avatar = find.byType(AccountAvatarImage);
           expect(avatar, findsOneWidget);
-          expect(
-            tester.widget<AccountAvatarImage>(avatar).avatar,
-            AccountAvatar.profile06,
-          );
-          final status = find.byType(PassphraseWalletBadge);
-          expect(status, findsOneWidget);
+          expect(tester.widget<AccountAvatarImage>(avatar).avatar, isNull);
+          expect(find.text('Hidden vault'), findsNothing);
           expect(find.text('Close now'), findsNothing);
-          final statusNode = tester.getSemantics(status);
-          expect(
-            statusNode.getSemanticsData().hasAction(SemanticsAction.tap),
-            isFalse,
-          );
           final badge = tester.getRect(
             vaultControl(VaultSemanticIds.homeWalletName),
           );
@@ -390,19 +386,19 @@ void main() {
           expect(tester.takeException(), isNull);
           await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
           await tester.pumpAndSettle();
-          expect(find.text('Hidden vault'), findsOneWidget);
-          expect(find.text('Daily spending'), findsOneWidget);
+          expect(find.text('Hidden vault'), findsNothing);
+          expect(find.text('Daily spending'), findsNothing);
           final profile = find.ancestor(
             of: vaultControl(VaultSemanticIds.settingsName),
             matching: find.byType(Pressable),
           );
-          expect(tester.widget<Pressable>(profile).onPressed, isNull);
+          expect(tester.widget<Pressable>(profile).onPressed, isNotNull);
           expect(
             find.descendant(
               of: profile,
               matching: find.byIcon(VaultIcons.chevronRight),
             ),
-            findsNothing,
+            findsOneWidget,
           );
           expect(app.canEditAccountAvatar, isFalse);
           await tester.runAsync(app.closePassphraseWallet);
@@ -428,13 +424,13 @@ void main() {
       expect(avatars.loads, avatarReads);
       expect(names.saves, 0);
       expect(avatars.saves, 0);
-      expect(find.text('Daily spending'), findsOneWidget);
+      expect(find.text('Daily spending'), findsNothing);
       expect(app.accountNameAvailable, isFalse);
       expect(app.accountAvatars.allowed, isFalse);
       expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
       expect(app.signingAccountLabel, 'Account 0');
       app.onLifecycle(AppLifecycleState.paused);
-      expect(app.hiddenBaseProfile, isNull);
+      expect(app.returnVaultName, isNull);
       expect(app.canEditAccountAvatar, isFalse);
     },
   );
@@ -457,17 +453,18 @@ void main() {
       await tester.runAsync(app.openPassphraseWallet);
       await tester.pumpAndSettle();
       expect(tester.getRect(lock), before);
-      expect(
-        tester.getRect(vaultControl(VaultSemanticIds.homeWalletName)),
-        nameBefore,
+      final afterName = tester.getRect(
+        vaultControl(VaultSemanticIds.homeWalletName),
       );
+      expect(afterName.top, nameBefore.top);
+      expect(afterName.center.dx, nameBefore.center.dx);
       for (final scroll in tester.stateList<ScrollableState>(
         find.byType(Scrollable),
       )) {
         expect(scroll.position.maxScrollExtent, 0);
       }
-      expect(find.text('Hidden vault'), findsOneWidget);
-      expect(find.byType(PassphraseWalletBadge).hitTestable(), findsOneWidget);
+      expect(find.text('Hidden vault'), findsNothing);
+      expect(find.text('Hidden vault').hitTestable(), findsNothing);
     },
   );
 

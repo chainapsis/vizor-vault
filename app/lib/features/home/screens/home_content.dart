@@ -10,7 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
-import '../../wallet/widgets/passphrase_wallet_badge.dart';
+import '../../../core/design/widgets/vault_identity.dart';
 import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -82,7 +82,6 @@ class HomeContent extends StatefulWidget {
     this.firstRun = false,
     this.onArrivalComplete,
     this.effects,
-    this.isHidden = false,
     this.isTestnet = false,
     this.scrollStorageKey,
     this.warning,
@@ -102,7 +101,7 @@ class HomeContent extends StatefulWidget {
   final bool admittedWithRisk;
   final bool scanBusy;
 
-  final bool firstRun, isHidden, isTestnet;
+  final bool firstRun, isTestnet;
   final VoidCallback? onArrivalComplete;
   final HomePresentationClient? effects;
   static const hintText = 'Slide up\nto unlock Vizor Vault';
@@ -1227,7 +1226,6 @@ class _HomeContentState extends State<HomeContent>
     final c = context.colors;
     final t = context.type;
     final blocked = widget.warning != null && !widget.admittedWithRisk;
-    final passphrase = widget.isHidden;
 
     Widget enter(int index, Widget child, {double leaveDy = 0}) => _LeaveWith(
       animation: _present,
@@ -1274,13 +1272,7 @@ class _HomeContentState extends State<HomeContent>
                     },
                     child: SizeChangedLayoutNotifier(
                       child: Column(
-                        children: [
-                          enter(
-                            0,
-                            _header(passphrase: passphrase),
-                            leaveDy: -8,
-                          ),
-                        ],
+                        children: [enter(0, _header(), leaveDy: -8)],
                       ),
                     ),
                   ),
@@ -1382,7 +1374,7 @@ class _HomeContentState extends State<HomeContent>
   /// The wallet's picture and name, with settings beside them. The
   /// passphrase wallet stands in for the wallet while it's open, with a way
   /// to close it.
-  Widget _header({required bool passphrase}) {
+  Widget _header() {
     final c = context.colors;
     final t = context.type;
     final name = widget.name;
@@ -1420,6 +1412,11 @@ class _HomeContentState extends State<HomeContent>
                     ),
                   ),
                 ),
+                if (VaultIdentityScope.maybeOf(context)?.shortId
+                    case final id?) ...[
+                  const SizedBox(height: 2),
+                  VaultShortId(value: id),
+                ],
               ],
             ),
           ),
@@ -1438,7 +1435,7 @@ class _HomeContentState extends State<HomeContent>
         children: [
           header,
           Visibility(
-            visible: passphrase || widget.isTestnet,
+            visible: widget.isTestnet,
             maintainState: true,
             maintainAnimation: true,
             maintainSize: true,
@@ -1450,10 +1447,7 @@ class _HomeContentState extends State<HomeContent>
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 8,
                   runSpacing: 4,
-                  children: [
-                    if (widget.isTestnet) const TestnetBadge(),
-                    if (passphrase) const PassphraseWalletBadge(),
-                  ],
+                  children: [if (widget.isTestnet) const TestnetBadge()],
                 ),
               ),
             ),

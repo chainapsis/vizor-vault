@@ -98,14 +98,12 @@ void main() {
     WidgetTester tester,
     Map<String, Object?> frame, {
     CredentialSigningHeader? signingHeader,
-    bool hiddenVault = false,
     CredentialVaultLabel? vault,
   }) async {
     final flow = CredentialFlow.values.byName(frame['flow'] as String);
     final signing = frame['signing'] as Map?;
     context = CredentialContext(
       flow,
-      hiddenVault: hiddenVault,
       vault: vault,
       signing:
           signingHeader ??
@@ -134,13 +132,9 @@ void main() {
   Future<void> activate(WidgetTester tester) => _paint(tester);
 
   for (final (flow, purpose, copy) in [
-    ('account', 'authorize', "To show the hidden vault's account QR."),
-    (
-      'phrase',
-      'authorize',
-      'To show the secret passphrase for the hidden vault.',
-    ),
-    ('removal', 'delete', 'This removes the hidden vault from this phone.'),
+    ('account', 'authorize', "To show the account QR for Vault."),
+    ('phrase', 'authorize', 'To show the secret passphrase for Vault.'),
+    ('removal', 'delete', 'This removes Vault from this phone.'),
   ]) {
     testWidgets('hidden $flow credential detail never names the base vault', (
       tester,
@@ -149,8 +143,7 @@ void main() {
       await present(
         tester,
         _frame(flow: flow, purpose: purpose),
-        hiddenVault: true,
-        vault: CredentialVaultLabel('Public base vault', 1),
+        vault: CredentialVaultLabel('Vault', 1),
       );
       expect(find.text(copy), findsOneWidget);
       expect(find.textContaining('Public base vault'), findsNothing);
@@ -168,10 +161,9 @@ void main() {
     await present(
       tester,
       _frame(flow: 'account', purpose: 'authorize'),
-      hiddenVault: true,
-      vault: CredentialVaultLabel('Public base vault', 1),
+      vault: CredentialVaultLabel('Vault', 1),
     );
-    const detail = "To show the hidden vault's account QR.";
+    const detail = "To show the account QR for Vault.";
     final paragraph = tester.renderObject<RenderParagraph>(find.text(detail));
     final boxes = paragraph.getBoxesForSelection(
       const TextSelection(baseOffset: 0, extentOffset: detail.length),

@@ -1,3 +1,5 @@
+import '../../../core/design/theme/theme.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
@@ -94,6 +96,8 @@ class RoundDetailsScreen extends StatelessWidget {
           children: [
             DetailRow(
               label: ScreenCopy.signingWith,
+              textStyle: context.type.callout,
+              crossAxisAlignment: WrapCrossAlignment.center,
               valueContent: ReviewSigningAccountValue(
                 accountLabel: walletName,
                 isPassphraseWallet: isPassphraseWallet,
@@ -101,6 +105,7 @@ class RoundDetailsScreen extends StatelessWidget {
             ),
             DetailRow(
               label: ScreenCopy.networkLabel,
+              textStyle: context.type.callout,
               value: round.network == SpendNetwork.testnet
                   ? ScreenCopy.zcashTestnet
                   : ScreenCopy.zcashMainnet,

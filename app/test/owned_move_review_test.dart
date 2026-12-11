@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/features/signing/review/owned_move_presentation.dart';
@@ -27,6 +29,99 @@ NativeSigningRoundReview decode(Map<String, dynamic> source) =>
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets(
+    'review identity matches sibling values and Round details alignment',
+    (tester) async {
+      final service = RecordingSharedSpendService(canonicalRound: true);
+      addTearDown(service.dispose);
+      final round = decode(
+        internalMoveRoundMembersForDisplay(
+          service.defaultRoundReview('ab' * 32),
+          count: 1,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: VaultIdentityScope(
+            name: 'Selected vault',
+            shortId: 'A3B6 9B12',
+            child: Scaffold(
+              body: SingleChildScrollView(
+                child: SigningIntentReview(
+                  amountZat: round.internalOutputZat,
+                  action: ScreenCopy.youMove,
+                  roundReview: round,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  walletName: 'Wrong fallback',
+                  detailsContent: const Text('Details'),
+                  onOpenDetails: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final name = tester.widget<Text>(find.text('Selected vault'));
+      final sibling = tester.widget<Text>(find.text(ScreenCopy.zcashTestnet));
+      expect(name.style, sibling.style);
+      expect(find.text('A3B6 9B12'), findsOneWidget);
+      final stays = tester.widget<DetailRow>(
+        find.byWidgetPredicate((w) => w is DetailRow && w.label == 'Stays in'),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RoundDetailsScreen(
+            round: round,
+            walletName: 'Selected vault',
+            onBack: () {},
+          ),
+        ),
+      );
+      final reference = tester.widget<DetailRow>(
+        find.byWidgetPredicate(
+          (w) => w is DetailRow && w.label == ScreenCopy.signingWith,
+        ),
+      );
+      expect(stays.crossAxisAlignment, reference.crossAxisAlignment);
+    },
+  );
+  testWidgets('payment hero omits account caption and ID', (tester) async {
+    final service = RecordingSharedSpendService(canonicalRound: true);
+    addTearDown(service.dispose);
+    final round = decode(service.defaultRoundReview('ab' * 32));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: VaultIdentityScope(
+          name: 'Selected vault',
+          shortId: 'A3B6 9B12',
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: SigningIntentReview(
+                amountZat: round.paymentOutputZat,
+                action: ScreenCopy.youSend,
+                roundReview: round,
+                accountName: AccountDisplayName.defaultAccount0,
+                walletName: 'Selected vault',
+                detailsContent: const Text('Details'),
+                onOpenDetails: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final hero = find.bySemanticsIdentifier(VaultSemanticIds.reviewSource);
+    expect(hero, findsOneWidget);
+    expect(find.text('Selected vault · Zcash testnet'), findsNothing);
+    expect(
+      find.descendant(of: hero, matching: find.byType(VaultShortId)),
+      findsNothing,
+    );
+    expect(find.text('A3B6 9B12'), findsNothing);
+  });
   for (final count in [1, 2]) {
     for (final hidden in [false, true]) {
       testWidgets(
@@ -109,10 +204,8 @@ void main() {
           await tester.ensureVisible(find.text(ScreenCopy.transactionDetails));
           await tester.tap(find.text(ScreenCopy.transactionDetails));
           await tester.pumpAndSettle();
-          expect(
-            find.text('Hidden vault'),
-            hidden ? findsOneWidget : findsNothing,
-          );
+          expect(find.text('Hidden vault'), findsNothing);
+          expect(find.text('Public vault'), findsOneWidget);
           expect(find.text('Type'), findsNothing);
           expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
           final addresses = tester

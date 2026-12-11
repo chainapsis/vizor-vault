@@ -16,7 +16,6 @@ import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
-import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -198,10 +197,7 @@ void main() {
             t.getRect(find.text(ScreenCopy.networkLabel)).top,
             greaterThan(t.getRect(find.text(ScreenCopy.signingWith)).top),
           );
-          expect(
-            find.byType(PassphraseWalletBadge),
-            hidden ? findsOneWidget : findsNothing,
-          );
+          expect(find.text('Hidden vault'), findsNothing);
           expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
           expect(t.takeException(), isNull);
         },

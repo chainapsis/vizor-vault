@@ -75,6 +75,12 @@ Future<void> pumpLockedProduct(
         'session': '0100000000000000',
       };
     }
+    if (call.method == 'selectedWalletSummary') {
+      return {'version': 2, 'number': 1, 'count': 1};
+    }
+    if (call.method == 'walletSelectionSession') {
+      return {'version': 1, 'session': '0100000000000000'};
+    }
     throw MissingPluginException();
   });
   addTearDown(
@@ -158,7 +164,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('hidden vault name is fixed and cannot retry the base alias', (
+  testWidgets('extra-word profile uses its own name and neutral action', (
     tester,
   ) async {
     final names = ProductAccountDisplayNameStore(
@@ -169,18 +175,33 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await pumpProductFrames(tester);
     await tester.ensureVisible(_settingsProfile);
-    expect(find.text('Hidden vault'), findsOneWidget);
+    expect(
+      find.descendant(of: _settingsProfile, matching: find.text('Vault 1')),
+      findsOneWidget,
+    );
+    expect(find.text('Hidden vault'), findsNothing);
     expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
     expect(find.text('Base alias'), findsNothing);
     final row = tester.widget<Pressable>(
       vaultControlAncestor<Pressable>(VaultSemanticIds.settingsName),
     );
-    expect(row.onPressed, isNull);
+    expect(row.onPressed, isNotNull);
     final loads = names.loads;
     await tester.tap(vaultControl(VaultSemanticIds.settingsName));
     await pumpProductFrames(tester);
     expect(names.loads, loads);
     expect(find.byType(WalletNamePage), findsNothing);
+    expect(find.text('Not available in this vault'), findsOneWidget);
+    expect(
+      find.text("This option can't be used in the current vault."),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Done'));
+    await pumpProductFrames(tester);
+    expect(
+      find.descendant(of: _settingsProfile, matching: find.text('Vault 1')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -223,7 +244,7 @@ void main() {
 
       await pumpLockedProduct(tester, names);
 
-      expect(find.text('Wallet'), findsOneWidget);
+      expect(find.text('Vault 1'), findsOneWidget);
       expect(find.text('Main'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);

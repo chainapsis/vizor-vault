@@ -115,7 +115,7 @@ class _Rig {
   final presentation = _Presentation();
   late final walletSelections = vault.sessions;
   Duration now = Duration.zero;
-  QrLifetime lifetime = const TimedQrLifetime(Duration(seconds: 120));
+  QrLifetime lifetime = const UntimedQrLifetime();
   late final AppController app;
 
   Future<void> open() async {
@@ -347,7 +347,9 @@ void main() {
         addTearDown(tester.view.reset);
         final rig = _Rig();
         addTearDown(rig.dispose);
-        if (!timed) rig.lifetime = const UntimedQrLifetime();
+        rig.lifetime = timed
+            ? const TimedQrLifetime(Duration(seconds: 120))
+            : const UntimedQrLifetime();
         await rig.open();
         await rig.reveal();
         await tester.pumpWidget(_host(rig));
@@ -567,6 +569,7 @@ void main() {
   testWidgets('timed account QR places time-left directly after its plate', (
     tester,
   ) async {
+    rig.lifetime = const TimedQrLifetime(Duration(seconds: 120));
     configureCaptureViewport(tester, (
       name: '375-105-light',
       size: const Size(375, 812),
@@ -761,7 +764,7 @@ void main() {
           expect(matrix.height, matrix.width);
           expect(matrix.left - plate.left, 16);
           final heading = tester.getRect(find.text(ScreenCopy.vaultQrCode));
-          expect(rig.app.hasTimedAccountDisplay, isTrue);
+          expect(rig.app.hasTimedAccountDisplay, isFalse);
           // Timed and untimed exports use the same navigation heading.
           expect(plate.top - heading.bottom, closeTo(23, .1));
           final viewportRect = tester.getRect(find.byType(Scrollable).first);
@@ -804,7 +807,9 @@ void main() {
         ), safeArea: true);
         final rig = _Rig();
         addTearDown(rig.dispose);
-        if (!timed) rig.lifetime = const UntimedQrLifetime();
+        rig.lifetime = timed
+            ? const TimedQrLifetime(Duration(seconds: 120))
+            : const UntimedQrLifetime();
         if (kind == 'hidden') {
           rig.passphrase.selected = WalletContextKind.passphrase;
         }
@@ -856,7 +861,7 @@ void main() {
       reveal.complete(
         AccountDisplay.fromNative(
           fixture(),
-          lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+          lifetime: const UntimedQrLifetime(),
         ),
       );
       await _pump(tester);
@@ -1005,6 +1010,7 @@ void main() {
   testWidgets(
     'timed account QR shows the captured deadline and clamps overdue copy without announcements',
     (tester) async {
+      rig.lifetime = const TimedQrLifetime(Duration(seconds: 120));
       final semantics = tester.ensureSemantics();
       await tester.pumpWidget(_host(rig));
       await rig.reveal();
@@ -1133,7 +1139,9 @@ void main() {
           textScale: 1,
           brightness: Brightness.light,
         ), safeArea: true);
-        if (!timed) rig.lifetime = const UntimedQrLifetime();
+        rig.lifetime = timed
+            ? const TimedQrLifetime(Duration(seconds: 120))
+            : const UntimedQrLifetime();
         try {
           await rig.reveal();
           await tester.pumpWidget(_host(rig));
@@ -1175,8 +1183,8 @@ void main() {
                 matching: find.byType(Text),
               ),
             )) {
-              expect(text.style!.fontSize, 17);
-              expect(text.style!.height, 24 / 17);
+              expect(text.style!.fontSize, 16);
+              expect(text.style!.height, 22 / 16);
             }
           }
           final warning = find.byWidgetPredicate(
@@ -1250,7 +1258,9 @@ void main() {
     (value) =>
         const {'390-light', '390-dark', '320-200-light'}.contains(value.name),
   )) {
-    testWidgets('account QR timer design ${viewport.name}', (tester) async {
+    testWidgets('production account QR is untimed ${viewport.name}', (
+      tester,
+    ) async {
       configureCaptureViewport(tester, viewport, safeArea: true);
       final boundaryKey = GlobalKey();
       await tester.pumpWidget(_host(rig, boundaryKey: boundaryKey));
@@ -1264,12 +1274,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 1));
       }
       expect(matrix, findsOneWidget);
-      if (viewport.textScale > 1) {
-        await tester.ensureVisible(find.byKey(const ValueKey('qr-time-left')));
-        await tester.pump();
-      }
-
-      expect(find.text('Closes in 2:00'), findsOneWidget);
+      expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
+      expect(find.textContaining('Closes in'), findsNothing);
       expect(
         find.byKey(const ValueKey('account-share-metadata')),
         findsOneWidget,
@@ -1278,13 +1284,12 @@ void main() {
       await captureDesignSurface(
         tester,
         boundaryKey: boundaryKey,
-        scenario: 'account-qr-time-left',
+        scenario: 'account-qr-untimed',
         viewport: viewport,
         primaryControls: const ['Done'],
         evidence: const {
           'publicSyntheticAccountQr': true,
-          'timedLifetimeSeconds': 120,
-          'clockSource': 'injected AppController account clock',
+          'qrLifetime': 'untimed; matches production',
         },
       );
       await tester.runAsync(rig.app.closeAccountReveal);
