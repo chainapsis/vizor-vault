@@ -1496,13 +1496,25 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
         }
         // Security log: 28 append and 29 read the standard vault's sealed file bytes;
-        // 30 append and 31 read the extra-word vault's log held only in memory.
+        // 30 append and 31 read the extra-word vault's log held only in memory, and 32
+        // returns the generation that the extra-word commands must present.
+        32 => {
+            if f[6].len() != 8
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| i != 6 && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let binding = selection::hidden_activity_binding(f[6])?;
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &binding))
+        }
         28..=31 => {
             let hidden = command >= 30;
             let append = matches!(command, 28 | 30);
             let sealed_bytes = vault_store::multi_wallet::security_log_sealed_bytes();
             if f[6].len() != 8
-                || f[7].len() != if hidden { 0 } else { 16 }
+                || f[7].len() != if hidden { 8 } else { 16 }
                 || f[5].len() != if append { 6 } else { 4 }
                 || (hidden && !f[4].is_empty())
                 || (!f[4].is_empty() && f[4].len() != sealed_bytes)
@@ -1526,10 +1538,10 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 (false, true) => selection::activity_append(f[6], f[7], f[4], event)?,
                 (false, false) => selection::activity_read(f[6], f[7], f[4], day)?,
                 (true, true) => {
-                    selection::hidden_activity_append(f[6], event)?;
+                    selection::hidden_activity_append(f[6], f[7], event)?;
                     Zeroizing::new(Vec::new())
                 }
-                (true, false) => selection::hidden_activity_read(f[6], day)?,
+                (true, false) => selection::hidden_activity_read(f[6], f[7], day)?,
             };
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &value))
         }
@@ -2339,9 +2351,12 @@ mod tests {
             wrong[5] = &invalid;
             assert_ne!(call(28, wrong).code, OK);
         }
-        // Without an open extra-word vault the in-memory commands refuse.
+        // Without an open extra-word vault the binding and the in-memory commands refuse.
+        let mut binding = current;
+        binding[7] = &[];
+        assert_ne!(call(32, binding).code, OK);
         let mut hidden = append;
-        hidden[7] = &[];
+        hidden[7] = &[0; 8];
         assert_ne!(call(30, hidden).code, OK);
         let mut hidden_read = hidden;
         hidden_read[5] = &day;

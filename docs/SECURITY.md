@@ -1245,7 +1245,8 @@ its rows in memory inside the active hidden context, with the same rules and
 the same screen as a standard vault, and erases them when the context closes,
 on Lock and on process exit. The standard vault's log can be neither read nor
 written while an extra-word vault is open, and the in-memory log cannot be
-reached without one.
+reached without one. Each in-memory command carries the open context's viewing
+generation, so work queued for one extra-word context cannot reach a later one.
 
 Android stores logs under `noBackupFilesDir/security-log` with 0700/0600
 permissions. iOS uses Application Support with complete file protection,

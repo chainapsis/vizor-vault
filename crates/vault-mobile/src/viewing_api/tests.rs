@@ -328,11 +328,14 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
         &[1, 1, 3, 0, 0, 0x4e, 0x20, 1]
     );
     assert!(wallet_selection::activity_is_current(&session, &id).is_ok());
-    // No hidden context: the in-memory log is unavailable.
-    assert!(wallet_selection::hidden_activity_append(&session, signed).is_err());
+    // No hidden context: there is no binding and the in-memory log is unavailable.
+    assert!(wallet_selection::hidden_activity_binding(&session).is_err());
+    assert!(wallet_selection::hidden_activity_append(&session, &base_generation, signed).is_err());
     open_hidden(&payload, b"public extra word", b"public extra word");
     assert!(wallet_selection::selected_display_identity(&session, &base_generation).is_err());
     let extra_generation = healthy_lock().unwrap().generation.to_le_bytes();
+    let binding = wallet_selection::hidden_activity_binding(&session).unwrap();
+    assert_eq!(binding, extra_generation);
     let extra_display =
         wallet_selection::selected_display_identity(&session, &extra_generation).unwrap();
     assert_ne!(base_display, extra_display);
@@ -345,29 +348,30 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     assert!(wallet_selection::activity_read(&session, &id, &base, day).is_err());
     // The extra-word log follows the same rules but lives only in the hidden context.
     assert_eq!(
-        wallet_selection::hidden_activity_read(&session, day)
+        wallet_selection::hidden_activity_read(&session, &binding, day)
             .unwrap()
             .as_slice(),
         &[1, 0]
     );
     for _ in 0..2 {
-        wallet_selection::hidden_activity_append(&session, signed).unwrap();
+        wallet_selection::hidden_activity_append(&session, &binding, signed).unwrap();
     }
     assert_eq!(
-        wallet_selection::hidden_activity_read(&session, day)
+        wallet_selection::hidden_activity_read(&session, &binding, day)
             .unwrap()
             .as_slice(),
         &[1, 1, 3, 0, 0, 0x4e, 0x20, 2]
     );
     // A ticket from another session cannot reach the hidden log.
-    assert!(wallet_selection::hidden_activity_read(&[9; 8], day).is_err());
+    assert!(wallet_selection::hidden_activity_read(&[9; 8], &binding, day).is_err());
+    assert!(wallet_selection::hidden_activity_read(&session, &base_generation, day).is_err());
     let close = vault_passphrase_context_close_begin();
     assert_eq!(close.status, VaultNativeStatus::Ok);
     assert_eq!(
         vault_passphrase_context_close_commit(close.close),
         VaultNativeStatus::Ok
     );
-    assert!(wallet_selection::hidden_activity_read(&session, day).is_err());
+    assert!(wallet_selection::hidden_activity_read(&session, &binding, day).is_err());
     assert!(wallet_selection::selected_display_identity(&session, &extra_generation).is_err());
     let restored_generation = healthy_lock().unwrap().generation.to_le_bytes();
     assert_eq!(
@@ -383,8 +387,12 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     );
     // Reopening the extra-word vault starts an empty log.
     open_hidden(&payload, b"public extra word", b"public extra word");
+    // Work queued for the closed context must not reach the reopened one.
+    assert!(wallet_selection::hidden_activity_append(&session, &binding, signed).is_err());
+    let reopened = wallet_selection::hidden_activity_binding(&session).unwrap();
+    assert_ne!(reopened, binding);
     assert_eq!(
-        wallet_selection::hidden_activity_read(&session, day)
+        wallet_selection::hidden_activity_read(&session, &reopened, day)
             .unwrap()
             .as_slice(),
         &[1, 0]

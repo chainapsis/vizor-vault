@@ -741,11 +741,15 @@ pub(crate) struct ActivityEvent {
 
 /// The open extra-word vault keeps its log only in this process, inside the active
 /// hidden context, so closing the context, Lock or process exit drops and erases it.
+/// Every command presents the context's viewing generation, which changes on each hidden
+/// open and close, so work queued for one context cannot reach a later one.
 fn hidden_activity<'a>(
     owner: &'a mut ViewingOwner,
     expected: &[u8],
+    generation: &[u8],
 ) -> Result<&'a mut Option<Zeroizing<Vec<u8>>>, MultiWalletError> {
     if expected != owner.wallet_epoch.to_le_bytes()
+        || generation != owner.generation.to_le_bytes()
         || selection_mutation_pending(owner)
         || owner.wallet.is_none()
     {
@@ -758,12 +762,21 @@ fn hidden_activity<'a>(
         .ok_or(MultiWalletError::StaleSelection)
 }
 
+/// The generation a native ticket for the open extra-word vault's log must carry.
+pub(crate) fn hidden_activity_binding(expected: &[u8]) -> Result<[u8; 8], MultiWalletError> {
+    let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    let generation = owner.generation.to_le_bytes();
+    hidden_activity(&mut owner, expected, &generation)?;
+    Ok(generation)
+}
+
 pub(crate) fn hidden_activity_append(
     expected: &[u8],
+    generation: &[u8],
     event: ActivityEvent,
 ) -> Result<(), MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    let log = hidden_activity(&mut owner, expected)?;
+    let log = hidden_activity(&mut owner, expected, generation)?;
     let next = vault_store::multi_wallet::activity_append(
         log.as_ref().map(|plain| plain.as_slice()),
         event.kind,
@@ -776,10 +789,11 @@ pub(crate) fn hidden_activity_append(
 
 pub(crate) fn hidden_activity_read(
     expected: &[u8],
+    generation: &[u8],
     day: u32,
 ) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    let log = hidden_activity(&mut owner, expected)?;
+    let log = hidden_activity(&mut owner, expected, generation)?;
     vault_store::multi_wallet::activity_visible(log.as_ref().map(|plain| plain.as_slice()), day)
 }
 
