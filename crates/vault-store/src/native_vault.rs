@@ -637,6 +637,13 @@ impl VaultDraft {
             .choose(&words, generation, position, Self::quiz_random_sample)
     }
 
+    /// Synthetic memory observers only: address and length of the live boxed
+    /// backup answer bank. The draft must stay alive while the region is read.
+    #[cfg(any(test, feature = "test-authorization"))]
+    pub fn backup_quiz_bank_region_for_test(&self) -> (*const u8, usize) {
+        self.quiz.bank_region_for_test()
+    }
+
     pub fn backup_quiz_verified(&self) -> bool {
         self.origin == VaultDraftOrigin::Created && self.quiz.verified()
     }

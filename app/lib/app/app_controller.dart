@@ -1433,6 +1433,9 @@ class AppController extends ChangeNotifier {
   var _disposed = false;
   var _active = true;
   bool _foregroundReadPending = false;
+  // A real foreground whose route could not refresh. Only that route's exit
+  // drains it; a later transient resume never replays it.
+  bool _foregroundReadDeferred = false;
   int _seenSigningReadSerial = 0;
   int _seenBiometricPolicyChangeSerial = 0;
   Completer<void>? _resume;
@@ -1922,10 +1925,13 @@ class AppController extends ChangeNotifier {
           stage != AppStage.recoveryGuide &&
           stage != AppStage.retirement) {
         if (foregroundReadPending) {
+          _foregroundReadDeferred = false;
           unawaited(_refreshSessionInventory());
         } else {
           unawaited(_drainInventory());
         }
+      } else if (foregroundReadPending) {
+        _foregroundReadDeferred = true;
       }
     }
     notifyListeners();
@@ -2619,30 +2625,39 @@ class AppController extends ChangeNotifier {
     await _drainInventory();
   }
 
-  Future<void> _drainInventory() async {
-    if (_pendingInventory == null ||
-        _disposed ||
-        !_active ||
-        inventoryBusy ||
-        _inventoryFlight != null ||
-        _inventoryAuthenticating ||
-        !_privateOwner.isIdle ||
-        _retirementAttempt != null ||
-        stage == AppStage.retirement ||
-        stage == AppStage.walletRemoved ||
-        stage == AppStage.walletFull ||
-        stage == AppStage.requestReview ||
-        requests.hasOwner ||
-        requests.hasCleanupFault ||
-        stage == AppStage.addressCheck ||
-        stage == AppStage.recoveryGuide ||
-        addresses.hasOwner ||
-        addresses.hasCleanupFault) {
-      return;
+  bool get _inventoryDrainReady =>
+      !(_disposed ||
+          !_active ||
+          inventoryBusy ||
+          _inventoryFlight != null ||
+          _inventoryAuthenticating ||
+          !_privateOwner.isIdle ||
+          _retirementAttempt != null ||
+          stage == AppStage.retirement ||
+          stage == AppStage.walletRemoved ||
+          stage == AppStage.walletFull ||
+          stage == AppStage.requestReview ||
+          requests.hasOwner ||
+          requests.hasCleanupFault ||
+          stage == AppStage.addressCheck ||
+          stage == AppStage.recoveryGuide ||
+          addresses.hasOwner ||
+          addresses.hasCleanupFault) &&
+      !(_selectionDraining || _privacyUnavailable || _sessionLockFailed);
+
+  Future<void> _drainInventory({bool routeExit = false}) async {
+    // A deferred foreground read starts only from a restored Home/Settings
+    // surface; from another origin it would replace that origin.
+    if (routeExit &&
+        _foregroundReadDeferred &&
+        stage == AppStage.shell &&
+        _inventoryDrainReady) {
+      _pendingInventory ??= (
+        reason: _InventoryReason.foreground,
+        authenticate: false,
+      );
     }
-    if (_selectionDraining || _privacyUnavailable || _sessionLockFailed) {
-      return;
-    }
+    if (_pendingInventory == null || !_inventoryDrainReady) return;
     final request = _pendingInventory!;
     _pendingInventory = null;
     final flight = _InventoryFlight(request);
@@ -2963,6 +2978,9 @@ class AppController extends ChangeNotifier {
       recoveryMessage = AppMessage.recoveryInterrupted;
       _setupInterruptionReceipt = Object();
     }
+    // Any successful authoritative read after the deferral has observed the
+    // post-background state; no later route exit may repeat it.
+    if (settledFailure == null) _foregroundReadDeferred = false;
     ++_completedInventorySerial;
     notifyListeners();
     return _InventoryReadOutcome.completed;
@@ -3775,6 +3793,9 @@ class AppController extends ChangeNotifier {
       if (!_disposed && epoch == _phraseEpoch && read != null) {
         await _observePhraseRead(read);
       }
+      if (!_disposed && epoch == _phraseEpoch && _foregroundReadDeferred) {
+        await _drainInventory(routeExit: true);
+      }
       read?.presented();
       done.complete();
     }());
@@ -4103,6 +4124,7 @@ class AppController extends ChangeNotifier {
         _dispatch(AppEvent.closeUnifiedScan, from: route);
       }
       notifyListeners();
+      if (_foregroundReadDeferred) await _drainInventory(routeExit: true);
     } finally {
       if (_scanExitPresentationRoute == route) {
         _scanExitPresentationRoute = null;
@@ -4154,7 +4176,7 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.closeRequest, from: route);
     }
     notifyListeners();
-    await _drainInventory();
+    await _drainInventory(routeExit: true);
   }
 
   Future<void> completeRequestResponse({
@@ -4232,7 +4254,7 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.closeAddress, from: route);
     }
     notifyListeners();
-    await _drainInventory();
+    await _drainInventory(routeExit: true);
   }
 
   Future<void> closeRequestReview({
@@ -4258,7 +4280,7 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.closeRequest, from: route);
     }
     notifyListeners();
-    await _drainInventory();
+    await _drainInventory(routeExit: true);
   }
 
   void acknowledgeAccount(bool value) {
@@ -4486,6 +4508,7 @@ class AppController extends ChangeNotifier {
           recoveryMessage = AppMessage.custodyCleanupUncertain;
         }
         notifyListeners();
+        if (_foregroundReadDeferred) await _drainInventory(routeExit: true);
       }
       read?.presented();
       done.complete();
@@ -4817,8 +4840,9 @@ class AppController extends ChangeNotifier {
     });
     _blockAfterCleanup();
     notifyListeners();
-    if (stage == AppStage.shell && _pendingInventory != null) {
-      await _drainInventory();
+    if (stage == AppStage.shell &&
+        (_pendingInventory != null || _foregroundReadDeferred)) {
+      await _drainInventory(routeExit: true);
     } else if (stage == AppStage.shell && hasLockedVault) {
       await _loadPresentationForVerifiedVault();
     }
@@ -4900,8 +4924,8 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
     if (stage == AppStage.shell && hasLockedVault) {
-      if (_pendingInventory != null) {
-        await _drainInventory();
+      if (_pendingInventory != null || _foregroundReadDeferred) {
+        await _drainInventory(routeExit: true);
       } else {
         await _loadPresentationForVerifiedVault();
       }

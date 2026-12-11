@@ -369,8 +369,11 @@ layout, semantics or transport references is not erasure. Android options have
 ordinal-only accessibility; iOS keeps the native word-title label without an
 extra word value/hint/announcement. Feedback adds no option result, selection,
 enabled/disabled or checked semantics. Announce only public remaining tries
-after a wrong answer. Flutter's missing Android API34 data-sensitive-node flag
-has the same accepted W delta: non-tool services can see ordinal-only nodes.
+after a wrong answer. Flutter sets no per-node Android data-sensitive flag. On
+API 33 and lower that is the same accepted W delta: non-tool services can see
+ordinal-only nodes. On API 34 and higher the decor view's
+`filterTouchesWhenObscured` marks the tree data-sensitive, and non-tool
+services received no Flutter nodes in an emulator measurement.
 
 The same setup parent's quiz protection scope starts before W release and
 continues through feedback and between reads. Transient OS cover preserves that
@@ -381,10 +384,14 @@ without waiting for visual readiness; a fresh one-use borrow still requires a
 safe foreground and the global cover's normal release. A consumed answer is
 applied exactly once before refreshing. Each word position keeps the same five
 options for this draft, reshuffled on retry/resume, so comparing sets cannot
-isolate the answer. Actual background, screen-off, Lock, capture, detach and
+isolate the answer. Rust stores each set in its last displayed order and checks
+a choice against the draft's word, so no fixed slot or kept position marks the
+answer. Actual background, screen-off, Lock, capture, detach and
 owner replacement still retire setup independently of Dart progress.
-Settings phrase display instead revokes its one-use grant on transient cover;
-the same route's show-again action must authenticate a fresh `launchPhraseView`.
+Settings phrase display instead ends on transient cover once its words were
+revealed; the same route's show-again action must authenticate a fresh
+`launchPhraseView`. Before reveal, native keeps the original bounded grant
+until the global cover releases.
 Native cleanup uncertainty keeps
 the unavailable fence and preserves the specific capture/exposure cause.
 Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
@@ -1088,13 +1095,11 @@ work clock starts during checking. Clear a known exhausted token before close
 so cleanup cannot reset a replacement.
 
 Recovery-word display retains its native one-use protected intent; Flutter
-may render only under the display exception above. Native word entry disables
-Android personalized learning/suggestions and
-excludes autofill, content capture and view restoration. iOS blocks third-party
-keyboards; disables correction, spelling, smart punctuation, OS autocomplete,
-autofill and restoration; and keeps BIP-39 suggestions and active-prefix
-drawing native. Both request password semantics to discourage dictation, block
-clipboard export, conceal on lifecycle/capture and keep word buffers native.
+may render only under the display exception above. Recovery-word entry, its
+suggestions and active prefix are Flutter under the
+[entry exception](#flutter-recovery-word-entry); Dart submits only dictionary
+indices through `recoveryInput.submit`. iOS still blocks third-party keyboards
+app-wide. Entry blocks clipboard export and conceals on lifecycle/capture.
 Keyboard private options and iOS one-time-code content type are hints, not
 guarantees; OS keyboards, voice services, accessibility and compromised OS
 remain residual exposure.
