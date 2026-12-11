@@ -5,11 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
+import 'package:vizor_vault/features/signing/review/pq_transparent_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/pq_transparent_review.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
@@ -397,6 +399,7 @@ void main() {
     WidgetTester tester,
     Map<String, dynamic> source, {
     double scale = 1.0,
+    VoidCallback? onOpenDetails,
   }) async {
     configureCaptureViewport(tester, (
       name: 'narrow',
@@ -411,7 +414,7 @@ void main() {
           body: SingleChildScrollView(
             child: PqTransparentReview(
               review: _parse(source).pqTransparent!,
-              walletName: 'Public vault',
+              onOpenDetails: onOpenDetails,
             ),
           ),
         ),
@@ -432,12 +435,72 @@ void main() {
   ReviewActionAmount headline(WidgetTester tester) =>
       tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount));
 
+  testWidgets('Transaction details names the vault and the network', (
+    tester,
+  ) async {
+    var opened = 0;
+    await pumpReview(tester, _review(), onOpenDetails: () => opened++);
+    final link = find.text(ScreenCopy.transactionDetails);
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    expect(opened, 1);
+
+    var backs = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: PqTransparentDetailsScreen(
+          review: _parse(_review()).pqTransparent!,
+          walletName: 'Public vault',
+          onBack: () => backs++,
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text(ScreenCopy.signingWith), findsOne);
+    expect(find.text('Public vault'), findsOne);
+    expect(row(tester, ScreenCopy.networkLabel).value, ScreenCopy.zcashTestnet);
+    expect(
+      row(tester, 'Inputs · ${ScreenCopy.quantumStorage}').value,
+      startsWith('0.015 '),
+    );
+    expect(row(tester, ScreenCopy.toRecipient).value, startsWith('0.005 '));
+    expect(
+      row(tester, ScreenCopy.backToQuantumStorage).value,
+      startsWith('0.00735 '),
+    );
+    expect(row(tester, 'Fee').value, startsWith('0.00265 '));
+    expect(row(tester, 'Expires at block').value, '5,000,100');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: PqTransparentDetailsScreen(
+          review: _parse(_moveIn()).pqTransparent!,
+          walletName: 'Public vault',
+          onBack: () => backs++,
+        ),
+      ),
+    );
+    // A move-in puts coins into Quantum storage; nothing comes back to it.
+    expect(find.text('Inputs · ${ScreenCopy.transparent}'), findsOne);
+    expect(find.text('To ${ScreenCopy.quantumStorage}'), findsOne);
+    expect(find.text(ScreenCopy.backToQuantumStorage), findsNothing);
+    final back = find.text('Back to review');
+    await tester.ensureVisible(back);
+    await tester.tap(back);
+    expect(backs, 1);
+  });
+
   testWidgets('a payment leads with its recipient and amount', (tester) async {
     await pumpReview(tester, _review(feeAboveStandard: true));
     expect(headline(tester).action, ScreenCopy.youSend);
     expect(headline(tester).amountZat, _sent);
-    expect(find.text('Public vault · ${ScreenCopy.zcashTestnet}'), findsOne);
-    expect(find.text(ScreenCopy.quantumStoragePaymentNote), findsOne);
+    // The vault and network are in Transaction details, not on the review.
+    expect(find.textContaining(ScreenCopy.zcashTestnet), findsNothing);
+    expect(
+      find.widgetWithText(Note, ScreenCopy.quantumStoragePaymentNote),
+      findsOne,
+    );
     // The single recipient's amount is the headline, so its card repeats none.
     expect(cards(tester), [
       (_payee, ScreenCopy.transparentAddress, null, false),

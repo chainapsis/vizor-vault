@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
@@ -31,54 +30,32 @@ class _ExperimentalChip extends StatelessWidget {
   );
 }
 
-/// The amount, the vault and network, and one plain line on what is public.
+/// The amount. The vault and network are in Transaction details.
 class _QuantumStorageHeadline extends StatelessWidget {
   const _QuantumStorageHeadline({
     required this.action,
     required this.amountZat,
-    required this.walletName,
-    required this.note,
     required this.isPassphraseWallet,
   });
 
-  final String action, walletName, note;
+  final String action;
   final int amountZat;
   final bool isPassphraseWallet;
 
   @override
-  Widget build(BuildContext context) {
-    final small = Theme.of(context).textTheme.bodySmall;
-    return VaultIdentifiedSemantics(
-      identifier: VaultSemanticIds.reviewSource,
-      child: Column(
-        children: [
-          ReviewActionAmount(
-            action: action,
-            amountZat: amountZat,
-            centered: true,
-          ),
-          Text(
-            '$walletName · ${ScreenCopy.zcashTestnet}',
-            textAlign: TextAlign.center,
-            style: small,
-          ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(
-              note,
-              textAlign: TextAlign.center,
-              style: small?.copyWith(color: context.secondaryText),
-            ),
-          ),
-          if (isPassphraseWallet) ...[
-            const SizedBox(height: 12),
-            const PassphraseWalletBadge(),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => VaultIdentifiedSemantics(
+    identifier: VaultSemanticIds.reviewSource,
+    child: Column(
+      children: [
+        ReviewActionAmount(
+          action: action,
+          amountZat: amountZat,
+          centered: true,
+        ),
+        if (isPassphraseWallet) const PassphraseWalletBadge(),
+      ],
+    ),
+  );
 }
 
 /// A post-quantum payment, move in or withdrawal, from immutable native facts.
@@ -89,15 +66,17 @@ class PqTransparentReview extends StatelessWidget {
   const PqTransparentReview({
     super.key,
     required this.review,
-    required this.walletName,
     this.isPassphraseWallet = false,
     this.connectionWarning,
+    this.onOpenDetails,
   });
 
   final NativePqTransparentContent review;
-  final String walletName;
   final bool isPassphraseWallet;
   final Widget? connectionWarning;
+
+  /// Opens Transaction details, which names the vault and the network.
+  final VoidCallback? onOpenDetails;
 
   /// The outputs the headline amount counts.
   bool _headline(NativePqTransparentOutput output) => review.isMove
@@ -136,13 +115,13 @@ class PqTransparentReview extends StatelessWidget {
             ? ScreenCopy.youMove
             : ScreenCopy.youSend,
         amountZat: review.amountZat,
-        walletName: walletName,
-        note: _note,
         isPassphraseWallet: isPassphraseWallet,
       ),
       warnings: [
         ?connectionWarning,
         if (connectionWarning == null) const SizedBox(height: 24),
+        Note(_note),
+        sectionGap,
       ],
       keyRows: [
         for (final output in ordered) ...[
@@ -200,6 +179,15 @@ class PqTransparentReview extends StatelessWidget {
           const Note(ScreenCopy.quantumStorageCheckedAtSigning),
         ],
       ],
+      details: onOpenDetails == null
+          ? null
+          : ReviewDetailsEntry(
+              child: DetailsLink(
+                label: ScreenCopy.transactionDetails,
+                identifier: VaultSemanticIds.reviewTransactionDetails,
+                onPressed: onOpenDetails!,
+              ),
+            ),
     );
   }
 }

@@ -31,6 +31,7 @@ import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/qr/widgets/lazy_qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../review/payment_details_screen.dart';
+import '../review/pq_transparent_details_screen.dart';
 import '../review/pq_transparent_review.dart';
 import '../review/round_details_screen.dart';
 import '../review/payment_collection_review.dart';
@@ -1246,11 +1247,25 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                           else if (pqTransparent != null)
                                             PqTransparentReview(
                                               review: pqTransparent,
-                                              walletName: _reviewWalletName,
                                               isPassphraseWallet:
                                                   widget.isPassphraseWallet,
                                               connectionWarning:
                                                   widget.connectionWarning,
+                                              onOpenDetails: () => unawaited(
+                                                _openBoundReviewPage(
+                                                  frozen,
+                                                  (
+                                                    back,
+                                                  ) => PqTransparentDetailsScreen(
+                                                    review: pqTransparent,
+                                                    walletName:
+                                                        _reviewWalletName,
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
+                                                    onBack: back,
+                                                  ),
+                                                ),
+                                              ),
                                             )
                                           else if (pqKeys != null)
                                             PqKeysReview(
