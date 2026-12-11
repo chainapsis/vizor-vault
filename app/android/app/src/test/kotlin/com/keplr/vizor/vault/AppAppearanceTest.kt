@@ -16,16 +16,15 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Live system appearance only; no engine, JNI, auth or device. */
+/** Window and cover appearance without an engine, JNI, auth or device. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31, 35])
 class AppAppearanceTest {
     @Test fun existingPrivacyCoverRepaintsWithTheAppPreference() = withActivity { activity ->
-        val preferences = activity.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
         val cover = nativeVizorPrivacyCover(activity)
         try {
             for (theme in listOf(AppTheme.DARK, AppTheme.LIGHT)) {
-                AppThemePreferences.write(activity, theme)
+                AppAppearance.apply(activity, theme)
                 refreshNativeAppearanceTree(cover)
                 assertEquals(Color.parseColor(if (theme == AppTheme.DARK) "#1B1F1F" else "#F7F7F7"),
                     (cover.background as ColorDrawable).color)
@@ -33,18 +32,17 @@ class AppAppearanceTest {
                 assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
                     cover.importantForAccessibility)
             }
-        } finally { preferences.edit().clear().commit() }
+        } finally { AppAppearance.apply(activity, AppTheme.SYSTEM) }
     }
 
     @Suppress("DEPRECATION")
-    @Test fun appWidePreferenceControlsAppearanceBeforeTheFirstWindow() = withActivity { activity ->
-        val preferences = activity.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
+    @Test fun confirmedSnapshotControlsAppearanceOnWindowCreation() = withActivity { activity ->
         try {
             for (case in listOf(
                 AppearanceCase("dark", Configuration.UI_MODE_NIGHT_NO, true, "#1B1F1F"),
                 AppearanceCase("light", Configuration.UI_MODE_NIGHT_YES, false, "#F7F7F7"),
             )) {
-                assertTrue(preferences.edit().putString("theme", case.saved).commit())
+                AppAppearance.apply(activity, requireNotNull(AppTheme.parse(case.saved)))
                 val configuration = Configuration(activity.resources.configuration).apply {
                     uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or case.night
                 }
@@ -55,7 +53,7 @@ class AppAppearanceTest {
                     (activity.window.decorView.background as ColorDrawable).color)
             }
         } finally {
-            preferences.edit().clear().commit()
+            AppAppearance.apply(activity, AppTheme.SYSTEM)
         }
     }
 

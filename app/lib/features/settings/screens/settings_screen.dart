@@ -908,11 +908,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     focusNode: _themeFocus,
                     keepFocusWhenDisabled: true,
                     value:
-                        controller.appearance.failure ==
-                            AppAppearanceFailure.read
-                        ? 'Check setting'
-                        : controller.appearance.selection?.label ??
-                              'Check setting',
+                        controller.appearance.confirmedSelection?.label ??
+                        'Check setting',
                     identifier: VaultSemanticIds.settingsTheme,
                     onPressed: controller.appearance.busy
                         ? null

@@ -5,10 +5,15 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.nio.ByteBuffer
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,10 +25,144 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [30, 31, 35])
 class AppThemePreferencesTest {
+    class SlowActivity : Activity() {
+        var delayed: Context? = null
+        override fun getApplicationContext(): Context = delayed ?: super.getApplicationContext()
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+            delayed?.getSharedPreferences(name, mode) ?: super.getSharedPreferences(name, mode)
+    }
+
+    @Test fun blockedStorageAllowsLaunchPaintingAndDeadlineOnMain() {
+        val owner = Robolectric.buildActivity(SlowActivity::class.java).setup()
+        val activity = owner.get()
+        val app = activity.applicationContext
+        val stored = app.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
+        stored.edit().putString("theme", "dark").commit()
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        activity.delayed = object : ContextWrapper(app) {
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                if (name == "vizor_app_appearance") {
+                    assertNotSame(Looper.getMainLooper(), Looper.myLooper())
+                    entered.countDown()
+                    check(resume.await(5, TimeUnit.SECONDS))
+                }
+                return super.getSharedPreferences(name, mode)
+            }
+        }
+        var changes = 0
+        val channel = AppAppearanceChannel(activity, Messenger()) { changes++ }
+        try {
+            AppAppearance.applyWindowBackground(activity)
+            val read = Result()
+            channel.onMethodCall(MethodCall("appAppearanceRead", mapOf("version" to 1)), read)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val fallback = AppAppearance.isDark(activity)
+            var painted = false
+            Handler(Looper.getMainLooper()).postDelayed({
+                AppAppearance.applyWindowBackground(activity)
+                assertEquals(fallback, AppAppearance.isDark(activity))
+                painted = true
+            }, 1500)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1500))
+            assertTrue(painted)
+            assertNull(read.value)
+            val write = Result()
+            channel.onMethodCall(MethodCall("appAppearanceWrite", mapOf("version" to 1, "theme" to "light")), write)
+            assertEquals("dark", stored.all["theme"])
+            resume.countDown()
+            read.awaitReply()
+            write.awaitReply()
+            assertEquals("app_appearance_unavailable", read.error)
+            assertEquals("light", stored.all["theme"])
+            assertFalse(AppAppearance.isDark(activity))
+            assertEquals(1, changes)
+        } finally {
+            resume.countDown()
+            channel.dispose()
+            activity.delayed = null
+            stored.edit().clear().commit()
+            AppAppearance.apply(activity, AppTheme.SYSTEM)
+            owner.pause().stop().destroy()
+        }
+    }
+
+    @Test fun committedWriteSurvivesLostReplyAndReadbackReconcilesTheWindow() = withActivity { activity ->
+        val stored = activity.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
+        var paints = 0
+        val channel = AppAppearanceChannel(activity, Messenger()) { paints++ }
+        try {
+            val write = Result()
+            channel.onMethodCall(MethodCall("appAppearanceWrite", mapOf("version" to 1, "theme" to "dark")), write)
+            // Keep the main queue paused until the worker has published the change.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (stored.all["theme"] != "dark" && System.nanoTime() < deadline) Thread.yield()
+            assertEquals("dark", stored.all["theme"])
+            assertNull(write.value)
+            val recovery = Result()
+            channel.onMethodCall(MethodCall("appAppearanceRead", mapOf("version" to 1)), recovery)
+            recovery.awaitReply()
+            assertEquals("app_appearance_unavailable", write.error)
+            assertEquals(mapOf("version" to 1, "theme" to "dark"), recovery.value)
+            assertTrue(AppAppearance.isDark(activity))
+            assertEquals(1, paints)
+        } finally { channel.dispose() }
+    }
+
+    @Test fun queuedReadCannotRepaintAfterDisposal() = withActivity { activity ->
+        val stored = activity.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
+        stored.edit().putString("theme", "dark").commit()
+        val old = AppAppearanceChannel(activity, Messenger()) { fail("Repainted a retired owner") }
+        val stale = Result()
+        val read = MethodCall("appAppearanceRead", mapOf("version" to 1))
+        old.onMethodCall(read, stale)
+        old.dispose()
+        stale.awaitReply()
+        assertEquals("app_appearance_unavailable", stale.error)
+        var changes = 0
+        val current = AppAppearanceChannel(activity, Messenger()) {
+            assertSame(Looper.getMainLooper(), Looper.myLooper())
+            changes++
+        }
+        try {
+            val result = Result()
+            current.onMethodCall(read, result)
+            result.awaitReply()
+            assertEquals(mapOf("version" to 1, "theme" to "dark"), result.value)
+            assertTrue(AppAppearance.isDark(activity))
+            assertEquals(1, changes)
+        } finally { current.dispose() }
+    }
+
+    @Test fun malformedValuesRemainUnconfirmedUntilAnExplicitSave() = withActivity { activity ->
+        val stored = activity.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
+        val channel = AppAppearanceChannel(activity, Messenger()) {}
+        try {
+            for (bad in listOf(42, "unknown")) {
+                if (bad is Int) stored.edit().putInt("theme", bad).commit()
+                else stored.edit().putString("theme", bad as String).commit()
+                val read = Result()
+                channel.onMethodCall(MethodCall("appAppearanceRead", mapOf("version" to 1)), read)
+                read.awaitReply()
+                assertEquals("app_appearance_unavailable", read.error)
+                AppAppearance.applyWindowBackground(activity)
+                assertEquals(bad, stored.all["theme"])
+                val write = Result()
+                channel.onMethodCall(MethodCall("appAppearanceWrite", mapOf("version" to 1, "theme" to "dark")), write)
+                write.awaitReply()
+                assertEquals(mapOf("version" to 1, "theme" to "dark"), write.value)
+                assertEquals("dark", stored.all["theme"])
+            }
+        } finally { channel.dispose() }
+    }
+
     @Test fun failedCommitRestoresThePreviousValueBeforeAnyReadback() = withActivity { activity ->
         val stored = activity.getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
-        for (previous in listOf(null, "light")) {
-            stored.edit().clear().apply { if (previous != null) putString("theme", previous) }.commit()
+        for (previous in listOf(null, "light", 42, "unknown")) {
+            stored.edit().clear().apply {
+                if (previous is Int) putInt("theme", previous)
+                if (previous is String) putString("theme", previous)
+            }.commit()
             var firstCommit = true
             val failing = object : SharedPreferences by stored {
                 override fun edit(): SharedPreferences.Editor {
@@ -47,7 +186,11 @@ class AppThemePreferencesTest {
             }
             assertThrows(IllegalStateException::class.java) { AppThemePreferences.write(context, AppTheme.DARK) }
             assertEquals(previous, stored.all["theme"])
-            assertEquals(if (previous == null) AppTheme.SYSTEM else AppTheme.LIGHT, AppThemePreferences.read(context))
+            when (previous) {
+                null -> assertEquals(AppTheme.SYSTEM, AppThemePreferences.read(context))
+                "light" -> assertEquals(AppTheme.LIGHT, AppThemePreferences.read(context))
+                else -> assertThrows(IllegalStateException::class.java) { AppThemePreferences.read(context) }
+            }
         }
     }
 
@@ -56,24 +199,35 @@ class AppThemePreferencesTest {
         val preferences = owner.get().getSharedPreferences("vizor_app_appearance", Context.MODE_PRIVATE)
         try { block(owner.get()) } finally {
             preferences.edit().clear().commit()
+            AppAppearance.apply(owner.get(), AppTheme.SYSTEM)
             owner.pause().stop().destroy()
         }
     }
 
     @Test fun persistsAllModesAndSystemClearsTheApplicationOverride() = withActivity { activity ->
-        assertEquals(AppTheme.SYSTEM, AppThemePreferences.read(activity))
-        for (theme in listOf(AppTheme.DARK, AppTheme.LIGHT, AppTheme.SYSTEM)) {
-            assertEquals(theme, AppThemePreferences.write(activity, theme))
-            assertEquals(theme, AppThemePreferences.read(activity.applicationContext))
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                assertEquals(when (theme) {
-                    AppTheme.DARK -> UiModeManager.MODE_NIGHT_YES
-                    AppTheme.LIGHT -> UiModeManager.MODE_NIGHT_NO
-                    AppTheme.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
-                }, shadowOf(activity.getSystemService(UiModeManager::class.java)).applicationNightMode)
+        val channel = AppAppearanceChannel(activity, Messenger()) {}
+        try {
+            val absent = Result()
+            channel.onMethodCall(MethodCall("appAppearanceRead", mapOf("version" to 1)), absent)
+            absent.awaitReply()
+            assertEquals(mapOf("version" to 1, "theme" to "system"), absent.value)
+            for (theme in listOf(AppTheme.DARK, AppTheme.LIGHT, AppTheme.SYSTEM)) {
+                val write = Result()
+                val args = mapOf("version" to 1, "theme" to theme.wire)
+                channel.onMethodCall(MethodCall("appAppearanceWrite", args), write)
+                write.awaitReply()
+                assertEquals(args, write.value)
+                assertEquals(theme, AppThemePreferences.read(activity.applicationContext))
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    assertEquals(when (theme) {
+                        AppTheme.DARK -> UiModeManager.MODE_NIGHT_YES
+                        AppTheme.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                        AppTheme.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+                    }, shadowOf(activity.getSystemService(UiModeManager::class.java)).applicationNightMode)
+                }
+                assertFalse(activity.isDestroyed)
             }
-            assertFalse(activity.isDestroyed)
-        }
+        } finally { channel.dispose() }
     }
 
     @Test fun publicChannelRejectsExpandedAndMalformedRequestsAndRetiresItsOwner() = withActivity { activity ->
@@ -90,6 +244,7 @@ class AppThemePreferencesTest {
             }
             val write = Result()
             channel.onMethodCall(MethodCall("appAppearanceWrite", mapOf("version" to 1, "theme" to "dark")), write)
+            write.awaitReply()
             assertEquals(mapOf("version" to 1, "theme" to "dark"), write.value)
             assertEquals(1, changes)
             channel.dispose()
@@ -109,7 +264,18 @@ class AppThemePreferencesTest {
     private class Result : MethodChannel.Result {
         var value: Any? = null
         var error: String? = null
-        override fun success(result: Any?) { value = result }
+        fun awaitReply() {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (value == null && error == null && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.yield()
+            }
+            assertTrue("Missing channel reply", value != null || error != null)
+        }
+        override fun success(result: Any?) {
+            assertSame(Looper.getMainLooper(), Looper.myLooper())
+            value = result
+        }
         override fun error(code: String, message: String?, details: Any?) { error = code }
         override fun notImplemented() { fail("Unexpected method") }
     }

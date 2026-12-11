@@ -1,25 +1,37 @@
 package com.keplr.vizor.vault
 
 import android.app.Activity
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 
 /** Only a nonsecret theme enum crosses this channel; no wallet/session authority. */
 internal class AppAppearanceChannel(
     activity: Activity,
     messenger: BinaryMessenger,
-    private val changed: () -> Unit,
+    changed: () -> Unit,
 ) : MethodChannel.MethodCallHandler {
     private val owner = WeakReference(activity)
     private val channel = MethodChannel(messenger, "com.keplr.vizor.vault/app_appearance")
-    private var disposed = false
+    private var repaint: (() -> Unit)? = changed
+    private val main = Handler(Looper.getMainLooper())
+    private var request = 0L
+
+    private companion object {
+        // Serialize across engine replacement, including failed-commit rollback.
+        val storage = Executors.newSingleThreadExecutor()
+        const val REQUEST_MS = 1500L
+    }
 
     init { channel.setMethodCallHandler(this) }
 
     fun dispose() {
-        disposed = true
+        repaint = null
         channel.setMethodCallHandler(null)
         owner.clear()
     }
@@ -35,16 +47,34 @@ internal class AppAppearanceChannel(
             args["version"] !is Int || args["version"] != 1 || (write && theme == null)) {
             result.error("invalid_argument", "Invalid theme request.", null); return
         }
-        val activity = owner.get()
-        if (disposed || activity == null || activity.isDestroyed || activity.isFinishing) {
-            result.error("app_appearance_unavailable", "Theme is unavailable.", null); return
-        }
-        try {
-            val observed = if (write) AppThemePreferences.write(activity, theme!!).also { changed() }
-                else AppThemePreferences.read(activity)
-            result.success(mapOf("version" to 1, "theme" to observed.wire))
-        } catch (_: Exception) {
-            result.error("app_appearance_unavailable", "Theme is unavailable.", null)
+        val context = currentActivity()?.applicationContext ?: return unavailable(result)
+        val ticket = ++request
+        val deadline = SystemClock.elapsedRealtime() + REQUEST_MS
+        storage.execute {
+            val observed = try {
+                if (SystemClock.elapsedRealtime() >= deadline) null
+                else if (theme != null) AppThemePreferences.write(context, theme)
+                else AppThemePreferences.read(context)
+            } catch (_: Exception) { null }
+            main.post {
+                val activity = currentActivity()
+                if (activity == null || ticket != request || observed == null ||
+                    SystemClock.elapsedRealtime() >= deadline) {
+                    return@post unavailable(result)
+                }
+                try {
+                    AppAppearance.apply(activity, observed)
+                    repaint?.invoke()
+                } catch (_: Exception) {
+                    return@post unavailable(result)
+                }
+                result.success(mapOf("version" to 1, "theme" to observed.wire))
+            }
         }
     }
+
+    private fun currentActivity() = owner.get()?.takeUnless { it.isDestroyed || it.isFinishing }
+
+    private fun unavailable(result: MethodChannel.Result) =
+        result.error("app_appearance_unavailable", "Theme is unavailable.", null)
 }

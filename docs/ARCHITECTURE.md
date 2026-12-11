@@ -727,21 +727,27 @@ use `invalid_argument` or `app_appearance_unavailable`.
 This nonsecret installation preference is shared by every vault, including
 extra-word contexts, and records no Security log event. Android uses private
 `vizor_app_appearance` SharedPreferences (`theme`), excluded from backup and
-transfer with all shared preferences. A failed commit restores the previous
-in-memory value before any readback or native appearance repaint. iOS uses
+transfer with all shared preferences. Only an absent key defaults to System.
+A malformed value is unavailable until an explicit save replaces it. A failed
+commit restores the previous in-memory value and type before readback. iOS uses
 `app-theme.v1` in the same protected, backup-excluded presentation directory as
 Auto-lock: exactly version byte 1 followed by System 0, Light 1 or Dark 2,
 with the existing atomic-write/readback and file-protection checks. It does
 not use UserDefaults or migrate development data.
+
+Native launch and painting use an in-memory palette, initially System. Each
+platform serializes theme storage off the main thread. Only a current request
+within its 1500 ms budget can publish an observed palette on the main thread
+to the active Android owner or registered iOS windows.
 
 Flutter holds its first owned frame until the initial read completes, fails
 or reaches the existing 1500 ms public-read budget. Initial failure starts
 with local System selection without overwriting native storage; later read
 failure keeps a confirmed selection. Late replies are ignored. Writes and
 their one readback attempt use the same bound; Dart never repeats a write
-after a lost reply. Settings exposes an unconfirmed read with its existing
-Check setting state and retains keyboard focus during a pending save while
-activation remains disabled.
+after a lost reply. If that readback fails, the last usable palette stays
+visible and the Settings row shows Check setting until confirmed. Pending
+saves retain keyboard focus with activation disabled.
 
 API 31+ applies the application-local UiModeManager night-mode override;
 AUTO removes it for System. API 30 resolves app-owned native colors directly.

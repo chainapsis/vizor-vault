@@ -63,7 +63,17 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
+      if (failure == 'no reply') {
+        await tester.pump(const Duration(milliseconds: 1499));
+        expect(tester.binding.sendFramesToEngine, isFalse);
+        await tester.pump(const Duration(milliseconds: 1));
+        await tester.pump();
+        expect(tester.binding.sendFramesToEngine, isTrue);
+        expect(
+          Theme.of(tester.element(find.byType(ProductShell))).brightness,
+          Brightness.dark,
+        );
+      }
       await tester.pumpAndSettle();
       final released = tester.binding.sendFramesToEngine;
       // Settle the synthetic transport without letting a late value take effect.

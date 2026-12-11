@@ -24,6 +24,7 @@ Future<void> openTheme(WidgetTester tester) async {
 final class _DelayedAppearance implements AppAppearanceClient {
   AppAppearance value = AppAppearance.system;
   Completer<void>? pendingWrite;
+  bool loseReply = false;
   bool failReads = false;
   int writeCalls = 0;
 
@@ -39,7 +40,9 @@ final class _DelayedAppearance implements AppAppearanceClient {
     final pending = pendingWrite;
     pendingWrite = null;
     if (pending != null) await pending.future;
-    return value = requested;
+    value = requested;
+    if (loseReply) throw StateError('synthetic reply lost after commit');
+    return value;
   }
 }
 
@@ -52,6 +55,56 @@ Pressable themePressable(WidgetTester tester, String identifier) =>
     );
 
 void main() {
+  for (final failReadback in [true, false]) {
+    testWidgets(
+      'lost reply after commit with failed readback = $failReadback',
+      (tester) async {
+        final pending = Completer<void>();
+        final native = _DelayedAppearance()
+          ..value = AppAppearance.light
+          ..pendingWrite = pending
+          ..loseReply = true;
+        final rig = await mountSettings(
+          tester,
+          readyProfile: true,
+          appearanceService: native,
+        );
+        await openTheme(tester);
+        await tester.tap(vaultControl('vault.settings.theme.dark'));
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        native.failReads = failReadback;
+        pending.complete();
+        await tester.pumpAndSettle();
+        expect(native.writeCalls, 1);
+        expect(native.value, AppAppearance.dark);
+        expect(
+          rig.app.appearance.themeMode,
+          failReadback ? ThemeMode.light : ThemeMode.dark,
+        );
+        final row = vaultControl(VaultSemanticIds.settingsTheme);
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.text(failReadback ? 'Check setting' : 'Dark'),
+          ),
+          findsOneWidget,
+        );
+        if (failReadback) {
+          native.failReads = false;
+          await rig.app.appearance.load();
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(of: row, matching: find.text('Dark')),
+            findsOneWidget,
+          );
+          expect(native.writeCalls, 1);
+        }
+      },
+    );
+  }
+
   testWidgets(
     'an arrow choice keeps focus across a save lasting multiple frames',
     (tester) async {

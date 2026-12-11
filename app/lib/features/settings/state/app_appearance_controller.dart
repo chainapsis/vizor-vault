@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../native/app_appearance_client.dart';
 
-enum AppAppearanceFailure { read, save }
+enum AppAppearanceFailure { read, save, unconfirmedSave }
 
 /// One app-wide native preference, independent of vault selection and custody.
 final class AppAppearanceController extends ChangeNotifier {
@@ -17,6 +17,11 @@ final class AppAppearanceController extends ChangeNotifier {
   bool _disposed = false;
 
   bool get ready => selection != null;
+  AppAppearance? get confirmedSelection => switch (failure) {
+    AppAppearanceFailure.read || AppAppearanceFailure.unconfirmedSave => null,
+    AppAppearanceFailure.save || null => selection,
+  };
+
   ThemeMode get themeMode => switch (selection) {
     AppAppearance.light => ThemeMode.light,
     AppAppearance.dark => ThemeMode.dark,
@@ -47,22 +52,23 @@ final class AppAppearanceController extends ChangeNotifier {
     if (_disposed || busy) return false;
     if (selection == value && failure == null) return true;
     busy = true;
-    failure = null;
     notifyListeners();
     try {
       final observed = await _client.write(value).timeout(requestTimeout);
       if (_disposed) return false;
       selection = observed;
-      if (observed != value) failure = AppAppearanceFailure.save;
+      failure = observed == value ? null : AppAppearanceFailure.save;
     } catch (_) {
       // A lost reply can follow a committed preference. Read; never repeat it.
       try {
         final observed = await _client.read().timeout(requestTimeout);
-        if (!_disposed) selection = observed;
+        if (_disposed) return false;
+        selection = observed;
+        failure = AppAppearanceFailure.save;
       } catch (_) {
-        // Retain the last observed mode while a public-setting retry is shown.
+        // Keep rendering the last usable palette without claiming it is stored.
+        if (!_disposed) failure = AppAppearanceFailure.unconfirmedSave;
       }
-      if (!_disposed) failure = AppAppearanceFailure.save;
     } finally {
       busy = false;
       if (!_disposed) notifyListeners();

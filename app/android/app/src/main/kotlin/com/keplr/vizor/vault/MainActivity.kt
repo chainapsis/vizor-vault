@@ -2119,7 +2119,6 @@ open class MainActivity : FlutterActivity() {
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
-        AppThemePreferences.applyFrameworkMode(this)
         pendingSetupInterruption = lastNonConfigurationInstance as? RecoverySetupInterruption
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 31) {
