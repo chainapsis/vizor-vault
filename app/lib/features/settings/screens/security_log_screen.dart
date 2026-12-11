@@ -33,13 +33,31 @@ class SecurityLogScreen extends StatefulWidget {
 class _SecurityLogScreenState extends State<SecurityLogScreen> {
   List<SecurityLogEvent>? _events;
   bool _failed = false;
+
+  /// The vault context (standard or extra-word, with its generation) these rows
+  /// belong to. Closing an extra-word vault keeps the session and epoch, so rows
+  /// are bound to this too.
+  late final Object _context = widget.controller.walletDisplayContextToken;
   bool get _current =>
       widget.controller.securityLogSession == widget.session &&
-      widget.controller.walletPresentationEpoch == widget.epoch;
+      widget.controller.walletPresentationEpoch == widget.epoch &&
+      widget.controller.walletDisplayContextToken == _context;
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_forgetStaleRows);
     _read();
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_forgetStaleRows);
+    super.dispose();
+  }
+
+  /// Rows of a context that is no longer open are dropped, not kept for later.
+  void _forgetStaleRows() {
+    if (!_current && _events != null) setState(() => _events = null);
   }
 
   Future<void> _read() async {

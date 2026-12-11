@@ -186,6 +186,54 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'extra-word rows are hidden when its context closes without Lock',
+    (tester) async {
+      final log = RecordingSecurityLog()
+        ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
+      final signer = VaultController(CustodyObservationNative());
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final passphrase = PassphraseFake(sessions: vault.sessions)
+        ..selected = WalletContextKind.passphrase;
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        passphraseService: passphrase,
+        securityLogService: log,
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      app.selectSection(AppSection.settings);
+      expect(app.hasPassphraseWallet, isTrue);
+      final session = app.securityLogSession!;
+      final epoch = app.walletPresentationEpoch;
+      await mount(
+        tester,
+        SecurityLogScreen(
+          controller: app,
+          session: session,
+          epoch: epoch,
+          client: log,
+        ),
+      );
+      expect(find.byType(SecurityLogEntry), findsOneWidget);
+      // Background closes the extra-word context; the standard selection survives the
+      // auto-lock grace with the same session and presentation epoch.
+      passphrase.selected = WalletContextKind.base;
+      await tester.pumpAndSettle();
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(app.securityLogSession, session);
+      expect(app.walletPresentationEpoch, epoch);
+      expect(find.byType(SecurityLogEntry), findsNothing);
+      expect(find.text('Signed request'), findsNothing);
+    },
+  );
   testWidgets('lock hides a loaded log and rejects late reads', (tester) async {
     final log = RecordingSecurityLog()
       ..pendingRead = Completer<List<SecurityLogEvent>>();
