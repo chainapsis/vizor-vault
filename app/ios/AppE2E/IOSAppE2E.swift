@@ -8,6 +8,177 @@ import LocalAuthentication
 import Security
 import UIKit
 
+// Excluded BasicRecovery observer. Requests name checkpoints, never authorize
+// operations. Only the explicit one-shot fault request mutates synthetic data.
+private enum IOSBasicRecoveryGate {
+  static var enabled: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-basic-recovery-e2e")
+  }
+  static let prefix = "com.keplr.vizor.vault.basic-recovery-e2e."
+  static let steps = ["coldPending", "coldHome", "accountHidden", "addresses",
+    "phraseDenied", "phraseWrong", "phraseDone", "phraseClosed", "phraseInterrupted",
+    "keep", "removeBack", "removeBackRetry", "removed", "emptyPending", "restored",
+    "faultInjected", "faultPending", "fault", "guide", "guideBackground", "faultBack",
+    "faultBackground", "coldFaultPending", "coldFault"]
+  private static let location = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("vault-basic-recovery-gate.json")
+  private static var checkpoints: [[String: Any]] = []
+  private static var addresses: [[String: Any]] = []
+  private static var readBaseline = 0
+  private static var runtime: (() -> IOSAppE2ERuntimeSnapshot)?
+  private static var addressSnapshot: (() -> [[String: Any]])?
+  private static var authenticationSnapshot: (() -> [[String: Any]])?
+  private static var backgroundObserver: NSObjectProtocol?
+  private static var faultCoverObservations = 0
+  private static var phraseDisclosures = 0
+  private static var keychain: IOSAppE2EKeychain?
+
+  static func configure(keychain: IOSAppE2EKeychain,
+                        runtime: @escaping () -> IOSAppE2ERuntimeSnapshot,
+                        addresses: @escaping () -> [[String: Any]],
+                        authentication: @escaping () -> [[String: Any]]) {
+    guard enabled else { return }
+    precondition(Thread.isMainThread && Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
+    precondition(IOSAppE2E.welcomeFlow && iosPresentationE2EEnabled)
+    self.keychain = keychain; self.runtime = runtime
+    addressSnapshot = addresses; authenticationSnapshot = authentication
+    if iosPresentationE2EResuming, FileManager.default.fileExists(atPath: location.path) {
+      let bytes = try! Data(contentsOf: location)
+      precondition(bytes.count <= 64 * 1024)
+      let saved = try! JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+      precondition(Set(saved.keys) == ["schema", "checkpoints", "addresses", "authenticationEvents"])
+      precondition(saved["schema"] as? String == "vault.ios-basic-recovery-gate.v1")
+      checkpoints = saved["checkpoints"] as! [[String: Any]]
+      self.addresses = saved["addresses"] as! [[String: Any]]
+      precondition((saved["authenticationEvents"] as! [[String: Any]]).isEmpty)
+    } else {
+      precondition(!FileManager.default.fileExists(atPath: location.path))
+    }
+    for step in steps {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        { _, _, name, _, _ in
+          guard let name else { return }
+          let request = name.rawValue as String
+          DispatchQueue.main.async { receive(request) }
+        }, (prefix + step) as CFString, nil, .deliverImmediately)
+    }
+    backgroundObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+        guard checkpoints.contains(where: { $0["step"] as? String == "faultInjected" }) else { return }
+        // Inspect the actual native cover installed by SceneDelegate, not an
+        // inferred background-state flag or a synthetic cover callback.
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .flatMap { $0.windows }.filter { $0.isKeyWindow }
+        precondition(windows.count == 1)
+        let window = windows[0]
+        guard let cover = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) else {
+          preconditionFailure("The fault screen backgrounded without the native cover")
+        }
+        precondition(cover.superview === window && !cover.isHidden && cover.alpha == 1 && cover.isOpaque)
+        precondition(cover.frame.contains(window.bounds))
+        faultCoverObservations += 1
+      }
+  }
+
+  static func recordPhraseDisclosure(_ status: UInt32) {
+    guard enabled, status == 0 else { return }
+    phraseDisclosures += 1
+  }
+
+  private static func digest(_ bytes: Data) -> String {
+    SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func readFile(_ name: String, count: Int) -> (Data, UInt64) {
+    let directory = IOSWalletFiles.forApp().directory
+    var parent = stat()
+    precondition(lstat(directory.path, &parent) == 0 && parent.st_mode & S_IFMT == S_IFDIR)
+    precondition(parent.st_uid == getuid() && parent.st_mode & 0o777 == 0o700)
+    let location = directory.appendingPathComponent(name)
+    precondition(try! location.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    let descriptor = open(location.path, O_RDONLY | O_NOFOLLOW)
+    precondition(descriptor >= 0)
+    defer { precondition(close(descriptor) == 0) }
+    var info = stat()
+    precondition(fstat(descriptor, &info) == 0 && info.st_mode & S_IFMT == S_IFREG)
+    precondition(info.st_uid == getuid() && info.st_nlink == 1 && info.st_mode & 0o777 == 0o600)
+    precondition(info.st_size == count)
+    var bytes = Data(count: count)
+    let length = bytes.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, count) }
+    precondition(length == count)
+    return (bytes, UInt64(info.st_ino))
+  }
+
+  private static func attempts(root: Data) -> Int {
+    let sealed = readFile("attempts.bin", count: IOSWalletFiles.counterBytes).0
+    let box = try! ChaChaPoly.SealedBox(combined: sealed)
+    let key = root.withUnsafeBytes { SymmetricKey(data: UnsafeRawBufferPointer(rebasing: $0[32..<64])) }
+    var plain = try! ChaChaPoly.open(box, using: key,
+      authenticating: Data("vault.multi-wallet.attempts.v1".utf8))
+    defer { plain.resetBytes(in: 0..<plain.count) }
+    precondition(plain.count == 100 && plain.prefix(8) == Data("VVMTRY01".utf8))
+    precondition(plain[8..<24].elementsEqual(root[16..<32]))
+    return plain[48..<52].reduce(0) { ($0 << 8) | Int($1) }
+  }
+
+  private static func injectDocumentFault() {
+    precondition(!checkpoints.contains(where: { $0["step"] as? String == "faultInjected" }))
+    precondition(nativeIdle())
+    let before = readFile("wallets.bin", count: IOSWalletFiles.documentBytes)
+    let location = IOSWalletFiles.forApp().directory.appendingPathComponent("wallets.bin")
+    let descriptor = open(location.path, O_WRONLY | O_NOFOLLOW)
+    precondition(descriptor >= 0)
+    defer { precondition(close(descriptor) == 0) }
+    var info = stat()
+    precondition(fstat(descriptor, &info) == 0 && UInt64(info.st_ino) == before.1)
+    precondition(info.st_nlink == 1 && info.st_uid == getuid() && info.st_size == IOSWalletFiles.documentBytes)
+    var byte = before.0[12] ^ 1
+    precondition(pwrite(descriptor, &byte, 1, 12) == 1 && fsync(descriptor) == 0)
+    let after = readFile("wallets.bin", count: IOSWalletFiles.documentBytes)
+    precondition(after.1 == before.1 && before.0.enumerated().allSatisfy {
+      after.0[$0.offset] == ($0.offset == 12 ? $0.element ^ 1 : $0.element)
+    })
+  }
+
+  private static func nativeIdle() -> Bool {
+    guard let value = runtime?() else { return false }
+    return !value.canonicalSigningOwner && !value.unifiedOwner && !value.addressOwner &&
+      !value.unifiedPassive && !value.sharedOwner && value.sharedPhase == nil &&
+      !value.responseLeaseRetained && !value.framesRetained && !value.cleanupFault &&
+      !value.cameraOwner && !value.vaultBusy && !value.storageOwner &&
+      !value.storageCleanupFault && !value.canonicalCleanupFault && !value.unifiedCleanupFault
+  }
+
+  private static func receive(_ request: String) {
+    precondition(enabled && Thread.isMainThread && checkpoints.count < steps.count)
+    let step = String(request.dropFirst(prefix.count))
+    precondition(step == steps[checkpoints.count])
+    guard let keychain, var root = keychain.fixtureSnapshot() else { preconditionFailure("Missing synthetic Root64") }
+    defer { root.resetBytes(in: 0..<root.count) }
+    precondition(root.count == 64 && authenticationSnapshot?().isEmpty == true)
+    if step == "faultInjected" { injectDocumentFault() }
+    if step == "addresses" { addresses = addressSnapshot!() }
+    let document = readFile("wallets.bin", count: IOSWalletFiles.documentBytes)
+    let currentReads = keychain.reads
+    checkpoints.append(["step": step, "protectedReads": currentReads,
+      "readDelta": currentReads - readBaseline, "attemptFailures": attempts(root: root),
+      "rootSha256": digest(root), "documentSha256": digest(document.0),
+      "documentBytes": document.0.count, "documentInode": document.1,
+      "nativeIdle": nativeIdle(), "phraseDisclosures": phraseDisclosures,
+      "faultCoverObservations": faultCoverObservations,
+      "faultOffset": checkpoints.contains(where: { $0["step"] as? String == "faultInjected" }) || step == "faultInjected" ? 12 : NSNull()])
+    readBaseline = currentReads
+    let object: [String: Any] = ["schema": "vault.ios-basic-recovery-gate.v1",
+      "checkpoints": checkpoints, "addresses": addresses, "authenticationEvents": authenticationSnapshot!()]
+    let bytes = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    precondition(bytes.count <= 64 * 1024)
+    try! bytes.write(to: location, options: .atomic)
+    IOSAppE2E.flushEvidence()
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName((request + ".written") as CFString), nil, nil, true)
+  }
+}
+
 private enum IOSRecoveryFixtureRole {
   static let recoverySave = "vault.native.recovery.save"
   static let recoveryBackupWritten = "vault.native.recovery.backup_written"
@@ -4096,6 +4267,8 @@ enum IOSAppE2E {
     configureFixtureNetwork(bridge)
     IOSFirstScanProbe.configure()
     IOSUnifiedScanE2E.configure { bridge.appE2ERuntimeSnapshot() }
+    IOSBasicRecoveryGate.configure(keychain: keychain, runtime: { bridge.appE2ERuntimeSnapshot() },
+      addresses: { addressCaptures }, authentication: { authenticationEvents })
     IOSR3RecoveryRelay.configure(snapshot: { bridge.appE2ERuntimeSnapshot() }, inventory: {
       IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations()).state
     })
@@ -5208,7 +5381,9 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func beginPhrase() -> VaultPhraseBeginResult { vault_phrase_reveal_begin() }
 
   func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
-    vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+    let status = vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
+    IOSBasicRecoveryGate.recordPhraseDisclosure(status)
+    return status
   }
   func abortDraft(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
 

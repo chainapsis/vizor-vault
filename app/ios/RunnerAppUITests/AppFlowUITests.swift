@@ -5282,8 +5282,11 @@ final class AppFlowUITests: XCTestCase {
         "--vault-presentation-preferences-e2e", "--vault-presentation-resume",
       ]
       launchOnFixtureNetwork()
+      waitForStandalonePIN()
+      basicRecoveryCheckpoint("coldPending")
       authenticate("Allow")
       waitForLockedHome()
+      basicRecoveryCheckpoint("coldHome")
     }
     tap(identifier: "vault.home.connect_wallet")
     tapAccountExportButton(credential: .pin("123456"))
@@ -5292,6 +5295,7 @@ final class AppFlowUITests: XCTestCase {
     }
     tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
+    if !includeExpandedSigning { basicRecoveryCheckpoint("accountHidden") }
     if includeExpandedSigning {
       for _ in 0..<6 { app.swipeDown() }
       tap(identifier: "vault.action.scan_request")
@@ -5375,14 +5379,22 @@ final class AppFlowUITests: XCTestCase {
       observeUnifiedExit()
       XCTAssertFalse(element("Checked address").exists)
     }
+    basicRecoveryCheckpoint("addresses")
     openSettings()
     tap(identifier: "vault.phrase.entry")
     authenticate("Deny")
     assertPhraseViewingStopped("Secret passphrase viewing did not complete. Try again while this app is active.")
+    basicRecoveryCheckpoint("phraseDenied")
     var pageCounts: [Int] = []
     tap(identifier: "vault.phrase.close")
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     tap(identifier: "vault.phrase.entry")
+    waitForStandalonePIN()
+    enterFlowMotionPIN("654321")
+    wait("That PIN didn’t open a vault.")
+    XCTAssertFalse(element(identifier: "vault.wordDisplay.position.1").exists)
+    XCTAssertFalse(element("To Vizor Wallet").exists)
+    basicRecoveryCheckpoint("phraseWrong")
     authenticate("Allow")
     wait("Your secret passphrase")
     assertFlutterWordDisplay()
@@ -5398,12 +5410,14 @@ final class AppFlowUITests: XCTestCase {
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     XCTAssertFalse(element("Secret passphrase").exists)
     XCTAssertFalse(element(identifier: "vault.wordDisplay.position.1").exists)
+    basicRecoveryCheckpoint("phraseDone")
     tap(identifier: "vault.phrase.entry")
     authenticate("Allow")
     wait("Your secret passphrase"); tap(identifier: "vault.wordDisplay.close")
     XCTAssertTrue(element(identifier: "vault.wordDisplay.position.1").waitForNonExistence(timeout: 10))
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     XCTAssertFalse(element(identifier: "vault.wordDisplay.position.1").exists)
+    basicRecoveryCheckpoint("phraseClosed")
     tap(identifier: "vault.phrase.entry")
     authenticate("Allow")
     wait("Your secret passphrase")
@@ -5412,8 +5426,9 @@ final class AppFlowUITests: XCTestCase {
     app.activate()
     assertPhraseViewingStopped("Your secret passphrase was hidden when viewing was interrupted. View it again in a private place.")
     XCTAssertFalse(element("Secret passphrase").exists)
+    basicRecoveryCheckpoint("phraseInterrupted")
     let phraseCases = try JSONSerialization.data(withJSONObject: ["syntheticOnly": true,
-      "cases": ["denied", "allWords", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
+      "cases": ["denied", "wrongPIN", "allWords", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
     tap(identifier: "vault.phrase.close"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "Show secret passphrase")
@@ -5423,6 +5438,7 @@ final class AppFlowUITests: XCTestCase {
     removalScreenshot.name = "app-retirement-confirm.png"; removalScreenshot.lifetime = .keepAlways; add(removalScreenshot)
     // Public consent belongs to Flutter; keeping the vault never launches auth.
     tap(identifier: "vault.retirement.keep")
+    basicRecoveryCheckpoint("keep")
     reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "Show secret passphrase")
     openRemoval()
     slideToApprove(identifier: "vault.retirement.approve")
@@ -5438,6 +5454,7 @@ final class AppFlowUITests: XCTestCase {
       element(identifier: "vault.retirement.approve").frame))
     XCTAssertFalse(credentialExitIsAvailable)
     XCTAssertFalse(element("Removal cancelled. This vault is still on this phone.").exists)
+    basicRecoveryCheckpoint("removeBack")
     // Retrying consent creates a fresh credential operation; Back must settle
     // its own cancelled receipt without a protected read or removal.
     slideToApprove(identifier: "vault.retirement.approve")
@@ -5452,11 +5469,30 @@ final class AppFlowUITests: XCTestCase {
       element(identifier: "vault.retirement.approve").frame))
     XCTAssertFalse(credentialExitIsAvailable)
     XCTAssertFalse(element("Removal cancelled. This vault is still on this phone.").exists)
+    basicRecoveryCheckpoint("removeBackRetry")
     tap(identifier: "vault.retirement.keep")
-    reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "Show secret passphrase")
+    reveal(identifier: "vault.phrase.entry")
+    // Complete healthy retirement and a genuine cold empty entry first.
+    openRemoval()
+    slideToApprove(identifier: "vault.retirement.approve")
+    authenticate("Allow")
+    wait("Vault removed")
+    wait("Close Vizor Vault and open it again.")
+    basicRecoveryCheckpoint("removed")
+    app.terminate()
+    launchOnFixtureNetwork()
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    basicRecoveryCheckpoint("emptyPending")
+    restoreFixture()
+    basicRecoveryCheckpoint("restored")
+    openSettings()
+    basicRecoveryCheckpoint("faultInjected")
     tap(identifier: "vault.phrase.entry")
-    authenticate("Return corrupt fixture")
-    wait("Your wallet data didn't pass its check")
+    waitForStandalonePIN()
+    basicRecoveryCheckpoint("faultPending")
+    authenticate("Allow")
+    assertBasicCustodyCorruptSurface()
+    basicRecoveryCheckpoint("fault")
     XCTAssertFalse(element("Secret passphrase").exists)
     XCTAssertFalse(element("Check again").exists)
     XCTAssertFalse(element("Set up new vault").exists)
@@ -5465,31 +5501,66 @@ final class AppFlowUITests: XCTestCase {
     faultScreenshot.name = "app-custody-fault-view.png"; faultScreenshot.lifetime = .keepAlways; add(faultScreenshot)
     tap(identifier: "vault.recovery.steps"); wait("Restore on another offline phone")
     tap(identifier: "vault.recovery.exposure"); wait("Create a fresh wallet")
+    basicRecoveryCheckpoint("guide")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate(); wait("Create a fresh wallet")
-    tap(identifier: "vault.setup.back_to_check"); wait("Your wallet data didn't pass its check")
+    basicRecoveryCheckpoint("guideBackground")
+    tap(identifier: "vault.setup.back_to_check"); assertBasicCustodyCorruptSurface()
+    basicRecoveryCheckpoint("faultBack")
     XCTAssertFalse(element("Check again").exists)
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-    app.activate(); wait("Your wallet data didn't pass its check")
-    let faultCases = try JSONSerialization.data(withJSONObject: ["schema": "vault.custody-fault-ui.v1",
+    app.activate(); assertBasicCustodyCorruptSurface()
+    basicRecoveryCheckpoint("faultBackground")
+    app.terminate()
+    launchOnFixtureNetwork()
+    waitForStandalonePIN()
+    basicRecoveryCheckpoint("coldFaultPending")
+    authenticate("Allow")
+    assertBasicCustodyCorruptSurface()
+    basicRecoveryCheckpoint("coldFault")
+    let faultCases = try JSONSerialization.data(withJSONObject: ["schema": "vault.ios-custody-fault-ui.v2",
+      "expectedNativeCode": "vault_custody_corrupt", "classificationSource": "flutterCorruptSurface",
       "syntheticOnly": true, "fault": "corrupt", "custodyRetained": true,
-      "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]], options: [.sortedKeys])
+      "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back", "coldRelaunch"]], options: [.sortedKeys])
     let faultRecord = XCTAttachment(data: faultCases, uniformTypeIdentifier: "public.json")
     faultRecord.name = "app-custody-fault-cases.json"; faultRecord.lifetime = .keepAlways; add(faultRecord)
-    removeFixture()
-    XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
-    restoreFixture()
-    openSettings(); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "Show secret passphrase")
-    removeFixture()
-    XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    let retirementCases = try JSONSerialization.data(withJSONObject: ["schema": "vault.ios-retirement-app.v1", "syntheticOnly": true,
-      "cases": ["flutterConsent", "keepBeforeApproval", "credentialBack", "credentialBackRetry", "corruptVault",
-        "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "noProtectedReadDuringRemoval"]], options: [.sortedKeys])
+    let retirementCases = try JSONSerialization.data(withJSONObject: ["schema": "vault.ios-retirement-app.v2", "syntheticOnly": true,
+      "cases": ["flutterConsent", "keepBeforeApproval", "credentialBack", "credentialBackRetry",
+        "healthyVault", "freshEmptyAfterRemoval", "freshRestore", "corruptDocumentPreserved"]], options: [.sortedKeys])
     let retirementRecord = XCTAttachment(data: retirementCases, uniformTypeIdentifier: "public.json")
     retirementRecord.name = "app-retirement-cases.json"; retirementRecord.lifetime = .keepAlways; add(retirementRecord)
+  }
+
+  private func basicRecoveryCheckpoint(_ step: String) {
+    let name = "com.keplr.vizor.vault.basic-recovery-e2e." + step
+    let written = DarwinSignal(test: self, name: name + ".written")
+    DarwinSignal.post(name)
+    wait(for: [written.expectation], timeout: 10)
+  }
+
+  private func assertBasicCustodyCorruptSurface() {
+    // This is the real Flutter classification surface. No native reply or
+    // public failure receipt is injected by the adapter.
+    wait("Your wallet data didn't pass its check")
+    XCTAssertTrue(element(identifier: "vault.recovery.steps").exists)
+    for identifier in ["vault.wordDisplay.position.1", "vault.wordDisplay.done",
+                       "vault.wordDisplay.close", "vault.recovery.input.word",
+                       "vault.account_export.hide", "vault.qr.frame"] {
+      XCTAssertFalse(element(identifier: identifier).exists)
+    }
+    XCTAssertEqual(app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "vault.wordDisplay.position.")).count, 0)
+    XCTAssertEqual(app.textFields.count, 0)
+    XCTAssertEqual(app.secureTextFields.count, 0)
+    XCTAssertEqual(app.textViews.count, 0)
+    XCTAssertFalse(element("To Vizor Wallet").exists)
+    XCTAssertFalse(element("Check again").exists)
+    XCTAssertFalse(element("Set up new vault").exists)
+    XCTAssertFalse(element("Restore from secret passphrase").exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   private func openSettings() {

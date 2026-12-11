@@ -777,13 +777,15 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
             "testProtection", "testDirectory", "testBeforeRemoval", "IOSVaultExpectationTestProtection",
             "SyntheticVaultFileProtection", "IOSAppE2E", "IOSAppE2EQrFactory", "IOSAppE2EQrView", "scanPreviewFixtureRasterRendered",
             "testBeforeGenericDispatch", "testGenericResult", "testGenericReset", "testRetirements",
+            "IOSBasicRecoveryGate", "injectDocumentFault", "recordPhraseDisclosure",
         ):
             require(test_symbol not in symbols, f"Release contains test symbol marker: {test_symbol}")
         raw = path.read_bytes()
         for marker in (
             b"IOSVaultExpectationTestProtection", b"SyntheticVaultFileProtection", b"IOSAppE2EFileProtection",
             b"testProtection", b"testBeforeRemoval", b"Return corrupt fixture", b"corruptFixtureReads",
-            b"scanPreviewFixtureRasterRendered",
+            b"scanPreviewFixtureRasterRendered", b"IOSBasicRecoveryGate",
+            b"injectDocumentFault", b"recordPhraseDisclosure", b"vault-basic-recovery-gate",
         ):
             require(marker not in raw, f"Release contains test fixture marker: {marker!r}")
         counts = {
