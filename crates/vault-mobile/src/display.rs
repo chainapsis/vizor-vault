@@ -24,7 +24,9 @@ const MAX_ACCOUNT_FRAMES: usize = 8;
 /// A response of three post-quantum signatures (23,524 bytes) is 40 frames. Phones read
 /// 40 frames at the response's interval; docs/QR_TRANSPORT.md has the measurement.
 pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 40;
-pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize = 24_000;
+/// Every frame carries at most 600 bytes, so the byte bound follows from the frame bound.
+pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize =
+    MAX_SIGNING_ROUND_RESPONSE_FRAMES * SPEND_RESPONSE_FRAGMENT_BYTES;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 

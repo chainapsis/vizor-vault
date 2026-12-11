@@ -4075,7 +4075,7 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
     // Raw geometry override exercises the refusal path; this is not an
     // encoded current-schema fixture or an authorization-valid response.
-    let over_limit_geometry = (12_798, 41);
+    let over_limit_geometry = (24_001, 41);
 
     PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
     assert!(matches!(
