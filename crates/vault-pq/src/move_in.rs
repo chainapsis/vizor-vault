@@ -8,6 +8,8 @@
 //! to the value and script of every ordinary coin spent and to the fee, so a request
 //! that misstates one gets signatures that the network refuses.
 
+use core::mem::{MaybeUninit, needs_drop};
+
 use pczt::v3::Pczt;
 use secp256k1::{Message, ecdsa};
 use transparent::{address::Script, bundle::EffectsOnly, keys::AccountPrivKey};
@@ -22,6 +24,7 @@ use zcash_primitives::transaction::{
     v7::V7Fields,
 };
 use zcash_protocol::{consensus::BranchId, value::ZatBalance};
+use zeroize::Zeroize as _;
 use zip32::AccountId;
 
 use crate::{
@@ -165,14 +168,41 @@ fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
         .collect()
 }
 
+// zakura-transparent 7.0.0-alpha.5 AccountPrivKey wraps bip32 0.6.0
+// ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>, the same inline layout that
+// vault-store's InlineKeySlot audits for 5.4.0: no allocation, reference or
+// nested destructor. A dependency that adds one must fail compilation here,
+// because the slot below never runs the key's destructor. Re-audit both slots
+// together.
+const _: () = assert!(!needs_drop::<AccountPrivKey>());
+
+/// Holds the account's private key in place and erases its storage on every exit.
+/// Only the borrow that `hold` returns reaches the key, so no unsafe read is needed.
+struct AccountKeySlot(MaybeUninit<AccountPrivKey>);
+
+impl AccountKeySlot {
+    fn hold(&mut self, key: AccountPrivKey) -> &AccountPrivKey {
+        self.0.write(key)
+    }
+}
+
+impl Drop for AccountKeySlot {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
 /// Signs every input. The caller has proven every claim.
 pub(crate) fn sign(
     seed: &[u8],
     request: &PqTransparentRequest,
     inputs: &[Input],
 ) -> Result<PqTransparentResponse, PqError> {
-    let account = AccountPrivKey::from_seed(&Nu8Testnet, seed, AccountId::ZERO)
-        .map_err(|_| PqError::Signing)?;
+    let mut slot = AccountKeySlot(MaybeUninit::uninit());
+    let account = slot.hold(
+        AccountPrivKey::from_seed(&Nu8Testnet, seed, AccountId::ZERO)
+            .map_err(|_| PqError::Signing)?,
+    );
     // Growing the vector would leave copies of its signatures behind.
     let mut signatures = Vec::with_capacity(inputs.len());
     for (action_index, Input { key, digest }) in (0..).zip(inputs) {
