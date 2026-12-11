@@ -20,7 +20,8 @@ RUST = """pub enum VaultNativeStatus {
     ExpiryOutOfRange = 31,
 }
 """
-HEADER = "enum { VAULT_STATUS_SAPLING_NEW_FUNDS = 29, VAULT_STATUS_MIXED_PURPOSE = 30,\n" \
+HEADER = "enum { VAULT_STATUS_OK = 0, VAULT_STATUS_UNAVAILABLE = 7, VAULT_STATUS_VIEWING_UNAVAILABLE = 14,\n" \
+         "       VAULT_STATUS_SAPLING_NEW_FUNDS = 29, VAULT_STATUS_MIXED_PURPOSE = 30,\n" \
          "       VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31 };\n"
 KOTLIN = """fun failure(status: Int) = when (status) {
     7, 14 -> VaultFailureCode.UNAVAILABLE
@@ -78,4 +79,7 @@ expect("Swift table keeps another branch's number",
        "status 30 (MixedPurpose) maps to expiryOutOfRange, which is Rust status 31")
 expect("a status folded into a broader failure passes",
        run(kotlin=KOTLIN.replace("7, 14 ->", "14 ->")), None)
+expect("header leaves out a Rust status",
+       run(header=HEADER.replace(",\n       VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31", "")),
+       "header has no VAULT_STATUS_EXPIRY_OUT_OF_RANGE (Rust status 31)")
 sys.exit(0)

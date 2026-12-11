@@ -2,7 +2,8 @@
 """Check that each native status number means the same refusal in every language.
 
 Rust's VaultNativeStatus owns the numbers, and no two statuses share one. The C
-header must repeat them exactly. Kotlin `when` tables (`N -> VaultFailureCode.X`)
+header must repeat every one of them exactly, so a new or renumbered status cannot
+reach native code undeclared. Kotlin `when` tables (`N -> VaultFailureCode.X`)
 and Swift `switch status` tables (`case N: return .x`) may fold a status into a
 broader failure, as 14 and 15 fold into Unavailable. But a table must not list a
 number twice, and it must not map a status that has a failure of its own to the
@@ -82,6 +83,11 @@ def check(root: Path) -> list[str]:
         if number in seen_header:
             errors.append(f"{HEADER}: {number} is both {seen_header[number]} and {name}")
         seen_header[number] = name
+    declared = {norm(name) for name, _ in header_statuses((root / HEADER).read_text())}
+    for number, name in sorted(rust.items()):
+        if norm(name) not in declared:
+            constant = re.sub(r"(?<!^)(?=[A-Z])", "_", name).upper()
+            errors.append(f"{HEADER}: header has no VAULT_STATUS_{constant} (Rust status {number})")
 
     every: list[tuple[str, int, list[tuple[int, int, str]]]] = []
     for path in sorted((root / KOTLIN).rglob("*.kt")):
