@@ -932,7 +932,12 @@ internal class AndroidMultiWalletStore(
                                                 ByteArray(0), ByteArray(0), intent, ByteArray(0),
                                                 ByteArray(0), checkNotNull(grant),
                                             ).use { selected ->
-                                                grant?.fill(0); grant = null
+                                                // A Quantum-Safe reveal keeps the read's token until it is
+                                                // done: releasing it below withdraws a reveal that never ran.
+                                                if (purpose != AndroidPqReveal.ADDRESS.purpose &&
+                                                    purpose != AndroidPqReveal.ACCOUNT_QR.purpose) {
+                                                    grant?.fill(0); grant = null
+                                                }
                                                 if (selected.outcome != 0 || selected.extra.size != 80) {
                                                     throw walletRefusal(selected)
                                                 }

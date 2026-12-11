@@ -2509,7 +2509,8 @@ internal class AndroidVaultCoordinator(
             }.getOrDefault(false)
         }
         if (intent is Intent.NetworkEntry || intent is Intent.NetworkAuthorization) return@transition true
-        // No Rust session exists; its prepared read cancels any unused grant on close.
+        // No Rust session exists. Its read releases the read's token once the reveal is
+        // done, which withdraws a reveal grant that was never used.
         if (intent is Intent.PqReveal) return@transition true
         if (intent is Intent.PhraseReveal) {
             return@transition runCatching { sessions.cancelHandle(intent.handle) in setOf(0, 2, 5) }.getOrDefault(false)

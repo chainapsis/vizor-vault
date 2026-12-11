@@ -466,6 +466,10 @@ pub(crate) fn document_is_current(action: &WalletAction, document: &VaultDocumen
 pub fn action_is_current(action: &WalletAction) -> bool {
     healthy_lock().is_ok_and(|owner| matches_action(&owner, action))
 }
+/// Whether `action` is still current, under the viewing lock its caller holds.
+pub(crate) fn action_is_current_in(owner: &ViewingOwner, action: &WalletAction) -> bool {
+    matches_action(owner, action)
+}
 fn matches_action(owner: &ViewingOwner, action: &WalletAction) -> bool {
     action_scope_is_current(owner, action.read_scope)
         && owner.wallet_epoch == action.epoch
@@ -972,6 +976,64 @@ impl WalletRead {
         }
         Ok(payload)
     }
+}
+
+/// The action a PIN reauthorization of the selected wallet would grant now.
+#[cfg(test)]
+pub(crate) fn current_read_action_for_test() -> WalletAction {
+    let owner = healthy_lock().unwrap();
+    let selected = owner.wallet.as_ref().expect("a selected wallet");
+    WalletAction {
+        epoch: owner.wallet_epoch,
+        selection: selected.selection(),
+        read_scope: ReadScope::Reauthorization(owner.generation),
+        network: crate::selected_network(),
+        activation: network::activation_epoch(),
+        credential_method: selected.credential_method(),
+    }
+}
+
+/// Selects the public test wallet when a test installed viewing without selecting one.
+#[cfg(test)]
+pub(crate) fn select_public_wallet_for_test() {
+    use vault_store::multi_wallet::{
+        AttemptBudget, AttemptKind, Clock, Passcode, RootRecord, VaultDocument, WalletPlaintext,
+    };
+    if healthy_lock().unwrap().wallet.is_some() {
+        return;
+    }
+    let root = RootRecord::generate().unwrap();
+    let mut document = VaultDocument::empty(&root).unwrap();
+    let now = Clock {
+        boot: [1; 16],
+        milliseconds: 0,
+    };
+    let mut budget = AttemptBudget::fresh(root.store_id(), now);
+    let reserve = budget.begin(AttemptKind::Duplicate, now, &root).unwrap();
+    let readback = reserve.checkpoint().to_vec();
+    let mut attempt = budget.acknowledge_reserved(reserve, &readback).unwrap();
+    let mut words = [0; 24];
+    words[23] = 102;
+    let plain = WalletPlaintext::from_material(
+        vault_store::native_vault::VaultDraft::restore(&words)
+            .unwrap()
+            .complete_restore()
+            .unwrap(),
+        "public fixture",
+        1,
+    )
+    .unwrap();
+    let selected = document
+        .add_opened(
+            &Passcode::from_digits(b"123456").unwrap(),
+            plain,
+            &mut attempt,
+        )
+        .unwrap()
+        .into_parts()
+        .0;
+    budget.complete(attempt, now).unwrap();
+    healthy_lock().unwrap().wallet = Some(Arc::new(selected));
 }
 
 #[cfg(test)]

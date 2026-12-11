@@ -588,8 +588,12 @@ The Quantum-Safe address read derives Testnet post-quantum key 0 and returns
 only its public address, which is neither stored nor logged. Rust also binds each of
 these two reveals to its read: the purpose-5 or purpose-6 read allows one
 reveal call with the record it released, for that purpose, before the
-grant's deadline and in the same session. Any later read, Lock or other vault
-withdraws it, and the reveal call takes it as it starts and checks it after
+grant's deadline and only while the wallet action the read's credential
+authorized is still current: the same vault, slot and document generation,
+network, activation and session. The grant is published only if that action is
+still current when the read completes. Any later read, Lock, other vault or
+session, or rewrite of the selected vault ends it, and so does releasing or
+cancelling the read's token. The reveal call takes it as it starts and checks it after
 the setting, network and selection, so a refused call uses it up too. A copy of the record kept after its reveal, kept
 across Lock, or released for another purpose, reveals nothing. The purpose-6 read
 releases the seed once to derive the selected account's Testnet post-quantum

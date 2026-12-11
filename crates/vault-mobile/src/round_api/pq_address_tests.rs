@@ -103,7 +103,9 @@ fn the_address_of_key_zero_is_shown_and_nothing_is_kept() {
 
 #[test]
 fn the_record_alone_reveals_no_address() {
-    use crate::pq_transparent_api::{grant_reveal_for_test as grant, note_protected_read};
+    use crate::pq_transparent_api::{
+        grant_reveal_for_test as grant, note_protected_read, reveal_read_for_test as reveal_read,
+    };
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
     enable(true);
@@ -125,7 +127,7 @@ fn the_record_alone_reveals_no_address() {
     assert_eq!(ungranted_address(&selection.payload), refused);
     grant(5, &selection.payload);
     note_protected_read(
-        Some((
+        Some(reveal_read(
             1,
             std::time::Instant::now() + std::time::Duration::from_secs(60),
         )),
@@ -133,7 +135,10 @@ fn the_record_alone_reveals_no_address() {
     );
     assert_eq!(ungranted_address(&selection.payload), refused);
     // So does the read's deadline.
-    note_protected_read(Some((5, std::time::Instant::now())), &selection.payload);
+    note_protected_read(
+        Some(reveal_read(5, std::time::Instant::now())),
+        &selection.payload,
+    );
     assert_eq!(ungranted_address(&selection.payload), refused);
     assert_retired();
 }

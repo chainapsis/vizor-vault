@@ -1397,6 +1397,31 @@ class AndroidMultiWalletStoreTest {
         }
     }
 
+    @Test fun aQuantumSafeReadReleasesItsTokenAfterTheRevealSoNoUnusedGrantRemains() {
+        for (accountQr in listOf(false, true)) for (refused in listOf(false, true)) {
+            val fixture = fixture(); fixture.installRootAndDocument()
+            if (refused) {
+                // The reveal fails without deriving, as when it is cancelled before.
+                val packet = ByteBuffer.allocate(4).putInt(15).array()
+                if (accountQr) fixture.native.pqAccountQrPacketOverride = packet
+                else fixture.native.pqAddressPacketOverride = packet
+            }
+            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+            val prepared = if (accountQr) fixture.store.preparePqAccountQr(ByteArray(32) { 0x4b })
+                else fixture.store.preparePqReceiveAddress(ByteArray(32) { 0x4b })
+            try {
+                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                    val cancelled = fixture.wallet.cancelCount
+                    if (refused) expect(VaultFailureCode.UNAVAILABLE) { attempt.commit(lifetime, ticket) }
+                    else attempt.commit(lifetime, ticket).fill(0)
+                    // Rust withdraws a reveal grant when its read's token is released.
+                    assertEquals(cancelled + 1, fixture.wallet.cancelCount)
+                }
+            } finally { prepared.close(); lifetime.cancel(ticket) }
+            fixture.close()
+        }
+    }
+
     @Test fun eachQuantumSafeReadIsBoundToItsOwnPurposeAndReachesOnlyItsOwnDerivation() {
         val operation = ByteArray(32) { 0x4a }
         for (accountQr in listOf(false, true)) {
