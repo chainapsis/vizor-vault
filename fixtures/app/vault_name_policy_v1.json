@@ -275,6 +275,17 @@
       "dart_label": null,
       "stored_rust_label": null,
       "stored_dart_label": "aaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "indic-gb9c-conjunct",
+      "input": "क्ष",
+      "graphemes": 1,
+      "utf8_bytes": 9,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "क्ष",
+      "stored_rust_label": "क्ष",
+      "stored_dart_label": "क्ष"
     }
   ]
 }

@@ -53,7 +53,7 @@ void main() {
   });
 
   test('R5 name counter keeps both visible and accessibility text', () {
-    expect(ScreenCopy.accountNameCounter(5, 48), '5/48');
-    expect(ScreenCopy.accountNameCounterSemantics(5, 48), '5 of 48 characters');
+    expect(ScreenCopy.accountNameCounter(5, 20), '5/20');
+    expect(ScreenCopy.accountNameCounterSemantics(5, 20), '5 of 20 characters');
   });
 }

@@ -240,7 +240,7 @@ void main() {
       expect(vaultControl(VaultSemanticIds.screenSettings), findsOneWidget);
       await tap(VaultSemanticIds.settingsName);
       await shot('name-and-picture');
-      const alias = 'A wallet name longer than 24 characters';
+      const alias = 'Daily spending vault';
       await tester.enterText(find.byType(TextField), alias);
       await tap(VaultSemanticIds.settingsNameSave);
       expect(controller.accountDisplayName.customLabel, alias);

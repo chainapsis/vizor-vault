@@ -445,7 +445,7 @@ void main() {
       throw const NativeFailure('presentation_unavailable');
     };
     await expectLater(
-      app.accountNames.saveLocalInput('Native may have applied this'),
+      app.accountNames.saveLocalInput('Native may apply'),
       throwsA(isA<NativeFailure>()),
     );
 
@@ -457,7 +457,7 @@ void main() {
     names.onSave = null;
     await app.refreshAccountName();
     expect(app.accountNameAvailable, isTrue);
-    expect(app.accountDisplayName.customLabel, 'Native may have applied this');
+    expect(app.accountDisplayName.customLabel, 'Native may apply');
   });
 
   test(
