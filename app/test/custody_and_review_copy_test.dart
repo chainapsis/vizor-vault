@@ -47,11 +47,11 @@ void main() {
     );
     expect(
       ScreenCopy.signedResponseExpiredBody,
-      'This response is no longer available on this phone. Start a new request in your wallet app.',
+      'This response is no longer available on this phone. Start a new request in Vizor Wallet.',
     );
     expect(
       ScreenCopy.wrongNetworkCause,
-      'This request uses a different network. Use the same network as this vault in your wallet app, then scan again.',
+      'This request uses a different network. Use the same network as this vault in Vizor Wallet, then scan again.',
     );
     expect(
       ScreenCopy.wrongAddressNetworkBody,

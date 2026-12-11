@@ -150,10 +150,7 @@ void main() {
               find.text('${round.voting!.snapshotHeight}'),
               findsOneWidget,
             );
-            expect(
-              find.text(ScreenCopy.snapshotAndRoundProvenance),
-              findsOneWidget,
-            );
+            expect(find.text(ScreenCopy.snapshotFromWallet), findsOneWidget);
             expect(find.text(ScreenCopy.networkFee), findsNothing);
           }
           if (scenario == 'shielding' || scenario == 'ironwood') {

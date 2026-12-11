@@ -23,7 +23,7 @@ String controllerMessageText(
   ControllerMessageCode.addressCleanupUnconfirmed => 'Private address cleanup could not be confirmed. Close and reopen the app before continuing.',
   ControllerMessageCode.addressScanUnreadable =>
     'The address scan could not be read safely. Start a new check.',
-  ControllerMessageCode.addressNetworkOrFormatMismatch => 'This address may use a different network or unsupported format. Check the network in your wallet app, then scan another receiving address.',
+  ControllerMessageCode.addressNetworkOrFormatMismatch => 'This address may use a different network or unsupported format. Check the network in Vizor Wallet, then scan another receiving address.',
   ControllerMessageCode.addressCheckFailed =>
     'The address could not be checked. Retry while this app is active.',
   ControllerMessageCode.cameraPermissionRequired =>
@@ -43,32 +43,32 @@ String controllerMessageText(
     'Review changed. Scan the request again.',
   ControllerMessageCode.signingStopped =>
     'Signing stopped. Scan a new request when you are ready.',
-  ControllerMessageCode.signedResponseUnavailableForNewRequest => 'Signed response unavailable. Check your wallet app before starting a new request.',
+  ControllerMessageCode.signedResponseUnavailableForNewRequest => 'Signed response unavailable. Check Vizor Wallet before starting a new request.',
   ControllerMessageCode.sharedCleanupUnconfirmed =>
     'Vizor Vault could not finish closing this step. Close and reopen the app.',
   ControllerMessageCode.walletAccessFailed => 'Could not open your vault on this phone. Review recovery steps before trying again.',
   ControllerMessageCode.signingNetworkUnverified =>
     'The signing network could not be verified.',
-  ControllerMessageCode.requestMalformed => "This request couldn't be read. Scan it again. If it still cannot be read, create a new request in your wallet app.",
-  ControllerMessageCode.requestAccountMismatch => "This request doesn't match this vault. Check that your wallet app is connected to this account, then create the request again.",
-  ControllerMessageCode.requestSigningFailed => "This request couldn't be signed. Return to your wallet app to prepare a new request.",
-  ControllerMessageCode.requestResourceLimit => 'This request exceeds the supported limits. Return to your wallet app to prepare a new request.',
+  ControllerMessageCode.requestMalformed => "This request couldn't be read. Scan it again. If it still cannot be read, create a new request in Vizor Wallet.",
+  ControllerMessageCode.requestAccountMismatch => "This request doesn't match this vault. Check that Vizor Wallet is connected to this account, then create the request again.",
+  ControllerMessageCode.requestSigningFailed => "This request couldn't be signed. Return to Vizor Wallet to prepare a new request.",
+  ControllerMessageCode.requestResourceLimit => 'This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request.',
   ControllerMessageCode.unsupportedRequest =>
     "Vizor Vault can’t read this signing request. ${ScreenCopy.prepareNewRequest}",
-  ControllerMessageCode.unsupportedRequestVersion => "This signing request uses a format Vizor Vault doesn’t support. Update Vizor Vault, then create a new request in your wallet app.",
+  ControllerMessageCode.unsupportedRequestVersion => "This signing request uses a format Vizor Vault doesn’t support. Update Vizor Vault, then create a new request in Vizor Wallet.",
   ControllerMessageCode.externalSaplingRecipient =>
     ScreenCopy.externalSaplingRecipientRefusalDetail,
   ControllerMessageCode.orchardInflow => ScreenCopy.orchardInflowRefusalDetail,
   ControllerMessageCode.saplingNewFunds =>
     ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.saplingUnsupported => 'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
-  ControllerMessageCode.consensusBranchExpiry => 'This transaction expires before the selected network upgrade starts. Return to your wallet app to prepare a new request.',
+  ControllerMessageCode.consensusBranchExpiry => 'This transaction expires before the selected network upgrade starts. Return to Vizor Wallet to prepare a new request.',
   ControllerMessageCode.cameraAccessRetry =>
     'Camera access is unavailable. Try scanning again.',
   ControllerMessageCode.unconfirmedSigningResponse =>
-    'Check your wallet app before signing this transaction again.',
+    'Check Vizor Wallet before signing this transaction again.',
   ControllerMessageCode.unconfirmedVotingSignature =>
-    'Check your wallet app before requesting another voting signature.',
+    'Check Vizor Wallet before requesting another voting signature.',
   ControllerMessageCode.requestVerificationRetry =>
     'The request could not be verified. Try scanning again.',
   ControllerMessageCode.requestVerificationRescan =>
@@ -80,16 +80,16 @@ String controllerMessageText(
   ControllerMessageCode.requestStopped =>
     'This request was stopped. Start a new scan when you are ready.',
   ControllerMessageCode.signedResponseUnavailable =>
-    'Signed response unavailable. Check your wallet app before signing again.',
-  ControllerMessageCode.responseHidden => 'The response QR was closed. Check your wallet app before signing this request again.',
+    'Signed response unavailable. Check Vizor Wallet before signing again.',
+  ControllerMessageCode.responseHidden => 'The response QR was closed. Check Vizor Wallet before signing this request again.',
   ControllerMessageCode.unifiedScanGuidance =>
-    'Show a signing request or receiving address from your wallet app.',
+    'Show a signing request or receiving address from Vizor Wallet.',
   ControllerMessageCode.unifiedScanSigningRequest =>
     'This is a signing request. Use Scan request on Home.',
-  ControllerMessageCode.roundContinuationUnavailable => "This request continues signing this phone already closed. Cancel it in your wallet app, then start again.",
-  ControllerMessageCode.unifiedScanPaymentLink => "Payment links can't be checked here. Show the plain address QR in your wallet app.",
+  ControllerMessageCode.roundContinuationUnavailable => "This request continues signing this phone already closed. Cancel it in Vizor Wallet, then start again.",
+  ControllerMessageCode.unifiedScanPaymentLink => "Payment links can't be checked here. Show the plain address QR in Vizor Wallet.",
   ControllerMessageCode.unifiedScanUnsupported =>
-    "This QR isn't a request or address from your wallet app.",
+    "This QR isn't a request or address from Vizor Wallet.",
   ControllerMessageCode.unifiedScanCleanupUnconfirmed =>
     'Vizor Vault could not finish closing this scan. Close and reopen the app.',
   ControllerMessageCode.unifiedScanExpired =>
@@ -104,12 +104,12 @@ String controllerMessageText(
     'The camera result could not be read safely.',
   ControllerMessageCode.unifiedScanUnsafeFailure =>
     'The scan could not be completed safely. Try again.',
-  ControllerMessageCode.addressMalformed => "Couldn't read this address. Show the full address QR in your wallet app and scan it again.",
-  ControllerMessageCode.addressTooLong => 'This address is too long to check. Ask your wallet app for a shorter address, then scan it again.',
+  ControllerMessageCode.addressMalformed => "Couldn't read this address. Show the full address QR in Vizor Wallet and scan it again.",
+  ControllerMessageCode.addressTooLong => 'This address is too long to check. Use a shorter address from Vizor Wallet, then scan it again.',
   ControllerMessageCode.addressTooLongWrongNetwork =>
     'This address is for ${_networkText(message.network)} and is too long to check. '
-        'Ask your wallet app for a shorter receiving address on this vault’s network.',
-  ControllerMessageCode.addressTooLongUnsupportedNetwork => "This address uses a network Vault doesn't support and is too long to check. Show a shorter address for the current network in your wallet app.",
+        'Use a shorter receiving address from Vizor Wallet on this vault’s network.',
+  ControllerMessageCode.addressTooLongUnsupportedNetwork => "This address uses a network Vault doesn't support and is too long to check. Show a shorter address for the current network in Vizor Wallet.",
   ControllerMessageCode.scannerResourceBusy => 'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
   ControllerMessageCode.scanStopped => 'The scan stopped before it could finish. Start a new scan when you are ready.',
   ControllerMessageCode.scanNotApproved =>

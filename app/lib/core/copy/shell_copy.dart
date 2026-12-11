@@ -26,7 +26,7 @@ abstract final class ShellCopy {
 
   static const cancelRemainingRequests = 'Cancel remaining requests?';
   static const theSignedResponseAlreadyShownCannotBeCancelledYourWallet =
-      'The signed response already shown cannot be cancelled. Your wallet app will need to start this operation again.';
+      'The signed response already shown cannot be cancelled. Start this operation again in Vizor Wallet.';
   static const keepSigning = 'Keep signing';
   static const cancelRemainingRequestsContinuation =
       'Cancel remaining requests';

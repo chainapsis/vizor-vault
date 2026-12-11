@@ -443,7 +443,7 @@ void main() {
 
         void expectPosition(int index) {
           final label =
-              'Signed response QR frame $index of 3. Scan with your wallet app.';
+              'Signed response QR frame $index of 3. Scan with Vizor Wallet.';
           expect(find.bySemanticsLabel(label), findsOneWidget);
           final frame = find.bySemanticsIdentifier(
             VaultSemanticIds.qrResponseFrame(index),

@@ -206,7 +206,7 @@ void main() {
         expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
         expect(
           find.text(
-            'The response QR was closed. Check your wallet app before signing this request again.',
+            'The response QR was closed. Check Vizor Wallet before signing this request again.',
           ),
           findsNothing,
         );
