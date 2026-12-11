@@ -67,16 +67,24 @@ class InventoryGuardTest(unittest.TestCase):
                 'enum IOSVaultIcon: String {\n case close\n var image: UIImage { fatalError() }\n}\n'
                 'let image = IOSVaultIcon.close.image\n'
             )
-            manifest = self.root / icons.SOURCES / "icons.json"
-            targets = json.loads(manifest.read_text())
-            if "native" not in targets["close"]:
-                targets["close"].append("native")
-            manifest.write_text(json.dumps(targets))
-            icons.generate(self.root, *icons.read_inventory(self.root), output=self.root)
+        if not icons.android_callers(self.root):
+            (self.root / icons.ANDROID_MAIN / "IconFixture.kt").write_text(
+                "val icon = R.drawable.vault_icon_close\n"
+            )
+        manifest = self.root / icons.SOURCES / "icons.json"
+        targets = json.loads(manifest.read_text())
+        if "native" not in targets["close"]:
+            targets["close"].append("native")
+        manifest.write_text(json.dumps(targets))
+        icons.generate(self.root, *icons.read_inventory(self.root), output=self.root)
+        ios_outputs = list((self.root / icons.IOS_ASSETS).glob("VaultIcon_*.imageset"))
+        android_outputs = list((self.root / icons.ANDROID_DRAWABLES).glob("vault_icon_*.xml"))
+        self.assertTrue(ios_outputs, "The mutation test must check an iOS template")
+        self.assertTrue(android_outputs, "The mutation test must check an Android drawable")
         paths = [self.root / icons.DART]
-        for ios in (self.root / icons.IOS_ASSETS).glob("VaultIcon_*.imageset"):
+        for ios in ios_outputs:
             paths.extend([ios / "icon.svg", ios / "Contents.json"])
-        paths.extend((self.root / icons.ANDROID_DRAWABLES).glob("vault_icon_*.xml"))
+        paths.extend(android_outputs)
         for path in paths:
             path.write_bytes(path.read_bytes() + b"\n")
         with self.assertRaisesRegex(ValueError, "Generated icon files differ") as error:

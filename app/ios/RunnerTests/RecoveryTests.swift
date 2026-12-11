@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 import Flutter
 import UIKit
 import LocalAuthentication
@@ -283,6 +284,19 @@ final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testBundledFlutterYoungSerifFontKeepsItsExpectedBytes() throws {
+    let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
+    let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))
+    let url = try XCTUnwrap(bundle.url(
+      forResource: "YoungSerif-Medium", withExtension: "ttf",
+      subdirectory: "flutter_assets/assets/fonts"))
+    let data = try Data(contentsOf: url)
+    XCTAssertEqual(data.count, 280128)
+    XCTAssertEqual(
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+      "f9e187cffb65be6295fd52653890f83b1983a47196df8e4c2ffaddefed8aec29")
+  }
+
   private func finishPublicQuiz(_ session: IOSRecoverySession) throws {
     while session.phase == .confirming {
       try session.chooseQuiz(generation: session.quizGeneration, position: 0)
