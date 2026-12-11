@@ -4355,7 +4355,7 @@ void main() {
           ),
           'Signed response unavailable',
           ResultTone.warn,
-          'Check your wallet app before signing again.',
+          'Check Vizor Wallet before signing again.',
         ),
         (
           SharedRequestController.cleanupMessage,
@@ -5166,9 +5166,7 @@ void main() {
       expect(value.controller.phase, RequestPhase.idle);
       expect(find.text(ScreenCopy.signedResponseUnavailable), findsOneWidget);
       expect(
-        find.text(
-          'Check your wallet app before signing this transaction again.',
-        ),
+        find.text('Check Vizor Wallet before signing this transaction again.'),
         findsOneWidget,
       );
       expect(find.text('Details for support'), findsOneWidget);

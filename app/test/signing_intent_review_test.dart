@@ -508,7 +508,7 @@ void main() {
         tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.shield)).color,
         const Color(0xFFA83861),
       );
-      expect(find.text(ScreenCopy.snapshotAndRoundProvenance), findsOneWidget);
+      expect(find.text(ScreenCopy.snapshotFromWallet), findsOneWidget);
       expect(find.text('Raw note amount'), findsNothing);
       expect(tester.takeException(), isNull);
       await service.dispose();

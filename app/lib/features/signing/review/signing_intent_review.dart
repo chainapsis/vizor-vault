@@ -1134,7 +1134,7 @@ class SigningIntentReview extends StatelessWidget {
         if (voting != null) ...[
           const SizedBox(height: 12),
           Text(
-            ScreenCopy.snapshotAndRoundProvenance,
+            ScreenCopy.snapshotFromWallet,
             style: text.bodyLarge?.copyWith(color: context.secondaryText),
           ),
         ],

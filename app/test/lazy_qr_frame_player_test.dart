@@ -611,7 +611,7 @@ void main() {
 
     expect(
       find.bySemanticsLabel(
-        'Signed response QR frame 1 of 1. Scan with your wallet app.',
+        'Signed response QR frame 1 of 1. Scan with Vizor Wallet.',
       ),
       findsOneWidget,
     );

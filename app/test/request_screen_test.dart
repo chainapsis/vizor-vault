@@ -354,7 +354,7 @@ void main() {
         // Done settles its owner and returns directly to a usable Home.
         expect(
           find.text(
-            'The response QR was closed. Check your wallet app before signing this request again.',
+            'The response QR was closed. Check Vizor Wallet before signing this request again.',
           ),
           findsNothing,
         );

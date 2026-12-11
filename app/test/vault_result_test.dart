@@ -162,7 +162,7 @@ void main() {
         home: VaultResult(
           variant: VaultResultVariant.preSignRefusal,
           title: 'This request cannot be signed',
-          detail: 'Check the account in your wallet app.',
+          detail: 'Check the account in Vizor Wallet.',
           assurance: 'Nothing was signed.',
           primaryAction: VaultResultAction(
             label: 'Close',
