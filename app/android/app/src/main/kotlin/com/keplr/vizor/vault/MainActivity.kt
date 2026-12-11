@@ -2778,8 +2778,13 @@ open class MainActivity : FlutterActivity() {
                         val painted = PresentationRequest.lockWallet(call.arguments)
                         if (painted == null)
                             result.error("invalid_argument", "Invalid wallet lock request.", null)
-                        else if (!isForeground || custodyFault || !registeredLockResources())
+                        else if (!isForeground)
                             result.error("vault_busy", "Wallet lock is unavailable now.", null)
+                        else if (!registeredLockResources()) {
+                            val fault = custodyFault
+                            result.error(if (fault) "vault_storage" else "vault_busy",
+                                if (fault) "Wallet lock did not complete." else "Wallet lock is unavailable now.", null)
+                        }
                         else lockWalletExplicitly(result, painted)
                     }
                     "launchVaultPasscodeChange" -> {
