@@ -99,18 +99,21 @@ void main() {
   );
 
   test(
-    'guide background does not defer inventory into a later Face ID readback',
+    'guide exit owns the deferred inventory read, not a later Face ID',
     () async {
       final rig = await opened();
       rig.app.openRecoveryGuide();
       expect(rig.app.stage, AppStage.recoveryGuide);
-      final inspections = rig.vault.inspections;
+      final beforeGuide = rig.vault.inspections;
       rig.app.onLifecycle(AppLifecycleState.hidden);
       rig.app.onLifecycle(AppLifecycleState.resumed);
       await settle();
-      expect(rig.vault.inspections, inspections);
+      expect(rig.vault.inspections, beforeGuide);
       await rig.app.closeRecoveryGuide();
       expect(rig.app.stage, AppStage.shell);
+      // The guide's exit owns the deferred post-background observation.
+      expect(rig.vault.inspections, beforeGuide + 1);
+      final inspections = rig.vault.inspections;
 
       final inventory = Completer<VaultInventory>();
       rig.vault.onInventory = () => inventory.future;
