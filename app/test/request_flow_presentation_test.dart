@@ -7,6 +7,8 @@ import 'package:vizor_vault/features/signing/review/review_route.dart'
     show ReviewActionAmount;
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -389,6 +391,7 @@ void main() {
         );
         if (scenario.startsWith('migration-')) {
           expect(renderedCaption, ScreenCopy.slideToSign);
+          expect(find.byType(CurrentAmountHero), findsNothing);
           final hero = tester.widget<AmountHero>(find.byType(AmountHero));
           expect(hero.amount, exactAmount);
           expect(hero.unit, 'TAZ');

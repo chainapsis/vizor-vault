@@ -14,6 +14,7 @@ import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
+import 'package:vizor_vault/core/design/widgets/reveal_consent.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -162,6 +163,42 @@ void main() {
     expect(backs, 2);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'recovery consent drops header label and preserves close/action',
+    (tester) async {
+      var closed = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RevealConsent(
+            title: 'Your recovery words',
+            heading: 'View in private',
+            presentation: RevealConsentPresentation.recoveryWords,
+            warning: 'Keep your words secret.',
+            scopeLabels: const [],
+            binding: 'public',
+            label: 'Slide to view secret passphrase',
+            cancelLabel: 'Close',
+            enabled: true,
+            onApproved: () async {},
+            onCancel: () => closed++,
+            details: const Text('Public fixture guidance.'),
+            approvalSemanticsIdentifier: VaultSemanticIds.phraseApprove,
+            cancelSemanticsIdentifier: VaultSemanticIds.phraseClose,
+          ),
+        ),
+      );
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.byType(Text)),
+        findsNothing,
+      );
+      expect(find.text('View in private'), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.phraseApprove), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
+      expect(closed, 1);
+    },
+  );
 
   for (final retirement in [true, false]) {
     testWidgets(

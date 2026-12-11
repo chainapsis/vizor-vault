@@ -26,6 +26,8 @@ import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
     show AddressBlock;
+import 'package:vizor_vault/features/signing/review/current_review_parts.dart'
+    show CurrentAddressBlock;
 import 'package:vizor_vault/features/signing/review/review_presentation.dart'
     show reviewAddressGroups;
 import 'package:vizor_vault/app/product_shell.dart';
@@ -580,6 +582,7 @@ void main() {
             ResultTone.warn,
           );
           expect(tester.widget<ResultBadge>(find.byType(ResultBadge)).size, 72);
+          expect(find.byType(CurrentAddressBlock), findsNothing);
           expect(find.byType(AddressBlock), findsOneWidget);
           expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
           expect(bodyParagraph.textScaler.scale(1), scale);
@@ -684,6 +687,7 @@ void main() {
       expect(style.fontSize, 20);
       expect(style.height, 26 / 20);
       expect(style.color, tester.element(guidance).colors.ink);
+      expect(find.byType(CurrentAddressBlock), findsNothing);
       expect(find.byType(AddressBlock), findsOneWidget);
       expect(find.text(ScreenCopy.addressNotConfirmed), findsNothing);
       await controller.close();
