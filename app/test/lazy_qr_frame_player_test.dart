@@ -1371,8 +1371,10 @@ void main() {
           );
           int pixel(int x, int y, int channel) =>
               bytes!.getUint8((y * image.width + x) * 4 + channel);
-          expect(pixel(28, 28, 0), 255);
-          expect(pixel(28, 28, 1), 255);
+          // The quiet zone takes the theme's QR plate.
+          final plate = brightness == Brightness.dark ? 0xEB : 0xFF;
+          expect(pixel(28, 28, 0), plate);
+          expect(pixel(28, 28, 1), plate);
           expect(pixel(44, 44, 0), 0);
           expect(pixel(44, 44, 1), 0);
           image.dispose();

@@ -102,8 +102,8 @@ Primary actions use the primary fill and on-primary ink. On press, use the
 crimson fill and on-primary-pressed ink. Accent highlights guidance such as
 the secret passphrase protection badge. Pair status colors with an icon or
 explicit status text. Use the dedicated danger role for PIN errors, wait
-states and vault removal. Draw QR modules in black on a white plate in either
-theme.
+states and vault removal. Draw QR modules in black on a light plate: white in
+light mode and #EBEBEB in dark mode, so the plate doesn't glare on a dark page.
 
 ## Themes
 
@@ -477,7 +477,7 @@ radius and a 3-point stroke.
   ordinary rows. Remove duplicate summaries and hashes. Error-screen support
   details and all native review/approval facts remain unchanged.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
-  across density changes. Account and response QR use a 327pt white square when space
+  across density changes. Account and response QR use a 327pt square plate when space
   permits, shrinking toward the canonical compact plate on constrained layouts.
   Its reserved row initially shows **Scan not working?** only. That action
   selects the first coarser level once and replaces the row with Previous,

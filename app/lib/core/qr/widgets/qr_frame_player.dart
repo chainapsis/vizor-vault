@@ -162,6 +162,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                             quietZoneOutside: widget.quietZoneInPlate
                                 ? widget.platePadding
                                 : 0,
+                            background: context.qrPlate,
                           ),
                         ),
                       ),
@@ -692,7 +693,7 @@ class ResponseQrPresentation extends StatelessWidget {
       final hasControls = count > 1;
       final reserveControls = playbackLayoutCount != null;
       final decoration = BoxDecoration(
-        color: AppColors.lightBase,
+        color: context.qrPlate,
         borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
       );
       final card = Container(
@@ -1018,16 +1019,23 @@ class ResponseQrTimeLeft extends StatelessWidget {
   }
 }
 
-/// Square black modules, a four-module white quiet zone, and no interpolation.
+/// Square black modules, a four-module light quiet zone, and no interpolation.
 class QrMatrixPainter extends CustomPainter {
-  QrMatrixPainter(this.frame, {this.quietZoneOutside = 0});
+  QrMatrixPainter(
+    this.frame, {
+    this.quietZoneOutside = 0,
+    this.background = Colors.white,
+  });
   final QrFrame frame;
+
+  /// The plate colour under the modules and quiet zone.
+  final Color background;
 
   /// White space already provided outside this painter, in logical pixels.
   final double quietZoneOutside;
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    canvas.drawRect(Offset.zero & size, Paint()..color = background);
     final side = math.min(size.width, size.height);
     // Account plates include their quiet zone. Small matrices still reserve
     // four complete modules per side instead of stretching into that margin.
@@ -1074,7 +1082,8 @@ class QrMatrixPainter extends CustomPainter {
   @override
   bool shouldRepaint(QrMatrixPainter oldDelegate) =>
       oldDelegate.frame != frame ||
-      oldDelegate.quietZoneOutside != quietZoneOutside;
+      oldDelegate.quietZoneOutside != quietZoneOutside ||
+      oldDelegate.background != background;
 }
 
 /// Reserves actual playback-control height before fitting the square QR plate.

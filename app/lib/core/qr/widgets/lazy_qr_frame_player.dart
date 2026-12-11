@@ -7,6 +7,7 @@ import '../qr_frame.dart';
 import '../qr_frame_source.dart';
 import '../../native/native_client.dart';
 import '../../copy/screen_copy.dart';
+import '../../design/theme/app_theme.dart';
 import '../../design/theme/design_tokens.dart';
 import 'qr_frame_player.dart';
 import '../../design/widgets/task_components.dart';
@@ -492,6 +493,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
                         painter: QrMatrixPainter(
                           frame,
                           quietZoneOutside: widget.platePadding,
+                          background: context.qrPlate,
                         ),
                       )
                     : showPreparing
