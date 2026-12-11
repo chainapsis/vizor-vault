@@ -49,7 +49,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: VaultIdentityScope(
-                name: 'Account 0',
+                name: 'Vault 1',
                 shortId: null,
                 child: SigningIntentReview(
                   amountZat: round.internalOutputZat,

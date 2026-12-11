@@ -77,7 +77,7 @@ void main() {
               connectionWarning: warning,
             ),
             _ => VaultIdentityScope(
-              name: 'Account 0',
+              name: 'Vault 1',
               shortId: null,
               child: SigningIntentReview(
                 amountZat: round.paymentOutputZat,

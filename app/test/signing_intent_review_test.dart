@@ -169,7 +169,7 @@ void main() {
                 body: SafeArea(
                   child: SingleChildScrollView(
                     child: VaultIdentityScope(
-                      name: 'Account 0',
+                      name: 'Vault 1',
                       shortId: null,
                       child: SigningIntentReview(
                         amountZat: review.externalPaymentZat,
@@ -467,7 +467,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: VaultIdentityScope(
-                name: 'Account 0',
+                name: 'Vault 1',
                 shortId: null,
                 child: SigningIntentReview(
                   amountZat: voting.delegatedAmountZat,
@@ -623,7 +623,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: VaultIdentityScope(
-                name: 'Account 0',
+                name: 'Vault 1',
                 shortId: null,
                 child: SigningIntentReview(
                   amountZat: review.externalPaymentZat,
@@ -676,7 +676,7 @@ void main() {
             home: Scaffold(
               body: SingleChildScrollView(
                 child: VaultIdentityScope(
-                  name: 'Account 0',
+                  name: 'Vault 1',
                   shortId: null,
                   child: SigningIntentReview(
                     amountZat: review.externalPaymentZat,
@@ -761,7 +761,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: VaultIdentityScope(
-                name: 'Account 0',
+                name: 'Vault 1',
                 shortId: null,
                 child: SigningIntentReview(
                   amountZat: round.externalOutgoingZat,
@@ -816,7 +816,7 @@ void main() {
             home: Scaffold(
               body: SingleChildScrollView(
                 child: VaultIdentityScope(
-                  name: 'Account 0',
+                  name: 'Vault 1',
                   shortId: null,
                   child: SigningIntentReview(
                     amountZat: round.externalOutgoingZat,
@@ -878,7 +878,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: VaultIdentityScope(
-                name: 'Account 0',
+                name: 'Vault 1',
                 shortId: null,
                 child: SigningIntentReview(
                   amountZat: round.externalOutgoingZat,
@@ -1052,7 +1052,7 @@ void main() {
               home: Scaffold(
                 body: SingleChildScrollView(
                   child: VaultIdentityScope(
-                    name: 'Account 0',
+                    name: 'Vault 1',
                     shortId: null,
                     child: SigningIntentReview(
                       amountZat: round.voting!.delegatedAmountZat,
@@ -1124,7 +1124,7 @@ void main() {
                 body: SingleChildScrollView(
                   child: VaultIdentityScope(
                     name: passphrase
-                        ? 'Extra word vault'
+                        ? 'Vault 1'
                         : (AccountDisplayName.fromLocalInput(
                             'Daily spending vault',
                           )).customLabel!,
@@ -1183,7 +1183,7 @@ void main() {
             home: Scaffold(
               body: SingleChildScrollView(
                 child: VaultIdentityScope(
-                  name: 'Account 0',
+                  name: 'Vault 1',
                   shortId: null,
                   child: SigningIntentReview(
                     amountZat: round.shieldedValueIncreaseZat,
@@ -1239,7 +1239,7 @@ void main() {
             home: Scaffold(
               body: SingleChildScrollView(
                 child: VaultIdentityScope(
-                  name: 'Account 0',
+                  name: 'Vault 1',
                   shortId: null,
                   child: SigningIntentReview(
                     amountZat: round.shieldedValueIncreaseZat,
@@ -1309,7 +1309,7 @@ void main() {
         home: Scaffold(
           body: SingleChildScrollView(
             child: VaultIdentityScope(
-              name: 'Account 0',
+              name: 'Vault 1',
               shortId: null,
               child: SigningIntentReview(
                 amountZat: round.externalOutgoingZat,

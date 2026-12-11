@@ -113,7 +113,7 @@ void main() {
                     body: SingleChildScrollView(
                       padding: const EdgeInsets.all(24),
                       child: VaultIdentityScope(
-                        name: 'Account 0',
+                        name: 'Vault 1',
                         shortId: null,
                         child: SigningIntentReview(
                           amountZat: amount,

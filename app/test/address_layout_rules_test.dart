@@ -140,7 +140,7 @@ void main() {
                             width: width,
                             child: SingleChildScrollView(
                               child: VaultIdentityScope(
-                                name: 'Account 0',
+                                name: 'Vault 1',
                                 shortId: null,
                                 child: SigningIntentReview(
                                   amountZat: review.paymentOutputZat,

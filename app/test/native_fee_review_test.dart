@@ -336,7 +336,7 @@ void main() {
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(20),
                       child: VaultIdentityScope(
-                        name: 'Account 0',
+                        name: 'Vault 1',
                         shortId: null,
                         child: SigningIntentReview(
                           amountZat: direct.externalPaymentZat,
@@ -395,7 +395,7 @@ void main() {
             body: SafeArea(
               child: SingleChildScrollView(
                 child: VaultIdentityScope(
-                  name: 'Account 0',
+                  name: 'Vault 1',
                   shortId: null,
                   child: SigningIntentReview(
                     amountZat: review.externalPaymentZat,
@@ -485,7 +485,7 @@ void main() {
               home: Scaffold(
                 body: SingleChildScrollView(
                   child: VaultIdentityScope(
-                    name: 'Account 0',
+                    name: 'Vault 1',
                     shortId: null,
                     child: SigningIntentReview(
                       amountZat: round.paymentOutputZat,

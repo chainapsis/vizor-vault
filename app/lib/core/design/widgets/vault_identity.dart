@@ -15,6 +15,16 @@ class VaultIdentityScope extends InheritedTheme {
   final String? shortId;
   static VaultIdentityScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<VaultIdentityScope>();
+
+  static VaultIdentityScope of(BuildContext context) {
+    final scope = maybeOf(context);
+    assert(
+      scope != null,
+      'VaultIdentityScope.of() requires a VaultIdentityScope ancestor.',
+    );
+    return scope!;
+  }
+
   @override
   bool updateShouldNotify(VaultIdentityScope oldWidget) =>
       name != oldWidget.name || shortId != oldWidget.shortId;
