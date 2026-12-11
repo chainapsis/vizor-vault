@@ -585,16 +585,18 @@ For signing, phrase viewing, the Quantum-Safe address or the account QR with
 keys, after attempt settlement Rust issues a random 32-byte one-use read grant.
 It releases secret material once for only that intent and unchanged session.
 The Quantum-Safe address read derives Testnet post-quantum key 0 and returns
-only its public address; nothing is stored or logged. Rust also binds each of
+only its public address, which is neither stored nor logged. Rust also binds each of
 these two reveals to its read: the purpose-5 or purpose-6 read allows one
-reveal call with the record it released, for that purpose and before the
-grant's deadline, and any later read withdraws it. A copy of the record kept
-after its reveal, or released for another purpose, reveals nothing. The purpose-6 read
+reveal call with the record it released, for that purpose, before the
+grant's deadline and in the same session. Any later read, Lock or other vault
+withdraws it, and the reveal call uses it up before any other check, so a
+refused call uses it too. A copy of the record kept after its reveal, kept
+across Lock, or released for another purpose, reveals nothing. The purpose-6 read
 releases the seed once to derive the selected account's Testnet post-quantum
 public keys 0 and 1
 ([key 23](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys)) and
-returns only the account QR of the selected viewing export that carries them;
-nothing is stored or logged. Account-disclosure authorization permits only
+returns only the account QR of the selected viewing export that carries them,
+which is neither stored nor logged. Account-disclosure authorization permits only
 the selected viewing export; it grants no protected read or signing authority.
 Lock, cancellation, expiry or selection change revokes it. One explicit signing
 approval asks once for all members it covers. Closing the prompt before

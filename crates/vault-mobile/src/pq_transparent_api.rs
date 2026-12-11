@@ -47,11 +47,14 @@ const RECEIVE_ADDRESS_READ: u8 = 5;
 const ACCOUNT_QR_READ: u8 = 6;
 
 /// The one reveal that the last protected read allows: the purpose it was read for,
-/// a digest of the record it released, and the read's deadline.
+/// a digest of the record it released, the read's deadline, and the viewing
+/// generation it was made in. Lock, another vault or any other invalidation starts a
+/// new generation, so a grant never outlives the session of its read.
 struct RevealGrant {
     purpose: u8,
     record: Zeroizing<[u8; 32]>,
     deadline: Instant,
+    generation: u64,
 }
 
 static REVEAL_GRANT: Mutex<Option<RevealGrant>> = Mutex::new(None);
@@ -60,20 +63,37 @@ fn record_digest(record: &[u8]) -> Zeroizing<[u8; 32]> {
     Zeroizing::new(Sha256::digest(record).into())
 }
 
+fn viewing_generation() -> Option<u64> {
+    viewing_api::healthy_lock()
+        .ok()
+        .map(|viewing| viewing.generation)
+}
+
 /// Called with every protected read of the selected vault. A read made for a reveal,
-/// with its one-use grant, allows that reveal of that record once before the read's
-/// deadline. Any other read withdraws it.
+/// with its one-use grant, allows that reveal of that record once, before the read's
+/// deadline and in the same session. Any other read withdraws it.
 pub(crate) fn note_protected_read(granted: Option<(u8, Instant)>, record: &[u8]) {
+    let generation = viewing_generation();
     let grant = granted
         .filter(|(purpose, _)| matches!(*purpose, RECEIVE_ADDRESS_READ | ACCOUNT_QR_READ))
-        .map(|(purpose, deadline)| RevealGrant {
+        .zip(generation)
+        .map(|((purpose, deadline), generation)| RevealGrant {
             purpose,
             record: record_digest(record),
             deadline,
+            generation,
         });
     *REVEAL_GRANT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = grant;
+}
+
+/// Withdraws the reveal grant and the digest it keeps. Lock and every other gate
+/// invalidation call it with the gate's read token.
+pub(crate) fn withdraw_reveal_grant() {
+    *REVEAL_GRANT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
 /// What an unused protected read for `purpose` of `record` grants, as in a test.
@@ -88,6 +108,7 @@ pub(crate) fn grant_reveal_for_test(purpose: u8, record: &[u8]) {
 /// Takes the grant of the read made for this reveal. A record copied from another
 /// read, or kept after its reveal, reveals nothing.
 fn take_reveal_grant(purpose: u8, record: &[u8]) -> Result<(), VaultNativeStatus> {
+    let generation = viewing_generation();
     let grant = REVEAL_GRANT
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?
@@ -95,6 +116,7 @@ fn take_reveal_grant(purpose: u8, record: &[u8]) -> Result<(), VaultNativeStatus
         .ok_or(VaultNativeStatus::BindingMismatch)?;
     if grant.purpose != purpose
         || grant.deadline <= Instant::now()
+        || generation != Some(grant.generation)
         || *grant.record != *record_digest(record)
     {
         return Err(VaultNativeStatus::BindingMismatch);
@@ -104,7 +126,8 @@ fn take_reveal_grant(purpose: u8, record: &[u8]) -> Result<(), VaultNativeStatus
 
 /// The selected authorization and the protected record of the selected vault,
 /// under the Quantum-Safe opt-in it returns. The record must come from an unused
-/// protected read made for this reveal.
+/// protected read made for this reveal, whose grant the call uses up first, so a
+/// refused call uses it up too.
 fn authorized_read(
     payload: &[u8],
     purpose: u8,
@@ -116,15 +139,15 @@ fn authorized_read(
     ),
     VaultNativeStatus,
 > {
+    take_reveal_grant(purpose, payload)?;
     let claim = POLICY.capture(true)?;
     // Mainnet selected is no custody signal, unlike a record bound to another
-    // network (11 from the read below), so it is reported as unavailable.
+    // network, so it is reported as unavailable.
     require_testnet(selected_network()).map_err(|_| VaultNativeStatus::Unavailable)?;
     let authorization = {
         let viewing = viewing_api::healthy_lock()?;
         viewing_api::selected_authorization_claim(&viewing, viewing.generation)?
     };
-    take_reveal_grant(purpose, payload)?;
     let material = vault_api::selected_material(payload)?;
     if !viewing_api::selected_authorization_is_current(&authorization)? {
         return Err(VaultNativeStatus::BindingMismatch);

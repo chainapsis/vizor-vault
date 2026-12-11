@@ -7,8 +7,10 @@ to Flutter, so each table that carries it must agree with Rust:
 
 - Swift: IOSVaultFailure.requestRefusal maps every refusal status, and the round
   coordinator's errorCode spells the failure with Rust's name;
-- Kotlin: SigningRoundAdapter.statusCode maps every refusal status to the failure
-  whose lowercase name is Rust's, and roundRefusals lists exactly those failures;
+- Kotlin: vaultRequestRefusals maps exactly the refusal statuses, each to the
+  failure whose lowercase name is Rust's, and the three places that turn a round's
+  status into its failure read it: SigningRoundAdapter's statusCode and finish
+  event, and MultiWalletStore's round finish, which otherwise maps them to native;
 - Dart: the signing round client accepts every name.
 
 A refusal added in Rust and missed in one table makes that platform show generic
@@ -25,6 +27,7 @@ RUST = Path("crates/vault-mobile/src/native_api.rs")
 SWIFT_STORE = Path("app/ios/Runner/VaultStore.swift")
 SWIFT_ROUND = Path("app/ios/Runner/SharedSpendCoordinator.swift")
 KOTLIN_ROUND = Path("app/android/app/src/main/kotlin/com/keplr/vizor/vault/SigningRoundAdapter.kt")
+KOTLIN_STORE = Path("app/android/app/src/main/kotlin/com/keplr/vizor/vault/MultiWalletStore.kt")
 DART_ROUND = Path("app/lib/features/signing/native/signing_round_client.dart")
 
 
@@ -97,23 +100,29 @@ def check(root: Path) -> list[str]:
         if status not in refusals:
             errors.append(f"{SWIFT_STORE}: requestRefusal maps {status}, which Rust does not name a refusal")
 
-    # Kotlin: status -> failure whose lowercase name is Rust's, and the refusal set.
+    # Kotlin: one status -> failure table, and every round path that reads a status uses it.
     kotlin = (root / KOTLIN_ROUND).read_text()
     kotlin_failure: dict[int, str] = {}
-    for numbers, failure in re.findall(r"^\s*((?:\d+\s*,\s*)*\d+)\s*->\s*(?:\{[^}]*?)?VaultFailureCode\.([A-Z0-9_]+)",
-                                       block(kotlin, "private fun statusCode", KOTLIN_ROUND), re.M):
-        for number in numbers.split(","):
-            kotlin_failure[int(number)] = failure.lower()
+    for status, failure in re.findall(r"(\d+)\s+to\s+VaultFailureCode\.([A-Z0-9_]+)",
+                                      paren_block(kotlin, "internal val vaultRequestRefusals: Map<Int, VaultFailureCode> = mapOf(",
+                                                  KOTLIN_ROUND)):
+        kotlin_failure[int(status)] = failure.lower()
     for status, name in sorted(refusals.items()):
-        if kotlin_failure.get(status) != name:
-            errors.append(f"{KOTLIN_ROUND}: statusCode maps {status} to "
-                          f"{kotlin_failure.get(status, 'native')!r}, Rust says {name!r}")
-    listed = {failure.lower() for failure in re.findall(
-        r"VaultFailureCode\.([A-Z0-9_]+)", paren_block(kotlin, "private val roundRefusals = setOf(", KOTLIN_ROUND))}
-    for name in sorted(names - listed):
-        errors.append(f"{KOTLIN_ROUND}: roundRefusals leaves out {name}")
-    for name in sorted(listed - names):
-        errors.append(f"{KOTLIN_ROUND}: roundRefusals lists {name}, which Rust does not name a refusal")
+        if status not in kotlin_failure:
+            errors.append(f"{KOTLIN_ROUND}: vaultRequestRefusals has no entry for {status} ({name})")
+        elif kotlin_failure[status] != name:
+            errors.append(f"{KOTLIN_ROUND}: vaultRequestRefusals maps {status} to "
+                          f"{kotlin_failure[status]!r}, Rust says {name!r}")
+    for status in sorted(set(kotlin_failure) - set(refusals)):
+        errors.append(f"{KOTLIN_ROUND}: vaultRequestRefusals maps {status}, which Rust does not name a refusal")
+    if not re.search(r"private fun statusCode\(status: Int\): VaultFailureCode = vaultRequestRefusals\[status\] \?:",
+                     kotlin):
+        errors.append(f"{KOTLIN_ROUND}: statusCode does not read vaultRequestRefusals first")
+    if "if (code in vaultRequestRefusals.values)" not in kotlin:
+        errors.append(f"{KOTLIN_ROUND}: the finish event does not read vaultRequestRefusals")
+    store = (root / KOTLIN_STORE).read_text()
+    if "vaultRequestRefusals" not in block(store, "override fun prepareRoundSigning(", KOTLIN_STORE):
+        errors.append(f"{KOTLIN_STORE}: prepareRoundSigning does not read vaultRequestRefusals")
 
     # Dart: the signing round client accepts every name.
     dart = (root / DART_ROUND).read_text()

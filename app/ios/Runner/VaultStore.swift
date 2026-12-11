@@ -840,7 +840,8 @@ private enum IOSVaultReadIntent {
   case viewingInstall(IOSViewingInstallOwner)
   case networkEntry(VaultNativeToken)
   case passphrase(IOSPassphraseContextOwner)
-  /// Bound to the reveal id; Rust keeps no lease for this read.
+  /// Bound to the reveal id. Rust keeps no lease for this read, only its one-use
+  /// reveal grant, which the reveal call, Lock or the next read ends.
   case pqReceiveAddress(VaultNativeToken)
   /// The account QR with Quantum storage keys, bound to the reveal id like the address.
   case pqAccountQr(VaultNativeToken)
@@ -1276,8 +1277,9 @@ private final class IOSVaultStore {
       }
       if let seedDisplay {
         guard admission.isCurrent(admissionTicket), isCurrent() else { return failed(.cancelled) }
-        // Rust reads the borrowed record only during this call; the selected
-        // payload owner erases it when this closure returns.
+        // Rust reads the borrowed record only during this call, which uses up the
+        // grant its read left; the selected payload owner erases it when this
+        // closure returns.
         let display = IOSNativeVaultBuffer(seedDisplay.derive(
           UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)))
         guard isCurrent(), admission.isCurrent(admissionTicket) else {

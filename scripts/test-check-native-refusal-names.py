@@ -13,7 +13,7 @@ refusal_names = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(refusal_names)
 
 FILES = (refusal_names.RUST, refusal_names.SWIFT_STORE, refusal_names.SWIFT_ROUND,
-         refusal_names.KOTLIN_ROUND, refusal_names.DART_ROUND)
+         refusal_names.KOTLIN_ROUND, refusal_names.KOTLIN_STORE, refusal_names.DART_ROUND)
 
 
 def run(path=None, old=None, new=""):
@@ -48,12 +48,24 @@ expect("iOS maps no failure for a refusal",
        run(refusal_names.SWIFT_STORE, "    case 30: return .mixedPurpose\n"),
        "requestRefusal has no case for 30 (mixed_purpose)")
 expect("Android maps a refusal to native",
-       run(refusal_names.KOTLIN_ROUND, "        33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED",
-           "        33 -> VaultFailureCode.NATIVE"),
-       "statusCode maps 33 to 'native'")
-expect("Android leaves a refusal out of its finish event",
-       run(refusal_names.KOTLIN_ROUND, "    VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,\n"),
-       "roundRefusals leaves out pq_transparent_not_owned")
+       run(refusal_names.KOTLIN_ROUND, "33 to VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED",
+           "33 to VaultFailureCode.NATIVE"),
+       "vaultRequestRefusals maps 33 to 'native'")
+expect("Android leaves a refusal out of its table",
+       run(refusal_names.KOTLIN_ROUND, ", 33 to VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED"),
+       "vaultRequestRefusals has no entry for 33 (pq_transparent_not_owned)")
+expect("Android's review status map skips the table",
+       run(refusal_names.KOTLIN_ROUND, "VaultFailureCode = vaultRequestRefusals[status] ?: when",
+           "VaultFailureCode = when"),
+       "statusCode does not read vaultRequestRefusals first")
+expect("Android's finish event skips the table",
+       run(refusal_names.KOTLIN_ROUND, "if (code in vaultRequestRefusals.values)",
+           "if (code == VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED)"),
+       "the finish event does not read vaultRequestRefusals")
+expect("Android's round finish maps refusals to native",
+       run(refusal_names.KOTLIN_STORE,
+           "                status?.let(vaultRequestRefusals::get)?.let { throw VaultFailure(it) }\n"),
+       "prepareRoundSigning does not read vaultRequestRefusals")
 expect("Flutter refuses a refusal's name",
        run(refusal_names.DART_ROUND, "  'mixed_purpose',\n"),
        "_stableErrorCodes leaves out mixed_purpose")

@@ -362,7 +362,8 @@ key 5 for a move-in, never both, and never carries the PCZT.
   bytes and 40 frames.
 - Key 5 has one entry per input, in input order, as a round response would: pool 1
   and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
-  bytes for one input and 1,453 bytes for 20: 4, 8 and 15 frames.
+  bytes for one input and 1,453 bytes for 20, which take 3, 8 and 15 frames at the
+  round response's 600, 200 and 100-byte pieces.
 
 Both families use the general message transport limits. A request keeps one
 fragment geometry for the entire scan.
