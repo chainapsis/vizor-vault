@@ -190,6 +190,28 @@ class CredentialWorkSecurityLogTest {
         assertEquals(listOf(3), rust.hidden.map { it[0].toInt() })
     }
 
+    @Test fun wrongEntriesReportedWhileTheExtraWordVaultIsOpenWaitForTheStandardLog() {
+        WorkNativeBridge.context = 2
+        driver.activity.recordClearedFailures(4)
+        // Longer than the immediate retries.
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10))
+        assertTrue(events().isEmpty())
+        assertTrue(rust.hidden.isEmpty())
+        WorkNativeBridge.context = 1
+        // The next Security log request from the standard vault records the waiting count.
+        var replied = false
+        AndroidWalletSecurityLogObserver(driver.activity).handle(
+            MethodCall("securityLogRecordSignal", mapOf("version" to 1, "session" to "0100000000000000", "kind" to 4)),
+            object : MethodChannel.Result {
+                override fun success(result: Any?) { replied = true }
+                override fun error(code: String, message: String?, details: Any?) = fail(code)
+                override fun notImplemented() = fail("Expected completion")
+            })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(replied)
+        assertEquals(listOf(SecurityEventKind.FAILED_UNLOCK, SecurityEventKind.NETWORK).toSet(), events().toSet())
+    }
+
     @Test fun signingAndCredentialChangesRecordTheirRawPurposeAndExactMutationSuccessor() {
         for (method in listOf("finishSharedSpend", "launchVaultPasscodeChange")) {
             val observer = AndroidWalletSecurityLogObserver(driver.activity)

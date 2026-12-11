@@ -48,8 +48,9 @@ internal class WalletSecurityLog(
         if (day !in 0..MAX_DAY || count !in 1..255) return
         val event = ByteBuffer.allocate(6).put(kind.tag.toByte()).putInt(day.toInt()).put(count.toByte()).array()
         if (ticket.hidden) {
+            val binding = ticket.walletId.copyOf()
             runCatching { schedule {
-                if (current()) runCatching { native(30, ByteArray(0), event, ticket.session, ByteArray(0)) }
+                if (current()) runCatching { native(30, ByteArray(0), event, ticket.session, binding) }
             } }
             return
         }
@@ -82,7 +83,7 @@ internal class WalletSecurityLog(
                 val dayBytes = ByteBuffer.allocate(4).putInt(day.toInt()).array()
                 if (ticket.hidden) {
                     check(current())
-                    decode(native(31, ByteArray(0), dayBytes, ticket.session, ByteArray(0))).also { check(current()) }
+                    decode(native(31, ByteArray(0), dayBytes, ticket.session, walletId)).also { check(current()) }
                 } else synchronized(fileGate) {
                     val key = key(walletId)
                     check(current() && key !in retired)
@@ -183,6 +184,9 @@ internal class WalletSecurityLog(
         /** The device's local calendar date, counted in days from 1970-01-01. */
         fun localEpochDay(clock: java.time.Clock = java.time.Clock.systemDefaultZone()): Long =
             LocalDate.now(clock).toEpochDay()
+        /** The generation an extra-word ticket carries; Rust refuses it once that context closes. */
+        fun hiddenBinding(session: String): ByteArray =
+            nativeOperation(32, ByteArray(0), ByteArray(0), session, ByteArray(0)).also { require(it.size == 8) }
         fun isCurrent(session: String, walletId: ByteArray): Boolean =
             runCatching { nativeOperation(25, ByteArray(0), ByteArray(0), session, walletId).isEmpty() }.getOrDefault(false)
 

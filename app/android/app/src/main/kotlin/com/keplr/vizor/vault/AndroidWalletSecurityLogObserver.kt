@@ -5,7 +5,10 @@ import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** A standard-vault ticket names its wallet; an extra-word ticket has no wallet id and no file. */
+/**
+ * A standard-vault ticket names its wallet. An extra-word ticket has no file; its walletId
+ * holds the hidden context's 8-byte generation, which Rust checks on every command.
+ */
 internal data class AndroidSecurityLogTicket(val walletId: ByteArray, val session: String, val hidden: Boolean = false)
 
 /**
@@ -71,6 +74,8 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         if (call.method !in setOf("securityLogRead", "securityLogRecordSignal")) return false
+        // Any log request from Flutter is a moment the standard vault's log may be reachable again.
+        activity.get()?.flushClearedFailures()
         val request = SecurityLogSource.request(
             call.arguments, call.method == "securityLogRecordSignal")
         if (request == null) {

@@ -106,10 +106,20 @@ internal fun WalletNativeClient.lockUntilSettled(
     }
 }
 
-/** Delivers the count of wrong PIN or password entries a successful check cleared. */
+/**
+ * Wrong PIN or password entries reported by successful checks and not yet written. The count
+ * lives in process memory only, outside any Activity, until the standard vault's log is
+ * reachable; later reports add to it, saturating at 255.
+ */
 internal object ClearedFailureReports {
-    @Volatile var listener: ((Int) -> Unit)? = null
-    fun publish(count: Int) { runCatching { listener?.invoke(count) } }
+    @Volatile var listener: (() -> Unit)? = null
+    private var pending = 0
+    fun publish(count: Int) {
+        synchronized(this) { pending = minOf(255, pending + count) }
+        runCatching { listener?.invoke() }
+    }
+    @Synchronized fun pending(): Int = pending
+    @Synchronized fun take(): Int = pending.also { pending = 0 }
 }
 
 /** Root fetch stays per-operation and hardware-bound. Wallet PIN checks remain native. */

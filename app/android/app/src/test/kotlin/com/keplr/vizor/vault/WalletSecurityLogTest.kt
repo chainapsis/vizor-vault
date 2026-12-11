@@ -24,8 +24,8 @@ internal class FakeSecurityLogRust {
         return when (command) {
             28 -> seal(walletId, rows(walletId, stored).let { listOf(value) + it }.take(20))
             29 -> plain(rows(walletId, stored))
-            30 -> { require(stored.isEmpty() && walletId.isEmpty()); hidden.add(0, value.copyOf()); ByteArray(0) }
-            31 -> { require(stored.isEmpty() && walletId.isEmpty()); plain(hidden) }
+            30 -> { require(stored.isEmpty() && walletId.size == 8); hidden.add(0, value.copyOf()); ByteArray(0) }
+            31 -> { require(stored.isEmpty() && walletId.size == 8); plain(hidden) }
             else -> error("unexpected command $command")
         }
     }
@@ -52,7 +52,7 @@ class WalletSecurityLogTest {
     @get:Rule val temporary = TemporaryFolder()
     private val a = AndroidSecurityLogTicket(ByteArray(16) { 1 }, "0100000000000000")
     private val b = AndroidSecurityLogTicket(ByteArray(16) { 2 }, "0100000000000000")
-    private val extraWord = AndroidSecurityLogTicket(ByteArray(0), "0100000000000000", hidden = true)
+    private val extraWord = AndroidSecurityLogTicket(ByteArray(8) { 7 }, "0100000000000000", hidden = true)
     private val day = 20_000L
 
     private fun store(

@@ -2122,7 +2122,7 @@ open class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         pendingSetupInterruption = lastNonConfigurationInstance as? RecoverySetupInterruption
         val reporter = java.lang.ref.WeakReference(this)
-        ClearedFailureReports.listener = { count -> reporter.get()?.recordClearedFailures(count) }
+        ClearedFailureReports.listener = { reporter.get()?.flushClearedFailures() }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 31) {
             window.setHideOverlayWindows(true)
@@ -3050,6 +3050,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        flushClearedFailures()
         homePresentationEffects?.resume()
         autoLockOwner?.checkBeforeAdmission(AutoLockEvent.ACTIVE)
         if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
@@ -3654,12 +3655,19 @@ open class MainActivity : FlutterActivity() {
         if (!isForeground || custodyFault) return null
         val context = nativeVault.passphraseContextKind()
         if (context == AndroidPassphraseContextKind.UNAVAILABLE) return null
-        val session = WalletPresentation.read().session
+        // The selection session answers in both vaults; the presentation read refuses
+        // while an extra-word vault is open.
+        fun session() = WalletPresentation.selectionSessionBytes().let { bytes ->
+            try { bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) } } finally { bytes.fill(0) }
+        }
+        val session = session()
         if (expected != null && expected != session) return null
-        // The extra-word vault's log lives only in Rust memory for this session.
-        if (context == AndroidPassphraseContextKind.PASSPHRASE) return AndroidSecurityLogTicket(ByteArray(0), session, hidden = true)
+        // The extra-word vault's log lives only in Rust memory, bound to this hidden context.
+        if (context == AndroidPassphraseContextKind.PASSPHRASE) {
+            return AndroidSecurityLogTicket(WalletSecurityLog.hiddenBinding(session), session, hidden = true)
+        }
         readSelectedCredentialBinding().use { identity ->
-            if (WalletPresentation.read().session != session || !isForeground || custodyFault ||
+            if (session() != session || !isForeground || custodyFault ||
                 nativeVault.passphraseContextKind() != AndroidPassphraseContextKind.BASE) return null
             AndroidSecurityLogTicket(identity.walletId.copyOf(), session)
         }
@@ -3671,26 +3679,25 @@ open class MainActivity : FlutterActivity() {
     internal fun securityLogWorkerCurrent(ticket: AndroidSecurityLogTicket): Boolean =
         // Commands 30/31 check the session and the active extra-word context in Rust.
         isForeground && (ticket.hidden || WalletSecurityLog.isCurrent(ticket.session, ticket.walletId))
-    /** Main-thread only. Cleared failures waiting for the standard vault's log to be reachable. */
-    private var pendingClearedFailures = 0
-    /** Records wrong PIN or password entries that a successful check cleared, in the standard vault only. */
-    internal fun recordClearedFailures(count: Int) {
-        accountHandler.post {
-            pendingClearedFailures = minOf(255, pendingClearedFailures + count)
-            flushClearedFailures(CLEARED_FAILURE_RETRIES)
-        }
+    /** Records wrong PIN or password entries a successful check reported, in the standard vault only. */
+    internal fun recordClearedFailures(count: Int) = ClearedFailureReports.publish(count)
+    /**
+     * Writes waiting wrong-entry counts once the standard vault's log is reachable. An unlock can
+     * still be settling when its reply arrives, so this retries briefly; the count also waits
+     * across the extra-word vault and Activity recreation, and the next Security log request or
+     * foreground return writes it.
+     */
+    internal fun flushClearedFailures() {
+        accountHandler.post { flushClearedFailures(CLEARED_FAILURE_RETRIES) }
     }
-    // An unlock can still be settling when its reply arrives, and the budget is already reset,
-    // so the count waits in memory and is retried briefly; a later report adds to it.
     private fun flushClearedFailures(retries: Int) {
-        if (pendingClearedFailures == 0) return
+        if (ClearedFailureReports.pending() == 0) return
         val ticket = captureSecurityLogTicket()
         if (ticket == null || ticket.hidden) {
             if (retries > 0) accountHandler.postDelayed({ flushClearedFailures(retries - 1) }, 250)
             return
         }
-        val count = pendingClearedFailures
-        pendingClearedFailures = 0
+        val count = ClearedFailureReports.take()
         // The worker's currency check reads this ticket later, so it is not cleared here.
         WalletSecurityLog.forApp(this).record(ticket, SecurityEventKind.FAILED_UNLOCK, count) {
             securityLogWorkerCurrent(ticket)
