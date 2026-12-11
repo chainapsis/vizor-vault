@@ -16,8 +16,12 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'hidden_vault_notice_test.dart' show mountSettings, tapHiddenVault;
 import 'support/vault_semantic_finders.dart';
 import 'support/connection_state_fake.dart';
+import 'support/design_capture.dart';
+
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 
 void main() {
+  setUpAll(loadCaptureFonts);
   Future<Object?> summary(MethodCall call) async => switch (call.method) {
     'walletSelectionSession' => {'version': 1, 'session': 'ab00000000000000'},
     'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 2},
@@ -28,6 +32,103 @@ void main() {
     },
     _ => throw MissingPluginException(),
   };
+  for (final (hidden, brightness) in [
+    (false, Brightness.light),
+    (true, Brightness.light),
+    (true, Brightness.dark),
+  ]) {
+    testWidgets('connected Settings capture hidden=$hidden $brightness', (
+      tester,
+    ) async {
+      final viewport = (
+        name: '390-${brightness.name}',
+        size: const Size(390, 844),
+        textScale: 1.0,
+        brightness: brightness,
+      );
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final service = ConnectionFake();
+      final connections = ConnectionStateController(service)
+        ..onLifecycle(AppLifecycleState.resumed);
+      addTearDown(connections.dispose);
+      await connections.refresh();
+      final boundary = GlobalKey();
+      var extra = false;
+      final rig = await mountSettings(
+        tester,
+        captureKey: boundary,
+        readyProfile: true,
+        profileName: 'Daily spending',
+        brightness: brightness,
+        connections: connections,
+        native: (call) async {
+          if (call.method == 'walletSelectionSession') {
+            return {'version': 1, 'session': 'aa00000000000000'};
+          }
+          if (call.method == 'selectedWalletDisplayIdentity') {
+            return {
+              'version': 2,
+              'shortId': extra ? '6A6D D350' : 'A3B6 9B12',
+              'avatar': extra ? 2 : 6,
+            };
+          }
+          return summary(call);
+        },
+      );
+      if (hidden) {
+        extra = true;
+        await tapHiddenVault(tester);
+      }
+      service.result = const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.off,
+        wifi: ConnectionSetting.on,
+        bluetooth: ConnectionSetting.off,
+        locationServices: ConnectionSetting.off,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      );
+      await connections.refresh();
+      await tester.pumpAndSettle();
+      final hints = <String, String?>{};
+      for (final id in [
+        VaultSemanticIds.phraseEntry,
+        VaultSemanticIds.passphraseEntry,
+      ]) {
+        final row = vaultControl(id);
+        final properties = tester.widget<Semantics>(row).properties;
+        expect(properties.enabled, isFalse);
+        expect(properties.hint, ScreenCopy.connectedToNetwork);
+        hints[id] = properties.hint;
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.byWidgetPredicate(
+              (w) => w is AnimatedOpacity && w.opacity == .4,
+            ),
+          ),
+          findsOneWidget,
+        );
+      }
+      await Scrollable.ensureVisible(
+        tester.element(vaultControl(VaultSemanticIds.phraseEntry)),
+        alignment: .3,
+      );
+      await tester.pumpAndSettle();
+      expect(rig.app.homeWalletName, hidden ? 'Vault 1' : 'Daily spending');
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: '${hidden ? 'B' : 'A'}-settings-connected',
+        viewport: viewport,
+        primaryControls: const [],
+        evidence: {
+          'connection': 'wifi on; public synthetic observation',
+          'disabledHints': hints,
+          'publicFixture': true,
+        },
+      );
+    });
+  }
   for (final name in ['Vault 1', 'Daily spending']) {
     testWidgets('B uses the default numbered name under A named $name', (
       tester,

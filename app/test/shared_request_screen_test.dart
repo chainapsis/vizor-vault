@@ -40,7 +40,6 @@ import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
@@ -650,6 +649,44 @@ Future<void> _closeController(
   }
   expect(completed, isTrue);
   await closing;
+}
+
+void _expectPaymentDetailsAccount(WidgetTester tester, String name) {
+  final details = find.byType(PaymentDetailsScreen);
+  expect(details, findsOneWidget);
+  expect(
+    find.descendant(of: details, matching: find.text(name)),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: details, matching: find.text(ScreenCopy.zcashTestnet)),
+    findsOneWidget,
+  );
+}
+
+Future<void> _expectPaymentAccountOnlyInDetails(
+  WidgetTester tester,
+  _ScreenRig value,
+) async {
+  const name = 'Vault 1';
+  expect(find.text('$name · ${ScreenCopy.zcashTestnet}'), findsNothing);
+  final hero = find.byKey(const ValueKey('review-action-amount'));
+  expect(tester.getSemantics(hero).label, isNot(contains(name)));
+  expect(
+    tester.getSemantics(hero).label,
+    isNot(contains(ScreenCopy.zcashTestnet)),
+  );
+  final frozen = value.controller.review;
+  final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+  await tester.ensureVisible(details);
+  await tester.pumpAndSettle();
+  await tester.tap(details);
+  await tester.pumpAndSettle();
+  _expectPaymentDetailsAccount(tester, name);
+  await tester.tap(find.text('Back to review'));
+  await tester.pumpAndSettle();
+  expect(value.controller.review, same(frozen));
+  expect(value.finishCalls, 0);
 }
 
 Future<void> _mountScreen(
@@ -1615,11 +1652,14 @@ void main() {
                   find.byKey(const ValueKey('review-action-amount')),
                 )
                 .label,
-            '${ScreenCopy.actionAmount(ScreenCopy.youSend, formatZat(output.amountZat))}\nFrom Vault 1\n · ${ScreenCopy.zcashTestnet}',
+            ScreenCopy.actionAmount(
+              ScreenCopy.youSend,
+              formatZat(output.amountZat),
+            ),
           );
           expect(
             find.text('Vault 1 · ${ScreenCopy.zcashTestnet}'),
-            findsOneWidget,
+            findsNothing,
           );
 
           expect(find.byType(CurrentAddressBlock), findsNothing);
@@ -1648,6 +1688,7 @@ void main() {
             same(review),
           );
 
+          _expectPaymentDetailsAccount(tester, 'Vault 1');
           expect(value.controller.review, same(frozen));
           expect(output.memo!.hex, immutableMemo);
           expect(value.finishCalls, 0);
@@ -2435,7 +2476,7 @@ void main() {
                     as Map<String, dynamic>)
               : null,
         );
-        await _reachReview(tester, value);
+        await _reachReview(tester, value, walletName: 'Vault 1');
         const title = ScreenCopy.reviewPayment;
         expect(find.text(title), findsOneWidget);
         final titleParagraph = tester.renderObject<RenderParagraph>(
@@ -2463,22 +2504,18 @@ void main() {
         expect(find.text('Type'), findsNothing);
         expect(find.byType(KindChip), findsNothing);
         if (oneTime) {
-          final caption = find.text(
-            '${value.accountName.signingLabel} · ${ScreenCopy.zcashTestnet}',
-          );
-          expect(caption, findsOneWidget);
-          await tester.ensureVisible(caption);
-          await tester.pumpAndSettle();
-          final captionBounds = tester.getRect(caption);
           expect(
-            captionBounds.bottom,
+            find.text('Vault 1 · ${ScreenCopy.zcashTestnet}'),
+            findsNothing,
+          );
+          final hero = find.byKey(const ValueKey('review-action-amount'));
+          expect(tester.getSemantics(hero).label, isNot(contains('Vault 1')));
+          expect(
+            tester.getRect(hero).bottom,
             lessThanOrEqualTo(
               tester.getTopLeft(find.byType(SlideToApprove)).dy,
             ),
           );
-          final captionScroll = Scrollable.of(tester.element(caption));
-          captionScroll.position.jumpTo(0);
-          await tester.pumpAndSettle();
           expect(find.text('One-time address'), findsNothing);
           expect(find.text('Experimental'), findsNothing);
         }
@@ -2515,6 +2552,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(details);
         await tester.pumpAndSettle();
+        _expectPaymentDetailsAccount(tester, 'Vault 1');
         expect(find.byType(PaymentDetailsScreen), findsOneWidget);
         expect(find.text('Experimental'), findsNothing);
         final inputBadge = find.byWidgetPredicate(
@@ -4102,7 +4140,7 @@ void main() {
           native['external_payment_zat'] = amount;
           native['external_debit_zat'] = amount + 10000;
           final value = rig(nativeReview: native);
-          await _reachReview(tester, value);
+          await _reachReview(tester, value, walletName: 'Vault 1');
           final slide = tester.widget<SlideToApprove>(
             find.byType(SlideToApprove),
           );
@@ -4136,7 +4174,7 @@ void main() {
                   find.byKey(const ValueKey('review-action-amount')),
                 )
                 .label,
-            'You send $exact TAZ\nFrom Account 0\n · Zcash testnet',
+            'You send $exact TAZ',
           );
           final number = tester
               .widget<RichText>(
@@ -4155,6 +4193,7 @@ void main() {
             reason: 'The verified headline keeps the complete numeral unbroken; only the unit may move',
           );
           expect(tester.takeException(), isNull);
+          await _expectPaymentAccountOnlyInDetails(tester, value);
           await _closeController(tester, value.controller);
         },
       );
@@ -4601,7 +4640,7 @@ void main() {
         pool['input_zat'] = amount + 800000;
         pool['output_zat'] = amount + 790000;
         final value = rig(nativeReview: source);
-        await _reachReview(tester, value);
+        await _reachReview(tester, value, walletName: 'Vault 1');
         final number = find.descendant(
           of: find.byKey(const ValueKey('review-headline-number')),
           matching: find.byType(RichText),
@@ -4634,13 +4673,9 @@ void main() {
           tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
           'Slide to send $expected TAZ',
         );
-        expect(
-          find.bySemanticsLabel(
-            'You send $expected TAZ\nFrom Account 0\n · Zcash testnet',
-          ),
-          findsOneWidget,
-        );
+        expect(find.bySemanticsLabel('You send $expected TAZ'), findsOneWidget);
         expect(tester.takeException(), isNull);
+        await _expectPaymentAccountOnlyInDetails(tester, value);
         await _closeController(tester, value.controller);
       },
     );
@@ -5454,7 +5489,7 @@ void main() {
           tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
           addTearDown(tester.view.resetPadding);
           final value = rig(captureOverlay: true);
-          await _reachReview(tester, value);
+          await _reachReview(tester, value, walletName: 'Vault 1');
           final native = value.controller.review!;
           final address = switch (native) {
             SharedRoundReviewReady() =>
@@ -5484,7 +5519,7 @@ void main() {
           expect(find.text('Total leaving'), findsOneWidget);
           expect(find.text('Spending from'), findsNothing);
           expect(find.text('Spending from (checked total)'), findsNothing);
-          expect(find.text('Account 0 · Zcash testnet'), findsOneWidget);
+          expect(find.text('Account 0 · Zcash testnet'), findsNothing);
           expect(find.text(' · Zcash testnet'), findsNothing);
           final scroll = tester.state<ScrollableState>(
             find
@@ -5535,6 +5570,7 @@ void main() {
               'compact-${transparent ? 'transparent' : 'ordinary'}-review-route',
             );
           }
+          await _expectPaymentAccountOnlyInDetails(tester, value);
           await _closeController(tester, value.controller);
         },
       );

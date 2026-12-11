@@ -230,6 +230,29 @@ void main() {
       configureCaptureViewport(tester, viewport, safeArea: true);
       final rig = RetirementRig();
       addTearDown(rig.dispose);
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'walletSelectionSession' => {
+            'version': 1,
+            'session': '0100000000000000',
+          },
+          'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
+          'selectedWalletDisplayIdentity' => {
+            'version': 2,
+            'shortId': '6A6D D350',
+            'avatar': 2,
+          },
+          _ => throw MissingPluginException(),
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
       rig.passphrase.selected = WalletContextKind.passphrase;
       await rig.app.refreshInventory();
       await tester.pumpWidget(
@@ -243,7 +266,7 @@ void main() {
       expect(find.text('Close now'), findsNothing);
       expect(find.textContaining('Closes when'), findsNothing);
       expect(find.text('Hidden vault'), findsNothing);
-      await tester.tap(find.text('Vault'));
+      await tester.tap(find.text('Vault 1'));
       await tester.pumpAndSettle();
       expect(rig.passphrase.closures, isEmpty);
       expect(rig.app.hasPassphraseWallet, isTrue);

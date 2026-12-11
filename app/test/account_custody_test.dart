@@ -160,8 +160,12 @@ void main() {
           return {'version': 2, 'number': 1, 'count': 1};
         }
         if (call.method == 'selectedWalletDisplayIdentity') {
-          expect(call.arguments, {'version': 2, 'session': '0100000000000000'});
           summaryMethods.add(call.method);
+          expect(call.arguments, {
+            'version': 2,
+            'session': '0100000000000000',
+            'viewingGeneration': vault.sessions.current!.context.generation,
+          });
           return {'version': 2, 'shortId': 'A3B6 9B12', 'avatar': 6};
         }
         if (call.method == 'vaultAvatarRead') {
@@ -216,6 +220,7 @@ void main() {
         'selectedWalletDisplayIdentity',
         'selectedWalletSummary',
       ]);
+      expect(app.walletDisplayIdentity?.shortId, 'A3B6 9B12');
       expect(methods, [
         'oneTimeAddressVerificationRead',
         'oneTimeAddressVerificationSet',

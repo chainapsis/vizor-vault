@@ -35,6 +35,7 @@ mountSettings(
   bool readyProfile = false,
   String? profileName = 'Public vault',
   bool usesPassword = false,
+  Brightness brightness = Brightness.light,
   ConnectionStateController? connections,
   Future<Object?> Function(MethodCall)? native,
 }) async {
@@ -91,7 +92,7 @@ mountSettings(
   app.selectSection(AppSection.settings);
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildAppTheme(Brightness.light),
+      theme: buildAppTheme(brightness),
       home: RepaintBoundary(
         key: captureKey,
         child: ProductShell(controller: app),
