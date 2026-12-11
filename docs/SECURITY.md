@@ -384,10 +384,12 @@ without waiting for visual readiness; a fresh one-use borrow still requires a
 safe foreground and the global cover's normal release. A consumed answer is
 applied exactly once before refreshing. Each word position keeps the same five
 options for this draft, reshuffled on retry/resume, so comparing sets cannot
-isolate the answer. Rust stores each set in its last displayed order and checks
-a choice against the draft's word, so no fixed slot or kept position marks the
-answer. Actual background, screen-off, Lock, capture, detach and
-owner replacement still retire setup independently of Dart progress.
+isolate the answer. Rust caches only four distractors per issued position and
+reconstructs the answer from the draft's word. Only the active five-option set
+keeps an answer, in displayed order; advancing, terminal outcomes and issuance
+errors erase that set. Completion also erases the distractor cache. No fixed
+slot or kept position marks the answer. Actual background, screen-off, Lock,
+capture, detach and owner replacement still retire setup independently of Dart progress.
 Settings phrase display instead ends on transient cover once its words were
 revealed; the same route's show-again action must authenticate a fresh
 `launchPhraseView`. Before reveal, native keeps the original bounded grant

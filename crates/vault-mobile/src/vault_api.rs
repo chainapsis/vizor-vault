@@ -902,7 +902,6 @@ mod tests {
 
         let _global = crate::global_c_abi_test_guard();
         let mut retained_after = Vec::new();
-        let mut answer_slots = Vec::new();
         for terminal in ["confirmation", "storage_commit", "retirement"] {
             reset_draft();
             let now = Instant::now();
@@ -912,10 +911,12 @@ mod tests {
                 finish_quiz(owner, token, now);
                 let draft = &owner.pending.as_ref().unwrap().draft;
                 let (address, length) = draft.backup_quiz_bank_region_for_test();
-                // SAFETY: The mutex guard keeps the live draft and its boxed
-                // answer bank allocated, readable and unmutated for this call.
-                let bank = unsafe { crate::secret_memory::snapshot(address, length) };
-                answer_slots.extend(stored_answer_slots(&bank, &words));
+                // Both the live bank and the static owner are allocated while
+                // this mutex guard is held. Compare ranges without reading payloads.
+                let bank = address as usize..address as usize + length;
+                let owner_start = std::ptr::from_ref(owner) as usize;
+                let owner_end = owner_start + std::mem::size_of_val(owner);
+                assert!(bank.end <= owner_start || bank.start >= owner_end);
                 std::hint::black_box(&mut *owner);
                 (token, words)
             })
@@ -956,42 +957,6 @@ mod tests {
             retained_after.is_empty(),
             "the original static draft slot retained the ordered answer bank after {retained_after:?}"
         );
-        assert_eq!(answer_slots.len(), 3 * WORD_COUNT);
-        assert!(
-            answer_slots.iter().any(|slot| *slot != answer_slots[0]),
-            "every stored option set kept its answer in slot {}",
-            answer_slots[0]
-        );
-    }
-
-    /// Finds each position's answer inside the live boxed option bank by raw
-    /// bytes, so a fixed answer slot is visible to the observer.
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-    fn stored_answer_slots(bank: &[u8], words: &[u16; WORD_COUNT]) -> Vec<usize> {
-        use vault_store::native_vault::BACKUP_QUIZ_OPTIONS;
-
-        type Entry = Option<Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>>;
-        let stride = std::mem::size_of::<Entry>();
-        assert_eq!(bank.len(), stride * WORD_COUNT);
-        let marker: Entry = Some(Zeroizing::new([0xA55A; BACKUP_QUIZ_OPTIONS]));
-        // SAFETY: The local marker stays alive and unmutated for this call.
-        let layout = unsafe {
-            crate::secret_memory::snapshot(std::ptr::from_ref(&marker).cast::<u8>(), stride)
-        };
-        let payload = (0..stride - 1)
-            .find(|offset| layout[*offset..*offset + 2] == 0xA55Au16.to_ne_bytes())
-            .unwrap();
-        words
-            .iter()
-            .enumerate()
-            .map(|(index, word)| {
-                let entry = &bank[index * stride + payload..][..BACKUP_QUIZ_OPTIONS * 2];
-                entry
-                    .chunks_exact(2)
-                    .position(|value| value == word.to_ne_bytes())
-                    .expect("each stored option set holds its answer")
-            })
-            .collect()
     }
 
     fn finish_quiz(owner: &mut DraftOwner, token: VaultNativeToken, now: Instant) {
