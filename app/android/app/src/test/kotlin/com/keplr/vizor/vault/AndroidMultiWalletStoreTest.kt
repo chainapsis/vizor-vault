@@ -1203,22 +1203,28 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
-    @Test fun aQuantumStorageKeyTheSeedDoesNotOwnKeepsItsCauseAtSigning() {
-        val fixture = fixture()
-        fixture.installRootAndDocument()
-        fixture.native.signingStatus = 33
-        val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x44 }, ByteArray(32) { 0x54 }) {}
-        val lifetime = activeLifetime()
-        val ticket = lifetime.reserve()
-        expect(VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED) {
-            prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
+    @Test fun everyRequestRefusalKeepsItsCauseAtSigning() {
+        // The round reports the cause to Flutter only if the finish keeps it.
+        for ((status, code) in vaultRequestRefusals) {
+            val fixture = fixture()
+            fixture.installRootAndDocument()
+            fixture.native.signingStatus = status
+            val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x44 }, ByteArray(32) { 0x54 }) {}
+            val lifetime = activeLifetime()
+            val ticket = lifetime.reserve()
+            try {
+                prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
+                fail("Expected $code for status $status")
+            } catch (failure: VaultFailure) {
+                assertEquals("status $status", code, failure.code)
+            }
+            assertEquals(1, fixture.native.roundFinishes)
+            lifetime.cancel(ticket)
+            prepared.close()
+            fixture.close()
         }
-        assertEquals(1, fixture.native.roundFinishes)
         assertEquals("vault_pq_transparent_not_owned",
             androidVaultChannelCode(VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED))
-        lifetime.cancel(ticket)
-        prepared.close()
-        fixture.close()
     }
 
     @Test fun accountVerificationUsesKindEightAndTheExactLeaseWithoutReadingSecretMaterial() {

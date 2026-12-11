@@ -40,18 +40,21 @@ internal object DirectSigningRoundNative : SigningRoundNative {
 
 /** Presentation adapter for the existing Rust owner, not a second verifier. */
 /**
- * Rust request refusals that a finish can end with, each with copy of its own in Flutter:
- * exactly the statuses Rust names in VaultNativeStatus::refusal_name.
+ * Rust's request refusals by status: exactly the statuses Rust names in
+ * VaultNativeStatus::refusal_name, each to the failure whose lowercase name is
+ * Rust's, with copy of its own in Flutter. A round's review and its finish in
+ * MultiWalletStore both read this one table, so a refusal keeps its cause at either.
  */
-private val roundRefusals = setOf(
-    VaultFailureCode.INVALID_INPUT, VaultFailureCode.BINDING_MISMATCH, VaultFailureCode.MIXED_PURPOSE,
-    VaultFailureCode.SIGNING_FAILED, VaultFailureCode.RESOURCE_LIMIT, VaultFailureCode.UNSUPPORTED_ADDRESS,
-    VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT, VaultFailureCode.ORCHARD_INFLOW, VaultFailureCode.SAPLING_NEW_FUNDS,
-    VaultFailureCode.UNSUPPORTED_REQUEST, VaultFailureCode.UNSUPPORTED_VERSION,
-    VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, VaultFailureCode.NETWORK_MISMATCH,
-    VaultFailureCode.CONSENSUS_BRANCH_EXPIRY, VaultFailureCode.EXPIRY_OUT_OF_RANGE,
-    VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED, VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
-    VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
+internal val vaultRequestRefusals: Map<Int, VaultFailureCode> = mapOf(
+    1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
+    8 to VaultFailureCode.SIGNING_FAILED, 11 to VaultFailureCode.NETWORK_MISMATCH,
+    13 to VaultFailureCode.RESOURCE_LIMIT, 19 to VaultFailureCode.UNSUPPORTED_ADDRESS,
+    20 to VaultFailureCode.CONSENSUS_BRANCH_EXPIRY, 21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
+    22 to VaultFailureCode.UNSUPPORTED_REQUEST, 23 to VaultFailureCode.UNSUPPORTED_VERSION,
+    26 to VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, 27 to VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
+    28 to VaultFailureCode.ORCHARD_INFLOW, 29 to VaultFailureCode.SAPLING_NEW_FUNDS,
+    30 to VaultFailureCode.MIXED_PURPOSE, 31 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
+    32 to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED, 33 to VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
 )
 
 internal class AndroidSigningRoundAdapter(
@@ -526,7 +529,7 @@ internal class AndroidSigningRoundAdapter(
                     // cause reaches Flutter only as this coded event, as on iOS. Other failures
                     // keep the revoked close and the credential reply.
                     val code = (replied.exceptionOrNull() as? VaultFailure)?.code
-                    if (code in roundRefusals) scheduler.main {
+                    if (code in vaultRequestRefusals.values) scheduler.main {
                         event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to current.id, "phase" to "error",
                             "result" to mapOf("code" to code!!.name.lowercase(java.util.Locale.ROOT))))
                     }
@@ -900,28 +903,10 @@ internal class AndroidSigningRoundAdapter(
     private fun requirePair(pair: ByteArray) { if (pair.size != 64) fail(VaultFailureCode.NATIVE); requireToken(pair.copyOfRange(0, 32)); requireToken(pair.copyOfRange(32, 64)) }
     private fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
     private fun <T> failure(code: VaultFailureCode): Result<T> = Result.failure(VaultFailure(code))
-    private fun statusCode(status: Int): VaultFailureCode = when (status) {
-        1 -> VaultFailureCode.INVALID_INPUT
-        3 -> VaultFailureCode.BINDING_MISMATCH
-        8 -> VaultFailureCode.SIGNING_FAILED
+    private fun statusCode(status: Int): VaultFailureCode = vaultRequestRefusals[status] ?: when (status) {
         9 -> { fault = true; VaultFailureCode.STORAGE }
         4 -> VaultFailureCode.BUSY
         5 -> VaultFailureCode.EXPIRED
-        11 -> VaultFailureCode.NETWORK_MISMATCH
-        13 -> VaultFailureCode.RESOURCE_LIMIT
-        19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
-        27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
-        28 -> VaultFailureCode.ORCHARD_INFLOW
-        29 -> VaultFailureCode.SAPLING_NEW_FUNDS
-        30 -> VaultFailureCode.MIXED_PURPOSE
-        20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-        31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
-        21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-        32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
-        33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED
-        22 -> VaultFailureCode.UNSUPPORTED_REQUEST
-        23 -> VaultFailureCode.UNSUPPORTED_VERSION
-        26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
         else -> VaultFailureCode.NATIVE
     }
     private fun decodeObject(bytes: ByteArray): Map<String, Any?> = try {
