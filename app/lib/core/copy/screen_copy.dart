@@ -200,7 +200,6 @@ abstract final class ScreenCopy {
   static const addressHidden = 'Address hidden';
   static const checkReceiveAddress = 'Check receive address';
   static const closeAddressCheck = 'Close address check';
-  static const addressCheckConfirms = 'What this check confirms';
   static const checkingAddress = 'Checking address…';
   static const verifyingReceiveAddress = 'Checking this address…';
   static const addressCheckUnavailable = 'Address check unavailable';
@@ -248,14 +247,6 @@ abstract final class ScreenCopy {
   static String shieldedOption(String state) => 'Shielded option — $state';
   static String publicOption(String state) => 'Public option — $state';
   static const otherOptionsNotChecked = 'Other options — Not checked';
-  static const addressCheckedWhole =
-      'This phone checked the supported address options against this account.';
-  static const addressNotCheckedWhole =
-      'This phone could not verify this whole address against this account.';
-  static const addressSearchWindow =
-      ' Checked the first 256 receiving and 256 change addresses.';
-  static const addressCheckLimit =
-      ' It cannot verify your wallet app, balances or confirmations.';
   static const unifiedAddress = 'Unified address';
   static const shieldedAddress = 'Shielded address';
   static const noTransparentMemo = 'None (transparent)';
