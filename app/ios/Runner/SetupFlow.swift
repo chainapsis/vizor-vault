@@ -119,7 +119,6 @@ final class IOSSetupFlowOwner {
   private var acceptedCreateSave = false
   private var backupActionInFlight = false
   private var nativeReturn: NativeReturn?
-  private var biometricNoticeLater = false
   private var deliveredWordsRevision: Int64?
   private var continuedWordsRevision: Int64?
   private var suspendedRevision: Int64?
@@ -317,8 +316,6 @@ final class IOSSetupFlowOwner {
       case .unavailable: value["biometricAvailability"] = "unavailable"
       case .noHardware: value["biometricAvailability"] = "noHardware"
       }
-    } else if phase == .backupIntroduction {
-      value["biometricNotice"] = biometricNoticeLater ? "later" : "none"
     } else if phase == .quizReady {
       value["round"] = quizRound; value["triesLeft"] = quizTriesLeft
     } else if phase == .failed { value["code"] = Self.failureCode(failure ?? .native) }
@@ -427,7 +424,7 @@ final class IOSSetupFlowOwner {
   }
 
   /// The exact recovery child is already concealed and detached under ground.
-  func presentBackup(_ next: IOSSetupBackupPhase, biometricNoticeLater: Bool = false) {
+  func presentBackup(_ next: IOSSetupBackupPhase) {
     precondition(Thread.isMainThread)
     guard (mode == .restore) == (next == .restoreInput), !isTerminal, !cancelling, pendingContinue != nil else { return }
     if next == .saving {
@@ -447,7 +444,6 @@ final class IOSSetupFlowOwner {
     revision += 1
     nativeReturn = nil
     if next == .saving { savingRevision = revision }
-    self.biometricNoticeLater = biometricNoticeLater
     backupActionInFlight = false
     guard reportCurrentPhase() else { return }
     let reply = pendingContinue; pendingContinue = nil

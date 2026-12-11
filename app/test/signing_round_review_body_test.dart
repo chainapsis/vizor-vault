@@ -658,7 +658,7 @@ void main() {
       expect(tester.widget<VaultAmountText>(headline).amount, 25000000);
       expect(find.text(ScreenCopy.votingRoundLabel), findsOneWidget);
       expect(find.text('Community grants round 9'), findsOneWidget);
-      expect(find.text('From your wallet app'), findsNothing);
+      expect(find.text('From Vizor Wallet'), findsNothing);
       expect(find.text(ScreenCopy.snapshotFromWallet), findsOneWidget);
       expect(_chunkedValue(review.voting!.hotkeyAddress), findsOneWidget);
       expect(find.text('Amount before rounding'), findsOneWidget);

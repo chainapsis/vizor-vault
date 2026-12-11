@@ -492,6 +492,146 @@ mod regression_tests {
         SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
     }
 
+    fn payment_fixture() -> (SigningAccountContext, SigningRoundRequest) {
+        let Message::AccountExport(export) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            include_bytes!("../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor"),
+        ).unwrap() else { panic!("account export") };
+        (
+            SigningAccountContext::from_account_export(&export).unwrap(),
+            SigningRoundRequest::decode(include_bytes!("../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor")).unwrap(),
+        )
+    }
+
+    #[test]
+    fn mixed_purpose_members_and_prior_prefixes_are_not_account_mismatches() {
+        // Exercise the aggregation boundary with members validated by their own
+        // public fixture accounts. Account/manifest binding is checked earlier.
+        let (payment_context, payment_request) = payment_fixture();
+        let voting_context = fixtures::account(&fixtures::FIXTURES[4]);
+        let voting_request = voting_request(&fixtures::FIXTURES[4]);
+        let payment = prepare(
+            &payment_context,
+            SpendPolicy::provisional(payment_request.network()),
+            payment_request.clone(),
+            None,
+            limits(),
+        )
+        .unwrap();
+        let voting = prepare(
+            &voting_context,
+            SpendPolicy::provisional(voting_request.network()),
+            voting_request,
+            None,
+            limits(),
+        )
+        .unwrap();
+        let (_, payment_members, payment_prefix, _, _, _) = payment.into_parts();
+        let (_, voting_members, voting_prefix, _, _, _) = voting.into_parts();
+        let manifest = payment_request.manifest().unwrap();
+        let round = &manifest.rounds()[0];
+        let payment_member = &payment_members[0];
+        let voting_member = &voting_members[0];
+        let mut errors = Vec::new();
+        for (members, prior) in [
+            (vec![(0, payment_member), (1, voting_member)], None),
+            (vec![(0, voting_member), (1, payment_member)], None),
+            (vec![(0, payment_member)], Some(&voting_prefix)),
+            (vec![(0, voting_member)], Some(&payment_prefix)),
+        ] {
+            let error = recompute_candidate_review(
+                &payment_request,
+                manifest,
+                round,
+                prior,
+                &members,
+                &limits(),
+            )
+            .err()
+            .unwrap();
+            errors.push(error);
+        }
+        assert!(matches!(
+            recompute_candidate_review(&payment_request, manifest, round, None, &[], &limits()),
+            Err(SigningRoundPrepareError::Binding)
+        ));
+        assert!(matches!(
+            prepare(
+                &voting_context,
+                SpendPolicy::provisional(payment_request.network()),
+                payment_request,
+                None,
+                limits()
+            ),
+            Err(SigningRoundPrepareError::Binding)
+        ));
+        assert_eq!(
+            errors,
+            vec![
+                SigningRoundPrepareError::MixedPurpose,
+                SigningRoundPrepareError::MixedPurpose,
+                SigningRoundPrepareError::MixedPurpose,
+                SigningRoundPrepareError::MixedPurpose
+            ]
+        );
+    }
+
+    #[test]
+    fn payment_self_move_then_external_payment_remains_one_purpose() {
+        use crate::signing_round_verification::{prepare_round_continuation, prepare_round_zero};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/signing-round-v1/testnet/base-owned-transparent-two-round");
+        let Message::AccountExport(export) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            &std::fs::read(root.join("account-export.cbor")).unwrap(),
+        )
+        .unwrap() else {
+            panic!("account export")
+        };
+        let context = SigningAccountContext::from_account_export(&export).unwrap();
+        let request = SigningRoundRequest::decode(
+            &std::fs::read(root.join("rounds/000-request.cbor")).unwrap(),
+        )
+        .unwrap();
+        let policy = SpendPolicy::provisional(request.network());
+        let first = prepare_round_zero(&context, policy, request, limits()).unwrap();
+        assert_eq!(first.review().purpose(), SigningPurpose::Payment);
+        assert!(
+            first
+                .review()
+                .pools()
+                .iter()
+                .any(|pool| pool.owned_output_zat() > 0)
+        );
+        assert!(
+            first
+                .review()
+                .pools()
+                .iter()
+                .all(|pool| pool.external_output_zat() == 0)
+        );
+        let prefix = Arc::new(
+            first
+                .verify_response(&std::fs::read(root.join("rounds/000-response.cbor")).unwrap())
+                .unwrap()
+                .into_parts()
+                .1,
+        );
+        let next = SigningRoundRequest::decode(
+            &std::fs::read(root.join("rounds/001-request.cbor")).unwrap(),
+        )
+        .unwrap();
+        let second = prepare_round_continuation(&context, policy, next, prefix, limits()).unwrap();
+        assert_eq!(second.review().purpose(), SigningPurpose::Payment);
+        assert!(
+            second
+                .review()
+                .pools()
+                .iter()
+                .any(|pool| pool.external_output_zat() > 0)
+        );
+    }
+
     #[test]
     fn every_voting_member_rejects_a_changed_review_before_native_signing() {
         for fixture in &fixtures::FIXTURES {

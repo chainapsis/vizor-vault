@@ -186,6 +186,7 @@ internal class VaultBeginRejection(status: Int) : Exception("native_begin_reject
         27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
         28 -> VaultFailureCode.ORCHARD_INFLOW
         29 -> VaultFailureCode.SAPLING_NEW_FUNDS
+        30 -> VaultFailureCode.MIXED_PURPOSE
         20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
         21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
         1 -> VaultFailureCode.INVALID_INPUT

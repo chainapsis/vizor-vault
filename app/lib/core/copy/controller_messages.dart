@@ -29,6 +29,7 @@ enum ControllerMessageCode {
   requestResourceLimit,
   requestMalformed,
   requestAccountMismatch,
+  requestMixedPurpose,
   requestSigningFailed,
   unsupportedRequest,
   unsupportedRequestVersion,

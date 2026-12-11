@@ -1,0 +1,291 @@
+{
+  "unicode_version": "16.0.0",
+  "vectors": [
+    {
+      "id": "empty-default",
+      "input": "",
+      "graphemes": 0,
+      "utf8_bytes": 0,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "",
+      "stored_rust_label": "",
+      "stored_dart_label": ""
+    },
+    {
+      "id": "ascii-20",
+      "input": "aaaaaaaaaaaaaaaaaaaa",
+      "graphemes": 20,
+      "utf8_bytes": 20,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "aaaaaaaaaaaaaaaaaaaa",
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaaa",
+      "stored_dart_label": "aaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "ascii-21",
+      "input": "aaaaaaaaaaaaaaaaaaaaa",
+      "graphemes": 21,
+      "utf8_bytes": 21,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaaa",
+      "stored_dart_label": "aaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "family-zwj",
+      "input": "👨‍👩‍👧‍👦",
+      "graphemes": 1,
+      "utf8_bytes": 25,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "👨‍👩‍👧‍👦",
+      "stored_rust_label": "👨‍👩‍👧‍👦",
+      "stored_dart_label": "👨‍👩‍👧‍👦"
+    },
+    {
+      "id": "flag",
+      "input": "🇰🇷",
+      "graphemes": 1,
+      "utf8_bytes": 8,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "🇰🇷",
+      "stored_rust_label": "🇰🇷",
+      "stored_dart_label": "🇰🇷"
+    },
+    {
+      "id": "skin-tone",
+      "input": "👍🏽",
+      "graphemes": 1,
+      "utf8_bytes": 8,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "👍🏽",
+      "stored_rust_label": "👍🏽",
+      "stored_dart_label": "👍🏽"
+    },
+    {
+      "id": "combining-mark",
+      "input": "q́",
+      "graphemes": 1,
+      "utf8_bytes": 3,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "q́",
+      "stored_rust_label": "q́",
+      "stored_dart_label": "q́"
+    },
+    {
+      "id": "combining-20",
+      "input": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́",
+      "graphemes": 20,
+      "utf8_bytes": 60,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́",
+      "stored_rust_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́",
+      "stored_dart_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́"
+    },
+    {
+      "id": "combining-21",
+      "input": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́",
+      "graphemes": 21,
+      "utf8_bytes": 63,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́",
+      "stored_dart_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́"
+    },
+    {
+      "id": "skin-tone-16",
+      "input": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽",
+      "graphemes": 16,
+      "utf8_bytes": 128,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽",
+      "stored_rust_label": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽",
+      "stored_dart_label": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽"
+    },
+    {
+      "id": "skin-tone-17-byte-overflow",
+      "input": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽",
+      "graphemes": 17,
+      "utf8_bytes": 136,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": null,
+      "stored_dart_label": null
+    },
+    {
+      "id": "utf8-128",
+      "input": "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦abc",
+      "graphemes": 8,
+      "utf8_bytes": 128,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦abc",
+      "stored_rust_label": "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦abc",
+      "stored_dart_label": "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦abc"
+    },
+    {
+      "id": "utf8-129",
+      "input": "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦abcd",
+      "graphemes": 9,
+      "utf8_bytes": 129,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": null,
+      "stored_dart_label": null
+    },
+    {
+      "id": "many-marks-128",
+      "input": "aa̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍",
+      "graphemes": 2,
+      "utf8_bytes": 128,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "aa̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍",
+      "stored_rust_label": "aa̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍",
+      "stored_dart_label": "aa̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍"
+    },
+    {
+      "id": "many-marks-129",
+      "input": "a̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍",
+      "graphemes": 1,
+      "utf8_bytes": 129,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": null,
+      "stored_dart_label": null
+    },
+    {
+      "id": "trim-preserved",
+      "input": "  Vault One  ",
+      "graphemes": 13,
+      "utf8_bytes": 13,
+      "rust_valid": false,
+      "dart_valid": true,
+      "dart_label": "Vault One",
+      "stored_rust_label": null,
+      "stored_dart_label": null
+    },
+    {
+      "id": "blank-default",
+      "input": "   ",
+      "graphemes": 3,
+      "utf8_bytes": 3,
+      "rust_valid": false,
+      "dart_valid": true,
+      "dart_label": "",
+      "stored_rust_label": null,
+      "stored_dart_label": null
+    },
+    {
+      "id": "decomposed-nfc-policy-preserved",
+      "input": "é",
+      "graphemes": 1,
+      "utf8_bytes": 3,
+      "rust_valid": false,
+      "dart_valid": true,
+      "dart_label": "é",
+      "stored_rust_label": null,
+      "stored_dart_label": "é"
+    },
+    {
+      "id": "control-before-trim",
+      "input": "Vault\n",
+      "graphemes": 6,
+      "utf8_bytes": 6,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": null,
+      "stored_dart_label": null
+    },
+    {
+      "id": "stored-ascii-48",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "graphemes": 48,
+      "utf8_bytes": 48,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaaa",
+      "stored_dart_label": "aaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "stored-zwj-cut",
+      "input": "aaaaaaaaaaaaaaaaaaa👨‍👩‍👧‍👦b",
+      "graphemes": 21,
+      "utf8_bytes": 45,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaa👨‍👩‍👧‍👦",
+      "stored_dart_label": "aaaaaaaaaaaaaaaaaaa👨‍👩‍👧‍👦"
+    },
+    {
+      "id": "stored-cut-trailing-space",
+      "input": "aaaaaaaaaaaaaaaaaaa b",
+      "graphemes": 21,
+      "utf8_bytes": 21,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaa",
+      "stored_dart_label": "aaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "stored-cut-trailing-nbsp",
+      "input": "aaaaaaaaaaaaaaaaaaa b",
+      "graphemes": 21,
+      "utf8_bytes": 22,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaa",
+      "stored_dart_label": "aaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "invalid-tail-control",
+      "input": "aaaaaaaaaaaaaaaaaaaaa\n",
+      "graphemes": 22,
+      "utf8_bytes": 22,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": null,
+      "stored_dart_label": null
+    },
+    {
+      "id": "invalid-tail-nfc",
+      "input": "aaaaaaaaaaaaaaaaaaaaaé",
+      "graphemes": 22,
+      "utf8_bytes": 24,
+      "rust_valid": false,
+      "dart_valid": false,
+      "dart_label": null,
+      "stored_rust_label": null,
+      "stored_dart_label": "aaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "indic-gb9c-conjunct",
+      "input": "क्ष",
+      "graphemes": 1,
+      "utf8_bytes": 9,
+      "rust_valid": true,
+      "dart_valid": true,
+      "dart_label": "क्ष",
+      "stored_rust_label": "क्ष",
+      "stored_dart_label": "क्ष"
+    }
+  ]
+}

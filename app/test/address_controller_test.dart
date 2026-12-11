@@ -452,7 +452,7 @@ void main() {
     expect(controller.phase, AddressPhase.scanning);
     expect(
       controllerMessageText(controller.message!),
-      'This address may use a different network or unsupported format. Check the network in your wallet app, then scan another receiving address.',
+      'This address may use a different network or unsupported format. Check the network in Vizor Wallet, then scan another receiving address.',
     );
     expect(service.verifications, isEmpty);
     accept();

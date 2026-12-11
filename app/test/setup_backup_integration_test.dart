@@ -61,7 +61,6 @@ void main() {
           'biometricName': 'Fingerprint',
           'biometricAvailability': 'available',
         },
-        if (value == 'backupIntroduction') 'biometricNotice': 'later',
         if (value == 'quizReady') ...{'round': 1, 'triesLeft': 3},
       };
       mockCredentialMethods(messenger, channel, (call) async {
@@ -128,7 +127,7 @@ void main() {
       expect(find.byType(SetupBackupIntroductionScreen), findsOneWidget);
       expect(
         find.text('You can turn this on later in Settings › Unlock method.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         vaultControl(VaultSemanticIds.screenSetupBackupIntroduction),

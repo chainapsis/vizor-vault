@@ -1,9 +1,11 @@
 //! The single vault-name rule. Native code checks only transport bounds.
 
+use unicode_segmentation::UnicodeSegmentation;
+
 /// UTF-8 bytes in the fixed slot name field.
 pub const WALLET_NAME_MAX_BYTES: usize = 128;
-/// Unicode scalar values, the same cap the Flutter editor applies.
-pub const WALLET_NAME_MAX_CHARS: usize = 48;
+/// Extended grapheme clusters (Unicode 16.0), the same cap Flutter applies.
+pub const WALLET_NAME_MAX_CHARS: usize = 20;
 
 /// Unicode 16.0 general category Cf, generated from the UCD. ZWJ (U+200D)
 /// is allowed separately for emoji sequences. Marks, including variation
@@ -48,12 +50,28 @@ const RESERVED_IGNORABLE: &[(u32, u32)] = &[
 /// or paragraph separator, private-use, noncharacter or reserved
 /// default-ignorable scalar.
 pub fn is_valid_wallet_name(name: &str) -> bool {
-    name.is_empty()
-        || (name.len() <= WALLET_NAME_MAX_BYTES
-            && name.chars().count() <= WALLET_NAME_MAX_CHARS
-            && name.trim() == name
-            && unicode_normalization::is_nfc(name)
-            && !name.chars().any(hidden))
+    valid_contents(name) && name.graphemes(true).count() <= WALLET_NAME_MAX_CHARS
+}
+
+/// TestFlight names may exceed today's input limit. Validate the entire stored
+/// name first, then project a bounded prefix without splitting a grapheme.
+/// The caller updates only its plaintext copy; this never writes storage.
+pub(super) fn stored_wallet_name(name: &str) -> Option<&str> {
+    if !valid_contents(name) {
+        return None;
+    }
+    let end = name
+        .grapheme_indices(true)
+        .nth(WALLET_NAME_MAX_CHARS)
+        .map_or(name.len(), |(byte, _)| byte);
+    Some(name[..end].trim_end())
+}
+
+fn valid_contents(name: &str) -> bool {
+    name.len() <= WALLET_NAME_MAX_BYTES
+        && name.trim() == name
+        && unicode_normalization::is_nfc(name)
+        && !name.chars().any(hidden)
 }
 
 fn hidden(c: char) -> bool {
@@ -74,6 +92,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shared_grapheme_and_byte_boundary_vectors() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/app/vault_name_policy_v1.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture["unicode_version"], "16.0.0");
+        assert_eq!(unicode_segmentation::UNICODE_VERSION, (16, 0, 0));
+        for vector in fixture["vectors"].as_array().unwrap() {
+            let input = vector["input"].as_str().unwrap();
+            assert_eq!(input.len(), vector["utf8_bytes"].as_u64().unwrap() as usize);
+            assert_eq!(
+                input.graphemes(true).count(),
+                vector["graphemes"].as_u64().unwrap() as usize,
+                "{}",
+                vector["id"]
+            );
+            assert_eq!(
+                is_valid_wallet_name(input),
+                vector["rust_valid"].as_bool().unwrap(),
+                "{}",
+                vector["id"]
+            );
+            assert_eq!(
+                stored_wallet_name(input),
+                vector["stored_rust_label"].as_str(),
+                "{}",
+                vector["id"]
+            );
+        }
+    }
+
+    #[test]
     fn accepts_emoji_marks_and_complex_scripts_on_every_platform() {
         for name in [
             "",
@@ -89,7 +139,7 @@ mod tests {
             "\u{D55C}\u{AE00} \u{C9C0}\u{AC11}",
             "caf\u{00E9}",
             &"a".repeat(WALLET_NAME_MAX_CHARS),
-            &"\u{AC00}".repeat(WALLET_NAME_MAX_BYTES / 3),
+            &"\u{AC00}".repeat(WALLET_NAME_MAX_CHARS),
         ] {
             assert!(is_valid_wallet_name(name), "{name:?}");
         }

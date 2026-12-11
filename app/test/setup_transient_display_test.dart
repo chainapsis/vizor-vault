@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
@@ -35,9 +36,6 @@ class _Setup extends RecordingRecoveryService {
         generation: old.generation,
         revision: old.revision! + 1,
         phase: phase,
-        biometricNotice: phase == SetupFlowPhase.backupIntroduction
-            ? SetupBiometricNotice.later
-            : null,
         round: phase == SetupFlowPhase.quizReady
             ? old.round ?? quizRound
             : null,
@@ -147,6 +145,26 @@ class _CoveredQuiz extends QuizDisplayActor {
 }
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  final announcements = <String>[];
+  setUp(() {
+    announcements.clear();
+    binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
+      SystemChannels.accessibility,
+      (event) async {
+        if (event is Map && event['type'] == 'announce') {
+          announcements.add((event['data'] as Map)['message'] as String);
+        }
+        return null;
+      },
+    );
+  });
+  tearDown(() {
+    binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
+      SystemChannels.accessibility,
+      null,
+    );
+  });
   for (final quiz in [false, true]) {
     for (final (initialCover, unknownLifecycle) in [
       (false, false),
@@ -223,6 +241,14 @@ void main() {
             ),
           );
           await tester.pump();
+          expect(
+            find.text(
+              'You can turn this on later in Settings › Unlock method.',
+            ),
+            findsNothing,
+            reason:
+                'The lock-method note must not follow the word/quiz display',
+          );
           if (!initialCover) {
             await tester.pumpAndSettle();
             privacy.setForeground(false);
@@ -245,6 +271,7 @@ void main() {
             }
           }
           expect(privacy.covered, isTrue);
+          expect(announcements, isEmpty);
           expect(
             words.blockedReads + choices.blockedReads,
             0,
@@ -275,6 +302,19 @@ void main() {
                 : words.payloads.last.disposed,
             isFalse,
           );
+          expect(
+            find.text(
+              'You can turn this on later in Settings › Unlock method.',
+            ),
+            findsNothing,
+          );
+          final expected = quiz
+              ? 'Select word 1. 3 wrong picks left.'
+              : 'Your secret passphrase is shown again.';
+          expect(announcements, initialCover ? isEmpty : [expected]);
+          await privacy.acknowledgeFrame(cover);
+          await tester.pump();
+          expect(announcements, initialCover ? isEmpty : [expected]);
           await flow.cancel();
         },
       );

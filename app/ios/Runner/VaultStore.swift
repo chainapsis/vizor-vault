@@ -14,7 +14,7 @@ enum IOSVaultFailure: Error, Equatable {
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, oneTimeAddressVerificationDisabled
   case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
-  case bindingMismatch, signingFailed
+  case bindingMismatch, mixedPurpose, signingFailed
   case backupMismatch, backupExhausted
   case custodyMissing, custodyCorrupt
   /// Request or native-selected transaction network mismatch.
@@ -53,6 +53,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .screenshotTaken: return "vault_screenshot_taken"
     case .invalidInput: return "vault_invalid_input"
     case .bindingMismatch: return "vault_binding_mismatch"
+    case .mixedPurpose: return "vault_mixed_purpose"
     case .signingFailed: return "vault_signing_failed"
     case .backupMismatch: return "vault_backup_mismatch"
     case .backupExhausted: return "vault_backup_exhausted"
@@ -73,6 +74,7 @@ enum IOSVaultFailure: Error, Equatable {
     case 27: return .externalSaplingRecipient
     case 28: return .orchardInflow
     case 29: return .saplingNewFunds
+    case 30: return .mixedPurpose
     case 20: return .consensusBranchExpiry
     case 21: return .oneTimeAddressVerificationDisabled
     case 22: return .unsupportedRequest
