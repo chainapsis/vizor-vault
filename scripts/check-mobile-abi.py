@@ -591,13 +591,13 @@ def main():
     for length in (0, 79, 81):
         refused = secret_call(library.vault_custody_pq_receive_address, (payload + bytes(81))[:length])
         assert take(refused) == (1, b"")
-    assert take(secret_call(library.vault_custody_pq_receive_address, payload)) == (31, b"")
+    assert take(secret_call(library.vault_custody_pq_receive_address, payload)) == (32, b"")
     # So does the account QR with Quantum storage keys.
     assert take(library.vault_custody_pq_account_qr(None, 80)) == (1, b"")
     for length in (0, 79, 81):
         refused = secret_call(library.vault_custody_pq_account_qr, (payload + bytes(81))[:length])
         assert take(refused) == (1, b"")
-    assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (31, b"")
+    assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (32, b"")
     fixture_export = (fixture / "account-export.cbor").read_bytes()
     # Both synced sources use the current O+S+T export for this public seed.
     assert hashlib.sha256(fixture_export).hexdigest() == (
