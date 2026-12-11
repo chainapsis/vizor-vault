@@ -33,8 +33,7 @@ fn occupied_fixture() -> &'static (RootRecord, Vec<u8>) {
                 .complete_restore()
                 .unwrap();
             let plaintext =
-                WalletPlaintext::from_material(material, "public robustness fixture", i as u8)
-                    .unwrap();
+                WalletPlaintext::from_material(material, "robustness fixture", i as u8).unwrap();
             let reserved = budget
                 .begin(AttemptKind::Duplicate, clock(i as u64), &root)
                 .unwrap();

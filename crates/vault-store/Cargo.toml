@@ -22,6 +22,8 @@ bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize", "
 # features bip39 already uses; its own normalizer grows a String and frees unerased copies.
 # Also the NFC check of the one vault-name rule. MIT OR Apache-2.0.
 unicode-normalization = { version = "=0.1.26", default-features = false }
+# Unicode 16.0 extended grapheme counts, matching Dart characters 1.4.1. MIT OR Apache-2.0.
+unicode-segmentation = "=1.12.0"
 # OS randomness for entropy, leases, nonces, backup quiz sampling and Sapling signing. MIT OR Apache-2.0.
 getrandom = { version = "0.4", features = ["sys_rng"] }
 # Orchard and Ironwood keys, PCZT bundle verification and spend authorization. zakura-core/common; MIT OR Apache-2.0.
