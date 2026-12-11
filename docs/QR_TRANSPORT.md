@@ -222,15 +222,11 @@ white quiet zone are mandatory. Like the account QR, the UR is drawn in uppercas
 
 Round responses are lazy metadata plus one regenerated indexed frame: at most
 24,000 bytes and 40 frames, with 600-byte fragment data and 117-module sides.
-The 40-frame bound is measured: hand-held, at 20 cm in room light and 35 cm in
-dim light, a Galaxy A53 running the Wallet's response camera and receiver read
-an iPhone 12 mini's response player at 167 ms a frame. Bonsai responses of one,
-two and three signatures (14, 27 and 40 frames) completed in all 12 runs each,
-with no frame missed in the first pass, in a median of 2.2, 4.4 and 6.6 s. One
-phone pair was measured. Responses above 12,800 bytes have no 100-byte cycle,
-which would exceed the fragment cap. Protocol policy
-caps the round at 40 members, 96 aggregate signatures, 64 signatures per child
-and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
+Phones were measured reading 40 primary frames at 167 ms. Responses above
+12,800 bytes have no 100-byte cycle, which would exceed the fragment cap, and
+their 200-byte cycle has 65 to 120 frames; that cycle was not measured.
+Protocol policy caps the round at 40 members, 96 aggregate signatures, 64
+signatures per child and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
 Actual encoder frame count is authoritative; not every maximum-member shape fits.
 
 Before review, project exact canonical byte count and `UrFragmentEncoder` frame

@@ -5,6 +5,10 @@ import 'spend_review.dart';
 
 const _maximumRoundReviewBytes = 256 * 1024;
 const _maximumResponseEnvelopeBytes = 70 * 1024;
+
+/// Frames of a signed round response at its primary density. Native code holds
+/// the same bound.
+const maximumSigningRoundResponseFrames = 40;
 const _maximumMembers = 64;
 const _maximumMoney = 2100000000000000;
 const _maximumRoundNameBytes = 384;
@@ -284,7 +288,10 @@ final class NativeSigningRoundReview {
         geometry['canonical_bytes'],
         _maximumResponseEnvelopeBytes,
       );
-      final projectedFragments = _uint(geometry['fragment_count'], 32);
+      final projectedFragments = _uint(
+        geometry['fragment_count'],
+        maximumSigningRoundResponseFrames,
+      );
       if (projectedBytes == 0 ||
           projectedFragments == 0 ||
           geometry['max_qr_side'] != null ||

@@ -284,22 +284,18 @@ void main() {
     },
   );
 
-  test(
-    'round descriptor accepts thirty-two frames and rejects thirty-three',
-    () async {
-      for (final count in [1, 12, 13, 32, 33]) {
-        service.transformReply = (method, reply) =>
-            method == 'finishSharedSpend'
-            ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
-            : reply;
-        if (count <= 32) {
-          expect((await response()).frameCount, count);
-        } else {
-          await expectLater(response(), throwsA(isA<NativeFailure>()));
-        }
+  test('round descriptor accepts forty frames and rejects forty-one', () async {
+    for (final count in [1, 12, 13, 32, 40, 41]) {
+      service.transformReply = (method, reply) => method == 'finishSharedSpend'
+          ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
+          : reply;
+      if (count <= 40) {
+        expect((await response()).frameCount, count);
+      } else {
+        await expectLater(response(), throwsA(isA<NativeFailure>()));
       }
-    },
-  );
+    }
+  });
 
   test('lazy round source keeps caller-owned frames and erases a closed late reply', () async {
     service.presentationFrame = {'size': 21, 'modules': '1' * 441};
