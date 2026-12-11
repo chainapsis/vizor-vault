@@ -338,30 +338,16 @@ fn admit(
     Ok(())
 }
 
-/// Testnet as upstream schedules it, with NU8 as the signing era.
-#[derive(Clone, Copy)]
-struct Nu8Testnet;
-
-impl Nu8Testnet {
-    /// The offline signer has no chain tip, so it proposes the earliest height.
-    fn target(self) -> Result<BlockHeight, PqError> {
-        self.activation_height(NetworkUpgrade::Nu8)
-            .ok_or(PqError::Unsupported)
-    }
-}
-
-impl Parameters for Nu8Testnet {
-    fn network_type(&self) -> NetworkType {
-        NetworkType::Test
-    }
-
-    fn activation_height(&self, upgrade: NetworkUpgrade) -> Option<BlockHeight> {
-        TestNetwork.activation_height(upgrade)
-    }
+/// Testnet's NU8 activation, as upstream schedules it. The offline signer has no chain
+/// tip, so it proposes the earliest height of the signing era.
+fn nu8_target() -> Result<BlockHeight, PqError> {
+    TestNetwork
+        .activation_height(NetworkUpgrade::Nu8)
+        .ok_or(PqError::Unsupported)
 }
 
 fn signer(seed: &SecretVec<u8>) -> Result<SeedPqSigner<'_>, PqError> {
-    SeedPqSigner::new(seed, &Nu8Testnet, Nu8Testnet.target()?).map_err(|_| PqError::Signing)
+    SeedPqSigner::new(seed, &TestNetwork, nu8_target()?).map_err(|_| PqError::Signing)
 }
 
 /// What upstream computed from the transaction's effects for one PQ input.
@@ -407,14 +393,14 @@ struct Checked {
 fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked, PqError> {
     admit(account, request.network(), request.account_commitment())?;
     let preflight = preflight::pczt(request.pczt())?;
-    let target = Nu8Testnet.target()?;
+    let target = nu8_target()?;
     // Upstream allows expiry 0, a transaction that never expires; a request must expire.
     // The parser refuses an expiry above the node's maximum or before NU8's activation
     // (`map_parse`), so neither bound is repeated here.
     if preflight.expiry_height == 0 {
         return Err(PqError::ExpiryOutOfRange);
     }
-    let mut pczt = Pczt::parse(request.pczt(), &Nu8Testnet, target).map_err(map_parse)?;
+    let mut pczt = Pczt::parse(request.pczt(), &TestNetwork, target).map_err(map_parse)?;
     // One transaction has one encoding, so the parsed fields are all the bytes.
     if *Zeroizing::new(pczt.serialize()) != request.pczt() {
         return Err(PqError::Malformed);

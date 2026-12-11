@@ -23,12 +23,15 @@ use zcash_primitives::transaction::{
     sighash::{SignableInput, V7SignatureHashes},
     v7::V7Fields,
 };
-use zcash_protocol::{consensus::BranchId, value::ZatBalance};
+use zcash_protocol::{
+    consensus::{BranchId, TestNetwork},
+    value::ZatBalance,
+};
 use zeroize::Zeroize as _;
 use zip32::AccountId;
 
 use crate::{
-    Claim, Nu8Testnet, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
+    Claim, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
     transparent_key::{self, Key},
 };
 
@@ -207,7 +210,7 @@ pub(crate) fn sign(
 ) -> Result<PqTransparentResponse, PqError> {
     let mut slot = AccountKeySlot(MaybeUninit::uninit());
     let account = slot.hold(
-        AccountPrivKey::from_seed(&Nu8Testnet, seed, AccountId::ZERO)
+        AccountPrivKey::from_seed(&TestNetwork, seed, AccountId::ZERO)
             .map_err(|_| PqError::Signing)?,
     );
     // Growing the vector would leave copies of its signatures behind.
@@ -303,8 +306,8 @@ mod tests {
     #[test]
     fn a_move_in_does_not_depend_on_how_own_key_outputs_are_shown() {
         let (wallet, request, _) = move_in();
-        let target = Nu8Testnet.target().unwrap();
-        let pczt = Pczt::parse(request.pczt(), &Nu8Testnet, target).unwrap();
+        let target = crate::nu8_target().unwrap();
+        let pczt = Pczt::parse(request.pczt(), &TestNetwork, target).unwrap();
         let (mut outputs, claims) =
             crate::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
         // How OWN_KEY_OUTPUT_STAYS_IN_ACCOUNT = false shows the claimed output.
