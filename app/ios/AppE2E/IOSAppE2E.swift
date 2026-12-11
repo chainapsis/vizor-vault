@@ -22,7 +22,7 @@ private enum IOSBasicRecoveryGate {
   }
   static let prefix = "com.keplr.vizor.vault.basic-recovery-e2e."
   static let steps = ["coldPending", "coldHome", "accountHidden", "addresses",
-    "phraseDenied", "phraseWrong", "phraseDone", "phraseClosed", "phraseInterrupted",
+    "phraseCancelled", "phraseWrong", "phraseDone", "phraseClosed", "phraseInterrupted",
     "keep", "removeBack", "removeBackRetry", "removed", "emptyPending", "restored",
     "faultInjected", "faultPending", "fault", "guide", "guideBackground", "faultBack",
     "faultBackground", "coldFaultPending", "coldFault"]

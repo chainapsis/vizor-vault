@@ -5383,17 +5383,16 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.phrase.entry")
     authenticate("Deny")
-    assertPhraseViewingStopped("Secret passphrase viewing did not complete. Try again while this app is active.")
-    basicRecoveryCheckpoint("phraseDenied")
-    var pageCounts: [Int] = []
-    tap(identifier: "vault.phrase.close")
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    assertBasicPrivateDisclosureAbsent()
+    basicRecoveryCheckpoint("phraseCancelled")
+    var pageCounts: [Int] = []
     tap(identifier: "vault.phrase.entry")
-    waitForStandalonePIN()
+    wait("Enter your PIN")
+    wait(identifier: "vault.credential.pin.key.1")
     enterFlowMotionPIN("654321")
     wait("That PIN didn’t open a vault.")
-    XCTAssertFalse(element(identifier: "vault.wordDisplay.position.1").exists)
-    XCTAssertFalse(element("To Vizor Wallet").exists)
+    assertBasicPrivateDisclosureAbsent()
     basicRecoveryCheckpoint("phraseWrong")
     authenticate("Allow")
     wait("Your secret passphrase")
@@ -5428,7 +5427,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element("Secret passphrase").exists)
     basicRecoveryCheckpoint("phraseInterrupted")
     let phraseCases = try JSONSerialization.data(withJSONObject: ["syntheticOnly": true,
-      "cases": ["denied", "wrongPIN", "allWords", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
+      "cases": ["credentialBack", "wrongPIN", "allWords", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
     tap(identifier: "vault.phrase.close"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "Show secret passphrase")
@@ -5488,7 +5487,8 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     basicRecoveryCheckpoint("faultInjected")
     tap(identifier: "vault.phrase.entry")
-    waitForStandalonePIN()
+    wait("Enter your PIN")
+    wait(identifier: "vault.credential.pin.key.1")
     basicRecoveryCheckpoint("faultPending")
     authenticate("Allow")
     assertBasicCustodyCorruptSurface()
@@ -5541,10 +5541,24 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [written.expectation], timeout: 10)
   }
 
+  private func assertBasicPrivateDisclosureAbsent() {
+    XCTAssertEqual(app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "vault.wordDisplay.position.")).count, 0)
+    XCTAssertEqual(app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Account QR frame ")).count, 0)
+    XCTAssertFalse(element(identifier: "vault.wordDisplay.done").exists)
+    XCTAssertFalse(element(identifier: "vault.wordDisplay.close").exists)
+    XCTAssertFalse(element("To Vizor Wallet").exists)
+    XCTAssertEqual(app.textFields.count, 0)
+    XCTAssertEqual(app.secureTextFields.count, 0)
+    XCTAssertEqual(app.textViews.count, 0)
+  }
+
   private func assertBasicCustodyCorruptSurface() {
     // This is the real Flutter classification surface. No native reply or
     // public failure receipt is injected by the adapter.
     wait("Your wallet data didn't pass its check")
+    assertBasicPrivateDisclosureAbsent()
     XCTAssertTrue(element(identifier: "vault.recovery.steps").exists)
     for identifier in ["vault.wordDisplay.position.1", "vault.wordDisplay.done",
                        "vault.wordDisplay.close", "vault.recovery.input.word",

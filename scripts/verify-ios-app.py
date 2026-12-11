@@ -86,8 +86,8 @@ def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
 
 
 BASIC_CHECKPOINTS = [
-    ("coldPending", 0), ("coldHome", 4), ("accountHidden", 2), ("addresses", 0),
-    ("phraseDenied", 0), ("phraseWrong", 1), ("phraseDone", 2), ("phraseClosed", 2),
+    ("coldPending", 0), ("coldHome", 3), ("accountHidden", 1), ("addresses", 0),
+    ("phraseCancelled", 0), ("phraseWrong", 1), ("phraseDone", 2), ("phraseClosed", 2),
     ("phraseInterrupted", 2), ("keep", 0), ("removeBack", 0), ("removeBackRetry", 0),
     ("removed", 1), ("emptyPending", 0), ("restored", 4),
     ("faultInjected", 0), ("faultPending", 0), ("fault", 1), ("guide", 0),
@@ -152,8 +152,8 @@ def verify_basic_recovery_gate(gate):
             raise RuntimeError("Unexpected fault before healthy retirement and restore")
     by_step = {record["step"]: record for record in checkpoints}
     for first, last in [("coldPending", "coldHome"), ("coldHome", "accountHidden"),
-                        ("accountHidden", "addresses"), ("addresses", "phraseDenied"),
-                        ("phraseDenied", "phraseWrong"), ("phraseWrong", "phraseDone"),
+                        ("accountHidden", "addresses"), ("addresses", "phraseCancelled"),
+                        ("phraseCancelled", "phraseWrong"), ("phraseWrong", "phraseDone"),
                         ("phraseDone", "phraseClosed"), ("phraseClosed", "phraseInterrupted"),
                         ("phraseInterrupted", "keep"), ("keep", "removeBack"),
                         ("removeBack", "removeBackRetry"), ("removed", "emptyPending")]:
@@ -201,7 +201,7 @@ def verify_custody_fault_cases(cases):
 def verify_phrase_cases(cases):
     if not isinstance(cases, dict) or set(cases) != {"syntheticOnly", "cases", "wordCounts"} or cases["syntheticOnly"] is not True:
         raise RuntimeError("Invalid native phrase UI evidence")
-    if cases["cases"] != ["denied", "wrongPIN", "allWords", "hide", "background"]:
+    if cases["cases"] != ["credentialBack", "wrongPIN", "allWords", "hide", "background"]:
         raise RuntimeError("Missing native phrase UI cases")
     if cases["wordCounts"] != [24] or any(type(count) is not int for count in cases["wordCounts"]):
         raise RuntimeError("The phrase grid must contain exactly 24 positions without word-bearing accessibility values")
@@ -366,7 +366,7 @@ def main():
                            "native address purpose and stop acknowledgement before process-view ownership verification",
                            "actual Flutter external, internal-change and not-owned results with no address authentication",
                            "full canonical address and fixed profile displayed before hidden ACK and locked Home"]
-    report["verified"] += ["deliberate Flutter phrase warning and fresh native authentication denial",
+    report["verified"] += ["deliberate protected phrase request and actual credential Back with zero protected reads",
                            "24 Flutter word positions with no word-bearing accessibility values or text input",
                            "Done, hide and actual Simulator Home/background/return conceal words before closure"]
     report["phraseCaptureSha256"] = hashlib.sha256(phrase_pixels).hexdigest()
