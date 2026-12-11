@@ -7,6 +7,8 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
+  # Unicode 16.0 extended grapheme counts, matching Rust unicode-segmentation 1.12.0.
+  characters: 1.4.1
   # Official Material Design widgets for the Flutter app from flutter/packages.
   material_ui: 1.0.0
   # Official iOS button behavior for the native-matched PIN delete control.

@@ -25,6 +25,32 @@ void main() {
   setUp(() => WalletSelectionController.observe('0100000000000000'));
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  test('stored long names project 20 graphemes without a write', () async {
+    final calls = <String>[];
+    for (final (stored, expected) in [
+      ('a' * 21, 'a' * 20),
+      ('a' * 48, 'a' * 20),
+      ('${'a' * 19}👨‍👩‍👧‍👦b', '${'a' * 19}👨‍👩‍👧‍👦'),
+      ('${'a' * 19} b', 'a' * 19),
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return {
+          'version': 2,
+          'network': 1,
+          'accountName': stored,
+          'session': '0100000000000000',
+        };
+      });
+      expect((await names.load())!.customLabel, expected);
+      expect(
+        () => AccountDisplayName.fromLocalInput(stored),
+        throwsFormatException,
+      );
+    }
+    expect(calls, everyElement('vaultPresentationRead'));
+  });
+
   test(
     'reads the native vault name without retaining a previous alias',
     () async {

@@ -48,7 +48,6 @@ class RecoveryPublicHandoffTest {
             AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode).also(prepareSession)
         }
         val phases = mutableListOf<SetupBackupPhase>()
-        val notices = mutableListOf<Boolean>()
         var sessions = 0
         var safe = true
         var afterCredential: () -> Unit = {}
@@ -67,10 +66,9 @@ class RecoveryPublicHandoffTest {
                 mode = mode, setupMethod = method, setupUseBiometrics = biometrics, safe = { safe },
                 credentialAccepted = { afterCredential() },
                 credentialCancelled = { afterCredentialCancelled() },
-                publicPhase = { phase, later ->
+                publicPhase = { phase ->
                     assertTrue(overlay.detachForPublic())
                     phases.add(phase)
-                    notices.add(later)
                 }, completion = results::add)
         }
         fun show() { checkedSetup.present(overlay, root); settle() }
@@ -275,7 +273,7 @@ class RecoveryPublicHandoffTest {
         }
     }
 
-    @Test fun unavailableOptionalEnrollmentKeepsOneCheckedAuthorizationAndPublishesTheNoticeOnce() {
+    @Test fun unavailableOptionalEnrollmentKeepsOneCheckedAuthorizationAndPublishesIntroductionOnce() {
         Fixture(AndroidRecoverySession.Mode.CREATE, biometrics = true).use { f ->
             org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
                 f.activity.getSystemService(android.hardware.biometrics.BiometricManager::class.java))
@@ -284,7 +282,6 @@ class RecoveryPublicHandoffTest {
             assertEquals(1, f.checkedSetup.checks)
             assertEquals(1, f.sessions)
             assertEquals(listOf(SetupBackupPhase.INTRODUCTION), f.phases)
-            assertEquals(listOf(true), f.notices)
             f.overlay.resume()
             assertEquals(1, f.sessions)
             assertEquals(1, f.phases.size)

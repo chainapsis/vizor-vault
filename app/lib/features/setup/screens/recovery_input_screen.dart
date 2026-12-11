@@ -165,6 +165,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   }.contains(WidgetsBinding.instance.lifecycleState);
   var _invalidWords = false;
   var _viewEntered = false;
+  var _resumeAnnouncementPending = false;
   var _shake = 0;
   ModalRoute<int>? _enteredRoute;
 
@@ -243,6 +244,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   }
 
   void _conceal() {
+    if (_editable) _resumeAnnouncementPending = true;
     _viewEntered = false;
     _dismissEntered();
     _focus.unfocus();
@@ -251,8 +253,13 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
 
   void _restoreFocus() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_interactive) return;
       if (_interactive && !_draft.complete && !_viewEntered) {
         _focus.requestFocus();
+      }
+      if (_resumeAnnouncementPending) {
+        _resumeAnnouncementPending = false;
+        _announce('Continue entering your secret passphrase.');
       }
     });
   }
@@ -281,6 +288,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   void _retire({bool notify = true}) {
     if (_retired) return;
     _retired = true;
+    _resumeAnnouncementPending = false;
     _viewEntered = false;
     _draft.retire(notify: notify);
     _dismissEntered();

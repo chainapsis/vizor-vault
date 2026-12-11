@@ -51,6 +51,8 @@ String controllerMessageText(
     'The signing network could not be verified.',
   ControllerMessageCode.requestMalformed => "This request couldn't be read. Scan it again. If it still cannot be read, create a new request in Vizor Wallet.",
   ControllerMessageCode.requestAccountMismatch => "This request doesn't match this vault. Check that Vizor Wallet is connected to this account, then create the request again.",
+  ControllerMessageCode.requestMixedPurpose =>
+    ScreenCopy.requestVerificationFailed,
   ControllerMessageCode.requestSigningFailed => "This request couldn't be signed. Return to Vizor Wallet to prepare a new request.",
   ControllerMessageCode.requestResourceLimit => 'This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request.',
   ControllerMessageCode.unsupportedRequest =>

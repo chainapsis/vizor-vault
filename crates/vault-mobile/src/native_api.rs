@@ -62,6 +62,7 @@ pub enum VaultNativeStatus {
     ExternalSaplingRecipient = 27,
     OrchardInflow = 28,
     SaplingNewFunds = 29,
+    MixedPurpose = 30,
 }
 
 #[repr(C)]

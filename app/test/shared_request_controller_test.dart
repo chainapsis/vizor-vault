@@ -1730,6 +1730,7 @@ void main() {
     for (final (code, expected) in [
       ('invalid_input', SharedRequestController.invalidInputMessage),
       ('binding_mismatch', SharedRequestController.bindingMismatchMessage),
+      ('mixed_purpose', SharedRequestController.mixedPurposeMessage),
       ('signing_failed', SharedRequestController.signingFailedMessage),
       (
         'network_mismatch',

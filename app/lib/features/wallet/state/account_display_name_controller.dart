@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../core/review/review_format.dart' show escapeControls;
@@ -10,13 +11,28 @@ import '../../../core/review/review_format.dart' show escapeControls;
 /// It is never an account identity, commitment, authorization input, export
 /// field, or host-provided label.
 final class AccountDisplayName {
+  /// Projects a native-validated TestFlight label without changing storage.
+  /// Preserve Dart's full-reply guards before cutting; Rust owns NFC and
+  /// hidden-character validation of the complete stored name.
+  factory AccountDisplayName.fromStoredName(String input) {
+    if (escapeControls(input) != input || input.trim() != input) {
+      throw const FormatException('Invalid account display name');
+    }
+    if (utf8.encode(input).length > maximumUtf8Bytes) {
+      throw const FormatException(tooLongFormatError);
+    }
+    return AccountDisplayName.fromLocalInput(
+      input.characters.take(maximumCharacters).toString().trimRight(),
+    );
+  }
+
   factory AccountDisplayName.fromLocalInput(String input) {
     if (escapeControls(input) != input) {
       throw const FormatException('Invalid account display name');
     }
     final value = input.trim();
     if (value.isEmpty) return defaultAccount0;
-    if (value.runes.length > maximumCodePoints ||
+    if (value.characters.length > maximumCharacters ||
         utf8.encode(value).length > maximumUtf8Bytes) {
       throw const FormatException(tooLongFormatError);
     }
@@ -25,7 +41,7 @@ final class AccountDisplayName {
 
   const AccountDisplayName._(this.customLabel);
 
-  static const maximumCodePoints = 48;
+  static const maximumCharacters = 20;
   static const maximumUtf8Bytes = 128;
   static const tooLongFormatError = 'Account display name is too long';
   static const defaultAccount0 = AccountDisplayName._(null);

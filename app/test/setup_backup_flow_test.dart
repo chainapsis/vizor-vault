@@ -34,9 +34,6 @@ final class BackupClient implements RecoveryClient {
         generation: owner.generation,
         revision: revision,
         phase: phase,
-        biometricNotice: phase == SetupFlowPhase.backupIntroduction
-            ? SetupBiometricNotice.later
-            : null,
       );
 
   @override
@@ -377,7 +374,7 @@ void main() {
   });
 
   test(
-    'backup wire has closed notices, no extra secret data and exact actions',
+    'backup wire omits retired notices and has exact public fields and actions',
     () async {
       final id = 'a' * 64;
       Map<String, Object> packet(String phase, int revision) => {
@@ -387,15 +384,14 @@ void main() {
         'revision': revision,
         'phase': phase,
       };
-      for (final notice in ['none', 'later']) {
-        final frame = SetupFlowSnapshot.parse({
-          ...packet('backupIntroduction', 3),
-          'biometricNotice': notice,
-        }, id);
-        expect(frame.biometricNotice!.name, notice);
-      }
-      for (final invalid in <Map<String, Object>>[
+      final frame = SetupFlowSnapshot.parse(
         packet('backupIntroduction', 3),
+        id,
+      );
+      expect(frame.phase, SetupFlowPhase.backupIntroduction);
+      for (final invalid in <Map<String, Object>>[
+        {...packet('backupIntroduction', 3), 'biometricNotice': 'none'},
+        {...packet('backupIntroduction', 3), 'biometricNotice': 'later'},
         {
           ...packet('backupIntroduction', 3),
           'biometricNotice': 'provider error',
@@ -418,8 +414,6 @@ void main() {
       for (final action in SetupBackupAction.values) {
         final frame = SetupFlowSnapshot.parse({
           ...packet(action.phase.name, 5),
-          if (action == SetupBackupAction.revealWords)
-            'biometricNotice': 'none',
         }, id);
         mockCredentialMethods(messenger, channel, (call) async {
           expect(call.method, 'continueSetupFlow');

@@ -63,7 +63,7 @@ abstract final class AppCopy {
     AppMessage.recoveryScreenshotTaken => 'Setup stopped because a screenshot was taken. Nothing was saved. Delete the screenshot from Photos and Recently Deleted, then start setup again.',
     AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so that secret passphrase won\'t be used. Delete the screenshot, then start setup again.',
     AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
-    AppMessage.phraseInterrupted => 'Your secret passphrase was hidden because the screen locked or you left Vizor Vault. View it again in a private place.',
+    AppMessage.phraseInterrupted => 'Your secret passphrase was hidden when viewing was interrupted. View it again in a private place.',
     AppMessage.phraseScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
     AppMessage.phraseScreenshotTaken => 'Secret passphrase viewing stopped because a screenshot was taken. Delete the screenshot, then try again in a private place.',
     AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',

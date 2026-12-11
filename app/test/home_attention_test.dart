@@ -192,6 +192,77 @@ void main() {
     },
   );
   testWidgets(
+    'mixed-purpose Home notice after signing keeps an existing body',
+    (tester) async {
+      final signer = VaultController(CustodyObservationNative());
+      final requests = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final unified = RecordingUnifiedScanService();
+      final app = AppController(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        passphraseService: PassphraseFake(),
+        networkService: RemovalNetworkService(),
+        sharedSpendService: requests,
+        requestCameraService: RequestCamera(),
+        unifiedScanService: unified,
+        unifiedCameraService: RequestCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(() async {
+        app.dispose();
+        signer.dispose();
+        await requests.dispose();
+        await unified.dispose();
+      });
+      await app.refreshInventory();
+      await app.openRequestReview();
+      requests.emitScanReady(app.requests.operationId!);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump();
+      }
+      final approval = app.requests.approve();
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      await approval;
+      expect(app.requests.phase, RequestPhase.responded);
+      await app.hideRequestResponse(completedNormally: false);
+      expect(app.requests.hasUnconfirmedResponse, isTrue);
+      await app.openUnifiedScan();
+      final session = unified.session;
+      unified.eventsController.add(
+        UnifiedScanEvent.fromNative({
+          'version': 1,
+          'id': session.id,
+          'handle': session.handle,
+          'generation': session.generation,
+          'phase': 'error',
+          'result': {'code': 'mixed_purpose'},
+        }),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump();
+      }
+      expect(app.pendingHomeAttention!.supportCode, 'mixed_purpose');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.text(ShellCopy.notice), findsOneWidget);
+      expect(find.text(ScreenCopy.requestVerificationFailed), findsOneWidget);
+      expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
+      expect(app.requests.hasUnconfirmedResponse, isTrue);
+    },
+  );
+  testWidgets(
     'leaving Home retires only its sheets without acknowledging the notice',
     (tester) async {
       final rig = RetirementRig();
@@ -290,6 +361,12 @@ void main() {
         'other-wallet',
         'binding_mismatch',
         ScreenCopy.otherWalletRefusal,
+        ResultTone.neutral,
+      ),
+      (
+        'mixed-purpose',
+        'mixed_purpose',
+        ScreenCopy.requestVerificationFailed,
         ResultTone.neutral,
       ),
       (
@@ -395,6 +472,16 @@ void main() {
           final heading = find.text(title);
           expect(heading, findsOneWidget);
           expect(find.byType(ResultScaffold), findsOneWidget);
+          if (code == 'mixed_purpose') {
+            expect(
+              tester.widget<ResultScaffold>(find.byType(ResultScaffold)).detail,
+              isEmpty,
+            );
+            expect(
+              find.text(ScreenCopy.otherWalletRefusalDetail),
+              findsNothing,
+            );
+          }
           expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
           expect(find.byType(BottomSheet), findsNothing);
           final exitLabel = code == 'unsupported_version'

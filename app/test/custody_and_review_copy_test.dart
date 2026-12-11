@@ -38,6 +38,10 @@ void main() {
 
   test('approved conditional copy remains exact', () {
     expect(
+      AppCopy.message(AppMessage.phraseInterrupted),
+      'Your secret passphrase was hidden when viewing was interrupted. View it again in a private place.',
+    );
+    expect(
       AppCopy.message(AppMessage.removalUnconfirmed),
       'Vault removal could not be confirmed. Check this vault before trying again.',
     );

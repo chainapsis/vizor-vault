@@ -1405,6 +1405,7 @@ void main() {
         ('orchard_inflow', SharedRequestController.orchardInflowMessage),
         ('sapling_new_funds', SharedRequestController.saplingNewFundsMessage),
         ('binding_mismatch', SharedRequestController.bindingMismatchMessage),
+        ('mixed_purpose', SharedRequestController.mixedPurposeMessage),
         ('signing_failed', SharedRequestController.signingFailedMessage),
         ('network_mismatch', UnifiedScanController.networkMismatchMessage),
         ('resource_limit', SharedRequestController.resourceLimitMessage),

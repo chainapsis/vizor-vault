@@ -505,6 +505,7 @@ void main() {
     for (final code in [
       'invalid_input',
       'binding_mismatch',
+      'mixed_purpose',
       'signing_failed',
       'unsupported_request',
       'unsupported_version',
@@ -696,6 +697,8 @@ void main() {
         ('vault_native', 'native'),
         ('vault_invalid_input', 'invalid_input'),
         ('vault_binding_mismatch', 'binding_mismatch'),
+        ('vault_mixed_purpose', 'mixed_purpose'),
+        ('mixed_purpose', 'shared_spend_unavailable'),
         ('vault_signing_failed', 'signing_failed'),
         ('vault_camera_permission', 'camera_permission'),
         ('vault_network_mismatch', 'network_mismatch'),

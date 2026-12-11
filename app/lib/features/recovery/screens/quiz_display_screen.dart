@@ -92,13 +92,19 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
       if (answer.feedback == QuizFeedback.wrong) {
         _shake++;
         unawaited(Haptics.error());
-        unawaited(
-          SemanticsService.sendAnnouncement(
-            View.of(context),
-            quizTries(answer.triesLeft),
-            Directionality.of(context),
-          ),
-        );
+        if (controller.choices?.disposed == false &&
+            AppPrivacyScope.maybeOf(context)?.covered != true &&
+            (WidgetsBinding.instance.lifecycleState == null ||
+                WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed)) {
+          unawaited(
+            SemanticsService.sendAnnouncement(
+              View.of(context),
+              quizTries(answer.triesLeft),
+              Directionality.of(context),
+            ),
+          );
+        }
       } else {
         Haptics.select();
       }
@@ -443,6 +449,7 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
   bool _resuming = false;
   bool _retryResume = false;
   bool _started = false;
+  bool _announcementQueued = false;
   PrivacyCoverController? _privacy;
   StreamSubscription<PrivacyCover>? _privacyResume;
   @override
@@ -473,7 +480,10 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
       cancelNative: widget.flow.cancel,
       onFailure: (failure) => widget.flow.failQuiz(widget.frame, failure),
       onComplete: (frame) => widget.flow.completeQuiz(widget.frame, frame),
-      onPublished: () => widget.flow.quizPublished(widget.frame),
+      onPublished: () {
+        widget.flow.quizPublished(widget.frame);
+        _announceResume();
+      },
       onSuspended: (current) async {
         _resumeFrame = current;
         _resumeDisplay();
@@ -504,6 +514,34 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
       unawaited(_quiz?.run());
     }
     unawaited(_resumeDisplay());
+    _announceResume();
+  }
+
+  void _announceResume() {
+    if (!mounted || _announcementQueued || _quiz?.choices?.disposed != false) {
+      return;
+    }
+    _announcementQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _announcementQueued = false;
+      if (!mounted ||
+          _privacy?.covered == true ||
+          _quiz?.choices?.disposed != false ||
+          (WidgetsBinding.instance.lifecycleState != null &&
+              WidgetsBinding.instance.lifecycleState !=
+                  AppLifecycleState.resumed) ||
+          !widget.flow.takeResumedDisplayAnnouncement(widget.frame)) {
+        return;
+      }
+      final frame = _quiz!.frame;
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          'Select word ${frame.round}. ${quizTries(frame.triesLeft!)}.',
+          Directionality.of(context),
+        ),
+      );
+    });
   }
 
   Future<void> _resumeDisplay() async {
@@ -562,7 +600,6 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
     final preparing = WordDisplayScreen.concealed(
       onClose: () => unawaited(widget.flow.cancel()),
       onContinue: () {},
-      showBiometricReminder: widget.flow.biometricReminder,
     );
     return _quiz == null
         ? preparing
