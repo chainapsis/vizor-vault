@@ -6052,7 +6052,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.ownerFailure(26), .roundContinuationUnavailable)
     XCTAssertEqual(IOSVaultFailure.roundContinuationUnavailable.channelCode,
                    "vault_round_continuation_unavailable")
-    for status: UInt32 in [24, 25, 33] {
+    for status: UInt32 in [24, 25, 34] {
       XCTAssertNil(IOSVaultFailure.requestRefusal(status))
     }
   }

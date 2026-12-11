@@ -1087,7 +1087,7 @@ final class SharedSpendTests: XCTestCase {
       var failure: IOSVaultFailure?
       coordinator.finish(id: id, reviewId: reviewed!["reviewId"] as! String,
         binding: reviewed!["binding"] as! String) { failure = $0.failure }
-      finishCompletion?(.failure(IOSVaultFailure.ownerFailure(32)!))
+      finishCompletion?(.failure(IOSVaultFailure.ownerFailure(33)!))
       XCTAssertEqual(failure, .pqTransparentNotOwned)
       XCTAssertEqual(
         (events.last?["result"] as? [String: Any])?["code"] as? String, "pq_transparent_not_owned")
