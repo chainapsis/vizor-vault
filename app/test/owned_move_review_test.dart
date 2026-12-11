@@ -7,6 +7,7 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/features/signing/review/owned_move_presentation.dart';
@@ -112,7 +113,8 @@ void main() {
         ),
       ),
     );
-    final hero = find.bySemanticsIdentifier('vault.review.source');
+    final hero = find.bySemanticsIdentifier(VaultSemanticIds.reviewSource);
+    expect(hero, findsOneWidget);
     expect(find.text('Selected vault · Zcash testnet'), findsNothing);
     expect(
       find.descendant(of: hero, matching: find.byType(VaultShortId)),

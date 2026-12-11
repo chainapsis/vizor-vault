@@ -189,6 +189,24 @@ void main() {
           expect(
             find.descendant(
               of: accountContent,
+              matching: find.text('Wrong fallback'),
+            ),
+            findsNothing,
+          );
+          final name = tester.widget<Text>(
+            find.descendant(
+              of: accountContent,
+              matching: find.text('Selected vault'),
+            ),
+          );
+          final networkText = tester.widget<Text>(
+            find.text(ScreenCopy.zcashTestnet),
+          );
+          expect(name.style, networkText.style);
+          expect(account.crossAxisAlignment, WrapCrossAlignment.center);
+          expect(
+            find.descendant(
+              of: accountContent,
               matching: find.text('Selected vault'),
             ),
             findsOneWidget,

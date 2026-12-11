@@ -35,7 +35,7 @@ void main() {
       final rig = await mountSettings(
         tester,
         readyProfile: true,
-        profileName: name,
+        profileName: name == 'Vault 1' ? null : name,
         native: summary,
       );
       expect(rig.app.homeWalletName, name);

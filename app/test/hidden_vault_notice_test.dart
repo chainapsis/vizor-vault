@@ -33,7 +33,7 @@ mountSettings(
   WidgetTester tester, {
   GlobalKey? captureKey,
   bool readyProfile = false,
-  String profileName = 'Public vault',
+  String? profileName = 'Public vault',
   bool usesPassword = false,
   ConnectionStateController? connections,
   Future<Object?> Function(MethodCall)? native,
@@ -77,7 +77,9 @@ mountSettings(
     sharedSpendService: RecordingSharedSpendService(),
     accountDisplayNameStore: readyProfile
         ? (EditorStore()
-            ..stored = AccountDisplayName.fromLocalInput(profileName))
+            ..stored = profileName == null
+                ? AccountDisplayName.defaultAccount0
+                : AccountDisplayName.fromLocalInput(profileName))
         : null,
     accountAvatarStore: readyProfile ? MemoryAvatarStore() : null,
   );
