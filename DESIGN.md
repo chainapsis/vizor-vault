@@ -573,8 +573,8 @@ view asks for nothing.
 Tapping the seal asks for the vault's credential, every time the view is
 shown, and a cancelled credential leaves the seal. Once the native display is
 adopted, the light brightens, the hexagon turns 60 degrees and settles, and
-the plate breaks from the centre outward into squares that drift away over
-1.6 s, uncovering the Testnet address of post-quantum key 0; the address text
+the plate breaks from the centre outward into squares that drift away inside
+the plate over 1.6 s, uncovering the Testnet address of post-quantum key 0; the address text
 then fades in. The QR and address never move. Reduce Motion holds the light
 still and replaces the opening with a 100 ms fade. The owner row reads
 "{wallet} · transparent" beside the Quantum-Safe pool sign, and the view has

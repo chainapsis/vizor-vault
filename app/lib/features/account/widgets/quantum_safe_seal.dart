@@ -264,13 +264,19 @@ class _SealPainter extends CustomPainter {
     );
     canvas.restore();
     final drift = pieces.drift(x);
-    // Modulating with white keeps each square's own color and alpha.
+    // Modulating with white keeps each square's own color and alpha. The
+    // squares stay inside the plate; past its edge they would read as stray
+    // pixels on the page.
     if (drift != null) {
-      canvas.drawVertices(
-        drift,
-        BlendMode.modulate,
-        Paint()..color = const Color(0xFFFFFFFF),
-      );
+      canvas
+        ..save()
+        ..clipRRect(RRect.fromRectAndRadius(rect, const Radius.circular(24)))
+        ..drawVertices(
+          drift,
+          BlendMode.modulate,
+          Paint()..color = const Color(0xFFFFFFFF),
+        )
+        ..restore();
     }
   }
 
@@ -410,7 +416,11 @@ class _Scatter {
             piece.vx * seconds,
             piece.vy * seconds - 30 * seconds * seconds,
           );
-      final half = piece.size * (1 - .65 * age) / 2;
+      // A square lifts off as large as the hole it leaves, so no ring of the
+      // plate shows around it, then takes its own size.
+      final hole = piece.rect.width + 1;
+      final start = hole + (piece.size - hole) * math.min(1.0, age * 5);
+      final half = start * (1 - .65 * age) / 2;
       final tinted = color.withValues(alpha: math.pow(1 - age, 1.4).toDouble());
       final a = center + Offset(-half, -half), b = center + Offset(half, -half);
       final c = center + Offset(half, half), d = center + Offset(-half, half);
