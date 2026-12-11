@@ -258,31 +258,6 @@ impl WalletPlaintext {
         bytes
     }
 
-    /// Earlier versions could store when a restored vault was first used, as a month
-    /// (kind 1) or a block height (kind 2). Nothing reads it and new vaults store
-    /// zeros, but a vault that has it must still open.
-    fn check_former_start(
-        &self,
-        origin: SetupOrigin,
-        setup_month: Option<&str>,
-    ) -> Result<(), MultiWalletError> {
-        let value = u32::from_be_bytes(self.0[174..178].try_into().expect("fixed start value"));
-        let restored = origin == SetupOrigin::Restored;
-        let valid = match self.0[173] {
-            0 => value == 0,
-            1 => {
-                restored
-                    && value >= 201_810
-                    && canonical_month_number(value)
-                    && setup_month
-                        .and_then(month_number)
-                        .is_some_and(|setup| value <= setup)
-            }
-            2 => restored && value >= 419_200,
-            _ => false,
-        };
-        valid.then_some(()).ok_or(MultiWalletError::InvalidDocument)
-    }
     pub fn name(&self) -> &str {
         let len = u16::from_be_bytes([self.0[32], self.0[33]]) as usize;
         std::str::from_utf8(&self.0[34..34 + len]).expect("validated wallet name")
@@ -316,7 +291,9 @@ impl WalletPlaintext {
         {
             return Err(MultiWalletError::InvalidDocument);
         }
-        self.check_former_start(origin, month)?;
+        if self.0[173..178].iter().any(|byte| *byte != 0) {
+            return Err(MultiWalletError::InvalidDocument);
+        }
         self.0[164] = origin as u8;
         self.0[165..173].fill(0);
         if let Some(bytes) = bytes {
@@ -336,7 +313,7 @@ impl WalletPlaintext {
             || bytes[163] != 1
             || bytes[164] > 2
             || bytes[165] > 1
-            || bytes[178..].iter().any(|b| *b != 0)
+            || bytes[173..].iter().any(|b| *b != 0)
         {
             return Err(MultiWalletError::InvalidDocument);
         }
@@ -357,7 +334,6 @@ impl WalletPlaintext {
             if bytes[166..173].iter().any(|b| *b != 0) {
                 return Err(MultiWalletError::InvalidDocument);
             }
-            value.check_former_start(origin, None)?;
         } else {
             let month = std::str::from_utf8(&bytes[166..173])
                 .map_err(|_| MultiWalletError::InvalidDocument)?;

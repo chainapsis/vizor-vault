@@ -23,9 +23,8 @@ fn plain() -> WalletPlaintext {
     .unwrap()
 }
 
-/// A plaintext of a vault set up in November 2026, with a start that only earlier
-/// versions stored.
-fn with_former_start(origin: SetupOrigin, kind: u8, value: u32) -> WalletPlaintext {
+/// Synthetic current-format setup metadata with an explicitly injected reserved start.
+fn with_start_metadata(origin: SetupOrigin, kind: u8, value: u32) -> WalletPlaintext {
     let mut plaintext = plain();
     plaintext.set_setup(origin, Some("2026-11")).unwrap();
     plaintext.0[173] = kind;
@@ -34,43 +33,68 @@ fn with_former_start(origin: SetupOrigin, kind: u8, value: u32) -> WalletPlainte
 }
 
 #[test]
-fn a_start_from_an_earlier_version_is_kept_but_not_shown() {
-    for (kind, value) in [(0, 0), (1, 201810), (1, 202611), (2, 419200), (2, u32::MAX)] {
-        let stored = with_former_start(SetupOrigin::Restored, kind, value);
-        let parsed = WalletPlaintext::parse(stored.0.as_slice()).unwrap();
-        assert!(parsed.0.as_slice() == stored.0.as_slice());
-        // Neither the entropy before it nor the start after it.
-        assert!(parsed.presentation().as_slice() == &stored.0[32..173]);
+fn zero_start_metadata_round_trips() {
+    for origin in [
+        SetupOrigin::Unknown,
+        SetupOrigin::Created,
+        SetupOrigin::Restored,
+    ] {
+        for month in [None, Some("2026-11")] {
+            let mut stored = plain();
+            stored.set_setup(origin, month).unwrap();
+            assert!(stored.0[173..178].iter().all(|byte| *byte == 0));
+            let parsed = WalletPlaintext::parse(stored.0.as_slice()).unwrap();
+            assert!(parsed.0.as_slice() == stored.0.as_slice());
+            assert!(parsed.presentation().as_slice() == &stored.0[32..173]);
+        }
     }
 }
 
 #[test]
-fn a_damaged_start_is_refused() {
-    for (origin, kind, value) in [
-        (SetupOrigin::Restored, 3, 0),
-        (SetupOrigin::Restored, 0, 1),
-        (SetupOrigin::Restored, 1, 201809),
-        (SetupOrigin::Restored, 1, 202313),
-        (SetupOrigin::Restored, 1, 202612),
-        (SetupOrigin::Restored, 2, 0),
-        (SetupOrigin::Restored, 2, 419199),
-        (SetupOrigin::Created, 1, 202303),
-        (SetupOrigin::Created, 2, 419200),
-        (SetupOrigin::Unknown, 2, 419200),
+fn nonzero_start_metadata_is_rejected() {
+    for origin in [
+        SetupOrigin::Unknown,
+        SetupOrigin::Created,
+        SetupOrigin::Restored,
     ] {
-        let stored = with_former_start(origin, kind, value);
-        assert!(WalletPlaintext::parse(stored.0.as_slice()).is_err());
+        for (kind, value) in [
+            (0, 1),
+            (1, 201810),
+            (1, 202303),
+            (1, 202611),
+            (2, 419200),
+            (2, 1687104),
+            (2, u32::MAX),
+            (3, 0),
+        ] {
+            let mut stored = with_start_metadata(origin, kind, value);
+            let before = Zeroizing::new(**stored.0);
+            assert!(matches!(
+                WalletPlaintext::parse(stored.0.as_slice()),
+                Err(MultiWalletError::InvalidDocument)
+            ));
+            assert_eq!(
+                stored.set_setup(origin, Some("2026-12")),
+                Err(MultiWalletError::InvalidDocument)
+            );
+            assert!(stored.0.as_slice() == before.as_slice());
+        }
     }
-    // A month needs the setup month that bounds it.
-    let mut stored = with_former_start(SetupOrigin::Restored, 1, 202303);
-    stored.0[165..173].fill(0);
-    assert!(WalletPlaintext::parse(stored.0.as_slice()).is_err());
-    let mut stored = plain();
-    stored.0[178] = 1;
-    assert!(WalletPlaintext::parse(stored.0.as_slice()).is_err());
 }
 
-/// Vaults on phones already use this format.
+#[test]
+fn nonzero_reserved_plaintext_bytes_are_rejected() {
+    for offset in 173..SLOT_PLAINTEXT_BYTES {
+        let mut stored = plain();
+        stored.0[offset] = 1;
+        assert!(matches!(
+            WalletPlaintext::parse(stored.0.as_slice()),
+            Err(MultiWalletError::InvalidDocument)
+        ));
+    }
+}
+
+/// Current-format plaintext bytes stay unchanged.
 #[test]
 fn the_stored_format_does_not_change() {
     for origin in [SetupOrigin::Created, SetupOrigin::Restored] {
@@ -90,9 +114,9 @@ fn the_stored_format_does_not_change() {
     }
 }
 
-/// Written by fbef5e1ad, when a start height was still sent to the wallet.
+/// Public captured slots include both current and non-current reserved start bytes.
 #[test]
-fn vaults_stored_by_an_earlier_version_still_open() {
+fn captured_slots_require_zero_start_metadata() {
     let fixture: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../../fixtures/native-vault/stored-vaults.json"
     ))
@@ -114,24 +138,24 @@ fn vaults_stored_by_an_earlier_version_still_open() {
             .unwrap()
             .account_commitment
     };
-    for (pin, origin, start) in [
-        (b"012345", SetupOrigin::Created, [0, 0]),
-        (b"123456", SetupOrigin::Restored, [0, 0]),
-        (b"234567", SetupOrigin::Restored, [1, 202303]),
-        (b"345678", SetupOrigin::Restored, [2, 1687104]),
+    for (pin, origin, legacy_start) in [
+        (b"012345", SetupOrigin::Created, false),
+        (b"123456", SetupOrigin::Restored, false),
+        (b"234567", SetupOrigin::Restored, true),
+        (b"345678", SetupOrigin::Restored, true),
     ] {
         let keys = document.keys(&Passcode::from_digits(pin).unwrap()).unwrap();
-        let (_, vault) = document
-            .probe(&keys, CredentialMethod::Pin)
-            .unwrap()
-            .unwrap()
-            .into_parts();
+        let result = document.probe(&keys, CredentialMethod::Pin);
+        if legacy_start {
+            assert!(matches!(result, Err(MultiWalletError::InvalidDocument)));
+            continue;
+        }
+        let (_, vault) = result.unwrap().unwrap().into_parts();
         assert_eq!(
             vault.0[164..173],
             [&[origin as u8, 1], &b"2026-12"[..]].concat()
         );
-        assert_eq!(u32::from(vault.0[173]), start[0]);
-        assert_eq!(vault.0[174..178], start[1].to_be_bytes());
+        assert!(vault.0[173..178].iter().all(|byte| *byte == 0));
         assert_eq!(account(vault), account(plain()));
     }
 }
@@ -833,19 +857,16 @@ fn password_credentials_are_exact_domain_separated_and_preserved_by_change() {
 }
 
 #[test]
-fn a_start_from_an_earlier_version_survives_rewrites() {
+fn current_setup_metadata_survives_rewrites() {
     let root = RootRecord::generate().unwrap();
     let mut doc = VaultDocument::empty(&root).unwrap();
     let old_pin = pin();
     let keys = doc.keys(&old_pin).unwrap();
-    let mut original = with_former_start(SetupOrigin::Restored, 1, 202303);
+    let mut original = plain();
+    original
+        .set_setup(SetupOrigin::Restored, Some("2026-11"))
+        .unwrap();
     let before = original.0[164..178].to_vec();
-    assert!(
-        original
-            .set_setup(SetupOrigin::Created, Some("2026-11"))
-            .is_err()
-    );
-    assert!(original.0[164..178] == before);
     doc.slots[0] = doc
         .encrypt_slot(0, [1; 16], 1, keys[..32].try_into().unwrap(), &original)
         .unwrap();

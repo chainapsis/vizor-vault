@@ -79,8 +79,9 @@ producer or silently rewrite its provenance.
   migration. The current refusal is SpendError::SaplingOrchardInflow.
   Cryptographic extraction alone did not check that pool-flow rule.
 - native-vault/stored-vaults.json is a vault file written by
-  fbef5e1ade6797edd576a493a52037a04fa12f75 from public words. It shows that vaults
-  already on phones still open, so do not regenerate it.
+  fbef5e1ade6797edd576a493a52037a04fa12f75 from public words. Its current-format
+  slots must open and its nonzero reserved start metadata must be rejected.
+  Keep the captured bytes; do not regenerate it.
 - sapling-viewing-account/mainnet-wallet-start-419200-account.cbor is an account QR
   from a version that sent key 22. Current code cannot write it.
 
