@@ -2,7 +2,6 @@ import XCTest
 import UIKit
 import CryptoKit
 import Darwin
-import Vision
 
 // Structural resolution for the current flattened native accessibility tree.
 private enum NativeButtonPeerPolicy {
@@ -6224,70 +6223,31 @@ final class AppFlowUITests: XCTestCase {
       return 0
     }
     let count = initial.1
-    // Opening Scan not working? changes density. Observe the original cycle
-    // without exposing playback controls or changing the product's pacing.
+    // Opening help changes density. Sample the original cycle without touching
+    // playback; the host decoder indexes pixels and verifies every fragment.
     XCTAssertTrue(element("Scan not working?").exists)
     XCTAssertFalse(element(identifier: "vault.qr.pause").exists)
-    var captured = Set<Int>()
-    var observed = Set<Int>()
-    let deadline = Date().addingTimeInterval(20)
-    while Date() < deadline && (captured.count < count || observed.count < count) {
-      guard let current = position(), current.1 == count,
-            (1...count).contains(current.0) else {
-        XCTFail("Account QR frame semantics changed during capture")
-        return 0
-      }
-      observed.insert(current.0)
-      let screenshot = app.screenshot()
-      guard let image = screenshot.image.cgImage else {
-        XCTFail("Account QR screenshot has no raster")
-        return 0
-      }
-      let request = VNDetectBarcodesRequest()
-      request.symbologies = [.qr]
-      do {
-        try VNImageRequestHandler(cgImage: image).perform([request])
-      } catch {
-        XCTFail("Account QR raster decoding failed")
-        return 0
-      }
-      guard let results = request.results, results.count == 1,
-            let payload = results[0].payloadStringValue, payload.utf8.count <= 4096 else {
-        XCTFail("Account QR raster must contain one bounded decodable QR")
-        return 0
-      }
-      // Index the actual raster, not the AX position sampled before a 500ms
-      // transition. The host gate still verifies every exact fragment/CBOR.
-      let parts = payload.lowercased().split(separator: "/")
-      guard parts.first == "ur:vv-account" else {
-        XCTFail("Account QR raster has the wrong UR type")
-        return 0
-      }
-      let index: Int
-      if count == 1 {
-        guard parts.count == 2 else {
-          XCTFail("Single-frame account QR contains a multipart header")
-          return 0
-        }
-        index = 1
-      } else {
-        let sequence = parts.count == 3 ? parts[1].split(separator: "-") : []
-        guard sequence.count == 2, let rasterIndex = Int(sequence[0]),
-              Int(sequence[1]) == count, (1...count).contains(rasterIndex) else {
-          XCTFail("Multipart account QR raster has an invalid frame position")
-          return 0
-        }
-        index = rasterIndex
-      }
-      if captured.insert(index).inserted {
-        let capture = XCTAttachment(screenshot: screenshot)
-        capture.name = "\(attachmentPrefix)-\(index).png"
-        capture.lifetime = .keepAlways
-        add(capture)
-      }
-    }
-    XCTAssertEqual(observed, Set(1...count), "Account QR semantics did not complete their cycle")
-    XCTAssertEqual(captured, Set(1...count), "Account QR rasters did not complete their cycle")
+    let window = Double(count) * 0.5 * 2 + 2
+    let deadline = Date().addingTimeInterval(window)
+    var samples = 0
+    repeat {
+      let capture = XCTAttachment(screenshot: app.screenshot())
+      samples += 1
+      capture.name = "\(attachmentPrefix)-sample-\(samples).png"
+      capture.lifetime = .keepAlways
+      add(capture)
+      if count == 1 { break }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    } while Date() < deadline && samples < 80
+    XCTAssertTrue(count == 1 ? samples == 1 : samples > 1)
+    let receipt = try! JSONSerialization.data(withJSONObject: [
+      "schema": "vault.ios-account-qr-captures.v1",
+      "frameCount": count, "sampleCount": samples,
+    ], options: [.sortedKeys])
+    let captureRecord = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
+    captureRecord.name = "\(attachmentPrefix)-capture.json"
+    captureRecord.lifetime = .keepAlways
+    add(captureRecord)
     return count
   }
 

@@ -7,9 +7,23 @@ import ImageIO
 let root = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "artifacts/qr-fixture")
 let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("frames.json"))) as! [String: Any]
 let expected = manifest["frames"] as! [String]
+let accountCaptures = CommandLine.arguments.dropFirst(2).first == "--account-captures"
+// The native account renderer uses uppercase pixels for the encoder's UR text.
+let expectedCaptures = expected.map { $0.uppercased() }
+let rasters: [URL]
+if accountCaptures {
+  guard (1...6).contains(expected.count), Set(expected).count == expected.count else {
+    fatalError("Invalid expected account QR cycle")
+  }
+  rasters = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+    .filter { $0.lastPathComponent.hasPrefix("capture-") && $0.pathExtension == "png" }
+    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+  guard (1...80).contains(rasters.count) else { fatalError("Invalid account capture count") }
+} else {
+  rasters = expected.indices.map { root.appendingPathComponent(String(format: "frame-%03d.png", $0)) }
+}
 var decoded: [String] = []
-for (index, frame) in expected.enumerated() {
-  let png = root.appendingPathComponent(String(format: "frame-%03d.png", index))
+for (index, png) in rasters.enumerated() {
   let image: CGImage
   if FileManager.default.fileExists(atPath: png.path) {
     guard let source = CGImageSourceCreateWithURL(png as CFURL, nil),
@@ -23,6 +37,7 @@ for (index, frame) in expected.enumerated() {
     }
     image = decoded
   } else {
+    guard !accountCaptures else { fatalError("Missing account capture PNG") }
     let url = root.appendingPathComponent(String(format: "frame-%03d.pgm", index))
     let source = try Data(contentsOf: url)
     var offset = 0
@@ -51,10 +66,20 @@ for (index, frame) in expected.enumerated() {
   request.symbologies = [.qr]
   try VNImageRequestHandler(cgImage: image).perform([request])
   guard let results = request.results, results.count == 1,
-        let payload = results[0].payloadStringValue, payload == frame else {
+        let payload = results[0].payloadStringValue,
+        accountCaptures ? expectedCaptures.contains(payload) : payload == expected[index] else {
     fatalError("QR raster did not decode to its exact original fragment")
   }
   decoded.append(payload)
+}
+if accountCaptures {
+  guard Set(decoded) == Set(expectedCaptures) else { fatalError("Account captures omit an expected UR fragment") }
+  // Every sample matched an exact fragment, including its sequence/total.
+  // Supply one ordered cycle to the unchanged canonical-CBOR verifier.
+  let samples = decoded
+  decoded = expectedCaptures.map { fragment in
+    samples.first(where: { $0 == fragment })!.lowercased()
+  }
 }
 let result: [String: Any] = ["synthetic": true, "decoder": "macOS Vision QR software raster", "frames": decoded]
 try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])

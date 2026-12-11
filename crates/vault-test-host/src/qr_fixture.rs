@@ -71,12 +71,21 @@ pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
 /// oracle, not a producer-seed shortcut or a live-account export.
 pub fn write_vault_account_context_fixture(destination: &Path) -> Result<()> {
     let bytes = synthetic_vault_account_context()?;
-    write_message(
+    let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?;
+    // Match display.rs's primary cycle using the product encoder and piece rule.
+    let piece_bytes = bytes.len().div_ceil(2);
+    let encoder = UrFragmentEncoder::for_account_multipart(&message, piece_bytes)?;
+    ensure!(
+        encoder.fragment_count() == 2,
+        "invalid primary account cycle"
+    );
+    write_encoded_message(
         destination,
-        &bytes,
-        ACCOUNT_FRAGMENT_DATA_BYTES,
-        UrMessageType::Account,
+        encoder,
+        piece_bytes,
         "AccountExport",
+        500,
+        true,
     )?;
     fs::write(destination.join("account-export.cbor"), bytes)?;
     Ok(())
@@ -734,14 +743,37 @@ fn write_message_with_cadence(
 ) -> Result<()> {
     let message = Message::decode_for_ur_type(ur_type.as_str(), bytes)
         .context("decode frozen synthetic message")?;
-    let mut encoder = UrFragmentEncoder::new(&message, fragment_bytes)?;
+    let encoder = UrFragmentEncoder::new(&message, fragment_bytes)?;
+    write_encoded_message(
+        destination,
+        encoder,
+        fragment_bytes,
+        kind,
+        frame_interval_ms,
+        false,
+    )
+}
+
+fn write_encoded_message(
+    destination: &Path,
+    mut encoder: UrFragmentEncoder,
+    fragment_bytes: usize,
+    kind: &str,
+    frame_interval_ms: usize,
+    uppercase: bool,
+) -> Result<()> {
     let count = encoder.fragment_count();
     let mut frames = Vec::with_capacity(count);
     let mut images = Vec::with_capacity(count);
     fs::create_dir_all(destination)?;
     for index in 0..count {
         let fragment = encoder.next_fragment()?;
-        let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
+        let raster_text = if uppercase {
+            fragment.to_ascii_uppercase()
+        } else {
+            fragment.clone()
+        };
+        let code = QrCode::with_error_correction_level(raster_text.as_bytes(), EcLevel::M)?;
         let image = code
             .render::<svg::Color>()
             .dark_color(svg::Color("#000000"))
@@ -1522,11 +1554,16 @@ mod tests {
         let expected = fs::read(directory.path().join("account-export.cbor")).unwrap();
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(
-            manifest["maxFragmentDataBytes"],
-            ACCOUNT_FRAGMENT_DATA_BYTES
+        assert_eq!(manifest["maxFragmentDataBytes"], expected.len().div_ceil(2));
+        assert_eq!(manifest["frames"].as_array().unwrap().len(), 2);
+        assert_eq!(manifest["cadenceMs"], 500);
+        assert!(
+            manifest["frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|frame| { frame.as_str().unwrap().starts_with("ur:vv-account/") })
         );
-        assert_eq!(manifest["frames"].as_array().unwrap().len(), 1);
         verify_vault_account_context_frames(&path, &expected).unwrap();
 
         assert_eq!(expected.as_slice(), CURRENT_ACCOUNT);
