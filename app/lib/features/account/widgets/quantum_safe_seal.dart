@@ -250,14 +250,17 @@ class _SealPainter extends CustomPainter {
     float(1);
     float(light ? 1 : 0);
     final rect = Offset.zero & size;
+    // The seal reaches a little past the plate it covers, so the QR plate's
+    // own antialiased edge cannot show through as a light line.
+    final cover = rect.inflate(_Scatter.bleed);
     final paint = Paint()..shader = shader;
     if (scatter <= 0) {
-      canvas.drawRect(rect, paint);
+      canvas.drawRect(cover, paint);
       return;
     }
     final pieces = _scatter ??= _Scatter(size, light: light);
-    canvas.saveLayer(rect, Paint());
-    canvas.drawRect(rect, paint);
+    canvas.saveLayer(cover, Paint());
+    canvas.drawRect(cover, paint);
     canvas.drawPath(
       pieces.launched(scatter),
       Paint()..blendMode = BlendMode.dstOut,
@@ -310,6 +313,13 @@ class _Scatter {
         _pieces.add(
           _Piece(
             rect: Rect.fromLTWH(col * cell, row * cell, cell, cell),
+            // Squares on the edge also take the seal's bleed with them.
+            hole: Rect.fromLTRB(
+              col == 0 ? -bleed : col * cell,
+              row == 0 ? -bleed : row * cell,
+              col == n - 1 ? side + bleed : (col + 1) * cell,
+              row == n - 1 ? side + bleed : (row + 1) * cell,
+            ),
             order: order,
             vx: math.cos(angle) * speed,
             vy: math.sin(angle) * speed - 25,
@@ -326,6 +336,9 @@ class _Scatter {
   }
 
   final _pieces = <_Piece>[];
+
+  /// How far the seal is drawn past the plate it covers, in logical pixels.
+  static const bleed = 2.0;
 
   static bool _roundedRect(double x, double y, double side) {
     final qx = x.abs() - side / 2 + 24, qy = y.abs() - side / 2 + 24;
@@ -393,7 +406,7 @@ class _Scatter {
     final path = Path();
     for (final piece in _pieces) {
       if (piece.order > scatter) break;
-      path.addRect(piece.rect.inflate(.5));
+      path.addRect(piece.hole.inflate(.5));
     }
     return path;
   }
@@ -435,6 +448,7 @@ class _Scatter {
 class _Piece {
   _Piece({
     required this.rect,
+    required this.hole,
     required this.order,
     required this.vx,
     required this.vy,
@@ -443,7 +457,7 @@ class _Piece {
     required this.color,
   });
 
-  final Rect rect;
+  final Rect rect, hole;
   final double order, vx, vy, life, size;
   final Color? color;
 }

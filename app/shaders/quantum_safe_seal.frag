@@ -55,7 +55,9 @@ float sdHexagon(vec2 p, float r) {
 
 void main() {
   vec2 q = FlutterFragCoord().xy - uSize * .5;
-  float mask = clamp(.5 - sdRoundRect(q, uSize * .5, 24.), 0., 1.);
+  // Fully covers the plate's own edge and fades out just past it, so the QR
+  // plate under an opening seal cannot show through as a light line.
+  float mask = clamp(1.5 - sdRoundRect(q, uSize * .5, 24.), 0., 1.);
   if (mask <= 0.) {
     fragColor = vec4(0.);
     return;
