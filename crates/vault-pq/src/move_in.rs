@@ -182,6 +182,8 @@ struct AccountKeySlot(MaybeUninit<AccountPrivKey>);
 
 impl AccountKeySlot {
     fn hold(&mut self, key: AccountPrivKey) -> &AccountPrivKey {
+        #[cfg(test)]
+        tests::HELD.set(tests::HELD.get() + 1);
         self.0.write(key)
     }
 }
@@ -189,6 +191,8 @@ impl AccountKeySlot {
 impl Drop for AccountKeySlot {
     fn drop(&mut self) {
         self.0.zeroize();
+        #[cfg(test)]
+        tests::ERASED.set(tests::ERASED.get() + 1);
     }
 }
 
@@ -223,4 +227,85 @@ pub(crate) fn sign(
         });
     }
     PqTransparentResponse::for_transparent_inputs(request, signatures).map_err(|_| PqError::Signing)
+}
+
+/// The slot's bytes cannot be read here, where unsafe code is forbidden; vault-store's
+/// InlineKeySlot test observes the same erasure of the same layout. These pin that the
+/// account key is held in the slot and erased once on every exit from signing.
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use vault_protocol::{AccountCommitment, NetworkId, RequestId};
+    use vault_test_host::pq_wallet::PqWallet;
+
+    use super::*;
+    use crate::{Signing, check};
+
+    thread_local! {
+        pub(super) static HELD: Cell<usize> = const { Cell::new(0) };
+        pub(super) static ERASED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
+
+    fn account(wallet: &PqWallet) -> PqAccount {
+        PqAccount {
+            network: NetworkId::Testnet,
+            commitment: COMMITMENT,
+            seed_fingerprint: wallet.origin(0).unwrap().seed_fingerprint,
+            transparent_account: wallet.account_public_key().unwrap(),
+            orchard_viewing_key: wallet.orchard_viewing_key().unwrap(),
+        }
+    }
+
+    /// A move-in of two coins at different paths, its request and its checked inputs.
+    fn move_in() -> (PqWallet, PqTransparentRequest, Vec<Input>) {
+        let wallet = PqWallet::public("").unwrap();
+        let mut payment = wallet.move_in(0).unwrap();
+        payment.coins = vec![wallet.coin(0, 0).unwrap(), wallet.coin(1, 7).unwrap()];
+        let pczt = wallet.build(&payment).unwrap().pczt;
+        let request = PqTransparentRequest::new(
+            RequestId::new([9; 32]),
+            NetworkId::Testnet,
+            COMMITMENT,
+            &pczt,
+            &[],
+        )
+        .unwrap();
+        let Signing::MoveIn(inputs) = check(&account(&wallet), &request).unwrap().signing else {
+            panic!("not a move-in");
+        };
+        (wallet, request, inputs)
+    }
+
+    /// The account keys this thread's signing held and erased while `run` ran.
+    fn slots<R>(run: impl FnOnce() -> R) -> (R, usize, usize) {
+        HELD.set(0);
+        ERASED.set(0);
+        let result = run();
+        (result, HELD.get(), ERASED.get())
+    }
+
+    #[test]
+    fn the_account_key_is_held_and_erased_when_signing_succeeds() {
+        let (wallet, request, _) = move_in();
+        let approved = crate::review(account(&wallet), &request).unwrap().hash();
+        let (signed, held, erased) =
+            slots(|| crate::sign(wallet.seed(), account(&wallet), &request, approved));
+        assert_eq!(signed.unwrap().transparent_signatures().len(), 2);
+        assert_eq!((held, erased), (1, 1));
+    }
+
+    #[test]
+    fn the_account_key_is_erased_when_signing_stops_midway() {
+        let (wallet, request, mut inputs) = move_in();
+        // The second coin's path with the first coin's key: the first input signs,
+        // then the second is not ours.
+        let first = inputs[0].key.public_key;
+        inputs[1].key.public_key = first;
+        let (signed, held, erased) = slots(|| sign(wallet.seed(), &request, &inputs));
+        assert_eq!(signed.unwrap_err(), PqError::NotOwned);
+        assert_eq!((held, erased), (1, 1));
+    }
 }
