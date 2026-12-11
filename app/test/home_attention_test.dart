@@ -169,11 +169,9 @@ void main() {
       await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
       expect(find.text('Code: unsupported_request'), findsOneWidget);
-      expect(find.byType(BottomSheet), findsNWidgets(2));
+      expect(find.byType(BottomSheet), findsOneWidget);
       final scanFailure = app.pendingHomeAttention!.occurrence;
-      await tester.tap(
-        find.bySemanticsIdentifier(VaultSemanticIds.actionClose).last,
-      );
+      await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
       expect(find.text('Code: unsupported_request'), findsNothing);
       expect(app.pendingHomeAttention!.occurrence, same(scanFailure));
