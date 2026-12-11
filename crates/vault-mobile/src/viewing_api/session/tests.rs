@@ -1,6 +1,7 @@
 use super::*;
 use vault_store::native_vault::{VaultDraft, WORD_COUNT};
 
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[path = "residue_tests.rs"]
 mod residue;
 

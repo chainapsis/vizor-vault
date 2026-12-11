@@ -1265,6 +1265,7 @@ impl RoundDrainClaim {
 impl Drop for RoundDrainClaim {
     fn drop(&mut self) {
         viewing_api::cleanup_lock().round.work.release();
+        viewing_api::pay_retirement_owed();
     }
 }
 

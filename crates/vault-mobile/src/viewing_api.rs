@@ -16,6 +16,7 @@ mod presentation;
 mod privacy;
 pub(super) mod private_work;
 mod session;
+pub(crate) use session::pay_retirement_owed;
 
 pub use auto_lock::{VaultAutoLockResult, vault_auto_lock_event};
 #[cfg(test)]
@@ -267,11 +268,22 @@ pub(super) struct SelectedExportClaim {
     viewing: Option<SelectedDisclosureClaim>,
 }
 
+/// Last field/local in a bounded worker: payload and claims drop before retry.
+pub(super) struct RetirementOnDrop;
+
+impl Drop for RetirementOnDrop {
+    fn drop(&mut self) {
+        session::pay_retirement_owed();
+    }
+}
+
 impl Drop for SelectedExportClaim {
     fn drop(&mut self) {
         drop(self.viewing.take());
         let mut owner = cleanup_lock();
         owner.export_worker_claims = owner.export_worker_claims.saturating_sub(1);
+        drop(owner);
+        session::pay_retirement_owed();
     }
 }
 
@@ -415,6 +427,13 @@ pub(super) fn cleanup_if_poisoned() -> bool {
     if crate::ensure_custody_healthy().is_ok() {
         return false;
     }
+    erase_terminal_owned_state();
+    true
+}
+
+/// Detach terminal owners while preserving exact work accounting and faults.
+/// Used only for terminal custody cleanup; retained claims cannot publish.
+fn erase_terminal_owned_state() {
     let session_owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     // The sole nested order remains Viewing -> Session. Never invoke a method
     // on the uncertain contents; detach all secret-bearing owners instead.
@@ -424,12 +443,14 @@ pub(super) fn cleanup_if_poisoned() -> bool {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let retired_session = std::mem::take(&mut session.state);
     let mut retired_viewing = std::mem::take(&mut *viewing);
+    retired_viewing.session_control.discard_retirement_debt();
     // Cleanup may retire secrets, but cannot erase exact work receipts or faults.
     viewing.private_work = std::mem::take(&mut retired_viewing.private_work);
     viewing.session_control = std::mem::take(&mut retired_viewing.session_control);
     viewing.privacy_cover = std::mem::take(&mut retired_viewing.privacy_cover);
     viewing.presentation = std::mem::take(&mut retired_viewing.presentation);
     viewing.generation = retired_viewing.generation.wrapping_add(1);
+    viewing.wallet_epoch = retired_viewing.wallet_epoch;
     // Worker drops release payloads before these counts. Keep them to avoid
     // underflow or a false drain claim while poisoned workers are unwinding.
     viewing.export_worker_claims = retired_viewing.export_worker_claims;
@@ -440,7 +461,6 @@ pub(super) fn cleanup_if_poisoned() -> bool {
     drop(retired_session);
     drop(retired_viewing);
     vault_api::reset_draft();
-    true
 }
 
 fn expire_base(owner: &mut ViewingOwner, now: Instant) -> bool {
@@ -829,6 +849,15 @@ fn finish_invalidation(
     retirement: round_api::RoundRetirementReceipt,
     switch_epoch: Option<u64>,
 ) -> Result<VaultNativeStatus, VaultNativeStatus> {
+    finish_invalidation_inner(owner, retirement, switch_epoch, true)
+}
+
+fn finish_invalidation_inner(
+    owner: &mut ViewingOwner,
+    retirement: round_api::RoundRetirementReceipt,
+    switch_epoch: Option<u64>,
+    settle_receipts: bool,
+) -> Result<VaultNativeStatus, VaultNativeStatus> {
     if owner.pending.is_some()
         || owner.base_ready.is_some()
         || owner.pending_hidden.is_some()
@@ -837,7 +866,10 @@ fn finish_invalidation(
     {
         return Err(VaultNativeStatus::ViewingStale);
     }
-    let pending = retirement.had_detached_payload()
+    // Normal receipt publication retains its polling boundary. Failed-Lock
+    // debt has already released its detached payload synchronously and cannot
+    // rely on another native poll; exact counts/markers still gate erasure.
+    let pending = (settle_receipts && retirement.had_detached_payload())
         || if switch_epoch.is_some() {
             // This exact switch may contain its own new-wallet ACK material;
             // only other workers belong to the outgoing drain.
@@ -858,6 +890,9 @@ fn finish_invalidation(
         .is_some_and(ClosingHiddenContext::has_claims)
     {
         return Ok(VaultNativeStatus::Pending);
+    }
+    if !settle_receipts {
+        return Ok(VaultNativeStatus::Ok);
     }
     if let Some(closing) = owner.closing_hidden.take()
         && closing.kind == ClosingKind::WalletLockClose

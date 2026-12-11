@@ -1,142 +1,10 @@
 use super::*;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use crate::vault_api::RetainedRegion;
+use std::alloc::Layout;
 use std::sync::Weak;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, Clock, Passcode, RootRecord, VaultDocument, WalletPlaintext,
 };
-
-// Retain exactly one fixture allocation when its owner requests deallocation.
-// System still owns the region until RetainedRegion drops, so the existing
-// architectural-byte observer never reads released/reused allocator storage.
-struct RetainingAllocator;
-#[global_allocator]
-static ALLOCATOR: RetainingAllocator = RetainingAllocator;
-static WATCHED: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
-static DEALLOCATED: AtomicBool = AtomicBool::new(false);
-static SIZE: AtomicUsize = AtomicUsize::new(0);
-static ALIGN: AtomicUsize = AtomicUsize::new(0);
-thread_local! {
-    static NEXT: Cell<Option<Layout>> = const { Cell::new(None) };
-}
-
-fn observe_allocation(pointer: *mut u8, layout: Layout) {
-    if pointer.is_null() {
-        return;
-    }
-    let _ = NEXT.try_with(|next| {
-        if next.get() == Some(layout) {
-            next.set(None);
-            SIZE.store(layout.size(), Ordering::Relaxed);
-            ALIGN.store(layout.align(), Ordering::Relaxed);
-            WATCHED.store(pointer, Ordering::Release);
-        }
-    });
-}
-
-// SAFETY: Ordinary allocations delegate unchanged to System. The one watched
-// region retains its original System allocation/layout through observation and
-// is returned to System exactly once by RetainedRegion after all observations.
-unsafe impl GlobalAlloc for RetainingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: GlobalAlloc supplies a valid allocation layout.
-        let pointer = unsafe { System.alloc(layout) };
-        observe_allocation(pointer, layout);
-        pointer
-    }
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: GlobalAlloc supplies a valid allocation layout.
-        let pointer = unsafe { System.alloc_zeroed(layout) };
-        observe_allocation(pointer, layout);
-        pointer
-    }
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        if WATCHED.load(Ordering::Acquire) == pointer {
-            DEALLOCATED.store(true, Ordering::Release);
-        } else {
-            // SAFETY: This unchanged allocation/layout belongs to System.
-            unsafe { System.dealloc(pointer, layout) };
-        }
-    }
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        if WATCHED.load(Ordering::Acquire) != pointer {
-            // SAFETY: The caller supplies the original live System allocation.
-            let next = unsafe { System.realloc(pointer, layout, size) };
-            observe_allocation(next, Layout::from_size_align(size, layout.align()).unwrap());
-            return next;
-        }
-        let next_layout = Layout::from_size_align(size, layout.align()).unwrap();
-        // SAFETY: Preserve the watched old allocation while implementing realloc.
-        let next = unsafe { System.alloc(next_layout) };
-        if !next.is_null() {
-            // SAFETY: The distinct regions cover the copied minimum extent.
-            unsafe { std::ptr::copy_nonoverlapping(pointer, next, layout.size().min(size)) };
-            DEALLOCATED.store(true, Ordering::Release);
-        }
-        next
-    }
-}
-
-struct RetainedRegion;
-impl RetainedRegion {
-    fn capture<T>(layout: Layout, create: impl FnOnce() -> T) -> (T, Self) {
-        assert!(
-            WATCHED
-                .compare_exchange(
-                    std::ptr::null_mut(),
-                    std::ptr::dangling_mut(),
-                    Ordering::AcqRel,
-                    Ordering::Acquire
-                )
-                .is_ok(),
-            "one memory observer at a time"
-        );
-        DEALLOCATED.store(false, Ordering::Release);
-        let region = Self;
-        NEXT.with(|next| next.set(Some(layout)));
-        let value = create();
-        NEXT.with(|next| next.set(None));
-        assert_ne!(
-            WATCHED.load(Ordering::Acquire),
-            std::ptr::dangling_mut(),
-            "the fixture must allocate the exact observed region"
-        );
-        (value, region)
-    }
-    fn deallocation_requested(&self) -> bool {
-        DEALLOCATED.load(Ordering::Acquire)
-    }
-    /// # Safety
-    /// The fixture must exclude concurrent mutation and finish/join any worker
-    /// that could erase this region before observing it.
-    unsafe fn snapshot(&self) -> Zeroizing<Vec<u8>> {
-        // SAFETY: System retains the region until this observer drops; the
-        // caller excludes mutation. No moved-out Rust value is reconstructed.
-        unsafe {
-            crate::secret_memory::snapshot(
-                WATCHED.load(Ordering::Acquire),
-                SIZE.load(Ordering::Relaxed),
-            )
-        }
-    }
-}
-impl Drop for RetainedRegion {
-    fn drop(&mut self) {
-        NEXT.with(|next| next.set(None));
-        let pointer = WATCHED.swap(std::ptr::null_mut(), Ordering::AcqRel);
-        if DEALLOCATED.swap(false, Ordering::AcqRel) {
-            let layout = Layout::from_size_align(
-                SIZE.load(Ordering::Relaxed),
-                ALIGN.load(Ordering::Relaxed),
-            )
-            .unwrap();
-            // SAFETY: The recorded owner already requested deallocation. This
-            // exact region/layout was retained by the allocator, never reused.
-            unsafe { System.dealloc(pointer, layout) };
-        }
-    }
-}
 
 struct Fixture {
     region: RetainedRegion,
@@ -167,7 +35,7 @@ fn fixture() -> Fixture {
     let mut attempt = budget
         .acknowledge_reserved(reservation, &checkpoint)
         .unwrap();
-    let plain = WalletPlaintext::from_material(material, "Public residue fixture", 1).unwrap();
+    let plain = WalletPlaintext::from_material(material, "Public fixture", 1).unwrap();
     let (selected, plain) = document
         .add_opened(
             &Passcode::from_digits(b"012345").unwrap(),
@@ -299,6 +167,207 @@ fn failed_lock_erases_owned_state_when_the_signing_ledger_is_faulted() {
     assert_ne!(failed.flags & SESSION_LOCK_PENDING, 0);
     assert_ne!(failed.flags & SESSION_CLEANUP_FAULT, 0);
     assert!(owner().lock().unwrap().round.worker_faulted());
+}
+
+#[test]
+fn failed_lock_pays_retirement_after_native_admission_end() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let admission = call(SESSION_ADMISSION_BEGIN, 0, 0);
+    assert_eq!(admission.status, VaultNativeStatus::Ok);
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_STEP, 1, lock).status,
+        VaultNativeStatus::Pending
+    );
+    assert_eq!(
+        call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+        VaultNativeStatus::Expired
+    );
+    assert!(!fixture.region.deallocation_requested());
+    assert_eq!(
+        call(SESSION_ADMISSION_END, DRAIN_BUDGET_MS + 1, admission.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    assert_erased(&fixture);
+    assert_ne!(call(SESSION_STATE, 0, 0).flags & SESSION_LOCK_FAILURE, 0);
+    assert_eq!(
+        call(SESSION_LOCK_RECEIPT, 0, lock).status,
+        VaultNativeStatus::ViewingStale
+    );
+}
+
+#[test]
+fn native_lock_failure_keeps_retirement_owed_until_admission_end() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let admission = call(SESSION_ADMISSION_BEGIN, 0, 0);
+    assert_eq!(admission.status, VaultNativeStatus::Ok);
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_FAILED, 1, lock).status,
+        VaultNativeStatus::Ok
+    );
+    assert!(!fixture.region.deallocation_requested());
+    assert_eq!(
+        call(SESSION_ADMISSION_END, 2, admission.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    assert_erased(&fixture);
+    assert_ne!(call(SESSION_STATE, 0, 0).flags & SESSION_LOCK_PENDING, 0);
+    assert_eq!(
+        call(SESSION_LOCK_RECEIPT, 0, lock).status,
+        VaultNativeStatus::ViewingStale
+    );
+}
+
+#[test]
+fn failed_lock_pays_retirement_after_last_export_claim() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let disclosure = begin_selected_disclosure(|_, claim| claim).unwrap();
+    let (export, ()) = take_selected_export_viewing(|_| Ok((disclosure, ()))).unwrap();
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+        VaultNativeStatus::Expired
+    );
+    drop(export);
+    assert_erased(&fixture);
+    assert_ne!(call(SESSION_STATE, 0, 0).flags & SESSION_LOCK_FAILURE, 0);
+}
+
+#[test]
+fn retirement_debt_does_not_publish_a_hidden_close_receipt() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let claim = signing_claim();
+    let lock = lock_claim(0);
+    let close = call(SESSION_CLOSE_REQUEST, 1, 0);
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+        VaultNativeStatus::Expired
+    );
+    drop(claim);
+    assert_erased(&fixture);
+    assert_eq!(
+        call(SESSION_CLOSE_STEP, DRAIN_BUDGET_MS, close.ticket).status,
+        VaultNativeStatus::Pending
+    );
+    let retry = lock_claim(DRAIN_BUDGET_MS + 2);
+    drain_lock(retry, DRAIN_BUDGET_MS + 3);
+    assert_eq!(
+        call(SESSION_CLOSE_STEP, DRAIN_BUDGET_MS + 4, close.ticket).status,
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn faulted_retirement_preserves_live_native_admission_accounting() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let admission = call(SESSION_ADMISSION_BEGIN, 0, 0);
+    assert_eq!(admission.status, VaultNativeStatus::Ok);
+    owner()
+        .lock()
+        .unwrap()
+        .round
+        .set_worker_fault_for_test(true);
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+        VaultNativeStatus::Expired
+    );
+    assert_erased(&fixture);
+    assert_eq!(
+        owner().lock().unwrap().session_control.admissions,
+        [admission.ticket]
+    );
+    assert_eq!(
+        call(SESSION_ADMISSION_END, DRAIN_BUDGET_MS + 1, admission.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    assert_ne!(call(SESSION_STATE, 0, 0).flags & SESSION_CLEANUP_FAULT, 0);
+}
+
+#[test]
+fn a_stale_retirement_debt_cannot_erase_a_successor_identity() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let mut words = Zeroizing::new([0_u16; WORD_COUNT]);
+    words[23] = 102;
+    let successor = Arc::new(
+        VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap()
+            .into_process_viewing_identity()
+            .unwrap(),
+    );
+    let claim = signing_claim();
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+        VaultNativeStatus::Expired
+    );
+    // Model an already completed superseding retirement/publication. Old debt
+    // may discard only its own marker, never detach this successor's identity.
+    let retired = {
+        let mut owner = owner().lock().unwrap();
+        owner.generation += 1;
+        owner.wallet_epoch += 1;
+        owner.base_ready = Some(Arc::clone(&successor));
+        owner.wallet_identity = Some(Arc::clone(&successor));
+        owner.closing_hidden.take()
+    };
+    drop(retired);
+    drop(claim);
+    {
+        let owner = owner().lock().unwrap();
+        assert!(Arc::ptr_eq(owner.base_ready.as_ref().unwrap(), &successor));
+        assert!(owner.session_control.retirement_owed.is_none());
+    }
+    assert_eq!(fixture.authorization.strong_count(), 0);
+    assert!(fixture.region.deallocation_requested());
+    // SAFETY: The old claim is gone and the quarantined region cannot be mutated.
+    assert!(
+        unsafe { fixture.region.snapshot() }
+            .iter()
+            .all(|byte| *byte == 0)
+    );
+}
+
+#[test]
+fn retirement_debt_yields_to_the_fresh_exact_lock_executor() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let claim = signing_claim();
+    let lock = lock_claim(0);
+    assert_eq!(
+        call(SESSION_LOCK_STEP, DRAIN_BUDGET_MS, lock).status,
+        VaultNativeStatus::Expired
+    );
+    let retry = lock_claim(DRAIN_BUDGET_MS + 1);
+    drop(claim);
+    drain_lock(retry, DRAIN_BUDGET_MS + 2);
+    assert_erased(&fixture);
+    assert!(
+        owner()
+            .lock()
+            .unwrap()
+            .session_control
+            .retirement_owed
+            .is_none()
+    );
+    assert_eq!(
+        call(SESSION_LOCK_RECEIPT, 0, lock).status,
+        VaultNativeStatus::ViewingStale
+    );
+    assert_eq!(
+        call(SESSION_LOCK_RECEIPT, 0, retry).status,
+        VaultNativeStatus::Ok
+    );
 }
 
 #[test]

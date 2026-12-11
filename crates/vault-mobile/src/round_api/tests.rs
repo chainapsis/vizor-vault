@@ -3077,6 +3077,75 @@ fn next_request_full_invalidation_drains_retained_response_and_prefix() {
 }
 
 #[test]
+fn failed_lock_retires_a_published_prefix_without_a_later_poll() {
+    assert_failed_lock_retires_published_prefix(false);
+}
+
+#[test]
+fn faulted_lock_retires_a_published_prefix_without_a_later_poll() {
+    assert_failed_lock_retires_published_prefix(true);
+}
+
+fn assert_failed_lock_retires_published_prefix(faulted: bool) {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_empty_hidden_selection();
+    let requests = independent_two_round_requests();
+    let begun = prepare_round_zero(
+        requests.round_zero,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    let response = finish(
+        approve(begun.review(), binding).unwrap().lease,
+        selection.payload.as_slice(),
+    )
+    .unwrap()
+    .response;
+    assert!(redisplay(response).is_ok());
+    let (prefix, identity) = {
+        let mut viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let roots = (
+            Arc::downgrade(&accepted.accepted),
+            Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+        );
+        viewing.round.set_worker_fault_for_test(faulted);
+        roots
+    };
+    // Public ABI event values are pinned in vault_mobile.h. Use the real
+    // Lock entrypoint, rather than calling private retirement helpers.
+    let lock = crate::vault_session_transition(2, 0, 0);
+    assert_eq!(lock.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_session_transition(3, if faulted { 1 } else { 120_000 }, lock.ticket).status,
+        if faulted {
+            VaultNativeStatus::Internal
+        } else {
+            VaultNativeStatus::Expired
+        }
+    );
+    assert!(prefix.upgrade().is_none());
+    assert!(identity.upgrade().is_none());
+    assert!(redisplay(response).is_err());
+    assert_eq!(
+        crate::vault_session_transition(12, 0, lock.ticket).status,
+        VaultNativeStatus::ViewingStale
+    );
+    let viewing = viewing_api::owner().lock().unwrap();
+    assert!(viewing.round.accepted.is_none());
+    assert!(viewing.round.closing.is_none());
+    assert_eq!(viewing.round.worker_faulted(), faulted);
+    assert!(matches!(
+        OWNER.get().unwrap().lock().unwrap().state,
+        SessionState::Idle
+    ));
+}
+
+#[test]
 fn lifecycle_fault_preflight_preserves_base_and_hidden_selection() {
     let _guard = crate::lock_process_owner_for_test();
     let base = install_base_selection();

@@ -430,6 +430,7 @@ pub unsafe extern "C" fn vault_custody_verify_address(
         }
         // SAFETY: The native caller owns both immutable borrowed input regions.
         let address = candidate(unsafe { std::slice::from_raw_parts(address, address_len) })?;
+        let _retirement = viewing_api::RetirementOnDrop;
         let unified_selection = native_api::with_owner(|owner| {
             owner.address_claim(handle, Instant::now())?;
             owner.address_unified_selection(handle)
