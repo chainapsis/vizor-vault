@@ -390,48 +390,66 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       );
     }
 
+    // Design app help text: callout, secondary ink, 4-point side inset
+    // (network_gate.dart:113-114, 247).
+    Widget help(String text) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: BalancedText(
+        text,
+        style: context.type.callout.copyWith(
+          color: context.colors.inkSecondary,
+        ),
+      ),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        Column(
-          children: [
-            LayoutBuilder(
-              builder: (context, bounds) {
-                final style = context.type.title2.copyWith(
-                  color: context.colors.ink,
-                );
-                final painter = TextPainter(
-                  text: TextSpan(
-                    text: 'This phone is connected to a network',
-                    style: DefaultTextStyle.of(context).style.merge(style),
-                  ),
-                  textDirection: Directionality.of(context),
-                  textScaler: MediaQuery.textScalerOf(context),
-                )..layout(maxWidth: bounds.maxWidth);
-                final height = painter.height;
-                painter.dispose();
-                return ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: height),
-                  child: Center(
-                    child: BalancedText(
-                      _heading,
-                      textAlign: TextAlign.center,
-                      style: style,
+        // Bottom 10 plus the column's 12 gives the design app's 22-point gap
+        // between the heading group and the first fact
+        // (network_gate.dart:165).
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(
+            children: [
+              LayoutBuilder(
+                builder: (context, bounds) {
+                  final style = context.type.title2.copyWith(
+                    color: context.colors.ink,
+                  );
+                  final painter = TextPainter(
+                    text: TextSpan(
+                      text: 'This phone is connected to a network',
+                      style: DefaultTextStyle.of(context).style.merge(style),
                     ),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 6),
-            BalancedText(
-              ShellCopy.turnOnAirplaneModeBeforeSigning,
-              textAlign: TextAlign.center,
-              style: context.type.callout.copyWith(
-                color: context.colors.inkSecondary,
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                  )..layout(maxWidth: bounds.maxWidth);
+                  final height = painter.height;
+                  painter.dispose();
+                  return ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: height),
+                    child: Center(
+                      child: BalancedText(
+                        _heading,
+                        textAlign: TextAlign.center,
+                        style: style,
+                      ),
+                    ),
+                  );
+                },
               ),
-            ),
-          ],
+              const SizedBox(height: 6),
+              BalancedText(
+                ShellCopy.turnOnAirplaneModeBeforeSigning,
+                textAlign: TextAlign.center,
+                style: context.type.callout.copyWith(
+                  color: context.colors.inkSecondary,
+                ),
+              ),
+            ],
+          ),
         ),
         if (incomplete != null) Note(incomplete),
         if (android)
@@ -462,10 +480,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
             ],
           ),
         if (!android) ...[
-          const Text(ScreenCopy.openControlCenterAdvice),
+          help(ScreenCopy.openControlCenterAdvice),
           if (active.contains(ConnectionWarningCause.locationServicesOn) ||
               observation.locationServices == ConnectionSetting.unknown)
-            const Text(ScreenCopy.locationSettingsAdvice),
+            help(ScreenCopy.locationSettingsAdvice),
         ],
         if (widget.connections.settingsFailure case final failure?)
           Note(controllerMessageText(failure), tone: NoteTone.danger),
