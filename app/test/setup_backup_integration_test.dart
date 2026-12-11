@@ -128,7 +128,7 @@ void main() {
       expect(find.byType(SetupBackupIntroductionScreen), findsOneWidget);
       expect(
         find.text('You can turn this on later in Settings › Unlock method.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         vaultControl(VaultSemanticIds.screenSetupBackupIntroduction),
