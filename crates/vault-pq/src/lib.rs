@@ -5,7 +5,7 @@
 //! of the account to its own post-quantum keys. Spent post-quantum coins can also move
 //! to the account's own transparent or shielded balance.
 //!
-//! Testnet only. Upstream key derivation is provisional and NU8 has no
+//! Testnet only. Upstream key derivation is provisional and NU8 has no Mainnet
 //! activation height, so Mainnet is refused on both the review and the signing
 //! path, and no value of this crate describes Mainnet.
 //!
@@ -45,12 +45,12 @@ use zcash_address::{
 use zcash_primitives::transaction::{
     Transaction,
     fees::zip317::{GRACE_ACTIONS, P2PKH_STANDARD_OUTPUT_SIZE},
-    pq::pczt::{KeyOrigin, ParseError},
+    pq::pczt::{KeyOrigin, KeyTree, Output as PqOutput, ParseError},
     v7::PqTxOut,
 };
 use zcash_protocol::{
     consensus::{BlockHeight, BranchId, NetworkType, NetworkUpgrade, Parameters, TestNetwork},
-    constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID},
+    constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID, testnet},
 };
 use zeroize::{Zeroize as _, Zeroizing};
 use zip32::{AccountId, fingerprint::SeedFingerprint};
@@ -58,8 +58,13 @@ use zip32::{AccountId, fingerprint::SeedFingerprint};
 const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-review/v1\0";
 /// The node's maximum transaction expiry height.
 const MAX_EXPIRY_HEIGHT: u64 = 499_999_999;
-/// The wallet sends this constant; upstream derivation no longer reads it.
-const DERIVATION_VERSION: u8 = 1;
+/// The ZIP that defines the single-key tree this account's keys derive in.
+const ZIP_333: u32 = 333;
+/// How a review shows an output paid to one of the account's own keys. Those keys are
+/// external (ZIP 333 scope 0), and ZIP 374 lets a signer call an output change only
+/// when its key is internal. Showing it as staying in the account, as here, is not
+/// decided; the other choice shows it as a payment to the account's own address.
+const OWN_KEY_OUTPUT_STAYS_IN_ACCOUNT: bool = true;
 /// ZIP-317's fee for one logical action.
 const MARGINAL_FEE: u64 = 5_000;
 /// The logical actions of a post-quantum input: its signed size in 150-byte units.
@@ -485,7 +490,12 @@ fn check_pq_coins(
             sources.push(source);
         }
         let coin = input.coin();
-        let origin = input.key_origin().ok_or(PqError::KeyOrigin)?;
+        // The one key that signs. Another seed's key cannot be signed for here.
+        let mut origins = input.key_origins().values();
+        let origin = match (origins.next(), origins.next()) {
+            (Some(origin), None) => origin,
+            _ => return Err(PqError::KeyOrigin),
+        };
         claims.push(claim(account, origin, *coin.commitment())?);
         input_value = input_value
             .checked_add(coin.value().into_u64())
@@ -505,7 +515,7 @@ fn check_pq_coins(
     }
 
     // Covers the Ironwood bundle too, except what the wallet adds after signing.
-    let messages = signing_messages(pczt, &funding)?;
+    let messages = signing_messages(pczt)?;
     if messages.len() != claims.len() {
         return Err(PqError::InputCount);
     }
@@ -546,6 +556,10 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
         Error::InvalidVersion
         | Error::UnsupportedLockTime
         | Error::UnsupportedBundle
+        | Error::InvalidSapling
+        | Error::InvalidOrchard
+        | Error::InvalidUserAddress
+        | Error::MissingAnchor
         | Error::InvalidLegacy
         | Error::InvalidIronwood
         | Error::InvalidIndex => PqError::Unsupported,
@@ -586,15 +600,20 @@ fn commitment(public_key: &[u8]) -> Result<[u8; 32], PqError> {
 /// Accepts a key origin that names a key this account could derive.
 fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Result<Claim, PqError> {
     let policy = PqKeyPolicy::first_slice();
+    let external = KeyTree::SingleKey {
+        scope: u32::from(PqKeyScope::External.code()),
+    };
     if *origin.seed_fingerprint() != account.seed_fingerprint
+        || origin.coin_type() != testnet::COIN_TYPE
         || origin.account() != u32::from(AccountId::ZERO)
-        || origin.profile() != policy.profile.code()
-        || origin.derivation_version() != DERIVATION_VERSION
+        || origin.tree() != external
+        || origin.scheme() != policy.scheme.code()
+        || origin.mode() != policy.profile.code()
     {
         return Err(PqError::KeyOrigin);
     }
     // A key range excludes its end, so the last index cannot be derived.
-    let index = PqKeyIndex::new(origin.key_index())
+    let index = PqKeyIndex::new(origin.index())
         .filter(|index| *index != PqKeyIndex::MAX)
         .ok_or(PqError::KeyOrigin)?;
     Ok(Claim {
@@ -602,7 +621,6 @@ fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Resul
             network: NetworkType::Test,
             account: AccountId::ZERO,
             policy,
-            // Preflight refuses every other scope.
             scope: PqKeyScope::External,
             index,
         },
@@ -707,8 +725,9 @@ fn outputs(
     for output in pczt.pq_transparent().outputs() {
         let paid = output.txout();
         let ParameterSet::Bonsai = paid.parameters();
-        if let Some(origin) = output.key_origin() {
-            let claim = claim(account, origin, *paid.commitment())?;
+        let own = own_key(account, output)?;
+        let claimed = own.is_some();
+        if let Some(claim) = own {
             // A restored wallet watches barely past its paid keys, so change sent
             // above every spent key could be lost on restore.
             if claim.key.index > highest_spent {
@@ -723,7 +742,7 @@ fn outputs(
                 PqReceiver::new(PqScheme::Bonsai, *paid.commitment()),
             ),
             value: paid.value().into_u64(),
-            claimed_change: output.key_origin().is_some(),
+            claimed_change: claimed && OWN_KEY_OUTPUT_STAYS_IN_ACCOUNT,
             unusual_index: false,
         });
     }
@@ -733,14 +752,31 @@ fn outputs(
     Ok((reviewed, change))
 }
 
-/// Upstream computes each input's digest from the transaction's effects. Declining to
-/// sign inside the callback keeps the signature out of the PCZT.
-fn signing_messages(
-    pczt: &mut Pczt,
-    funding: &[Transaction],
-) -> Result<Vec<SigningMessage>, PqError> {
+/// The origin an output gives for one of this account's keys, if any. ZIP 374 tells a
+/// signer to ignore origins it cannot derive from, so another seed's or another ZIP's are
+/// skipped. Ours must name the very key the output pays; signing then derives it.
+fn own_key(account: &PqAccount, output: &PqOutput) -> Result<Option<Claim>, PqError> {
+    let mut own = None;
+    for (public_key, origin) in output.key_origins() {
+        if *origin.seed_fingerprint() != account.seed_fingerprint
+            || origin.tree().zip_number() != ZIP_333
+        {
+            continue;
+        }
+        if own.is_some() || !output.is_single_key_output_of(public_key) {
+            return Err(PqError::KeyOrigin);
+        }
+        own = Some(claim(account, origin, *output.txout().commitment())?);
+    }
+    Ok(own)
+}
+
+/// Upstream computes each input's digest from the transaction's effects, which commit to
+/// every spent coin. Declining to sign inside the callback keeps the signature out of
+/// the PCZT.
+fn signing_messages(pczt: &mut Pczt) -> Result<Vec<SigningMessage>, PqError> {
     let mut messages = Vec::new();
-    pczt.sign_bonsai(funding, |request| {
+    pczt.sign_bonsai(|request| {
         if request.pq_input() != messages.len() {
             return Err(PqError::Malformed);
         }
@@ -793,7 +829,7 @@ mod upstream_vectors {
     use super::*;
 
     /// Index, public key and commitment for account 0 of the public seed 00..1f, from the
-    /// wallet recovery vectors at zakura-core/wallet-libraries fcfa779f
+    /// wallet recovery vectors at zakura-core/wallet-libraries 03ec5e85
     /// (`librustzcash/zcash_client_backend/src/pq_transparent/bonsai_recovery_vectors.txt`,
     /// regular Bonsai, zpq-blake2-160 0.4.0-rc.2). Testnet and Regtest share these keys.
     const VECTORS: [(u32, &str, &str); 2] = [

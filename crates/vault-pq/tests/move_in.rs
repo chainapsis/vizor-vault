@@ -9,7 +9,7 @@ use vault_protocol::{
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
 use vault_test_host::pq_wallet::{
-    COIN_VALUE, Coin, EXPIRY_HEIGHT, Output, Payment, PqWallet, Receiver, SEND_VALUE,
+    COIN_VALUE, Coin, EXPIRY_HEIGHT, Origin, Output, Payment, PqWallet, Receiver, SEND_VALUE,
 };
 
 const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
@@ -116,11 +116,19 @@ fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     [&bytes[..position], to, &bytes[position + from.len()..]].concat()
 }
 
+/// One more zatoshi of fee in the global, which ZIP 374 states explicitly. It is followed
+/// by no burn, Testnet's coin type, no modifiable flag or proprietary field, and the
+/// transparent bundle.
+fn with_fee_plus_one(pczt: &[u8], fee: u64) -> Vec<u8> {
+    let global = |fee| [varint(fee), vec![0, 1, 0, 0, 1]].concat();
+    replace_once(pczt, &global(fee), &global(fee + 1))
+}
+
 #[test]
 fn every_signature_is_the_one_upstream_makes() {
     let wallet = wallet();
     // The widest request body for each number of inputs.
-    for (count, widest) in [(1u32, 409), (5, 1_113), (20, 3_753)] {
+    for (count, widest) in [(1u32, 430), (5, 1_064), (20, 3_435)] {
         for change in [false, true] {
             let mut payment = wallet.move_in(0).unwrap();
             payment.coins = (0..count)
@@ -141,9 +149,13 @@ fn every_signature_is_the_one_upstream_makes() {
             let inputs = count as usize;
             assert_eq!(review.spend(), PqSpend::MoveIn { inputs });
             assert_eq!(review.input_value(), u64::from(count) * COIN_VALUE);
-            // The wallet pays upstream's conventional fee, the warning boundary.
             assert_eq!(review.fee(), unsigned.fee);
-            assert!(!review.fee_above_standard());
+            // The reference counts one action an ordinary input. ZIP 374 makes an input
+            // 152 bytes, so from two inputs a wallet paying 5,000 for each 150-byte unit
+            // pays one action more, and the review shows that as above the reference.
+            // Only where the outputs already count as much (two inputs with change) is
+            // it not.
+            assert_eq!(review.fee_above_standard(), count > 1);
 
             let signatures = signed(&request).unwrap();
             let (upstream, transaction) = wallet.sign_coins_itself(&unsigned).unwrap();
@@ -178,6 +190,7 @@ fn a_move_in_is_reviewed_as_staying_in_the_account() {
     // One more zatoshi of fee, out of the change.
     let of = |value| [varint(value), P2PKH.to_vec()].concat();
     let pczt = replace_once(&unsigned.pczt, &of(SEND_VALUE), &of(SEND_VALUE - 1));
+    let pczt = with_fee_plus_one(&pczt, unsigned.fee);
     let review = accept(&request(&pczt));
     assert_eq!(review.fee(), unsigned.fee + 1);
     assert!(review.fee_above_standard());
@@ -325,16 +338,23 @@ fn nothing_pays_anyone_else() {
 #[test]
 fn a_false_claim_is_shown_and_never_signed() {
     let wallet = wallet();
-    for key in [
-        other_wallet().commitment(0).unwrap(),
-        wallet.commitment(1).unwrap(),
-    ] {
+    // Our origin, for a key that is not the one it derives.
+    let other = other_wallet();
+    for (paid, key) in [(&other, 0), (&wallet, 1)] {
         let mut payment = wallet.move_in(1).unwrap();
-        payment.outputs[0].to = Receiver::PqTransparent(key);
+        payment.outputs[0].to = Receiver::PqTransparent(paid.commitment(key).unwrap());
+        payment.outputs[0].origin = Some(Origin {
+            public_key: paid.origin(key).unwrap().public_key,
+            ..wallet.origin(0).unwrap()
+        });
         let request = export(&payment);
         assert!(accept(&request).outputs()[0].is_claimed_change());
         assert_eq!(signed(&request).unwrap_err(), PqError::NotOwned);
     }
+    // Our origin for a key the output does not pay is refused at review.
+    let mut payment = wallet.move_in(1).unwrap();
+    payment.outputs[0].to = Receiver::PqTransparent(wallet.commitment(1).unwrap());
+    assert_eq!(refusal(&payment), PqError::KeyOrigin);
 }
 
 #[test]
@@ -533,14 +553,7 @@ fn other_networks_accounts_and_expiries_are_refused() {
     let mut of_mainnet = payment;
     of_mainnet.mainnet = true;
     assert_eq!(refusal(&of_mainnet), PqError::WrongNetwork);
-    // Regtest differs from Testnet only in the PCZT's network byte.
     let expiry = varint(EXPIRY_HEIGHT.into());
-    let global = |network| [&expiry[..], &[1, 0, 0, network]].concat();
-    let regtest = replace_once(&pczt, &global(1), &global(2));
-    assert_eq!(
-        refusal_for(testnet, &request(&regtest)),
-        PqError::WrongNetwork
-    );
 
     let other = PqAccount {
         commitment: AccountCommitment::new([8; 32]),

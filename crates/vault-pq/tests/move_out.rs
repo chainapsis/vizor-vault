@@ -119,6 +119,14 @@ fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     [&bytes[..at], to, &bytes[at + from.len()..]].concat()
 }
 
+/// One more zatoshi of fee in the global, which ZIP 374 states explicitly. It is followed
+/// by no burn, Testnet's coin type, no modifiable flag or proprietary field, and the
+/// transparent bundle.
+fn with_fee_plus_one(pczt: &[u8], fee: u64) -> Vec<u8> {
+    let global = |fee| [varint(fee), vec![0, 1, 0, 0, 1]].concat();
+    replace_once(pczt, &global(fee), &global(fee + 1))
+}
+
 /// The wallet's own shielding, and where its PCZT states the address it pays. The other
 /// fields of the action are at fixed distances from there.
 fn shielding() -> (Unsigned, usize) {
@@ -358,6 +366,7 @@ fn shielding_beside_other_outputs_is_reviewed_in_full() {
     assert!(!shown.fee_above_standard());
     let of = |value| [varint(value), vec![25, 0x76, 0xa9, 20]].concat();
     let pczt = replace_once(&unsigned.pczt, &of(SEND_VALUE), &of(SEND_VALUE - 1));
+    let pczt = with_fee_plus_one(&pczt, unsigned.fee);
     let shown = accept(&request(&pczt, &unsigned.funding));
     assert_eq!(shown.fee(), unsigned.fee + 1);
     assert!(shown.fee_above_standard());

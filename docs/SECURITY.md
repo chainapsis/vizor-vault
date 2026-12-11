@@ -1084,7 +1084,9 @@ account data names a post-quantum key, so ownership needs the seed, and opening
 the seed before the review would mean authenticating twice. Instead:
 
 - Review runs every check that needs no seed. An output that carries a key
-  origin is the host's claim that the account owns it. Every output is shown
+  origin for this account's seed is the host's claim that the account owns it.
+  Review requires that origin's key to be the one the output pays, and ignores
+  origins of other seeds or derivation ZIPs, as ZIP 374 asks. Every output is shown
   with its full address and amount, claimed or not; none is hidden or summed
   into change. A claimed one is labeled as returning to the account, never as
   verified.
@@ -1095,7 +1097,8 @@ the seed before the review would mean authenticating twice. Instead:
 - Signing, after authentication, repeats every check, requires the same hash,
   and re-derives the key of every spent post-quantum coin and of every claimed
   output. One false claim refuses the request before any signature exists, with
-  `PqTransparentNotOwned` (`33`), so the screen can name the cause.
+  `PqTransparentNotOwned` (`33`), so the screen can name the cause. A claim whose
+  origin names a key the output does not pay is refused at review instead.
 
 So no signature exists for a review that showed a false label. A host can make the
 user approve a request that is then refused; it cannot make the vault sign one whose

@@ -340,10 +340,10 @@ in the same role, so a request takes the round's native route and a response is
 refused as a round response is.
 
 Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:pczt bstr,
-6:funding [bstr]}`. `pczt` is an unsigned version 4 PCZT of at most 8 KiB. For a
-payment, `funding` holds the consensus-encoded transactions that created the spent
-coins, of at most 56 KiB each: every one once, in the order in which the inputs first
-spend from them. For a move-in it is empty. Every key is required.
+6:funding [bstr]}`. `pczt` is an unsigned ZIP 374 version 3 PCZT of at most 8 KiB.
+For a payment, `funding` holds the consensus-encoded transactions that created the spent coins, of
+at most 56 KiB each: every one once, in the order in which the inputs first spend
+from them. For a move-in it is empty. Every key is required.
 
 A wallet may empty the `scriptSig` of every input of a funding transaction. Its
 transaction ID still proves what it created, because a version 7 ID covers no
@@ -372,16 +372,20 @@ Review refuses, without the seed, and signing refuses again:
 - Mainnet, in the envelope, the selected account or the PCZT; any other account;
 - any other input count or funding, inputs of both kinds, any bundle but a payment's
   Ironwood bundle, a proprietary or unknown field, a transparent or post-quantum
-  signature, a lock time, a non-final sequence, a nonstandard script, more than 16
+  signature, a lock time, a ZIP 233 amount, a modifiable flag, a post-quantum
+  output's user address or more than four key origins on one, a non-final sequence,
+  a nonstandard script, more than 16
   outputs counting two for an Ironwood bundle, or a zero transparent or post-quantum
   output;
 - an encoding that differs from upstream's own encoding of the parsed PCZT;
 - a null or repeated outpoint, or a post-quantum coin that its funding transaction
   does not contain;
-- a post-quantum input whose key origin is missing, or names another seed, an account or
-  key scope other than 0, another profile or a derivation version other than 1;
-- an output whose key origin fails the same checks, or whose key index is above
-  every spent key's;
+- a post-quantum input without exactly one key origin, or whose origin names another
+  seed, a ZIP other than 333, a coin type other than Testnet's, an account or scope
+  other than 0, or a scheme or mode other than regular Bonsai;
+- an output origin for this account's seed under ZIP 333 that fails the same checks,
+  names a key the output does not pay, or has a key index above every spent key's.
+  ZIP 374 has a signer ignore origins of other seeds or ZIPs, so review does;
 - a transparent output with BIP 32 derivations, unless the request is a payment and
   the output has exactly one, which proves the address the account's own as a
   move-in's input is proven below;

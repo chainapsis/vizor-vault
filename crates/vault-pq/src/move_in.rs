@@ -132,12 +132,13 @@ impl Authorization for Effects {
 fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
     // Nothing is shielded, so the fee is all that the coins hold beyond the outputs.
     let fee = ZatBalance::from(pczt.fee().map_err(|_| PqError::Amounts)?);
+    // Preflight refuses a lock time and a ZIP 233 amount, so both are zero here.
     let mut fields = V7Fields::default();
     fields.value_deltas.transparent = fee;
     fields.value_deltas.fee = -fee;
     let effects = TransactionData::<Effects>::from_parts_v7_with_pq(
         BranchId::Nu8,
-        0, // lock time; parsing refuses any other
+        0, // lock time
         pczt.expiry_height(),
         pczt.transparent()
             .extract_effects()
@@ -168,7 +169,7 @@ fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
         .collect()
 }
 
-// zakura-transparent 7.0.0-alpha.5 AccountPrivKey wraps bip32 0.6.0
+// zakura-transparent 7.0.0-alpha.8 AccountPrivKey wraps bip32 0.6.0
 // ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>, the same inline layout that
 // vault-store's InlineKeySlot audits for 5.4.0: no allocation, reference or
 // nested destructor. A dependency that adds one must fail compilation here,

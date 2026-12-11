@@ -12,11 +12,11 @@ license.workspace = true
 # revision is the one the workspace patches in; a different one would not unify.
 [dependencies]
 # The account's Orchard viewing key, which opens Ironwood notes. zakura-core/common; MIT OR Apache-2.0.
-orchard = { package = "zakura-orchard", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false, features = ["backend-halo2", "wallet"] }
-# PCZT version 4 parsing and PQ signature digests. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "fcfa779fc76788932586cfc5e6d4b44ba12c0760", default-features = false, features = ["v3"] }
+orchard = { package = "zakura-orchard", version = "=7.0.0-alpha.8", git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1", default-features = false, features = ["backend-halo2", "wallet"] }
+# ZIP 374 PCZT version 3 parsing and PQ signature digests. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
+pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "03ec5e85f21878f7fd43977be93e6fcf0972119c", default-features = false, features = ["v3"] }
 # Provisional Bonsai key derivation and signing. Unpublished at this revision. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "fcfa779fc76788932586cfc5e6d4b44ba12c0760", default-features = false }
+zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "03ec5e85f21878f7fd43977be93e6fcf0972119c", default-features = false }
 # ECDSA signing of ordinary inputs, with the key types that upstream derives. rust-bitcoin; CC0-1.0.
 secp256k1 = "=0.33.1"
 # Seed owner required by the signer's interface; clears on drop. Apache-2.0 OR MIT.
@@ -26,17 +26,17 @@ sha2 = "=0.10.9"
 # Error type derives. MIT OR Apache-2.0.
 thiserror = "2"
 # Transparent scripts, PQ bodies and Bonsai verification. zakura-core/common; MIT OR Apache-2.0.
-transparent = { package = "zakura-transparent", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false, features = ["transparent-inputs"] }
+transparent = { package = "zakura-transparent", version = "=7.0.0-alpha.8", git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1", default-features = false, features = ["transparent-inputs"] }
 # QR wire messages, digests and bounds. This workspace.
 vault-protocol = { path = "../vault-protocol" }
 # PQ receiver and transparent address encoding. zakura-core/common; MIT OR Apache-2.0.
-zcash_address = { package = "zakura-address", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false, features = ["std"] }
+zcash_address = { package = "zakura-address", version = "=7.0.0-alpha.8", git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1", default-features = false, features = ["std"] }
 # Trial decryption of Ironwood outputs. zakura-core/common; MIT OR Apache-2.0.
-zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false }
+zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.0-alpha.8", git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1", default-features = false }
 # Funding transaction parsing and PQ coin types. zakura-core/common; MIT OR Apache-2.0.
-zcash_primitives = { package = "zakura-primitives", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false, features = ["transparent-inputs", "backend-halo2"] }
+zcash_primitives = { package = "zakura-primitives", version = "=7.0.0-alpha.8", git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1", default-features = false, features = ["transparent-inputs", "backend-halo2"] }
 # Network parameters and consensus branches. zakura-core/common; MIT OR Apache-2.0.
-zcash_protocol = { package = "zakura-protocol", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false, features = ["std"] }
+zcash_protocol = { package = "zakura-protocol", version = "=7.0.0-alpha.8", git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1", default-features = false, features = ["std"] }
 # ZIP-32 account ids and seed fingerprints. zcash/zip32; MIT OR Apache-2.0.
 zip32 = { version = "=0.2.1", default-features = false }
 # Clears owned signature and payload buffers on drop. RustCrypto; Apache-2.0 OR MIT.

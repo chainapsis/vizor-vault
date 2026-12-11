@@ -106,6 +106,14 @@ fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     [&bytes[..position], to, &bytes[position + from.len()..]].concat()
 }
 
+/// One more zatoshi of fee in the global, which ZIP 374 states explicitly. It is followed
+/// by no burn, Testnet's coin type, no modifiable flag or proprietary field, and the
+/// transparent bundle.
+fn with_fee_plus_one(pczt: &[u8], fee: u64) -> Vec<u8> {
+    let global = |fee| [varint(fee), vec![0, 1, 0, 0, 1]].concat();
+    replace_once(pczt, &global(fee), &global(fee + 1))
+}
+
 #[test]
 fn up_to_three_coins_are_signed_together() {
     let wallet = wallet();
@@ -160,6 +168,7 @@ fn the_fee_warning_starts_above_what_the_wallet_pays() {
         let unsigned = wallet.build(&payment).unwrap();
         let change = COIN_VALUE * count as u64 - SEND_VALUE - unsigned.fee;
         let pczt = replace_once(&unsigned.pczt, &varint(change), &varint(change - 1));
+        let pczt = with_fee_plus_one(&pczt, unsigned.fee);
         let dearer = accept(&request(&pczt, &unsigned.funding));
         assert_eq!(dearer.fee(), unsigned.fee + 1);
         assert!(dearer.fee_above_standard(), "{count}");
