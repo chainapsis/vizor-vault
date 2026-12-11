@@ -480,16 +480,18 @@ uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
 /* Quantum-Safe receive address of the selected vault: Testnet post-quantum
  * key 0, derived from the seed on every call. Pass the 80-byte protected record
  * of a fresh read with purpose 5 and clear it after the call; that read allows
- * one call with its record before its deadline, and any later read withdraws
- * it. A hidden vault derives with its native passphrase context. Refusals, in
- * order: 1 null or wrong length, 32 setting off, 7 not Testnet, 4 network
- * switch pending, 14 no selected vault, 3 no such unused read of this record,
- * 1 invalid record, 3 record of another vault or
- * selection changed before derivation, 8 derivation failed; after derivation,
- * 15 Lock or selection changed, 32 setting changed. 9 internal, 10 display
- * limit. Success is UTF-8 JSON {ok, kind "pqReceiveAddress", network
- * "testnet", address, frame {size, modules}}. Rust stores nothing and writes
- * no log event. Free the result. */
+ * one call with its record before its deadline and in the same session, and any
+ * later read, Lock or other vault withdraws it. Every call after the length
+ * check uses it up, refused or not. A hidden vault derives with its native
+ * passphrase context. Refusals, in order: 1 null or wrong length, 3 no such
+ * unused read of this record in this session, 32 setting off, 7 not Testnet,
+ * 4 network switch pending, 14 no selected vault, 1 invalid record, 3 record of
+ * another vault or selection changed before derivation, 11 record not of
+ * Testnet, 8 derivation failed; after derivation, 15 Lock or selection changed,
+ * 32 setting changed. 9 internal, 10 display limit. Success is UTF-8 JSON {ok,
+ * kind "pqReceiveAddress", network "testnet", address, frame {size, modules}}.
+ * Until the call, Rust keeps only that read's grant with a SHA-256 of the
+ * record; it writes no log event. Free the result. */
 VaultNativeFinishResult vault_custody_pq_receive_address(const uint8_t *payload, size_t len);
 /* The selected vault's account QR with its Quantum storage keys: the account
  * export of vault_custody_export_finish kind 1, plus Testnet post-quantum keys 0
@@ -500,8 +502,8 @@ VaultNativeFinishResult vault_custody_pq_receive_address(const uint8_t *payload,
  * those of vault_custody_pq_receive_address, and 3 if the viewing export fails
  * after derivation. Success is the UTF-8 account display JSON of
  * vault_custody_render_account with "quantumStorage":true, which only a QR
- * carrying key 23 has. Rust stores nothing and writes no log event. Free the
- * result. */
+ * carrying key 23 has. Rust keeps only the read's grant, as for the address,
+ * and writes no log event. Free the result. */
 VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.

@@ -250,6 +250,8 @@ impl WalletTransitionGate {
     }
 
     pub(crate) fn invalidate_pending(&mut self) -> RetiredWalletAdmissions {
+        // A reveal grant goes with the read token it was made under.
+        crate::pq_transparent_api::withdraw_reveal_grant();
         let gate = &mut self.0;
         gate.epoch = gate.epoch.saturating_add(1);
         gate.busy = false;
