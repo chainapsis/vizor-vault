@@ -141,6 +141,7 @@ enum IOSVaultAvatar: String, CaseIterable {
 /// App-wide presentation preferences that contain no wallet identity or name.
 final class IOSVaultPresentationStore: IOSOneTimeAddressVerificationPreferenceStoring {
   private let directory: URL
+  private let themeAfterRename: () throws -> Void
   private let oneTimeFault: (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void
   private var autoLockURL: URL { directory.appendingPathComponent("auto-lock.v1") }
   private var appThemeURL: URL { directory.appendingPathComponent("app-theme.v1") }
@@ -152,8 +153,10 @@ final class IOSVaultPresentationStore: IOSOneTimeAddressVerificationPreferenceSt
   private static let oneTimePending = Data("VZOTPND1".utf8)
 
   init(directory: URL,
+       themeAfterRename: @escaping () throws -> Void = {},
        oneTimeFault: @escaping (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void = { _ in }) {
     self.directory = directory
+    self.themeAfterRename = themeAfterRename
     self.oneTimeFault = oneTimeFault
   }
 
@@ -191,7 +194,7 @@ final class IOSVaultPresentationStore: IOSOneTimeAddressVerificationPreferenceSt
   }
 
   func writeAppTheme(_ theme: AppTheme) throws {
-    try write(appThemeURL, bytes: Data([1, theme.storedValue]))
+    try write(appThemeURL, bytes: Data([1, theme.storedValue]), afterRename: themeAfterRename)
     guard try readAppTheme() == theme else { throw IOSPresentationFailure.storage }
   }
 

@@ -41,16 +41,24 @@ final class AppThemePreferences {
   init(store: IOSVaultPresentationStore = .forApp()) { self.store = store }
 
   func read() throws -> AppTheme {
-    try store.readAppTheme()
+    precondition(Thread.isMainThread)
+    let observed = try store.readAppTheme()
+    for window in windows.allObjects { window.overrideUserInterfaceStyle = observed.interfaceStyle }
+    return observed
   }
 
   @discardableResult
   func write(_ theme: AppTheme) throws -> AppTheme {
     precondition(Thread.isMainThread)
-    try store.writeAppTheme(theme)
-    let observed = try read()
-    for window in windows.allObjects { window.overrideUserInterfaceStyle = observed.interfaceStyle }
-    return observed
+    do {
+      try store.writeAppTheme(theme)
+      return try read()
+    } catch {
+      // Rename can commit before sync/readback fails. Apply only an observed
+      // stored value, while preserving the original unsuccessful-write reply.
+      _ = try? read()
+      throw error
+    }
   }
 
   func register(_ window: UIWindow) {

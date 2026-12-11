@@ -5,6 +5,40 @@ import Flutter
 
 @MainActor
 final class AppThemePreferencesTests: XCTestCase {
+  func testSuccessfulChannelReadReconcilesWindowsAfterTheSceneReadFailed() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: path) }
+    try Data([0]).write(to: path)
+    let store = IOSVaultPresentationStore(directory: path)
+    let preference = AppThemePreferences(store: store)
+    let window = UIWindow()
+    preference.register(window)
+    XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
+
+    try FileManager.default.removeItem(at: path)
+    try store.writeAppTheme(.dark)
+    let messenger = ThemeTestMessenger()
+    preference.bind(messenger: messenger)
+    XCTAssertEqual(messenger.call("appAppearanceRead", arguments: ["version": 1])?.first, 0)
+    XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
+  }
+
+  func testFailedWriteAfterRenameReconcilesTheCommittedValueBeforeReplying() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path, themeAfterRename: {
+      throw IOSPresentationFailure.storage
+    })
+    let preference = AppThemePreferences(store: store)
+    let window = UIWindow()
+    preference.register(window)
+    let messenger = ThemeTestMessenger()
+    preference.bind(messenger: messenger)
+    XCTAssertEqual(messenger.call("appAppearanceWrite", arguments: ["version": 1, "theme": "dark"])?.first, 1)
+    XCTAssertEqual(try store.readAppTheme(), .dark)
+    XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
+  }
+
   func testDedicatedChannelValidatesOnlyThePublicEnum() throws {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: path) }
