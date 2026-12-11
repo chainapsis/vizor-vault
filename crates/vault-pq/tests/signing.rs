@@ -463,6 +463,12 @@ fn expiry_is_bounded() {
     for height in [TESTNET_NU8, 499_999_999] {
         assert_eq!(accept(&expiring(height)).expiry_height(), height);
     }
+    // Too large for the 32-bit field: upstream's parser cannot read it.
+    let oversized = replace_once(&unsigned.pczt, &varint(EXPIRY_HEIGHT), &varint(1u64 << 32));
+    assert_eq!(
+        refusal_for(account(), &request(&oversized, &unsigned.funding[0])),
+        PqError::Malformed
+    );
 }
 
 #[test]
