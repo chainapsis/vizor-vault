@@ -3920,7 +3920,7 @@ final class AppFlowUITests: XCTestCase {
     )
     DarwinSignal.post("com.keplr.vizor.vault.presentation-e2e.manual-brightness")
     wait(for: [brightnessApplied.expectation], timeout: 10)
-    finishResponseToHome()
+    tap(identifier: "vault.account_export.hide")
     waitForNamedHome()
 
     revealAccountQr(credential: .pin("123456"))
