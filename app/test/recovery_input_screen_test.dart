@@ -400,7 +400,7 @@ void main() {
   });
 
   testWidgets(
-    'existing app-wide cover gates admission and synchronously retires active input',
+    'existing app-wide cover conceals the exact restore draft and token until release',
     (tester) async {
       final (flow, native) = await restoreFlow();
       final input = InputActor();
@@ -421,12 +421,173 @@ void main() {
       final field = tester.widget<VaultSecretTextField>(
         find.byType(VaultSecretTextField),
       );
-      field.controller.replaceRecoveryPrefix('ab');
-      credentials.covers.add(const PrivacyCover(2, 1, PrivacyState.empty));
-      expect(field.controller.isEmpty, isTrue);
+      field.controller.replaceRecoveryPrefix(recoveryDictionary[0]);
+      field.onSubmitted!();
       await tester.pump();
-      expect(native.cancellations, 1);
-      expect(find.byType(VaultSecretTextField), findsNothing);
+      field.controller.replaceRecoveryPrefix('ab');
+      const next = PrivacyCover(2, 1, PrivacyState.empty);
+      credentials.covers.add(next);
+      expect(field.controller.isEmpty, isFalse);
+      await tester.pump();
+      expect(native.cancellations, 0);
+      expect(input.cancelled, isEmpty);
+      expect(find.byType(VaultSecretTextField).hitTestable(), findsNothing);
+      await privacy.acknowledgeFrame(next);
+      await tester.pump();
+      final resumed = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      expect(resumed.controller, same(field.controller));
+      expect(resumed.controller.length, 2);
+      expect(resumed.label, 'Word 2');
+      expect(input.begins, hasLength(1));
+      for (var i = 1; i < 24; i++) {
+        final current = tester.widget<VaultSecretTextField>(
+          find.byType(VaultSecretTextField),
+        );
+        current.controller.replaceRecoveryPrefix(recoveryDictionary[i]);
+        current.onSubmitted!();
+        await tester.pump();
+      }
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('vault.recovery.input.continue')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('vault.recovery.input.continue')),
+      );
+      await tester.pump();
+      expect(input.submissions, 1);
+      expect(input.adopted, hasLength(48));
+      expect(input.adopted.take(4), [0, 0, 0, 1]);
+      input.submitReply.complete(RecoveryInputSubmit.accepted);
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final background in [false, true]) {
+    testWidgets(
+      'restore prefix survives transient inactivity; actual background=$background',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final (flow, native) = await restoreFlow();
+        final input = InputActor();
+        addTearDown(flow.dispose);
+        await mount(tester, flow, input);
+        final field = tester.widget<VaultSecretTextField>(
+          find.byType(VaultSecretTextField),
+        );
+        field.controller.replaceRecoveryPrefix(recoveryDictionary[0]);
+        field.onSubmitted!();
+        await tester.pump();
+        field.controller.replaceRecoveryPrefix('abil');
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+        expect(field.controller.length, 4);
+        expect(find.byType(VaultSecretTextField).hitTestable(), findsNothing);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(native.cancellations, 0);
+        expect(input.cancelled, isEmpty);
+        if (background) {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.paused,
+          );
+          await tester.pump();
+          expect(field.controller.isEmpty, isTrue);
+          expect(native.cancellations, 1);
+          expect(input.cancelled, hasLength(1));
+        }
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        if (!background) {
+          final resumed = tester.widget<VaultSecretTextField>(
+            find.byType(VaultSecretTextField),
+          );
+          expect(resumed.controller, same(field.controller));
+          expect(resumed.controller.length, 4);
+          expect(resumed.label, 'Word 2');
+          expect(input.begins, hasLength(1));
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final lock in [false, true]) {
+    testWidgets(
+      'restore input retires when native ${lock ? 'selection retires' : 'cleanup is unavailable'}',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final (flow, native) = await restoreFlow();
+        final input = InputActor();
+        final credentials = CredentialOperationActor();
+        final privacy = PrivacyCoverController(credentials, clearInput: () {});
+        addTearDown(() async {
+          flow.dispose();
+          privacy.dispose();
+          await credentials.dispose();
+        });
+        const initial = PrivacyCover(1, 1, PrivacyState.empty);
+        credentials.covers.add(initial);
+        await privacy.acknowledgeFrame(initial);
+        await mount(tester, flow, input, privacy: privacy);
+        final field = tester.widget<VaultSecretTextField>(
+          find.byType(VaultSecretTextField),
+        );
+        field.controller.replaceRecoveryPrefix('ab');
+        credentials.covers.add(
+          PrivacyCover(
+            2,
+            lock ? 2 : 1,
+            lock ? PrivacyState.empty : PrivacyState.unavailable,
+          ),
+        );
+        expect(field.controller.isEmpty, isTrue);
+        await tester.pump();
+        expect(native.cancellations, 1);
+        expect(input.cancelled, hasLength(1));
+        expect(find.byType(VaultSecretTextField), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
+    'a pending restore-input admission stays usable after a transient interval',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final (flow, native) = await restoreFlow();
+      final input = InputActor()..beginReply = Completer<CredentialToken>();
+      addTearDown(flow.dispose);
+      await mount(tester, flow, input);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      input.beginReply!.complete(
+        CredentialToken.parse(Uint8List(32)..fillRange(0, 32, 7))!,
+      );
+      await tester.pump();
+      expect(input.cancelled, isEmpty);
+      expect(native.cancellations, 0);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      expect(input.begins, hasLength(1));
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.enterText('ab');
+      await tester.pump();
+      final field = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      expect(field.controller.length, 2);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

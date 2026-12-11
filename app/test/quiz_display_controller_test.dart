@@ -23,6 +23,93 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
+  for (final choose in [false, true]) {
+    test(
+      'native inactive before the cover event suspends Q without cancelling or replay; choose=$choose',
+      () async {
+        final native = QuizDisplayActor();
+        if (choose) {
+          native.heldAnswer = Completer<QuizDisplayReply>();
+        } else {
+          native.heldAdvance = Completer<QuizDisplayReply>();
+        }
+        final suspended = <SetupFlowSnapshot>[];
+        final quiz = QuizDisplayController(
+          client: native,
+          initial: quizFrame(),
+          isCurrent: () => true,
+          cancelNative: native.cancel,
+          onFailure: (_) async => fail('Unexpected failure'),
+          onComplete: (_) => fail('Not terminal'),
+          onSuspended: (frame) async => suspended.add(frame),
+        );
+        final first = quiz.run();
+        if (choose) await first;
+        final pending = choose ? quiz.choose(1) : first;
+        (choose ? native.heldAnswer! : native.heldAdvance!).complete(
+          const QuizDisplayRejected(WordDisplayFailureCode.inactive),
+        );
+        await pending;
+        await flush();
+        expect(native.cancellations, 0);
+        expect(quiz.choices, isNull);
+        expect(suspended, hasLength(1));
+        expect(native.advances, 1);
+        expect(native.answers, choose ? 1 : 0);
+        quiz.dispose();
+        await native.dispose();
+      },
+    );
+  }
+
+  for (final continued in [false, true]) {
+    test(
+      'W handoff joins both receipts and preserves its suspended parent; continued=$continued',
+      () async {
+        final native = QuizDisplayActor()
+          ..holdTerminal = true
+          ..heldRelease = Completer<QuizDisplayReply>();
+        final words = WordDisplayController(
+          native,
+          WordDisplayRequest.setup('b' * 64, 7, 10),
+          cancelNative: native.cancel,
+          isCurrent: () => true,
+        );
+        final running = words.run();
+        await flush();
+        final payload = words.words!;
+        var joined = false;
+        final handoff = words.releaseForQuiz(native);
+        final assertion = expectLater(
+          handoff,
+          throwsA(isA<SetupDisplaySuspended>()),
+        );
+        handoff.then<void>(
+          (_) => joined = true,
+          onError: (Object _) => joined = true,
+        );
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        native.end(
+          continued ? WordDisplayEnd.continued : WordDisplayEnd.suspended,
+        );
+        await flush();
+        expect(joined, isFalse);
+        native.heldRelease!.complete(
+          continued
+              ? const SetupWordsRetired(false)
+              : const QuizDisplayRejected(WordDisplayFailureCode.staleRead),
+        );
+        await assertion;
+        await running;
+        expect(payload.disposed, isTrue);
+        expect(native.cancellations, 0);
+        expect(native.releases, 1);
+        words.dispose();
+        await native.dispose();
+      },
+    );
+  }
+
   for (final order in [true, false]) {
     test(
       'W joins both actual wiped exchange Futures, terminal first=$order',
@@ -376,9 +463,10 @@ void main() {
   });
 
   testWidgets(
-    'cover during feedback retires choices and cancels without another read',
+    'cover during feedback disposes choices and suspends without replaying the answer',
     (tester) async {
       final native = QuizDisplayActor();
+      final suspended = <SetupFlowSnapshot>[];
       final quiz = QuizDisplayController(
         client: native,
         initial: quizFrame(),
@@ -386,6 +474,7 @@ void main() {
         cancelNative: native.cancel,
         onFailure: (_) async {},
         onComplete: (_) => fail('covered terminal'),
+        onSuspended: (frame) async => suspended.add(frame),
       );
       await quiz.run();
       final owner = quiz.choices!;
@@ -394,12 +483,86 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(owner.disposed, isTrue);
       expect(quiz.selected, isNull);
-      expect(native.cancellations, 1);
+      expect(native.cancellations, 0);
       expect(native.advances, 1);
+      expect(native.answers, 1);
+      expect(suspended.single.revision, quizFrame().revision);
       quiz.dispose();
       await native.dispose();
     },
   );
+
+  testWidgets(
+    'transient resume waits for an accepted in-flight answer without replay',
+    (tester) async {
+      final native = QuizDisplayActor()
+        ..heldAnswer = Completer<QuizDisplayReply>();
+      final suspended = <SetupFlowSnapshot>[];
+      final quiz = QuizDisplayController(
+        client: native,
+        initial: quizFrame(),
+        isCurrent: () => true,
+        cancelNative: native.cancel,
+        onFailure: (_) async => fail('Unexpected failure'),
+        onComplete: (_) => fail('Not terminal'),
+        onSuspended: (frame) async => suspended.add(frame),
+      );
+      await quiz.run();
+      final owner = quiz.choices!;
+      final answer = quiz.choose(1);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(owner.disposed, isTrue);
+      expect(suspended, isEmpty);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      native.heldAnswer!.complete(const QuizAnswered(QuizFeedback.wrong, 2));
+      await answer;
+      await tester.pump(const Duration(seconds: 1));
+      expect(suspended, hasLength(1));
+      expect(native.answers, 1);
+      expect(native.advances, 1);
+      expect(native.cancellations, 0);
+      expect(quiz.choices, isNull);
+      expect(quiz.canChoose, isFalse);
+      quiz.dispose();
+      await native.dispose();
+    },
+  );
+
+  for (final background in [false, true]) {
+    testWidgets(
+      'late one-use choices after transient are disposed; background=$background',
+      (tester) async {
+        final native = QuizDisplayActor()
+          ..heldAdvance = Completer<QuizDisplayReply>();
+        final suspended = <SetupFlowSnapshot>[];
+        final quiz = QuizDisplayController(
+          client: native,
+          initial: quizFrame(),
+          isCurrent: () => true,
+          cancelNative: native.cancel,
+          onFailure: (_) async => fail('Unexpected failure'),
+          onComplete: (_) => fail('Not terminal'),
+          onSuspended: (frame) async => suspended.add(frame),
+        );
+        final run = quiz.run();
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        if (background) {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        }
+        final late = publicQuizChoices(quizFrame());
+        native.heldAdvance!.complete(late);
+        await run;
+        await tester.pump();
+        expect(late.choices.disposed, isTrue);
+        expect(quiz.choices, isNull);
+        expect(native.advances, 1);
+        expect(native.cancellations, background ? 1 : 0);
+        expect(suspended, hasLength(background ? 0 : 1));
+        quiz.dispose();
+        await native.dispose();
+      },
+    );
+  }
 
   for (final exhausted in [true, false]) {
     testWidgets(

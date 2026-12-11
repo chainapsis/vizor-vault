@@ -2482,6 +2482,24 @@ final class VaultTests: XCTestCase {
   func testSetupCreateCredentialsReturnDetachedPublicIntroductionBeforeWordReveal() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false)
   }
+  func testTransientCoverResumesCreatedWordsWithFreshOneUseDisplayAndSameParent() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, transientResume: "words")
+  }
+  func testResumedWordsReadBeforeReadyReproducesCoverHeldRejection() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, transientResume: "wordsHeld")
+  }
+  func testResumedQuizReadBeforeReadyReproducesCoverHeldRejection() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, transientResume: "quizHeld")
+  }
+  func testTransientCoverDuringBackupIntroductionKeepsCreatedWordsUntilReveal() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, transientResume: "introduction")
+  }
+  func testTransientCoverResumesQuizAfterAcceptedAnswerWithoutReplayingIt() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, transientResume: "quizAnswer")
+  }
+  func testQueuedQuizActionsAfterTransientCoverRejectOnlyExactSuspendedFrameAsInactive() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false, transientResume: "quizUnanswered")
+  }
 
   func testGlobalCoverCaptureRetiresCreatedWordBorrowAndExactSetupParentWithoutQuiz() throws {
     try checkSetupCreatePublicIntroduction(interruptBackup: false, captureWords: true)
@@ -2640,7 +2658,18 @@ final class VaultTests: XCTestCase {
 
   private func checkSetupCreatePublicIntroduction(interruptBackup: Bool, captureWords: Bool = false,
                                                 quizInterruption: String? = nil,
-                                                quizReadFailure: IOSVaultFailure? = nil) throws {
+                                                quizReadFailure: IOSVaultFailure? = nil,
+                                                transientResume: String? = nil) throws {
+    // Like preparedBridgePhrase, join the real test host before binding the
+    // process-global Rust privacy owner; a cold attach supersedes this fixture.
+    let attached = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { NativeBridge.shared.testPrivacyPeerAttached }
+    }, evaluatedWith: nil)
+    wait(for: [attached], timeout: 8)
+    guard onMainValue({ NativeBridge.shared.testPrivacyPeerAttached }) else { throw IOSVaultFailure.inactive }
+    let bound = expectation(description: "setup fixture joins application privacyAttach main turn")
+    DispatchQueue.main.async { bound.fulfill() }
+    wait(for: [bound], timeout: 8)
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
@@ -2696,6 +2725,17 @@ final class VaultTests: XCTestCase {
     }, evaluatedWith: nil)
     wait(for: [released], timeout: 2)
     onMain { XCTAssertFalse(presenter.view.accessibilityElementsHidden) }
+    if transientResume == "introduction" {
+      onMain {
+        messenger.automaticPrivacyReady = false
+        bridge.willResignActive()
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        bridge.didBecomeActive()
+        messenger.automaticPrivacyReady = true
+        NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+        XCTAssertFalse(bridge.requiresPrivacyCover)
+      }
+    }
     if interruptBackup {
       let terminated = expectation(description: "Idle acknowledged Backup receives exact terminal delivery")
       var receipt: [String: Any]?
@@ -2733,7 +2773,8 @@ final class VaultTests: XCTestCase {
       XCTAssertNil(presenter.presentedViewController)
       XCTAssertTrue(recovery.testPublicBackupDetached)
       messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) { value in
-        XCTAssertEqual((value as? [String: Any])?["reason"] as? String, captureWords ? "capture" : "continued")
+        XCTAssertEqual((value as? [String: Any])?["reason"] as? String,
+          captureWords ? "capture" : ["words", "wordsHeld"].contains(transientResume) ? "suspended" : "continued")
         XCTAssertEqual((value as? [String: Any])?["cleanup"] as? String, "settled")
         observed.fulfill()
       }
@@ -2745,6 +2786,62 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [read], timeout: 8)
+    if transientResume == "words" || transientResume == "wordsHeld" {
+      let ended = expectation(description: "Resumed setup still needs exact cancellation cleanup")
+      let freshEnded = expectation(description: "Fresh one-use words borrow closes")
+      var parentTerminal = false
+      let ticket = try XCTUnwrap(coordinator.storageGate.currentOwner?.privateWork?.ticket)
+      onMain {
+        messenger.call("awaitSetupTermination", arguments: owner) { _ in parentTerminal = true; ended.fulfill() }
+        messenger.automaticPrivacyReady = false
+        bridge.willResignActive()
+        XCTAssertEqual(vault_work_retirement(ticket), 0)
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        bridge.didBecomeActive()
+      }
+      wait(for: [observed], timeout: 8)
+      XCTAssertFalse(parentTerminal)
+      let fresh = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow",
+        wordFields.merging(["action": "resumeDisplay"]) { _, new in new }) as? [String: Any])
+      XCTAssertEqual(fresh["phase"] as? String, "wordsReady")
+      XCTAssertEqual((fresh["generation"] as? NSNumber)?.int64Value, (begun["generation"] as? NSNumber)?.int64Value)
+      XCTAssertGreaterThan((fresh["revision"] as? NSNumber)?.int64Value ?? 0, 4)
+      let fields = owner.merging(["revision": try XCTUnwrap(fresh["revision"])]) { _, new in new }
+      let freshRead = expectation(description: "Fresh native word borrow follows visual release")
+      onMain {
+        if transientResume == "wordsHeld" {
+          XCTAssertTrue(bridge.requiresPrivacyCover)
+          messenger.wordCall("wordDisplay.setup.consume", arguments: fields) { value in
+            XCTAssertEqual((value as? [String: Any])?["code"] as? String, "inactive")
+            XCTAssertNil((value as? [String: Any])?["words"])
+          }
+        }
+        messenger.automaticPrivacyReady = true
+        if transientResume == "wordsHeld", let tuple = messenger.privacyTuple {
+          XCTAssertEqual(messenger.privacyReady(tuple)?["status"] as? String, "released")
+        } else { NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+        XCTAssertFalse(bridge.requiresPrivacyCover)
+        messenger.wordCall("wordDisplay.setup.consume", arguments: wordFields) { value in
+          XCTAssertEqual((value as? [String: Any])?["code"] as? String, "staleRead")
+        }
+        messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: fields) { value in
+          XCTAssertEqual((value as? [String: Any])?["cleanup"] as? String, "settled")
+          freshEnded.fulfill()
+        }
+        messenger.wordCall("wordDisplay.setup.consume", arguments: fields) { value in
+          var result = value as? [String: Any]
+          XCTAssertEqual(result?["status"] as? String, "words")
+          XCTAssertEqual((result?["words"] as? [String])?.count, 24)
+          result?.removeAll(); freshRead.fulfill()
+        }
+      }
+      wait(for: [freshRead], timeout: 8)
+      _ = bridgeCall(messenger, "cancelSetupFlow", owner)
+      wait(for: [ended, freshEnded], timeout: 8)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+      return
+    }
     if captureWords {
       let terminated = expectation(description: "Captured W drains its exact Setup draft")
       var terminal: [String: Any]?
@@ -2852,6 +2949,71 @@ final class VaultTests: XCTestCase {
     var choices = try XCTUnwrap(quizCall("wordDisplay.setup.advance", readFields))
     XCTAssertEqual(choices["status"] as? String, "choices")
     XCTAssertEqual((choices["choices"] as? [String])?.count, 5)
+    if transientResume == "quizAnswer" || transientResume == "quizUnanswered" || transientResume == "quizHeld" {
+      let priorOptions = Set((choices["choices"] as? [String]) ?? [])
+      choices.removeAll()
+      var expectedRound = 1, tries = 3
+      if transientResume == "quizAnswer" {
+        let answered = try XCTUnwrap(quizCall("quizDisplay.setup.choose",
+          readFields.merging(["slot": 1]) { _, new in new }))
+        expectedRound = answered["feedback"] as? String == "correct" ? 2 : 1
+        tries = try XCTUnwrap(answered["triesLeft"] as? Int)
+      }
+      let ticket = try XCTUnwrap(coordinator.storageGate.currentOwner?.privateWork?.ticket)
+      onMain {
+        messenger.automaticPrivacyReady = false
+        bridge.willResignActive()
+        XCTAssertEqual(vault_work_retirement(ticket), 0)
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        bridge.didBecomeActive()
+      }
+      XCTAssertNil(parentResult)
+      for method in ["quizDisplay.setup.choose", "wordDisplay.setup.advance"] {
+        let fields = method == "quizDisplay.setup.choose" ? readFields.merging(["slot": 1]) { _, new in new } : readFields
+        XCTAssertEqual(quizCall(method, fields)?["code"] as? String, "inactive")
+        for foreign: [String: Any] in [
+          fields.merging(["id": String(repeating: "b", count: 64)]) { _, new in new },
+          fields.merging(["generation": (try XCTUnwrap(fields["generation"] as? NSNumber)).int64Value + 1]) { _, new in new },
+          fields.merging(["revision": (try XCTUnwrap(fields["revision"] as? NSNumber)).int64Value - 1]) { _, new in new },
+          fields.merging(["round": 2]) { _, new in new }
+        ] {
+          XCTAssertEqual(quizCall(method, foreign)?["code"] as? String, "staleRead")
+        }
+      }
+      let fresh = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow",
+        owner.merging(["revision": try XCTUnwrap(frame["revision"]), "action": "resumeDisplay"]) { _, new in new }) as? [String: Any])
+      XCTAssertEqual(fresh["phase"] as? String, "quizReady")
+      XCTAssertEqual(fresh["round"] as? Int, expectedRound)
+      XCTAssertEqual(fresh["triesLeft"] as? Int, tries)
+      XCTAssertGreaterThan((fresh["revision"] as? NSNumber)?.int64Value ?? 0,
+        (frame["revision"] as? NSNumber)?.int64Value ?? 0)
+      let fields = owner.merging(["revision": try XCTUnwrap(fresh["revision"]), "round": expectedRound]) { _, new in new }
+      if transientResume == "quizHeld" {
+        XCTAssertTrue(onMainValue { bridge.requiresPrivacyCover })
+        let early = quizCall("wordDisplay.setup.advance", fields)
+        XCTAssertEqual(early?["code"] as? String, "inactive")
+        XCTAssertNil(early?["choices"])
+      }
+      onMain {
+        messenger.automaticPrivacyReady = true
+        if transientResume == "quizHeld", let tuple = messenger.privacyTuple {
+          XCTAssertEqual(messenger.privacyReady(tuple)?["status"] as? String, "released")
+        } else { NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+        XCTAssertFalse(bridge.requiresPrivacyCover)
+      }
+      XCTAssertEqual(quizCall("quizDisplay.setup.choose", readFields.merging(["slot": 1]) { _, new in new })?["code"] as? String, "staleRead")
+      var next = try XCTUnwrap(quizCall("wordDisplay.setup.advance", fields))
+      XCTAssertEqual(next["status"] as? String, "choices")
+      if expectedRound == 1 {
+        XCTAssertTrue(Set((next["choices"] as? [String]) ?? []) == priorOptions)
+      }
+      next.removeAll()
+      _ = bridgeCall(messenger, "cancelSetupFlow", owner)
+      wait(for: [parentEnded], timeout: 8)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
+      return
+    }
     choices.removeAll()
     let malformed = quizCall("wordDisplay.setup.advance", readFields.merging(["unknown": true]) { _, new in new })
     XCTAssertEqual(malformed?["code"] as? String, "invalidRequest")

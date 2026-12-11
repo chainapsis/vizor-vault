@@ -37,7 +37,7 @@ struct Work {
 
 /// Fault bit for a cleanup result that names no known work.
 pub(super) const UNATTRIBUTED: u32 = 1;
-/// Bounds leaked registrations; each kind admits one owner at a time today.
+/// Bounds registrations across parent operations and their input/display owners.
 const MAX_PENDING: usize = 16;
 
 #[derive(Default)]

@@ -637,6 +637,16 @@ impl VaultDraft {
         self.origin == VaultDraftOrigin::Created && self.quiz.verified()
     }
 
+    pub fn resume_backup_quiz(
+        &mut self,
+        generation: u64,
+    ) -> Result<BackupQuizSnapshot, VaultError> {
+        self.validate_quiz_origin()?;
+        let words = self.material.word_indices()?;
+        self.quiz
+            .resume(&words, generation, Self::quiz_random_sample)
+    }
+
     pub fn complete_backup_quiz(self) -> Result<VaultMaterial, VaultError> {
         if !self.backup_quiz_verified() {
             return Err(VaultError::InvalidConfirmation);
