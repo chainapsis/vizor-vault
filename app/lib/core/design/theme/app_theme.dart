@@ -46,6 +46,9 @@ abstract final class AppColors {
   static const darkSecondary = VizorNeutral.p600Dark;
   static const darkBorder = VizorNeutral.p150Dark;
   static const darkControlOutline = Color(0xFF858686);
+
+  /// A QR plate a step below white, so it doesn't glare on a dark page.
+  static const darkQrPlate = VizorNeutral.p100Light;
   static const lightGround = VizorNeutral.p50Light;
   static const lightBase = VizorNeutral.p0Light;
   static const lightRaised = VizorNeutral.p100Light;
@@ -350,6 +353,11 @@ extension AppThemeContext on BuildContext {
   Color get warningMark => Theme.of(this).brightness == Brightness.dark
       ? AppColors.warning
       : AppColors.lightWarning;
+
+  /// The plate under QR modules: white in light mode, a step below in dark.
+  Color get qrPlate => Theme.of(this).brightness == Brightness.dark
+      ? AppColors.darkQrPlate
+      : AppColors.lightBase;
 
   /// The crimson seal: hold-to-sign progress and the Signed locally seal only.
   Color get seal => Theme.of(this).brightness == Brightness.dark
