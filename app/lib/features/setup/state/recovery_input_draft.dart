@@ -110,7 +110,8 @@ final class RecoveryInputDraft extends ChangeNotifier {
     return RecoveryWordsPayload(bytes);
   }
 
-  void retire() {
+  /// Erase owned input immediately; a departing build can skip repaint notice.
+  void retire({bool notify = true}) {
     if (_retired) return;
     _retired = true;
     _indices.fillRange(0, _indices.length, 0);
@@ -119,7 +120,7 @@ final class RecoveryInputDraft extends ChangeNotifier {
     _prefix.removeListener(_prefixChanged);
     _prefix.dispose();
     invalidPrefix = false;
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   @override

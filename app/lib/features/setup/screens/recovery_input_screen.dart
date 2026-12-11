@@ -183,8 +183,24 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.flow.addListener(_flowChanged);
     _unregister = widget.registerRetirement?.call(_retire);
     _unregisterProgress = widget.registerProgress?.call(() => _draft.count > 0);
+  }
+
+  @override
+  void didUpdateWidget(RecoveryInputScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.flow, widget.flow)) {
+      oldWidget.flow.removeListener(_flowChanged);
+      widget.flow.addListener(_flowChanged);
+      // This element is rebuilding; the old sheet must not be dirtied mid-build.
+      _retire(notify: false);
+    }
+  }
+
+  void _flowChanged() {
+    if (mounted && !_current) _retire();
   }
 
   @override
@@ -262,11 +278,11 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     }
   }
 
-  void _retire() {
+  void _retire({bool notify = true}) {
     if (_retired) return;
     _retired = true;
     _viewEntered = false;
-    _draft.retire();
+    _draft.retire(notify: notify);
     _dismissEntered();
     _focus.unfocus();
     _token?.dispose();
@@ -277,12 +293,15 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       // The setup flow's cancellation owns the terminal cleanup verdict.
       unawaited(_client.cancel(binding).catchError((Object _) {}));
     }
-    if (mounted) setState(() {});
+    if (mounted && notify) setState(() {});
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!_current) return;
+    if (!_current) {
+      _retire();
+      return;
+    }
     if (state == AppLifecycleState.inactive) {
       _inactive = true;
       _conceal();
@@ -425,6 +444,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
 
   @override
   void dispose() {
+    widget.flow.removeListener(_flowChanged);
     _unregister?.call();
     _unregisterProgress?.call();
     _privacy?.removeListener(_privacyChanged);
