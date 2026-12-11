@@ -40,6 +40,28 @@ class PqTransparentSigningSettingsTest {
         assertFalse(presentation.readExperimental(oneTime))
     }
 
+    @Test fun aFailedStartupPublicationIsRetriedBeforeTheNextRequest() {
+        var nativeStatus = 9
+        val stored = object : ExperimentalPreferenceStore {
+            override fun read() = true
+            override fun begin() = Unit
+            override fun write(enabled: Boolean) = true
+            override fun commit() = PresentationCommitDurability.CONFIRMED
+        }
+        val postQuantum = ExperimentalSettings(stored, AndroidRustAdmission(), { true },
+            VaultFailureCode.PQ_TRANSPARENT_SIGNING_SETTING_UNAVAILABLE) { publications += it; nativeStatus }
+        val oneTime = ExperimentalSettings(stored, AndroidRustAdmission(), { true },
+            VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE) { 0 }
+        // Startup: the stored ON cannot reach Rust, so Rust stays OFF.
+        assertFalse(postQuantum.bootstrap())
+        assertEquals(listOf(1), publications)
+        // The next request publishes it again instead of waiting for a settings read.
+        nativeStatus = 0
+        assertTrue(experimentalSettingsAdmitStart(oneTime, postQuantum))
+        assertEquals(listOf(1, 1), publications)
+        assertTrue(postQuantum.read())
+    }
+
     @Test fun eachPendingMarkerBlocksOnlyItsOwnSetting() {
         presentation.beginExperimentalMutation(pq)
         assertEquals("VZPQSGP1", Files.readAllBytes(directory.resolve("pq-transparent-signing.pending")).decodeToString())

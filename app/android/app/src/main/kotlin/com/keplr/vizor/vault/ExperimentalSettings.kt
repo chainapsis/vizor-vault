@@ -74,3 +74,13 @@ internal class ExperimentalSettings(
 
     private fun fail(): Nothing = throw VaultFailure(unavailableCode)
 }
+
+/**
+ * Whether a request may start. Each setting whose publication failed is published again
+ * first, as on iOS. Only the one-time setting has to be known: until the post-quantum
+ * setting reaches Rust, Rust keeps it off and refuses post-quantum requests itself.
+ */
+internal fun experimentalSettingsAdmitStart(oneTime: ExperimentalSettings, postQuantum: ExperimentalSettings): Boolean {
+    postQuantum.bootstrap()
+    return oneTime.bootstrap()
+}
