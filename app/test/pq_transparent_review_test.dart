@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -42,12 +44,16 @@ Map<String, dynamic> _output(
   'claimed_change': claimed,
 };
 
-/// The JSON that Rust's post-quantum projection writes.
+/// The JSON that Rust's post-quantum projection writes. The response geometry is
+/// the one Rust projects for these requests; see the reviews Rust pins in
+/// fixtures/mobile/pq-transparent-reviews.json.
 Map<String, dynamic> _review({
   String kind = 'pq_transparent',
   List<Map<String, dynamic>>? outputs,
   bool feeAboveStandard = false,
   bool changeIndexUnusual = false,
+  int canonicalBytes = 7890,
+  int fragmentCount = 14,
 }) {
   final shown =
       outputs ??
@@ -78,8 +84,8 @@ Map<String, dynamic> _review({
     'final_round': true,
     'review_binding': '53' * 32,
     'projected_response_geometry': {
-      'canonical_bytes': 7890,
-      'fragment_count': 20,
+      'canonical_bytes': canonicalBytes,
+      'fragment_count': fragmentCount,
       'max_qr_side': null,
       'qr_payload_bytes': null,
     },
@@ -125,6 +131,8 @@ Map<String, dynamic> _review({
 /// Ordinary coins to the account's post-quantum key, with transparent change.
 Map<String, dynamic> _moveIn() => _review(
   kind: 'pq_move_in',
+  canonicalBytes: 211,
+  fragmentCount: 1,
   outputs: [
     _output('transparent_change', _payee, _sent),
     _output('pq_transparent', _change, _returned, claimed: true),
@@ -169,6 +177,40 @@ final class _AllowedCamera implements CameraPermissionClient {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('every review Rust shows parses as its own kind of request', () {
+    // fixtures/mobile/pq-transparent-reviews.json is written and pinned by
+    // vault-mobile's round_api::pq_tests::the_review_fixture_is_what_rust_shows.
+    final fixture = jsonDecode(
+      File('../fixtures/mobile/pq-transparent-reviews.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(fixture['schema'], 'vizor.pq-transparent-reviews.v1');
+    final cases = fixture['cases'] as Map<String, dynamic>;
+    expect(
+      cases.keys,
+      unorderedEquals(['payment', 'move_in', 'move_out', 'shielding']),
+    );
+    for (final MapEntry(:key, :value) in cases.entries) {
+      final review = NativeSigningRoundReview.fromNative(
+        value as Map<String, dynamic>,
+        expectedBinding: value['review_binding'] as String,
+      );
+      final request = review.pqTransparent!;
+      expect(
+        review.purpose,
+        NativeSigningRoundPurpose.pqTransparent,
+        reason: key,
+      );
+      expect(request.isMoveIn, key == 'move_in', reason: key);
+      expect(
+        request.isMoveOut,
+        key == 'move_out' || key == 'shielding',
+        reason: key,
+      );
+      expect(request.isShielding, key == 'shielding', reason: key);
+      expect(request.isMove, key != 'payment', reason: key);
+    }
+  });
 
   test('a post-quantum member is its own kind of review', () {
     final review = _parse(_review());

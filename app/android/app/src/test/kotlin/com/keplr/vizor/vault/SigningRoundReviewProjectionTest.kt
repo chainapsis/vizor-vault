@@ -162,7 +162,9 @@ class SigningRoundReviewProjectionTest {
         )
         val review = projection(1) + mapOf(
             "purpose" to "payment", "content" to content,
-            "projected_response_geometry" to mapOf("canonical_bytes" to 7_890, "fragment_count" to 20,
+            // The geometry Rust projects for a one-coin payment, as pinned in
+            // fixtures/mobile/pq-transparent-reviews.json.
+            "projected_response_geometry" to mapOf("canonical_bytes" to 7_890, "fragment_count" to 14,
                 "max_qr_side" to null, "qr_payload_bytes" to null),
         )
         assertTrue(valid(review))

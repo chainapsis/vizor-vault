@@ -1206,3 +1206,56 @@ fn one_scan_collects_one_kind_of_request() {
     assert!(frame(begun.scan, &round).is_err());
     assert_retired();
 }
+
+/// Hex fields that each build draws afresh: the request digests and the binding.
+const VOLATILE_REVIEW_FIELDS: [&str; 3] = [
+    "manifest_digest",
+    "projected_prefix_digest",
+    "review_binding",
+];
+
+/// The review JSON of one good request of each kind, as Rust shows it to native
+/// code and Flutter, with the fields each build draws afresh replaced by fixed hex.
+/// fixtures/mobile/pq-transparent-reviews.json pins it; native and Flutter tests read
+/// it instead of hand-written reviews. Rewrite it with
+/// VAULT_WRITE_PQ_REVIEW_FIXTURE=1 cargo test --locked -p vault-mobile
+/// round_api::pq_tests::the_review_fixture_is_what_rust_shows -- --exact.
+#[test]
+fn the_review_fixture_is_what_rust_shows() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_testnet();
+    enable(true);
+    let mut cases = serde_json::Map::new();
+    for ((name, unsigned), id) in ["payment", "move_in", "move_out", "shielding"]
+        .into_iter()
+        .zip(each_kind())
+        .zip(0x61u8..)
+    {
+        let reviewed = review(&request(id, &unsigned)).unwrap();
+        let (mut shown, _) = reviewed.shown().unwrap();
+        assert_eq!(
+            crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+            VaultNativeStatus::Ok
+        );
+        for (field, byte) in VOLATILE_REVIEW_FIELDS.into_iter().zip([0x52u8, 0x53, 0x54]) {
+            assert!(shown[field].is_string(), "{name} {field}");
+            shown[field] = Value::String(hex::encode([byte; 32]));
+        }
+        cases.insert(name.to_owned(), shown);
+    }
+    let fixture = serde_json::json!({
+        "schema": "vizor.pq-transparent-reviews.v1",
+        "volatile": VOLATILE_REVIEW_FIELDS,
+        "cases": cases,
+    });
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mobile/pq-transparent-reviews.json"
+    );
+    let text = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+    if std::env::var_os("VAULT_WRITE_PQ_REVIEW_FIXTURE").is_some() {
+        std::fs::write(path, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    assert_retired();
+}

@@ -1041,8 +1041,10 @@ final class SharedSpendTests: XCTestCase {
         "roundCount": 1, "first_ordinal": 0, "end_ordinal": 1,
         "expected_prefix_digest": NSNull(), "projected_prefix_digest": digest,
         "final_round": true, "review_binding": IOSSharedSpendBytes.hex(fixture.binding),
+        // The geometry Rust projects for a one-coin payment, as pinned in
+        // fixtures/mobile/pq-transparent-reviews.json.
         "projected_response_geometry": [
-          "canonical_bytes": 7_890, "fragment_count": 20,
+          "canonical_bytes": 7_890, "fragment_count": 14,
           "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
         ] as [String: Any],
         "content": content,
