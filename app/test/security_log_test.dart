@@ -244,6 +244,55 @@ void main() {
       (session, SecurityEventKind.network),
     ]);
   });
+  test('a network that goes away and comes back while the extra-word vault is open is recorded in the standard log once', () async {
+    final client = RecordingSecurityLog();
+    final signals = SecurityLogSignals(client);
+    const offline = ConnectionObservation.networkPath(
+      NetworkConnectionStatus.notDetected,
+    );
+    const wifi = ConnectionObservation.networkPath(
+      NetworkConnectionStatus.detected,
+      {ConnectionInterface.wifi},
+    );
+    const cellular = ConnectionObservation.networkPath(
+      NetworkConnectionStatus.detected,
+      {ConnectionInterface.cellular},
+    );
+    signals.observe(wifi, session: session);
+    signals.observe(wifi, session: session, hidden: true);
+    signals.observe(offline, session: session, hidden: true);
+    signals.observe(cellular, session: session, hidden: true);
+    // Back outside Home first: the standard vault records it at its next Home observation.
+    signals.observe(cellular, session: session, eligible: false);
+    signals.observe(cellular, session: session);
+    signals.observe(cellular, session: session);
+    await Future<void>.delayed(Duration.zero);
+    // Standard, then twice in the extra-word vault, then once more in the standard log.
+    expect(
+      client.signals,
+      List.filled(4, (session, SecurityEventKind.network)),
+    );
+  });
+  test('a network that goes away while the extra-word vault is open is not recorded on return', () async {
+    final client = RecordingSecurityLog();
+    final signals = SecurityLogSignals(client);
+    const offline = ConnectionObservation.networkPath(
+      NetworkConnectionStatus.notDetected,
+    );
+    const wifi = ConnectionObservation.networkPath(
+      NetworkConnectionStatus.detected,
+      {ConnectionInterface.wifi},
+    );
+    signals.observe(wifi, session: session);
+    signals.observe(wifi, session: session, hidden: true);
+    signals.observe(offline, session: session, hidden: true);
+    signals.observe(offline, session: session);
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      client.signals,
+      List.filled(2, (session, SecurityEventKind.network)),
+    );
+  });
   test('Settings observations wait for Home and an identical observation belongs to the new selection', () async {
     final client = RecordingSecurityLog();
     final signals = SecurityLogSignals(client);

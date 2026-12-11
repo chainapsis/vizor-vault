@@ -1269,7 +1269,9 @@ rows are not carried over. Native admission and delivery recheck exact
 selection, context and foreground.
 Flutter may submit only the network-detected and ignored kinds with its
 session; native code originates critical-action events. Unknown observations
-are never inferred.
+are never inferred. A network that appears while an extra-word vault is open,
+including one that goes away and comes back, is recorded once in the standard
+vault's log at its next Home observation after return.
 
 Logging uses a bounded serial queue and never blocks signing/setup/settings.
 Corrupt or unreadable logs are unavailable, not empty. Removal fences queued
