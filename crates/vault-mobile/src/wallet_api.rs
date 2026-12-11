@@ -1851,6 +1851,8 @@ mod tests {
             for archetype in 0..VAULT_NAME_ARCHETYPES.len() {
                 let name = vault_persona_name(adjective, archetype);
                 assert!(name.is_ascii());
+                // Every ASCII byte is one extended grapheme cluster.
+                assert!(name.len() <= 20, "{name:?}");
                 assert!(is_valid_wallet_name(&name));
                 assert!(!name.chars().any(char::is_control));
                 assert!(names.insert(name));
