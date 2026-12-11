@@ -2547,12 +2547,8 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun protectedCustodyFault(intent: Intent, code: VaultFailureCode): Boolean {
-        // Its fresh read shares custody faults, but its 11 means "not Testnet", not custody.
-        if (intent is Intent.PqReveal) {
-            return code == VaultFailureCode.CUSTODY_MISSING || code == VaultFailureCode.CUSTODY_CORRUPT
-        }
         val freshRead = intent is Intent.RoundSign || intent is Intent.PhraseReveal ||
-            intent is Intent.PassphraseOpen
+            intent is Intent.PassphraseOpen || intent is Intent.PqReveal
         return freshRead && code in setOf(
             VaultFailureCode.CUSTODY_MISSING,
             VaultFailureCode.CUSTODY_CORRUPT,

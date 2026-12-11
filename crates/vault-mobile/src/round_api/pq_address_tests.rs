@@ -156,9 +156,11 @@ fn mainnet_is_refused() {
         Err(VaultNativeStatus::PqTransparentSigningDisabled)
     );
     enable(true);
+    // Not a custody signal: an ordinary read's 11 means its record is bound to
+    // another network, while this only means Mainnet is selected.
     assert_eq!(
         address(&selection.payload),
-        Err(VaultNativeStatus::NetworkMismatch)
+        Err(VaultNativeStatus::Unavailable)
     );
     // The seed owner refuses Mainnet material too.
     let identity = selection.material.process_viewing_identity().unwrap();

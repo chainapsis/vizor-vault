@@ -3885,12 +3885,9 @@ final class IOSVaultCoordinator {
     let performsFreshProtectedRead: Bool
     switch intent {
     case .read(.signingRoundFinish),
-         .read(.phrase), .read(.viewingInstall), .read(.passphrase):
+         .read(.phrase), .read(.viewingInstall), .read(.passphrase),
+         .read(.pqReceiveAddress), .read(.pqAccountQr):
       performsFreshProtectedRead = true
-    case .read(.pqReceiveAddress), .read(.pqAccountQr):
-      // Its network refusal only means Mainnet is selected, and comes before
-      // Rust reads the record. Only a damaged record ends viewing.
-      return [.custodyMissing, .custodyCorrupt].contains(failure)
     case .exportAccount(let owner):
       performsFreshProtectedRead = owner.kind == .account
     default:

@@ -117,7 +117,9 @@ fn authorized_read(
     VaultNativeStatus,
 > {
     let claim = POLICY.capture(true)?;
-    require_testnet(selected_network())?;
+    // Mainnet selected is no custody signal, unlike a record bound to another
+    // network (11 from the read below), so it is reported as unavailable.
+    require_testnet(selected_network()).map_err(|_| VaultNativeStatus::Unavailable)?;
     let authorization = {
         let viewing = viewing_api::healthy_lock()?;
         viewing_api::selected_authorization_claim(&viewing, viewing.generation)?

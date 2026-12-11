@@ -1812,8 +1812,10 @@ class VaultCoordinatorTest {
             f.success()
             assertEquals(code, result.failureCode())
             assertEquals(1, read.closes)
-            // "Not Testnet" (11) is a setting refusal, not custody; only custody faults lock.
-            assertEquals(code == VaultFailureCode.CUSTODY_CORRUPT, !f.native.viewingReady)
+            // Rust reports Mainnet selected as unavailable. Like any fresh read, custody
+            // faults and a record bound to another network (11) end viewing.
+            assertEquals(code == VaultFailureCode.CUSTODY_CORRUPT || code == VaultFailureCode.NETWORK_MISMATCH,
+                !f.native.viewingReady)
             assertFalse(f.coordinator.isBusy)
             assertFalse(f.coordinator.hasCleanupFault)
         }
@@ -1980,9 +1982,10 @@ class VaultCoordinatorTest {
             f.success()
             assertEquals(code, result.failureCode())
             assertEquals(1, read.closes)
-            // "Not Testnet" (11) is a setting refusal, not custody; only custody faults lock.
-            assertEquals(code == VaultFailureCode.CUSTODY_CORRUPT || code == VaultFailureCode.CUSTODY_MISSING,
-                !f.native.viewingReady)
+            // Rust reports Mainnet selected as unavailable. Like any fresh read, custody
+            // faults and a record bound to another network (11) end viewing.
+            assertEquals(code == VaultFailureCode.CUSTODY_CORRUPT || code == VaultFailureCode.CUSTODY_MISSING ||
+                code == VaultFailureCode.NETWORK_MISMATCH, !f.native.viewingReady)
             assertFalse(f.coordinator.isBusy)
             assertFalse(f.coordinator.hasCleanupFault)
         }

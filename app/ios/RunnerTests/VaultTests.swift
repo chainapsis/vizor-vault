@@ -7290,7 +7290,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testQuantumSafeAddressRefusalsKeepTheirCodesAndNeverEndViewing() throws {
+  func testQuantumSafeAddressRefusalsKeepTheirCodesAndOnlyCustodySignalsEndViewing() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -7300,7 +7300,6 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     let cases: [(UInt32, IOSVaultFailure, String)] = [
       (32, .pqTransparentSigningDisabled, "pq_transparent_signing_disabled"),
-      (11, .networkMismatch, "vault_network_mismatch"),
       (3, .bindingMismatch, "vault_binding_mismatch"),
       (15, .unavailable, "vault_unavailable"),
       (14, .unavailable, "vault_unavailable"),
@@ -7322,6 +7321,14 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.viewingInvalidations, 0,
       "A Quantum-Safe refusal is not a custody fault and must not end viewing")
     XCTAssertEqual(sessions.viewingStatus(), 0)
+    // Like any fresh read, a record bound to another network ends viewing. Rust
+    // reports Mainnet selected as unavailable instead.
+    sessions.pqReceiveAddressOverride = {
+      VaultNativeFinishResult(status: 11, response: VaultMobileBuffer(data: nil, len: 0))
+    }
+    XCTAssertNil(revealQuantumSafe(coordinator, expected: .networkMismatch))
+    XCTAssertEqual(IOSVaultFailure.networkMismatch.channelCode, "vault_network_mismatch")
+    XCTAssertEqual(sessions.viewingInvalidations, 1)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
@@ -7342,7 +7349,8 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(0), 0)
     XCTAssertNil(revealQuantumSafe(coordinator, expected: .pqTransparentSigningDisabled))
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(1), 0)
-    XCTAssertNil(revealQuantumSafe(coordinator, expected: .networkMismatch))
+    // Rust reports Mainnet selected as unavailable, which is no custody signal.
+    XCTAssertNil(revealQuantumSafe(coordinator, expected: .unavailable))
     XCTAssertEqual(sessions.viewingInvalidations, 0)
     XCTAssertEqual(sessions.viewingStatus(), 0, "Mainnet refusal keeps the vault's viewing context")
 
@@ -7488,7 +7496,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testQuantumSafeAccountRefusalsKeepTheirCodesAndNeverEndViewing() throws {
+  func testQuantumSafeAccountRefusalsKeepTheirCodesAndOnlyCustodySignalsEndViewing() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -7498,7 +7506,6 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     let cases: [(UInt32, IOSVaultFailure, String)] = [
       (32, .pqTransparentSigningDisabled, "pq_transparent_signing_disabled"),
-      (11, .networkMismatch, "vault_network_mismatch"),
       (3, .bindingMismatch, "vault_binding_mismatch"),
       (15, .unavailable, "vault_unavailable"),
       (14, .unavailable, "vault_unavailable"),
@@ -7520,6 +7527,14 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.viewingInvalidations, 0,
       "A Quantum storage refusal is not a custody fault and must not end viewing")
     XCTAssertEqual(sessions.viewingStatus(), 0)
+    // Like any fresh read, a record bound to another network ends viewing. Rust
+    // reports Mainnet selected as unavailable instead.
+    sessions.pqAccountQrOverride = {
+      VaultNativeFinishResult(status: 11, response: VaultMobileBuffer(data: nil, len: 0))
+    }
+    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .networkMismatch))
+    XCTAssertEqual(IOSVaultFailure.networkMismatch.channelCode, "vault_network_mismatch")
+    XCTAssertEqual(sessions.viewingInvalidations, 1)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
@@ -7540,7 +7555,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(0), 0)
     XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .pqTransparentSigningDisabled))
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(1), 0)
-    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .networkMismatch))
+    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .unavailable))
     XCTAssertEqual(sessions.viewingInvalidations, 0)
     XCTAssertEqual(sessions.viewingStatus(), 0, "Mainnet refusal keeps the vault's viewing context")
 

@@ -206,7 +206,7 @@ fn mainnet_is_refused() {
     enable(true);
     assert_eq!(
         account_qr(&selection.payload),
-        Err(VaultNativeStatus::NetworkMismatch)
+        Err(VaultNativeStatus::Unavailable)
     );
     // The seed owner refuses Mainnet material too.
     let identity = selection.material.process_viewing_identity().unwrap();

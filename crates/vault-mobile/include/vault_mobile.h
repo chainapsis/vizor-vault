@@ -482,7 +482,7 @@ uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
  * of a fresh read with purpose 5 and clear it after the call; that read allows
  * one call with its record before its deadline, and any later read withdraws
  * it. A hidden vault derives with its native passphrase context. Refusals, in
- * order: 1 null or wrong length, 32 setting off, 11 not Testnet, 4 network
+ * order: 1 null or wrong length, 32 setting off, 7 not Testnet, 4 network
  * switch pending, 14 no selected vault, 3 no such unused read of this record,
  * 1 invalid record, 3 record of another vault or
  * selection changed before derivation, 8 derivation failed; after derivation,
