@@ -232,8 +232,72 @@ void main() {
       expect(app.walletPresentationEpoch, epoch);
       expect(find.byType(SecurityLogEntry), findsNothing);
       expect(find.text('Signed request'), findsNothing);
+      // Reopening the extra-word vault is a new context: the old rows never return.
+      passphrase.selected = WalletContextKind.passphrase;
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityLogEntry), findsNothing);
     },
   );
+  testWidgets(
+    'a log opened over Settings leaves when its vault context changes',
+    (tester) async {
+      final log = RecordingSecurityLog()
+        ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
+      final signer = VaultController(CustodyObservationNative());
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final passphrase = PassphraseFake(sessions: vault.sessions)
+        ..selected = WalletContextKind.passphrase;
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        passphraseService: passphrase,
+        securityLogService: log,
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      app.selectSection(AppSection.settings);
+      await mount(tester, SettingsScreen(controller: app));
+      await tester.ensureVisible(find.text('Security log'));
+      await tester.tap(find.text('Security log'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityLogScreen), findsOneWidget);
+      passphrase.selected = WalletContextKind.base;
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityLogScreen), findsNothing);
+      expect(find.byType(SettingsScreen), findsOneWidget);
+    },
+  );
+  testWidgets('a brief inactive state keeps the rows of the same open vault', (
+    tester,
+  ) async {
+    final log = _ReadTrackingSecurityLog()
+      ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
+    final app = await opened(log: log);
+    await mount(
+      tester,
+      SecurityLogScreen(
+        controller: app,
+        session: app.securityLogSession!,
+        epoch: app.walletPresentationEpoch,
+        client: log,
+      ),
+    );
+    expect(find.byType(SecurityLogEntry), findsOneWidget);
+    // Control Center, a system dialog or the app-switch gesture.
+    app.setActive(false);
+    await tester.pump();
+    expect(find.byType(SecurityLogEntry), findsNothing);
+    app.setActive(true);
+    await tester.pumpAndSettle();
+    expect(find.byType(SecurityLogEntry), findsOneWidget);
+    expect(find.text('Signed request'), findsOneWidget);
+  });
   testWidgets('lock hides a loaded log and rejects late reads', (tester) async {
     final log = RecordingSecurityLog()
       ..pendingRead = Completer<List<SecurityLogEvent>>();

@@ -891,6 +891,8 @@ class AppController extends ChangeNotifier {
         }.contains(command);
     if (previous != null && previous.context != state.context) {
       _settingsNamePresentation = null;
+      // Its cached Security log rows belong to the previous context.
+      _settingsPresentation = null;
       accountAvatars.invalidate(preservePresentation: ownsTransition);
       if (!ownsTransition) {
         _returnVaultName = null;
