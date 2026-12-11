@@ -231,7 +231,7 @@ void main() {
       final scan = vaultControl(VaultSemanticIds.actionScanRequest);
       expect(scan.hitTestable(), findsNothing);
       expect(t.widget<Semantics>(scan).properties.enabled, isFalse);
-      await t.tap(find.byTooltip('Close').last);
+      await t.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await t.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('home-introduction-dismiss')),

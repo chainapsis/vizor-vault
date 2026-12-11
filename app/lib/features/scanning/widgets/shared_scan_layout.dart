@@ -1364,25 +1364,20 @@ class _ScanCloseControl extends StatelessWidget {
     onTap: onPressed,
     excludeSemantics: true,
     child: showCancelPill
-        ? Tooltip(
-            message: label,
-            excludeFromSemantics: true,
-            child: TextButton(
-              onPressed: onPressed,
-              style: TextButton.styleFrom(
-                minimumSize: const Size(96, 52),
-                backgroundColor: Colors.white,
-                foregroundColor: Colors.black,
-                disabledBackgroundColor: Colors.white24,
-                disabledForegroundColor: Colors.white,
-                shape: const StadiumBorder(),
-                textStyle: context.type.headline,
-              ),
-              child: const Text(ScreenCopy.cancel),
+        ? TextButton(
+            onPressed: onPressed,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(96, 52),
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.black,
+              disabledBackgroundColor: Colors.white24,
+              disabledForegroundColor: Colors.white,
+              shape: const StadiumBorder(),
+              textStyle: context.type.headline,
             ),
+            child: const Text(ScreenCopy.cancel),
           )
         : IconButton(
-            tooltip: label,
             onPressed: onPressed,
             icon: Opacity(opacity: onPressed == null ? .38 : 1, child: icon),
             style: IconButton.styleFrom(

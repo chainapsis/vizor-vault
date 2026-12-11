@@ -15,7 +15,8 @@ abstract final class VaultSpacing {
 
 abstract final class VaultSizing {
   static const action = 50.0;
-  static const primaryAction = 56.0;
+  // Nikita's lib/core/widgets/vault_button.dart:84.
+  static const primaryAction = 54.0;
   static const slider = 56.0;
   static const iconTarget = 48.0;
   static const icon = 24.0;

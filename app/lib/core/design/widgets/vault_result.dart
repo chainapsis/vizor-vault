@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../copy/screen_copy.dart';
 import '../../copy/shell_copy.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
@@ -72,12 +71,10 @@ class VaultResult extends StatelessWidget {
     this.handlesSystemBack = true,
     this.noticeTitleReservation,
     this.noticeIcon,
-    this.showNoticeHeader = true,
   }) : assert(
          variant != VaultResultVariant.preSignRefusal || supportDetails == null,
        ),
-       assert(variant == VaultResultVariant.notice || noticeIcon == null),
-       assert(variant == VaultResultVariant.notice || showNoticeHeader);
+       assert(variant == VaultResultVariant.notice || noticeIcon == null);
 
   final VaultResultVariant variant;
   final String title;
@@ -91,7 +88,6 @@ class VaultResult extends StatelessWidget {
   final bool handlesSystemBack;
   final String? noticeTitleReservation;
   final IconData? noticeIcon;
-  final bool showNoticeHeader;
 
   ResultTone get _tone => switch (variant) {
     VaultResultVariant.retry => ResultTone.warn,
@@ -147,7 +143,7 @@ class VaultResult extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Center(child: _badge(size: 40)),
-        if (title != ShellCopy.notice) ...[
+        ...[
           const SizedBox(height: VaultSpace.md),
           LayoutBuilder(
             builder: (context, room) {
@@ -195,47 +191,34 @@ class VaultResult extends StatelessWidget {
           const SizedBox(height: VaultSpace.md),
           supplement,
         ],
-        if (actions.isEmpty && supportDetails != null) ...[
+        if (supportDetails != null) ...[
           const SizedBox(height: VaultSpace.md),
           VaultSupportDetails(details: supportDetails!),
         ],
       ],
     );
+    final paddedContent = Padding(
+      padding: const EdgeInsets.fromLTRB(
+        VaultSpace.page,
+        VaultSheetTokens.top,
+        VaultSpace.page,
+        VaultSheetTokens.bottom,
+      ),
+      child: content,
+    );
     return VaultSheetContents(
       title: ShellCopy.notice,
-      showTitle: showNoticeHeader,
+      showTitle: false,
       onClose: onClose,
-      constrainBody: actions.isNotEmpty || !showNoticeHeader,
+      constrainBody: true,
       child: actions.isEmpty
-          ? showNoticeHeader
-                ? content
-                : EdgeFade.whenScrollable(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(
-                        VaultSheetTokens.side,
-                        VaultSheetTokens.top,
-                        VaultSheetTokens.side,
-                        VaultSheetTokens.bottom,
-                      ),
-                      child: content,
-                    ),
-                  )
+          ? EdgeFade.whenScrollable(
+              child: SingleChildScrollView(child: paddedContent),
+            )
           : LayoutBuilder(
               builder: (context, room) {
                 final dock = Dock(
-                  children: [
-                    VaultSupportActions(
-                      details: supportDetails,
-                      actions: actions,
-                    ),
-                  ],
-                );
-                final paddedContent = Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: VaultSpace.page,
-                    vertical: VaultSpace.sm,
-                  ),
-                  child: content,
+                  children: [VaultSupportActions(actions: actions)],
                 );
                 // When full-scaled actions consume the sheet, scroll the entire
                 // group instead of pinning a footer over an unusable body.
@@ -302,16 +285,6 @@ class VaultResult extends StatelessWidget {
           (height, action) =>
               height + labelHeight(action.label, quietStyle, 16, 20, 44),
         ) +
-        math.max(0, _actions.length - 1) * VaultSpace.sm +
-        (supportDetails == null
-            ? 0
-            : labelHeight(
-                    ScreenCopy.detailsForSupport,
-                    quietStyle,
-                    38,
-                    20,
-                    44,
-                  ) +
-                  VaultSpace.md);
+        math.max(0, _actions.length - 1) * VaultSpace.sm;
   }
 }
