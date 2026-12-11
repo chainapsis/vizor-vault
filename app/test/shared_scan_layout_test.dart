@@ -476,8 +476,8 @@ void main() {
             const ValueKey(VaultSemanticIds.requestCancel),
           );
           final closeSize = tester.getSize(close);
-          expect(closeSize.width, greaterThanOrEqualTo(48));
-          expect(closeSize.height, greaterThanOrEqualTo(48));
+          expect(closeSize.width, closeTo(rect.width, .01));
+          expect(closeSize.height, 54);
           expect(
             tester.getCenter(close).dx,
             closeTo(tester.getCenter(card).dx, .5),

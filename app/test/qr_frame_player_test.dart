@@ -134,6 +134,73 @@ void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
 }
 
 void main() {
+  for (final direction in TextDirection.values) {
+    for (final scale in [1.0, 1.5, 2.0]) {
+      testWidgets('expanded QR gap follows TextButton.icon $direction/$scale', (
+        t,
+      ) async {
+        const referenceIcon = ValueKey('reference-icon');
+        const referenceLabel = ValueKey('reference-label');
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: Directionality(
+                textDirection: direction,
+                child: Scaffold(
+                  body: Column(
+                    children: [
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size.square(48),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () {},
+                        icon: const SizedBox.square(
+                          key: referenceIcon,
+                          dimension: 24,
+                        ),
+                        label: const Text('Reference', key: referenceLabel),
+                      ),
+                      QrPlaybackControls(
+                        part: '1 of 3',
+                        playing: false,
+                        onTogglePlaying: () {},
+                        onNext: () {},
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        double gap(Finder icon, Finder label) {
+          final iconRect = t.getRect(icon), labelRect = t.getRect(label);
+          return direction == TextDirection.ltr
+              ? labelRect.left - iconRect.right
+              : iconRect.left - labelRect.right;
+        }
+
+        final actualGap = gap(
+          find.descendant(of: _playPause, matching: find.byType(VaultIcon)),
+          find.descendant(of: _playPause, matching: find.text('Play')),
+        );
+        expect(
+          actualGap,
+          closeTo(
+            gap(find.byKey(referenceIcon), find.byKey(referenceLabel)),
+            .01,
+          ),
+        );
+        expect(actualGap, closeTo(8 - 4 * (scale - 1), .01));
+        expect(t.getSize(_playPause).height, greaterThanOrEqualTo(48));
+        expect(t.takeException(), isNull);
+      });
+    }
+  }
+
   for (final playing in [false, true]) {
     testWidgets(
       'named QR controls have no long-press tooltip; playing=$playing',

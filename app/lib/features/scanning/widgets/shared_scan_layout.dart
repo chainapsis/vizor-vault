@@ -6,8 +6,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/widgets/vault_circular_button.dart';
 
-import '../../../core/design/widgets/vault_text_link.dart';
-
 import '../../../core/design/theme/app_theme.dart';
 import 'qr_camera.dart';
 import '../../../core/copy/controller_messages.dart';
@@ -803,16 +801,8 @@ class SharedScanViewport extends StatelessWidget {
             if (closeControl != null)
               Positioned(
                 top: controlsTop,
-                left: fullScreen
-                    ? window.left
-                    : width < 340
-                    ? 76
-                    : 90,
-                right: fullScreen
-                    ? width - window.right
-                    : width < 340
-                    ? 76
-                    : 90,
+                left: window.left,
+                right: width - window.right,
                 child: motion.footer(
                   Center(
                     child: IconTheme(
@@ -825,12 +815,10 @@ class SharedScanViewport extends StatelessWidget {
                             ),
                           ),
                         ),
-                        child: fullScreen
-                            ? SizedBox(
-                                width: window.width,
-                                child: closeControl!,
-                              )
-                            : closeControl!,
+                        child: SizedBox(
+                          width: window.width,
+                          child: closeControl!,
+                        ),
                       ),
                     ),
                   ),
@@ -1368,15 +1356,18 @@ class _ScanCloseControl extends StatelessWidget {
     onTap: onPressed,
     excludeSemantics: true,
     child: showCancelPill
-        ? VaultTextLink(
+        ? TextButton(
             onPressed: onPressed,
             style: TextButton.styleFrom(
-              minimumSize: const Size(96, 52),
+              minimumSize: const Size.fromHeight(VaultSizing.primaryAction),
+              fixedSize: const Size.fromHeight(VaultSizing.primaryAction),
+              padding: EdgeInsets.zero,
               backgroundColor: Colors.white,
               foregroundColor: Colors.black,
               disabledBackgroundColor: Colors.white24,
               disabledForegroundColor: Colors.white,
               shape: const StadiumBorder(),
+              textStyle: context.type.headline,
             ),
             child: const Text(ScreenCopy.cancel),
           )

@@ -482,6 +482,10 @@ class QrPlaybackControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final focusRing = Theme.of(context).colorScheme.onSurface;
+    // Retain TextButton.icon's implicit 14-point gap normalization.
+    final iconGapScale =
+        (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 2.0) - 1;
+    final iconLabelGap = 8.0 - 4.0 * iconGapScale;
     final style =
         TextButton.styleFrom(
           minimumSize: const Size.square(VaultSizing.iconTarget),
@@ -529,7 +533,7 @@ class QrPlaybackControls extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   VaultIcon(icon),
-                  const SizedBox(width: 8),
+                  SizedBox(width: iconLabelGap),
                   Flexible(child: Text(label, semanticsLabel: semanticsLabel)),
                 ],
               ),
