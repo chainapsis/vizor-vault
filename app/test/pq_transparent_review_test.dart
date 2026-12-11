@@ -520,7 +520,10 @@ void main() {
     expect(row(tester, 'Total leaving').value, startsWith('0.00765 '));
     expect(row(tester, 'Expires at block').value, '5,000,100');
     expect(find.textContaining('Experimental'), findsNothing);
-    expect(find.text(ScreenCopy.quantumStorageCheckedAtSigning), findsOne);
+    expect(
+      find.text(ScreenCopy.quantumStorageChangeCheckedAtSigning),
+      findsOne,
+    );
   });
 
   for (final scale in [1.0, 2.0]) {
@@ -631,6 +634,38 @@ void main() {
       ),
     ]);
     expect(find.text(ScreenCopy.toRecipient), findsNothing);
+  });
+
+  testWidgets('an external Quantum storage recipient gets no ownership note', (
+    tester,
+  ) async {
+    await pumpReview(
+      tester,
+      _review(
+        outputs: [
+          _output('pq_transparent', _change, _sent),
+          _output('transparent_change', _payee, _returned),
+        ],
+      ),
+    );
+    expect(
+      find.text(ScreenCopy.quantumStorageChangeCheckedAtSigning),
+      findsNothing,
+    );
+    expect(find.text(ScreenCopy.quantumStorageCheckedAtSigning), findsNothing);
+    await pumpReview(
+      tester,
+      _review(
+        outputs: [
+          _output('pq_transparent', _change, _sent),
+          _output('pq_transparent', _change, _returned, claimed: true),
+        ],
+      ),
+    );
+    expect(
+      find.text(ScreenCopy.quantumStorageChangeCheckedAtSigning),
+      findsOne,
+    );
   });
 
   testWidgets('without a Quantum storage output there is no signing note', (

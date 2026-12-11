@@ -37,6 +37,8 @@ abstract final class ScreenCopy {
   static const backToQuantumStorage = 'Back to Quantum storage';
   static const quantumStorageCheckedAtSigning =
       'Vault checks that the Quantum storage address is yours when you sign.';
+  static const quantumStorageChangeCheckedAtSigning =
+      'Vault checks that the Quantum storage change address is yours when you sign.';
   static const quantumStorageNotOwnedTitle =
       "Quantum storage address doesn't match";
   static const quantumStorageMoveInNote =

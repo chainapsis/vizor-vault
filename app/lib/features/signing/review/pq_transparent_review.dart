@@ -174,9 +174,17 @@ class PqTransparentReview extends StatelessWidget {
           ],
         ),
         if (review.changeIndexUnusual) const ChangeIndexUnusualWarning(),
-        if (review.outputs.any((output) => output.isQuantumSafe)) ...[
+        // Signing proves only the Quantum storage outputs claimed as this
+        // vault's; an external Quantum storage recipient is not checked.
+        if (review.outputs.any(
+          (output) => output.isQuantumSafe && output.isOurs,
+        )) ...[
           sectionGap,
-          const Note(ScreenCopy.quantumStorageCheckedAtSigning),
+          Note(
+            review.isMove
+                ? ScreenCopy.quantumStorageCheckedAtSigning
+                : ScreenCopy.quantumStorageChangeCheckedAtSigning,
+          ),
         ],
       ],
       details: onOpenDetails == null
