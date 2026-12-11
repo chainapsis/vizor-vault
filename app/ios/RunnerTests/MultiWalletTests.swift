@@ -4415,7 +4415,7 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [retried], timeout: 4)
     XCTAssertNotEqual(savedPresentation?.session, originalPresentation.session)
     XCTAssertThrowsError(try store.updateSelectedPresentation(
-      name: "Stale editor must fail", avatar: 4,
+      name: "Stale editor", avatar: 4,
       expectedSession: originalPresentation.session,
       current: { true }
     )) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
@@ -4452,7 +4452,7 @@ final class MultiWalletTests: XCTestCase {
     }
 
     XCTAssertThrowsError(try store.updateSelectedPresentation(
-      name: "Uncertain replacement", avatar: 2, expectedSession: session,
+      name: "Uncertain rename", avatar: 2, expectedSession: session,
       current: { true }
     )) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
     walletFiles.testStage = nil
