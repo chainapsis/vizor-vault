@@ -94,6 +94,7 @@ final class AppFlowUITests: XCTestCase {
      "testVaultEntryBackgroundWithoutCaptures",
      "testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning",
      "testAccountRevealCancelBeforeCredentialKeepsQrHiddenUntilFreshApproval",
+     "testAccountNameAndQrPresentationLifetime",
      "testUnifiedScanAddressOwnershipAndUnknownCancellation",
      "testPublicCreatedSeedPhraseGrid", "testPublicCreationProgressLight", "testPublicCreationProgressDark",
      "testPublicPINSetupSegments", "testPublicPasswordSetupChoiceAndConfirmation",
