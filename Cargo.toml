@@ -24,7 +24,10 @@ opt-level = 2
 overflow-checks = true
 
 # Published crates.io sources plus third_party/patches, which add NU8 (0x42e13092).
-# Check them with scripts/check-third-party-patches.py.
+# scripts/verify.sh host checks them with scripts/check-third-party-patches.py and
+# runs zakura-protocol's own tests. The primitives and pczt patches only add NU8 to
+# exhaustive matches; their own tests need the patched protocol, which their
+# published lockfiles cannot pin, so the workspace NU8 tests cover them.
 [patch.crates-io]
 zakura-protocol = { path = "third_party/zakura-protocol-5.4.0" }
 zakura-primitives = { path = "third_party/zakura-primitives-5.4.0" }

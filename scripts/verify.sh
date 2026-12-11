@@ -49,6 +49,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-mobile-abi-harness.py
   python3 scripts/test-check-native-status-table.py
   python3 scripts/check-native-status-table.py
+  python3 scripts/check-third-party-patches.py
   python3 scripts/test-verify-signing-ui-gate.py
   python3 scripts/test-capture-preflight.py
   python3 scripts/test-native-build-rustc.py
@@ -68,6 +69,11 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   cargo test --locked -p vault-core
   cargo test --locked -p vault-store --features test-authorization
   cargo test --locked -p vault-pq
+  # The vendored zakura-protocol is not a workspace member; its own tests run on a copy under its published lockfile.
+  mkdir -p "$task_root/artifacts"
+  third_party_run="$(mktemp -d "$task_root/artifacts/third-party-tests.XXXXXX")"
+  cp -R third_party/zakura-protocol-5.4.0 "$third_party_run/"
+  (cd "$third_party_run/zakura-protocol-5.4.0" && cargo test --locked --lib --target-dir "$task_root/target/third-party")
   cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   cargo build --locked -p vault-mobile --target-dir "$task_root/target"
   mkdir -p "$task_root/artifacts"

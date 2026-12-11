@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Check that every vendored crate equals its crates.io tarball plus our patch.
 
-usage: check-third-party-patches.py CRATE_DIR
+usage: check-third-party-patches.py [CRATE_DIR]
 
-CRATE_DIR holds the published <name>-<version>.crate files. Cargo no longer
-downloads them because the workspace patches them to a path, so fetch them from
-https://static.crates.io/crates/<name>/<name>-<version>.crate first.
+CRATE_DIR holds the published <name>-<version>.crate files. Without it, each file
+comes from Cargo's registry cache or, when it is not there, from
+https://static.crates.io/crates/<name>/<name>-<version>.crate. Cargo does not
+download them for the workspace because the workspace patches them to a path.
 
 For each entry in third_party/SHA256SUMS, the tarball must match its SHA-256,
 third_party/patches/<name>-<version>.patch must apply without offset, and the
@@ -23,6 +24,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
+from typing import Optional
 
 THIRD_PARTY = Path(__file__).resolve().parent.parent / "third_party"
 
@@ -79,8 +82,24 @@ def snapshot(root: Path) -> dict[str, tuple]:
     return entries
 
 
-def check(package: str, expected_sha256: str, crates: Path) -> None:
-    data = (crates / f"{package}.crate").read_bytes()
+def published(package: str, crates: Optional[Path]) -> bytes:
+    file = f"{package}.crate"
+    if crates is not None:
+        return (crates / file).read_bytes()
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    for cached in sorted((cargo_home / "registry" / "cache").glob(f"*/{file}")):
+        return cached.read_bytes()
+    match = re.fullmatch(r"(.+)-(\d+\.\d+\.\d+.*)", package)
+    if match is None:
+        raise SystemExit(f"{package}: cannot tell its name from its version")
+    name, version = match.groups()
+    url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return response.read()
+
+
+def check(package: str, expected_sha256: str, crates: Optional[Path]) -> None:
+    data = published(package, crates)
     actual = hashlib.sha256(data).hexdigest()
     if actual != expected_sha256:
         raise SystemExit(f"{package}: tarball SHA-256 {actual}, expected {expected_sha256}")
@@ -101,8 +120,9 @@ def check(package: str, expected_sha256: str, crates: Path) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
+    if len(sys.argv) > 2:
         raise SystemExit(__doc__)
+    crates = Path(sys.argv[1]) if len(sys.argv) == 2 else None
     sums = {}
     for line in (THIRD_PARTY / "SHA256SUMS").read_text().splitlines():
         digest, name = line.split()
@@ -112,7 +132,7 @@ def main() -> None:
     if not sums or not sums.keys() == vendored == patched:
         raise SystemExit("third_party: SHA256SUMS, patches and vendored crates disagree")
     for package in sorted(sums):
-        check(package, sums[package], Path(sys.argv[1]))
+        check(package, sums[package], crates)
 
 
 if __name__ == "__main__":
