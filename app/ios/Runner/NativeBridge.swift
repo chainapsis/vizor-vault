@@ -434,6 +434,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
   private var backgroundRetirementTask: UIBackgroundTaskIdentifier = .invalid
   private var multiWalletForegroundResumePending = false
+  // One foreground request may wait behind an already running Rust executor.
+  // Consumed when a new attempt starts; expiry alone never schedules a loop.
+  private var sessionLockForegroundRetryPending = false
   private var multiWalletCleanupFault = false
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
   private lazy var nativeReset = IOSNativeResetWork(gate: storageGate)
@@ -2103,6 +2106,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       return
     }
     sessionLockTask = lease
+    sessionLockForegroundRetryPending = false
     #if DEBUG
     let beforeStep = testMultiWalletBackgroundLock
     #else
@@ -2126,6 +2130,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       #if DEBUG
       self.testMultiWalletBackgroundLockDidFinish?()
       #endif
+      if closed.status == 5, self.sessionLockForegroundRetryPending,
+         self.lifecycleGate.foregroundActive {
+        self.startMultiWalletBackgroundLockAttemptIfIdle()
+      }
     }
   }
 
@@ -3005,6 +3013,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycleGate.didBecomeInactive()
     interruptNativeReset()
     multiWalletForegroundResumePending = false
+    sessionLockForegroundRetryPending = false
     let qrRevoked = qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "background") }
@@ -3057,6 +3066,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     cameraPermission.willResignActive()
     lifecycleGate.didBecomeInactive()
     multiWalletForegroundResumePending = false
+    sessionLockForegroundRetryPending = false
     let qrRevoked = qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
@@ -3077,6 +3087,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     credentialOperations.resume()
     recoveryPresenter?.resume()
     multiWalletForegroundResumePending = true
+    sessionLockForegroundRetryPending = sessionLockPending
     startMultiWalletBackgroundLockAttemptIfIdle()
     resumeCustodyIfReady()
   }

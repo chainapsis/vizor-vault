@@ -362,6 +362,8 @@ open class MainActivity : FlutterActivity() {
     }
     // This is a native worker resource, not selected-session authority.
     private var sessionLockTask: SessionSelection.Lease? = null
+    // Scheduling only: retain one foreground request behind the current executor.
+    private var lifecycleLockForegroundRetryPending = false
     // Exact executor reply fan-out only; Rust still owns admission and success.
     private val sessionLockWaiters = mutableMapOf<Long, MutableList<(SessionTransitionResult) -> Unit>>()
     private var sessionLockReply: Pair<Long, SessionTransitionResult>? = null
@@ -399,10 +401,12 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun retryWalletLockOnForeground() {
-        if (sessionSelection.isDraining()) lockWalletForLifecycle()
+        lifecycleLockForegroundRetryPending = sessionSelection.isDraining()
+        if (lifecycleLockForegroundRetryPending) lockWalletForLifecycle()
     }
 
     private fun shutdownLifecycleLockOwner() {
+        lifecycleLockForegroundRetryPending = false
         sessionLockTask?.let(sessionSelection::abandon)
         sessionLockTask = null
         probeExecutor.shutdownNow()
@@ -452,6 +456,7 @@ open class MainActivity : FlutterActivity() {
             runOnUiThread(::showWalletLockFailureGuidance); return
         } ?: return
         sessionLockTask = lease
+        lifecycleLockForegroundRetryPending = false
         runOnUiThread { privateWorkEffects.applyRetirements(); publishSessionRetirement() }
         driveSessionLock(lease, synchronousFirst = true) { result ->
             runOnUiThread {
@@ -461,6 +466,9 @@ open class MainActivity : FlutterActivity() {
                     if (sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                 } else if (result.status != 15) {
                     showWalletLockFailureGuidance()
+                }
+                if (result.status == 5 && lifecycleLockForegroundRetryPending && isForeground) {
+                    lockWalletForLifecycle()
                 }
             }
         }
@@ -3123,6 +3131,7 @@ open class MainActivity : FlutterActivity() {
     private fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) {
         if (!stopped) protectTransientOsCover() else appPrivacyCover.protectForOsTransition()
         isForeground = false
+        lifecycleLockForegroundRetryPending = false
         frozenPreview.clearAll()
         requestKeepAwake.revokeAll()
         qrPresentation.revokeAll()
@@ -3170,6 +3179,7 @@ open class MainActivity : FlutterActivity() {
         }
         protectTransientOsCover()
         isForeground = false
+        lifecycleLockForegroundRetryPending = false
         cameraPermission.background()
         frozenPreview.clearAll()
         requestKeepAwake.revokeAll()
