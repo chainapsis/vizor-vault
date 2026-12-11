@@ -49,6 +49,8 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-mobile-abi-harness.py
   python3 scripts/test-check-native-status-table.py
   python3 scripts/check-native-status-table.py
+  python3 scripts/test-check-native-refusal-names.py
+  python3 scripts/check-native-refusal-names.py
   python3 scripts/check-third-party-patches.py
   python3 scripts/test-verify-signing-ui-gate.py
   python3 scripts/test-capture-preflight.py

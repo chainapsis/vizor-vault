@@ -68,6 +68,49 @@ pub enum VaultNativeStatus {
     PqTransparentNotOwned = 33,
 }
 
+impl VaultNativeStatus {
+    /// The name that Kotlin, Swift and Flutter use for a request refusal, the
+    /// status a signing request or round can end with for a reason of its own.
+    /// Other statuses are folded by each caller and cross no channel by name.
+    /// scripts/check-native-refusal-names.py checks every platform table
+    /// against this list.
+    pub const fn refusal_name(self) -> Option<&'static str> {
+        Some(match self {
+            Self::InvalidInput => "invalid_input",
+            Self::BindingMismatch => "binding_mismatch",
+            Self::SigningFailed => "signing_failed",
+            Self::NetworkMismatch => "network_mismatch",
+            Self::ResourceLimit => "resource_limit",
+            Self::UnsupportedSapling => "unsupported_address",
+            Self::ConsensusBranchExpiry => "consensus_branch_expiry",
+            Self::OneTimeAddressVerificationDisabled => "one_time_address_verification_disabled",
+            Self::UnsupportedRequest => "unsupported_request",
+            Self::UnsupportedVersion => "unsupported_version",
+            Self::RoundContinuationUnavailable => "round_continuation_unavailable",
+            Self::ExternalSaplingRecipient => "external_sapling_recipient",
+            Self::OrchardInflow => "orchard_inflow",
+            Self::SaplingNewFunds => "sapling_new_funds",
+            Self::MixedPurpose => "mixed_purpose",
+            Self::ExpiryOutOfRange => "expiry_out_of_range",
+            Self::PqTransparentSigningDisabled => "pq_transparent_signing_disabled",
+            Self::PqTransparentNotOwned => "pq_transparent_not_owned",
+            Self::Ok
+            | Self::InvalidHandle
+            | Self::Pending
+            | Self::Expired
+            | Self::InvalidLease
+            | Self::Unavailable
+            | Self::Internal
+            | Self::ResponseLimit
+            | Self::ViewingUnavailable
+            | Self::ViewingStale
+            | Self::PassphraseMismatch
+            | Self::BackupMismatch
+            | Self::BackupExhausted => return None,
+        })
+    }
+}
+
 #[repr(C)]
 pub struct VaultNativeLeaseResult {
     pub status: VaultNativeStatus,
@@ -155,6 +198,61 @@ mod tests {
         assert_eq!(VaultNativeStatus::ExpiryOutOfRange as u32, 31);
         assert_eq!(VaultNativeStatus::PqTransparentSigningDisabled as u32, 32);
         assert_eq!(VaultNativeStatus::PqTransparentNotOwned as u32, 33);
+    }
+
+    #[test]
+    fn refusal_names_are_distinct_snake_case() {
+        let names: Vec<_> = (0..=u32::from(u8::MAX))
+            .filter_map(|value| status_from_u32(value).and_then(VaultNativeStatus::refusal_name))
+            .collect();
+        assert_eq!(names.len(), 18);
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len());
+        assert!(names.iter().all(|name| {
+            name.bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+        }));
+    }
+
+    fn status_from_u32(value: u32) -> Option<VaultNativeStatus> {
+        use VaultNativeStatus::*;
+        [
+            Ok,
+            InvalidInput,
+            InvalidHandle,
+            BindingMismatch,
+            Pending,
+            Expired,
+            InvalidLease,
+            Unavailable,
+            SigningFailed,
+            Internal,
+            ResponseLimit,
+            NetworkMismatch,
+            ResourceLimit,
+            ViewingUnavailable,
+            ViewingStale,
+            PassphraseMismatch,
+            UnsupportedSapling,
+            ConsensusBranchExpiry,
+            OneTimeAddressVerificationDisabled,
+            UnsupportedRequest,
+            UnsupportedVersion,
+            BackupMismatch,
+            BackupExhausted,
+            RoundContinuationUnavailable,
+            ExternalSaplingRecipient,
+            OrchardInflow,
+            SaplingNewFunds,
+            MixedPurpose,
+            ExpiryOutOfRange,
+            PqTransparentSigningDisabled,
+            PqTransparentNotOwned,
+        ]
+        .into_iter()
+        .find(|status| *status as u32 == value)
     }
 
     #[test]

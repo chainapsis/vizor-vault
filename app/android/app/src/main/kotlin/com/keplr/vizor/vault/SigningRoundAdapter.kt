@@ -39,7 +39,10 @@ internal object DirectSigningRoundNative : SigningRoundNative {
 }
 
 /** Presentation adapter for the existing Rust owner, not a second verifier. */
-/** Rust request refusals that a finish can end with, each with copy of its own in Flutter. */
+/**
+ * Rust request refusals that a finish can end with, each with copy of its own in Flutter:
+ * exactly the statuses Rust names in VaultNativeStatus::refusal_name.
+ */
 private val roundRefusals = setOf(
     VaultFailureCode.INVALID_INPUT, VaultFailureCode.BINDING_MISMATCH, VaultFailureCode.MIXED_PURPOSE,
     VaultFailureCode.SIGNING_FAILED, VaultFailureCode.RESOURCE_LIMIT, VaultFailureCode.UNSUPPORTED_ADDRESS,
