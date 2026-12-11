@@ -1225,6 +1225,21 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun aSuccessfulCheckReportsClearedFailuresAndKeepsItsReplyChecks() {
+        for (extra in listOf(ByteArray(0), byteArrayOf(5), byteArrayOf(-1))) {
+            val fixture = fixture(); fixture.installRootAndDocument()
+            fixture.wallet.ackExtra = extra
+            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+            fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x45 }).use { authorization ->
+                authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                    assertTrue(attempt.commit(lifetime, ticket).isEmpty())
+                }
+            }
+            assertEquals(extra.map { it.toInt() and 255 }, fixture.clearedFailures)
+            fixture.close()
+        }
+    }
+
     @Test fun accountVerificationRejectsAnUnexpectedGrantInsteadOfCallingProtectedRead() {
         val fixture = fixture(); fixture.installRootAndDocument()
         fixture.wallet.accountAckToken = ByteArray(32) { 0x31 }
@@ -1353,6 +1368,7 @@ class AndroidMultiWalletStoreTest {
         var files = files(directory)
             private set
         var onRetireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {}
+        val clearedFailures = mutableListOf<Int>()
         var store = createStore()
             private set
 
@@ -1492,6 +1508,7 @@ class AndroidMultiWalletStoreTest {
             clock = { CLOCK.copyOf() },
             selectionAdmission = TestSessionDriver().selection(),
             retireBiometricEnrollment = { onRetireBiometricEnrollment(it) },
+            clearedFailures = { clearedFailures += it },
         )
 
         override fun close() {
@@ -1617,6 +1634,8 @@ class AndroidMultiWalletStoreTest {
         private var accountVerification = false
         var accountVerificationAcks = 0
         var accountAckToken = ByteArray(32)
+        /** The one-byte cleared-failure count Rust adds to a successful check, or empty. */
+        var ackExtra = ByteArray(0)
         var selectedReadCalls = 0
         private var selectedAuthorizationMismatch = false
         private var selectedGrant = ByteArray(0)
@@ -1784,12 +1803,12 @@ class AndroidMultiWalletStoreTest {
                     accountVerification = false
                     accountVerificationAcks++
                     selectedGrant = ByteArray(0)
-                    reply(outcome = outcome, token = accountAckToken.copyOf())
+                    reply(outcome = outcome, token = accountAckToken.copyOf(), extra = ackExtra.copyOf())
                 } else {
                     selectedGrant = token(generation + 200)
-                    reply(outcome = outcome, token = selectedGrant.copyOf())
+                    reply(outcome = outcome, token = selectedGrant.copyOf(), extra = ackExtra.copyOf())
                 }
-            } else reply(outcome = outcome)
+            } else reply(outcome = outcome, extra = if (outcome == 0) ackExtra.copyOf() else ByteArray(0))
         }
 
         private fun token(value: Int) = ByteArray(32).also { it[31] = value.toByte() }

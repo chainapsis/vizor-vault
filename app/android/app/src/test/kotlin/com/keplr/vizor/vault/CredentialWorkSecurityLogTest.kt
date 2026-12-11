@@ -4,9 +4,6 @@ import android.os.Looper
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -27,23 +24,12 @@ class CredentialWorkSecurityLogTest {
     @get:Rule val temporary = TemporaryFolder()
     private val driver = CredentialWorkCompletionTest()
     private lateinit var log: WalletSecurityLog
+    private val rust = FakeSecurityLogRust()
     private var previous: WalletSecurityLog? = null
 
     @Before fun installRealObserver() {
         WorkNativeBridge.context = 1; WorkNativeBridge.session = 1; WorkNativeBridge.wallet = 11
-        log = WalletSecurityLog(temporary.newFolder().toPath(), { 100L }, { it() }) { _, id, bytes, seal ->
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val key = SecretKeySpec(id + id, "AES")
-            if (seal) {
-                val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
-                cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
-                byteArrayOf(1) + nonce + cipher.doFinal(bytes.copyOf(182))
-            } else {
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
-                val plain = cipher.doFinal(bytes.copyOfRange(13, bytes.size))
-                try { plain.copyOf(2 + plain[1].toInt() * 9) } finally { plain.fill(0) }
-            }
-        }
+        log = WalletSecurityLog(temporary.newFolder().toPath(), { 20_000L }, { it() }, rust::call)
         previous = ReflectionHelpers.getStaticField(WalletSecurityLog::class.java, "instance")
         ReflectionHelpers.setStaticField(WalletSecurityLog::class.java, "instance", log)
         driver.installChannel()
@@ -57,7 +43,7 @@ class CredentialWorkSecurityLogTest {
 
     private fun events(): List<SecurityEventKind> {
         var events: List<SecurityLogEvent>? = null
-        log.readAsync(ByteArray(16) { 11 }, "0100000000000000") { events = it.getOrThrow() }
+        log.readAsync(AndroidSecurityLogTicket(ByteArray(16) { 11 }, "0100000000000000")) { events = it.getOrThrow() }
         return checkNotNull(events).map { it.kind }
     }
 
@@ -172,6 +158,36 @@ class CredentialWorkSecurityLogTest {
                 "status" to if (change == "cancelled") "cancelled" else "configured"))
             assertTrue(events().isEmpty())
         }
+    }
+
+    private fun complete(method: String, value: Map<String, Any>) {
+        val observer = AndroidWalletSecurityLogObserver(driver.activity)
+        val registry = CredentialOperationRegistry(PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
+            { it(CredentialOperationReply.Attached) }, { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) })
+        val reply = object : MethodChannel.Result {
+            override fun success(result: Any?) {}
+            override fun error(code: String, message: String?, details: Any?) = fail(code)
+            override fun notImplemented() = fail("Expected completion")
+        }
+        val admission = CredentialOperationAdmission("6".repeat(64), registry, reply,
+            observeCompletion = { observer.wrap(MethodCall(method, null), it) })
+        admission.admit({ true }, {})
+        admission.success(value)
+    }
+
+    @Test fun signingSettingsAndPhraseViewingRecordThroughTheCredentialCompletion() {
+        complete("configureVaultSigningSettings", mapOf("version" to 1, "status" to "configured"))
+        complete("launchPhraseView", mapOf("version" to 1, "id" to "0".repeat(64), "status" to "cancelled"))
+        complete("launchPhraseView", mapOf("version" to 1, "id" to "0".repeat(64), "status" to "readAuthorized"))
+        assertEquals(listOf(SecurityEventKind.PHRASE_VIEWED, SecurityEventKind.SETTINGS), events())
+    }
+
+    @Test fun extraWordSigningGoesToRustMemoryOnly() {
+        WorkNativeBridge.context = 2
+        complete("finishSharedSpend", mapOf("phase" to "response"))
+        WorkNativeBridge.context = 1
+        assertTrue(events().isEmpty())
+        assertEquals(listOf(3), rust.hidden.map { it[0].toInt() })
     }
 
     @Test fun signingAndCredentialChangesRecordTheirRawPurposeAndExactMutationSuccessor() {
