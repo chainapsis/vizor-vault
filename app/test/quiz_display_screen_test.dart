@@ -2,8 +2,12 @@ import 'dart:ui' show Tristate, CheckedState;
 import 'dart:async';
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/quiz_display_contract.dart';
 import 'package:vizor_vault/features/recovery/screens/quiz_display_screen.dart';
@@ -11,6 +15,7 @@ import 'package:vizor_vault/features/recovery/state/quiz_display_controller.dart
 import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
 
 import 'support/design_capture.dart';
+import 'support/credential_operation_actor.dart';
 import 'support/material_symbols_test_font.dart';
 import 'support/quiz_display_actor.dart';
 
@@ -25,6 +30,71 @@ void main() {
     await loadCaptureFonts();
     await loadMaterialSymbolsTestFont();
   });
+  for (final lifecycle in [false, true]) {
+    testWidgets(
+      'late quiz feedback stays silent while covered; lifecycle=$lifecycle',
+      (tester) async {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        final announcements = <String>[];
+        binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
+          SystemChannels.accessibility,
+          (event) async {
+            if (event is Map && event['type'] == 'announce') {
+              announcements.add((event['data'] as Map)['message'] as String);
+            }
+            return null;
+          },
+        );
+        final credentials = CredentialOperationActor();
+        final privacy = PrivacyCoverController(credentials, clearInput: () {});
+        const cover = PrivacyCover(1, 1, PrivacyState.empty);
+        credentials.covers.add(cover);
+        await privacy.acknowledgeFrame(cover);
+        final pending = Completer<QuizDisplayReply>();
+        final native = QuizDisplayActor()..heldAnswer = pending;
+        final quiz = QuizDisplayController(
+          client: native,
+          initial: quizFrame(),
+          isCurrent: () => true,
+          cancelNative: native.cancel,
+          onFailure: (_) async => fail('valid synthetic fixture'),
+          onComplete: (_) {},
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          quiz.dispose();
+          privacy.dispose();
+          await native.dispose();
+          await credentials.dispose();
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
+            SystemChannels.accessibility,
+            null,
+          );
+        });
+        await quiz.run();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: AppPrivacyScope(
+              privacy: privacy,
+              child: QuizDisplayScreen(controller: quiz),
+            ),
+          ),
+        );
+        final choosing = quiz.choose(1);
+        await tester.pump();
+        privacy.setForeground(false);
+        if (lifecycle) {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        }
+        pending.complete(const QuizAnswered(QuizFeedback.wrong, 2));
+        await choosing;
+        await tester.pump();
+        expect(announcements, isEmpty);
+      },
+    );
+  }
   testWidgets(
     'pending advance keeps empty option frames and the spent public tries count',
     (tester) async {

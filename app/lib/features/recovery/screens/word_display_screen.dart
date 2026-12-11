@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../../app/app_privacy_host.dart';
 import '../../../app/privacy_cover_controller.dart';
@@ -98,6 +99,7 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
   bool _resuming = false;
   bool _retryResume = false;
   bool _started = false;
+  bool _announcementQueued = false;
   PrivacyCoverController? _privacy;
   StreamSubscription<PrivacyCover>? _privacyResume;
   late final _words = WordDisplayController(
@@ -112,7 +114,10 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
         widget.flow.recordWordDisplayFailure(widget.frame, failure),
     isCurrent: () =>
         mounted && identical(widget.flow.publicFrame, widget.frame),
-    onPublished: () => widget.flow.wordsPublished(widget.frame),
+    onPublished: () {
+      widget.flow.wordsPublished(widget.frame);
+      _announceResume();
+    },
   );
   @override
   void initState() {
@@ -146,6 +151,33 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
       unawaited(_run());
     }
     unawaited(_resumeDisplay());
+    _announceResume();
+  }
+
+  void _announceResume() {
+    if (!mounted || _announcementQueued || _words.words?.disposed != false) {
+      return;
+    }
+    _announcementQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _announcementQueued = false;
+      if (!mounted ||
+          _privacy?.covered == true ||
+          _words.words?.disposed != false ||
+          (WidgetsBinding.instance.lifecycleState != null &&
+              WidgetsBinding.instance.lifecycleState !=
+                  AppLifecycleState.resumed) ||
+          !widget.flow.takeResumedDisplayAnnouncement(widget.frame)) {
+        return;
+      }
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          'Your secret passphrase is shown again.',
+          Directionality.of(context),
+        ),
+      );
+    });
   }
 
   Future<void> _run() async {

@@ -145,6 +145,57 @@ class MainActivitySecretLockTest {
 
 
 
+    @Test fun restoreInputWakeHoldReturnsOnlyForTheSameLiveFocusedInput() {
+        for (prior in listOf(false, true)) {
+            val f = Fixture()
+            val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            if (prior) f.activity.window.addFlags(flag)
+            fun awake() = f.activity.window.attributes.flags and flag != 0
+            val idle = MainActivity::class.java.getDeclaredField("idlePreferences")
+                .apply { isAccessible = true }.get(f.activity) as AndroidIdlePreferenceController
+            val parent = SetupFlowOwner(testSetupPrivateWork(), "ab".repeat(32), "Biometrics",
+                AndroidVaultBiometrics.Availability.NO_HARDWARE, { _, _ -> }, {},
+                mode = AndroidRecoverySession.Mode.RESTORE)
+            parent.continueFlow(SetupFlowRequest(parent.id, parent.generation, 1,
+                method = WalletCredentialMethod.PIN)) {}
+            val checked = CheckedRecoverySetup()
+            var sessions = 0
+            val overlay = AndroidRecoveryOwner(f.work.effects, f.activity,
+                { sessions++; AndroidRecoverySession(SyntheticRecoveryNative(), { 100L }, AndroidRecoverySession.Mode.RESTORE) },
+                AndroidVaultProfile.TEE, checked.coordinator, mode = AndroidRecoverySession.Mode.RESTORE,
+                safe = { true }, publicPhase = { phase, _ -> parent.publishPublic(phase) }) {}
+            try {
+                f.showRecovery(overlay, checked)
+                set(f.activity, "setupFlow", parent)
+                set(f.activity, "recoveryOwner", overlay)
+                assertTrue(overlay.restoreInputActive)
+                idle.beginSecret(parent)
+                assertTrue(awake())
+                f.activity.onWindowFocusChanged(false)
+                assertEquals("Focus loss restores the previous OS policy", prior, awake())
+                assertTrue(overlay.restoreInputActive)
+                set(f.activity, "isForeground", false)
+                f.activity.onWindowFocusChanged(true)
+                assertEquals("Focus without foreground cannot acquire a hold", prior, awake())
+                set(f.activity, "isForeground", true)
+                f.activity.onWindowFocusChanged(true)
+                val liveReturnAwake = awake()
+                assertEquals(1, sessions)
+                overlay.close()
+                parent.finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+                idle.endSecret(parent)
+                f.activity.onWindowFocusChanged(true)
+                assertEquals("A retired input cannot acquire a hold", prior, awake())
+                assertTrue("Safe focused return must reacquire the live input hold", liveReturnAwake)
+            } finally {
+                overlay.close()
+                parent.finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+                idle.endSecret(parent)
+                checked.close()
+            }
+        }
+    }
+
     @Test fun screenOffReleasesQrAndScanWakeGrantsWithoutActivityPause() {
         val f = Fixture()
         val idle = MainActivity::class.java.getDeclaredField("idlePreferences")

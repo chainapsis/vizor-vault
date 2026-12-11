@@ -90,7 +90,12 @@ final class IOSRecoveryOwner {
   /// An OS authentication callback can precede foreground activation. Its
   /// admitted authorization remains native until the existing scene resumes.
   func resume() {
-    guard !closed, readyForRecovery, safe() else { return }
+    guard !closed, safe() else { return }
+    if restoreInputActive {
+      idle.beginSecret(owner: wakeOwner)
+      return
+    }
+    guard readyForRecovery else { return }
     readyForRecovery = false
     do {
       let session = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
@@ -208,6 +213,7 @@ final class IOSRecoveryOwner {
   }
   func retireWordDisplay() { session?.discardDisplayWords() }
   func suspendDisplay() {
+    if mode == .restore { idle.endSecret(owner: wakeOwner) }
     session?.discardDisplayWords()
     session?.discardDisplayChoices()
   }

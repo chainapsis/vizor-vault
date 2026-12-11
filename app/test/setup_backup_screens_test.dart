@@ -171,7 +171,7 @@ void main() {
   });
 
   testWidgets(
-    'introduction reminder and disabled actions are caller supplied',
+    'introduction omits the lock-method reminder and keeps disabled actions',
     (tester) async {
       await mount(
         tester,
@@ -183,7 +183,7 @@ void main() {
       );
       expect(
         find.text('You can turn this on later in Settings › Unlock method.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         tester.widget<VaultButton>(button('Show words')).onPressed,

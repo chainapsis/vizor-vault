@@ -1377,6 +1377,47 @@ extension RecoveryTests {
     }
   }
 
+  func testFlutterRestoreSuspensionReleasesWakeUntilSafeLiveReturn() throws {
+    try onMain {
+      for prior in [false, true] {
+        var disabled = prior
+        var safe = true
+        var phases: [IOSSetupBackupPhase] = []
+        let owner = IOSRecoveryOwner(
+          workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+          mode: .restore, native: RecoveryFaultNative(),
+          committer: ManualRecoveryCommitter(), safe: { safe },
+          cleanupFailure: { XCTFail("Unexpected cleanup failure") },
+          idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+        ) { _ in }
+        owner.configurePublicBackup(accepted: {}, transition: { phase, _ in phases.append(phase) })
+        defer { owner.close() }
+        try owner.start()
+        let operation = String(repeating: "9", count: 64)
+        let token = try owner.beginInput(operation)
+        defer { token.erase() }
+        XCTAssertTrue(disabled)
+        XCTAssertTrue(owner.restoreInputActive)
+
+        owner.suspendDisplay()
+        XCTAssertEqual(disabled, prior, "Inactive display must release only its own wake hold")
+        XCTAssertTrue(owner.restoreInputActive)
+        safe = false
+        owner.resume()
+        XCTAssertEqual(disabled, prior, "Unsafe return must not acquire a wake hold")
+        safe = true
+        owner.resume()
+        XCTAssertTrue(disabled)
+        XCTAssertEqual(phases, [.restoreInput], "Resume must retain the same input stage")
+        XCTAssertTrue(try owner.cancelInput(operation))
+        owner.close()
+        XCTAssertEqual(disabled, prior)
+        owner.resume()
+        XCTAssertEqual(disabled, prior, "Closed input must not acquire a wake hold")
+      }
+    }
+  }
+
   func testFlutterRestoreScreenshotKeepsInputWithConfirmedShield() throws {
     try onMain {
       var disabled = false
