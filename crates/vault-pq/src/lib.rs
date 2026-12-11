@@ -44,7 +44,7 @@ use zcash_address::{
 };
 use zcash_primitives::transaction::{
     Transaction,
-    fees::zip317::{GRACE_ACTIONS, P2PKH_STANDARD_OUTPUT_SIZE},
+    fees::zip317::{GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_OUTPUT_SIZE},
     pq::pczt::{KeyOrigin, KeyTree, Output as PqOutput, ParseError},
     v7::PqTxOut,
 };
@@ -63,14 +63,9 @@ const ZIP_333: u32 = 333;
 /// when its key is internal. Showing it as staying in the account, as here, is not
 /// decided; the other choice shows it as a payment to the account's own address.
 const OWN_KEY_OUTPUT_STAYS_IN_ACCOUNT: bool = true;
-/// ZIP-317's fee for one logical action.
-const MARGINAL_FEE: u64 = 5_000;
 /// The logical actions of a post-quantum input: its signed size in 150-byte units.
 /// The most outputs this crate admits are fewer than that.
 const PQ_INPUT_ACTIONS: usize = 53;
-/// An own transparent address past this child index gets the warning that an ordinary
-/// review gives distant change.
-const USUAL_CHILD_INDEX: u32 = 1_000;
 
 /// Why a request was refused. Carries no request data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -246,7 +241,7 @@ impl PqReview {
                     .max(GRACE_ACTIONS)
             }
         };
-        self.fee > MARGINAL_FEE * actions as u64
+        self.fee > MARGINAL_FEE.into_u64() * actions as u64
     }
 
     /// Display-only: an own transparent address is so far along that a restored wallet
@@ -693,7 +688,9 @@ fn outputs(
             address,
             value: output.value().into_u64(),
             claimed_change: false,
-            unusual_index: own_key.is_some_and(|key| key.child.index() > USUAL_CHILD_INDEX),
+            unusual_index: own_key.is_some_and(|key| {
+                key.child.index() > vault_protocol::TRANSPARENT_INDEX_WARNING_THRESHOLD
+            }),
         });
     }
     for output in pczt.pq_transparent().outputs() {
