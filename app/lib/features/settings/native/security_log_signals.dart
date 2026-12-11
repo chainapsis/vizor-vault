@@ -21,12 +21,15 @@ final class SecurityLogSignals {
     bool hidden = false,
   }) {
     if (session == null) return;
-    if (_session != session || _hidden != hidden) {
-      _session = session;
-      _hidden = hidden;
+    if (_session != session || (hidden && !_hidden)) {
+      // A new selection, or an extra-word vault opening, starts its own log.
       _lastObservation = null;
       _detected = false;
     }
+    // Returning to the standard vault keeps what the extra-word vault already saw, so a
+    // network that stayed on is not recorded again.
+    _session = session;
+    _hidden = hidden;
     if (!eligible || identical(_lastObservation, observation)) return;
     _lastObservation = observation;
     final detected = switch (observation.support) {

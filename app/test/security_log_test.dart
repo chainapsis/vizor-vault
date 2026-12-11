@@ -207,6 +207,15 @@ void main() {
     // Opening the extra-word vault starts its own log, so a network already present is recorded there too.
     signals.observe(wifi, session: session, hidden: true);
     signals.observe(wifi, session: session, hidden: true);
+    // Back in the standard vault with the same network: nothing new appeared there.
+    signals.observe(wifi, session: session);
+    signals.observe(
+      const ConnectionObservation.networkPath(
+        NetworkConnectionStatus.detected,
+        {ConnectionInterface.cellular},
+      ),
+      session: session,
+    );
     signals.ignored(session);
     await Future<void>.delayed(Duration.zero);
     expect(client.signals, [
