@@ -8,6 +8,12 @@ import LocalAuthentication
 import Security
 import UIKit
 
+private let iosBasicRecoveryGateCallback: CFNotificationCallback = { _, _, name, _, _ in
+  guard let name else { return }
+  let request = name.rawValue as String
+  DispatchQueue.main.async { IOSBasicRecoveryGate.receive(request) }
+}
+
 // Excluded BasicRecovery observer. Requests name checkpoints, never authorize
 // operations. Only the explicit one-shot fault request mutates synthetic data.
 private enum IOSBasicRecoveryGate {
@@ -56,11 +62,7 @@ private enum IOSBasicRecoveryGate {
     }
     for step in steps {
       CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
-        { _, _, name, _, _ in
-          guard let name else { return }
-          let request = name.rawValue as String
-          DispatchQueue.main.async { receive(request) }
-        }, (prefix + step) as CFString, nil, .deliverImmediately)
+        iosBasicRecoveryGateCallback, (prefix + step) as CFString, nil, .deliverImmediately)
     }
     backgroundObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
@@ -149,7 +151,7 @@ private enum IOSBasicRecoveryGate {
       !value.storageCleanupFault && !value.canonicalCleanupFault && !value.unifiedCleanupFault
   }
 
-  private static func receive(_ request: String) {
+  static func receive(_ request: String) {
     precondition(enabled && Thread.isMainThread && checkpoints.count < steps.count)
     let step = String(request.dropFirst(prefix.count))
     precondition(step == steps[checkpoints.count])
