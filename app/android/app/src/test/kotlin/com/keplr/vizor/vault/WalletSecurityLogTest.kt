@@ -60,8 +60,7 @@ class WalletSecurityLogTest {
         rust: FakeSecurityLogRust = FakeSecurityLogRust(),
         today: () -> Long = { day },
         schedule: (() -> Unit) -> Unit = { it() },
-        syncDirectory: (java.nio.file.Path) -> Unit = {},
-    ) = WalletSecurityLog(path, today, schedule, rust::call, syncDirectory)
+    ) = WalletSecurityLog(path, today, schedule, rust::call)
 
     private fun read(store: WalletSecurityLog, ticket: AndroidSecurityLogTicket): Result<List<SecurityLogEvent>> {
         var result: Result<List<SecurityLogEvent>>? = null
@@ -134,7 +133,9 @@ class WalletSecurityLogTest {
     @Test fun aReplaceThatLandsBeforeItsDirectorySyncFailsCountsAsWritten() {
         val dir = temporary.newFolder().toPath()
         var failures = 0
-        val store = store(dir, syncDirectory = { throw java.io.IOException("directory sync") })
+        val store = WalletSecurityLog(dir, { day }, { it() }, FakeSecurityLogRust()::call) {
+            throw java.io.IOException("directory sync")
+        }
         store.record(a, SecurityEventKind.FAILED_UNLOCK, 3, failed = { failures++ }) { true }
         // The row is already in the file, so putting the count back would record it twice.
         assertEquals(0, failures)

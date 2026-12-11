@@ -1273,7 +1273,8 @@ Flutter may submit only the network-detected and ignored kinds with its
 session; native code originates critical-action events. Unknown observations
 are never inferred. A network that appears while an extra-word vault is open,
 including one that goes away and comes back, is recorded once in the standard
-vault's log at its next Home observation after return.
+vault's log at its next Home observation after return. Lock or process exit
+before then drops it.
 
 Logging uses a bounded serial queue and never blocks signing/setup/settings.
 Corrupt or unreadable logs are unavailable, not empty. Removal fences queued

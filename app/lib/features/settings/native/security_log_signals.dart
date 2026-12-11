@@ -28,9 +28,12 @@ final class SecurityLogSignals {
   }) {
     if (session == null) return;
     if (_session != session) {
+      // A new selection (including after Lock) starts from nothing.
       _session = session;
       _lastObservation = null;
+      _hidden = false;
       _detected = false;
+      _standardDetected = false;
       _standardAppeared = false;
     }
     if (hidden && !_hidden) {

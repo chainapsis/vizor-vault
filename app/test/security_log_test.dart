@@ -293,6 +293,36 @@ void main() {
       List.filled(2, (session, SecurityEventKind.network)),
     );
   });
+  test(
+    'a new selection after the extra-word vault starts from nothing',
+    () async {
+      final client = RecordingSecurityLog();
+      final signals = SecurityLogSignals(client);
+      const offline = ConnectionObservation.networkPath(
+        NetworkConnectionStatus.notDetected,
+      );
+      const wifi = ConnectionObservation.networkPath(
+        NetworkConnectionStatus.detected,
+        {ConnectionInterface.wifi},
+      );
+      signals.observe(wifi, session: session);
+      signals.observe(wifi, session: session, hidden: true);
+      // Lock, then a new standard selection with the network still on.
+      signals.observe(wifi, session: '0200000000000000');
+      // A network that appeared in the extra-word vault is dropped with its session.
+      signals.observe(offline, session: '0300000000000000');
+      signals.observe(wifi, session: '0300000000000000', hidden: true);
+      signals.observe(wifi, session: '0400000000000000');
+      await Future<void>.delayed(Duration.zero);
+      expect(client.signals, [
+        (session, SecurityEventKind.network),
+        (session, SecurityEventKind.network),
+        ('0200000000000000', SecurityEventKind.network),
+        ('0300000000000000', SecurityEventKind.network),
+        ('0400000000000000', SecurityEventKind.network),
+      ]);
+    },
+  );
   test('Settings observations wait for Home and an identical observation belongs to the new selection', () async {
     final client = RecordingSecurityLog();
     final signals = SecurityLogSignals(client);
