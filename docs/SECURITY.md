@@ -1057,9 +1057,11 @@ setting never changes the other. Only a
 the Quantum-Safe address on My address or the account QR with Quantum storage
 keys uses this setting, and a fault reading it never refuses an ordinary request.
 With the setting off, the first scanned frame is refused with
-`PqTransparentSigningDisabled` (`32`). The request captures the native claim
-before review and rechecks it at approval, before the seed is used and before
-returning a response, so turning it off refuses with `32` even after review.
+`PqTransparentSigningDisabled` (`32`). Rust and both platforms refuse to change
+the setting while a signing request or round is live, so it cannot change
+mid-request. The request still captures the native claim before review and
+rechecks it at approval, before the seed is used and before returning a
+response; these checks refuse with `32` only as defence in depth.
 
 All are limited to Testnet because upstream key derivation is provisional.
 Rust refuses Mainnet at scan, at review and when the seed is used. The round owner

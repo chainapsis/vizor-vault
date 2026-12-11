@@ -430,7 +430,8 @@ impl UrFragmentEncoder {
         )
     }
 
-    /// Emits exactly one primary cycle from zeroizing buffers, as for a signing round.
+    /// Encodes the response from zeroizing buffers as for a signing round: `fragment_count()`
+    /// primary frames, then as many repair frames unless there is only one.
     pub fn for_pq_transparent_response(
         response: &PqTransparentResponse,
         fragment_data_bytes: usize,

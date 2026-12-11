@@ -341,7 +341,7 @@ open class MainActivity : FlutterActivity() {
             VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
             oneTimeVerificationProcessState, NativeBridge::oneTimeAddressVerificationPolicySet)
     }
-    // Unlike the one-time setting, no request path admits on this policy yet.
+    // Post-quantum scans, reviews and signing, and the Quantum-Safe address and account QR, admit on this policy.
     private val pqTransparentSigning by lazy {
         experimentalSettings(ExperimentalPreference.PQ_TRANSPARENT_SIGNING,
             VaultFailureCode.PQ_TRANSPARENT_SIGNING_SETTING_UNAVAILABLE,
