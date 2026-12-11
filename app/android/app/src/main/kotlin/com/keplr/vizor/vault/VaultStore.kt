@@ -497,6 +497,7 @@ internal interface VaultNativeAccess {
     fun passphrasePrepare(token: ByteArray, payload: ByteBuffer): Int =
         throw VaultFailure(VaultFailureCode.NATIVE)
     fun pqReceiveAddress(payload: ByteBuffer): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
+    fun pqAccountQr(payload: ByteBuffer): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
     fun cancelHandle(handle: ByteArray): Int
 }
 
@@ -526,6 +527,7 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
         NativeBridge.passphrasePrepare(token, payload)
     override fun pqReceiveAddress(payload: ByteBuffer) = NativeBridge.vaultPqReceiveAddress(payload)
+    override fun pqAccountQr(payload: ByteBuffer) = NativeBridge.vaultPqAccountQr(payload)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
 }
 

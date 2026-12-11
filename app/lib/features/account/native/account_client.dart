@@ -23,11 +23,16 @@ class AccountDisplay {
     this.lifetime, {
     this.receiveAddress,
     this.quantumSafe = false,
+    this.carriesQuantumStorage = false,
   });
   final String? receiveAddress;
 
   /// The Testnet Bonsai address of post-quantum key 0, not a shielded one.
   final bool quantumSafe;
+
+  /// The account QR also carries the account's Quantum storage keys, as native
+  /// code reported from the QR it encoded.
+  final bool carriesQuantumStorage;
   final List<QrFrame> frames;
   final List<List<QrFrame>> coarserFrames;
   final QrLifetime lifetime;
@@ -150,10 +155,18 @@ class AccountDisplay {
       };
       final rawFrames = source['frames'];
       final rawCoarser = source['coarserFrames'];
+      // Present, and true, only when the QR carries Quantum storage keys.
+      final quantumStorage = source.containsKey('quantumStorage');
       if (!keys.every(source.containsKey) ||
           source.keys.any(
-            (key) => !keys.contains(key) && key != 'coarserFrames',
+            (key) =>
+                !keys.contains(key) &&
+                key != 'coarserFrames' &&
+                key != 'quantumStorage',
           ) ||
+          (quantumStorage &&
+              (source['quantumStorage'] != true ||
+                  kSignerNetwork != 'testnet')) ||
           source['ok'] != true ||
           source['kind'] != 'account' ||
           source['protocolVersion'] is! int ||
@@ -187,6 +200,7 @@ class AccountDisplay {
           coarser.map((value) => List<QrFrame>.unmodifiable(value)),
         ),
         lifetime,
+        carriesQuantumStorage: quantumStorage,
       );
     } catch (_) {
       for (final level in [frames, ...coarser]) {
@@ -225,7 +239,14 @@ abstract interface class QuantumSafeAddressAccountClient
   Future<AccountDisplay> revealQuantumSafeAddress(String id);
 }
 
-class PlatformAccountClient implements QuantumSafeAddressAccountClient {
+/// The account QR with Quantum storage keys. The keys come from the seed, so
+/// every call is a fresh protected read.
+abstract interface class QuantumStorageAccountClient implements AccountClient {
+  Future<AccountDisplay> revealQuantumSafeAccount(String id);
+}
+
+class PlatformAccountClient
+    implements QuantumSafeAddressAccountClient, QuantumStorageAccountClient {
   final WalletContextIdentity? Function() selectedContext;
   static const _channel = PlatformCapabilityClient.channel;
   final PlatformPrivacyEventClient _privacy;
@@ -250,10 +271,15 @@ class PlatformAccountClient implements QuantumSafeAddressAccountClient {
   Future<AccountDisplay> revealQuantumSafeAddress(String id) =>
       _reveal(id, receiveAddress: true, quantumSafe: true);
 
+  @override
+  Future<AccountDisplay> revealQuantumSafeAccount(String id) =>
+      _reveal(id, receiveAddress: false, quantumStorage: true);
+
   Future<AccountDisplay> _reveal(
     String id, {
     required bool receiveAddress,
     bool quantumSafe = false,
+    bool quantumStorage = false,
   }) async {
     final context = WalletContextCall(selectedContext);
     try {
@@ -266,6 +292,8 @@ class PlatformAccountClient implements QuantumSafeAddressAccountClient {
             ? 'revealQuantumSafeAddress'
             : receiveAddress
             ? 'revealReceiveAddress'
+            : quantumStorage
+            ? 'revealQuantumSafeAccount'
             : 'revealAccount',
         context.arguments({'version': 1, 'id': id}),
       );
@@ -277,12 +305,18 @@ class PlatformAccountClient implements QuantumSafeAddressAccountClient {
               context.arguments({'version': 1, 'id': id}),
             )
           : throw const NativeFailure('vault_cancelled');
-      return AccountDisplay.fromReply(
+      final display = AccountDisplay.fromReply(
         context.unwrap(value),
         id: id,
         receiveAddress: receiveAddress,
         quantumSafe: quantumSafe,
       );
+      // Each path accepts only its own kind of account QR.
+      if (display.carriesQuantumStorage != quantumStorage) {
+        display.close();
+        throw const NativeFailure('invalid_account_display');
+      }
+      return display;
     } on NativeFailure {
       rethrow;
     } on PlatformException catch (error) {

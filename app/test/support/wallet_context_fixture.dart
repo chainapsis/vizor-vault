@@ -9,6 +9,7 @@ const walletContextMethods = {
   'revealAccount',
   'revealReceiveAddress',
   'revealQuantumSafeAddress',
+  'revealQuantumSafeAccount',
   'readAccountReveal',
   'startUnifiedScan',
   'adoptUnifiedScan',

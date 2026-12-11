@@ -517,6 +517,8 @@ class VaultCoordinatorTest {
         var roundAuthorization: VaultSelectedRead? = null
         var pqAddressRead: VaultSelectedAuthorization? = null
         val pqAddressOperations = mutableListOf<ByteArray>()
+        var pqAccountRead: VaultSelectedAuthorization? = null
+        val pqAccountOperations = mutableListOf<ByteArray>()
         var walletCredentialAction: VaultCredentialAction? = null
         var walletCredentialActionFactory: ((Int, ByteArray, ByteArray) -> VaultProtectedRead)? = null
         val admission = AndroidRustAdmission()
@@ -581,6 +583,10 @@ class VaultCoordinatorTest {
                     override fun preparePqReceiveAddress(operation: ByteArray): VaultSelectedAuthorization {
                         pqAddressOperations.add(operation.copyOf())
                         return pqAddressRead ?: base.preparePqReceiveAddress(operation)
+                    }
+                    override fun preparePqAccountQr(operation: ByteArray): VaultSelectedAuthorization {
+                        pqAccountOperations.add(operation.copyOf())
+                        return pqAccountRead ?: base.preparePqAccountQr(operation)
                     }
                     override fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation =
                         authorizedCreationOverride?.invoke(authorization) ?: base.prepareAuthorizedCreation(authorization)
@@ -1854,6 +1860,198 @@ class VaultCoordinatorTest {
         assertEquals(1, read.closes)
         // Like signing and phrase viewing, an expired protected read retires the hidden context.
         assertEquals(1, f.sessions.selectedCloseAttempts.size)
+    }
+
+    private fun pqAccountRead(
+        derive: () -> ByteArray = { syntheticPqAccountQrDisplay() },
+        onCommit: () -> Unit = {},
+    ) = PqAddressRead(derive, onCommit)
+
+    @Test fun quantumStorageAccountQrAsksAsTheAccountQrThenTheCapturedSigningPolicy() {
+        for (policy in WalletSigningPolicy.entries) {
+            val f = fixture(); f.existingVault()
+            val read = pqAccountRead(); f.pqAccountRead = read
+            f.passcodePresenter.automaticAccount = false
+            f.biometricPresenter.policy = policy
+            val id = "5e".repeat(32)
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.revealPqAccountQr(id) { result = it }
+            f.scheduler.drain()
+            assertTrue(f.passcodePresenter.pending)
+            assertEquals(listOf(WalletPinAuthorizationDetail.Account), f.passcodePresenter.presentations)
+            assertArrayEquals(decodeAccountExportIntent(id), f.pqAccountOperations.single())
+            assertTrue("Never the address read", f.pqAddressOperations.isEmpty())
+            assertTrue("No verification-only export session is opened", f.sessions.exportBegins.isEmpty())
+            assertEquals(0, f.accountCredentialComparisons)
+            assertEquals(0, read.commits)
+            // The policy captured at admission applies, not a later change.
+            f.biometricPresenter.policy = if (policy == WalletSigningPolicy.CREDENTIAL)
+                WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS else WalletSigningPolicy.CREDENTIAL
+            f.passcodePresenter.submit(); f.scheduler.drain()
+            if (policy == WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS) {
+                assertNull(result)
+                assertEquals(0, read.commits)
+                assertTrue(f.biometricPresenter.pending)
+                f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+                f.scheduler.drain()
+            } else assertFalse(f.biometricPresenter.pending)
+            val (display, lifetime) = result!!.getOrThrow()
+            assertEquals(1, read.commits)
+            assertEquals(1, read.closes)
+            assertArrayEquals(syntheticPqAccountQrDisplay(), display)
+            assertEquals(AndroidQrLifetime.Untimed, lifetime)
+            assertTrue(f.coordinator.isBusy)
+            f.coordinator.discardResponse { assertTrue(it.isSuccess) }
+            f.scheduler.drain()
+            assertTrue(display!!.all { it == 0.toByte() })
+            assertFalse(f.coordinator.isBusy)
+        }
+    }
+
+    @Test fun quantumStorageAccountQrPublishesTheAccountRevealReplyAndErasesNativeCopies() {
+        val f = fixture(); f.existingVault()
+        f.pqAccountRead = pqAccountRead()
+        val id = "5f".repeat(32)
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.revealPqAccountQr(id) { result = it }
+        f.success()
+        val exported = result!!.getOrThrow()
+        assertEquals(AndroidQrLifetime.Untimed, exported.second)
+        val channel = RecordingAccountChannelResult()
+        publishAccountDisplayAfterRetirement(
+            exported.first!!, id, exported.second, { f.scheduler.now() },
+            f.coordinator::discardResponse, { null }, channel,
+            {}, { fail("Channel accepted the reply") }, { fail("Publication failed: $it") },
+        )
+        f.scheduler.drain()
+        assertEquals(1, channel.successCalls)
+        assertEquals(id, channel.publishedId)
+        assertArrayEquals(syntheticPqAccountQrDisplay(), channel.serializedDisplay)
+        assertTrue(exported.first!!.all { it == 0.toByte() })
+        assertTrue(channel.borrowedDisplay!!.all { it == 0.toByte() })
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun cancelledOrClosedQuantumStorageAccountQrNeverKeepsTheSeedReadOrTheDisplay() {
+        for (step in listOf("credential", "cancel", "afterDerivation", "background")) {
+            val f = fixture(); f.existingVault()
+            val read = pqAccountRead(); f.pqAccountRead = read
+            f.passcodePresenter.automaticAccount = false
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.revealPqAccountQr("60".repeat(32)) { result = it }
+            f.scheduler.drain()
+            var cleanup: Result<Unit>? = null
+            when (step) {
+                "credential" -> f.passcodePresenter.fail(VaultFailureCode.CANCELLED, cancelledByUser = true)
+                "cancel" -> f.coordinator.cancel { cleanup = it }
+                "afterDerivation" -> {
+                    f.passcodePresenter.submit(); f.scheduler.drain()
+                    assertTrue(result!!.isSuccess)
+                    f.coordinator.cancel { cleanup = it }
+                }
+                "background" -> f.coordinator.stop()
+            }
+            f.scheduler.drain()
+            if (step == "afterDerivation") {
+                assertEquals(1, read.commits)
+                assertTrue(result!!.getOrThrow().first!!.all { it == 0.toByte() })
+            } else {
+                assertEquals(VaultFailureCode.CANCELLED, result.failureCode())
+                assertEquals(0, read.commits)
+            }
+            if (step == "cancel" || step == "afterDerivation") assertTrue(cleanup!!.isSuccess)
+            assertEquals(1, read.closes)
+            assertTrue(read.delivered.all { bytes -> bytes.all { it == 0.toByte() } })
+            assertFalse(f.coordinator.isBusy)
+            assertFalse(f.passcodePresenter.pending)
+            assertEquals(0, f.sessions.resets)
+        }
+    }
+
+    @Test fun quantumStorageAccountQrRefusalsKeepTheirCodeAndOnlyCustodyFaultsInvalidateViewing() {
+        for (code in listOf(VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED, VaultFailureCode.NETWORK_MISMATCH,
+            VaultFailureCode.BINDING_MISMATCH, VaultFailureCode.UNAVAILABLE, VaultFailureCode.CUSTODY_MISSING,
+            VaultFailureCode.CUSTODY_CORRUPT)) {
+            val f = fixture(); f.existingVault()
+            f.native.viewingReady = true
+            val read = pqAccountRead({ throw VaultFailure(code) }); f.pqAccountRead = read
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.revealPqAccountQr("61".repeat(32)) { result = it }
+            f.success()
+            assertEquals(code, result.failureCode())
+            assertEquals(1, read.closes)
+            // "Not Testnet" (11) is a setting refusal, not custody; only custody faults lock.
+            assertEquals(code == VaultFailureCode.CUSTODY_CORRUPT || code == VaultFailureCode.CUSTODY_MISSING,
+                !f.native.viewingReady)
+            assertFalse(f.coordinator.isBusy)
+            assertFalse(f.coordinator.hasCleanupFault)
+        }
+    }
+
+    @Test fun quantumStorageAccountQrRefusesADisplayDerivedAcrossARustTransition() {
+        val f = fixture(); f.existingVault()
+        val read = pqAccountRead(onCommit = { f.admission.transition {} }); f.pqAccountRead = read
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.revealPqAccountQr("62".repeat(32)) { result = it }
+        f.success()
+        assertEquals(VaultFailureCode.CANCELLED, result.failureCode())
+        assertEquals(1, read.commits)
+        assertTrue(read.delivered.single().all { it == 0.toByte() })
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun quantumStorageAccountQrRejectsAnUnboundIdBeforeAnyRead() {
+        for (id in listOf("09".repeat(31), "ab".repeat(32).uppercase(), "00".repeat(32))) {
+            val f = fixture(); f.existingVault()
+            f.pqAccountRead = pqAccountRead()
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.revealPqAccountQr(id) { result = it }
+            f.scheduler.drain()
+            assertTrue(result!!.isFailure)
+            assertTrue(f.pqAccountOperations.isEmpty())
+            assertFalse(f.coordinator.isBusy)
+        }
+    }
+
+    @Test fun quantumStorageAccountQrCredentialExpiryEndsLikeOtherProtectedReads() {
+        val f = fixture(); f.existingVault()
+        val read = pqAccountRead(); f.pqAccountRead = read
+        f.passcodePresenter.automaticAccount = false
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.revealPqAccountQr("63".repeat(32)) { result = it }
+        f.scheduler.drain()
+        assertTrue(f.passcodePresenter.pending)
+        val timer = f.scheduler.timers.single { !it.cancelled }
+        assertEquals(120_000L, timer.milliseconds)
+        timer.fire()
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.EXPIRED, result.failureCode())
+        assertEquals(0, read.commits)
+        assertEquals(1, read.closes)
+        assertEquals(1, f.sessions.selectedCloseAttempts.size)
+    }
+
+    /** "Shielded only instead" keeps today's path: kind 8 verifies, no seed is read. */
+    @Test fun shieldedOnlyAccountQrTakesNoProtectedReadAndPassesTheExportThroughUnchanged() {
+        val f = fixture(); f.existingVault()
+        f.pqAccountRead = pqAccountRead(); f.pqAddressRead = PqAddressRead()
+        val readsBefore = f.keys.loads
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportAccount("64".repeat(32)) { result = it }
+        f.success()
+        val (display, _) = result!!.getOrThrow()
+        assertArrayEquals(f.sessions.pairingDisplay, display)
+        assertEquals(listOf(WalletPinAuthorizationDetail.Account), f.passcodePresenter.presentations)
+        assertEquals(1, f.accountAuthorizationCommits)
+        assertEquals(AndroidAccountExportKind.ACCOUNT.nativeValue, f.sessions.exportBegins.single().first)
+        // The export bytes reach the renderer exactly as native finished them.
+        assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x01), f.sessions.pairingRenderedCopies.single())
+        assertEquals(readsBefore, f.keys.loads)
+        assertTrue(f.pqAccountOperations.isEmpty())
+        assertTrue(f.pqAddressOperations.isEmpty())
+        f.coordinator.discardResponse { assertTrue(it.isSuccess) }
+        f.scheduler.drain()
+        assertFalse(f.coordinator.isBusy)
     }
 
     private fun credentialRoundRead(onCommit: () -> Unit): VaultSelectedRead = object : VaultSelectedRead {

@@ -1,10 +1,12 @@
 //! Public keys and the address for a wallet to receive at: what they are, what they
 //! can do, and every refusal.
 
-use vault_pq::{PqAccount, PqError, derive_keys, receive_address, review, review_keys, sign};
+use vault_pq::{
+    PqAccount, PqError, account_keys, derive_keys, receive_address, review, review_keys, sign,
+};
 use vault_protocol::{
     AccountCommitment, NetworkId, RequestId, ReviewHash,
-    pq_keys::{MAX_PQ_KEYS, PQ_KEY_INDEX_END, PqKeysRequest},
+    pq_keys::{ACCOUNT_QR_PQ_KEYS, MAX_PQ_KEYS, PQ_KEY_INDEX_END, PqKeysRequest},
     pq_transparent::PqTransparentRequest,
 };
 use vault_test_host::pq_wallet::{PqWallet, Receiver, Unsigned};
@@ -196,6 +198,55 @@ fn the_receive_address_is_refused_on_mainnet_and_for_another_seed() {
     let other = PqWallet::public("other").unwrap();
     assert_eq!(
         receive_address(other.seed(), &account()).unwrap_err(),
+        PqError::KeyOrigin
+    );
+}
+
+/// An account QR carries keys 0 and 1, derived as a request for them would be.
+#[test]
+fn the_account_qr_keys_are_the_first_two_and_key_0_is_the_receive_address() {
+    let wallet = wallet();
+    let keys = account_keys(wallet.seed(), &account()).unwrap();
+    assert_eq!(ACCOUNT_QR_PQ_KEYS, 2);
+    assert_eq!(keys.public_keys(), wallet.public_keys(0, 2).unwrap());
+    assert_eq!(
+        (keys.scheme(), keys.profile(), keys.start_index()),
+        (1, 0, 0)
+    );
+    let request = request(0, ACCOUNT_QR_PQ_KEYS);
+    let approved = review_keys(account(), &request).unwrap();
+    let response = derive_keys(wallet.seed(), account(), &request, approved).unwrap();
+    assert_eq!(keys.public_keys(), response.public_keys());
+    // Key 0 is the key behind the receive address.
+    let script = [&[40], &keys.public_keys()[0][..], &[0xba]].concat();
+    let shown = pq_lookup::parse(
+        &receive_address(wallet.seed(), &account()).unwrap(),
+        NetworkType::Test,
+    )
+    .unwrap();
+    assert_eq!(
+        shown.commitment(),
+        blake2b_simd::Params::new()
+            .hash_length(32)
+            .personal(b"ZcashIP273Script")
+            .hash(&script)
+            .as_bytes()
+    );
+}
+
+#[test]
+fn the_account_qr_keys_are_refused_on_mainnet_and_for_another_seed() {
+    let mainnet = PqAccount {
+        network: NetworkId::Mainnet,
+        ..account()
+    };
+    assert_eq!(
+        account_keys(wallet().seed(), &mainnet).unwrap_err(),
+        PqError::WrongNetwork
+    );
+    let other = PqWallet::public("other").unwrap();
+    assert_eq!(
+        account_keys(other.seed(), &account()).unwrap_err(),
         PqError::KeyOrigin
     );
 }

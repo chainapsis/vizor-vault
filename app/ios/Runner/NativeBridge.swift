@@ -3220,12 +3220,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private static let credentialStartMethods: Set<String> = [
     "vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
     "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView",
-    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "finishSharedSpend",
-    "continueSetupFlow", "networkSwitch",
+    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount",
+    "finishSharedSpend", "continueSetupFlow", "networkSwitch",
   ]
-  /// Account QR, My address and its Quantum-Safe view share one private display owner.
+  /// Account QR with or without Quantum storage keys, My address and its
+  /// Quantum-Safe view share one private display owner.
   private static let accountRevealMethods: Set<String> = [
-    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress",
+    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount",
   ]
 
   private func handle(_ incoming: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -3394,7 +3395,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       // The credential result rolls back its exact signing lease before the
       // review resumes. Terminal exits keep the parent until that callback drains.
       if !allowRewind || reason != nil { signingRounds.interrupt() }
-    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress":
+    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount":
       guard let parentID else { return false }
       handlePurpose(FlutterMethodCall(
         methodName: "cancelAccountReveal",
@@ -4124,7 +4125,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "vault_cancelled", message: "Account reveal is no longer current.")); return
       }
       result(observation.value)
-    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress":
+    case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account reveal.")); return
       }
@@ -4832,6 +4833,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     switch method {
     case "revealQuantumSafeAddress":
       reveal = { self.vault.revealQuantumSafeAddress(id: id, completion: $0) }
+    case "revealQuantumSafeAccount":
+      reveal = { self.vault.revealQuantumSafeAccount(id: id, completion: $0) }
     case "revealAccount": reveal = { self.vault.exportAccount(id: id, kind: .account, completion: $0) }
     default: reveal = { self.vault.exportAccount(id: id, kind: .receiveAddress, completion: $0) }
     }

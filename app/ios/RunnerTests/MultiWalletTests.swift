@@ -830,14 +830,31 @@ final class MultiWalletTests: XCTestCase {
   }
 
   func testQuantumSafeAddressGrantFollowsSigningPolicyAndIsBoundToPurposeFive() throws {
+    try assertSeedReadGrantFollowsSigningPolicy(.pqReceiveAddress, other: .pqAccountQr, byte: 0x75)
+  }
+
+  func testQuantumStorageAccountGrantFollowsSigningPolicyAndIsBoundToPurposeSix() throws {
+    try assertSeedReadGrantFollowsSigningPolicy(.pqAccountQr, other: .pqReceiveAddress, byte: 0x76)
+  }
+
+  /// A Quantum-Safe read grant opens only its own purpose and operation once, under
+  /// the signing policy rather than the phrase's biometric rule.
+  private func assertSeedReadGrantFollowsSigningPolicy(
+    _ purpose: IOSSelectedReauthorizationPurpose,
+    other: IOSSelectedReauthorizationPurpose,
+    byte: UInt8,
+    file: StaticString = #filePath, line: UInt = #line
+  ) throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
     var token = VaultNativeToken()
-    withUnsafeMutableBytes(of: &token) { _ = $0.initializeMemory(as: UInt8.self, repeating: 0x75) }
-    let intent = IOSSelectedReauthorizationPurpose.pqReceiveAddress.intent(token: token)
-    XCTAssertEqual(intent, Data([5]) + Data(repeating: 0x75, count: 32))
+    withUnsafeMutableBytes(of: &token) { _ = $0.initializeMemory(as: UInt8.self, repeating: byte) }
+    let intent = purpose.intent(token: token)
+    XCTAssertEqual(intent, Data([purpose.rawValue]) + Data(repeating: byte, count: 32),
+      file: file, line: line)
     var signing = intent
     signing[0] = IOSSelectedReauthorizationPurpose.ordinarySign.rawValue
+    let otherSeedRead = other.intent(token: token)
     for policy in IOSSigningAuthorizationPolicy.allCases {
       var biometricChecks = 0
       let (store, _, directory) = try selectedReauthorizationStore(
@@ -852,28 +869,35 @@ final class MultiWalletTests: XCTestCase {
         selectedSession: try store.selectionSession(), policy: policy,
         deadline: IOSMonotonicClock.now() + 120, current: { true })
       assertOK(authorized)
-      XCTAssertEqual(authorized.continuation.count, 32)
+      XCTAssertEqual(authorized.continuation.count, 32, file: file, line: line)
       // The signing policy decides; the phrase-only biometric rule does not apply.
-      XCTAssertEqual(biometricChecks, policy == .credentialThenBiometrics ? 1 : 0)
+      XCTAssertEqual(biometricChecks, policy == .credentialThenBiometrics ? 1 : 0, file: file, line: line)
       var reads = 0
       XCTAssertThrowsError(try store.withSelectedPayload(
         current: { true }, authorizationIntent: signing,
         authorizationGrant: authorized.continuation
-      ) { _ in reads += 1 }, "A purpose 5 grant must not open a signing read")
+      ) { _ in reads += 1 }, "A purpose \(purpose.rawValue) grant must not open a signing read",
+        file: file, line: line)
+      XCTAssertThrowsError(try store.withSelectedPayload(
+        current: { true }, authorizationIntent: otherSeedRead,
+        authorizationGrant: authorized.continuation
+      ) { _ in reads += 1 },
+        "A purpose \(purpose.rawValue) grant must not open the purpose \(other.rawValue) read",
+        file: file, line: line)
       XCTAssertNoThrow(try store.withSelectedPayload(
         current: { true }, authorizationIntent: intent,
         authorizationGrant: authorized.continuation
       ) { payload in
         reads += 1
         XCTAssertEqual(payload.count, IOSVaultQueries.payloadBytes)
-      })
+      }, file: file, line: line)
       XCTAssertThrowsError(try store.withSelectedPayload(
         current: { true }, authorizationIntent: intent,
         authorizationGrant: authorized.continuation
-      ) { _ in reads += 1 }) {
-        XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+      ) { _ in reads += 1 }, file: file, line: line) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .cancelled, file: file, line: line)
       }
-      XCTAssertEqual(reads, 1)
+      XCTAssertEqual(reads, 1, file: file, line: line)
       try store.lockUntilSettled()
     }
   }

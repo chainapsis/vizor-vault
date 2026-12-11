@@ -192,7 +192,9 @@ Explicit acknowledgement reveals the selected account-0 viewing export as
 `vv-account`; it grants no signing authority. Native prepares and validates
 matrices before publication. The local receipt includes `protocolVersion:2`,
 network/account index, primary/coarser frames and square row-major binary
-modules. Keep viewing data out of diagnostics.
+modules, and `quantumStorage:true` only when the QR carries
+[Quantum storage keys](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys).
+Keep viewing data out of diagnostics.
 
 | Limit | Cap |
 | --- | ---: |

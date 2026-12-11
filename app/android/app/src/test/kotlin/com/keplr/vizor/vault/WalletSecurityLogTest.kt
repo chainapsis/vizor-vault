@@ -136,6 +136,16 @@ class SecurityLogSourceTest {
             mapOf("version" to 1, "id" to "a".repeat(64), "status" to "completed")))
     }
 
+    @Test fun showingTheAccountQrWithQuantumStorageLeavesNoSecurityLogEntry() {
+        // Like the account QR without keys, it is a disclosure, not a logged protected action.
+        for (method in listOf("revealQuantumSafeAccount", "revealAccount")) {
+            assertFalse(method in SecurityLogSource.methods)
+            assertNull(SecurityLogSource.event(method, mapOf("version" to 1, "id" to "a".repeat(64)), null))
+            assertNull(SecurityLogSource.event(method, mapOf("version" to 1, "id" to "a".repeat(64)),
+                mapOf("version" to 1, "id" to "a".repeat(64), "status" to "completed")))
+        }
+    }
+
     @Test fun onlyAuthoritativeCompletionsGenerateProtectedActionEvents() {
         fun event(method: String, status: String) = SecurityLogSource.event(method, mapOf("mode" to "create"), mapOf("status" to status))
         assertNull(event("launchRecovery", "completed"))

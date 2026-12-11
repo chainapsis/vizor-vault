@@ -6,7 +6,7 @@ use super::pq_tests::{HIDDEN, assert_retired, enable, open_hidden_vault, take};
 use super::tests::install_one_time_testnet_selection as install_testnet;
 use super::*;
 use crate::{
-    pq_transparent_api::AFTER_ADDRESS_DERIVATION, pq_transparent_policy::POLICY,
+    pq_transparent_api::AFTER_PQ_DERIVATION, pq_transparent_policy::POLICY,
     vault_pq_transparent_signing_policy_set as set_policy,
 };
 use qrcode::{Color, EcLevel, QrCode};
@@ -170,9 +170,9 @@ fn a_hidden_vault_shows_its_own_address() {
 /// The result of one call during which `hook` runs between derivation and the final checks.
 fn changed_during_derivation(payload: &[u8], hook: fn()) -> Result<Value, VaultNativeStatus> {
     enable(true);
-    AFTER_ADDRESS_DERIVATION.set(Some(hook));
+    AFTER_PQ_DERIVATION.set(Some(hook));
     let result = address(payload);
-    assert!(AFTER_ADDRESS_DERIVATION.take().is_none());
+    assert!(AFTER_PQ_DERIVATION.take().is_none());
     result
 }
 

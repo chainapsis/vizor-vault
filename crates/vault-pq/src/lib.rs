@@ -22,7 +22,7 @@ mod preflight;
 mod shielding;
 mod transparent_key;
 
-pub use keys::{derive_keys, receive_address, review_keys};
+pub use keys::{account_keys, derive_keys, receive_address, review_keys};
 
 use pczt::v3::Pczt;
 use secrecy::{ExposeSecret as _, SecretVec};

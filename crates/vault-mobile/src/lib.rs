@@ -46,7 +46,7 @@ pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
-pub use pq_transparent_api::vault_custody_pq_receive_address;
+pub use pq_transparent_api::{vault_custody_pq_account_qr, vault_custody_pq_receive_address};
 pub use pq_transparent_policy::vault_pq_transparent_signing_policy_set;
 pub use qr_lifetime::VaultQrLifetimeLeaseResult;
 pub use round_abi::{
