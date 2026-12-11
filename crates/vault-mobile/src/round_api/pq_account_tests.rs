@@ -182,6 +182,8 @@ fn the_setting_off_refuses_before_the_record_is_read() {
     let disabled = Err(VaultNativeStatus::PqTransparentSigningDisabled);
     assert_eq!(account_qr(&selection.payload), disabled);
     assert_eq!(account_qr(&[0; 80]), disabled);
+    // Also without the read that a reveal needs.
+    assert_eq!(ungranted_account_qr(&selection.payload), disabled);
     // Only a malformed buffer comes first.
     assert_eq!(account_qr(&[0; 79]), Err(VaultNativeStatus::InvalidInput));
     // SAFETY: A null pointer is refused before it is read.

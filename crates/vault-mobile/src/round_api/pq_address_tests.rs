@@ -144,7 +144,12 @@ fn a_grant_is_used_up_by_any_refusal_and_ends_with_the_session() {
     let _guard = crate::lock_process_owner_for_test();
     let refused = Err(VaultNativeStatus::BindingMismatch);
     let selection = install_testnet();
-    // A reveal refused before anything else, here for the setting, still uses its grant.
+    // The setting is refused first, as documented, whether or not a read left a grant.
+    assert_eq!(
+        ungranted_address(&selection.payload),
+        Err(VaultNativeStatus::PqTransparentSigningDisabled)
+    );
+    // A reveal refused before its grant is checked, here for the setting, still uses it.
     grant(5, &selection.payload);
     assert_eq!(
         ungranted_address(&selection.payload),
@@ -174,6 +179,8 @@ fn the_setting_off_refuses_before_the_record_is_read() {
     let disabled = Err(VaultNativeStatus::PqTransparentSigningDisabled);
     assert_eq!(address(&selection.payload), disabled);
     assert_eq!(address(&[0; 80]), disabled);
+    // Also without the read that a reveal needs.
+    assert_eq!(ungranted_address(&selection.payload), disabled);
     // Only a malformed buffer comes first.
     assert_eq!(address(&[0; 79]), Err(VaultNativeStatus::InvalidInput));
     // SAFETY: A null pointer is refused before it is read.

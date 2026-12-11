@@ -483,9 +483,9 @@ uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
  * one call with its record before its deadline and in the same session, and any
  * later read, Lock or other vault withdraws it. Every call after the length
  * check uses it up, refused or not. A hidden vault derives with its native
- * passphrase context. Refusals, in order: 1 null or wrong length, 3 no such
- * unused read of this record in this session, 32 setting off, 7 not Testnet,
- * 4 network switch pending, 14 no selected vault, 1 invalid record, 3 record of
+ * passphrase context. Refusals, in order: 1 null or wrong length, 32 setting
+ * off, 7 not Testnet, 4 network switch pending, 14 no selected vault, 3 no such
+ * unused read of this record in this session, 1 invalid record, 3 record of
  * another vault or selection changed before derivation, 11 record not of
  * Testnet, 8 derivation failed; after derivation, 15 Lock or selection changed,
  * 32 setting changed. 9 internal, 10 display limit. Success is UTF-8 JSON {ok,
