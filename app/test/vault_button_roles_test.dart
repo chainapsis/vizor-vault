@@ -5,6 +5,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_circular_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_text_link.dart';
+import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
@@ -112,5 +113,37 @@ void main() {
     } finally {
       semantics.dispose();
     }
+  });
+
+  testWidgets('QR counter keeps its reading weight while actions use links', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            child: ResponseQrControls(
+              index: 0,
+              count: 3,
+              playing: false,
+              onTogglePlaying: () {},
+              onNext: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final counter = t.widget<Text>(find.text('Part 1 of 3'));
+    expect(counter.style?.fontWeight, FontWeight.w500);
+    expect(counter.style?.letterSpacing, -.41);
+    final linkStyle = DefaultTextStyle.of(t.element(find.text('Play'))).style;
+    expect(linkStyle.fontWeight, FontWeight.w600);
+    expect(linkStyle.fontSize, 16);
+    expect(
+      linkStyle.fontFeatures,
+      contains(const FontFeature.tabularFigures()),
+    );
   });
 }

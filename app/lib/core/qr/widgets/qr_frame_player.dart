@@ -793,7 +793,13 @@ class ResponseQrControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const foreground = AppColors.lightHeading;
-    final textStyle = context.type.textLink.copyWith(
+    final textStyle = Theme.of(context).textTheme.bodyLarge!.copyWith(
+      fontSize: 16,
+      height: 22 / 16,
+      fontWeight: FontWeight.w500,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final linkStyle = context.type.textLink.copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final buttonStyle =
@@ -803,7 +809,7 @@ class ResponseQrControls extends StatelessWidget {
           minimumSize: Size.square(minimumTarget),
           padding: EdgeInsets.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          textStyle: textStyle,
+          textStyle: linkStyle,
           shape: const StadiumBorder(),
         ).copyWith(
           side: WidgetStateProperty.resolveWith(
@@ -850,9 +856,9 @@ class ResponseQrControls extends StatelessWidget {
     );
     final part = ScreenCopy.qrPart(index + 1, count);
     final label = playing ? ScreenCopy.pause : ScreenCopy.play;
-    Size textSize(String value) {
+    Size textSize(String value, {TextStyle? style}) {
       final painter = TextPainter(
-        text: TextSpan(text: value, style: textStyle),
+        text: TextSpan(text: value, style: style ?? linkStyle),
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
       )..layout();
@@ -869,6 +875,7 @@ class ResponseQrControls extends StatelessWidget {
           layoutCount == null
               ? part
               : ScreenCopy.qrPart(layoutCount!, layoutCount!),
+          style: textStyle,
         );
         final visibleActionHeight = math
             .max(
