@@ -1233,7 +1233,11 @@ or password entries since the last successful check; new-PIN uniqueness checks
 during setup or a PIN change are not counted, and the count never changes
 delays. A successful check reports and clears it; three or more are recorded
 once, in the open standard vault's log, as wrong PIN or password entered with
-that count. Extra-word entry does not use the budget and is not counted.
+that count. Extra-word entry does not use the budget and is not counted. Until
+the standard log is reachable, the count waits in process memory only (never on
+disk, never in an extra-word log) and is written by the next Security log
+request or foreground return. Like the budget it is store-wide, so after Lock it
+can land in the log of the next standard vault opened; process exit drops it.
 
 Use one sidecar per 16-byte vault ID, named by a domain-separated SHA-256. Rust
 seals the whole padded log with ChaCha20-Poly1305, fresh 96-bit OS nonce and

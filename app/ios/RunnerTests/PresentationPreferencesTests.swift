@@ -1208,6 +1208,52 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertEqual(IOSClearedFailureReports.take(), 255)
     XCTAssertEqual(IOSClearedFailureReports.take(), 0)
   }
+  func testAWaitingCountWaitsThroughTheExtraWordVaultAndReturnsOnFailure() {
+    _ = IOSClearedFailureReports.take()
+    defer { _ = IOSClearedFailureReports.take() }
+    IOSClearedFailureReports.publish(4)
+    var recorded: [(IOSSecurityLogTicket, Int)] = []
+    var failWrite = false
+    func step(_ ticket: IOSSecurityLogTicket?) -> Bool {
+      IOSWalletSecurityLogObserver.flushStep(capture: { ticket }) { ticket, count, failed in
+        recorded.append((ticket, count))
+        if failWrite { failed() }
+      }
+    }
+    // While the extra-word vault is open, or nothing is reachable, the count waits.
+    XCTAssertTrue(step(extraWord))
+    XCTAssertTrue(step(nil))
+    XCTAssertTrue(recorded.isEmpty)
+    XCTAssertEqual(IOSClearedFailureReports.pending(), 4)
+    // Back in the standard vault: a failed write puts the count back.
+    failWrite = true
+    XCTAssertFalse(step(a))
+    XCTAssertEqual(IOSClearedFailureReports.pending(), 4)
+    failWrite = false
+    XCTAssertFalse(step(a))
+    XCTAssertEqual(recorded.map(\.1), [4, 4])
+    XCTAssertFalse(recorded.contains { $0.0.hidden })
+    XCTAssertEqual(IOSClearedFailureReports.pending(), 0)
+    XCTAssertFalse(step(a))
+    XCTAssertEqual(recorded.count, 2)
+  }
+  func testAnEventThatIsNotWrittenReportsItOnce() throws {
+    let path = try directory()
+    var failures = 0
+    store(directory: path).record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
+    XCTAssertEqual(failures, 0)
+    store(directory: path).record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { false })
+    XCTAssertEqual(failures, 1)
+    store(directory: path).record(extraWord, kind: .signed, failed: { failures += 1 }, current: { false })
+    XCTAssertEqual(failures, 2)
+    store(directory: path, schedule: { _ in throw IOSVaultFailure.busy })
+      .record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
+    XCTAssertEqual(failures, 3)
+    let retiring = store(directory: path)
+    try retiring.retire(walletID: a.walletID)
+    retiring.record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
+    XCTAssertEqual(failures, 4)
+  }
   func testDecodeErasesTheCallersPlaintext() throws {
     var plain = Data([1, 1, 3, 0, 0, 0x4e, 0x20, 2])
     XCTAssertEqual(try IOSWalletSecurityLog.decode(&plain), [IOSSecurityLogEvent(kind: .signed, day: 20_000, count: 2)])

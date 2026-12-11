@@ -3709,9 +3709,8 @@ open class MainActivity : FlutterActivity() {
         }
         val count = ClearedFailureReports.take()
         // The worker's currency check reads this ticket later, so it is not cleared here.
-        WalletSecurityLog.forApp(this).record(ticket, SecurityEventKind.FAILED_UNLOCK, count) {
-            securityLogWorkerCurrent(ticket)
-        }
+        WalletSecurityLog.forApp(this).record(ticket, SecurityEventKind.FAILED_UNLOCK, count,
+            failed = { ClearedFailureReports.restore(count) }) { securityLogWorkerCurrent(ticket) }
     }
     internal fun securityLogOneTimeAddressVerification(): Boolean? =
         runCatching { oneTimeVerification.read() }.getOrNull()

@@ -110,30 +110,38 @@ final class IOSWalletSecurityLog {
   }
 
   /// Admission and enqueue do not wait for disk or delay the signing result.
-  func record(_ ticket: IOSSecurityLogTicket, kind: IOSSecurityEventKind, count: Int = 1, current: @escaping () -> Bool) {
+  /// `failed` runs once, on any thread, if the event is not written for any reason.
+  func record(_ ticket: IOSSecurityLogTicket, kind: IOSSecurityEventKind, count: Int = 1,
+              failed: @escaping () -> Void = {}, current: @escaping () -> Bool) {
     let day = today()
-    guard (0...Self.maximumDay).contains(day), (1...255).contains(count) else { return }
+    guard (0...Self.maximumDay).contains(day), (1...255).contains(count) else { return failed() }
     var event = Data([kind.rawValue]); event.append(Self.bigEndian(day)); event.append(UInt8(count))
     if ticket.hidden {
-      try? schedule { [self] in
-        guard current() else { return }
-        _ = try? native(30, Data(), event, ticket.session, ticket.walletID)
-      }
+      do {
+        try schedule { [self] in
+          guard current(), (try? native(30, Data(), event, ticket.session, ticket.walletID)) != nil else { return failed() }
+        }
+      } catch { failed() }
       return
     }
-    guard let key = try? key(ticket.walletID) else { return }
+    guard let key = try? key(ticket.walletID) else { return failed() }
     let expected = generation()
-    try? schedule { [self] in
-      fileGate.lock(); defer { fileGate.unlock() }
-      guard generation() == expected, !retired.contains(key), current() else { return }
-      do {
-        var existing = try readSealed(key) ?? Data()
-        defer { existing.resetBytes(in: 0..<existing.count) }
-        var sealed = try native(28, existing, event, ticket.session, ticket.walletID)
-        defer { sealed.resetBytes(in: 0..<sealed.count) }
-        try replace(key, sealed: sealed)
-      } catch { /* Activity recording never changes a protected action's outcome. */ }
-    }
+    do {
+      try schedule { [self] in
+        fileGate.lock(); defer { fileGate.unlock() }
+        guard generation() == expected, !retired.contains(key), current() else { return failed() }
+        do {
+          var existing = try readSealed(key) ?? Data()
+          defer { existing.resetBytes(in: 0..<existing.count) }
+          var sealed = try native(28, existing, event, ticket.session, ticket.walletID)
+          defer { sealed.resetBytes(in: 0..<sealed.count) }
+          try replace(key, sealed: sealed)
+        } catch {
+          // Activity recording never changes a protected action's outcome.
+          failed()
+        }
+      }
+    } catch { failed() }
   }
   func read(_ ticket: IOSSecurityLogTicket, current: @escaping () -> Bool = { true }, completion: @escaping (Result<[IOSSecurityLogEvent], Error>) -> Void) {
     do {

@@ -43,35 +43,49 @@ internal class WalletSecurityLog(
     private val revision = AtomicLong()
     private val retired = mutableSetOf<String>()
 
-    fun record(ticket: AndroidSecurityLogTicket, kind: SecurityEventKind, count: Int = 1, current: () -> Boolean) {
+    /** [failed] runs once, on any thread, if the event is not written for any reason. */
+    fun record(
+        ticket: AndroidSecurityLogTicket,
+        kind: SecurityEventKind,
+        count: Int = 1,
+        failed: () -> Unit = {},
+        current: () -> Boolean,
+    ) {
         val day = today()
-        if (day !in 0..MAX_DAY || count !in 1..255) return
+        if (day !in 0..MAX_DAY || count !in 1..255) return failed()
         val event = ByteBuffer.allocate(6).put(kind.tag.toByte()).putInt(day.toInt()).put(count.toByte()).array()
         if (ticket.hidden) {
             val binding = ticket.walletId.copyOf()
-            runCatching { schedule {
-                if (current()) runCatching { native(30, ByteArray(0), event, ticket.session, binding) }
+            val scheduled = runCatching { schedule {
+                val written = current() && runCatching { native(30, ByteArray(0), event, ticket.session, binding) }.isSuccess
+                if (!written) failed()
             } }
+            if (scheduled.isFailure) failed()
             return
         }
         val walletId = ticket.walletId.copyOf()
-        val key = runCatching { key(walletId) }.getOrNull() ?: return
+        val key = runCatching { key(walletId) }.getOrNull() ?: return failed()
         val generation = revision.get()
         // Never wait for disk, a signing worker, or completion of this task.
-        runCatching { schedule {
+        val scheduled = runCatching { schedule {
+            var written = false
             try {
                 synchronized(fileGate) {
                     if (generation != revision.get() || key in retired || !current()) return@synchronized
-                    runCatching {
+                    written = runCatching {
                         val existing = readSealed(key) ?: ByteArray(0)
                         try {
                             val sealed = native(28, existing, event, ticket.session, walletId)
                             try { require(sealed.size == SEALED_BYTES); replace(key, sealed) } finally { sealed.fill(0) }
                         } finally { existing.fill(0) }
-                    }
+                    }.isSuccess
                 }
-            } finally { walletId.fill(0) }
+            } finally {
+                walletId.fill(0)
+                if (!written) failed()
+            }
         } }
+        if (scheduled.isFailure) { walletId.fill(0); failed() }
     }
 
     fun readAsync(ticket: AndroidSecurityLogTicket, current: () -> Boolean = { true }, completion: (Result<List<SecurityLogEvent>>) -> Unit) {

@@ -120,6 +120,8 @@ internal object ClearedFailureReports {
     }
     @Synchronized fun pending(): Int = pending
     @Synchronized fun take(): Int = pending.also { pending = 0 }
+    /** Puts back a taken count whose write did not happen, without asking for another write. */
+    @Synchronized fun restore(count: Int) { pending = minOf(255, pending + count) }
 }
 
 /** Root fetch stays per-operation and hardware-bound. Wallet PIN checks remain native. */

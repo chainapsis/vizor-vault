@@ -109,6 +109,27 @@ class WalletSecurityLogTest {
         assertEquals(listOf(28), rust.commands)
     }
 
+    @Test fun anEventThatIsNotWrittenReportsItOnce() {
+        val dir = temporary.newFolder().toPath()
+        var failures = 0
+        store(dir).record(a, SecurityEventKind.FAILED_UNLOCK, 3, failed = { failures++ }) { true }
+        assertEquals(0, failures)
+        store(dir).record(a, SecurityEventKind.FAILED_UNLOCK, 3, failed = { failures++ }) { false }
+        assertEquals(1, failures)
+        store(dir).record(extraWord, SecurityEventKind.SIGNED, failed = { failures++ }) { false }
+        assertEquals(2, failures)
+        store(dir, schedule = { throw IllegalStateException("queue full") })
+            .record(a, SecurityEventKind.FAILED_UNLOCK, 3, failed = { failures++ }) { true }
+        assertEquals(3, failures)
+        val blocked = temporary.newFile().toPath()
+        store(blocked).record(a, SecurityEventKind.FAILED_UNLOCK, 3, failed = { failures++ }) { true }
+        assertEquals(4, failures)
+        val retiring = store(dir)
+        retiring.retire(a.walletId)
+        retiring.record(a, SecurityEventKind.FAILED_UNLOCK, 3, failed = { failures++ }) { true }
+        assertEquals(5, failures)
+    }
+
     @Test fun vaultsAreIsolatedAndRetirementFencesQueuedWrites() {
         val jobs = mutableListOf<() -> Unit>()
         val store = store(temporary.newFolder().toPath(), schedule = { jobs += it })

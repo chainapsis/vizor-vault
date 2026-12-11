@@ -33,6 +33,8 @@ enum IOSClearedFailureReports {
   }
   static func pending() -> Int { gate.lock(); defer { gate.unlock() }; return waiting }
   static func take() -> Int { gate.lock(); defer { gate.unlock() }; let count = waiting; waiting = 0; return count }
+  /// Puts back a taken count whose write did not happen, without asking for another write.
+  static func restore(_ count: Int) { gate.lock(); waiting = min(255, waiting + count); gate.unlock() }
 }
 
 final class IOSWalletReply {

@@ -212,6 +212,20 @@ class CredentialWorkSecurityLogTest {
         assertEquals(listOf(SecurityEventKind.FAILED_UNLOCK, SecurityEventKind.NETWORK).toSet(), events().toSet())
     }
 
+    @Test fun aWaitingCountOutlivesTheActivityThatReceivedIt() {
+        val listener = ClearedFailureReports.listener
+        try {
+            // No Activity is listening, as between destruction and recreation.
+            ClearedFailureReports.listener = null
+            ClearedFailureReports.publish(5)
+            assertTrue(events().isEmpty())
+            driver.activity.flushClearedFailures()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(SecurityEventKind.FAILED_UNLOCK), events())
+            assertEquals(0, ClearedFailureReports.pending())
+        } finally { ClearedFailureReports.listener = listener }
+    }
+
     @Test fun signingAndCredentialChangesRecordTheirRawPurposeAndExactMutationSuccessor() {
         for (method in listOf("finishSharedSpend", "launchVaultPasscodeChange")) {
             val observer = AndroidWalletSecurityLogObserver(driver.activity)

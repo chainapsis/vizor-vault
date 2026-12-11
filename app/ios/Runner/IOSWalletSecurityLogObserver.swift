@@ -26,20 +26,31 @@ final class IOSWalletSecurityLogObserver {
   }
 
   private func flushClearedFailures(retries: Int) {
-    guard IOSClearedFailureReports.pending() > 0, let bridge else { return }
-    guard let current = bridge.captureSecurityLogTicket(), !current.hidden else {
-      if retries > 0 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-          self?.flushClearedFailures(retries: retries - 1)
-        }
+    guard let bridge else { return }
+    let retry = Self.flushStep(capture: { bridge.captureSecurityLogTicket() }) { ticket, count, failed in
+      IOSWalletSecurityLog.shared.record(ticket, kind: .failedUnlock, count: count, failed: failed) { [weak self] in
+        self?.bridge?.securityLogWorkerCurrent(ticket) == true
       }
-      return
     }
+    if retry, retries > 0 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        self?.flushClearedFailures(retries: retries - 1)
+      }
+    }
+  }
+
+  /// One attempt to write the waiting count. Returns true when the standard vault's log is not
+  /// reachable yet; a write that does not happen puts the count back.
+  static func flushStep(
+    capture: () -> IOSSecurityLogTicket?,
+    record: (IOSSecurityLogTicket, Int, @escaping () -> Void) -> Void
+  ) -> Bool {
+    guard IOSClearedFailureReports.pending() > 0 else { return false }
+    guard let ticket = capture(), !ticket.hidden else { return true }
     let count = IOSClearedFailureReports.take()
-    guard count > 0 else { return }
-    IOSWalletSecurityLog.shared.record(current, kind: .failedUnlock, count: count) { [weak self] in
-      self?.bridge?.securityLogWorkerCurrent(current) == true
-    }
+    guard count > 0 else { return false }
+    record(ticket, count) { IOSClearedFailureReports.restore(count) }
+    return false
   }
 
   private static func error(code: String, message: String) -> FlutterError {
