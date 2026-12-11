@@ -479,10 +479,12 @@ uint32_t vault_custody_validate(const uint8_t *input, size_t len);
 uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
 /* Quantum-Safe receive address of the selected vault: Testnet post-quantum
  * key 0, derived from the seed on every call. Pass the 80-byte protected record
- * of a fresh read with purpose 5 and clear it after the call. A hidden vault
- * derives with its native passphrase context. Refusals, in order: 1 null or
- * wrong length, 32 setting off, 11 not Testnet, 4 network switch pending,
- * 14 no selected vault, 1 invalid record, 3 record of another vault or
+ * of a fresh read with purpose 5 and clear it after the call; that read allows
+ * one call with its record before its deadline, and any later read withdraws
+ * it. A hidden vault derives with its native passphrase context. Refusals, in
+ * order: 1 null or wrong length, 32 setting off, 11 not Testnet, 4 network
+ * switch pending, 14 no selected vault, 3 no such unused read of this record,
+ * 1 invalid record, 3 record of another vault or
  * selection changed before derivation, 8 derivation failed; after derivation,
  * 15 Lock or selection changed, 32 setting changed. 9 internal, 10 display
  * limit. Success is UTF-8 JSON {ok, kind "pqReceiveAddress", network
@@ -493,7 +495,8 @@ VaultNativeFinishResult vault_custody_pq_receive_address(const uint8_t *payload,
  * export of vault_custody_export_finish kind 1, plus Testnet post-quantum keys 0
  * and 1 as information key 23, derived from the seed on every call. Pass the
  * 80-byte protected record of a fresh read with purpose 6 and clear it after the
- * call. A hidden vault derives with its native passphrase context. Refusals are
+ * call; that read allows one call with its record, as for the address. A
+ * hidden vault derives with its native passphrase context. Refusals are
  * those of vault_custody_pq_receive_address, and 3 if the viewing export fails
  * after derivation. Success is the UTF-8 account display JSON of
  * vault_custody_render_account with "quantumStorage":true, which only a QR

@@ -585,7 +585,11 @@ For signing, phrase viewing, the Quantum-Safe address or the account QR with
 keys, after attempt settlement Rust issues a random 32-byte one-use read grant.
 It releases secret material once for only that intent and unchanged session.
 The Quantum-Safe address read derives Testnet post-quantum key 0 and returns
-only its public address; nothing is stored or logged. The purpose-6 read
+only its public address; nothing is stored or logged. Rust also binds each of
+these two reveals to its read: the purpose-5 or purpose-6 read allows one
+reveal call with the record it released, for that purpose and before the
+grant's deadline, and any later read withdraws it. A copy of the record kept
+after its reveal, or released for another purpose, reveals nothing. The purpose-6 read
 releases the seed once to derive the selected account's Testnet post-quantum
 public keys 0 and 1
 ([key 23](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys)) and

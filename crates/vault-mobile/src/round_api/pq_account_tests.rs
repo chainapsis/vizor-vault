@@ -24,7 +24,14 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 
+/// The account QR after an unused protected read of the record for it, as native
+/// code calls it.
 fn account_qr(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
+    crate::pq_transparent_api::grant_reveal_for_test(6, payload);
+    ungranted_account_qr(payload)
+}
+
+fn ungranted_account_qr(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
     // SAFETY: The test-owned record remains readable for this call.
     let result = unsafe { crate::vault_custody_pq_account_qr(payload.as_ptr(), payload.len()) };
     if result.status != VaultNativeStatus::Ok {
@@ -151,6 +158,21 @@ fn the_account_qr_without_keys_is_unchanged_with_the_setting_on() {
     let display: Value =
         serde_json::from_slice(&crate::display::account_bytes_display(&shielded).unwrap()).unwrap();
     assert!(display.get("quantumStorage").is_none());
+}
+
+#[test]
+fn only_a_read_for_the_account_qr_reveals_it_once() {
+    use crate::pq_transparent_api::grant_reveal_for_test as grant;
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let refused = Err(VaultNativeStatus::BindingMismatch);
+    grant(5, &selection.payload);
+    assert_eq!(ungranted_account_qr(&selection.payload), refused);
+    grant(6, &selection.payload);
+    assert!(ungranted_account_qr(&selection.payload).is_ok());
+    assert_eq!(ungranted_account_qr(&selection.payload), refused);
+    assert_retired();
 }
 
 #[test]

@@ -1495,7 +1495,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let _worker = Worker::begin();
             let root = RootRecord::from_protected_record(f[0])?;
             let doc = VaultDocument::open(&root, f[1])?;
-            let read = if f[6].is_empty() {
+            let (read, granted) = if f[6].is_empty() {
                 let auth = {
                     let mut gate = gate()?;
                     {
@@ -1513,14 +1513,21 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     }
                     gate.read.take().ok_or(MultiWalletError::StaleSelection)?.1
                 };
-                selection::read_selected_authorized(&doc, &auth.action)?
+                (
+                    selection::read_selected_authorized(&doc, &auth.action)?,
+                    Some((auth.intent[0], auth.deadline)),
+                )
             } else {
                 if !f[4].is_empty() || !f[7].is_empty() {
                     return Err(MultiWalletError::InvalidInput);
                 }
-                selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?
+                (
+                    selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?,
+                    None,
+                )
             };
             let payload = read.canonical_payload()?;
+            crate::pq_transparent_api::note_protected_read(granted, payload.as_slice());
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], payload.as_slice()))
         }
         6 => {

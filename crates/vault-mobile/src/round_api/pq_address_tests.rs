@@ -23,7 +23,14 @@ use vault_store::{
 /// pins against the test wallet.
 const PUBLIC_RECEIVE_ADDRESS: &str = "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy";
 
+/// The address after an unused protected read of the record for it, as native code
+/// calls it.
 fn address(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
+    crate::pq_transparent_api::grant_reveal_for_test(5, payload);
+    ungranted_address(payload)
+}
+
+fn ungranted_address(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
     // SAFETY: The test-owned record remains readable for this call.
     let result =
         unsafe { crate::vault_custody_pq_receive_address(payload.as_ptr(), payload.len()) };
@@ -85,6 +92,43 @@ fn the_address_of_key_zero_is_shown_and_nothing_is_kept() {
     assert_eq!(shown["frame"]["modules"], modules);
     // Every call derives again and gives the same address.
     assert_eq!(address(&selection.payload).unwrap(), shown);
+    assert_retired();
+}
+
+#[test]
+fn the_record_alone_reveals_no_address() {
+    use crate::pq_transparent_api::{grant_reveal_for_test as grant, note_protected_read};
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let refused = Err(VaultNativeStatus::BindingMismatch);
+    // Without an unused protected read for the address, a copy of the record
+    // reveals nothing.
+    note_protected_read(None, &[]);
+    assert_eq!(ungranted_address(&selection.payload), refused);
+    // A read reveals once: a copy kept after the reveal reveals nothing more.
+    grant(5, &selection.payload);
+    assert!(ungranted_address(&selection.payload).is_ok());
+    assert_eq!(ungranted_address(&selection.payload), refused);
+    // A read for the account QR reveals no address, and is used up by trying.
+    grant(6, &selection.payload);
+    assert_eq!(ungranted_address(&selection.payload), refused);
+    assert_eq!(ungranted_address(&selection.payload), refused);
+    // A read of another record, or any later read, withdraws the grant.
+    grant(5, &other_vault());
+    assert_eq!(ungranted_address(&selection.payload), refused);
+    grant(5, &selection.payload);
+    note_protected_read(
+        Some((
+            1,
+            std::time::Instant::now() + std::time::Duration::from_secs(60),
+        )),
+        &selection.payload,
+    );
+    assert_eq!(ungranted_address(&selection.payload), refused);
+    // So does the read's deadline.
+    note_protected_read(Some((5, std::time::Instant::now())), &selection.payload);
+    assert_eq!(ungranted_address(&selection.payload), refused);
     assert_retired();
 }
 

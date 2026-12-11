@@ -6,14 +6,20 @@
 //! differs: admission, the review, and the signature.
 //!
 //! The receive address and the account QR with keys take no request. One
-//! protected read of the selected vault yields each, and nothing outlives the call.
+//! protected read of the selected vault, made for that reveal, yields each once,
+//! and nothing outlives the call.
 
 use crate::{
     MAX_OUTPUT_BYTES, VaultNativeFinishResult, VaultNativeStatus, display,
     experimental_policy::Claim, into_buffer, pq_transparent_policy::POLICY, selected_network,
     vault_api, viewing_api,
 };
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use sha2::{Digest as _, Sha256};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Mutex,
+    time::Instant,
+};
 use vault_protocol::{
     ActionSignature, Message, NetworkId, PoolId, ReviewHash,
     pq_transparent::{
@@ -36,10 +42,72 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// The protected read purposes that native code makes for each reveal.
+const RECEIVE_ADDRESS_READ: u8 = 5;
+const ACCOUNT_QR_READ: u8 = 6;
+
+/// The one reveal that the last protected read allows: the purpose it was read for,
+/// a digest of the record it released, and the read's deadline.
+struct RevealGrant {
+    purpose: u8,
+    record: Zeroizing<[u8; 32]>,
+    deadline: Instant,
+}
+
+static REVEAL_GRANT: Mutex<Option<RevealGrant>> = Mutex::new(None);
+
+fn record_digest(record: &[u8]) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(Sha256::digest(record).into())
+}
+
+/// Called with every protected read of the selected vault. A read made for a reveal,
+/// with its one-use grant, allows that reveal of that record once before the read's
+/// deadline. Any other read withdraws it.
+pub(crate) fn note_protected_read(granted: Option<(u8, Instant)>, record: &[u8]) {
+    let grant = granted
+        .filter(|(purpose, _)| matches!(*purpose, RECEIVE_ADDRESS_READ | ACCOUNT_QR_READ))
+        .map(|(purpose, deadline)| RevealGrant {
+            purpose,
+            record: record_digest(record),
+            deadline,
+        });
+    *REVEAL_GRANT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = grant;
+}
+
+/// What an unused protected read for `purpose` of `record` grants, as in a test.
+#[cfg(test)]
+pub(crate) fn grant_reveal_for_test(purpose: u8, record: &[u8]) {
+    note_protected_read(
+        Some((purpose, Instant::now() + std::time::Duration::from_secs(60))),
+        record,
+    );
+}
+
+/// Takes the grant of the read made for this reveal. A record copied from another
+/// read, or kept after its reveal, reveals nothing.
+fn take_reveal_grant(purpose: u8, record: &[u8]) -> Result<(), VaultNativeStatus> {
+    let grant = REVEAL_GRANT
+        .lock()
+        .map_err(|_| VaultNativeStatus::Internal)?
+        .take()
+        .ok_or(VaultNativeStatus::BindingMismatch)?;
+    if grant.purpose != purpose
+        || grant.deadline <= Instant::now()
+        || *grant.record != *record_digest(record)
+    {
+        return Err(VaultNativeStatus::BindingMismatch);
+    }
+    Ok(())
+}
+
 /// The selected authorization and the protected record of the selected vault,
-/// under the Quantum-Safe opt-in it returns.
+/// under the Quantum-Safe opt-in it returns. The record must come from an unused
+/// protected read made for this reveal.
 fn authorized_read(
     payload: &[u8],
+    purpose: u8,
 ) -> Result<
     (
         Claim,
@@ -54,6 +122,7 @@ fn authorized_read(
         let viewing = viewing_api::healthy_lock()?;
         viewing_api::selected_authorization_claim(&viewing, viewing.generation)?
     };
+    take_reveal_grant(purpose, payload)?;
     let material = vault_api::selected_material(payload)?;
     if !viewing_api::selected_authorization_is_current(&authorization)? {
         return Err(VaultNativeStatus::BindingMismatch);
@@ -81,7 +150,7 @@ fn still_authorized(
 /// The Quantum-Safe setting and the selection must hold from capture until the
 /// address is returned.
 fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
-    let (claim, authorization, material) = authorized_read(payload)?;
+    let (claim, authorization, material) = authorized_read(payload, RECEIVE_ADDRESS_READ)?;
     // A hidden vault uses the passphrase of its native context, never one from the caller.
     let address = Zeroizing::new(
         material
@@ -98,7 +167,7 @@ fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStat
 /// QR display. The Quantum-Safe setting and the selection must hold from capture
 /// until the display is returned.
 fn account_qr(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
-    let (claim, authorization, material) = authorized_read(payload)?;
+    let (claim, authorization, material) = authorized_read(payload, ACCOUNT_QR_READ)?;
     let identity = authorization.identity_arc();
     // A hidden vault uses the passphrase of its native context, never one from the caller.
     let keys = material
