@@ -1,6 +1,9 @@
 use super::*;
 use vault_store::native_vault::{VaultDraft, WORD_COUNT};
 
+#[path = "residue_tests.rs"]
+mod residue;
+
 #[derive(Default)]
 struct Pause {
     armed: bool,
