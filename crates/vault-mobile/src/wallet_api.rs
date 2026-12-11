@@ -2372,6 +2372,90 @@ mod tests {
     }
 
     #[test]
+    fn extra_word_log_commands_work_through_the_abi_with_the_context_binding() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (_, opened) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(opened.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        let identity = call(22, [&[]; 8]).extra;
+        let hidden = crate::vault_passphrase_context_begin();
+        assert_eq!(hidden.status, VaultNativeStatus::Ok);
+        let passphrase = b"public extra word";
+        // SAFETY: Both immutable passphrase buffers remain readable for this call.
+        assert_eq!(
+            unsafe {
+                crate::vault_passphrase_context_submit(
+                    hidden.context,
+                    passphrase.as_ptr(),
+                    passphrase.len(),
+                    passphrase.as_ptr(),
+                    passphrase.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        let hidden_material = material();
+        // SAFETY: The protected fixture remains readable for this call.
+        assert_eq!(
+            unsafe {
+                crate::vault_custody_passphrase_context_prepare(
+                    hidden.context,
+                    hidden_material.as_ptr(),
+                    hidden_material.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_passphrase_context_commit(hidden.context),
+            VaultNativeStatus::Ok
+        );
+        let mut ask = [&[][..]; 8];
+        ask[6] = &session;
+        let binding = call(32, ask);
+        assert_eq!(binding.code, OK);
+        assert_eq!(binding.extra.len(), 8);
+        let event = [3, 0, 0, 0x4e, 0x20, 1];
+        let day = [0, 0, 0x4e, 0x20];
+        let append = [
+            &[][..],
+            &[],
+            &[],
+            &[],
+            &[],
+            &event,
+            session.as_slice(),
+            binding.extra.as_slice(),
+        ];
+        let mut read = append;
+        read[5] = &day;
+        assert_eq!(call(30, append).code, OK);
+        assert_eq!(call(30, append).code, OK);
+        assert_eq!(
+            call(31, read).extra.as_slice(),
+            &[1, 1, 3, 0, 0, 0x4e, 0x20, 2]
+        );
+        // The standard log is out of reach while the extra-word vault is open.
+        let mut standard = append;
+        standard[7] = &identity[1..];
+        assert_ne!(call(28, standard).code, OK);
+        let closing = crate::vault_passphrase_context_close_begin();
+        assert_eq!(closing.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_passphrase_context_close_commit(closing.close),
+            VaultNativeStatus::Ok
+        );
+        assert_ne!(call(31, read).code, OK);
+        assert_ne!(call(30, append).code, OK);
+        assert_ne!(call(32, ask).code, OK);
+        assert_eq!(call(28, standard).code, OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
     fn cleared_failures_are_reported_from_three_and_saturate() {
         assert_eq!(reported_failures(0), 0);
         assert_eq!(reported_failures(2), 0);
