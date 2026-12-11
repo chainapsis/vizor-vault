@@ -1217,6 +1217,9 @@ class AndroidMultiWalletStoreTest {
                 fail("Expected $code for status $status")
             } catch (failure: VaultFailure) {
                 assertEquals("status $status", code, failure.code)
+                // At finish, 3 can mean the record no longer derives the authorized
+                // identity, so it also ends viewing, as on iOS.
+                assertEquals("status $status", status == 3, failure.invalidatesViewing)
             }
             assertEquals(1, fixture.native.roundFinishes)
             lifetime.cancel(ticket)

@@ -2418,7 +2418,8 @@ internal class AndroidVaultCoordinator(
         current.prompt = null
         runCatching { current.biometricPrompt?.close() }
         current.biometricPrompt = null
-        if (uncertainCreation || failure != null && protectedCustodyFault(current.intent, failure.code)) {
+        if (uncertainCreation || failure != null &&
+            (failure.invalidatesViewing || protectedCustodyFault(current.intent, failure.code))) {
             val invalidated = runCatching { admission.transition { nativeAccess.viewingInvalidate() == 0 } }
                 .getOrDefault(false)
             if (!invalidated) cleanupFault = true
