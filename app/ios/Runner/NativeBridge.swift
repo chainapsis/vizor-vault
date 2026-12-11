@@ -4517,11 +4517,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
     case "selectedWalletDisplayIdentity":
       guard lifecycleGate.ticketIfActive() != nil,
-            let session = IOSPresentationRequest.selectedSummary(call.arguments) else {
+            let request = IOSPresentationRequest.selectedDisplayIdentity(call.arguments) else {
         result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now.")); return
       }
       do {
-        let display = try multiWallet.selectedDisplayIdentity(session: session)
+        let display = try multiWallet.selectedDisplayIdentity(session: request.0, generation: request.1)
         result(["version": 2, "shortId": display.shortId, "avatar": display.avatar])
       } catch {
         result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now."))

@@ -381,7 +381,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (controller.networkBusy) return;
     _applyCachedMetadata();
     _loadSigningSettingsWhenAvailable();
-    if (!controller.canManageWalletSecurity) {
+    if (!controller.canReadWalletUnlockSettings) {
       _unlockRead = null;
       return;
     }
@@ -715,11 +715,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: VaultIcons.key,
                     title: 'Show secret passphrase',
                     identifier: VaultSemanticIds.phraseEntry,
-                    onDisabledPressed: hidden ? null : explainConnection,
-                    disabledReason: !hidden && connectionBlocked
+                    onDisabledPressed: explainConnection,
+                    disabledReason: connectionBlocked
                         ? ScreenCopy.connectedToNetwork
                         : null,
-                    onPressed: hidden
+                    onPressed: connectionBlocked
+                        ? null
+                        : hidden
                         ? explainHidden
                         : controller.canViewRecoveryWords
                         ? controller.openPhraseView
@@ -729,13 +731,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: VaultIcons.layers,
                     title: 'Open with extra word',
                     identifier: VaultSemanticIds.passphraseEntry,
-                    disabledReason: !hidden && connectionBlocked
+                    disabledReason: connectionBlocked
                         ? ScreenCopy.connectedToNetwork
                         : null,
-                    onDisabledPressed: !hidden ? explainConnection : null,
-                    onPressed:
-                        controller.canManageWallet &&
-                            (hidden || !connectionBlocked)
+                    onDisabledPressed: explainConnection,
+                    onPressed: controller.canManageWallet && !connectionBlocked
                         ? controller.hasPassphraseWallet
                               ? () => unawaited(_confirmReturn())
                               : () =>
@@ -779,7 +779,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       VaultSemanticIds.settingsUnlockMethod,
                       _metadataGeneration,
                     )),
-                    icon: VaultIcons.pin,
+                    icon: switch (_currentUnlockSettings?.usesPassword) {
+                      true => VaultIcons.password,
+                      false => VaultIcons.pin,
+                      null => VaultIcons.lock,
+                    },
                     title: 'Unlock method',
                     identifier: VaultSemanticIds.settingsUnlockMethod,
                     keepTitleOnOneLine: true,
@@ -873,17 +877,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _Section(
                 label: 'Experimental',
                 children: [
-                  _Row(
+                  _BoolRow(
                     icon: VaultIcons.experimental,
                     iconColor: c.warnInk,
                     title: 'Testnet',
                     identifier: VaultSemanticIds.settingsTestnet,
-                    onPressed: hidden
-                        ? explainHidden
+                    value: kSignerNetwork == 'testnet',
+                    available: controller.hasViewingContext,
+                    changing: controller.networkBusy,
+                    temporarilyBusy: controller.busy,
+                    onChanged: hidden
+                        ? (explainHidden == null
+                              ? null
+                              : (_) => explainHidden())
                         : controller.canSwitchNetwork
-                        ? () => unawaited(
-                            _switchNetwork(kSignerNetwork != 'testnet'),
-                          )
+                        ? (on) => unawaited(_switchNetwork(on))
                         : null,
                   ),
                   if (_networkSelectionFailed || controller.networkSwitchFailed)

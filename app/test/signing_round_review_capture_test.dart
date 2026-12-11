@@ -164,12 +164,12 @@ void main() {
               darkTheme: buildAppTheme(Brightness.dark),
               themeMode: ThemeMode.system,
               home: VaultIdentityScope(
-                name: 'Vault 1',
+                name: 'Selected vault',
                 shortId: scenario == 'voting' ? 'A3B6 9B12' : null,
                 child: SharedRequestScreen(
                   controller: controller,
                   accountName: AccountDisplayName.defaultAccount0,
-                  walletName: 'Vault 1',
+                  walletName: 'Wrong fallback',
                   presentationService: _PresentationEffects(),
                   onExit: () async {},
                 ),
@@ -187,7 +187,10 @@ void main() {
           );
           final accountContent = find.byWidget(account.valueContent!);
           expect(
-            find.descendant(of: accountContent, matching: find.text('Vault 1')),
+            find.descendant(
+              of: accountContent,
+              matching: find.text('Selected vault'),
+            ),
             findsOneWidget,
           );
           expect(
@@ -224,7 +227,8 @@ void main() {
             find.byKey(const ValueKey('review-pool-direction')),
             findsOneWidget,
           );
-          expect(find.text('Vault 1'), findsOneWidget);
+          expect(find.text('Selected vault'), findsOneWidget);
+          expect(find.text('Wrong fallback'), findsNothing);
           expect(find.text('Pools, inputs, outputs, expiry'), findsOneWidget);
         }
         await captureDesignSurface(

@@ -6,11 +6,15 @@ final class WalletDisplayIdentity {
   final String shortId;
   final int avatar;
 
-  static Future<WalletDisplayIdentity> read(String session) async {
+  static Future<WalletDisplayIdentity> read(
+    String session, {
+    required String viewingGeneration,
+  }) async {
     final value = await PlatformCapabilityClient.channel
         .invokeMapMethod<String, Object?>('selectedWalletDisplayIdentity', {
           'version': 2,
           'session': session,
+          'viewingGeneration': viewingGeneration,
         });
     final id = value?['shortId'];
     final avatar = value?['avatar'];

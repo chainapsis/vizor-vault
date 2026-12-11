@@ -90,12 +90,16 @@ internal class WalletPresentation(
             return String(bytes, 0, 9, Charsets.US_ASCII) to bytes[9].toInt()
         }
 
-        fun selectedDisplayIdentity(session: ByteArray): Pair<String, Int> = WalletNative.call(
+        fun selectedDisplayIdentity(session: ByteArray, generation: ULong): Pair<String, Int> {
+            require(generation > 0uL)
+            val bytes = ByteArray(8) { index -> (generation shr (index * 8)).toByte() }
+            return WalletNative.call(
             27, ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
-            ByteArray(0), session
+            ByteArray(0), session, bytes
         ).use {
             if (it.outcome != 0) throw walletRefusal(it)
             decodeDisplayIdentity(it.extra)
+        }
         }
 
         fun binding(networkToken: ByteArray = ByteArray(0)): ByteArray = WalletNative.call(

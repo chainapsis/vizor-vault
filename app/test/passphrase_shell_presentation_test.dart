@@ -97,6 +97,9 @@ void main() {
             return {'version': 1, 'session': '0100000000000000'};
           }
           if (call.method == 'networkSwitch') return activation!.future;
+          if (call.method == 'selectedWalletSummary') {
+            return {'version': 2, 'number': 1, 'count': 1};
+          }
           throw MissingPluginException();
         });
     await verifyNativeSignerNetwork();
@@ -262,7 +265,8 @@ void main() {
 
   test('credential context uses the selected vault display name without a mode flag', () async {
     await app.openPassphraseWallet();
-    expect(app.homeWalletName, 'Vault');
+    await Future<void>.delayed(Duration.zero);
+    expect(app.homeWalletName, 'Vault 1');
     expect(
       app.credentialContext(CredentialFlow.account).vault?.name,
       isNot('Daily spending'),

@@ -14,6 +14,7 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -32,6 +33,9 @@ mountSettings(
   WidgetTester tester, {
   GlobalKey? captureKey,
   bool readyProfile = false,
+  String profileName = 'Public vault',
+  bool usesPassword = false,
+  ConnectionStateController? connections,
   Future<Object?> Function(MethodCall)? native,
 }) async {
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -56,17 +60,24 @@ mountSettings(
     state: VaultState.locked,
     profile: 'android-strongbox',
   );
+  vault.unlockSettings = VaultUnlockSettings(
+    usesPassword: usesPassword,
+    biometricName: 'Biometrics',
+    biometricEnabled: false,
+    biometricAvailable: true,
+  );
   final app = AppController(
     signer,
     passphraseService: passphrase..sessions = vault.sessions,
     vaultService: vault,
+    connections: connections,
 
     accountService: RecordingAccountService(),
     addressService: RecordingAddressService(),
     sharedSpendService: RecordingSharedSpendService(),
     accountDisplayNameStore: readyProfile
         ? (EditorStore()
-            ..stored = AccountDisplayName.fromLocalInput('Public vault'))
+            ..stored = AccountDisplayName.fromLocalInput(profileName))
         : null,
     accountAvatarStore: readyProfile ? MemoryAvatarStore() : null,
   );

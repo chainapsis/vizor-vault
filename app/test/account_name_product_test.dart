@@ -75,6 +75,12 @@ Future<void> pumpLockedProduct(
         'session': '0100000000000000',
       };
     }
+    if (call.method == 'selectedWalletSummary') {
+      return {'version': 2, 'number': 1, 'count': 1};
+    }
+    if (call.method == 'walletSelectionSession') {
+      return {'version': 1, 'session': '0100000000000000'};
+    }
     throw MissingPluginException();
   });
   addTearDown(
@@ -170,7 +176,7 @@ void main() {
     await pumpProductFrames(tester);
     await tester.ensureVisible(_settingsProfile);
     expect(
-      find.descendant(of: _settingsProfile, matching: find.text('Vault')),
+      find.descendant(of: _settingsProfile, matching: find.text('Vault 1')),
       findsOneWidget,
     );
     expect(find.text('Hidden vault'), findsNothing);
@@ -193,7 +199,7 @@ void main() {
     await tester.tap(find.text('Done'));
     await pumpProductFrames(tester);
     expect(
-      find.descendant(of: _settingsProfile, matching: find.text('Vault')),
+      find.descendant(of: _settingsProfile, matching: find.text('Vault 1')),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
@@ -238,7 +244,7 @@ void main() {
 
       await pumpLockedProduct(tester, names);
 
-      expect(find.text('Wallet'), findsOneWidget);
+      expect(find.text('Vault 1'), findsOneWidget);
       expect(find.text('Main'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);

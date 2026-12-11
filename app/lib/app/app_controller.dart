@@ -1601,14 +1601,13 @@ class AppController extends ChangeNotifier {
                 : accountNames.value)
             .homeLabel
       : null;
+  String get _defaultWalletName =>
+      selectedWalletNumber == null ? 'Wallet' : 'Vault $selectedWalletNumber';
   String get homeWalletName => homeShowsPassphraseBadge
-      ? 'Vault'
+      ? _defaultWalletName
       : switch (homeAccountLabel) {
           final String value when value != ModelCopy.account0 => value,
-          _ =>
-            selectedWalletNumber == null
-                ? 'Wallet'
-                : 'Vault $selectedWalletNumber',
+          _ => _defaultWalletName,
         };
 
   bool get homeAvatarReady =>
@@ -2044,6 +2043,8 @@ class AppController extends ChangeNotifier {
 
   bool get canManageWalletSecurity =>
       canManageWallet && section == AppSection.settings && !hasPassphraseWallet;
+  bool get canReadWalletUnlockSettings =>
+      canManageWallet && section == AppSection.settings;
 
   ({_SettingsPresentationKey key, SettingsPresentation value})?
   _settingsPresentation;
@@ -2083,9 +2084,7 @@ class AppController extends ChangeNotifier {
 
     // Read-only local facts settle on the existing screen. They grant no
     // native authorization and are published only for the same presentation.
-    final unlock = hasPassphraseWallet
-        ? Future<VaultUnlockSettings?>.value()
-        : read(_vault.readUnlockSettings);
+    final unlock = read(_vault.readUnlockSettings);
     final signing = hasPassphraseWallet
         ? Future<VaultSigningSettings?>.value()
         : read(_vault.readSigningSettings);
@@ -2143,14 +2142,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<VaultUnlockSettings?> readVaultUnlockSettings() async {
-    if (!canManageWalletSecurity) return null;
+    if (!canReadWalletUnlockSettings) return null;
     _settingsPresentation = null;
     final epoch = walletPresentationEpoch;
     final revision = _walletSecuritySettingsRevision;
     final route = _state.stamp;
     try {
       final settings = await _vault.readUnlockSettings();
-      return canManageWalletSecurity &&
+      return canReadWalletUnlockSettings &&
               epoch == walletPresentationEpoch &&
               revision == _walletSecuritySettingsRevision &&
               route == _state.stamp
@@ -5012,7 +5011,10 @@ class AppController extends ChangeNotifier {
     try {
       final session = await WalletSelectionController.capture();
       try {
-        final display = await WalletDisplayIdentity.read(session);
+        final display = await WalletDisplayIdentity.read(
+          session,
+          viewingGeneration: context.generation,
+        );
         if (!_disposed &&
             _active &&
             hasLockedVault &&

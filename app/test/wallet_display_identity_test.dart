@@ -13,10 +13,17 @@ void main() {
     Object? reply = {'version': 2, 'shortId': '3BBB E910', 'avatar': 15};
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'selectedWalletDisplayIdentity');
-      expect(call.arguments, {'version': 2, 'session': '0100000000000000'});
+      expect(call.arguments, {
+        'version': 2,
+        'session': '0100000000000000',
+        'viewingGeneration': '9',
+      });
       return reply;
     });
-    final identity = await WalletDisplayIdentity.read('0100000000000000');
+    final identity = await WalletDisplayIdentity.read(
+      '0100000000000000',
+      viewingGeneration: '9',
+    );
     expect(identity.shortId, '3BBB E910');
     expect(identity.avatar, 15);
     for (final invalid in [
@@ -32,7 +39,7 @@ void main() {
     ]) {
       reply = invalid;
       await expectLater(
-        WalletDisplayIdentity.read('0100000000000000'),
+        WalletDisplayIdentity.read('0100000000000000', viewingGeneration: '9'),
         throwsA(isA<NativeFailure>()),
       );
     }

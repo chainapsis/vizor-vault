@@ -112,6 +112,10 @@ class Token(ctypes.Structure):
 class LeaseResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("lease", Token)]
 
+class ContextStateResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("kind", ctypes.c_uint32),
+                ("generation", ctypes.c_uint64)]
+
 
 class QrLifetimeLeaseResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("lease", Token),
@@ -299,6 +303,8 @@ def main():
     library.vault_mobile_call.restype = Buffer
     library.vault_wallet_call.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_wallet_call.restype = FinishResult
+    library.vault_passphrase_context_status.argtypes = []
+    library.vault_passphrase_context_status.restype = ContextStateResult
     library.vault_mobile_free.argtypes = [Buffer]
     library.vault_mobile_free.restype = None
     library.vault_native_cancel_handle.argtypes = [Token]
@@ -709,7 +715,10 @@ def main():
     assert library.vault_network_state().network == selected_network.network
 
     display_session = wallet_call(15)["extra"]
-    projection = wallet_call(27, token=display_session)
+    display_context = library.vault_passphrase_context_status()
+    assert display_context.status == 0 and display_context.generation > 0
+    display_generation = display_context.generation.to_bytes(8, "little")
+    projection = wallet_call(27, token=display_session, kind=display_generation)
     display_account, _ = decode_account_export(expected_mobile_export)
     # AccountExport CBOR field 6 is the account commitment; field 4 is the seed fingerprint.
     display_digest = hashlib.sha256(
@@ -720,7 +729,9 @@ def main():
     assert projection == {"outcome": 0, "wait": 0, "token": bytes(32),
                           "counter": b"", "document": b"", "extra": expected_display}
     assert wallet_call(27, token=display_session, kind=b"\x01")["outcome"] != 0
-    assert wallet_call(27, token=display_session[:-1])["outcome"] != 0
+    assert wallet_call(27, token=display_session)["outcome"] != 0
+    assert wallet_call(27, token=display_session, kind=bytes(8))["outcome"] != 0
+    assert wallet_call(27, token=display_session[:-1], kind=display_generation)["outcome"] != 0
 
     def export_once():
         reserved = secret_call(library.vault_custody_export_begin, export_intent, 1)

@@ -1190,8 +1190,13 @@ adapters strictly decode the ten-byte projection and expose only the short ID
 and picture index. This does not grant disclosure, profile mutation or signing
 authority. Treat the correlatable short ID as private display metadata: no
 logs, exceptions, restoration or persistence. Bind UI publication to the
-selection session, viewing context and presentation epoch; Lock and context
-retirement prevent stale results from painting another vault.
+selection session, viewing context and presentation epoch. Command 27 requires
+the eight-byte selection session and the eight-byte little-endian viewing
+generation observed with that context. Rust checks both under the viewing-owner
+mutex, including during hidden open/close; an old projection request cannot
+read a successor context even when its selected slot is unchanged. Native
+adapters require the canonical positive uint64 generation string from Flutter.
+Lock and context retirement also prevent stale results from painting another vault.
 
 ### Local security activity
 

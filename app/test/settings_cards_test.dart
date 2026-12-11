@@ -529,15 +529,10 @@ void main() {
           );
           final semantics = tester.ensureSemantics();
           final blocked = <String>{
-            if (online) VaultSemanticIds.settingsConnectWallet,
-            if (online || hidden) VaultSemanticIds.phraseEntry,
-            if (online && !hidden) VaultSemanticIds.passphraseEntry,
-            if (hidden) ...[
-              VaultSemanticIds.settingsUnlockMethod,
-              VaultSemanticIds.settingsSigning,
-              VaultSemanticIds.settingsSecurityLog,
-              VaultSemanticIds.retirementEntry,
-              VaultSemanticIds.settingsTestnet,
+            if (online) ...[
+              VaultSemanticIds.settingsConnectWallet,
+              VaultSemanticIds.phraseEntry,
+              VaultSemanticIds.passphraseEntry,
             ],
           };
           const allRows = [
@@ -565,15 +560,10 @@ void main() {
               final data = tester.getSemantics(row).getSemanticsData();
               expect(
                 data.flagsCollection.isEnabled,
-                blocked.contains(id) &&
-                        !(hidden &&
-                            id != VaultSemanticIds.settingsConnectWallet)
-                    ? Tristate.isFalse
-                    : Tristate.isTrue,
+                blocked.contains(id) ? Tristate.isFalse : Tristate.isTrue,
                 reason: id,
               );
-              if (blocked.contains(id) &&
-                  !(hidden && id != VaultSemanticIds.settingsConnectWallet)) {
+              if (blocked.contains(id)) {
                 final dim = find.descendant(
                   of: row,
                   matching: find.byWidgetPredicate(
@@ -585,6 +575,7 @@ void main() {
                 expect(dim, findsOneWidget, reason: '$id must look disabled');
               }
               if (hidden &&
+                  !blocked.contains(id) &&
                   [
                     VaultSemanticIds.phraseEntry,
                     VaultSemanticIds.settingsUnlockMethod,
@@ -612,20 +603,23 @@ void main() {
             expect(find.textContaining('Restarts on Mainnet'), findsNothing);
             if (hidden) {
               expect(find.textContaining('Removes only'), findsNothing);
-              expect(reads, (0, 0, 0));
+              expect(reads, (1, 0, 0));
               expect(app.canViewRecoveryWords, isFalse);
               app.openPhraseView();
               await app.launchPhraseView();
-              expect(await app.readVaultUnlockSettings(), isNull);
+              expect(await app.readVaultUnlockSettings(), vault.unlockSettings);
               expect(await app.readVaultSigningSettings(), isNull);
               expect(app.securityLogSession, isNull);
               app.openRetirement();
               expect(app.stage, AppStage.shell);
-              expect((
-                vault.unlockSettingsReads,
-                vault.signingSettingsReads,
-                log.reads,
-              ), reads);
+              expect(
+                (
+                  vault.unlockSettingsReads,
+                  vault.signingSettingsReads,
+                  log.reads,
+                ),
+                (reads.$1 + 1, reads.$2, reads.$3),
+              );
               for (final id in [
                 VaultSemanticIds.settingsUnlockMethod,
                 VaultSemanticIds.settingsSigning,

@@ -339,15 +339,19 @@ radius and a 3-point stroke.
   same neutral sheet: Not available in this vault / This option can't be used in
   the current vault. / Done. Keep connection and capacity restrictions distinct.
   Unlock method, Ask before signing and Security log have no right-hand values
-  in any vault. Testnet is a chevron row into the existing network flow.
+  in any vault. Testnet keeps its visible on/off control in every vault.
 - **Vault display identity.** Every vault uses its own name, short ID and picture
-  in the same positions. An extra-word selection defaults to Vault and never
-  borrows the base name or picture. A base vault preserves its editable name and
+  in the same positions. An extra-word selection defaults to Vault N, using the
+  selected base slot's number, and never borrows its custom name or picture.
+  A base vault preserves its editable name and
   chosen picture; its default picture and every short ID come from the selected
   public account projection. Show uppercase hex as XXXX XXXX, using callout
   16/22, secondary ink and tabular figures. Identity fact values use the existing
-  callout 16/22 at weight 500, with the ID beneath the name. DetailRow.textStyle
-  selects this existing fact style without changing unrelated rows.
+  callout 16/22 at weight 500 on Account QR, address results and signing details,
+  with the ID beneath the name. Inside review cards the name inherits the
+  sibling value style; the secondary ID remains below, and the label centers
+  on the two-line value as in Round details. Payment amount heroes have no
+  account caption or ID; Transaction details owns that identity.
   Home uses the existing 40 picture, 12 name gap and 2 name-to-ID gap. Settings
   uses its existing profile geometry and a chevron in every vault.
   VaultIdentityScope carries display text only, has no selection-kind field,

@@ -2645,17 +2645,15 @@ open class MainActivity : FlutterActivity() {
                         catch (_: Exception) { result.error("vault_native", "Network could not be checked.", null) }
                     }
                     "selectedWalletDisplayIdentity" -> {
-                        val session = PresentationRequest.session(
-                            call.arguments, setOf("version", "session"),
-                        )?.let(PresentationRequest::sessionBytes)
-                        if (!isForeground || session == null) {
+                        val request = PresentationRequest.displayIdentity(call.arguments)
+                        if (!isForeground || request == null) {
                             result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
                         } else try {
-                            val (shortId, avatar) = WalletPresentation.selectedDisplayIdentity(session)
+                            val (shortId, avatar) = WalletPresentation.selectedDisplayIdentity(request.first, request.second)
                             result.success(mapOf("version" to 2, "shortId" to shortId, "avatar" to avatar))
                         } catch (_: Exception) {
                             result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
-                        } finally { session.fill(0) }
+                        } finally { request.first.fill(0) }
                     }
                     "selectedWalletSummary" -> {
                         val session = PresentationRequest.session(

@@ -163,7 +163,7 @@ void main() {
         profile.complete(names.stored);
         await tester.pumpAndSettle();
         expect(tester.getRect(row), original);
-        expect(state(tester).toggled, isNull);
+        expect(state(tester).toggled, isFalse);
         expect(
           calls.where((call) => call.method == 'networkSwitch'),
           hasLength(2),
@@ -176,14 +176,14 @@ void main() {
       (tester) async {
         final app = await makeApp();
         await mount(tester, app, platform);
-        expect(state(tester).toggled, isNull);
+        expect(state(tester).toggled, isFalse);
         expect(state(tester).enabled, isTrue);
         final pending = Completer<Object?>();
         reply = (_) => pending.future;
         await tester.tap(vaultControl(VaultSemanticIds.settingsTestnet));
         await tester.pump();
         expect(app.networkBusy, isTrue);
-        expect(state(tester).toggled, isNull);
+        expect(state(tester).toggled, isFalse);
         expect(state(tester).enabled, isFalse);
         expect(calls.where((c) => c.method == 'networkSwitch'), hasLength(1));
         network = 2;
@@ -192,7 +192,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 16));
         }
         await tester.pumpAndSettle();
-        expect(state(tester).toggled, isNull);
+        expect(state(tester).toggled, isTrue);
         expect(state(tester).enabled, isTrue);
         expect(app.hasLockedVault, isTrue);
         expect(app.section, AppSection.settings);
@@ -208,7 +208,7 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.settingsTestnet));
         await tester.pumpAndSettle();
         expect(kSignerNetwork, 'mainnet');
-        expect(state(tester).toggled, isNull);
+        expect(state(tester).toggled, isFalse);
         expect(state(tester).enabled, isTrue);
         expect(
           find.text('The network could not be changed. Try again.'),
@@ -228,7 +228,7 @@ void main() {
         await finish(tester, app.openPassphraseWallet());
         await mount(tester, app, platform);
         expect(app.hasPassphraseWallet, isTrue);
-        expect(state(tester).toggled, isNull);
+        expect(state(tester).toggled, isTrue);
         expect(state(tester).enabled, isTrue);
         expect(state(tester).hint, isNull);
         expect(find.textContaining('Restarts on Mainnet'), findsNothing);

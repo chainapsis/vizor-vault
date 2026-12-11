@@ -40,15 +40,17 @@ class VaultShortId extends StatelessWidget {
   );
 }
 
-/// Two-line fact value using the board's fact 16/22 and callout 16/22.
+/// Two-line identity; review cards inherit the same value style as their siblings.
 class VaultIdentityValue extends StatelessWidget {
   const VaultIdentityValue({
     super.key,
     required this.fallbackName,
     this.alignEnd = true,
+    this.inheritNameStyle = false,
   });
   final String fallbackName;
   final bool alignEnd;
+  final bool inheritNameStyle;
   @override
   Widget build(BuildContext context) {
     final identity = VaultIdentityScope.maybeOf(context);
@@ -63,10 +65,12 @@ class VaultIdentityValue extends StatelessWidget {
       children: [
         Text(
           identity?.name ?? fallbackName,
-          style: context.type.callout.copyWith(
-            color: context.colors.ink,
-            fontWeight: FontWeight.w500,
-          ),
+          style: inheritNameStyle
+              ? DefaultTextStyle.of(context).style
+              : context.type.callout.copyWith(
+                  color: context.colors.ink,
+                  fontWeight: FontWeight.w500,
+                ),
         ),
         if (identity?.shortId case final id?) VaultShortId(value: id),
       ],

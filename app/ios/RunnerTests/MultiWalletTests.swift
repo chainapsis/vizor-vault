@@ -727,10 +727,11 @@ final class MultiWalletTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(admission: admission)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let session = try store.selectionSession()
-    let display = try store.selectedDisplayIdentity(session: session)
+    let generation = vault_passphrase_context_status().generation
+    let display = try store.selectedDisplayIdentity(session: session, generation: generation)
     XCTAssertNotNil(display.shortId.range(of: "^[0-9A-F]{4} [0-9A-F]{4}$", options: .regularExpression))
     XCTAssertTrue((1...15).contains(display.avatar))
-    XCTAssertEqual(try store.selectedDisplayIdentity(session: session).shortId, display.shortId)
+    XCTAssertEqual(try store.selectedDisplayIdentity(session: session, generation: generation).shortId, display.shortId)
     var ticket: UInt64 = 0
     onMain {
       bridge.didBecomeActive()
@@ -746,7 +747,7 @@ final class MultiWalletTests: XCTestCase {
       "A captured authorization must survive authentication-owned inactivity")
     onMain { bridge.didBecomeActive() }
     try store.lockUntilSettled()
-    XCTAssertThrowsError(try store.selectedDisplayIdentity(session: session))
+    XCTAssertThrowsError(try store.selectedDisplayIdentity(session: session, generation: generation))
     XCTAssertFalse(bridge.selectedAuthorizationIsCurrent(ticket, selectedSession: session),
       "Lock must still revoke the exact captured selection")
   }

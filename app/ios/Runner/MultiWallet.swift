@@ -1987,8 +1987,11 @@ final class IOSMultiWalletStore {
     return (String(decoding: bytes.prefix(9), as: UTF8.self), Int(bytes[9]))
   }
 
-  func selectedDisplayIdentity(session: IOSWalletSelectionSession) throws -> (shortId: String, avatar: Int) {
-    let reply = try IOSWalletNative.call(27, token: session.bytes)
+  func selectedDisplayIdentity(session: IOSWalletSelectionSession, generation: UInt64) throws -> (shortId: String, avatar: Int) {
+    guard generation > 0 else { throw IOSVaultFailure.invalidInput }
+    var little = generation.littleEndian
+    let bytes = withUnsafeBytes(of: &little) { Data($0) }
+    let reply = try IOSWalletNative.call(27, token: session.bytes, kind: bytes)
     defer { reply.close() }
     guard reply.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.cancelled }
     return try reply.withExtra(Self.decodeDisplayIdentity)

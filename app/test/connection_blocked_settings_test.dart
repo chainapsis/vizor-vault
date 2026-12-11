@@ -222,8 +222,17 @@ void main() {
                 .getSemanticsData()
                 .flagsCollection
                 .isEnabled,
-            Tristate.isTrue,
+            Tristate.isFalse,
           );
+          await tester.tap(close);
+          await tester.pumpAndSettle();
+          expect(find.text('Return'), findsNothing);
+          expect(find.byType(BottomSheet), findsOneWidget);
+          expect(rig.passphrase.closures, isEmpty);
+          await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+          service.result = quietConnections;
+          await connections.refresh();
+          await tester.pumpAndSettle();
           await tester.tap(close);
           await tester.pumpAndSettle();
           await tester.tap(find.text('Return'));

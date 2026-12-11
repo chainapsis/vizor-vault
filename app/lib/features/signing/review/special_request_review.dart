@@ -7,7 +7,6 @@ import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/note.dart';
-import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import 'review_presentation.dart';
 import 'review_route.dart';
@@ -130,7 +129,7 @@ class SpecialRequestReview extends StatelessWidget {
             children: [
               DetailRow(
                 label: 'Account',
-                textStyle: context.type.callout,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 valueContent: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -139,7 +138,10 @@ class SpecialRequestReview extends StatelessWidget {
                       const SizedBox(width: 6),
                     ],
                     Flexible(
-                      child: VaultIdentityValue(fallbackName: walletName),
+                      child: VaultIdentityValue(
+                        inheritNameStyle: true,
+                        fallbackName: walletName,
+                      ),
                     ),
                   ],
                 ),
@@ -205,8 +207,11 @@ class SpecialRequestReview extends StatelessWidget {
       if (compact) ...[
         DetailRow(
           label: 'Stays in',
-          textStyle: context.type.callout,
-          valueContent: VaultIdentityValue(fallbackName: walletName),
+          crossAxisAlignment: WrapCrossAlignment.center,
+          valueContent: VaultIdentityValue(
+            inheritNameStyle: true,
+            fallbackName: walletName,
+          ),
         ),
         if (round.network == SpendNetwork.testnet)
           const DetailRow(
@@ -235,8 +240,11 @@ class SpecialRequestReview extends StatelessWidget {
         ),
         DetailRow(
           label: 'Stays in',
-          textStyle: context.type.callout,
-          valueContent: VaultIdentityValue(fallbackName: walletName),
+          crossAxisAlignment: WrapCrossAlignment.center,
+          valueContent: VaultIdentityValue(
+            inheritNameStyle: true,
+            fallbackName: walletName,
+          ),
         ),
       ],
       if (round.members.any((member) => member.review.review.expiryHeight == 0))
