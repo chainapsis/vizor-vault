@@ -30,6 +30,7 @@ import '../features/settings/screens/offline_update_screen.dart';
 import '../features/account/screens/receive_address_screen.dart';
 import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
+import '../core/design/widgets/vault_identity.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/extra_word_screen.dart';
 import '../features/wallet/state/extra_word_route_controller.dart';
@@ -98,29 +99,33 @@ class ProductShell extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       final epoch = controller.walletPresentationEpoch;
-      return VaultToastHost(
-        key: ValueKey(epoch),
-        enabled:
-            controller.hasLockedVault &&
-            controller.hasViewingContext &&
-            (controller.stage == AppStage.shell ||
-                controller.stage == AppStage.retirement ||
-                (controller.stage == AppStage.accountReveal &&
-                    controller.accountDisplay == null)),
-        nativeCovered: controller.nativePresentationCovered,
-        contextToken: (controller.section, controller.stage),
-        child: VaultToastPresenter(
-          controller: controller,
-          child: _WalletRouteBoundary(
-            allowApplicationBack:
-                controller.stage == AppStage.welcome &&
-                !controller.hasWalletAdditionRoute,
-            child: _ProductShellPage(
-              controller: controller,
-              cameraBuilder: cameraBuilder,
-              connectionState: connectionState,
-              wordClient: wordClient,
-              applicationSettingsService: applicationSettingsService,
+      return VaultIdentityScope(
+        name: controller.homeWalletName,
+        shortId: controller.walletDisplayIdentity?.shortId,
+        child: VaultToastHost(
+          key: ValueKey(epoch),
+          enabled:
+              controller.hasLockedVault &&
+              controller.hasViewingContext &&
+              (controller.stage == AppStage.shell ||
+                  controller.stage == AppStage.retirement ||
+                  (controller.stage == AppStage.accountReveal &&
+                      controller.accountDisplay == null)),
+          nativeCovered: controller.nativePresentationCovered,
+          contextToken: (controller.section, controller.stage),
+          child: VaultToastPresenter(
+            controller: controller,
+            child: _WalletRouteBoundary(
+              allowApplicationBack:
+                  controller.stage == AppStage.welcome &&
+                  !controller.hasWalletAdditionRoute,
+              child: _ProductShellPage(
+                controller: controller,
+                cameraBuilder: cameraBuilder,
+                connectionState: connectionState,
+                wordClient: wordClient,
+                applicationSettingsService: applicationSettingsService,
+              ),
             ),
           ),
         ),
@@ -1094,9 +1099,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                   : null,
               accountName: controller.accountDisplayName,
               walletName: controller.homeWalletName,
-              accountAvatar: controller.hasPassphraseWallet
-                  ? null
-                  : AccountAvatarImage(avatar: controller.homeAvatar, size: 24),
+              accountAvatar: AccountAvatarImage(
+                avatar: controller.homeAvatar,
+                size: 24,
+              ),
               isPassphraseWallet: controller.hasPassphraseWallet,
               cameraBuilder: widget.cameraBuilder,
               onExit: () => _requestRequestExit(_closeRequestReview),
@@ -1107,9 +1113,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             ),
             AppStage.addressCheck => AddressScreen(
               controller: controller.addresses,
-              walletName: controller.hasPassphraseWallet
-                  ? AppCopy.passphraseWallet
-                  : controller.homeWalletName,
+              walletName: controller.homeWalletName,
               onExit: controller.closeAddressCheck,
             ),
           },
@@ -1605,7 +1609,6 @@ class _HomeScreenState extends State<HomeScreen> {
         final showsWarning =
             (observation?.homeBlockingCauses.isNotEmpty ?? false) &&
             !controller.homeAccessUnavailable;
-        final passphrase = controller.homeShowsPassphraseBadge;
         final animateEntrance = _animateHomeEntrance ??= !scannerOwnsForeground;
         final scrollKey = PageStorageKey((
           'home-scroll',
@@ -1613,14 +1616,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ));
         final name = controller.homeAccessUnavailable
             ? AppCopy.walletUnavailable
-            : controller.hiddenBaseProfile?.name ?? controller.homeWalletName;
-        final avatar = passphrase || controller.homeAvatarReady
-            ? AccountAvatarImage(
-                avatar: passphrase
-                    ? controller.hiddenBaseProfile?.avatar
-                    : controller.homeAvatar,
-                size: 40,
-              )
+            : controller.homeWalletName;
+        final avatar = controller.homeAvatarReady
+            ? AccountAvatarImage(avatar: controller.homeAvatar, size: 40)
             : const SizedBox.shrink();
         final VoidCallback? onSettings =
             controller.busy || _attentionShowing || attention != null
@@ -1654,7 +1652,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: HomeContent(
                       firstRun: widget.firstRun,
                       onArrivalComplete: widget.onDismissIntroduction,
-                      isHidden: passphrase,
                       isTestnet: kSignerNetwork == 'testnet',
                       animateEntrance: animateEntrance,
                       scrollStorageKey: scrollKey,
@@ -1685,7 +1682,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   'home-status-scroll',
                   controller.walletPresentationEpoch,
                 )),
-                isHidden: passphrase,
                 isTestnet: kSignerNetwork == 'testnet',
                 unavailable: controller.homeAccessUnavailable
                     ? HomeAccessPanel(

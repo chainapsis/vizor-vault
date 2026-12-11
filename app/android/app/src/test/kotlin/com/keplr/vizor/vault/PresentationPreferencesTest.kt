@@ -10,6 +10,17 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class PresentationPreferencesTest {
+    @Test fun displayProjectionDecodesOnlyCanonicalIdAndBoundedAvatar() {
+        val valid = "3BBB E910".encodeToByteArray() + byteArrayOf(15)
+        assertEquals("3BBB E910" to 15, WalletPresentation.decodeDisplayIdentity(valid))
+        val malformed = listOf(valid.dropLast(1).toByteArray(), valid + byteArrayOf(0),
+            valid.copyOf().also { it[4] = 0 }, valid.copyOf().also { it[0] = 'g'.code.toByte() },
+            valid.copyOf().also { it[0] = 'b'.code.toByte() }, valid.copyOf().also { it[9] = 0 },
+            valid.copyOf().also { it[9] = 16 })
+        for (bytes in malformed) assertThrows(VaultFailure::class.java) {
+            WalletPresentation.decodeDisplayIdentity(bytes)
+        }
+    }
     @Test fun lockPaintFlagIsOptionalPublicBooleanAndHasNoOtherFields() {
         assertEquals(false, PresentationRequest.lockWallet(mapOf("version" to 1)))
         for (painted in listOf(false, true))

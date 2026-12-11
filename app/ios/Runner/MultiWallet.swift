@@ -1979,6 +1979,21 @@ final class IOSMultiWalletStore {
     return try reply.withExtra(IOSWalletCredentialIdentity.init)
   }
 
+  static func decodeDisplayIdentity(_ bytes: UnsafeBufferPointer<UInt8>) throws -> (shortId: String, avatar: Int) {
+    guard bytes.count == 10, bytes[4] == 32, (1...15).contains(bytes[9]),
+          (0...8).allSatisfy({ $0 == 4 || (48...57).contains(bytes[$0]) || (65...70).contains(bytes[$0]) }) else {
+      throw IOSVaultFailure.corrupt
+    }
+    return (String(decoding: bytes.prefix(9), as: UTF8.self), Int(bytes[9]))
+  }
+
+  func selectedDisplayIdentity(session: IOSWalletSelectionSession) throws -> (shortId: String, avatar: Int) {
+    let reply = try IOSWalletNative.call(27, token: session.bytes)
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.cancelled }
+    return try reply.withExtra(Self.decodeDisplayIdentity)
+  }
+
   func selectedWalletSummary(session: IOSWalletSelectionSession) throws -> (number: Int, count: Int) {
     let reply = try IOSWalletNative.call(21, token: session.bytes)
     defer { reply.close() }

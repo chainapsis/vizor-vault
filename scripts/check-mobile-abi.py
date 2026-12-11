@@ -708,6 +708,20 @@ def main():
     assert library.vault_viewing_status() == 0
     assert library.vault_network_state().network == selected_network.network
 
+    display_session = wallet_call(15)["extra"]
+    projection = wallet_call(27, token=display_session)
+    display_account, _ = decode_account_export(expected_mobile_export)
+    # AccountExport CBOR field 6 is the account commitment; field 4 is the seed fingerprint.
+    display_digest = hashlib.sha256(
+        b"vizor-vault/display-identity/v1\x00" + display_account[6]
+    ).digest()
+    display_hex = display_digest[:4].hex().upper()
+    expected_display = (display_hex[:4] + " " + display_hex[4:]).encode("ascii") + bytes([display_digest[0] % 15 + 1])
+    assert projection == {"outcome": 0, "wait": 0, "token": bytes(32),
+                          "counter": b"", "document": b"", "extra": expected_display}
+    assert wallet_call(27, token=display_session, kind=b"\x01")["outcome"] != 0
+    assert wallet_call(27, token=display_session[:-1])["outcome"] != 0
+
     def export_once():
         reserved = secret_call(library.vault_custody_export_begin, export_intent, 1)
         assert reserved.status == 0 and bytes(reserved.lease.bytes) != bytes(32)

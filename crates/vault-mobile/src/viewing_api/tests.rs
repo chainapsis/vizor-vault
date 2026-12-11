@@ -311,9 +311,15 @@ fn hidden_signing_and_settings_cannot_encrypt_base_activity() {
     let id = selected.selection().wallet_id();
     healthy_lock().unwrap().wallet = Some(Arc::new(selected));
     let session = wallet_selection::session().unwrap();
+    let base_display = wallet_selection::selected_display_identity(&session).unwrap();
     let base = wallet_selection::activity_cipher(&session, &id, &[1, 0], true).unwrap();
     assert!(wallet_selection::activity_is_current(&session, &id).is_ok());
     open_hidden(&payload, b"public extra word", b"public extra word");
+    let extra_display = wallet_selection::selected_display_identity(&session).unwrap();
+    assert_ne!(base_display, extra_display);
+    assert_eq!(extra_display.len(), base_display.len());
+    assert_eq!(extra_display[4], b' ');
+    assert!((1..=15).contains(&extra_display[9]));
     assert!(wallet_selection::activity_is_current(&session, &id).is_err());
     for kind in [3, 9] {
         // Completed signing and settings remain base-log ineligible.
@@ -326,6 +332,10 @@ fn hidden_signing_and_settings_cannot_encrypt_base_activity() {
     assert_eq!(
         vault_passphrase_context_close_commit(close.close),
         VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        wallet_selection::selected_display_identity(&session).unwrap(),
+        base_display
     );
     assert_eq!(
         wallet_selection::activity_cipher(&session, &id, &base, false)

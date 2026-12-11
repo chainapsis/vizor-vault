@@ -17,6 +17,7 @@ import '../features/account/native/account_client.dart';
 import '../features/wallet/state/account_display_name_controller.dart';
 import '../features/wallet/native/account_avatar_client.dart';
 import '../core/wallet/wallet_selection_controller.dart';
+import '../core/wallet/wallet_display_identity.dart';
 import '../features/wallet/state/account_avatar_controller.dart';
 import '../features/address_check/native/address_check_client.dart';
 import '../features/scanning/native/camera_permission_client.dart';
@@ -754,13 +755,9 @@ class AppController extends ChangeNotifier {
         : const CredentialSigningHeader.request();
     return CredentialContext(
       flow,
-      hiddenVault: hasPassphraseWallet,
       vault: number == null || !hasViewingContext
           ? null
-          : CredentialVaultLabel(
-              accountDisplayName.customLabel ?? 'Vault $number',
-              number,
-            ),
+          : CredentialVaultLabel(homeWalletName, number),
       signing: flow == CredentialFlow.signing ? header : null,
       resultPresentation: switch (flow) {
         CredentialFlow.unlock => entry?.presentation.future,
@@ -897,7 +894,7 @@ class AppController extends ChangeNotifier {
       _settingsNamePresentation = null;
       accountAvatars.invalidate(preservePresentation: ownsTransition);
       if (!ownsTransition) {
-        _hiddenBaseProfile = null;
+        _returnVaultName = null;
         _invalidateAccountName();
         _clearHomePresentation();
         final owner = _privateOwner.current;
@@ -1426,7 +1423,7 @@ class AppController extends ChangeNotifier {
   var _accountNameEpoch = 0;
   int? _presentationRefreshEpoch;
   var _accountNameAvailable = false;
-  ({String name, AccountAvatar? avatar})? _hiddenBaseProfile;
+  String? _returnVaultName;
   var _homePresentationSettled = false;
   ({AccountDisplayName name, int networkEpoch})? _settingsNamePresentation;
   bool connectionIntroductionPending = false;
@@ -1482,6 +1479,8 @@ class AppController extends ChangeNotifier {
 
   bool get hasPassphraseWallet =>
       _walletContext == WalletContextKind.passphrase;
+  Object get walletDisplayContextToken =>
+      (walletPresentationEpoch, _walletIdentity);
   bool get hasViewingContext => _walletContext != WalletContextKind.unavailable;
   bool get canManagePassphraseWallet =>
       !busy &&
@@ -1490,17 +1489,37 @@ class AppController extends ChangeNotifier {
       stage == AppStage.shell &&
       !addresses.hasOwner &&
       _walletContext != WalletContextKind.unavailable;
-  AccountAvatar? get accountAvatar => accountAvatars.value;
+  AccountAvatar? get _derivedAvatar => walletDisplayIdentity == null
+      ? null
+      : AccountAvatar.values[walletDisplayIdentity!.avatar - 1];
+  AccountAvatar? get accountAvatar => hasPassphraseWallet
+      ? _derivedAvatar
+      : accountAvatars.value ??
+            (accountAvatars.available ? _derivedAvatar : null);
 
-  /// Confirmed base identity for display only while this hidden context is open.
-  /// This snapshot never grants profile editing or identifies a signing account.
-  ({String name, AccountAvatar? avatar})? get hiddenBaseProfile =>
+  ({int epoch, WalletContextIdentity context, WalletDisplayIdentity value})?
+  _displayIdentity;
+  WalletDisplayIdentity? get walletDisplayIdentity {
+    final display = _displayIdentity;
+    return !_disposed &&
+            _active &&
+            hasViewingContext &&
+            hasLockedVault &&
+            display?.epoch == walletPresentationEpoch &&
+            display?.context == _walletIdentity
+        ? display!.value
+        : null;
+  }
+
+  /// Confirmed return destination for the neutral confirmation only.
+  /// This never supplies the selected vault's profile or signing identity.
+  String? get returnVaultName =>
       !_disposed &&
           _active &&
           stage == AppStage.shell &&
           hasLockedVault &&
           homeShowsPassphraseBadge
-      ? _hiddenBaseProfile
+      ? _returnVaultName
       : null;
   bool get canEditAccountAvatar =>
       !busy &&
@@ -1582,15 +1601,22 @@ class AppController extends ChangeNotifier {
                 : accountNames.value)
             .homeLabel
       : null;
-  String get homeWalletName => switch (homeAccountLabel) {
-    final String value when value != ModelCopy.account0 => value,
-    _ =>
-      selectedWalletNumber == null ? 'Wallet' : 'Vault $selectedWalletNumber',
-  };
+  String get homeWalletName => homeShowsPassphraseBadge
+      ? 'Vault'
+      : switch (homeAccountLabel) {
+          final String value when value != ModelCopy.account0 => value,
+          _ =>
+            selectedWalletNumber == null
+                ? 'Wallet'
+                : 'Vault $selectedWalletNumber',
+        };
 
   bool get homeAvatarReady =>
       hasPassphraseWallet || accountAvatars.presentationReady;
-  AccountAvatar? get homeAvatar => accountAvatars.presentationValue;
+  AccountAvatar? get homeAvatar => hasPassphraseWallet
+      ? _derivedAvatar
+      : accountAvatars.presentationValue ??
+            (accountAvatars.available ? _derivedAvatar : null);
   String? get signingAccountLabel =>
       hasViewingContext ? accountDisplayName.signingLabel : null;
   int get setupCompletionSerial => _setupCompletionSerial;
@@ -2354,6 +2380,7 @@ class AppController extends ChangeNotifier {
     _settingsNavigation = null;
     _preparationSettingsVisit = null;
     _walletSummary = null;
+    _displayIdentity = null;
     _additionWelcome = false;
     if (!forAddition) {
       ++_additionIntentEpoch;
@@ -2957,7 +2984,6 @@ class AppController extends ChangeNotifier {
     var presentationLoaded = true;
     if (hasLockedVault && stage == AppStage.shell) {
       presentationLoaded = await _loadPresentationForVerifiedVault();
-      unawaited(_refreshWalletSummary());
     }
     if (_disposed || !_active || epoch != _inventoryEpoch) {
       return _InventoryReadOutcome.stale;
@@ -2987,9 +3013,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> _loadPresentationForVerifiedVault() async {
+    unawaited(_refreshWalletSummary());
     if (hasPassphraseWallet) {
-      // Hidden identity uses only the acknowledged public base snapshot.
-      // Never read the base profile store from a hidden viewing session.
+      // This account has its own derived identity and default name. Never read
+      // the base profile store from this viewing session.
       _settingsNamePresentation = null;
       _accountNameAvailable = false;
       _homePresentationSettled = true;
@@ -3037,7 +3064,7 @@ class AppController extends ChangeNotifier {
     }
     accountAvatars.invalidate(preservePresentation: preserveAvatarPresentation);
     if (!preserveHomePresentation) {
-      _hiddenBaseProfile = null;
+      _returnVaultName = null;
       _clearHomePresentation();
       _homePresentationSettled = false;
     }
@@ -3154,10 +3181,7 @@ class AppController extends ChangeNotifier {
       _closingPassphrasePresentation = true;
     }
     if (!close) {
-      _hiddenBaseProfile = (
-        name: homeWalletName,
-        avatar: accountAvatars.presentationValue,
-      );
+      _returnVaultName = homeWalletName;
     }
     final epoch = ++_passphraseEpoch;
     ++_accountNameEpoch;
@@ -3213,7 +3237,7 @@ class AppController extends ChangeNotifier {
           (close && selected != WalletContextKind.base)) {
         throw const NativeFailure('invalid_passphrase_result');
       }
-      if (selected != WalletContextKind.passphrase) _hiddenBaseProfile = null;
+      if (selected != WalletContextKind.passphrase) _returnVaultName = null;
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _passphraseEpoch) return;
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
@@ -4982,15 +5006,31 @@ class AppController extends ChangeNotifier {
 
   Future<void> _refreshWalletSummary() async {
     final epoch = walletPresentationEpoch;
+    final context = _walletIdentity;
     final previousSession = WalletSelectionController.latest;
-    if (!hasViewingContext || hasPassphraseWallet) return;
+    if (!hasViewingContext) return;
     try {
       final session = await WalletSelectionController.capture();
+      try {
+        final display = await WalletDisplayIdentity.read(session);
+        if (!_disposed &&
+            _active &&
+            hasLockedVault &&
+            epoch == walletPresentationEpoch &&
+            context == _walletIdentity &&
+            session == WalletSelectionController.latest) {
+          _displayIdentity = (epoch: epoch, context: context, value: display);
+          notifyListeners();
+        }
+      } catch (_) {
+        // An unavailable projection never substitutes a different account.
+      }
       final summary = await WalletSelectionController.readSummary(session);
       if (!_disposed &&
           _active &&
           hasLockedVault &&
           epoch == walletPresentationEpoch &&
+          context == _walletIdentity &&
           session == WalletSelectionController.latest &&
           (_walletSummary != summary || previousSession != session)) {
         _walletSummary = summary;

@@ -4,7 +4,6 @@ import 'package:vizor_vault/features/wallet/state/account_display_name_controlle
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 
 import 'support/design_capture.dart';
@@ -62,9 +61,9 @@ void main() {
             );
             expect(
               from.textSpan!.toPlainText(),
-              hidden ? 'From Account 0' : 'From Hidden vault',
+              hidden ? 'From Vault' : 'From Hidden vault',
             );
-            expect(find.byType(PassphraseWalletBadge), findsNothing);
+            expect(find.text('Hidden vault'), findsNothing);
             if (hidden) {
               expect(
                 find.textContaining('Daily spending', findRichText: true),

@@ -4176,7 +4176,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       result(["version": 1, "status": "absent"])
     case "closePassphraseWallet":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid hidden vault closure.")); return
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid vault closure.")); return
       }
       guard extraWordInput?.hasWork != true else {
         result(Self.flutterError(code: "vault_busy", message: "Passphrase entry is still open.")); return
@@ -4186,7 +4186,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         case .success(let closed):
           result(["version": 1, "id": id, "status": closed ? "closed" : "absent"])
         case .failure(let failure):
-          result(Self.flutterError(code: failure.channelCode, message: "Hidden vault did not close."))
+          result(Self.flutterError(code: failure.channelCode, message: "Vault did not close."))
         }
       }
     case "launchPhraseView":
@@ -4514,6 +4514,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Account name could not be saved."))
         }
+      }
+    case "selectedWalletDisplayIdentity":
+      guard lifecycleGate.ticketIfActive() != nil,
+            let session = IOSPresentationRequest.selectedSummary(call.arguments) else {
+        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now.")); return
+      }
+      do {
+        let display = try multiWallet.selectedDisplayIdentity(session: session)
+        result(["version": 2, "shortId": display.shortId, "avatar": display.avatar])
+      } catch {
+        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now."))
       }
     case "selectedWalletSummary":
       guard lifecycleGate.ticketIfActive() != nil,

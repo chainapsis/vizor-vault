@@ -32,6 +32,7 @@ mountSettings(
   WidgetTester tester, {
   GlobalKey? captureKey,
   bool readyProfile = false,
+  Future<Object?> Function(MethodCall)? native,
 }) async {
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     PlatformCapabilityClient.channel,
@@ -39,6 +40,7 @@ mountSettings(
       if (call.method == 'recommendedToastTimeout') {
         return {'version': 1, 'milliseconds': 4000};
       }
+      if (native != null) return native(call);
       throw MissingPluginException();
     },
   );
@@ -217,6 +219,9 @@ void main() {
     expect(find.text('Hidden vault opened.'), findsNothing);
 
     await tapHiddenVault(tester);
+    expect(find.text('Return'), findsOneWidget);
+    await tester.tap(find.text('Return'));
+    await tester.pumpAndSettle();
     expect(rig.passphrase.closures, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isFalse);
     expect(find.text('Hidden vault opened.'), findsNothing);

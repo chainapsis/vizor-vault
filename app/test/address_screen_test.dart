@@ -955,7 +955,7 @@ void main() {
               .widget<Text>(find.text(ScreenCopy.addressResultShielded))
               .style!
               .fontSize,
-          17,
+          16,
         );
         await controller.close();
         await tester.pumpAndSettle();

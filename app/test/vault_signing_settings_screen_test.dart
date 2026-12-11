@@ -658,15 +658,14 @@ void main() {
                 of: row,
                 matching: find.text(settings.policyLabel),
               );
-              expect(value, findsOneWidget);
-              final text = tester.widget<Text>(value);
-              expect(text.style!.fontSize, 16);
-              expect(text.style!.height, closeTo(22 / 16, .001));
-              expect(text.maxLines, isNull);
-              expect(text.overflow, isNot(TextOverflow.ellipsis));
-              if (scale == 1) {
-                expect(tester.getSize(value).width, lessThanOrEqualTo(96));
-              }
+              expect(value, findsNothing);
+              expect(
+                find.descendant(
+                  of: row,
+                  matching: find.text('Ask before signing'),
+                ),
+                findsOneWidget,
+              );
               if (settings == _both &&
                   scale == 1 &&
                   direction == TextDirection.ltr) {
@@ -791,7 +790,7 @@ void main() {
           of: vaultControl(VaultSemanticIds.settingsSigning),
           matching: find.text('PIN'),
         ),
-        findsOneWidget,
+        findsNothing,
       );
     } finally {
       semantics.dispose();
@@ -834,7 +833,7 @@ void main() {
             of: vaultControl(VaultSemanticIds.settingsSigning),
             matching: find.text(cancelled ? 'PIN' : 'PIN, then Face ID'),
           ),
-          findsOneWidget,
+          findsNothing,
         );
       },
     );
@@ -899,7 +898,7 @@ void main() {
             of: row,
             matching: find.text(failed ? 'PIN' : 'PIN, then Face ID'),
           ),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.descendant(of: row, matching: find.text(ShellCopy.loading)),
@@ -963,8 +962,8 @@ void main() {
                 of: row,
                 matching: find.text(failed ? 'PIN' : 'PIN, then Face ID'),
               ),
-              findsOneWidget,
-              reason: 'Returning from a terminal Save must show the authoritative native policy without a user retry.',
+              findsNothing,
+              reason: 'Returning from a terminal Save keeps the parent row free of policy summaries.',
             );
           } else {
             await captureDesignSurface(
@@ -1308,7 +1307,7 @@ void main() {
         of: vaultControl(VaultSemanticIds.settingsSigning),
         matching: find.text('PIN'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(rig.vault.signingSettingsChanges, isEmpty);
   });

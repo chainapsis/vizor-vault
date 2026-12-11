@@ -83,6 +83,21 @@ internal class WalletPresentation(
             it.extra[0].toInt() to it.extra[1].toInt()
         }
 
+        fun decodeDisplayIdentity(bytes: ByteArray): Pair<String, Int> {
+            if (bytes.size != 10 || bytes[4] != 32.toByte() || bytes[9].toInt() !in 1..15 ||
+                (0..8).any { i -> i != 4 && bytes[i].toInt().let { it !in 48..57 && it !in 65..70 } }
+            ) throw VaultFailure(VaultFailureCode.CORRUPT)
+            return String(bytes, 0, 9, Charsets.US_ASCII) to bytes[9].toInt()
+        }
+
+        fun selectedDisplayIdentity(session: ByteArray): Pair<String, Int> = WalletNative.call(
+            27, ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
+            ByteArray(0), session
+        ).use {
+            if (it.outcome != 0) throw walletRefusal(it)
+            decodeDisplayIdentity(it.extra)
+        }
+
         fun binding(networkToken: ByteArray = ByteArray(0)): ByteArray = WalletNative.call(
             13, ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
             ByteArray(0), networkToken

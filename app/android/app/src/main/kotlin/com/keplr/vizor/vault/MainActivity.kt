@@ -2598,16 +2598,16 @@ open class MainActivity : FlutterActivity() {
                         val valid = arguments != null && arguments.size == 2 && arguments["version"] == 1 &&
                             id != null && id.matches(Regex("^[0-9a-f]{64}$"))
                         if (!valid) {
-                            result.error("invalid_argument", "Invalid hidden vault close request.", null)
+                            result.error("invalid_argument", "Invalid vault close request.", null)
                         } else if (!isForeground) {
-                            result.error("vault_inactive", "Hidden vault closure is unavailable now.", null)
+                            result.error("vault_inactive", "Vault closure is unavailable now.", null)
                         } else {
                             fun closeSelected() {
                                 val scope = try { reserveScope(ScopeKind.PASSPHRASE, checkNotNull(id)) }
                                 catch (error: Exception) {
                                     result.error(
                                         vaultChannelCode(AndroidVaultStore.failureCode(error)),
-                                        "Hidden vault closure is unavailable now.",
+                                        "Vault closure is unavailable now.",
                                         null,
                                     )
                                     return
@@ -2618,7 +2618,7 @@ open class MainActivity : FlutterActivity() {
                                     finishScope(scope, outcome.isSuccess && !nativeVault.hasCleanupFault) {
                                         if (outcome.isFailure) result.error(
                                             vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
-                                            "Hidden vault closure was not confirmed.",
+                                            "Vault closure was not confirmed.",
                                             null,
                                         ) else result.success(mapOf(
                                             "version" to 1,
@@ -2631,7 +2631,7 @@ open class MainActivity : FlutterActivity() {
                             val overlay = extraWordInput?.takeIf { it.hasWork }
                             if (overlay != null && overlay.id == id) overlay.close { cleanup ->
                                 if (cleanup.isFailure) result.error(
-                                    "vault_storage", "Hidden vault closure was not confirmed.", null,
+                                    "vault_storage", "Vault closure was not confirmed.", null,
                                 ) else closeSelected()
                             } else closeSelected()
                         }
@@ -2643,6 +2643,19 @@ open class MainActivity : FlutterActivity() {
                         if (call.arguments != null) result.error("invalid_argument", "Network inspection takes no arguments.", null)
                         else try { result.success(runtimeNetworkState()) }
                         catch (_: Exception) { result.error("vault_native", "Network could not be checked.", null) }
+                    }
+                    "selectedWalletDisplayIdentity" -> {
+                        val session = PresentationRequest.session(
+                            call.arguments, setOf("version", "session"),
+                        )?.let(PresentationRequest::sessionBytes)
+                        if (!isForeground || session == null) {
+                            result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
+                        } else try {
+                            val (shortId, avatar) = WalletPresentation.selectedDisplayIdentity(session)
+                            result.success(mapOf("version" to 2, "shortId" to shortId, "avatar" to avatar))
+                        } catch (_: Exception) {
+                            result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
+                        } finally { session.fill(0) }
                     }
                     "selectedWalletSummary" -> {
                         val session = PresentationRequest.session(

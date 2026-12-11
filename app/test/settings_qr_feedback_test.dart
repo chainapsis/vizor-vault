@@ -258,7 +258,8 @@ void main() {
           expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionBack), findsNothing);
           if (hidden) {
-            expect(find.text(AppCopy.passphraseWallet), findsOneWidget);
+            expect(find.text('Hidden vault'), findsNothing);
+            expect(find.text('Vault'), findsWidgets);
             expect(find.textContaining('start date'), findsNothing);
           }
           expect(find.textContaining('Account 0'), findsNothing);

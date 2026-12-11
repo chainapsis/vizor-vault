@@ -215,7 +215,7 @@ void main() {
           final close = vaultControl(VaultSemanticIds.passphraseEntry);
           await tester.ensureVisible(close);
           await tester.pumpAndSettle();
-          expect(find.text('Close hidden vault'), findsOneWidget);
+          expect(find.text('Open with extra word'), findsOneWidget);
           expect(
             tester
                 .getSemantics(close)
@@ -225,6 +225,8 @@ void main() {
             Tristate.isTrue,
           );
           await tester.tap(close);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Return'));
           await tester.pumpAndSettle();
           expect(rig.passphrase.closures, hasLength(1));
           expect(rig.app.hasPassphraseWallet, isFalse);

@@ -5,7 +5,7 @@ import '../native/biometric_policy_change.dart';
 abstract final class AppCopy {
   static String? optional(AppMessage? value) =>
       value == null ? null : message(value);
-  static const passphraseWallet = 'Hidden vault';
+  static const passphraseWallet = 'Vault';
   static const walletUnavailable = 'Vault unavailable';
 
   static String message(AppMessage message) => switch (message) {
@@ -38,9 +38,10 @@ abstract final class AppCopy {
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.',
     AppMessage.passphraseExpired =>
       'Opening expired. Enter the passphrase again to start over.',
-    AppMessage.closeHiddenVaultFirst => 'Close the hidden vault first',
+    AppMessage.closeHiddenVaultFirst =>
+      "This option can't be used in the current vault.",
     AppMessage.passphraseUnavailable =>
-      'Hidden vaults are unavailable on this phone.',
+      'Opening with an extra word is unavailable on this phone.',
     AppMessage.walletChangeFailed => 'The wallet could not be changed. Close and reopen the app before continuing.',
     AppMessage.vaultCredentialChanged => 'Vault unlock credential changed.',
     AppMessage.vaultCredentialChangeFailed =>

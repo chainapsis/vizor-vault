@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/vault_identity.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -551,12 +553,18 @@ class _AddressWell extends StatelessWidget {
           Padding(padding: const EdgeInsets.all(16), child: text),
           DetailRow(
             label: ScreenCopy.addressResultType,
+            textStyle: context.type.callout,
             value: kind,
             valueLeading: shielded == null
                 ? null
                 : PoolIcon(shielded: shielded!),
           ),
-          DetailRow(label: ScreenCopy.addressResultWallet, value: owner),
+          DetailRow(
+            label: ScreenCopy.addressResultWallet,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            textStyle: context.type.callout,
+            valueContent: VaultIdentityValue(fallbackName: owner),
+          ),
         ],
       );
     }

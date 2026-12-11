@@ -52,7 +52,6 @@ import 'package:vizor_vault/features/signing/state/shared_request_controller.dar
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart'
     show ReviewMessageRow;
-import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/features/scanning/widgets/scan_progress_bar.dart';
 import 'package:vizor_vault/core/native/widgets/scan_presentation_commit.dart';
@@ -3935,14 +3934,14 @@ void main() {
       final finish = Completer<Map<String, dynamic>>();
       final value = rig(finishReply: finish);
       await _reachReview(tester, value, isPassphraseWallet: true);
-      expect(find.byType(PassphraseWalletBadge), findsNothing);
+      expect(find.text('Hidden vault'), findsNothing);
       final frozen = value.controller.review;
       expect(value.finishCalls, 0);
       await _completeApprovalSlide(tester, pointer: 2066);
       await value.flush();
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
-      expect(find.byType(PassphraseWalletBadge), findsNothing);
+      expect(find.text('Hidden vault'), findsNothing);
       expect(find.text(ScreenCopy.signingRequest), findsOneWidget);
       expect(value.controller.review, same(frozen));
       expect(value.finishCalls, 1);

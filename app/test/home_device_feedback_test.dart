@@ -163,7 +163,6 @@ void main() {
                     onAddress: () {},
                     warning: () {},
                     admittedWithRisk: ignored,
-                    isHidden: hidden,
                   ),
                 ),
               ),
@@ -243,7 +242,8 @@ void main() {
       final artwork = tester.getRect(_artwork);
       expect(find.text('Close now'), findsNothing);
       expect(find.textContaining('Closes when'), findsNothing);
-      await tester.tap(find.text('Hidden vault'));
+      expect(find.text('Hidden vault'), findsNothing);
+      await tester.tap(find.text('Vault'));
       await tester.pumpAndSettle();
       expect(rig.passphrase.closures, isEmpty);
       expect(rig.app.hasPassphraseWallet, isTrue);

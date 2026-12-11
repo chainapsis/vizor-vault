@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/vault_identity.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../wallet/state/account_display_name_controller.dart';
@@ -290,11 +292,10 @@ class SigningIntentReview extends StatelessWidget {
               ReviewFactWithWarning(
                 fact: DetailRow(
                   label: 'Stays in',
-                  value:
-                      walletName ??
-                      (isPassphraseWallet
-                          ? ModelCopy.account0
-                          : accountName.signingLabel),
+                  textStyle: context.type.callout,
+                  valueContent: VaultIdentityValue(
+                    fallbackName: walletName ?? accountName.signingLabel,
+                  ),
                 ),
                 warning: changeIndexUnusual
                     ? const ChangeIndexUnusualWarning()
@@ -382,6 +383,13 @@ class SigningIntentReview extends StatelessWidget {
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
+              if (spend.network == SpendNetwork.testnet &&
+                  VaultIdentityScope.maybeOf(context)?.shortId != null)
+                Center(
+                  child: VaultShortId(
+                    value: VaultIdentityScope.maybeOf(context)!.shortId!,
+                  ),
+                ),
             ],
           ),
         ),
@@ -415,7 +423,11 @@ class SigningIntentReview extends StatelessWidget {
                     : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
               ),
               if (round != null && round.roundCount > 1)
-                DetailRow(label: ScreenCopy.signingWith, value: selectedAlias),
+                DetailRow(
+                  label: ScreenCopy.signingWith,
+                  textStyle: context.type.callout,
+                  valueContent: VaultIdentityValue(fallbackName: selectedAlias),
+                ),
               ReviewFactWithWarning(
                 fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
@@ -523,11 +535,10 @@ class SigningIntentReview extends StatelessWidget {
               ReviewFactWithWarning(
                 fact: DetailRow(
                   label: ScreenCopy.signingWith,
-                  value:
-                      walletName ??
-                      (isPassphraseWallet
-                          ? ModelCopy.account0
-                          : accountName.signingLabel),
+                  textStyle: context.type.callout,
+                  valueContent: VaultIdentityValue(
+                    fallbackName: walletName ?? accountName.signingLabel,
+                  ),
                 ),
                 warning: changeIndexUnusual
                     ? const ChangeIndexUnusualWarning()
@@ -569,9 +580,12 @@ class SigningIntentReview extends StatelessWidget {
         ),
       );
     }
-    final alias = isPassphraseWallet
-        ? ModelCopy.account0
-        : accountName.customLabel ?? ModelCopy.account0;
+    final alias =
+        VaultIdentityScope.maybeOf(context)?.name ??
+        walletName ??
+        (isPassphraseWallet
+            ? 'Vault'
+            : accountName.customLabel ?? ModelCopy.account0);
     final text = Theme.of(context).textTheme;
     final heading = Theme.of(context).colorScheme.onSurface;
     final paymentCollection =
@@ -661,6 +675,8 @@ class SigningIntentReview extends StatelessWidget {
                     ),
                 ],
               ),
+              if (VaultIdentityScope.maybeOf(context)?.shortId case final id?)
+                Center(child: VaultShortId(value: id)),
               if (paymentCollection &&
                   round != null &&
                   round.members.length > 1)
@@ -699,6 +715,9 @@ class SigningIntentReview extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (VaultIdentityScope.maybeOf(context)?.shortId
+                              case final id?)
+                            VaultShortId(value: id),
                           if (round?.isPayment == true &&
                               round!.members.length > 1 &&
                               !round.hasPaymentRecipient) ...[
@@ -791,6 +810,9 @@ class SigningIntentReview extends StatelessWidget {
                               ),
                             ],
                           ),
+                          if (VaultIdentityScope.maybeOf(context)?.shortId
+                              case final id?)
+                            VaultShortId(value: id),
                           if (round?.isPayment == true &&
                               round!.members.length > 1 &&
                               round.hasPaymentRecipient)

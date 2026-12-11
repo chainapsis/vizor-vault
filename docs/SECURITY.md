@@ -1179,6 +1179,20 @@ clear directly owned fields, partial decoders, parser scratch, canonical
 encoding/digest buffers and retained payloads on rejection and cancellation.
 Explicit ownership transfer makes the receiver responsible for cleanup.
 
+### Display identity projection
+
+The selected public viewing account has one display-only projection for every
+selection kind. Rust hashes `vizor-vault/display-identity/v1 || 0x00 ||
+account_commitment` with SHA-256 and returns only the first four digest bytes
+formatted as uppercase `XXXX XXXX`, plus `digest[0] % 15 + 1` as the picture
+index. The ABI never returns the commitment, complete digest or UFVK. Native
+adapters strictly decode the ten-byte projection and expose only the short ID
+and picture index. This does not grant disclosure, profile mutation or signing
+authority. Treat the correlatable short ID as private display metadata: no
+logs, exceptions, restoration or persistence. Bind UI publication to the
+selection session, viewing context and presentation epoch; Lock and context
+retirement prevent stale results from painting another vault.
+
 ### Local security activity
 
 The Security log stores at most 20 events per base vault, newest insertion
