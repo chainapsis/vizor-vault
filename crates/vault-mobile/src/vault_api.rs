@@ -895,68 +895,246 @@ mod tests {
         check_secret_source_slot_after_draft_transfer(true);
     }
 
+    // Quarantine only the two watched allocations until their post-drop bytes
+    // have been observed. Every other allocation uses System unchanged.
     #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-    #[test]
-    fn quiz_answers_leave_no_bank_in_static_draft_slot_after_terminal_paths() {
-        use vault_store::native_vault::BACKUP_QUIZ_OPTIONS;
+    mod quiz_memory {
+        use std::{
+            alloc::{GlobalAlloc, Layout, System},
+            cell::Cell,
+        };
 
-        let _global = crate::global_c_abi_test_guard();
-        let mut retained_after = Vec::new();
-        for terminal in ["confirmation", "storage_commit", "retirement"] {
-            reset_draft();
-            let now = Instant::now();
-            let (token, words) = with_draft(|owner| {
-                let token = owner.begin(None, now).unwrap();
-                let words = packet_words(&owner.words(token, now).unwrap());
-                finish_quiz(owner, token, now);
-                let draft = &owner.pending.as_ref().unwrap().draft;
-                let (address, length) = draft.backup_quiz_bank_region_for_test();
-                // Both the live bank and the static owner are allocated while
-                // this mutex guard is held. Compare ranges without reading payloads.
-                let bank = address as usize..address as usize + length;
-                let owner_start = std::ptr::from_ref(owner) as usize;
-                let owner_end = owner_start + std::mem::size_of_val(owner);
-                assert!(bank.end <= owner_start || bank.start >= owner_end);
-                std::hint::black_box(&mut *owner);
-                (token, words)
-            })
-            .unwrap();
-            match terminal {
-                "confirmation" => {
-                    let draft = with_draft(|owner| owner.take_quiz_completion(token, now))
-                        .unwrap()
-                        .unwrap();
-                    drop(draft.complete_backup_quiz().unwrap());
+        #[derive(Clone, Copy, Default)]
+        pub(super) struct Observed {
+            pub capturing: bool,
+            pub shown_allocations: usize,
+            pub shown: usize,
+            pub bank: usize,
+            pub released: [usize; 2],
+            layouts: [Option<Layout>; 2],
+        }
+
+        thread_local! {
+            pub(super) static OBSERVED: Cell<Option<Observed>> = const { Cell::new(None) };
+        }
+
+        struct WatchedSystem;
+        #[global_allocator]
+        static ALLOCATOR: WatchedSystem = WatchedSystem;
+
+        // SAFETY: Allocation requests go directly to System. Only allocations
+        // owned by the current test's probe are retained after dealloc; its
+        // guard releases them exactly once with the original allocator/layout.
+        unsafe impl GlobalAlloc for WatchedSystem {
+            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                // SAFETY: Forward the caller's valid allocation layout unchanged.
+                let pointer = unsafe { System.alloc(layout) };
+                if !pointer.is_null() && layout.size() == std::mem::size_of::<[u16; 5]>() {
+                    let _ = OBSERVED.try_with(|cell| {
+                        if let Some(mut state) = cell.get()
+                            && state.capturing
+                        {
+                            state.shown_allocations += 1;
+                            state.shown = pointer as usize;
+                            cell.set(Some(state));
+                        }
+                    });
                 }
-                "storage_commit" => commit_wallet_storage(token).unwrap(),
-                "retirement" => drop(retire_draft()),
-                _ => unreachable!(),
+                pointer
             }
-            let residue = with_draft(|owner| {
-                let address = std::ptr::from_ref(owner).cast::<u8>();
-                let length = std::mem::size_of_val(owner);
-                // SAFETY: The mutex guard keeps this entire static allocation
-                // alive, readable and free of concurrent mutation. Byte loads
-                // require no alignment and do not reconstruct moved Rust values.
-                let bytes = unsafe { crate::secret_memory::snapshot(address, length) };
-                let stride = std::mem::size_of::<Option<Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>>>();
-                (0..bytes.len()).any(|start| {
-                    words.iter().enumerate().all(|(index, word)| {
-                        let offset = start + index * stride;
-                        bytes.get(offset..offset + 2) == Some(word.to_ne_bytes().as_slice())
+
+            unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+                let retained = OBSERVED
+                    .try_with(|cell| {
+                        let Some(mut state) = cell.get() else {
+                            return false;
+                        };
+                        let slot = if pointer as usize == state.bank {
+                            0
+                        } else if pointer as usize == state.shown {
+                            1
+                        } else {
+                            return false;
+                        };
+                        state.released[slot] += 1;
+                        state.layouts[slot] = Some(layout);
+                        cell.set(Some(state));
+                        true
                     })
-                })
-            })
-            .unwrap();
-            reset_draft();
-            if residue {
-                retained_after.push(terminal);
+                    .unwrap_or(false);
+                if !retained {
+                    // SAFETY: The unretained pointer/layout belongs to System.
+                    unsafe { System.dealloc(pointer, layout) };
+                }
             }
         }
-        assert!(
-            retained_after.is_empty(),
-            "the original static draft slot retained the ordered answer bank after {retained_after:?}"
-        );
+
+        pub(super) struct Probe;
+        impl Probe {
+            pub fn new() -> Self {
+                OBSERVED.with(|cell| {
+                    assert!(cell.get().is_none());
+                    cell.set(Some(Observed {
+                        capturing: true,
+                        ..Observed::default()
+                    }));
+                });
+                Self
+            }
+        }
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                // Also retire a still-live draft after an assertion failure.
+                super::reset_draft();
+                let state = OBSERVED.with(|cell| cell.replace(None)).unwrap();
+                for (pointer, layout) in [state.bank, state.shown].into_iter().zip(state.layouts) {
+                    if let Some(layout) = layout {
+                        // SAFETY: System allocated this exact pointer/layout;
+                        // the probe intercepted its release and kept it live.
+                        // No Rust owner remains, and this is the sole release.
+                        unsafe { System.dealloc(pointer as *mut u8, layout) };
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn mid_quiz_retirement_erases_live_distractors_and_active_options() {
+        use quiz_memory::{OBSERVED, Probe};
+        use vault_store::native_vault::BACKUP_QUIZ_OPTIONS;
+        type Entry = Option<Zeroizing<[u16; BACKUP_QUIZ_OPTIONS - 1]>>;
+
+        fn packet(result: VaultNativeFinishResult) -> Zeroizing<Vec<u8>> {
+            assert_eq!(result.status, VaultNativeStatus::Ok);
+            // SAFETY: A successful native result owns these initialized bytes
+            // until the sole matching free below; this thread excludes mutation.
+            let bytes = Zeroizing::new(unsafe {
+                std::slice::from_raw_parts(result.response.data, result.response.len).to_vec()
+            });
+            // SAFETY: This is the exact unreleased result allocation.
+            unsafe { vault_mobile_free(result.response) };
+            bytes
+        }
+
+        let _global = crate::global_c_abi_test_guard();
+        let stride = std::mem::size_of::<Entry>();
+        let marker: Entry = Some(Zeroizing::new([0xA55A; BACKUP_QUIZ_OPTIONS - 1]));
+        // SAFETY: The stack marker remains allocated and unmutated throughout
+        // this architectural layout observation, including padding bytes.
+        let layout = unsafe {
+            crate::secret_memory::snapshot(std::ptr::from_ref(&marker).cast::<u8>(), stride)
+        };
+        let payload = (0..stride - 1)
+            .find(|offset| layout[*offset..*offset + 2] == 0xA55Au16.to_ne_bytes())
+            .unwrap();
+        for abort in [true, false] {
+            reset_draft();
+            let _probe = Probe::new();
+            let created = vault_custody_create();
+            assert_eq!(created.status, VaultNativeStatus::Ok);
+            OBSERVED.with(|cell| {
+                let mut state = cell.get().unwrap();
+                state.capturing = false;
+                assert_eq!(
+                    state.shown_allocations, 1,
+                    "ambiguous active option allocation"
+                );
+                cell.set(Some(state));
+            });
+            let words = Zeroizing::new(packet_words(&packet(vault_custody_words(created.lease))));
+            let mut current = packet(vault_custody_quiz_begin(created.lease));
+            // Populate four positions, leaving the fourth challenge active.
+            for index in 0..3 {
+                assert_eq!(usize::from(current[2]), index);
+                let generation = u64::from_be_bytes(current[4..12].try_into().unwrap());
+                let answer = current[12..]
+                    .chunks_exact(2)
+                    .position(|option| {
+                        u16::from_be_bytes(option.try_into().unwrap()) == words[index]
+                    })
+                    .unwrap() as u8;
+                current = packet(vault_custody_quiz_choose(created.lease, generation, answer));
+            }
+            assert_eq!(current[2], 3);
+            let (bank, length) = with_draft(|owner| {
+                let draft = &owner.pending.as_ref().unwrap().draft;
+                assert!(!draft.backup_quiz_verified());
+                draft.backup_quiz_bank_region_for_test()
+            })
+            .unwrap();
+            assert_eq!(length, stride * WORD_COUNT);
+            OBSERVED.with(|cell| {
+                let mut state = cell.get().unwrap();
+                state.bank = bank as usize;
+                cell.set(Some(state));
+            });
+            let shown = OBSERVED.with(|cell| cell.get().unwrap().shown) as *const u8;
+            // SAFETY: DRAFT still exclusively owns both live allocations; the
+            // global ABI test guard excludes concurrent retirement or mutation.
+            let before_bank = unsafe { crate::secret_memory::snapshot(bank, length) };
+            // SAFETY: The probe recorded the sole ten-byte allocation made by
+            // draft creation. Its exact current packet comparison below binds
+            // the observer to the live active set; the draft is still alive.
+            let before_shown = unsafe { crate::secret_memory::snapshot(shown, 10) };
+            assert!(
+                before_shown
+                    .chunks_exact(2)
+                    .zip(current[12..].chunks_exact(2))
+                    .all(
+                        |(stored, wire)| u16::from_ne_bytes(stored.try_into().unwrap())
+                            == u16::from_be_bytes(wire.try_into().unwrap())
+                    ),
+                "observer must identify the populated active option owner"
+            );
+            assert!(before_shown.iter().any(|byte| *byte != 0));
+            for index in 0..4 {
+                let set = &before_bank[index * stride + payload..][..8];
+                assert!(
+                    set.iter().any(|byte| *byte != 0),
+                    "bank entry must be populated"
+                );
+                assert!(
+                    !set.chunks_exact(2)
+                        .any(|value| u16::from_ne_bytes(value.try_into().unwrap()) == words[index]),
+                    "a cached position retained its correct answer"
+                );
+            }
+            if abort {
+                assert_eq!(vault_custody_abort(created.lease), VaultNativeStatus::Ok);
+            } else {
+                drop(retire_draft());
+            }
+            let observed = OBSERVED.with(|cell| cell.get().unwrap());
+            assert_eq!(
+                observed.released,
+                [1, 1],
+                "retirement must destroy both owners exactly once"
+            );
+            // SAFETY: The probe intercepted deallocation and keeps both regions
+            // allocated until its Drop. No Rust value is reconstructed or used
+            // after Drop, and there is no surviving writer.
+            let after_bank = unsafe { crate::secret_memory::snapshot(bank, length) };
+            // SAFETY: The same quarantine/lifetime contract covers the shown set.
+            let after_shown = unsafe { crate::secret_memory::snapshot(shown, 10) };
+            assert!(
+                after_shown.iter().all(|byte| *byte == 0),
+                "active options were not erased"
+            );
+            for index in 0..4 {
+                assert!(
+                    after_bank[index * stride + payload..][..8]
+                        .iter()
+                        .all(|byte| *byte == 0),
+                    "a retired distractor payload was not erased"
+                );
+            }
+            let stale = vault_custody_quiz_resume(created.lease, 1);
+            assert_eq!(stale.status, VaultNativeStatus::InvalidLease);
+            // SAFETY: Release this exact native result once, even when empty.
+            unsafe { vault_mobile_free(stale.response) };
+        }
     }
 
     fn finish_quiz(owner: &mut DraftOwner, token: VaultNativeToken, now: Instant) {
