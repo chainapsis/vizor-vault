@@ -1175,8 +1175,8 @@ void main() {
                 matching: find.byType(Text),
               ),
             )) {
-              expect(text.style!.fontSize, 17);
-              expect(text.style!.height, 24 / 17);
+              expect(text.style!.fontSize, 16);
+              expect(text.style!.height, 22 / 16);
             }
           }
           final warning = find.byWidgetPredicate(

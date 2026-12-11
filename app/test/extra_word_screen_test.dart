@@ -161,7 +161,7 @@ void main() {
       final frame = tester.element(find.byType(StepScaffold));
       final reveals = tester.elementList(find.byType(Reveal)).toList();
       final bounds = tester.getRect(find.byType(VaultSecretTextField).first);
-      final title = tester.getRect(find.text('Open hidden vault'));
+      final title = tester.getRect(find.text('Open with extra word'));
       await tester.tap(find.bySemanticsLabel('Show extra word'));
       await tester.pump();
       await tester.tap(openButton());
@@ -173,7 +173,7 @@ void main() {
         tester.getRect(find.byType(VaultRetiredSecretField).first),
         bounds,
       );
-      expect(tester.getRect(find.text('Open hidden vault')), title);
+      expect(tester.getRect(find.text('Open with extra word')), title);
       for (final field in tester.widgetList<VaultRetiredSecretField>(
         find.byType(VaultRetiredSecretField),
       )) {

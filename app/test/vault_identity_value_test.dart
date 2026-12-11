@@ -20,7 +20,10 @@ void main() {
             theme: buildAppTheme(brightness),
             home: Scaffold(
               body: MediaQuery(
-                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                data: MediaQueryData(
+                  size: const Size(320, 740),
+                  textScaler: TextScaler.linear(scale),
+                ),
                 child: const Padding(
                   padding: EdgeInsets.all(16),
                   child: VaultIdentityScope(
@@ -45,6 +48,11 @@ void main() {
           expect(
             tester.getTopLeft(find.text('Vault')).dx,
             tester.getTopLeft(find.text('3BBB E910')).dx,
+          );
+        } else {
+          expect(
+            tester.getTopRight(find.text('Vault')).dx,
+            tester.getTopRight(find.text('3BBB E910')).dx,
           );
         }
         expect(tester.takeException(), isNull);

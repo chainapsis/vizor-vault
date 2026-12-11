@@ -12,6 +12,7 @@ import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart'
     show ReviewMessageRow;
@@ -161,12 +162,16 @@ void main() {
               theme: buildAppTheme(Brightness.light),
               darkTheme: buildAppTheme(Brightness.dark),
               themeMode: ThemeMode.system,
-              home: SharedRequestScreen(
-                controller: controller,
-                accountName: AccountDisplayName.defaultAccount0,
-                walletName: 'Vault 1',
-                presentationService: _PresentationEffects(),
-                onExit: () async {},
+              home: VaultIdentityScope(
+                name: 'Vault 1',
+                shortId: scenario == 'voting' ? 'A3B6 9B12' : null,
+                child: SharedRequestScreen(
+                  controller: controller,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  walletName: 'Vault 1',
+                  presentationService: _PresentationEffects(),
+                  onExit: () async {},
+                ),
               ),
             ),
           ),
@@ -179,7 +184,26 @@ void main() {
               (widget) => widget is DetailRow && widget.label == 'Account',
             ),
           );
-          expect(account.value, 'Vault 1');
+          final accountContent = find.byWidget(account.valueContent!);
+          expect(
+            find.descendant(of: accountContent, matching: find.text('Vault 1')),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: accountContent,
+              matching: find.text('A3B6 9B12'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: accountContent,
+              matching: find.byType(VaultIdentityValue),
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('Hidden vault'), findsNothing);
           final network = tester.widget<DetailRow>(
             find.byWidgetPredicate(
               (widget) => widget is DetailRow && widget.label == 'Network',

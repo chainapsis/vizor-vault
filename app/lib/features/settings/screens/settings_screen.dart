@@ -146,8 +146,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       );
     } catch (_) {
-      if (mounted && epoch == controller.walletPresentationEpoch) {
-        await _showUnavailable();
+      if (mounted &&
+          epoch == controller.walletPresentationEpoch &&
+          controller.canManageWalletSecurity) {
+        var retry = false;
+        await _push(
+          ListenableBuilder(
+            listenable: controller,
+            builder: (routeContext, _) =>
+                epoch == controller.walletPresentationEpoch &&
+                    controller.canManageWalletSecurity
+                ? SecurityLogFailure(
+                    onClose: () => Navigator.of(routeContext).pop(),
+                    onRetry: () {
+                      retry = true;
+                      Navigator.of(routeContext).pop();
+                    },
+                  )
+                : const SizedBox.shrink(),
+          ),
+        );
+        if (retry &&
+            mounted &&
+            epoch == controller.walletPresentationEpoch &&
+            controller.canManageWalletSecurity) {
+          await _openSecurityLog();
+        }
       }
     }
   }

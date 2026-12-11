@@ -4,6 +4,8 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
@@ -14,6 +16,7 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/wallet/screens/account_avatar_picker.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_name_screen.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 
@@ -102,8 +105,35 @@ void main() {
     },
   );
   testWidgets(
-    'Home and Settings render selected image and hidden disables its entry',
+    'Home and Settings render each own image with the same profile entry',
     (t) async {
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'walletSelectionSession' => {
+            'version': 1,
+            'session': '0100000000000000',
+          },
+          'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
+          'selectedWalletDisplayIdentity' => {
+            'version': 2,
+            'shortId': passphrase.selected == WalletContextKind.passphrase
+                ? '6A6D D350'
+                : 'A3B6 9B12',
+            'avatar': passphrase.selected == WalletContextKind.passphrase
+                ? 2
+                : 6,
+          },
+          _ => throw MissingPluginException(),
+        },
+      );
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
       await t.runAsync(() => app.refreshInventory());
       await t.pumpWidget(
         MaterialApp(
@@ -131,12 +161,25 @@ void main() {
       expect(
         t
             .widgetList<AccountAvatarImage>(find.byType(AccountAvatarImage))
-            .every((w) => w.avatar == null),
+            .every((w) => w.avatar == AccountAvatar.profile02),
         isTrue,
       );
-      expect(t.widget<Semantics>(profile).properties.enabled, isFalse);
+      expect(t.widget<Semantics>(profile).properties.enabled, isTrue);
+      expect(find.text('6A6D D350'), findsWidgets);
+      expect(
+        find.descendant(of: profile, matching: find.byType(AccountAvatarImage)),
+        findsOneWidget,
+      );
       expect(find.text('Profile 06'), findsNothing);
       final reads = avatars.loads;
+      await t.ensureVisible(profile);
+      await t.tap(profile);
+      await t.pumpAndSettle();
+      expect(find.text('Not available in this vault'), findsOneWidget);
+      expect(find.byType(WalletNamePage), findsNothing);
+      expect(avatars.loads, reads);
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
       passphrase.selected = WalletContextKind.unavailable;
       await t.runAsync(() => app.refreshInventory());
       await t.pumpAndSettle();

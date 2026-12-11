@@ -177,6 +177,7 @@ class ReviewSigningAccountValue extends StatelessWidget {
   final bool isPassphraseWallet;
   @override
   Widget build(BuildContext context) => VaultIdentityValue(
+    key: const ValueKey('review-route-source-icon'),
     fallbackName: accountLabel,
     alignEnd: alignment == WrapAlignment.end,
   );
