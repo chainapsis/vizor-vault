@@ -1141,6 +1141,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
   var testMultiWalletBackgroundLock: (() throws -> Void)?
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
+  var testExplicitLockDeadlineCreated: ((DispatchWorkItem) -> Void)?
   var testEntrySelectionSession: (() throws -> IOSWalletSelectionSession)?
 
   var testPrepareSetupBiometricEnrollment: ((
@@ -1961,14 +1962,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     // The existing Rust Lock fence is joinable/retryable; unrelated native
     // resources still need their own registered root before Lock can join them.
     let needsRoot = vault.isBusy || scanPreviewPresentation.hasWork ||
-      recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable ||
+      recoveryAdmission.isBusy || phraseAdmission.isBusy || passphraseAdmission.isBusy ||
       hasAccountReveal || signingRounds.hasOwner || addressScans.hasOwner || unifiedScans.hasOwner ||
       walletAttempt != nil || walletPasscodeChange != nil || responseDisplayId != nil
     guard !storageGate.removalPending, !storageGate.hasObservations, !cameraPermission.isPending,
           root == nil || registeredRoot, !cameraAdmissions.hasOwner || registeredRoot,
           !needsRoot || registeredRoot,
           !credentialOperations.hasPrivateWork || privateWorkEffects.hasWork else {
-      result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
+      let fault = sessionNativeCleanupFault
+      if fault { privacyCover.require(republish: true) }
+      result(Self.flutterError(code: fault ? "vault_storage" : "vault_busy",
+        message: fault ? "Wallet lock did not complete." : "Wallet lock is unavailable now.")); return
     }
     let skipPlate = publicFramePainted && lifecycleGate.foregroundActive && !privacyCover.requiresCover &&
       !privateWorkEffects.hasWork
@@ -1982,6 +1986,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       lease = claimed
     } catch {
+      privateWorkEffects.applyRetirements()
       privacyCover.require(republish: true)
       result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete.")); return
     }
@@ -1995,6 +2000,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var expireJoin: (() -> Void)?
     func finish() {
       guard let closed = receipt, reply != nil, closed.status != 0 || cleanup != nil else { return }
+      if closed.status == 5, cleanup == nil {
+        // Either deadline must settle the same exact native cleanup facts.
+        // Expiry retains and faults outstanding debts; it is no drain receipt.
+        let expire = expireJoin; expireJoin = nil
+        expire?()
+        guard reply != nil else { return } // Cleanup may synchronously finish.
+      }
       let callback = reply; reply = nil
       deadline?.cancel(); deadline = nil; expireJoin = nil
       let replaced = self.sessionLockTask != nil && self.sessionLockTask != lease
@@ -2013,24 +2025,29 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         callback?(["version": 1, "status": "locked"])
       } else {
         self.privacyCover.require(republish: true)
-        callback?(Self.flutterError(code: closed.status == 5 ? "vault_busy" : "vault_storage",
+        let expiredCleanly = closed.status == 5 && cleanup == true && !self.sessionNativeCleanupFault
+        callback?(Self.flutterError(code: expiredCleanly ? "vault_busy" : "vault_storage",
           message: "Wallet lock did not complete."))
       }
     }
     expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean in cleanup = clean; finish() }
     let timeout = DispatchWorkItem { [weak self] in
       guard let self, reply != nil else { return }
-      expireJoin?()
-      expireJoin = nil
+      let expire = expireJoin; expireJoin = nil
+      expire?()
       guard let callback = reply else { return }
       reply = nil; deadline = nil
       if self.sessionLockTask == lease { self.sessionLockTask = nil }
       _ = self.sessionTransitions.call(.failed, ticket: lease)
       self.privacyCover.require(republish: true)
-      callback(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete."))
+      callback(Self.flutterError(code: cleanup == true && !self.sessionNativeCleanupFault ? "vault_busy" : "vault_storage",
+        message: "Wallet lock did not complete."))
     }
     deadline = timeout
     DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: timeout)
+    #if DEBUG
+    testExplicitLockDeadlineCreated?(timeout)
+    #endif
     driveSessionLock(lease) { closed in receipt = closed; finish() }
   }
 
@@ -2106,12 +2123,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
         }
       }
-      let retry = closed.status == 5 && self.multiWalletForegroundResumePending &&
-        self.lifecycleGate.foregroundActive
       #if DEBUG
       self.testMultiWalletBackgroundLockDidFinish?()
       #endif
-      if retry { self.startMultiWalletBackgroundLockAttemptIfIdle() }
     }
   }
 

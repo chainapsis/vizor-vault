@@ -19,9 +19,85 @@ class MainActivityPrivateWorkLockTest {
     private class Reply : MethodChannel.Result {
         var value: Any? = null
         var error: String? = null
-        override fun success(result: Any?) { value = result }
-        override fun error(code: String, message: String?, details: Any?) { error = code }
+        var replies = 0
+        override fun success(result: Any?) { replies++; value = result }
+        override fun error(code: String, message: String?, details: Any?) { replies++; error = code }
         override fun notImplemented() = fail("Unexpected method")
+    }
+
+    @Test fun rustFirstExpiryRetainsAndFaultsPendingNativeDebt() = checkExpiry(false, true)
+    @Test fun nativeFirstExpiryRetainsAndFaultsPendingNativeDebt() = checkExpiry(true, true)
+    @Test fun rustFirstExpiryWithoutNativeDebtReportsBusy() = checkExpiry(false, false)
+    @Test fun nativeFirstExpiryWithoutNativeDebtReportsBusy() = checkExpiry(true, false)
+
+    private fun checkExpiry(nativeFirst: Boolean, pendingDebt: Boolean) {
+        val activity = testMainActivityController().get()
+        activity.setContentView(FrameLayout(activity))
+        val work = TestPrivateWork()
+        activity.privateWorkFactory = { work }
+        val scheduler = RoundScheduler()
+        val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+            if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native payload")
+        } as VaultNativeSessions
+        val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
+            scheduler, sessions, { error("No new root") }, {})
+        fun field(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name)
+            .apply { isAccessible = true }.set(activity, value)
+        field("nativeVault\$delegate", lazyOf(vault))
+        val addresses = AndroidVaultAddressScan(vault, scheduler, { false }, { false },
+            { error("No scan") }, { error("No address") }, { false }, {}, { 0 }, { _, _ -> }, {},
+            { 2 }, TestPrivateWork(), { _ -> null })
+        field("addressScans\$delegate", lazyOf(addresses))
+        field("isForeground", true)
+        val effects = MainActivity::class.java.getDeclaredField("privateWorkEffects")
+            .apply { isAccessible = true }.get(activity) as PrivateWorkEffects
+        val gate = AndroidVaultStorageGate()
+        val child = if (pendingDebt) {
+            val root = gate.reserveOwner()
+            val use = root.acquireUse()
+            val registration = checkNotNull(effects.bind(RustPrivateWork.CREDENTIAL, root,
+                { it() }, { root.block() }, { root.close() }))
+            work.retirements[registration.ticket] = PrivateWorkRetirement.LOCK
+            use
+        } else null
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val driver = TestSessionDriver()
+        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+            if (command == SessionCommand.LOCK_STEP) {
+                entered.countDown()
+                if (nativeFirst) check(release.await(2, TimeUnit.SECONDS))
+                driver.call(command, now + 120_000, ticket)
+            } else driver.call(command, now, ticket)
+        }, { 0 }, {}, { true })
+        val lock = MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly", MethodChannel.Result::class.java,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        val worker = MainActivity::class.java.getDeclaredField("probeExecutor").apply { isAccessible = true }
+            .get(activity) as java.util.concurrent.ExecutorService
+        val reply = Reply()
+        try {
+            lock.invoke(activity, reply, false)
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            if (nativeFirst) {
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(120))
+                release.countDown()
+            }
+            worker.submit {}.get(2, TimeUnit.SECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(if (pendingDebt) "vault_storage" else "vault_busy", reply.error)
+            assertEquals(pendingDebt, work.faulted)
+            assertEquals(if (pendingDebt) 1 else 0, work.pending.size)
+            child?.close()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(120))
+            assertEquals(1, reply.replies)
+            assertTrue(work.pending.isEmpty())
+            assertEquals(pendingDebt, work.faulted)
+        } finally {
+            release.countDown(); child?.close()
+            MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+                .apply { isAccessible = true }.invoke(activity)
+        }
     }
 
     @Test fun busyLockJoinsItsExactRootAndReusesTheSameExecutorReceipt() {
