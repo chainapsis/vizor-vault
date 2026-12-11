@@ -835,6 +835,14 @@ fn a_move_in_that_is_not_all_ours_is_refused_before_review() {
         (of(|p| p.coins[1].key = (0, 7)), mismatch),
         // A post-quantum output that nobody claims.
         (of(|p| p.outputs[0].origin = None), mismatch),
+        // Our origin, on an output that pays another of our keys: refused at review,
+        // before any seed, not at signing.
+        (
+            of(|p| {
+                p.outputs[0].to = Receiver::PqTransparent(self::wallet().commitment(1).unwrap())
+            }),
+            mismatch,
+        ),
         // A stranger's address.
         (
             of(|p| {

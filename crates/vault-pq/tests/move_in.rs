@@ -572,6 +572,42 @@ fn other_networks_accounts_and_expiries_are_refused() {
 }
 
 #[test]
+fn a_move_in_with_a_lock_time_or_a_burn_is_refused() {
+    // Signing uses lock time 0 and no burn, so neither may reach it.
+    let wallet = wallet();
+    let unsigned = wallet.build(&wallet.move_in(1).unwrap()).unwrap();
+    let pczt = &unsigned.pczt;
+    // The global from the expiry: the fee, the burn, Testnet's coin type and the
+    // modifiable flags.
+    let global = |burn: u8| {
+        [
+            varint(EXPIRY_HEIGHT.into()),
+            varint(unsigned.fee),
+            vec![burn, 1, 0],
+        ]
+        .concat()
+    };
+    let burnt = replace_once(pczt, &global(0), &global(1));
+    assert_eq!(
+        refusal_for(account(), &request(&burnt)),
+        PqError::Unsupported
+    );
+    // A lock time, in place of none or of zero.
+    let unlocked = [&[0][..], &global(0)].concat();
+    let unlocked = if pczt.windows(unlocked.len()).any(|w| w == unlocked) {
+        unlocked
+    } else {
+        [&[1, 0][..], &global(0)].concat()
+    };
+    let locked = [&[1, 5][..], &global(0)].concat();
+    let locked = replace_once(pczt, &unlocked, &locked);
+    assert_eq!(
+        refusal_for(account(), &request(&locked)),
+        PqError::Unsupported
+    );
+}
+
+#[test]
 fn an_approval_signs_only_the_request_it_reviewed() {
     let wallet = wallet();
     let payment = wallet.move_in(2).unwrap();
