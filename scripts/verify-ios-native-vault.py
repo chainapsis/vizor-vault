@@ -51,6 +51,13 @@ MINIMUM_SUITE_PASSES = {
 }
 
 SELECTED_PIN_TESTS = [
+    "PrivacyCoverAppearanceTests/testActualUIKitRemovalAnswersForHiddenReplacedAndUnsafeWindows()",
+    "PrivacyCoverAppearanceTests/testCoverKeepsTheCenteredAppTileWithoutChangingProtection()",
+    "PrivacyCoverAppearanceTests/testReduceMotionRemovesImmediatelyOnlyAfterSameSafeGate()",
+    "PrivacyCoverAppearanceTests/testReinstallAtMultipleFadeFractionsCancelsAndDefeatsStaleCompletion()",
+    "PrivacyCoverAppearanceTests/testRemovalAcknowledgesOnlyDetachmentAndCancelledFadeStaysCovered()",
+    "PrivacyCoverAppearanceTests/testSafeRemovalFadesFor140MillisecondsAndOnlyCurrentCompletionRemoves()",
+    "PrivacyCoverAppearanceTests/testUnsafeEventDuringFadeRestoresOpacityAndInvalidatesCompletionGeneration()",
     "PrivacyCoverAppearanceTests/testInstallUsesVaultGroundAndIsSynchronouslyOpaqueAndTopmost()",
     "PrivacyCoverAppearanceTests/testUnsafePredicatesNeverStartFadeAndRestoreOpaqueTopmostCover()",
     "PrivacyCoverAppearanceTests/testFreshUnsafeStateAtFadeCompletionRestoresOpaqueCover()",
