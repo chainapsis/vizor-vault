@@ -14,6 +14,9 @@ final class SecurityLogSignals {
   bool _hidden = false;
   bool _detected = false;
 
+  /// The standard vault's own state while an extra-word vault is open.
+  (ConnectionObservation?, bool)? _standard;
+
   void observe(
     ConnectionObservation observation, {
     required String? session,
@@ -21,14 +24,25 @@ final class SecurityLogSignals {
     bool hidden = false,
   }) {
     if (session == null) return;
-    if (_session != session || (hidden && !_hidden)) {
-      // A new selection, or an extra-word vault opening, starts its own log.
+    if (_session != session) {
+      _session = session;
       _lastObservation = null;
       _detected = false;
+      _standard = null;
     }
-    // Returning to the standard vault keeps what the extra-word vault already saw, so a
-    // network that stayed on is not recorded again.
-    _session = session;
+    if (hidden && !_hidden) {
+      // The extra-word vault starts its own log; keep the standard vault's state aside.
+      _standard = (_lastObservation, _detected);
+      _lastObservation = null;
+      _detected = false;
+    } else if (!hidden && _hidden) {
+      // Back in the standard vault: a network that stayed on is not recorded again,
+      // but one that appeared while the extra-word vault was open is.
+      final standard = _standard;
+      _lastObservation = standard?.$1;
+      _detected = standard?.$2 ?? false;
+      _standard = null;
+    }
     _hidden = hidden;
     if (!eligible || identical(_lastObservation, observation)) return;
     _lastObservation = observation;

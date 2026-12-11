@@ -224,6 +224,26 @@ void main() {
       (session, SecurityEventKind.ignored),
     ]);
   });
+  test('a network that appears while the extra-word vault is open is recorded in the standard log on return', () async {
+    final client = RecordingSecurityLog();
+    final signals = SecurityLogSignals(client);
+    const offline = ConnectionObservation.networkPath(
+      NetworkConnectionStatus.notDetected,
+    );
+    const wifi = ConnectionObservation.networkPath(
+      NetworkConnectionStatus.detected,
+      {ConnectionInterface.wifi},
+    );
+    signals.observe(offline, session: session);
+    signals.observe(wifi, session: session, hidden: true);
+    signals.observe(wifi, session: session);
+    await Future<void>.delayed(Duration.zero);
+    // Once in the extra-word vault's log and once in the standard log.
+    expect(client.signals, [
+      (session, SecurityEventKind.network),
+      (session, SecurityEventKind.network),
+    ]);
+  });
   test('Settings observations wait for Home and an identical observation belongs to the new selection', () async {
     final client = RecordingSecurityLog();
     final signals = SecurityLogSignals(client);
