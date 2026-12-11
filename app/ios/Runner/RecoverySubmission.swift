@@ -2,7 +2,6 @@ import Foundation
 import UIKit
 
 protocol IOSRecoveryCommitter {
-  var setupBiometricNotice: String? { get }
   func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
   func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
   func resumeSetupCredential() throws
@@ -17,7 +16,6 @@ protocol IOSRecoveryCommitter {
 }
 
 extension IOSRecoveryCommitter {
-  var setupBiometricNotice: String? { nil }
   func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     completion(.success(()))
   }
@@ -81,7 +79,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var setupWantsBiometrics = false
   private var setupMethod: IOSWalletCredentialMethod = .pin
   private var setupMethodBack: (() -> Void)?
-  private(set) var setupBiometricNotice: String?
 
   #if DEBUG
   var testPrepareBiometricEnrollment: ((
@@ -390,7 +387,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     guard let pinController, lifetime.isCurrent, !closed else {
       finish(.failure(.cancelled)); return
     }
-    setupBiometricNotice = nil
     // Enrollment is accepted native work. Revocation invalidates its context,
     // but cleanup must still join the OS reply before releasing this owner.
     running = true
@@ -407,7 +403,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           self.finishBiometricChoice(ready: ready)
         case .failure(.cancelled), .failure(.unavailable):
           self.setupWantsBiometrics = false
-          self.setupBiometricNotice = IOSNativeCopy.biometricSetupLater
           self.finishBiometricChoice(ready: ready)
         case .failure(let failure):
           self.running = false

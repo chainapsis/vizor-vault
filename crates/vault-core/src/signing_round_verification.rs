@@ -242,6 +242,7 @@ impl SigningRoundReview {
 pub enum SigningRoundPrepareError {
     NotRoundZero,
     Binding,
+    MixedPurpose,
     Validation,
     ConsensusBranchExpiry,
     NetworkMismatch,
@@ -860,14 +861,14 @@ pub(crate) fn compute_candidate_review(
             let prior = match prior {
                 None => None,
                 Some(ComputedPurposePrefix::Payment(value)) => Some(value),
-                Some(_) => return Err(SigningRoundPrepareError::Binding),
+                Some(_) => return Err(SigningRoundPrepareError::MixedPurpose),
             };
             let mut refs = Vec::new();
             refs.try_reserve_exact(members.len())
                 .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
             for (ordinal, member) in members {
                 let SigningMemberRef::Payment(validated) = member else {
-                    return Err(SigningRoundPrepareError::Binding);
+                    return Err(SigningRoundPrepareError::MixedPurpose);
                 };
                 refs.push(OrderedValidatedMember {
                     global_ordinal: *ordinal,
@@ -885,14 +886,14 @@ pub(crate) fn compute_candidate_review(
             let prior = match prior {
                 None => None,
                 Some(ComputedPurposePrefix::VotingDelegation(value)) => Some(value),
-                Some(_) => return Err(SigningRoundPrepareError::Binding),
+                Some(_) => return Err(SigningRoundPrepareError::MixedPurpose),
             };
             let mut refs = Vec::new();
             refs.try_reserve_exact(members.len())
                 .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
             for (ordinal, member) in members {
                 let SigningMemberRef::VotingDelegation(validated) = member else {
-                    return Err(SigningRoundPrepareError::Binding);
+                    return Err(SigningRoundPrepareError::MixedPurpose);
                 };
                 refs.push((*ordinal, *validated));
             }

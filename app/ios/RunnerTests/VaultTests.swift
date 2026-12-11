@@ -2710,9 +2710,8 @@ final class VaultTests: XCTestCase {
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     wait(for: [introduction], timeout: 12)
     XCTAssertEqual(snapshot?["phase"] as? String, "backupIntroduction")
-    XCTAssertEqual(snapshot?["biometricNotice"] as? String, "none")
     XCTAssertEqual(Set(snapshot?.keys.map { $0 } ?? []),
-      ["version", "id", "generation", "revision", "phase", "biometricNotice"])
+      ["version", "id", "generation", "revision", "phase"])
     XCTAssertEqual((snapshot?["revision"] as? NSNumber)?.int64Value, 3)
     onMain {
       XCTAssertNil(presenter.presentedViewController); XCTAssertTrue(recovery.testPublicBackupDetached)
@@ -5995,6 +5994,9 @@ final class VaultTests: XCTestCase {
   }
 
   func testRoundContinuationRefusalHasAnExactLocalStatusAndChannelCode() {
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(30), .mixedPurpose)
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(30), .mixedPurpose)
+    XCTAssertEqual(IOSVaultFailure.mixedPurpose.channelCode, "vault_mixed_purpose")
     XCTAssertEqual(IOSVaultFailure.requestRefusal(29), .saplingNewFunds)
     XCTAssertEqual(IOSVaultFailure.ownerFailure(29), .saplingNewFunds)
     XCTAssertEqual(IOSVaultFailure.saplingNewFunds.channelCode, "vault_sapling_new_funds")
@@ -9787,6 +9789,10 @@ final class VaultTests: XCTestCase {
     try checkEmptyRecoveryCredentialLock(background: false)
   }
 
+  func testRestoreInputBridgeReleasesWakeOnInactiveAndReacquiresOnlyWhileLive() throws {
+    try checkEmptyRecoveryCredentialLock(background: false, inputWake: true)
+  }
+
   func testForegroundLockFollowsBackgroundCredentialCleanup() throws {
     try checkEmptyRecoveryCredentialLock(background: true)
   }
@@ -9795,7 +9801,8 @@ final class VaultTests: XCTestCase {
     try checkEmptyRecoveryCredentialLock(background: true, leavesAgain: true)
   }
 
-  private func checkEmptyRecoveryCredentialLock(background: Bool, leavesAgain: Bool = false) throws {
+  private func checkEmptyRecoveryCredentialLock(background: Bool, leavesAgain: Bool = false,
+                                               inputWake: Bool = false) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer {
       try? store.lockUntilSettled()
@@ -9809,7 +9816,7 @@ final class VaultTests: XCTestCase {
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     let done = expectation(description: "initial empty recovery cancelled normally")
-    let explicitLockDone = background ? nil : expectation(description: "busy Lock joins exact setup cleanup")
+    let explicitLockDone = background || inputWake ? nil : expectation(description: "busy Lock joins exact setup cleanup")
     var outcome: [String: Any]?
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
@@ -9840,6 +9847,47 @@ final class VaultTests: XCTestCase {
       ]) { _, new in new }) { outcome = $0 as? [String: Any]; done.fulfill() }
     }
     waitForWalletPIN(in: presenter)
+    if inputWake {
+      let priorIdle = onMainValue { UIApplication.shared.isIdleTimerDisabled }
+      XCTAssertFalse(priorIdle, "The isolated input fixture starts without an OS wake hold")
+      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
+      let confirming = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { self.presentedWalletPIN(in: presenter)?.testPurpose == .confirm }
+      }, evaluatedWith: presenter)
+      wait(for: [confirming], timeout: 8)
+      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
+      wait(for: [done], timeout: 12)
+      XCTAssertEqual(outcome?["phase"] as? String, "restoreInput")
+      let recovery = try XCTUnwrap(onMainValue { bridge.testRecoveryOwner })
+      try onMain {
+        let operation = String(repeating: "9", count: 64)
+        let token = try recovery.beginInput(operation)
+        defer { token.erase() }
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+        bridge.willResignActive()
+        XCTAssertTrue(recovery.restoreInputActive)
+        XCTAssertEqual(UIApplication.shared.isIdleTimerDisabled, priorIdle,
+                       "NativeBridge must release the restore hold on inactive")
+        recovery.resume()
+        XCTAssertEqual(UIApplication.shared.isIdleTimerDisabled, priorIdle,
+                       "An inactive scene cannot reacquire the hold")
+        bridge.didBecomeActive()
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+        XCTAssertTrue(try recovery.cancelInput(operation), "The same input capability survives transient inactivity")
+      }
+      let identity = frame.filter { $0.key != "revision" }
+      _ = bridgeCall(messenger, "cancelSetupFlow", identity)
+      let retired = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { !bridge.testRecoveryAdmissionIsBusy }
+      }, evaluatedWith: nil)
+      wait(for: [retired], timeout: 8)
+      onMain {
+        bridge.didBecomeActive()
+        XCTAssertEqual(UIApplication.shared.isIdleTimerDisabled, priorIdle,
+                       "A retired restore owner cannot reacquire the hold")
+      }
+      return
+    }
     try onMain {
       let recovery = try XCTUnwrap(bridge.testRecoveryOwner)
       if background {
@@ -10127,7 +10175,7 @@ final class VaultTests: XCTestCase {
               } else { XCTAssertEqual(result.failure, .cancelled) }
               finished.fulfill()
             }
-          recovery.configurePublicBackup(accepted: {}, transition: { _, _ in })
+          recovery.configurePublicBackup(accepted: {}, transition: { _ in })
           try recovery.start()
         }
         wait(for: [padReady], timeout: 8)

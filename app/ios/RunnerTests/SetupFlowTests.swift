@@ -252,9 +252,9 @@ final class SetupFlowTests: XCTestCase {
     flow.presentBackup(.backupConfirmed)
     flow.presentBackup(.backupExhausted)
     XCTAssertEqual(flow.revision, 2)
-    flow.presentBackup(.backupIntroduction, biometricNoticeLater: true)
+    flow.presentBackup(.backupIntroduction)
     XCTAssertEqual(flow.revision, 3)
-    XCTAssertEqual(flow.snapshot["biometricNotice"] as? String, "later")
+    XCTAssertEqual(Set(flow.snapshot.keys), ["version", "id", "generation", "revision", "phase"])
     XCTAssertThrowsError(try flow.proceed(request(revision: 3, action: "save")) { _ in XCTFail() })
     try flow.proceed(request(revision: 3, action: "revealWords")) { replies.append($0) }
     XCTAssertThrowsError(try flow.proceed(request(revision: 3, action: "revealWords")) { _ in XCTFail() })

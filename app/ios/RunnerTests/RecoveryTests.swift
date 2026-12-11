@@ -1264,7 +1264,7 @@ extension RecoveryTests {
       work: IOSTestPrivateWork = IOSTestPrivateWork(),
       cleanupFailure: @escaping () -> Void = { XCTFail("Unexpected owner cleanup failure") },
       safe: @escaping () -> Bool = { true },
-      transition: @escaping (IOSSetupBackupPhase, Bool) -> Void = { _, _ in },
+      transition: @escaping (IOSSetupBackupPhase) -> Void = { _ in },
       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void = { _ in }) throws -> IOSRecoveryOwner {
     let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in work }, mode: .restore, native: native, committer: committer,
       safe: safe, cleanupFailure: cleanupFailure, completion: completion)
@@ -1286,7 +1286,7 @@ extension RecoveryTests {
   func testFlutterRestoreOwnerPublishesOnlyInputAndRetiresStaleCapabilities() throws {
     try onMain {
       var phases: [IOSSetupBackupPhase] = []
-      let owner = try inputOwner(transition: { phases.append($0); XCTAssertFalse($1) })
+      let owner = try inputOwner(transition: { phases.append($0) })
       defer { owner.close() }
       XCTAssertEqual(phases, [.restoreInput])
       let first = try owner.beginInput(String(repeating: "1", count: 64))
@@ -1363,7 +1363,7 @@ extension RecoveryTests {
       let committer = ManualRecoveryCommitter(); committer.holdsSetup = true
       var safe = true
       var phases: [IOSSetupBackupPhase] = []
-      let owner = try inputOwner(committer: committer, safe: { safe }, transition: { phase, _ in phases.append(phase) })
+      let owner = try inputOwner(committer: committer, safe: { safe }, transition: { phase in phases.append(phase) })
       defer { owner.close() }
       safe = false
       committer.setupReady?(.success(()))
@@ -1377,6 +1377,47 @@ extension RecoveryTests {
     }
   }
 
+  func testFlutterRestoreSuspensionReleasesWakeUntilSafeLiveReturn() throws {
+    try onMain {
+      for prior in [false, true] {
+        var disabled = prior
+        var safe = true
+        var phases: [IOSSetupBackupPhase] = []
+        let owner = IOSRecoveryOwner(
+          workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+          mode: .restore, native: RecoveryFaultNative(),
+          committer: ManualRecoveryCommitter(), safe: { safe },
+          cleanupFailure: { XCTFail("Unexpected cleanup failure") },
+          idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
+        ) { _ in }
+        owner.configurePublicBackup(accepted: {}, transition: { phase in phases.append(phase) })
+        defer { owner.close() }
+        try owner.start()
+        let operation = String(repeating: "9", count: 64)
+        let token = try owner.beginInput(operation)
+        defer { token.erase() }
+        XCTAssertTrue(disabled)
+        XCTAssertTrue(owner.restoreInputActive)
+
+        owner.suspendDisplay()
+        XCTAssertEqual(disabled, prior, "Inactive display must release only its own wake hold")
+        XCTAssertTrue(owner.restoreInputActive)
+        safe = false
+        owner.resume()
+        XCTAssertEqual(disabled, prior, "Unsafe return must not acquire a wake hold")
+        safe = true
+        owner.resume()
+        XCTAssertTrue(disabled)
+        XCTAssertEqual(phases, [.restoreInput], "Resume must retain the same input stage")
+        XCTAssertTrue(try owner.cancelInput(operation))
+        owner.close()
+        XCTAssertEqual(disabled, prior)
+        owner.resume()
+        XCTAssertEqual(disabled, prior, "Closed input must not acquire a wake hold")
+      }
+    }
+  }
+
   func testFlutterRestoreScreenshotKeepsInputWithConfirmedShield() throws {
     try onMain {
       var disabled = false
@@ -1386,7 +1427,7 @@ extension RecoveryTests {
         committer: ManualRecoveryCommitter(), screenshotShielded: { shielded }, safe: { true },
         cleanupFailure: { XCTFail() },
         idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })) { terminal = $0 }
-      owner.configurePublicBackup(accepted: {}, transition: { _, _ in })
+      owner.configurePublicBackup(accepted: {}, transition: { _ in })
       try owner.start()
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       XCTAssertNil(terminal)
@@ -1405,7 +1446,7 @@ extension RecoveryTests {
       let owner = IOSRecoveryOwner(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, mode: .restore, native: RecoveryFaultNative(),
         committer: ManualRecoveryCommitter(), safe: { true }, cleanupFailure: { XCTFail() },
         idle: IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })) { terminal = $0 }
-      owner.configurePublicBackup(accepted: {}, transition: { _, _ in })
+      owner.configurePublicBackup(accepted: {}, transition: { _ in })
       try owner.start()
       XCTAssertTrue(disabled)
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)

@@ -16,7 +16,7 @@ internal class AndroidRecoveryOwner(
     private var setupMethod: WalletCredentialMethod = WalletCredentialMethod.PIN,
     private val setupUseBiometrics: Boolean = false,
     private val safe: () -> Boolean,
-    private val publicPhase: (SetupBackupPhase, Boolean) -> Unit,
+    private val publicPhase: (SetupBackupPhase) -> Unit,
     private val credentialAccepted: () -> Unit = {},
     private val credentialRewound: () -> Unit = {},
     private val credentialCancelled: () -> Unit = {},
@@ -38,7 +38,6 @@ internal class AndroidRecoveryOwner(
     private var currentPublicPhase: SetupBackupPhase? = null
     private var setupWordsRevealed = false
     private var wantsBiometrics = setupUseBiometrics
-    private var biometricLater = false
     private var biometricEnrollment: AndroidVaultBiometrics.PendingEnrollment? = null
     private var biometricPrompt: AutoCloseable? = null
     private var inputOperation: String? = null
@@ -85,7 +84,7 @@ internal class AndroidRecoveryOwner(
         check(safe() && isPubliclyDetached)
         if (currentPublicPhase != next) {
             currentPublicPhase = next
-            publicPhase(next, next == SetupBackupPhase.INTRODUCTION && biometricLater)
+            publicPhase(next)
         }
     }
 
@@ -300,7 +299,6 @@ internal class AndroidRecoveryOwner(
                 finish(failure(VaultFailureCode.STORAGE))
             } else {
                 wantsBiometrics = false
-                biometricLater = true
                 continueAfterCredential()
             }
         }

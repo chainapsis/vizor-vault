@@ -18,6 +18,7 @@ final class SetupFlowController extends ChangeNotifier {
   SetupFlowSnapshot? _publicFrame;
   SetupFlowSnapshot? get publicFrame => _publicFrame;
   SetupFlowSnapshot? _lastPublicFrame;
+  SetupFlowSnapshot? _resumedDisplayFrame;
   SetupFlowSnapshot? get lastPublicFrame => _lastPublicFrame;
   Completer<void>? _resultPresentation;
   Future<void>? get resultPresentation => _resultPresentation?.future;
@@ -43,6 +44,16 @@ final class SetupFlowController extends ChangeNotifier {
     }
   }
 
+  /// Claim once, after the matching resumed display is painted in a safe view.
+  bool takeResumedDisplayAnnouncement(SetupFlowSnapshot frame) {
+    if (!identical(_resumedDisplayFrame, frame) ||
+        !(ownsWordDisplay(frame) || ownsQuiz(frame))) {
+      return false;
+    }
+    _resumedDisplayFrame = null;
+    return true;
+  }
+
   bool get active => _terminal != null;
   bool get cancelling => active && _cancelRequested;
   SetupFlowPhase? _cancellationSource;
@@ -64,7 +75,6 @@ final class SetupFlowController extends ChangeNotifier {
   bool cleanupUncertain = false;
   SetupCredentialMethod method = SetupCredentialMethod.pin;
   bool useBiometrics = false;
-  bool biometricReminder = false;
   NativeFailure? _wordFailure;
 
   bool get canContinue => canEdit;
@@ -130,7 +140,7 @@ final class SetupFlowController extends ChangeNotifier {
     result.ignore();
     _terminal = terminal;
     _mode = mode;
-    biometricReminder = false;
+    _resumedDisplayFrame = null;
     _wordFailure = null;
     _advancing = false;
     _wordPreparationPhase = SetupFlowPhase.backupIntroduction;
@@ -180,6 +190,7 @@ final class SetupFlowController extends ChangeNotifier {
         _terminal = null;
         _owner = null;
         _publicFrame = null;
+        _resumedDisplayFrame = null;
         _nativeCovered = false;
         _notify();
       }
@@ -294,7 +305,7 @@ final class SetupFlowController extends ChangeNotifier {
         inactive = true;
         throw const SetupDisplaySuspended();
       }
-    });
+    }, resumingDisplay: true);
     return !inactive;
   }
 
@@ -327,7 +338,10 @@ final class SetupFlowController extends ChangeNotifier {
     }
   }
 
-  Future<void> _continue(Future<SetupFlowSnapshot> Function() invoke) async {
+  Future<void> _continue(
+    Future<SetupFlowSnapshot> Function() invoke, {
+    bool resumingDisplay = false,
+  }) async {
     if (_advancing) return;
     final settled = _advanceSettled = Completer<void>();
     final terminal = _terminal;
@@ -342,6 +356,7 @@ final class SetupFlowController extends ChangeNotifier {
       if (_cancelRequested && !next.phase.terminal) {
         await _cancelOwner();
       } else {
+        _resumedDisplayFrame = resumingDisplay ? next : null;
         _accept(next);
       }
     } catch (error) {
@@ -509,9 +524,6 @@ final class SetupFlowController extends ChangeNotifier {
       SetupFlowPhase.saving,
     }.contains(frame.phase)) {
       _lastPublicFrame = frame;
-    }
-    if (frame.phase == SetupFlowPhase.backupIntroduction) {
-      biometricReminder = frame.biometricNotice == SetupBiometricNotice.later;
     }
     final quizCause = switch (frame.quizEnd) {
       SetupQuizEnd.capture => 'vault_screen_capture_active',

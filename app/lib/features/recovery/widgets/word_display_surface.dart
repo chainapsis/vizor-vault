@@ -11,7 +11,6 @@ import '../../../core/design/widgets/badge_note.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../../core/design/widgets/warn_mark.dart';
 import '../../../core/native/word_display_contract.dart';
 
 /// Keeps the public frame fixed while its read-only card changes content.
@@ -24,12 +23,11 @@ class WordDisplaySurface extends StatelessWidget {
     this.setup = true,
     this.reveal = false,
     this.vaultLabel,
-    this.showBiometricReminder = false,
   });
   final OwnedWordDisplay? words;
   final VoidCallback? onClose;
   final VoidCallback? onPrimary;
-  final bool setup, reveal, showBiometricReminder;
+  final bool setup, reveal;
   final String? vaultLabel;
 
   @override
@@ -67,14 +65,6 @@ class WordDisplaySurface extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (showBiometricReminder) ...[
-                const BadgeNote(
-                  mark: WarnMark(),
-                  text:
-                      'You can turn this on later in Settings › Unlock method.',
-                ),
-                const SizedBox(height: 16),
-              ],
               RecoveryWordCard(owner: words),
               if (protectionInScroll) ...[
                 const SizedBox(height: 16),
