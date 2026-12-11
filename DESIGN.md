@@ -565,9 +565,11 @@ While Quantum-Safe signing is on and the vault is on Testnet, My address shows a
 Shielded | Quantum-Safe switch above the plate. Quantum-Safe closes the shielded
 display and covers the plate with a seal: a dark plate whose fixed hexagon is
 lit from behind by slowly moving light. In light mode the plate is white, the
-light is a lavender glow (#BFBBE0 at its strongest) that fades before the
-plate's edge, and the label uses ink. Choosing the view asks for
-nothing.
+light is a lavender glow (about #BFBBE0 at the hexagon's edge) that fades
+before the plate's edge, and the label uses ink. While the seal is still, the
+light-mode glow swings and ripples more than the dark light so its motion still
+shows on white; it calms to the dark motion as the seal opens. Choosing the
+view asks for nothing.
 Tapping the seal asks for the vault's credential, every time the view is
 shown, and a cancelled credential leaves the seal. Once the native display is
 adopted, the light brightens, the hexagon turns 60 degrees and settles, and

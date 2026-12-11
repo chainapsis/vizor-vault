@@ -86,17 +86,30 @@ void main() {
   vec3 bodyColor = mix(vec3(.074, .074, .078), vec3(.25, .25, .30), rim * .5 * min(light, 1.4));
   color = clamp(mix(color, bodyColor, body), 0., 1.);
   if (uLight > .5) {
-    // Eases the light instead of saturating it: a brighter light deepens the
-    // lavender at the hexagon's edge but reaches no further, so the glow
-    // keeps hugging the hexagon. The still seal's edge is the design's
-    // #BFBBE0.
-    float ripple = 1. + .07 * uFlow * sin(max(sd, 0.) * .22 - t * 1.4);
-    float glow = (1. - exp(-1.3 * light)) * exp(-max(sd, 0.) / (reach * .9)) *
+    // Lavender on white shows far less of the light's motion than white on
+    // black, so here the light swings further round the hexagon, the flow
+    // varies its strength and reach more, and the breathing and ripple are
+    // deeper. The strength is eased instead of saturated: a brighter light
+    // deepens the lavender at the hexagon's edge but reaches no further, so
+    // the glow keeps hugging the hexagon. The still seal's edge is about the
+    // design's #BFBBE0. The extra motion gives way as uBoost rises, so the
+    // turn keeps the calmer light it has without it.
+    float idle = 1. - uBoost;
+    float angL = -1.5708 + mix(.55, .9, idle) * sin(t * .33);
+    float dirL = .55 + .45 * cos(ang - angL);
+    float pulseL = mix(pulse, .88 + .12 * sin(t * .85), idle);
+    float lightL = uGlow * dirL * mix(.72 + .56 * flow, .33 + 1.4 * flow, idle) *
+        pulseL * (1. + 2.4 * uBoost);
+    float reachL = mix(
+        reach * .9, 16.2 * (.5 + 1.1 * flow * min(uFlow + .3, 1.)), idle);
+    float ripple =
+        1. + mix(.07, .15, idle) * uFlow * sin(max(sd, 0.) * .22 - t * 1.4);
+    float glow = (1. - exp(-1.3 * lightL)) * exp(-max(sd, 0.) / reachL) *
         ripple * step(0., sd);
-    glow = mix(glow, rim * .25 * min(light, 1.4), body);
+    glow = mix(glow, rim * .25 * min(lightL, 1.4), body);
     // Fade out before the plate's edge.
     glow *= clamp(-sdRoundRect(q, uSize * .5, 24.) / (uSize.x * .06), 0., 1.);
-    color = mix(vec3(1.), vec3(.647, .624, .827), glow);
+    color = mix(vec3(1.), vec3(.647, .624, .827), clamp(glow, 0., 1.));
   }
   fragColor = vec4(color * mask, mask);
 }
