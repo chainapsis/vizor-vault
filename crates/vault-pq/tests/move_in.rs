@@ -569,6 +569,11 @@ fn other_networks_accounts_and_expiries_are_refused() {
         let expiring = replace_once(&pczt, &expiry, &varint(height.into()));
         assert_eq!(refusal_for(testnet, &request(&expiring)), expected);
     }
+    // Both bounds are inclusive.
+    for height in [TESTNET_NU8, 499_999_999] {
+        let expiring = replace_once(&pczt, &expiry, &varint(height.into()));
+        assert!(review(testnet, &request(&expiring)).is_ok(), "{height}");
+    }
 }
 
 #[test]

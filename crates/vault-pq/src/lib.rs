@@ -56,8 +56,6 @@ use zeroize::{Zeroize as _, Zeroizing};
 use zip32::AccountId;
 
 const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-review/v1\0";
-/// The node's maximum transaction expiry height.
-const MAX_EXPIRY_HEIGHT: u64 = 499_999_999;
 /// The ZIP that defines the single-key tree this account's keys derive in.
 const ZIP_333: u32 = 333;
 /// How a review shows an output paid to one of the account's own keys. Those keys are
@@ -415,11 +413,11 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     admit(account, request.network(), request.account_commitment())?;
     let preflight = preflight::pczt(request.pczt())?;
     let target = Nu8Testnet.target()?;
-    if preflight.expiry_height == 0 || preflight.expiry_height > MAX_EXPIRY_HEIGHT {
+    // Upstream allows expiry 0, a transaction that never expires; a request must expire.
+    // The parser refuses an expiry above the node's maximum or before NU8's activation
+    // (`map_parse`), so neither bound is repeated here.
+    if preflight.expiry_height == 0 {
         return Err(PqError::ExpiryOutOfRange);
-    }
-    if preflight.expiry_height < u64::from(u32::from(target)) {
-        return Err(PqError::ExpiresBeforeActivation);
     }
     let mut pczt = Pczt::parse(request.pczt(), &Nu8Testnet, target).map_err(map_parse)?;
     // One transaction has one encoding, so the parsed fields are all the bytes.
