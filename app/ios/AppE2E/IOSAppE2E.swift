@@ -477,6 +477,9 @@ enum IOSFirstScanProbe {
 }
 
 private enum IOSUnifiedScanE2E {
+  static var basicRecovery: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-basic-recovery-e2e")
+  }
   static var supplement: Bool {
     ProcessInfo.processInfo.arguments.contains("--vault-unified-scan-supplement")
   }
@@ -497,7 +500,7 @@ private enum IOSUnifiedScanE2E {
   static var hasPendingCapture: Bool { prefix != nil }
 
   static func configure(_ read: @escaping () -> IOSAppE2ERuntimeSnapshot) {
-    guard supplement || partialCancelRescan || IOSAppE2E.isSourcePartBoundaryEnabled else { return }
+    guard supplement || basicRecovery || partialCancelRescan || IOSAppE2E.isSourcePartBoundaryEnabled else { return }
     snapshot = read
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
       iosUnifiedScanExitCallback, "com.keplr.vizor.vault.unified-scan-e2e.observe-exit" as CFString,
@@ -551,7 +554,7 @@ private enum IOSUnifiedScanE2E {
   static func begin(admission: IOSCameraAdmission) -> (frames: [String], address: Int?) {
     let handle = admission.handle
     let sourceParts = IOSAppE2E.isSourcePartBoundaryEnabled
-    precondition(Thread.isMainThread && (IOSSigningRoundE2E.enabled || supplement || sourceParts))
+    precondition(Thread.isMainThread && (IOSSigningRoundE2E.enabled || supplement || basicRecovery || sourceParts))
     precondition(prefix == nil && records.count < 8)
     let authorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     precondition(authorized)
@@ -561,8 +564,10 @@ private enum IOSUnifiedScanE2E {
       precondition(!IOSSigningRoundE2E.enabled && !supplement && admission.purpose == .unified)
       frames = IOSAppE2E.beginUnifiedSourcePartBoundary(admission: admission)
       address = nil
-    } else if supplement {
-      let sequence = ["rotated_external", "internal_change", "other_account", "unknown"]
+    } else if supplement || basicRecovery {
+      let sequence = basicRecovery
+        ? ["rotated_external", "rotated_external", "internal_change", "other_account"]
+        : ["rotated_external", "internal_change", "other_account", "unknown"]
       precondition(supplementIndex < sequence.count)
       let name = sequence[supplementIndex]; supplementIndex += 1
       if name == "unknown" { frames = ["not a vault QR"]; address = nil }
@@ -4100,14 +4105,14 @@ enum IOSAppE2E {
   static func recordUnifiedHiddenForE2E(_ value: [String: Any]) {
     IOSFirstScanProbe.record("hiddenAckAccepted")
     sourcePartBoundary?.recordHidden(value)
-    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || sourcePartBoundary != nil ||
+    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || IOSUnifiedScanE2E.basicRecovery || sourcePartBoundary != nil ||
         IOSCanonicalPairedE2E.isEnabled {
       IOSUnifiedScanE2E.hidden(value)
     }
   }
   static func recordUnifiedSelectionForE2E() {
     IOSFirstScanProbe.record("selectionAckAccepted")
-    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || sourcePartBoundary != nil ||
+    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || IOSUnifiedScanE2E.basicRecovery || sourcePartBoundary != nil ||
         IOSCanonicalPairedE2E.isEnabled {
       IOSUnifiedScanE2E.selected()
     }
