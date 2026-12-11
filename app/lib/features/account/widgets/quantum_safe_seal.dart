@@ -147,7 +147,7 @@ class _QuantumSafeSealState extends State<QuantumSafeSeal>
     final plate = shader == null
         ? DecoratedBox(
             decoration: BoxDecoration(
-              color: light ? colors.canvas : const Color(0xFF0F0F11),
+              color: light ? colors.surface : const Color(0xFF0F0F11),
               borderRadius: const BorderRadius.all(Radius.circular(24)),
             ),
           )
@@ -387,9 +387,9 @@ class _Scatter {
         ground + (lavender - ground) * glow;
     return Color.from(
       alpha: 1,
-      red: mix(.969, .749),
-      green: mix(.969, .733),
-      blue: mix(.969, .878),
+      red: mix(1, .749),
+      green: mix(1, .733),
+      blue: mix(1, .878),
     );
   }
 
