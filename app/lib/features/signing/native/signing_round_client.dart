@@ -32,6 +32,7 @@ const _stableErrorCodes = {
   'native',
   'invalid_input',
   'binding_mismatch',
+  'mixed_purpose',
   'signing_failed',
   'camera_permission',
   'network_mismatch',

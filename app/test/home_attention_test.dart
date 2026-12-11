@@ -293,6 +293,12 @@ void main() {
         ResultTone.neutral,
       ),
       (
+        'mixed-purpose',
+        'mixed_purpose',
+        ScreenCopy.requestVerificationFailed,
+        ResultTone.neutral,
+      ),
+      (
         'wrong-network',
         'network_mismatch',
         ScreenCopy.wrongNetwork,
@@ -395,6 +401,16 @@ void main() {
           final heading = find.text(title);
           expect(heading, findsOneWidget);
           expect(find.byType(ResultScaffold), findsOneWidget);
+          if (code == 'mixed_purpose') {
+            expect(
+              tester.widget<ResultScaffold>(find.byType(ResultScaffold)).detail,
+              isEmpty,
+            );
+            expect(
+              find.text(ScreenCopy.otherWalletRefusalDetail),
+              findsNothing,
+            );
+          }
           expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
           expect(find.byType(BottomSheet), findsNothing);
           final exitLabel = code == 'unsupported_version'

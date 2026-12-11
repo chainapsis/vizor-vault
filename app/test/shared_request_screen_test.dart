@@ -3673,8 +3673,12 @@ void main() {
           await controller.hideResponse(completedNormally: true);
         }
         final approvalsBeforeRefusal = service.approvals.length;
-        service.onStart = (_) async =>
-            throw const NativeFailure('mixed_purpose');
+        service.transformReply = (method, reply) {
+          if (method == 'startSigningScan') {
+            throw PlatformException(code: 'vault_mixed_purpose');
+          }
+          return reply;
+        };
         await controller.start();
         await tester.pumpWidget(
           MaterialApp(
