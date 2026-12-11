@@ -234,7 +234,6 @@ abstract final class ScreenCopy {
   static const addressHidden = 'Address hidden';
   static const checkReceiveAddress = 'Check receive address';
   static const closeAddressCheck = 'Close address check';
-  static const addressCheckConfirms = 'What this check confirms';
   static const checkingAddress = 'Checking address…';
   static const verifyingReceiveAddress = 'Checking this address…';
   static const addressCheckUnavailable = 'Address check unavailable';
@@ -282,14 +281,6 @@ abstract final class ScreenCopy {
   static String shieldedOption(String state) => 'Shielded option — $state';
   static String publicOption(String state) => 'Public option — $state';
   static const otherOptionsNotChecked = 'Other options — Not checked';
-  static const addressCheckedWhole =
-      'This phone checked the supported address options against this account.';
-  static const addressNotCheckedWhole =
-      'This phone could not verify this whole address against this account.';
-  static const addressSearchWindow =
-      ' Checked the first 256 receiving and 256 change addresses.';
-  static const addressCheckLimit =
-      ' It cannot verify your wallet app, balances or confirmations.';
   static const unifiedAddress = 'Unified address';
   static const shieldedAddress = 'Shielded address';
   static const noTransparentMemo = 'None (transparent)';
@@ -309,7 +300,7 @@ abstract final class ScreenCopy {
   static const viewWords = 'View secret passphrase';
   static const closePhraseViewing = 'Close secret passphrase viewing';
   static const phraseViewingDetails =
-      'Enter your secret passphrase only in the offline signer’s recovery screen. Never enter it in your wallet app or send it through a QR. Screen capture protection depends on your operating system. Keep cameras and other people away. A hidden vault also needs its exact passphrase. The secret passphrase does not include it.';
+      'Enter your secret passphrase only in the offline signer’s recovery screen. Never enter it in your wallet app or send it through a QR. Screen capture protection depends on your operating system. Keep cameras and other people away. A vault opened with an extra word also needs that exact extra word. The secret passphrase does not include it.';
   static const viewingStopped = 'Viewing stopped';
   static const securityLogCouldNotBeLoaded = 'Security log couldn’t be loaded';
   static const retryWhileAppActive = 'Try again while this app is active.';

@@ -1819,8 +1819,16 @@ open class MainActivity : FlutterActivity() {
                     "continueSetupFlow" -> {
                         if (!isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
                         val parent = owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                        if (parent.displaySuspended && request.action != "resumeDisplay") throw VaultFailure(VaultFailureCode.INACTIVE)
                         val scope = setupScope?.takeIf { nativeScope === it && it.owner.isCurrent }
                             ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                        if (request.action == "resumeDisplay") {
+                            if (wordDisplay?.isTerminal == false || wordDisplay?.cleanupUncertain == true ||
+                                parent.quizAdvancePending || recoveryCustodyFault() || !screenIsInteractive() || !nativeWindowFocused)
+                                throw VaultFailure(VaultFailureCode.INACTIVE)
+                            parent.continueFlow(request, result::success)
+                            return
+                        }
                         val admission = result as? CredentialOperationAdmission ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
                         parent.continueFlow(request, result::success, admitted = {
                             scope.credential = admission.admit(
@@ -1889,11 +1897,22 @@ open class MainActivity : FlutterActivity() {
                     else -> null
                 }
             }, read = { reply ->
+                parent.displayReadStarted(request)
+                if (quiz) idlePreferences.beginSecret(parent)
                 if (!quiz) idlePreferences.beginSecret(display)
                 reply(runCatching { if (quiz) overlay.consumePublicQuiz(request) else overlay.consumePublicWords(request) }
                     .onFailure { if (quiz) parent.recordQuizFailure((it as? VaultFailure)?.code) })
             },
             closeNative = { reason, done ->
+                if (reason == WordDisplayEnd.SUSPENDED) {
+                    parent.suspendDisplay()
+                    val clean = runCatching(overlay::suspendDisplay).isSuccess
+                    idlePreferences.endSecret(display)
+                    idlePreferences.endSecret(parent)
+                    done(clean)
+                    if (!clean) parent.cancel(VaultFailureCode.STORAGE)
+                    return@WordDisplayOwner
+                }
                 if (quiz) {
                     // The read's own indices were wiped after synchronous packet encoding.
                     // Do not erase the successor that Rust prepared during choose.
@@ -1963,7 +1982,7 @@ open class MainActivity : FlutterActivity() {
                 parent.protectQuizBeforeWordsRelease(identity)
                 idlePreferences.beginSecret(parent)
                 display.close(WordDisplayEnd.CONTINUED) { clean ->
-                    if (clean && setupFlow === parent && parent.displayFailure(identity) == null) parent.wordsReleased(identity)
+                    if (clean && setupFlow === parent && !parent.isTerminal) parent.wordsReleased(identity)
                     else parent.cancel(VaultFailureCode.STORAGE)
                     reply(WordDisplayReply.Retired(identity, !clean))
                 }
@@ -1976,17 +1995,21 @@ open class MainActivity : FlutterActivity() {
                 parent.beginQuizAdvance(identity)
                 fun advance(clean: Boolean) {
                     try {
-                        if (!clean || setupFlow !== parent || parent.displayFailure(identity) != null || !wordDisplaySafe(engine)) {
-                            if (!clean) parent.cancel(VaultFailureCode.STORAGE)
-                            reject(if (clean) WordDisplayFailure.STALE_READ else WordDisplayFailure.CLEANUP_UNCERTAIN); return
+                        if (!clean) {
+                            parent.cancel(VaultFailureCode.STORAGE)
+                            reject(WordDisplayFailure.CLEANUP_UNCERTAIN); return
                         }
+                        if (setupFlow !== parent) { reject(WordDisplayFailure.STALE_READ); return }
+                        parent.displayFailure(identity)?.let { reject(it); return }
+                        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
                         if (!first) overlay.advancePublicQuiz()
                         // Public publication can synchronously install the global cover and
                         // retire this parent. Never deliver or install its successor after that.
                         if (setupFlow !== parent || parent.isTerminal || nativeScope !== scope ||
-                            !scope.owner.isCurrent || !wordDisplaySafe(engine)) {
+                            !scope.owner.isCurrent) {
                             reject(WordDisplayFailure.STALE_READ); return
                         }
+                        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
                         val snapshot = parent.snapshot()
                         if (snapshot["phase"] == SetupBackupPhase.QUIZ_READY.wire) {
                             installSetupWordDisplay(snapshot, scope, overlay, parent)
@@ -2077,7 +2100,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private val phraseDictionary by lazy { consumeRecoveryDictionary(NativeBridge.vaultDictionary()) }
-    private fun wordDisplaySafe(engine: Any) = credentialFlutterEngine === engine && isForeground &&
+    private fun wordDisplaySafe(engine: Any) = credentialFlutterEngine === engine && isForeground && nativeWindowFocused &&
         screenIsInteractive() && !isDestroyed && !isFinishing && window.decorView.isAttachedToWindow && !appPrivacyCover.held
     private fun awaitPhrasePrivacy(engine: Any, display: WordDisplayOwner, publish: () -> Unit) {
         if (credentialFlutterEngine !== engine || wordDisplay !== display || display.isTerminal)
@@ -2183,14 +2206,32 @@ open class MainActivity : FlutterActivity() {
     private var credentialOperationChannel: CredentialOperationChannel? = null
     private var launchDrawHold: LaunchDrawHold? = null
     private var launchInventoryObserved = false
+    private var nativeWindowFocused = true
+    private var transientWordCover = false
+    private fun protectTransientOsCover() {
+        val prior = transientWordCover
+        transientWordCover = screenIsInteractive()
+        try { appPrivacyCover.protectForOsTransition() }
+        finally { transientWordCover = prior }
+    }
     private val appPrivacyCover by lazy {
-        AppPrivacyCover(this, { isForeground && screenIsInteractive() }, {
-            setupFlow?.quizProtected != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
+        AppPrivacyCover(this, { isForeground && nativeWindowFocused && screenIsInteractive() }, {
+            setupFlow?.quizDisplayActive != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
         }, { null },
             {
-                if (setupFlow?.quizProtected == true) interruptSetupFlow()
-                wordDisplay?.takeIf { it.borrowed }?.interrupt()
-            }, { setupFlow?.quizProtected == true || wordDisplay?.borrowed == true },
+                val parent = setupFlow
+                if (transientWordCover && parent != null && !parent.isTerminal) {
+                    parent.suspendDisplay()
+                    recoveryOwner?.suspendDisplay()
+                    idlePreferences.endSecret(parent)
+                    val display = wordDisplay
+                    if (display?.request?.setup == true) display.close(WordDisplayEnd.SUSPENDED)
+                    else display?.takeIf { it.borrowed }?.interrupt()
+                } else {
+                    if (parent?.quizProtected == true) interruptSetupFlow()
+                    wordDisplay?.takeIf { it.borrowed }?.interrupt()
+                }
+            }, { setupFlow?.quizDisplayActive == true || wordDisplay?.borrowed == true },
             { launchDrawHold?.close() },
             driver = privacyTransitionDriver,
             faulted = { custodyFault })
@@ -2582,16 +2623,16 @@ open class MainActivity : FlutterActivity() {
                         val valid = arguments != null && arguments.size == 2 && arguments["version"] == 1 &&
                             id != null && id.matches(Regex("^[0-9a-f]{64}$"))
                         if (!valid) {
-                            result.error("invalid_argument", "Invalid hidden vault close request.", null)
+                            result.error("invalid_argument", "Invalid vault close request.", null)
                         } else if (!isForeground) {
-                            result.error("vault_inactive", "Hidden vault closure is unavailable now.", null)
+                            result.error("vault_inactive", "Vault closure is unavailable now.", null)
                         } else {
                             fun closeSelected() {
                                 val scope = try { reserveScope(ScopeKind.PASSPHRASE, checkNotNull(id)) }
                                 catch (error: Exception) {
                                     result.error(
                                         vaultChannelCode(AndroidVaultStore.failureCode(error)),
-                                        "Hidden vault closure is unavailable now.",
+                                        "Vault closure is unavailable now.",
                                         null,
                                     )
                                     return
@@ -2602,7 +2643,7 @@ open class MainActivity : FlutterActivity() {
                                     finishScope(scope, outcome.isSuccess && !nativeVault.hasCleanupFault) {
                                         if (outcome.isFailure) result.error(
                                             vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
-                                            "Hidden vault closure was not confirmed.",
+                                            "Vault closure was not confirmed.",
                                             null,
                                         ) else result.success(mapOf(
                                             "version" to 1,
@@ -2615,7 +2656,7 @@ open class MainActivity : FlutterActivity() {
                             val overlay = extraWordInput?.takeIf { it.hasWork }
                             if (overlay != null && overlay.id == id) overlay.close { cleanup ->
                                 if (cleanup.isFailure) result.error(
-                                    "vault_storage", "Hidden vault closure was not confirmed.", null,
+                                    "vault_storage", "Vault closure was not confirmed.", null,
                                 ) else closeSelected()
                             } else closeSelected()
                         }
@@ -2627,6 +2668,17 @@ open class MainActivity : FlutterActivity() {
                         if (call.arguments != null) result.error("invalid_argument", "Network inspection takes no arguments.", null)
                         else try { result.success(runtimeNetworkState()) }
                         catch (_: Exception) { result.error("vault_native", "Network could not be checked.", null) }
+                    }
+                    "selectedWalletDisplayIdentity" -> {
+                        val request = PresentationRequest.displayIdentity(call.arguments)
+                        if (!isForeground || request == null) {
+                            result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
+                        } else try {
+                            val (shortId, avatar) = WalletPresentation.selectedDisplayIdentity(request.first, request.second)
+                            result.success(mapOf("version" to 2, "shortId" to shortId, "avatar" to avatar))
+                        } catch (_: Exception) {
+                            result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
+                        } finally { request.first.fill(0) }
                     }
                     "selectedWalletSummary" -> {
                         val session = PresentationRequest.session(
@@ -3028,7 +3080,7 @@ open class MainActivity : FlutterActivity() {
         autoLockOwner?.checkBeforeAdmission(AutoLockEvent.ACTIVE)
         if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
         isForeground = true
-        appPrivacyCover.safeReturn()
+        protectTransientOsCover()
         credentialOperations?.resume()
         recoveryOwner?.resume()
         retryWalletLockOnForeground()
@@ -3056,7 +3108,7 @@ open class MainActivity : FlutterActivity() {
     override fun onPause() {
         launchDrawHold?.close()
         homePresentationEffects?.pause()
-        appPrivacyCover.protectForOsTransition()
+        protectTransientOsCover()
         isForeground = false
         autoLockOwner?.pause()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
@@ -3074,7 +3126,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) {
-        appPrivacyCover.protectForOsTransition()
+        if (!stopped) protectTransientOsCover() else appPrivacyCover.protectForOsTransition()
         isForeground = false
         frozenPreview.clearAll()
         requestKeepAwake.revokeAll()
@@ -3106,7 +3158,11 @@ open class MainActivity : FlutterActivity() {
      * transient inactivity and report its state when focus returns.
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) currentCapture?.pauseTorch()
+        nativeWindowFocused = hasFocus
+        if (!hasFocus) {
+            currentCapture?.pauseTorch()
+            protectTransientOsCover()
+        } else if (setupFlow?.displaySuspended == true) protectTransientOsCover()
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) currentCapture?.republishTorch()
     }
@@ -3116,7 +3172,7 @@ open class MainActivity : FlutterActivity() {
             super.onUserLeaveHint()
             return
         }
-        appPrivacyCover.protectForOsTransition()
+        protectTransientOsCover()
         isForeground = false
         cameraPermission.background()
         frozenPreview.clearAll()

@@ -1,7 +1,9 @@
 use super::{MAX_CONFIRMATION_ATTEMPTS, VaultError, WORD_COUNT, english_word};
-use zeroize::Zeroizing;
+use subtle::ConstantTimeEq;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const BACKUP_QUIZ_OPTIONS: usize = 5;
+const DISTRACTORS: usize = BACKUP_QUIZ_OPTIONS - 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -11,6 +13,7 @@ pub enum BackupQuizOutcome {
     Retry = 2,
     Exhausted = 3,
     Complete = 4,
+    Resumed = 5,
 }
 
 /// Available only for the exact Rust creation draft. All words stay native.
@@ -22,11 +25,10 @@ pub struct BackupQuizSnapshot {
     pub options: Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>,
 }
 
+// No answer position is kept: a choice is checked against the draft's own word.
 struct Challenge {
     index: u8,
     remaining: u8,
-    options: Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>,
-    correct: u8,
 }
 
 #[derive(Default)]
@@ -43,6 +45,14 @@ enum Phase {
 pub(super) struct BackupQuiz {
     phase: Phase,
     generation: u64,
+    // Four distractors per issued position for this exact draft, including Show again.
+    // Drawing new distractors would disclose the answer by set intersection.
+    // The bank never stores the correct word for its position.
+    distractors: Box<[Option<Zeroizing<[u16; DISTRACTORS]>>; WORD_COUNT]>,
+    // Only the active question keeps its answer, in the displayed order.
+    // Stable allocations prevent draft moves from leaving inline option copies.
+    // Both owners erase their indices in place before releasing their boxes.
+    shown: Box<Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>>,
 }
 
 impl BackupQuiz {
@@ -58,7 +68,6 @@ impl BackupQuiz {
             words[0],
             0,
             MAX_CONFIRMATION_ATTEMPTS,
-            &[],
             BackupQuizOutcome::Started,
             &mut draw,
         )
@@ -74,6 +83,15 @@ impl BackupQuiz {
             .ok_or(VaultError::InvalidConfirmation)?;
         self.phase = Phase::Words;
         Ok(())
+    }
+
+    /// Synthetic memory observers only: the live boxed distractor bank as raw bytes.
+    #[cfg(any(test, feature = "test-authorization"))]
+    pub(super) fn bank_region_for_test(&self) -> (*const u8, usize) {
+        (
+            std::ptr::from_ref(&*self.distractors).cast::<u8>(),
+            std::mem::size_of_val(&*self.distractors),
+        )
     }
 
     pub(super) fn verified(&self) -> bool {
@@ -93,9 +111,10 @@ impl BackupQuiz {
         if generation != self.generation || usize::from(position) >= BACKUP_QUIZ_OPTIONS {
             return Err(VaultError::InvalidConfirmation);
         }
-        let matched = position == current.correct;
         let index = current.index;
         let remaining = current.remaining;
+        let matched =
+            bool::from(self.shown[usize::from(position)].ct_eq(&words[usize::from(index)]));
         if matched && usize::from(index) + 1 == WORD_COUNT {
             return self.terminal(BackupQuizOutcome::Complete, index, remaining);
         }
@@ -107,21 +126,40 @@ impl BackupQuiz {
                 words[usize::from(index) + 1],
                 index + 1,
                 remaining,
-                &[],
                 BackupQuizOutcome::Advanced,
                 &mut draw,
             )
         } else {
-            let prior = Zeroizing::new(*current.options);
             self.issue(
                 words[usize::from(index)],
                 index,
                 remaining - 1,
-                prior.as_slice(),
                 BackupQuizOutcome::Retry,
                 &mut draw,
             )
         }
+    }
+
+    pub(super) fn resume(
+        &mut self,
+        words: &[u16; WORD_COUNT],
+        generation: u64,
+        mut draw: impl FnMut() -> Result<u16, VaultError>,
+    ) -> Result<BackupQuizSnapshot, VaultError> {
+        let Phase::Choosing(current) = &self.phase else {
+            return Err(VaultError::InvalidConfirmation);
+        };
+        if generation != self.generation {
+            return Err(VaultError::InvalidConfirmation);
+        }
+        let (index, remaining) = (current.index, current.remaining);
+        self.issue(
+            words[usize::from(index)],
+            index,
+            remaining,
+            BackupQuizOutcome::Resumed,
+            &mut draw,
+        )
     }
 
     fn issue(
@@ -129,31 +167,41 @@ impl BackupQuiz {
         word: u16,
         index: u8,
         remaining: u8,
-        excluded: &[u16],
         outcome: BackupQuizOutcome,
         draw: &mut impl FnMut() -> Result<u16, VaultError>,
     ) -> Result<BackupQuizSnapshot, VaultError> {
         // Never accept the old choice after a random-source or generation failure.
         self.phase = Phase::Unavailable;
+        self.shown.zeroize();
         let generation = self
             .generation
             .checked_add(1)
             .ok_or(VaultError::InvalidConfirmation)?;
-        let (options, correct) = options(word, excluded, draw)?;
+        let cached = &mut self.distractors[usize::from(index)];
+        if cached.is_none() {
+            let set = cached.insert(Zeroizing::new([0; DISTRACTORS]));
+            if let Err(error) = fill_distractors(word, set, draw) {
+                *cached = None;
+                return Err(error);
+            }
+        }
+        let set = cached.as_ref().ok_or(VaultError::InvalidConfirmation)?;
+        self.shown[0] = word;
+        self.shown[1..].copy_from_slice(&**set);
+        if let Err(error) = shuffle(&mut self.shown, draw) {
+            self.shown.zeroize();
+            *cached = None;
+            return Err(error);
+        }
         let snapshot = BackupQuizSnapshot {
             outcome,
             index,
             remaining,
             generation,
-            options: Zeroizing::new(*options),
+            options: Zeroizing::new(**self.shown),
         };
         self.generation = generation;
-        self.phase = Phase::Choosing(Challenge {
-            index,
-            remaining,
-            options,
-            correct,
-        });
+        self.phase = Phase::Choosing(Challenge { index, remaining });
         Ok(snapshot)
     }
 
@@ -164,12 +212,14 @@ impl BackupQuiz {
         remaining: u8,
     ) -> Result<BackupQuizSnapshot, VaultError> {
         self.phase = Phase::Unavailable;
+        self.shown.zeroize();
         let generation = self
             .generation
             .checked_add(1)
             .ok_or(VaultError::InvalidConfirmation)?;
         self.generation = generation;
         self.phase = if outcome == BackupQuizOutcome::Complete {
+            self.distractors.iter_mut().for_each(|entry| *entry = None);
             Phase::Complete
         } else {
             Phase::Exhausted
@@ -184,44 +234,61 @@ impl BackupQuiz {
     }
 }
 
-fn options(
+fn fill_distractors(
     word: u16,
-    excluded: &[u16],
+    options: &mut [u16; DISTRACTORS],
     draw: &mut impl FnMut() -> Result<u16, VaultError>,
-) -> Result<(Zeroizing<[u16; BACKUP_QUIZ_OPTIONS]>, u8), VaultError> {
+) -> Result<(), VaultError> {
     let initial = |index| english_word(index).map(|word| word.as_bytes()[0]);
-    let mut initials = [false; 26];
+    // Used first letters include the answer's; erase them with the samples.
+    let mut initials = Zeroizing::new([0u8; 26]);
+    let mut sample = Zeroizing::new(0u16);
     let first = initial(word).ok_or(VaultError::InvalidConfirmation)?;
-    initials[usize::from(first - b'a')] = true;
-    let mut options = Zeroizing::new([0; BACKUP_QUIZ_OPTIONS]);
-    options[0] = word;
-    let mut filled = 1;
+    initials[usize::from(first - b'a')] = 1;
+    let mut filled = 0;
     for _ in 0..512 {
-        let sample = draw()? & 2047;
-        let letter = initial(sample).expect("bounded English dictionary index");
+        *sample = draw()? & 2047;
+        let letter = initial(*sample).expect("bounded English dictionary index");
         let used = &mut initials[usize::from(letter - b'a')];
-        if !*used && !excluded.contains(&sample) {
-            options[filled] = sample;
-            *used = true;
+        if *used == 0 {
+            options[filled] = *sample;
+            *used = 1;
             filled += 1;
-            if filled == BACKUP_QUIZ_OPTIONS {
+            if filled == DISTRACTORS {
                 break;
             }
         }
     }
-    if filled != BACKUP_QUIZ_OPTIONS {
+    if filled != DISTRACTORS {
         return Err(VaultError::EntropyUnavailable);
     }
-    for _ in 0..16 {
-        let draw = draw()?;
-        // 65,535 is divisible by five.
-        if draw != u16::MAX {
-            let correct = (draw % BACKUP_QUIZ_OPTIONS as u16) as u8;
-            options.swap(0, usize::from(correct));
-            return Ok((options, correct));
+    Ok(())
+}
+
+fn shuffle(
+    options: &mut [u16; BACKUP_QUIZ_OPTIONS],
+    draw: &mut impl FnMut() -> Result<u16, VaultError>,
+) -> Result<(), VaultError> {
+    // The sample and swap index reveal where the answer moved.
+    let mut scratch = Zeroizing::new([0u32; 2]);
+    for end in (1..BACKUP_QUIZ_OPTIONS).rev() {
+        let bound = (end + 1) as u32;
+        let limit = (u32::from(u16::MAX) + 1) / bound * bound;
+        let mut chosen = false;
+        for _ in 0..16 {
+            scratch[0] = u32::from(draw()?);
+            if scratch[0] < limit {
+                scratch[1] = scratch[0] % bound;
+                chosen = true;
+                break;
+            }
         }
+        if !chosen {
+            return Err(VaultError::EntropyUnavailable);
+        }
+        options.swap(end, scratch[1] as usize);
     }
-    Err(VaultError::EntropyUnavailable)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -283,7 +350,7 @@ mod tests {
                 .iter()
                 .filter(|word| start.options.contains(word))
                 .count(),
-            1
+            5
         );
         c = q.choose(&WORDS, c.generation, correct(&c), draw).unwrap();
         assert_eq!(c.index, 1);
@@ -302,6 +369,170 @@ mod tests {
         let restarted = q.begin(&WORDS, draw).unwrap();
         assert_eq!((restarted.index, restarted.remaining), (0, 3));
         assert!(restarted.generation > c.generation);
+        assert!(
+            restarted
+                .options
+                .iter()
+                .all(|word| start.options.contains(word))
+        );
+    }
+
+    #[test]
+    fn retry_and_resume_keep_the_same_choices_without_refunding_attempts() {
+        let mut q = BackupQuiz::default();
+        let first = q.begin(&WORDS, draw).unwrap();
+        let retry = q
+            .choose(&WORDS, first.generation, (correct(&first) + 1) % 5, draw)
+            .unwrap();
+        let expected = first
+            .options
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut current = retry;
+        let mut answer_slots = std::collections::BTreeSet::new();
+        for _ in 0..64 {
+            assert_eq!(
+                current
+                    .options
+                    .iter()
+                    .copied()
+                    .collect::<std::collections::BTreeSet<_>>(),
+                expected
+            );
+            assert_eq!((current.index, current.remaining), (0, 2));
+            answer_slots.insert(correct(&current));
+            let old = current.generation;
+            current = q.resume(&WORDS, old, draw).unwrap();
+            assert_eq!(current.outcome, BackupQuizOutcome::Resumed);
+            assert!(q.choose(&WORDS, old, 0, draw).is_err());
+            assert!(q.resume(&WORDS, old, draw).is_err());
+        }
+        assert!(answer_slots.len() > 1);
+        let next = q
+            .choose(&WORDS, current.generation, correct(&current), draw)
+            .unwrap();
+        assert_eq!((next.index, next.remaining), (1, 2));
+    }
+
+    #[test]
+    fn cached_quiz_positions_do_not_retain_phrase_answers() {
+        // Explicit public all-zero entropy phrase, including its checksum word.
+        let mut words = Zeroizing::new([0; WORD_COUNT]);
+        words[23] = 102;
+        let mut quiz = BackupQuiz::default();
+        let mut shown = quiz.begin(&words, draw).unwrap();
+        for index in 0..WORD_COUNT - 1 {
+            assert_eq!(usize::from(shown.index), index);
+            let answer = shown
+                .options
+                .iter()
+                .position(|option| *option == words[index])
+                .expect("public answer is available") as u8;
+            shown = quiz.choose(&words, shown.generation, answer, draw).unwrap();
+        }
+        assert_eq!(usize::from(shown.index), WORD_COUNT - 1);
+        assert!(!quiz.verified());
+        assert!(shown.options.contains(&words[WORD_COUNT - 1]));
+        let retained_answers = quiz
+            .distractors
+            .iter()
+            .zip(words.iter())
+            .filter(|(entry, answer)| {
+                entry
+                    .as_ref()
+                    .is_some_and(|options| options.contains(answer))
+            })
+            .count();
+        assert_eq!(
+            retained_answers, 0,
+            "cached quiz positions retained correct phrase answers"
+        );
+        let answer = shown
+            .options
+            .iter()
+            .position(|option| *option == words[WORD_COUNT - 1])
+            .unwrap() as u8;
+        let complete = quiz.choose(&words, shown.generation, answer, draw).unwrap();
+        assert_eq!(complete.outcome, BackupQuizOutcome::Complete);
+        assert!(quiz.verified());
+        assert!(quiz.distractors.iter().all(Option::is_none));
+        assert!(quiz.shown.iter().all(|word| *word == 0));
+    }
+
+    #[test]
+    fn active_set_follows_the_displayed_order_without_a_fixed_answer_slot() {
+        let mut q = BackupQuiz::default();
+        let mut c = q.begin(&WORDS, draw).unwrap();
+        let mut answer_slots = std::collections::BTreeSet::new();
+        for _ in 0..WORD_COUNT {
+            assert_eq!(**q.shown, *c.options);
+            answer_slots.insert(correct(&c));
+            c = q.choose(&WORDS, c.generation, correct(&c), draw).unwrap();
+        }
+        assert_eq!(c.outcome, BackupQuizOutcome::Complete);
+        assert!(answer_slots.len() > 1);
+    }
+
+    #[test]
+    fn resume_cannot_restart_a_terminal_or_failed_challenge() {
+        let mut q = BackupQuiz::default();
+        let mut current = q.begin(&WORDS, draw).unwrap();
+        for _ in 0..MAX_CONFIRMATION_ATTEMPTS {
+            current = q
+                .choose(
+                    &WORDS,
+                    current.generation,
+                    (correct(&current) + 1) % 5,
+                    draw,
+                )
+                .unwrap();
+        }
+        assert_eq!(current.outcome, BackupQuizOutcome::Exhausted);
+        assert!(q.shown.iter().all(|word| *word == 0));
+        assert!(q.resume(&WORDS, current.generation, draw).is_err());
+        q.return_to_words().unwrap();
+        let current = q.begin(&WORDS, draw).unwrap();
+        assert!(
+            q.resume(&WORDS, current.generation, || Err(
+                VaultError::EntropyUnavailable
+            ))
+            .is_err()
+        );
+        assert!(q.shown.iter().all(|word| *word == 0));
+        assert!(q.resume(&WORDS, current.generation, draw).is_err());
+    }
+
+    #[test]
+    fn generation_failure_erases_the_active_set() {
+        for terminal in [false, true] {
+            let mut q = BackupQuiz::default();
+            q.begin(&WORDS, draw).unwrap();
+            q.generation = u64::MAX;
+            let result = if terminal {
+                q.terminal(BackupQuizOutcome::Complete, 23, 3)
+            } else {
+                q.resume(&WORDS, u64::MAX, draw)
+            };
+            assert!(result.is_err());
+            assert!(q.shown.iter().all(|word| *word == 0));
+            assert!(matches!(q.phase, Phase::Unavailable));
+        }
+    }
+
+    #[test]
+    fn moving_the_quiz_keeps_option_owners_outside_its_inline_slot() {
+        let mut q = BackupQuiz::default();
+        q.begin(&WORDS, draw).unwrap();
+        let inline = std::ptr::from_ref(&q) as usize;
+        let inline = inline..inline + std::mem::size_of_val(&q);
+        let bank = q.bank_region_for_test().0 as usize;
+        let shown = std::ptr::from_ref(&**q.shown) as usize;
+        assert!(!inline.contains(&bank));
+        assert!(!inline.contains(&shown));
+        let moved = std::mem::take(&mut q);
+        assert_eq!(moved.bank_region_for_test().0 as usize, bank);
+        assert_eq!(std::ptr::from_ref(&**moved.shown) as usize, shown);
     }
 
     #[test]
@@ -315,6 +546,7 @@ mod tests {
             Err(VaultError::EntropyUnavailable)
         ));
         assert!(!q.verified());
+        assert!(q.shown.iter().all(|word| *word == 0));
         assert!(q.choose(&WORDS, c.generation, correct(&c), draw).is_err());
         assert!(q.return_to_words().is_err());
     }

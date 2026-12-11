@@ -145,10 +145,11 @@ treats `onPause` with an interactive, unlocked screen as transient; iOS treats
 apply the same rule.
 
 Transient inactivity immediately discards typed PIN, password and extra-word
-values, revealed input, recovery-word display, quiz and restore input,
+values, revealed input, recovery-word display and quiz presentation,
 standalone address scans and account QR disclosure, and revokes keep-awake and
 brightness leases. Behind the cover it keeps the exact admitted operation and
-unused token, the immutable signing review, an approval in progress (its typed
+unused token, the setup restore-input draft and its exact one-use capability,
+the immutable signing review, an approval in progress (its typed
 input is still discarded), a published signing response QR, and unified and
 multi-frame signing scan progress with frame intake paused. On return,
 keep-awake and brightness are reacquired only for retained work that is still
@@ -368,13 +369,32 @@ layout, semantics or transport references is not erasure. Android options have
 ordinal-only accessibility; iOS keeps the native word-title label without an
 extra word value/hint/announcement. Feedback adds no option result, selection,
 enabled/disabled or checked semantics. Announce only public remaining tries
-after a wrong answer. Flutter's missing Android API34 data-sensitive-node flag
-has the same accepted W delta: non-tool services can see ordinal-only nodes.
+after a wrong answer. Flutter sets no per-node Android data-sensitive flag. On
+API 33 and lower that is the same accepted W delta: non-tool services can see
+ordinal-only nodes. On API 34 and higher the decor view's
+`filterTouchesWhenObscured` marks the tree data-sensitive, and non-tool
+services received no Flutter nodes in an emulator measurement.
 
-The same setup parent's quiz protection/idle scope starts before W release and
-continues through feedback and between reads. Any global cover installation,
-including transient iOS inactivity, cancels creation with new words required
-on restart, independently of Dart progress. Native cleanup uncertainty keeps
+The same setup parent's quiz protection scope starts before W release and
+continues through feedback and between reads. Transient OS cover preserves that
+exact setup parent and its original deadline and attempt budget, but disposes
+the word/choice display and selection and releases idle/wake holds. After the
+old borrow's settled cleanup, `resumeDisplay` issues a fresh public revision
+without waiting for visual readiness; a fresh one-use borrow still requires a
+safe foreground and the global cover's normal release. A consumed answer is
+applied exactly once before refreshing. Each word position keeps the same five
+options for this draft, reshuffled on retry/resume, so comparing sets cannot
+isolate the answer. Rust caches only four distractors per issued position and
+reconstructs the answer from the draft's word. Only the active five-option set
+keeps an answer, in displayed order; advancing, terminal outcomes and issuance
+errors erase that set. Completion also erases the distractor cache. No fixed
+slot or kept position marks the answer. Actual background, screen-off, Lock,
+capture, detach and owner replacement still retire setup independently of Dart progress.
+Settings phrase display instead ends on transient cover once its words were
+revealed; the same route's show-again action must authenticate a fresh
+`launchPhraseView`. Before reveal, native keeps the original bounded grant
+until the global cover releases.
+Native cleanup uncertainty keeps
 the unavailable fence and preserves the specific capture/exposure cause.
 Use the [closed quiz protocol](ARCHITECTURE.md#backup-quiz-boundary).
 
@@ -446,8 +466,10 @@ indices; Start over creates an empty Dart owner and a fresh capability.
 Word 24 closes the keyboard on the same input page. Continue erases the Dart
 draft before awaiting native and keeps constant, inert page paint until the
 existing setup termination exchange settles. The existing app-wide privacy
-cover gates admission. New cover, inactivity, lock, cancellation, expiry or
-owner replacement retires input immediately and joins exact native cleanup.
+cover gates admission. Transient OS cover conceals the exact restore-input
+owner without replacing its draft/capability or changing its deadline. Actual
+background, screen-off, Lock, capture, cancellation, expiry or owner replacement
+retires input immediately and joins exact native cleanup.
 Unless the [screenshot shield](#ios-screenshot-shield) is confirmed, an iOS
 screenshot interrupts restore input with screenshot wording that does not claim
 words were captured: native cannot distinguish empty from partial Flutter input
@@ -1125,7 +1147,7 @@ zeroizing transient owner. Only approved QR matrices cross Dart; raw keys,
 response bytes and UR text never enter logs, exceptions, clipboard or durable
 storage. Vizor removes proof-generation keys before persisting working/proven
 PCZTs or checkpoints. These are owned-buffer guarantees only.
-App-held Orchard `SpendingKey`/`SpendAuthorizingKey` values live in inline key slots erased on drop. Copies inside upstream Orchard code (ZIP-32 derivation intermediates, FVK derivation and the randomized `rsk` during signing) and transparent `AccountPrivKey` values are accepted under the dependency-copy exception; their app-owned byte encodings still require zeroizing owners.
+App-held Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPrivKey` values live in inline key slots erased on drop. Copies inside upstream derivation and signing code (including ZIP-32/BIP-32 intermediates, FVK derivation and the randomized `rsk`) remain under the dependency-copy exception; app-owned byte encodings still require zeroizing owners.
 
 ## Recovery, phrase access and hidden passphrases
 
@@ -1162,13 +1184,11 @@ work clock starts during checking. Clear a known exhausted token before close
 so cleanup cannot reset a replacement.
 
 Recovery-word display retains its native one-use protected intent; Flutter
-may render only under the display exception above. Native word entry disables
-Android personalized learning/suggestions and
-excludes autofill, content capture and view restoration. iOS blocks third-party
-keyboards; disables correction, spelling, smart punctuation, OS autocomplete,
-autofill and restoration; and keeps BIP-39 suggestions and active-prefix
-drawing native. Both request password semantics to discourage dictation, block
-clipboard export, conceal on lifecycle/capture and keep word buffers native.
+may render only under the display exception above. Recovery-word entry, its
+suggestions and active prefix are Flutter under the
+[entry exception](#flutter-recovery-word-entry); Dart submits only dictionary
+indices through `recoveryInput.submit`. iOS still blocks third-party keyboards
+app-wide. Entry blocks clipboard export and conceals on lifecycle/capture.
 Keyboard private options and iOS one-time-code content type are hints, not
 guarantees; OS keyboards, voice services, accessibility and compromised OS
 remain residual exposure.
@@ -1247,6 +1267,25 @@ Voting contexts, padding and blinding follow the same rule:
 clear directly owned fields, partial decoders, parser scratch, canonical
 encoding/digest buffers and retained payloads on rejection and cancellation.
 Explicit ownership transfer makes the receiver responsible for cleanup.
+
+### Display identity projection
+
+The selected public viewing account has one display-only projection for every
+selection kind. Rust hashes `vizor-vault/display-identity/v1 || 0x00 ||
+account_commitment` with SHA-256 and returns only the first four digest bytes
+formatted as uppercase `XXXX XXXX`, plus `digest[0] % 15 + 1` as the picture
+index. The ABI never returns the commitment, complete digest or UFVK. Native
+adapters strictly decode the ten-byte projection and expose only the short ID
+and picture index. This does not grant disclosure, profile mutation or signing
+authority. Treat the correlatable short ID as private display metadata: no
+logs, exceptions, restoration or persistence. Bind UI publication to the
+selection session, viewing context and presentation epoch. Command 27 requires
+the eight-byte selection session and the eight-byte little-endian viewing
+generation observed with that context. Rust checks both under the viewing-owner
+mutex, including during hidden open/close; an old projection request cannot
+read a successor context even when its selected slot is unchanged. Native
+adapters require the canonical positive uint64 generation string from Flutter.
+Lock and context retirement also prevent stale results from painting another vault.
 
 ### Local security activity
 

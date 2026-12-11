@@ -114,8 +114,9 @@ extension IOSVaultFailure {
   }
 }
 
-/// One exclusively writable allocation crosses the C boundary and is shared
-/// with the native painter. No secret Data, array or complete phrase is made.
+/// One exclusively writable allocation crosses the C boundary and is borrowed
+/// by the word-display packet builder. No secret Data, array or complete
+/// phrase is made.
 final class IOSPhraseWords {
   private let lock = NSLock()
   private let pointer: UnsafeMutablePointer<UInt8>

@@ -215,16 +215,27 @@ void main() {
           final close = vaultControl(VaultSemanticIds.passphraseEntry);
           await tester.ensureVisible(close);
           await tester.pumpAndSettle();
-          expect(find.text('Close hidden vault'), findsOneWidget);
+          expect(find.text('Open with extra word'), findsOneWidget);
           expect(
             tester
                 .getSemantics(close)
                 .getSemanticsData()
                 .flagsCollection
                 .isEnabled,
-            Tristate.isTrue,
+            Tristate.isFalse,
           );
           await tester.tap(close);
+          await tester.pumpAndSettle();
+          expect(find.text('Return'), findsNothing);
+          expect(find.byType(BottomSheet), findsOneWidget);
+          expect(rig.passphrase.closures, isEmpty);
+          await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+          service.result = quietConnections;
+          await connections.refresh();
+          await tester.pumpAndSettle();
+          await tester.tap(close);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Return'));
           await tester.pumpAndSettle();
           expect(rig.passphrase.closures, hasLength(1));
           expect(rig.app.hasPassphraseWallet, isFalse);

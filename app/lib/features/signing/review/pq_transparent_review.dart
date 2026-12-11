@@ -7,7 +7,6 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
-import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import 'review_layout.dart';
 import 'review_route.dart';
 
@@ -16,12 +15,10 @@ class _QuantumStorageHeadline extends StatelessWidget {
   const _QuantumStorageHeadline({
     required this.action,
     required this.amountZat,
-    required this.isPassphraseWallet,
   });
 
   final String action;
   final int amountZat;
-  final bool isPassphraseWallet;
 
   @override
   Widget build(BuildContext context) => VaultIdentifiedSemantics(
@@ -33,7 +30,6 @@ class _QuantumStorageHeadline extends StatelessWidget {
           amountZat: amountZat,
           centered: true,
         ),
-        if (isPassphraseWallet) const PassphraseWalletBadge(),
       ],
     ),
   );
@@ -96,7 +92,6 @@ class PqTransparentReview extends StatelessWidget {
             ? ScreenCopy.youMove
             : ScreenCopy.youSend,
         amountZat: review.amountZat,
-        isPassphraseWallet: isPassphraseWallet,
       ),
       warnings: [
         ?connectionWarning,

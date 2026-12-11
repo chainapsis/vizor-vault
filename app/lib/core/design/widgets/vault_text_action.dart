@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
 import '../theme/vault_icons.dart';
+import 'vault_text_link.dart';
 
 /// The shared quiet alternative to a screen's primary action.
 class VaultTextAction extends StatelessWidget {
@@ -34,7 +35,7 @@ class VaultTextAction extends StatelessWidget {
     label: label,
     excludeSemantics: true,
     onTap: busy ? null : onPressed,
-    child: TextButton(
+    child: VaultTextLink(
       onPressed: busy ? null : onPressed,
       style: TextButton.styleFrom(
         minimumSize: const Size(0, 54),
@@ -61,7 +62,7 @@ class VaultTextAction extends StatelessWidget {
             child: Text(
               label,
               textAlign: TextAlign.center,
-              style: context.type.headline,
+              style: context.type.textLink,
             ),
           ),
           if (chevron) ...[

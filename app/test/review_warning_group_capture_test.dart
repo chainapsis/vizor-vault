@@ -181,6 +181,7 @@ void main() {
           addTearDown(() => _fixtureNetwork(2));
           late RecordingSharedSpendService service;
           service = RecordingSharedSpendService(
+            autoClose: false,
             review: _review(
               scenario == 'transparent' || scenario == 'batch-transparent'
                   ? 'transparent-output'

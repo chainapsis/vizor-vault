@@ -10,6 +10,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
@@ -365,26 +366,45 @@ void main() {
     testWidgets('sheet v2 independent account value alignment ${v.name}', (
       t,
     ) async {
-      await mount(
-        t,
-        const ReviewSigningAccountFacts(
-          accountLabel: 'My offline account',
-          networkLabel: ScreenCopy.zcashTestnet,
-          isPassphraseWallet: true,
-        ),
-        v,
-      );
-      final value = find.byType(ReviewSigningAccountValue);
-      final row = find.byWidgetPredicate(
-        (w) => w is VaultFactRow && w.label == ScreenCopy.signingWith,
-      );
-      if (v.textScale == 1) {
-        expect(t.getRect(value).right, closeTo(t.getRect(row).right, .01));
-      } else {
-        expect(t.getRect(value).left, closeTo(t.getRect(row).left, .01));
+      for (final hidden in [false, true]) {
+        final name = hidden ? 'Vault' : 'My offline account';
+        final id = hidden ? '6A6D D350' : 'A3B6 9B12';
+        await mount(
+          t,
+          VaultIdentityScope(
+            name: name,
+            shortId: id,
+            child: ReviewSigningAccountFacts(
+              accountLabel: 'My offline account',
+              networkLabel: ScreenCopy.zcashTestnet,
+              isPassphraseWallet: hidden,
+            ),
+          ),
+          v,
+        );
+        final value = find.byType(ReviewSigningAccountValue);
+        final row = find.byWidgetPredicate(
+          (w) => w is VaultFactRow && w.label == ScreenCopy.signingWith,
+        );
+        if (v.textScale == 1) {
+          expect(t.getRect(value).right, closeTo(t.getRect(row).right, .01));
+          expect(
+            t.getRect(find.text(name)).right,
+            closeTo(t.getRect(find.text(id)).right, .01),
+          );
+        } else {
+          expect(t.getRect(value).left, closeTo(t.getRect(row).left, .01));
+          expect(
+            t.getRect(find.text(name)).left,
+            closeTo(t.getRect(find.text(id)).left, .01),
+          );
+        }
+        expect(find.text(name), findsOneWidget);
+        expect(find.text(id), findsOneWidget);
+        if (hidden) expect(find.text('My offline account'), findsNothing);
+        expect(find.text('Hidden vault'), findsNothing);
+        expect(t.takeException(), isNull);
       }
-      expect(find.text('My offline account'), findsNothing);
-      expect(t.takeException(), isNull);
     });
   }
   testWidgets('sheet v2 retained legend keys bind output amounts', (t) async {

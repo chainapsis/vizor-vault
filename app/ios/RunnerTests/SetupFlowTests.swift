@@ -6,7 +6,7 @@ import XCTest
 final class SetupFlowTests: XCTestCase {
   private let id = String(repeating: "a", count: 64)
 
-  func testSetupReportsPrivateRevealBeforePublicationAndKeepsRootUntilCleanup() throws {
+  func testSetupRetainsParentAcrossRevealAndKeepsRootUntilCleanup() throws {
     for failPhase in [false, true] {
       let gate = IOSVaultStorageGate(), root = try gate.reserveOwner(), child = try root.acquireUse()
       let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
@@ -25,7 +25,7 @@ final class SetupFlowTests: XCTestCase {
       try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
       XCTAssertEqual(actions, failPhase ? 0 : 1)
       XCTAssertEqual(cancels, failPhase ? 1 : 0)
-      if !failPhase { XCTAssertEqual(work.phases[registration.ticket], .privateContent) }
+      if !failPhase { XCTAssertEqual(work.phases[registration.ticket], .retained) }
       root.close()
       XCTAssertEqual(work.pending, [registration.ticket])
       child.close()
@@ -33,6 +33,47 @@ final class SetupFlowTests: XCTestCase {
       XCTAssertEqual(faults, failPhase ? 1 : 0)
       flow.settle(.failure(.cancelled))
     }
+  }
+
+  func testSuspendedWordsResumeOnceAtFreshRevisionWithoutEndingParent() throws {
+    var cancels = 0
+    let flow = owner(cancel: { cancels += 1 })
+    try flow.proceed(request()) { _ in }
+    flow.presentBackup(.backupIntroduction)
+    try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
+    var terminal: [String: Any]?
+    try flow.awaitTermination(request("awaitSetupTermination")) { terminal = $0 }
+    let old = IOSWordDisplayRequest(id: id, generation: 1, revision: flow.revision)
+    flow.suspendDisplay()
+    XCTAssertFalse(flow.matchesWords(old))
+    XCTAssertTrue(flow.matchesSuspendedDisplay(old))
+    var foreignRound = old; foreignRound.round = 1
+    for foreign in [IOSWordDisplayRequest(id: String(repeating: "b", count: 64), generation: 1, revision: flow.revision),
+                    IOSWordDisplayRequest(id: id, generation: 2, revision: flow.revision),
+                    IOSWordDisplayRequest(id: id, generation: 1, revision: flow.revision - 1), foreignRound] {
+      XCTAssertFalse(flow.matchesSuspendedDisplay(foreign))
+    }
+    let resume = request(revision: flow.revision, action: "resumeDisplay")
+    var resumed: [String: Any]?
+    try flow.resumeDisplay(resume, refresh: { nil }) { resumed = $0 }
+    XCTAssertEqual(resumed?["phase"] as? String, "wordsReady")
+    XCTAssertGreaterThan(flow.revision, try XCTUnwrap(old.revision))
+    XCTAssertFalse(flow.displaySuspended)
+    XCTAssertFalse(flow.matchesSuspendedDisplay(old))
+    XCTAssertNil(terminal)
+    XCTAssertEqual(cancels, 0)
+    XCTAssertThrowsError(try flow.resumeDisplay(resume, refresh: { XCTFail(); return nil }) { _ in XCTFail() })
+  }
+
+  func testInterruptedParentCannotResumeSuspendedDisplay() throws {
+    let flow = owner()
+    try flow.proceed(request()) { _ in }
+    flow.presentBackup(.backupIntroduction)
+    try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
+    let resume = request(revision: flow.revision, action: "resumeDisplay")
+    flow.suspendDisplay()
+    flow.interrupt(.recoveryInterrupted)
+    XCTAssertThrowsError(try flow.resumeDisplay(resume, refresh: { XCTFail(); return nil }) { _ in XCTFail() })
   }
 
   func testOnlyDeliberateCancellationMayRenewAnAddition() {

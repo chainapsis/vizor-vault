@@ -73,6 +73,8 @@ class PaymentDetailsScreen extends StatelessWidget {
           children: [
             DetailRow(
               label: ScreenCopy.signingWith,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              textStyle: context.type.callout,
               valueContent: ReviewSigningAccountValue(
                 accountLabel: account,
                 isPassphraseWallet: isPassphraseWallet,
@@ -80,6 +82,7 @@ class PaymentDetailsScreen extends StatelessWidget {
             ),
             DetailRow(
               label: ScreenCopy.networkLabel,
+              textStyle: context.type.callout,
               value: review.network == SpendNetwork.testnet
                   ? ScreenCopy.zcashTestnet
                   : ScreenCopy.zcashMainnet,

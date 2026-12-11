@@ -81,15 +81,20 @@ internal class SyntheticRecoveryNative : RecoveryNative {
         check(owned && remaining == 0)
         return returnQuizStatus
     }
+    override fun resumeQuiz(token: ByteArray, generation: Long): ByteArray {
+        tokenReferences.add(token)
+        check(owned && remaining > 0 && generation == quizGeneration)
+        return quizPacket(5)
+    }
 
     private fun quizPacket(outcome: Int): ByteArray = packet(ByteBuffer.allocate(22).apply {
         put(1.toByte()).put(outcome.toByte()).put(quizIndex.toByte()).put(remaining.toByte())
         putLong(++quizGeneration)
         repeat(5) { option ->
             val word = when {
-                outcome >= 3 || invalidQuizOptions -> 0
+                outcome in 3..4 || invalidQuizOptions -> 0
                 option == 0 -> wordValue
-                else -> option * 384 + (3 - remaining)
+                else -> option * 384
             }
             putShort(word.toShort())
         }
@@ -109,6 +114,30 @@ internal class SyntheticRecoveryNative : RecoveryNative {
 }
 
 class RecoverySessionTest {
+    @Test fun transientResumeRefreshesChoicesWithoutReplayingAcceptedAnswerOrRefundingTries() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        f.session.startQuiz()
+        val old = f.session.quizGeneration
+        val options = (0..4).map(f.session::quizOption).toSet()
+        f.answer(1)
+        f.session.discardDisplayChoices()
+        f.session.resumeDisplay()
+        assertEquals(options, (0..4).map(f.session::quizOption).toSet())
+        assertEquals(2, f.session.quizTriesLeft)
+        assertEquals(0, f.session.quizIndex)
+        assertTrue(f.session.quizGeneration > old)
+        assertEquals(1, f.native.quizChoices)
+        f.session.chooseQuiz(old, 0)
+        assertEquals(1, f.native.quizChoices)
+        f.answer(0)
+        f.session.discardDisplayChoices()
+        f.session.resumeDisplay()
+        assertEquals(1, f.session.quizIndex)
+        assertEquals(2, f.session.quizTriesLeft)
+        assertEquals(2, f.native.quizChoices)
+        f.session.close()
+        assertTrue(f.native.packets.all { packet -> packet.all { it == 0.toByte() } })
+    }
     private class Fixture(mode: AndroidRecoverySession.Mode) {
         val native = SyntheticRecoveryNative()
         var clock = 100L
@@ -134,7 +163,7 @@ class RecoverySessionTest {
         assertEquals(0, f.session.quizIndex)
         assertTrue(f.session.quizWrong)
         assertEquals(2, f.session.quizTriesLeft)
-        assertEquals(emptySet<String?>(), options.drop(1).toSet().intersect((1..4).map(f.session::quizOption).toSet()))
+        assertEquals(options.toSet(), (0..4).map(f.session::quizOption).toSet())
         f.session.chooseQuiz(first, 0)
         assertEquals(1, f.native.quizChoices)
         repeat(23) { f.answer(0) }

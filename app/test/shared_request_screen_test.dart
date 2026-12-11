@@ -40,7 +40,6 @@ import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
@@ -52,7 +51,6 @@ import 'package:vizor_vault/features/signing/state/shared_request_controller.dar
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart'
     show ReviewMessageRow;
-import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/features/scanning/widgets/scan_progress_bar.dart';
 import 'package:vizor_vault/core/native/widgets/scan_presentation_commit.dart';
@@ -66,6 +64,8 @@ import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
+
+import 'package:vizor_vault/core/design/theme/tokens.dart';
 
 const _channel = MethodChannel('com.keplr.vizor.vault/native');
 const _codec = StandardMethodCodec();
@@ -484,7 +484,7 @@ final class _ScreenRig {
     null => null,
   };
   int? responseLifetimeMs;
-  bool untimedLifetime = false;
+  bool untimedLifetime = true;
   int reviewLifetimeMs = 300000;
   int finishCalls = 0;
 
@@ -649,6 +649,44 @@ Future<void> _closeController(
   }
   expect(completed, isTrue);
   await closing;
+}
+
+void _expectPaymentDetailsAccount(WidgetTester tester, String name) {
+  final details = find.byType(PaymentDetailsScreen);
+  expect(details, findsOneWidget);
+  expect(
+    find.descendant(of: details, matching: find.text(name)),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: details, matching: find.text(ScreenCopy.zcashTestnet)),
+    findsOneWidget,
+  );
+}
+
+Future<void> _expectPaymentAccountOnlyInDetails(
+  WidgetTester tester,
+  _ScreenRig value,
+) async {
+  const name = 'Vault 1';
+  expect(find.text('$name · ${ScreenCopy.zcashTestnet}'), findsNothing);
+  final hero = find.byKey(const ValueKey('review-action-amount'));
+  expect(tester.getSemantics(hero).label, isNot(contains(name)));
+  expect(
+    tester.getSemantics(hero).label,
+    isNot(contains(ScreenCopy.zcashTestnet)),
+  );
+  final frozen = value.controller.review;
+  final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+  await tester.ensureVisible(details);
+  await tester.pumpAndSettle();
+  await tester.tap(details);
+  await tester.pumpAndSettle();
+  _expectPaymentDetailsAccount(tester, name);
+  await tester.tap(find.text('Back to review'));
+  await tester.pumpAndSettle();
+  expect(value.controller.review, same(frozen));
+  expect(value.finishCalls, 0);
 }
 
 Future<void> _mountScreen(
@@ -982,7 +1020,7 @@ void main() {
       'local refusal $code shows its cause and the appropriate next action',
       (tester) async {
         var exits = 0;
-        final service = RecordingSharedSpendService();
+        final service = RecordingSharedSpendService(autoClose: false);
         service.onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
         final controller = SharedRequestController(
@@ -1142,7 +1180,7 @@ void main() {
       ),
     ]) {
       testWidgets('refusal $scenario at ${viewport.name}', (tester) async {
-        final service = RecordingSharedSpendService();
+        final service = RecordingSharedSpendService(autoClose: false);
         service.onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
         final controller = SharedRequestController(
@@ -1422,6 +1460,7 @@ void main() {
         ).readAsStringSync(),
       ) as Map<String, dynamic>;
       final service = RecordingSharedSpendService(
+        autoClose: true,
         canonicalRound: true,
         roundReviewBuilder: (id) => {
           ...native,
@@ -1491,6 +1530,7 @@ void main() {
       final isShielding = kind == 'shielding';
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
+        autoClose: false,
         canonicalRound: true,
         review: kind == 'migration'
             ? _nativeMigrationReview('migration-orchard')
@@ -1567,7 +1607,7 @@ void main() {
             .map((row) => row.value),
         outputs.map((output) => formatZat(output.amountZat)),
       );
-      expect(find.text('Change · yours'), findsNothing);
+      expect(find.text('Change'), findsNothing);
       if (isShielding) {
         expect(
           tester
@@ -1626,11 +1666,14 @@ void main() {
                   find.byKey(const ValueKey('review-action-amount')),
                 )
                 .label,
-            '${ScreenCopy.actionAmount(ScreenCopy.youSend, formatZat(output.amountZat))}\nFrom Vault 1\n · ${ScreenCopy.zcashTestnet}',
+            ScreenCopy.actionAmount(
+              ScreenCopy.youSend,
+              formatZat(output.amountZat),
+            ),
           );
           expect(
             find.text('Vault 1 · ${ScreenCopy.zcashTestnet}'),
-            findsOneWidget,
+            findsNothing,
           );
 
           expect(find.byType(CurrentAddressBlock), findsNothing);
@@ -1659,6 +1702,7 @@ void main() {
             same(review),
           );
 
+          _expectPaymentDetailsAccount(tester, 'Vault 1');
           expect(value.controller.review, same(frozen));
           expect(output.memo!.hex, immutableMemo);
           expect(value.finishCalls, 0);
@@ -1758,7 +1802,7 @@ void main() {
     ]) {
       testWidgets('Pool refusal $code ${viewport.name}', (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
-        final service = RecordingSharedSpendService()
+        final service = RecordingSharedSpendService(autoClose: false)
           ..onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
         final controller = SharedRequestController(
@@ -1982,7 +2026,7 @@ void main() {
               primaryControls: const [ScreenCopy.slideToSign],
             );
             if (!transactions) {
-              final change = find.widgetWithText(DetailRow, 'Change · yours');
+              final change = find.widgetWithText(DetailRow, 'Change');
               final total = find.widgetWithText(DetailRow, 'Total leaving');
               expect(tester.widget<DetailRow>(change).value, '0 TAZ');
               expect(
@@ -2286,10 +2330,7 @@ void main() {
 
             expectDetail('2 notes · Sapling', '0.02 TAZ');
             expectDetail('To this vault', '$amount TAZ');
-            expect(
-              find.widgetWithText(DetailRow, 'Change · yours'),
-              findsNothing,
-            );
+            expect(find.widgetWithText(DetailRow, 'Change'), findsNothing);
             for (final output
                 in frozen.review.members.single.review.review.outputs.where(
                   (output) => output.amountZat > 0,
@@ -2449,7 +2490,7 @@ void main() {
                     as Map<String, dynamic>)
               : null,
         );
-        await _reachReview(tester, value);
+        await _reachReview(tester, value, walletName: 'Vault 1');
         const title = ScreenCopy.reviewPayment;
         expect(find.text(title), findsOneWidget);
         final titleParagraph = tester.renderObject<RenderParagraph>(
@@ -2477,22 +2518,18 @@ void main() {
         expect(find.text('Type'), findsNothing);
         expect(find.byType(KindChip), findsNothing);
         if (oneTime) {
-          final caption = find.text(
-            '${value.accountName.signingLabel} · ${ScreenCopy.zcashTestnet}',
-          );
-          expect(caption, findsOneWidget);
-          await tester.ensureVisible(caption);
-          await tester.pumpAndSettle();
-          final captionBounds = tester.getRect(caption);
           expect(
-            captionBounds.bottom,
+            find.text('Vault 1 · ${ScreenCopy.zcashTestnet}'),
+            findsNothing,
+          );
+          final hero = find.byKey(const ValueKey('review-action-amount'));
+          expect(tester.getSemantics(hero).label, isNot(contains('Vault 1')));
+          expect(
+            tester.getRect(hero).bottom,
             lessThanOrEqualTo(
               tester.getTopLeft(find.byType(SlideToApprove)).dy,
             ),
           );
-          final captionScroll = Scrollable.of(tester.element(caption));
-          captionScroll.position.jumpTo(0);
-          await tester.pumpAndSettle();
           expect(find.text('One-time address'), findsNothing);
           expect(find.text('Experimental'), findsNothing);
         }
@@ -2529,6 +2566,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(details);
         await tester.pumpAndSettle();
+        _expectPaymentDetailsAccount(tester, 'Vault 1');
         expect(find.byType(PaymentDetailsScreen), findsOneWidget);
         expect(find.text('Experimental'), findsNothing);
         final inputBadge = find.byWidgetPredicate(
@@ -2731,7 +2769,7 @@ void main() {
               find.descendant(of: close, matching: find.byType(IconButton)),
             )
             .getSemanticsData()
-            .tooltip,
+            .label,
         ScreenCopy.close,
       );
       final button = close;
@@ -2906,7 +2944,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'lifetime': {'kind': 'untimed'},
       });
       await signing;
       await _pumpFrames(tester, count: 8);
@@ -2939,6 +2977,7 @@ void main() {
           final boundary = GlobalKey();
           late RecordingSharedSpendService service;
           service = RecordingSharedSpendService(
+            autoClose: false,
             canonicalRound: true,
             roundReviewBuilder: (id) =>
                 service.votingRoundReview(id, memberCount: memberCount),
@@ -3029,6 +3068,7 @@ void main() {
               .readAsStringSync(),
         ) as Map<String, dynamic>;
         final service = RecordingSharedSpendService(
+          autoClose: false,
           canonicalRound: true,
           roundReviewBuilder: (id) => {
             ...native,
@@ -3099,7 +3139,7 @@ void main() {
               .round,
           same((frozen! as SharedRoundReviewReady).review),
         );
-        expect(find.text('Change · yours'), findsNothing);
+        expect(find.text('Change'), findsNothing);
         expect(service.approvals, isEmpty);
         await tester.tap(find.text('Back to review'));
         await tester.pumpAndSettle();
@@ -3141,6 +3181,7 @@ void main() {
       }
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
+        autoClose: false,
         canonicalRound: true,
         roundReviewBuilder: (id) => shieldingRoundMembersForDisplay(
           service.defaultRoundReview(id),
@@ -3223,6 +3264,7 @@ void main() {
           configureCaptureViewport(tester, viewport, safeArea: true);
           late RecordingSharedSpendService service;
           service = RecordingSharedSpendService(
+            autoClose: false,
             canonicalRound: true,
             roundReviewBuilder: (id) => shieldingRoundMembersForDisplay(
               service.defaultRoundReview(id),
@@ -3296,6 +3338,7 @@ void main() {
       (tester) async {
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
+          autoClose: false,
           canonicalRound: true,
           roundReviewBuilder: (id) => _sameRoundLinkedTexReview(
             service.defaultRoundReview(id),
@@ -3432,6 +3475,7 @@ void main() {
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
+      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => zeroExternalPaymentRoundMembersForDisplay(
         service.defaultRoundReview(id),
@@ -3490,6 +3534,7 @@ void main() {
     ) as Map<String, dynamic>;
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
+      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => {
         ...source,
@@ -3558,6 +3603,7 @@ void main() {
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
+      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => internalMoveRoundMembersForDisplay(
         service.defaultRoundReview(id),
@@ -3613,6 +3659,7 @@ void main() {
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
+      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => {
         ...service.defaultRoundReview(id),
@@ -3701,7 +3748,7 @@ void main() {
           'id': value.id,
           'handle': _handle,
           'phase': 'scanning',
-          'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+          'lifetime': {'kind': 'untimed'},
           'stagedFinalCandidate': false,
           'signingRound': true,
         }, value.id!);
@@ -3721,7 +3768,7 @@ void main() {
         value.controller.commitUnifiedSelection(
           value.controller.prepareUnifiedSelectionCommit(
             adoption,
-            const TimedQrLifetime(Duration(seconds: 120)),
+            const UntimedQrLifetime(),
           ),
         );
         await _mountScreen(tester, value);
@@ -3755,7 +3802,7 @@ void main() {
         final ground = find.byKey(const ValueKey('scan-completion-ground'));
         expect(
           tester.widget<ColoredBox>(ground).color,
-          initialVerifying ? AppColors.darkGround : AppColors.lightGround,
+          initialVerifying ? VaultColors.dark.canvas : VaultColors.light.canvas,
         );
         expect(
           tester.getSize(ground),
@@ -3952,14 +3999,14 @@ void main() {
       final finish = Completer<Map<String, dynamic>>();
       final value = rig(finishReply: finish);
       await _reachReview(tester, value, isPassphraseWallet: true);
-      expect(find.byType(PassphraseWalletBadge), findsNothing);
+      expect(find.text('Hidden vault'), findsNothing);
       final frozen = value.controller.review;
       expect(value.finishCalls, 0);
       await _completeApprovalSlide(tester, pointer: 2066);
       await value.flush();
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
-      expect(find.byType(PassphraseWalletBadge), findsNothing);
+      expect(find.text('Hidden vault'), findsNothing);
       expect(find.text(ScreenCopy.signingRequest), findsOneWidget);
       expect(value.controller.review, same(frozen));
       expect(value.finishCalls, 1);
@@ -3969,7 +4016,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'lifetime': {'kind': 'untimed'},
       });
       await value.flush();
       await _pumpFrames(tester);
@@ -4011,7 +4058,7 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        'lifetime': {'kind': 'untimed'},
       });
       await signing;
       await _pumpFrames(tester);
@@ -4042,7 +4089,7 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 1,
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      'lifetime': {'kind': 'untimed'},
     });
     await signing;
     await _pumpFrames(tester);
@@ -4107,7 +4154,7 @@ void main() {
           native['external_payment_zat'] = amount;
           native['external_debit_zat'] = amount + 10000;
           final value = rig(nativeReview: native);
-          await _reachReview(tester, value);
+          await _reachReview(tester, value, walletName: 'Vault 1');
           final slide = tester.widget<SlideToApprove>(
             find.byType(SlideToApprove),
           );
@@ -4141,7 +4188,7 @@ void main() {
                   find.byKey(const ValueKey('review-action-amount')),
                 )
                 .label,
-            'You send $exact TAZ\nFrom Account 0\n · Zcash testnet',
+            'You send $exact TAZ',
           );
           final number = tester
               .widget<RichText>(
@@ -4160,6 +4207,7 @@ void main() {
             reason: 'The verified headline keeps the complete numeral unbroken; only the unit may move',
           );
           expect(tester.takeException(), isNull);
+          await _expectPaymentAccountOnlyInDetails(tester, value);
           await _closeController(tester, value.controller);
         },
       );
@@ -4398,19 +4446,23 @@ void main() {
               find.text(ScreenCopy.signNextRound),
               more ? findsOneWidget : findsNothing,
             );
-            await captureDesignSurface(
-              tester,
-              boundaryKey: boundary,
-              scenario: more ? 'voting-response-next' : 'voting-response-final',
-              viewport: viewport,
-              primaryControls: [exitLabel],
-              evidence: {
-                'fixture': 'frozen public QR raster for presentation only',
-                'roundCount': more ? 2 : 1,
-                'approvalCount': service.approvals.length,
-                'plateSide': plate.width,
-              },
-            );
+            if (!timed) {
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario: more
+                    ? 'voting-response-next'
+                    : 'voting-response-final',
+                viewport: viewport,
+                primaryControls: [exitLabel],
+                evidence: {
+                  'fixture': 'frozen public QR raster for presentation only',
+                  'roundCount': more ? 2 : 1,
+                  'approvalCount': service.approvals.length,
+                  'plateSide': plate.width,
+                },
+              );
+            }
             await _closeController(tester, controller);
           },
         );
@@ -4438,7 +4490,8 @@ void main() {
     tester,
   ) async {
     var now = Duration.zero;
-    final value = rig(now: () => now)..responseLifetimeMs = 1000;
+    final value = (rig(now: () => now)..untimedLifetime = false)
+      ..responseLifetimeMs = 1000;
     await _reachReview(tester, value);
     await value.controller.approve();
     await value.flush();
@@ -4461,7 +4514,7 @@ void main() {
     'timed response shows retained time below its card without live-announcing ticks',
     (tester) async {
       var now = Duration.zero;
-      final value = rig(now: () => now)
+      final value = (rig(now: () => now)..untimedLifetime = false)
         ..responseLifetimeMs = 125000
         ..captureFrames = [
           {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
@@ -4601,7 +4654,7 @@ void main() {
         pool['input_zat'] = amount + 800000;
         pool['output_zat'] = amount + 790000;
         final value = rig(nativeReview: source);
-        await _reachReview(tester, value);
+        await _reachReview(tester, value, walletName: 'Vault 1');
         final number = find.descendant(
           of: find.byKey(const ValueKey('review-headline-number')),
           matching: find.byType(RichText),
@@ -4634,13 +4687,9 @@ void main() {
           tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
           'Slide to send $expected TAZ',
         );
-        expect(
-          find.bySemanticsLabel(
-            'You send $expected TAZ\nFrom Account 0\n · Zcash testnet',
-          ),
-          findsOneWidget,
-        );
+        expect(find.bySemanticsLabel('You send $expected TAZ'), findsOneWidget);
         expect(tester.takeException(), isNull);
+        await _expectPaymentAccountOnlyInDetails(tester, value);
         await _closeController(tester, value.controller);
       },
     );
@@ -4825,7 +4874,7 @@ void main() {
     'review countdown appears at 60 seconds and keeps the original expiry',
     (tester) async {
       var now = Duration.zero;
-      final value = rig(now: () => now);
+      final value = (rig(now: () => now)..untimedLifetime = false);
       await _reachReview(tester, value);
       final boundReview = value.controller.review;
       for (final (elapsed, label) in <(int, String?)>[
@@ -4869,10 +4918,11 @@ void main() {
   );
 
   testWidgets(
-    'passcode cancellation restores the same review for a fresh slide',
+    'timed review cancellation restores the same review for a fresh slide',
     (tester) async {
       var now = Duration.zero;
-      final value = rig(cancelFirstPasscode: true, now: () => now);
+      final value = rig(cancelFirstPasscode: true, now: () => now)
+        ..untimedLifetime = false;
       await _reachReview(tester, value);
       final review = value.controller.review;
 
@@ -4916,7 +4966,7 @@ void main() {
     'last-minute review announcement is not delayed until foreground',
     (tester) async {
       var now = Duration.zero;
-      final value = rig(now: () => now);
+      final value = (rig(now: () => now)..untimedLifetime = false);
       await _reachReview(tester, value);
       final binding = tester.binding;
       addTearDown(
@@ -4953,7 +5003,8 @@ void main() {
     tester,
   ) async {
     var now = Duration.zero;
-    final expired = rig(now: () => now)..responseLifetimeMs = 1000;
+    final expired = (rig(now: () => now)..untimedLifetime = false)
+      ..responseLifetimeMs = 1000;
     await _reachReview(tester, expired);
     await expired.controller.approve();
     await _pumpFrames(tester);
@@ -5096,7 +5147,7 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 1,
-      'lifetime': {'kind': 'timed', 'remainingMs': 300000},
+      'lifetime': {'kind': 'untimed'},
     });
     await value.flush();
     await _pumpFrames(tester, count: 6);
@@ -5452,7 +5503,7 @@ void main() {
           tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
           addTearDown(tester.view.resetPadding);
           final value = rig(captureOverlay: true);
-          await _reachReview(tester, value);
+          await _reachReview(tester, value, walletName: 'Vault 1');
           final native = value.controller.review!;
           final address = switch (native) {
             SharedRoundReviewReady() =>
@@ -5482,7 +5533,7 @@ void main() {
           expect(find.text('Total leaving'), findsOneWidget);
           expect(find.text('Spending from'), findsNothing);
           expect(find.text('Spending from (checked total)'), findsNothing);
-          expect(find.text('Account 0 · Zcash testnet'), findsOneWidget);
+          expect(find.text('Account 0 · Zcash testnet'), findsNothing);
           expect(find.text(' · Zcash testnet'), findsNothing);
           final scroll = tester.state<ScrollableState>(
             find
@@ -5533,6 +5584,7 @@ void main() {
               'compact-${transparent ? 'transparent' : 'ordinary'}-review-route',
             );
           }
+          await _expectPaymentAccountOnlyInDetails(tester, value);
           await _closeController(tester, value.controller);
         },
       );
@@ -5754,7 +5806,9 @@ void main() {
       'review',
       'review-last-minute',
     ]) {
-      testWidgets('request design $scene ${viewport.name}', (tester) async {
+      final kind = scene.endsWith('last-minute') ? 'timed boundary' : 'design';
+      testWidgets('request $kind $scene ${viewport.name}', (tester) async {
+        final finiteBoundary = scene.endsWith('last-minute');
         configureCaptureViewport(tester, viewport, safeArea: true);
         tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
         tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
@@ -5767,6 +5821,7 @@ void main() {
           });
         }
         final value = rig(hiddenFrameGate: hidden);
+        value.untimedLifetime = !finiteBoundary;
         final publicQr = jsonDecode(
           File('../fixtures/native-vault/response-display.json')
               .readAsStringSync(),
@@ -5808,7 +5863,7 @@ void main() {
             await tester.pump(const Duration(milliseconds: 1));
           }
           expect(matrix, findsOneWidget);
-          if (viewport.textScale > 1) {
+          if (viewport.textScale > 1 && finiteBoundary) {
             final position = (tester.state<ScrollableState>(
               find.byType(Scrollable).first,
             )).position;
@@ -5870,7 +5925,10 @@ void main() {
           );
         }
         if (scene == 'response' || scene == 'last-minute') {
-          expect(find.textContaining('Closes in'), findsOneWidget);
+          expect(
+            find.textContaining('Closes in'),
+            finiteBoundary ? findsOneWidget : findsNothing,
+          );
           if (timerScroll case final saved?) {
             saved.position.jumpTo(saved.offset);
             await _pumpFrames(tester);
@@ -5917,8 +5975,9 @@ void main() {
           expect(plate.top, greaterThanOrEqualTo(scroll.top));
           expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
         }
-        if ((scene != 'scan' && scene != 'verifying') ||
-            const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+        if (!finiteBoundary &&
+            ((scene != 'scan' && scene != 'verifying') ||
+                const bool.fromEnvironment('UIUX_ROUND2_CAPTURE'))) {
           await captureDesignSurface(
             tester,
             boundaryKey: value.boundaryKey,
@@ -5945,29 +6004,6 @@ void main() {
               'currentPairingOrMultipartAcceptance': false,
             },
           );
-          if (viewport.textScale > 1 &&
-              (scene == 'response' || scene == 'last-minute')) {
-            await tester.ensureVisible(
-              find.byKey(const ValueKey('qr-time-left')),
-            );
-            await _pumpFrames(tester);
-            expect(find.textContaining('Closes in'), findsOneWidget);
-            await captureDesignSurface(
-              tester,
-              boundaryKey: value.boundaryKey,
-              scenario: 'request-design-$scene-timer-position',
-              viewport: viewport,
-              primaryControls: const ['Done'],
-              evidence: const {
-                'safeAreaTop': 47,
-                'safeAreaBottom': 34,
-                'nativeAuthenticationExecuted': false,
-                'qrFixture': 'frozen public native-vault response-display; one static frame repeated for control geometry only',
-                'currentPairingOrMultipartAcceptance': false,
-                'capturePosition': 'large-text scroll position with the time-left pill visible; primary capture preserves QR plate geometry',
-              },
-            );
-          }
         }
         final preparingPlate = scene == 'preparing'
             ? tester.getRect(find.byKey(const ValueKey('qr-plate-square')))

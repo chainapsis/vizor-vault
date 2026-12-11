@@ -228,11 +228,12 @@ impl FreshVaultSigningContext {
             seed.as_slice(),
             zip32::AccountId::ZERO,
         )
+        .map(crate::inline_key_slot::InlineKeySlot::new)
         .map_err(|_| VaultError::DerivationFailed)?;
         let identity = material.process_viewing_identity_from_seed_and_keys(
             seed.as_slice(),
             orchard.as_ref(),
-            &transparent,
+            transparent.as_ref(),
         )?;
         if orchard::keys::FullViewingKey::from(orchard.as_ref()).to_bytes()
             != identity.binding.orchard_fvk
@@ -295,8 +296,10 @@ impl FreshVaultSigningContext {
                 seed.as_slice(),
                 zip32::AccountId::ZERO,
             )
+            .map(crate::inline_key_slot::InlineKeySlot::new)
             .map_err(|_| VaultError::DerivationFailed)?;
             let account_pubkey: [u8; 65] = account
+                .as_ref()
                 .to_account_pubkey()
                 .serialize()
                 .try_into()
@@ -309,6 +312,7 @@ impl FreshVaultSigningContext {
                 let index = transparent::keys::NonHardenedChildIndex::from_index(child.child_index)
                     .ok_or(VaultError::DerivationFailed)?;
                 let mut key = account
+                    .as_ref()
                     .derive_secret_key(crate::transparent_inputs::key_scope(child.scope), index)
                     .map_err(|_| VaultError::DerivationFailed)?;
                 let matches =
@@ -634,8 +638,25 @@ impl VaultDraft {
             .choose(&words, generation, position, Self::quiz_random_sample)
     }
 
+    /// Synthetic memory observers only: address and length of the live boxed
+    /// backup distractor bank. The draft must stay alive while the region is read.
+    #[cfg(any(test, feature = "test-authorization"))]
+    pub fn backup_quiz_bank_region_for_test(&self) -> (*const u8, usize) {
+        self.quiz.bank_region_for_test()
+    }
+
     pub fn backup_quiz_verified(&self) -> bool {
         self.origin == VaultDraftOrigin::Created && self.quiz.verified()
+    }
+
+    pub fn resume_backup_quiz(
+        &mut self,
+        generation: u64,
+    ) -> Result<BackupQuizSnapshot, VaultError> {
+        self.validate_quiz_origin()?;
+        let words = self.material.word_indices()?;
+        self.quiz
+            .resume(&words, generation, Self::quiz_random_sample)
     }
 
     pub fn complete_backup_quiz(self) -> Result<VaultMaterial, VaultError> {
@@ -750,8 +771,9 @@ impl VaultMaterial {
             seed,
             zip32::AccountId::ZERO,
         )
+        .map(crate::inline_key_slot::InlineKeySlot::new)
         .map_err(|_| VaultError::DerivationFailed)?;
-        self.account_export_from_keys(seed, key.as_ref(), &transparent)
+        self.account_export_from_keys(seed, key.as_ref(), transparent.as_ref())
     }
 
     /// Preserves the unchanged protected-record integrity commitment. This
@@ -866,8 +888,13 @@ impl VaultMaterial {
             seed,
             zip32::AccountId::ZERO,
         )
+        .map(crate::inline_key_slot::InlineKeySlot::new)
         .map_err(|_| VaultError::DerivationFailed)?;
-        self.process_viewing_identity_from_seed_and_keys(seed, orchard.as_ref(), &transparent)
+        self.process_viewing_identity_from_seed_and_keys(
+            seed,
+            orchard.as_ref(),
+            transparent.as_ref(),
+        )
     }
 
     fn process_viewing_identity_from_seed_and_keys(

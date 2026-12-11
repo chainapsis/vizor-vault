@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/widgets/vault_text_link.dart';
+
 import '../../connectivity/native/connection_state_client.dart';
 import '../../connectivity/presentation/device_check_projection.dart';
 import '../widgets/setup_device_check_groups.dart';
@@ -403,7 +405,7 @@ class _PreparationState extends State<_Preparation>
           if (controller.recoveryMessage case final message?) ...[
             Note(AppCopy.message(message), tone: NoteTone.warn),
             if (message == AppMessage.recoveryScreenshotExposure)
-              TextButton(
+              VaultTextLink(
                 onPressed: controller.canOpenRecoveryGuide
                     ? controller.reviewRecoveryWordExposure
                     : null,
@@ -485,7 +487,7 @@ class _PreparationState extends State<_Preparation>
         if (controller.recoveryMessage case final message?) ...[
           Note(AppCopy.message(message), tone: NoteTone.warn),
           if (message == AppMessage.recoveryScreenshotExposure)
-            TextButton(
+            VaultTextLink(
               onPressed: controller.canOpenRecoveryGuide
                   ? controller.reviewRecoveryWordExposure
                   : null,

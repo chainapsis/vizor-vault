@@ -175,6 +175,7 @@ class DetailRow extends StatelessWidget {
     this.valueLeading,
     this.emphasis = false,
     this.valueColor,
+    this.textStyle,
     this.below,
     this.verticalPadding,
     this.crossAxisAlignment = WrapCrossAlignment.end,
@@ -190,6 +191,7 @@ class DetailRow extends StatelessWidget {
   /// The row that matters most (total leaving).
   final bool emphasis;
   final Color? valueColor;
+  final TextStyle? textStyle;
 
   /// Shown under the line, full width (an address).
   final Widget? below;
@@ -204,13 +206,13 @@ class DetailRow extends StatelessWidget {
     final t = context.type;
     final labelStyle = emphasis
         ? t.headline.copyWith(color: c.ink)
-        : t.body.copyWith(color: c.inkSecondary);
+        : (textStyle ?? t.body).copyWith(color: c.inkSecondary);
     final valueStyle = emphasis
         ? t.headline.copyWith(
             color: valueColor ?? c.ink,
             fontWeight: FontWeight.w700,
           )
-        : t.body.copyWith(
+        : (textStyle ?? t.body).copyWith(
             color: valueColor ?? c.ink,
             fontWeight: FontWeight.w500,
           );

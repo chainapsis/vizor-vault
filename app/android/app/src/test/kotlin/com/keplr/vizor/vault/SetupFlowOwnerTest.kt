@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SetupFlowOwnerTest {
-    @Test fun setupReportsPrivateRevealBeforePublicationAndKeepsItsRootUntilCleanup() {
+    @Test fun setupRetainsParentAcrossRevealAndKeepsItsRootUntilCleanup() {
         for (failPhase in listOf(false, true)) {
             val gate = AndroidVaultStorageGate(); val root = gate.reserveOwner(); val child = root.acquireUse()
             val work = TestPrivateWork(); val effects = PrivateWorkEffects { work }
@@ -23,13 +23,62 @@ class SetupFlowOwnerTest {
             flow.continueFlow(SetupFlowRequest(id, flow.generation, 3, action = "revealWords")) {}
             assertEquals(if (failPhase) 0 else 1, actions)
             if (failPhase) assertEquals(VaultFailureCode.STORAGE, cancelled)
-            else assertEquals(PrivateWorkPhase.PRIVATE, work.phases[registration.ticket])
+            else assertEquals(PrivateWorkPhase.RETAINED, work.phases[registration.ticket])
             root.close()
             assertEquals(setOf(registration.ticket), work.pending)
             child.close()
             assertTrue(work.pending.isEmpty())
             assertEquals(if (failPhase) 1 else 0, faults)
             flow.finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+        }
+    }
+
+    @Test fun suspendedWordsResumeOnceAtFreshRevisionWithoutEndingParent() {
+        lateinit var flow: SetupFlowOwner
+        var cancels = 0
+        val actions = mutableListOf<String>()
+        flow = SetupFlowOwner(testSetupPrivateWork(), id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+            { _, _ -> }, { cancels++ }, backupAction = { action ->
+                actions += action
+                flow.publishPublic(SetupBackupPhase.WORDS_READY)
+            })
+        flow.continueFlow(request(flow)) {}
+        flow.publishPublic(SetupBackupPhase.INTRODUCTION)
+        flow.continueFlow(SetupFlowRequest(id, flow.generation, 3, action = "revealWords")) {}
+        val revision = flow.snapshot()["revision"] as Long
+        var terminal: Map<String, Any>? = null
+        flow.awaitTermination(SetupFlowRequest(id, flow.generation)) { terminal = it }
+        flow.suspendDisplay()
+        val old = WordDisplayRequest(id, flow.generation, revision)
+        assertEquals(WordDisplayFailure.INACTIVE, flow.displayFailure(old))
+        for (foreign in listOf(old.copy(id = "b".repeat(64)), old.copy(generation = flow.generation + 1),
+            old.copy(revision = revision - 1), old.copy(round = 1))) {
+            assertEquals(WordDisplayFailure.STALE_READ, flow.displayFailure(foreign))
+        }
+        var resumed: Map<String, Any>? = null
+        val resume = SetupFlowRequest(id, flow.generation, revision, action = "resumeDisplay")
+        flow.continueFlow(resume) { resumed = it }
+        assertEquals("wordsReady", resumed!!["phase"])
+        assertTrue((resumed!!["revision"] as Long) > revision)
+        assertFalse(flow.displaySuspended)
+        assertEquals(WordDisplayFailure.STALE_READ, flow.displayFailure(old))
+        assertNull(terminal)
+        assertEquals(0, cancels)
+        refused(VaultFailureCode.CANCELLED) { flow.continueFlow(resume) {} }
+        assertEquals(listOf("revealWords", "resumeDisplay"), actions)
+    }
+
+    @Test fun interruptedParentCannotResumeSuspendedDisplay() {
+        val flow = owner()
+        flow.continueFlow(request(flow)) {}
+        flow.publishPublic(SetupBackupPhase.INTRODUCTION)
+        flow.continueFlow(SetupFlowRequest(id, flow.generation, 3, action = "revealWords")) {}
+        flow.publishPublic(SetupBackupPhase.WORDS_READY)
+        val revision = flow.snapshot()["revision"] as Long
+        flow.suspendDisplay()
+        flow.cancel(VaultFailureCode.RECOVERY_INTERRUPTED)
+        refused(VaultFailureCode.CANCELLED) {
+            flow.continueFlow(SetupFlowRequest(id, flow.generation, revision, action = "resumeDisplay")) {}
         }
     }
 

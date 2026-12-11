@@ -66,6 +66,19 @@ private struct PresentationPreferencesEmptyExpectations: IOSVaultExpectations {
 }
 
 final class PresentationPreferencesTests: XCTestCase {
+  func testDisplayProjectionRequiresExactSessionAndCanonicalViewingGeneration() {
+    let source: [String: Any] = ["version": 2, "session": "0100000000000000", "viewingGeneration": "18446744073709551615"]
+    XCTAssertEqual(IOSPresentationRequest.selectedDisplayIdentity(source)?.1, UInt64.max)
+    XCTAssertNil(IOSPresentationRequest.selectedDisplayIdentity(source.filter { $0.key != "viewingGeneration" }))
+    for invalid: Any in ["0", "01", "+1", "-1", "18446744073709551616", "1\n", 1, true] {
+      var value = source
+      value["viewingGeneration"] = invalid
+      XCTAssertNil(IOSPresentationRequest.selectedDisplayIdentity(value))
+    }
+    var extra = source
+    extra["hidden"] = true
+    XCTAssertNil(IOSPresentationRequest.selectedDisplayIdentity(extra))
+  }
   func testLockPaintFlagIsOptionalStrictBooleanAndHasNoOtherFields() {
     XCTAssertEqual(IOSPresentationRequest.lockWallet(["version": 1]), false)
     for painted in [false, true] {

@@ -1,3 +1,5 @@
+import 'support/vault_semantic_finders.dart';
+
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
@@ -167,23 +169,21 @@ void main() {
       await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
       expect(find.text('Code: unsupported_request'), findsOneWidget);
-      expect(find.byType(BottomSheet), findsNWidgets(2));
+      expect(find.byType(BottomSheet), findsOneWidget);
       final scanFailure = app.pendingHomeAttention!.occurrence;
-      await tester.tap(
-        find.bySemanticsIdentifier(VaultSemanticIds.actionClose).last,
-      );
+      await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
       expect(find.text('Code: unsupported_request'), findsNothing);
       expect(app.pendingHomeAttention!.occurrence, same(scanFailure));
       expect(app.pendingHomeAttention!.kind, HomeAttentionKind.scanFailure);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(find.text('Secret passphrase may be exposed'), findsOneWidget);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(app.pendingHomeAttention!.kind, HomeAttentionKind.unconfirmed);
       expect(app.requests.hasUnconfirmedResponse, isTrue);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
       expect(app.pendingHomeAttention, isNull);
@@ -210,7 +210,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsOneWidget);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(rig.app.pendingHomeAttention, isNull);
     },
@@ -230,13 +230,13 @@ void main() {
         find.text(AppCopy.message(AppMessage.phraseInterrupted)),
         findsOneWidget,
       );
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(
         find.text(AppCopy.message(AppMessage.accountQrPresentationFailed)),
         findsOneWidget,
       );
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
     },
@@ -276,7 +276,7 @@ void main() {
 
       expect(identifiers(), contains(VaultSemanticIds.actionClose));
       expect(identifiers(), isNot(contains(VaultSemanticIds.screenHome)));
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(identifiers(), contains(VaultSemanticIds.screenHome));
       expect(identifiers(), contains(VaultSemanticIds.actionScanRequest));
@@ -504,7 +504,7 @@ void main() {
       expect(dial.hitTestable(), findsNothing);
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsOneWidget);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
       expect(dial.hitTestable(), findsOneWidget);

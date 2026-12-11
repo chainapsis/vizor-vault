@@ -14,6 +14,7 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -32,6 +33,11 @@ mountSettings(
   WidgetTester tester, {
   GlobalKey? captureKey,
   bool readyProfile = false,
+  String? profileName = 'Public vault',
+  bool usesPassword = false,
+  Brightness brightness = Brightness.light,
+  ConnectionStateController? connections,
+  Future<Object?> Function(MethodCall)? native,
 }) async {
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     PlatformCapabilityClient.channel,
@@ -39,6 +45,7 @@ mountSettings(
       if (call.method == 'recommendedToastTimeout') {
         return {'version': 1, 'milliseconds': 4000};
       }
+      if (native != null) return native(call);
       throw MissingPluginException();
     },
   );
@@ -54,17 +61,26 @@ mountSettings(
     state: VaultState.locked,
     profile: 'android-strongbox',
   );
+  vault.unlockSettings = VaultUnlockSettings(
+    usesPassword: usesPassword,
+    biometricName: 'Biometrics',
+    biometricEnabled: false,
+    biometricAvailable: true,
+  );
   final app = AppController(
     signer,
     passphraseService: passphrase..sessions = vault.sessions,
     vaultService: vault,
+    connections: connections,
 
     accountService: RecordingAccountService(),
     addressService: RecordingAddressService(),
     sharedSpendService: RecordingSharedSpendService(),
     accountDisplayNameStore: readyProfile
         ? (EditorStore()
-            ..stored = AccountDisplayName.fromLocalInput('Public vault'))
+            ..stored = profileName == null
+                ? AccountDisplayName.defaultAccount0
+                : AccountDisplayName.fromLocalInput(profileName))
         : null,
     accountAvatarStore: readyProfile ? MemoryAvatarStore() : null,
   );
@@ -76,7 +92,7 @@ mountSettings(
   app.selectSection(AppSection.settings);
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildAppTheme(Brightness.light),
+      theme: buildAppTheme(brightness),
       home: RepaintBoundary(
         key: captureKey,
         child: ProductShell(controller: app),
@@ -217,6 +233,9 @@ void main() {
     expect(find.text('Hidden vault opened.'), findsNothing);
 
     await tapHiddenVault(tester);
+    expect(find.text('Return'), findsOneWidget);
+    await tester.tap(find.text('Return'));
+    await tester.pumpAndSettle();
     expect(rig.passphrase.closures, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isFalse);
     expect(find.text('Hidden vault opened.'), findsNothing);

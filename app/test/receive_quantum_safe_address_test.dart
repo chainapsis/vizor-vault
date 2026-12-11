@@ -6,6 +6,7 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/tokens.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
@@ -249,7 +250,7 @@ void main() {
       expect(
         label.style?.color,
         brightness == Brightness.light
-            ? AppColors.lightHeading
+            ? VaultColors.light.ink
             : const Color(0xFFD6D4E0),
       );
     });

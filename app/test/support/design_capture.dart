@@ -223,6 +223,11 @@ Future<void> captureDesignSurface(
   Map<String, Object?> evidence = const {},
   double devicePixelRatio = 1,
 }) async {
+  expect(
+    find.byKey(const ValueKey('qr-time-left')),
+    findsNothing,
+    reason: 'Production surface captures use untimed QR lifetimes.',
+  );
   requireMaterialSymbolsForCapture(boundaryKey);
   if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isNotEmpty) {
     requireCaptureTextFonts(tester, boundaryKey);

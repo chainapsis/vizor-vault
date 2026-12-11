@@ -95,7 +95,7 @@ void main() {
   }
 
   testWidgets(
-    'empty timeline and selected-vault Settings count use the native list',
+    'empty timeline and selected-vault log use the native list without a Settings count',
     (tester) async {
       final log = RecordingSecurityLog();
       final app = await opened(log: log);
@@ -125,7 +125,7 @@ void main() {
         SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026, 12, 1)),
       ];
       await mount(tester, SettingsScreen(controller: app));
-      expect(find.text('1 event'), findsOneWidget);
+      expect(find.text('1 event'), findsNothing);
       await tester.ensureVisible(find.text('Security log'));
       await tester.tap(find.text('Security log'));
       await tester.pumpAndSettle();
@@ -207,7 +207,7 @@ void main() {
     expect(find.text('Security log'), findsNothing);
   });
   testWidgets(
-    'hidden Settings keeps a disabled log row without reading base events',
+    'extra-word Settings keeps an ordinary log row and neutral action without base events',
     (tester) async {
       final log = _ReadTrackingSecurityLog()
         ..events = [
@@ -224,7 +224,7 @@ void main() {
         expect(find.text('Security log'), findsOneWidget);
         expect(
           tester.getSemantics(row).getSemanticsData().flagsCollection.isEnabled,
-          Tristate.isFalse,
+          Tristate.isTrue,
         );
         expect(
           find.descendant(
@@ -235,11 +235,17 @@ void main() {
                   (widget is AnimatedOpacity && widget.opacity == .4),
             ),
           ),
-          findsOneWidget,
+          findsNothing,
         );
         expect(log.reads, isEmpty);
         await tester.tap(row);
         await tester.pumpAndSettle();
+        expect(find.text('Not available in this vault'), findsOneWidget);
+        expect(
+          find.text("This option can't be used in the current vault."),
+          findsOneWidget,
+        );
+        expect(find.text('Done'), findsOneWidget);
         expect(find.byType(SecurityLogScreen), findsNothing);
         expect(app.section, AppSection.settings);
         expect(app.securityLogSession, isNull);
@@ -253,7 +259,7 @@ void main() {
     },
   );
   testWidgets(
-    'credential rotation refreshes the log count even when the vault summary is unchanged',
+    'credential rotation opens current-session events without a Settings count',
     (tester) async {
       var session = '0100000000000000';
       Completer<Map<String, Object?>>? pending;
@@ -269,7 +275,7 @@ void main() {
             }
             throw MissingPluginException(call.method);
           });
-      final log = RecordingSecurityLog()
+      final log = _ReadTrackingSecurityLog()
         ..expectedSession = session
         ..events = [
           SecurityLogEvent(
@@ -283,7 +289,16 @@ void main() {
       );
       final app = await opened(log: log, vault: vault);
       await mount(tester, SettingsScreen(controller: app));
-      expect(find.text('1 event'), findsOneWidget);
+      expect(find.text('1 event'), findsNothing);
+      expect(log.reads, isEmpty);
+      final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityLogEntry), findsOneWidget);
+      expect(log.reads, [session]);
+      await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+      await tester.pumpAndSettle();
       vault.onChangePasscode = (_) async {
         session = '0200000000000000';
         log.expectedSession = session;
@@ -300,9 +315,15 @@ void main() {
       await app.changeVaultCredential();
       await tester.pumpAndSettle();
       expect(find.text('2 events'), findsNothing);
+      expect(log.reads, ['0100000000000000']);
       pending!.complete({'version': 1, 'session': session});
       await tester.pumpAndSettle();
-      expect(find.text('2 events'), findsOneWidget);
+      expect(find.text('2 events'), findsNothing);
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(log.reads, ['0100000000000000', '0200000000000000']);
+      expect(find.byType(SecurityLogEntry), findsNWidgets(2));
     },
   );
 }

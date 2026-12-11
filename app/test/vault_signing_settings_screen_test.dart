@@ -109,6 +109,38 @@ void main() {
       )
       .opacity;
 
+  testWidgets(
+    'Save is enabled only when the selected signing policy differs from the applied policy',
+    (tester) async {
+      final (rig, _) = await mount(tester);
+      rig.vault.onConfigureSigningSettings = (_) async {
+        rig.vault.signingSettings = _both;
+        return VaultSigningConfigurationOutcome.configured;
+      };
+      await open(tester);
+      bool saveEnabled() => tester
+          .widget<Semantics>(vaultControl(VaultSemanticIds.settingsSigningSave))
+          .properties
+          .enabled!;
+      expect(saveEnabled(), isFalse);
+      await chooseBoth(tester);
+      expect(saveEnabled(), isTrue);
+      await tester.tap(
+        vaultControl(VaultSemanticIds.settingsSigningCredential),
+      );
+      await tester.pump();
+      expect(saveEnabled(), isFalse);
+      await chooseBoth(tester);
+      await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+      await tester.pumpAndSettle();
+      expect(
+        rig.vault.signingSettings.policy,
+        VaultSigningPolicy.credentialThenBiometrics,
+      );
+      expect(saveEnabled(), isFalse);
+    },
+  );
+
   for (final reduced in [false, true]) {
     testWidgets(
       'signing body enters once and stays visible after updates reduced=$reduced',
@@ -458,34 +490,41 @@ void main() {
       }
     }
 
-    testWidgets('${platform.name} signing Unlock link is fenced during Save', (
-      tester,
-    ) async {
-      final disabled = VaultSigningSettings(
-        usesPassword: false,
-        biometricName: biometricName,
-        biometricEnabled: false,
-        biometricAvailable: true,
-        policy: VaultSigningPolicy.credential,
-      );
-      final (rig, _) = await mount(
-        tester,
-        settings: disabled,
-        platform: platform,
-      );
-      final pending = Completer<VaultSigningConfigurationOutcome>();
-      rig.vault.onConfigureSigningSettings = (_) => pending.future;
-      await open(tester);
-      await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
-      await tester.pump();
-      final link = vaultControl(VaultSemanticIds.settingsSigningUnlockMethod);
-      expect(tester.widget<Semantics>(link).properties.enabled, isFalse);
-      expect(find.text('Unlock method'), findsNothing);
-      pending.complete(VaultSigningConfigurationOutcome.cancelled);
-      await tester.pumpAndSettle();
-      expect(tester.widget<Semantics>(link).properties.enabled, isTrue);
-      expect(tester.takeException(), isNull);
-    });
+    testWidgets(
+      '${platform.name} unchanged Save leaves the Unlock link available',
+      (tester) async {
+        final disabled = VaultSigningSettings(
+          usesPassword: false,
+          biometricName: biometricName,
+          biometricEnabled: false,
+          biometricAvailable: true,
+          policy: VaultSigningPolicy.credential,
+        );
+        final (rig, _) = await mount(
+          tester,
+          settings: disabled,
+          platform: platform,
+        );
+        await open(tester);
+        expect(
+          tester
+              .widget<Semantics>(
+                vaultControl(VaultSemanticIds.settingsSigningSave),
+              )
+              .properties
+              .enabled,
+          isFalse,
+        );
+        expect(rig.vault.signingSettingsChanges, isEmpty);
+        final link = vaultControl(VaultSemanticIds.settingsSigningUnlockMethod);
+        expect(tester.widget<Semantics>(link).properties.enabled, isTrue);
+        await tester.ensureVisible(link);
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        expect(find.text('Unlock method'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets(
       '${platform.name} linked Unlock route retires with its wallet',
@@ -619,15 +658,14 @@ void main() {
                 of: row,
                 matching: find.text(settings.policyLabel),
               );
-              expect(value, findsOneWidget);
-              final text = tester.widget<Text>(value);
-              expect(text.style!.fontSize, 16);
-              expect(text.style!.height, closeTo(22 / 16, .001));
-              expect(text.maxLines, isNull);
-              expect(text.overflow, isNot(TextOverflow.ellipsis));
-              if (scale == 1) {
-                expect(tester.getSize(value).width, lessThanOrEqualTo(96));
-              }
+              expect(value, findsNothing);
+              expect(
+                find.descendant(
+                  of: row,
+                  matching: find.text('Ask before signing'),
+                ),
+                findsOneWidget,
+              );
               if (settings == _both &&
                   scale == 1 &&
                   direction == TextDirection.ltr) {
@@ -752,7 +790,7 @@ void main() {
           of: vaultControl(VaultSemanticIds.settingsSigning),
           matching: find.text('PIN'),
         ),
-        findsOneWidget,
+        findsNothing,
       );
     } finally {
       semantics.dispose();
@@ -795,7 +833,7 @@ void main() {
             of: vaultControl(VaultSemanticIds.settingsSigning),
             matching: find.text(cancelled ? 'PIN' : 'PIN, then Face ID'),
           ),
-          findsOneWidget,
+          findsNothing,
         );
       },
     );
@@ -860,7 +898,7 @@ void main() {
             of: row,
             matching: find.text(failed ? 'PIN' : 'PIN, then Face ID'),
           ),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.descendant(of: row, matching: find.text(ShellCopy.loading)),
@@ -924,8 +962,8 @@ void main() {
                 of: row,
                 matching: find.text(failed ? 'PIN' : 'PIN, then Face ID'),
               ),
-              findsOneWidget,
-              reason: 'Returning from a terminal Save must show the authoritative native policy without a user retry.',
+              findsNothing,
+              reason: 'Returning from a terminal Save keeps the parent row free of policy summaries.',
             );
           } else {
             await captureDesignSurface(
@@ -1269,7 +1307,7 @@ void main() {
         of: vaultControl(VaultSemanticIds.settingsSigning),
         matching: find.text('PIN'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(rig.vault.signingSettingsChanges, isEmpty);
   });

@@ -2,11 +2,14 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'vault_text_link.dart';
+
 import '../theme/app_theme.dart';
 import '../theme/theme.dart';
 import '../theme/vault_icons.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
+import '../theme/tokens.dart' show VaultColors, VaultRadius, VaultSpace;
 import '../motion/vault_motion.dart';
 import 'vault_components.dart';
 import 'vault_sheet.dart';
@@ -95,16 +98,16 @@ class _VaultButtonState extends State<VaultButton> {
     final disabledStates = <WidgetState>{WidgetState.disabled};
     final disabledForeground =
         inheritedStyle?.foregroundColor?.resolve(disabledStates) ??
-        (dark ? AppColors.darkBody : AppColors.lightBody);
+        (dark ? VaultColors.dark.ink : VaultColors.light.ink);
     final disabledBackground =
         inheritedStyle?.backgroundColor?.resolve(disabledStates) ??
         context.raisedSurface;
     final primaryForeground = dark
-        ? AppColors.darkGround
-        : AppColors.lightRaised;
+        ? VaultColors.dark.canvas
+        : VaultColors.light.surfaceSunken;
     final primaryPressedForeground = dark
-        ? AppColors.lightGround
-        : AppColors.lightRaised;
+        ? VaultColors.light.canvas
+        : VaultColors.light.surfaceSunken;
     final subtleStroke = BorderSide(
       color: Colors.white.withValues(alpha: .10),
       width: 1.5,
@@ -125,7 +128,7 @@ class _VaultButtonState extends State<VaultButton> {
               return disabledBackground;
             }
             if (states.contains(WidgetState.pressed)) {
-              return AppColors.primaryPressed;
+              return VaultColors.light.primaryPressed;
             }
             return scheme.primary;
           }),
@@ -140,11 +143,11 @@ class _VaultButtonState extends State<VaultButton> {
           }),
         );
     final secondaryBackground = dark
-        ? AppColors.darkRaised
-        : AppColors.lightBase;
+        ? VaultColors.dark.surfaceSunken
+        : VaultColors.light.surface;
     final secondaryPressed = dark
-        ? AppColors.darkSecondaryPressed
-        : AppColors.lightRaised;
+        ? VaultColors.dark.surfacePressed
+        : VaultColors.light.surfaceSunken;
     final secondaryStyle =
         FilledButton.styleFrom(
           minimumSize: const Size.fromHeight(VaultSizing.primaryAction),
@@ -164,8 +167,8 @@ class _VaultButtonState extends State<VaultButton> {
         );
     final destructiveStyle =
         FilledButton.styleFrom(
-          backgroundColor: AppColors.destructiveButton,
-          foregroundColor: AppColors.onDestructiveButton,
+          backgroundColor: VaultColors.destructiveButtonFill,
+          foregroundColor: VaultColors.onDestructiveButton,
           disabledBackgroundColor: disabledBackground,
           disabledForegroundColor: disabledForeground,
           side: BorderSide(
@@ -179,9 +182,9 @@ class _VaultButtonState extends State<VaultButton> {
               return disabledBackground;
             }
             if (states.contains(WidgetState.pressed)) {
-              return AppColors.destructiveButtonPressed;
+              return VaultColors.destructiveButtonPressedFill;
             }
-            return AppColors.destructiveButton;
+            return VaultColors.destructiveButtonFill;
           }),
         );
     final style = switch (widget.kind) {
@@ -236,7 +239,7 @@ class _VaultButtonState extends State<VaultButton> {
     return VaultFocusRing(
       enabled: action != null,
       color: widget.kind == VaultButtonKind.destructive && !dark
-          ? AppColors.destructiveFocusLight
+          ? VaultColors.destructiveFocus
           : null,
       child: VaultIdentifiedSemantics(
         identifier: widget.semanticsIdentifier,
@@ -392,8 +395,8 @@ Future<T?> showVaultDetailsSheet<T>(
   ),
 );
 
-/// One support entry and floating sheet; the header owns its only Close.
-class VaultSupportDetails extends StatelessWidget {
+/// One support entry: inline in a sheet, a details sheet from a page.
+class VaultSupportDetails extends StatefulWidget {
   const VaultSupportDetails({
     super.key,
     required this.details,
@@ -405,6 +408,13 @@ class VaultSupportDetails extends StatelessWidget {
   /// The observer used by the screen owner to retire this exact sheet route.
   final ValueChanged<ModalRoute<void>?>? onRouteChanged;
 
+  @override
+  State<VaultSupportDetails> createState() => _VaultSupportDetailsState();
+}
+
+class _VaultSupportDetailsState extends State<VaultSupportDetails> {
+  bool _expanded = false;
+
   Future<void> _open(BuildContext context) async {
     try {
       await showVaultDetailsSheet<void>(
@@ -412,42 +422,113 @@ class VaultSupportDetails extends StatelessWidget {
         title: ScreenCopy.detailsForSupport,
         child: Builder(
           builder: (sheetContext) {
-            onRouteChanged?.call(ModalRoute.of<void>(sheetContext));
-            return details;
+            widget.onRouteChanged?.call(ModalRoute.of<void>(sheetContext));
+            return widget.details;
           },
         ),
       );
     } finally {
-      onRouteChanged?.call(null);
+      widget.onRouteChanged?.call(null);
     }
   }
 
   @override
-  Widget build(BuildContext context) => VaultIdentifiedSemantics(
-    identifier: VaultSemanticIds.reviewSupportDetails,
-    child: TextButton(
-      onPressed: () => _open(context),
-      style: TextButton.styleFrom(
-        minimumSize: const Size(0, 44),
-        foregroundColor: context.colors.ink,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Flexible(
-            child: Text(
-              ScreenCopy.detailsForSupport,
-              textAlign: TextAlign.center,
-              style: context.type.callout.copyWith(fontWeight: FontWeight.w600),
+  Widget build(BuildContext context) {
+    final inline = VaultSheetScope.contains(context);
+    final link = VaultIdentifiedSemantics(
+      identifier: VaultSemanticIds.reviewSupportDetails,
+      child: MergeSemantics(
+        child: Semantics(
+          expanded: inline ? _expanded : null,
+          child: VaultTextLink(
+            onPressed: inline
+                ? () => setState(() => _expanded = !_expanded)
+                : () => _open(context),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              foregroundColor: context.colors.ink,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    ScreenCopy.detailsForSupport,
+                    textAlign: TextAlign.center,
+                    style: context.type.textLink,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                // In a sheet the details open in place: down when closed,
+                // up when open. From a page it opens another sheet: right.
+                // Optical alignment: the centered glyph sits on the cap
+                // middle; move it down to the lowercase middle of the label.
+                Transform.translate(
+                  offset: const Offset(0, 1.5),
+                  child: AnimatedRotation(
+                    turns: !inline ? 0 : (_expanded ? 0.75 : 0.25),
+                    duration: VaultMotion.reduced(context)
+                        ? Duration.zero
+                        : VaultMotion.base,
+                    curve: VaultMotion.easeOut,
+                    child: const Icon(VaultIcons.chevronRight, size: 18),
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 4),
-          const Icon(VaultIcons.chevronRight, size: 18),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+    if (!inline) return link;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        link,
+        TweenAnimationBuilder<double>(
+          tween: Tween(end: _expanded ? 1 : 0),
+          duration: VaultMotion.reduced(context)
+              ? Duration.zero
+              : VaultMotion.base,
+          curve: VaultMotion.easeOut,
+          builder: (context, reveal, box) => reveal == 0
+              ? const SizedBox(width: double.infinity)
+              : ClipRect(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    heightFactor: reveal,
+                    child: Opacity(
+                      opacity: reveal,
+                      child: SizedBox(width: double.infinity, child: box),
+                    ),
+                  ),
+                ),
+          child: Padding(
+            padding: const EdgeInsets.only(top: VaultSpace.sm),
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: context.colors.surfaceSunken,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(VaultRadius.row),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(VaultSpace.md),
+                child: DefaultTextStyle.merge(
+                  style: context.type.callout.copyWith(
+                    color: context.colors.inkSecondary,
+                  ),
+                  child: widget.details,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// Keeps the support link 16 points above the task's action stack.
@@ -739,7 +820,7 @@ class VaultListRow extends StatelessWidget {
                   destructive &&
                       focused &&
                       Theme.of(context).brightness == Brightness.dark
-                  ? AppColors.onDestructiveButton
+                  ? VaultColors.onDestructiveButton
                   : context.plumForeground;
               final labelText = Text(
                 label,
@@ -911,12 +992,12 @@ class _VaultChevron extends StatelessWidget {
   const _VaultChevron();
 
   @override
-  Widget build(BuildContext context) => const ExcludeSemantics(
+  Widget build(BuildContext context) => ExcludeSemantics(
     child: VaultIcon(
       VaultGlyph.chevronRight,
-      key: ValueKey('vault-chevron'),
+      key: const ValueKey('vault-chevron'),
       size: 16,
-      color: AppColors.lightControlOutline,
+      color: VaultColors.light.inkTertiary,
     ),
   );
 }

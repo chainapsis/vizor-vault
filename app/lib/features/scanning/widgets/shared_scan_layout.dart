@@ -4,6 +4,8 @@ import 'dart:ui' as ui show ImageFilter;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/widgets/vault_circular_button.dart';
+
 import '../../../core/design/theme/app_theme.dart';
 import 'qr_camera.dart';
 import '../../../core/copy/controller_messages.dart';
@@ -261,11 +263,11 @@ class SharedScanPresentation extends StatelessWidget {
                                     maxHeight: bounds.maxHeight,
                                     camera: cameraReady
                                         ? camera
-                                        : const ColoredBox(
-                                            key: ValueKey(
+                                        : ColoredBox(
+                                            key: const ValueKey(
                                               'scan-entry-camera-placeholder',
                                             ),
-                                            color: AppColors.darkGround,
+                                            color: VaultColors.dark.canvas,
                                           ),
                                     message: message,
                                     contextLabel: contextLabel,
@@ -577,7 +579,7 @@ class SharedScanViewport extends StatelessWidget {
           children: [
             ColoredBox(
               key: const ValueKey('shared-scan-black-backing'),
-              color: fullScreen ? Colors.black : AppColors.darkBase,
+              color: fullScreen ? Colors.black : VaultColors.dark.surface,
             ),
             ExcludeSemantics(child: ExcludeFocus(child: camera)),
             if (!fullScreen)
@@ -587,12 +589,12 @@ class SharedScanViewport extends StatelessWidget {
             if (completionVisual case final visual?)
               ColoredBox(
                 key: const ValueKey('scan-completion-dim'),
-                color: (fullScreen ? Colors.black : AppColors.lightHeading)
+                color: (fullScreen ? Colors.black : VaultColors.light.ink)
                     .withValues(alpha: .6 * visual.backdropProgress),
               ),
             if (completionVisual == null && verifying)
               const IgnorePointer(
-                child: ColoredBox(color: AppColors.cameraBusyShade),
+                child: ColoredBox(color: VaultColors.cameraVerifyingScrim),
               ),
             if (connectionOnline)
               Positioned(
@@ -637,7 +639,7 @@ class SharedScanViewport extends StatelessWidget {
                             !fullScreen &&
                                 completionVisual == null &&
                                 (mutedCorners || verifying)
-                            ? AppColors.lightControlOutline
+                            ? VaultColors.light.inkTertiary
                             : Colors.white,
                       ),
                     ),
@@ -799,16 +801,8 @@ class SharedScanViewport extends StatelessWidget {
             if (closeControl != null)
               Positioned(
                 top: controlsTop,
-                left: fullScreen
-                    ? window.left
-                    : width < 340
-                    ? 76
-                    : 90,
-                right: fullScreen
-                    ? width - window.right
-                    : width < 340
-                    ? 76
-                    : 90,
+                left: window.left,
+                right: width - window.right,
                 child: motion.footer(
                   Center(
                     child: IconTheme(
@@ -821,12 +815,10 @@ class SharedScanViewport extends StatelessWidget {
                             ),
                           ),
                         ),
-                        child: fullScreen
-                            ? SizedBox(
-                                width: window.width,
-                                child: closeControl!,
-                              )
-                            : closeControl!,
+                        child: SizedBox(
+                          width: window.width,
+                          child: closeControl!,
+                        ),
                       ),
                     ),
                   ),
@@ -1364,27 +1356,22 @@ class _ScanCloseControl extends StatelessWidget {
     onTap: onPressed,
     excludeSemantics: true,
     child: showCancelPill
-        ? Tooltip(
-            message: label,
-            excludeFromSemantics: true,
-            child: TextButton(
+        ? Theme(
+            data: buildAppTheme(
+              Brightness.dark,
+              platform: Theme.of(context).platform,
+            ),
+            child: foundation.VaultButton(
+              label: ScreenCopy.cancel,
               onPressed: onPressed,
-              style: TextButton.styleFrom(
-                minimumSize: const Size(96, 52),
-                backgroundColor: Colors.white,
-                foregroundColor: Colors.black,
-                disabledBackgroundColor: Colors.white24,
-                disabledForegroundColor: Colors.white,
-                shape: const StadiumBorder(),
-                textStyle: context.type.headline,
-              ),
-              child: const Text(ScreenCopy.cancel),
             ),
           )
         : IconButton(
-            tooltip: label,
             onPressed: onPressed,
-            icon: Opacity(opacity: onPressed == null ? .38 : 1, child: icon),
+            icon: VaultCircularButton(
+              targetSize: 44,
+              child: Opacity(opacity: onPressed == null ? .38 : 1, child: icon),
+            ),
             style: IconButton.styleFrom(
               foregroundColor: foreground,
               padding: EdgeInsets.zero,

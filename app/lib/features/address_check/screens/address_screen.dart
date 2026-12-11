@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/vault_identity.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -25,8 +27,8 @@ import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
-import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/tokens.dart';
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -156,17 +158,6 @@ class AddressScreen extends StatelessWidget {
                                             ? walletName
                                             : null,
                                       ),
-                                      const SizedBox(height: 12),
-                                      VaultSurface(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: VaultSpacing.md,
-                                        ),
-                                        child: VaultDetailsRow(
-                                          label:
-                                              ScreenCopy.addressCheckConfirms,
-                                          child: Text(_details(result)),
-                                        ),
-                                      ),
                                     ] else ...[
                                       _AddressCheckingCard(
                                         height: math.min(
@@ -269,15 +260,6 @@ class _AddressOutcome extends StatelessWidget {
                     address: value.address,
                     kind: _addressKindLabel(value),
                   ),
-                  const SizedBox(height: 12),
-                  VaultListRow(
-                    label: ScreenCopy.addressCheckConfirms,
-                    onTap: () => showVaultDetailsSheet<void>(
-                      context,
-                      title: ScreenCopy.addressCheckConfirms,
-                      child: Text(_details(value)),
-                    ),
-                  ),
                   if (message != null) ...[
                     const SizedBox(height: 16),
                     Text(controllerMessageText(message!)),
@@ -353,7 +335,7 @@ class _AddressCheckingCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     height: height,
     decoration: BoxDecoration(
-      color: AppColors.darkBase,
+      color: VaultColors.dark.surface,
       borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
     ),
     padding: const EdgeInsets.all(VaultSpacing.lg),
@@ -364,7 +346,7 @@ class _AddressCheckingCard extends StatelessWidget {
           ScreenCopy.verifyingReceiveAddress,
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodyLarge
-              ?.copyWith(color: AppColors.darkBody),
+              ?.copyWith(color: VaultColors.dark.ink),
         ),
       ],
     ),
@@ -539,21 +521,6 @@ bool _shieldedOwnershipUnconfirmed(AddressVerification result) =>
     result.receiverMask == 1 &&
     result.orchardState == AddressComponentState.foreign;
 
-String _details(AddressVerification result) {
-  final base =
-      result.verdict == AddressVerdict.ownedReceive ||
-          result.verdict == AddressVerdict.ownedChange ||
-          result.verdict == AddressVerdict.ownedMixed
-      ? ScreenCopy.addressCheckedWhole
-      : ScreenCopy.addressNotCheckedWhole;
-  final searched =
-      result.transparentState == AddressComponentState.notFoundInWindow &&
-          result.searchLimit == 256
-      ? ScreenCopy.addressSearchWindow
-      : '';
-  return '$base$searched${ScreenCopy.addressCheckLimit}';
-}
-
 String _addressKindLabel(AddressVerification result) => switch (result.kind) {
   AddressKind.ua when result.receiverMask & ~0x05 == 0 =>
     ScreenCopy.addressResultShielded,
@@ -587,12 +554,18 @@ class _AddressWell extends StatelessWidget {
           Padding(padding: const EdgeInsets.all(16), child: text),
           DetailRow(
             label: ScreenCopy.addressResultType,
+            textStyle: context.type.callout,
             value: kind,
             valueLeading: shielded == null
                 ? null
                 : PoolIcon(shielded: shielded!),
           ),
-          DetailRow(label: ScreenCopy.addressResultWallet, value: owner),
+          DetailRow(
+            label: ScreenCopy.addressResultWallet,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            textStyle: context.type.callout,
+            valueContent: VaultIdentityValue(fallbackName: owner),
+          ),
         ],
       );
     }

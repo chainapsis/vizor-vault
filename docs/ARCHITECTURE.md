@@ -380,8 +380,11 @@ storage, OS biometrics, wake ownership and actual terminal cleanup. A checksum
 failure consumes the token and erases both drafts; Start over opens fresh empty
 input with a new operation/token. Accepted submission retires Dart buffers before
 awaiting native and keeps constant public paint until the existing setup terminal
-reaches Home or failure. Background, capture or the global cover retires local
-input immediately and cancels the exact parent. A screenshot interrupts with
+reaches Home or failure. A transient OS cover conceals the same local input and
+keeps its exact parent/capability, including a capability whose original begin
+reply arrives while covered. It does not mint another token or reset a deadline.
+Actual background, screen-off, Lock, capture or detach retires local input
+immediately and cancels the exact parent. A screenshot interrupts with
 `vault_screenshot_taken`, which does not claim words were captured; there is no
 secret-progress RPC, route presentation ticket or render ACK.
 See [Security](SECURITY.md#flutter-recovery-word-entry) for accepted framework
@@ -423,7 +426,7 @@ exactly one closed alternative:
 - `status:failed,code:invalidRequest|denied|staleRead|busy|inactive|capture|
   exposure|expired|unavailable|cleanupUncertain`.
 - `status:ended,reason:closed|cancelled|continued|interrupted|capture|exposure|
-  expired,cleanup:settled|uncertain`; continued is setup-only. Preserve a
+  expired|suspended,cleanup:settled|uncertain`; continued and suspended are setup-only. Preserve a
   specific exposure cause together with uncertain cleanup.
 
 Register one pending observation before consume, without awaiting it. FIFO
@@ -475,11 +478,12 @@ native/signing gates remain cutover requirements, not host-test claims.
 
 Q uses W's accepted display-word/residue exception. Recovery input uses its
 separate boundary above; extra-word entry is a separate cutover.
-Native/Rust owns the exact create draft, RNG/exclusions, challenge generation,
+Native/Rust owns the exact create draft, RNG, stable per-position choice sets, challenge generation,
 slot verification, three shared mistakes across 24 rounds, completion proof
 and erase. Flutter owns presentation, feedback and reference retirement.
 The shared closed contracts are fixtures/app/quiz_display_v1.json and
-fixtures/app/setup_display_advance_v1.json. word_display_v1.json is unchanged.
+fixtures/app/setup_display_advance_v1.json. word_display_v1.json also defines
+the setup-only suspended terminal.
 
 Retire W synchronously and call wordDisplay.setup.advance with its exact
 wordsReady tuple. Native transfers the existing setup parent's idle/wake hold
@@ -494,7 +498,12 @@ Only one coordinator may then invoke continueSetupFlow(action:beginQuiz)
 with the existing fresh credential child. Native consumes that settled fact
 and rechecks the same parent and safe state before returning quizReady.
 Remove beginQuiz from the general public continueBackup entry. Failed
-beginQuiz cancels the parent; never replay W or a lost/ambiguous action.
+beginQuiz cancels the parent except a definitive `vault_inactive` transient
+refusal, which keeps the same parent for `resumeDisplay`. Never replay a lost
+or ambiguous answer/action. W close's first accepted continued versus suspended
+cause linearizes their race. A settled continued receipt remains continued;
+suspension before acceptance makes old advance stale. A suspended handoff gap
+that has not begun Q resumes at a fresh wordsReady revision.
 
 All new messages use the same /secret StandardMethodCodec and 4096-byte
 pre-decode request/reply cap, including failures. B is exactly
@@ -557,10 +566,26 @@ termination. Do not derive cleanup from a parent receipt callback, which would
 create a cycle. Uncertain cleanup keeps the fence without losing quizEnd.
 Normal terminal advance ends the Q scope, not the still-pending setup observer.
 
-The same parent's Q scope answers privacyReady unsafe and owns the uninterrupted
+The same parent's exposed Q scope answers privacyReady unsafe and owns the
 idle/wake hold throughout W release, open reads, feedback and between rounds.
-Every cover/inactive/pause/stop/screen-off/detach interrupts it even if Dart is
-stalled; creation is cancelled on both platforms and restart uses new words.
+Transient OS cover suspends this presentation, erases native/Dart display
+payloads and selections and releases idle/wake holds, retaining the exact parent.
+Once old read/answer/advance exchanges drain, public
+`continueSetupFlow {version:1,id,generation,revision,action:resumeDisplay}` accepts
+the last known revision from that suspension through the current revision.
+It issues one fresh wordsReady/quizReady/backupConfirmed/backupExhausted snapshot
+without waiting for the later visual readiness acknowledgement. Only the same
+live parent may resume; an earlier suspension's tuple cannot refresh again.
+The new quiz read is not exposed until the ordinary cover release and safe
+foreground (including Android window focus), then obtains a fresh one-use
+borrow. A native accepted answer already changed Rust exactly once; resume
+refreshes that result and never replays choose. Rust's native-only quiz-resume
+packet uses outcome 5 and increments the exact challenge generation without
+changing position, tries or original draft deadline. Retry and resume reshuffle
+the same five distinct options, including distinct initials, for each position.
+Exhausted/complete state cannot become an active challenge through resume.
+Actual background/stop, screen-off, Lock, capture and detach still retire setup
+even if Dart is stalled; those cases restart with new words.
 iOS screenshot classification uses Q scope active and global cover not
 concealing it, including gaps, with its exposure latch retained until the
 existing global public-return privacyReady epoch. No per-screen ACK is added.
@@ -727,8 +752,9 @@ receipts and faults. The registry's pending mask does not attest camera or
 callback drain. Both bridges bind address, reveal, signing, unified scan,
 credential and setup work to their actual native owner. Captured credentials
 and their retained parent capabilities have separate exact registrations.
-Setup reports its private entry/display/quiz and retained public checkpoints
-before advancing. Empty-store bootstrap cleanup runs while the physical root
+Setup and its restore-input capability use retained setup registrations across
+transient cover; actual display borrows retain separate non-retainable reveal
+registrations. Actual background/Lock retire both. Empty-store bootstrap cleanup runs while the physical root
 remains exclusive, before the new setup registration is admitted. Pending
 account/phrase authorization uses a retained credential parent, which enters
 a private phase before publishing the authorized disclosure; actual word

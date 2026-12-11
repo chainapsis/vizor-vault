@@ -12,6 +12,7 @@ import io.flutter.embedding.android.FlutterView
 /** Public synthetic input through the real Flutter editor; no native session,
  * token, storage authority, channel response or render receipt is injected. */
 internal class RecoveryInputUi(private val actor: Instrumentation, private val activity: Activity) {
+    private var lastSubmitOrdinals: Pair<Int, Int>? = null
     init { CredentialUi(actor) } // Reuse the existing AX service flags.
     fun isVisible() = node("vault.recovery.input.screen") != null
     fun isComplete() = label("All 24 words entered.") != null
@@ -25,13 +26,19 @@ internal class RecoveryInputUi(private val actor: Instrumentation, private val a
         await { isComplete() || currentPosition() == before + 1 }
     }
     fun submitWord() {
-        val before = currentPosition()
+        val before = awaitPosition()
         actor.runOnMainSync {
             val flutter = descendants(activity.window.decorView).filterIsInstance<FlutterView>().single()
             val connection = checkNotNull(flutter.onCreateInputConnection(EditorInfo()))
             check(connection.performEditorAction(EditorInfo.IME_ACTION_NEXT))
         }
-        await { isComplete() || currentPosition() != before || label("Choose a matching word or keep typing.") != null }
+        await {
+            val complete = isComplete()
+            val observed = currentPosition()
+            val ready = complete || observed == before + 1 || label("Choose a matching word or keep typing.") != null
+            if (ready) lastSubmitOrdinals = before to observed
+            ready
+        }
     }
     fun awaitVisible() = await { isVisible() }
     fun focus() = click("vault.recovery.input.word")
@@ -64,10 +71,15 @@ internal class RecoveryInputUi(private val actor: Instrumentation, private val a
     }
     fun enterWord(value: String) {
         check(!isComplete())
-        val before = currentPosition()
+        val before = awaitPosition()
         typePrefix(value)
         submitWord()
-        check(isComplete() || currentPosition() == before + 1)
+        val complete = isComplete()
+        val after = currentPosition()
+        check(complete || after == before + 1) {
+            "Public restoration ordinals: before=$before, after=$after, " +
+                "submit=$lastSubmitOrdinals, complete=$complete"
+        }
     }
     fun continueRestore() { await { isComplete() }; click("vault.recovery.input.continue") }
     fun restart() { await { invalidWords() }; click("vault.recovery.input.restart"); await { atPosition(1) && !invalidWords() } }
@@ -97,6 +109,12 @@ internal class RecoveryInputUi(private val actor: Instrumentation, private val a
                 AccessibilityNodeInfo.ACTION_PASTE, AccessibilityNodeInfo.ACTION_SET_SELECTION) }
     }
     private fun label(value: String) = find { it.contentDescription?.toString() == value || it.text?.toString() == value }
+    private fun awaitPosition(): Int {
+        // The screen can precede its token-bound editor; missing AX evidence is not word zero.
+        var observed = 0
+        await { observed = currentPosition(); observed in 1..24 }
+        return observed
+    }
     private fun currentPosition(): Int {
         val pattern = Regex("Word ([0-9]{1,2}) of 24")
         val item = find { pattern.matches(it.contentDescription?.toString().orEmpty()) ||

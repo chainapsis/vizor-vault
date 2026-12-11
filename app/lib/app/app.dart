@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../core/design/widgets/keyboard_toolbar.dart';
+import '../core/design/widgets/vault_identity.dart';
 import '../core/design/widgets/step_progress.dart';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -211,7 +212,6 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
             title: ShellCopy.screenshotBlockedTitle,
             detail: ShellCopy.screenshotBlockedBody,
             noticeIcon: VaultIcons.screenshotOff,
-            showNoticeHeader: false,
             onClose: onClose,
           ),
         ),
@@ -314,37 +314,41 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       scrollBehavior: const VaultScrollBehavior(),
       builder: (context, child) => ListenableBuilder(
         listenable: Listenable.merge([_appController, _credentials]),
-        builder: (context, _) => AppPrivacyHost(
-          privacy: _privacy,
-          lockFailure: _appController.privacyLockFailure,
-          preparingExplicitLock:
-              _appController.preparingExplicitLock &&
-              !_credentials.hasOpaquePresentation,
-          explicitLockFrameKey: ObjectKey(_explicitLockFrame),
-          onExplicitLockPresented: () {
-            final frame = _explicitLockFrame;
-            if (frame != null && !frame.isCompleted) frame.complete();
-          },
-          retrying: _appController.failureRetryChecking,
-          retryFailed: _appController.failureRetryFailed,
-          onRetry: _appController.canRetryFailure
-              ? _appController.retryFailure
-              : null,
-          child: VaultKeyboardToolbar(
-            child: SetupProgressScope(
-              listenable: _appController,
-              shouldReset: () => _appController.stage == AppStage.welcome,
-              builder: (context) => CredentialRoutePresenter(
-                credentials: _credentials,
-                destinationIdentity: (
-                  _appController.walletPresentationEpoch,
-                  _appController.stage,
-                  _appController.section,
-                  _appController.requests.phase,
-                  _appController.accountDisplay,
-                  _appController.setupFlow.publicFrame,
+        builder: (context, _) => VaultIdentityScope(
+          name: _appController.homeWalletName,
+          shortId: _appController.walletDisplayIdentity?.shortId,
+          child: AppPrivacyHost(
+            privacy: _privacy,
+            lockFailure: _appController.privacyLockFailure,
+            preparingExplicitLock:
+                _appController.preparingExplicitLock &&
+                !_credentials.hasOpaquePresentation,
+            explicitLockFrameKey: ObjectKey(_explicitLockFrame),
+            onExplicitLockPresented: () {
+              final frame = _explicitLockFrame;
+              if (frame != null && !frame.isCompleted) frame.complete();
+            },
+            retrying: _appController.failureRetryChecking,
+            retryFailed: _appController.failureRetryFailed,
+            onRetry: _appController.canRetryFailure
+                ? _appController.retryFailure
+                : null,
+            child: VaultKeyboardToolbar(
+              child: SetupProgressScope(
+                listenable: _appController,
+                shouldReset: () => _appController.stage == AppStage.welcome,
+                builder: (context) => CredentialRoutePresenter(
+                  credentials: _credentials,
+                  destinationIdentity: (
+                    _appController.walletPresentationEpoch,
+                    _appController.stage,
+                    _appController.section,
+                    _appController.requests.phase,
+                    _appController.accountDisplay,
+                    _appController.setupFlow.publicFrame,
+                  ),
+                  child: child!,
                 ),
-                child: child!,
               ),
             ),
           ),

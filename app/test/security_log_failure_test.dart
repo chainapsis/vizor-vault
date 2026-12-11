@@ -21,8 +21,10 @@ import 'support/vault_semantic_finders.dart';
 
 final class FailingLog implements SecurityLogClient {
   bool failRead = false;
+  int reads = 0;
   @override
   Future<List<SecurityLogEvent>> read(String session) async {
+    reads++;
     if (failRead) throw const NativeFailure('vault_unavailable');
     return [];
   }
@@ -99,6 +101,26 @@ void main() {
     expect(captureCalls, reads + 1);
   }
 
+  testWidgets('opening failure keeps the log error and existing retry', (
+    tester,
+  ) async {
+    await mount(tester, FailingLog());
+    failCapture = true;
+    await tapLog(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Security log couldn’t be loaded'), findsOneWidget);
+    expect(find.text('Not available in this vault'), findsNothing);
+    expect(find.text('Try again'), findsOneWidget);
+    final reads = captureCalls;
+    failCapture = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(captureCalls, reads + 1);
+    expect(find.text('No events yet.'), findsOneWidget);
+    expect(find.text('Security log couldn’t be loaded'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('log error closes to Settings and retries the same scoped read', (
     tester,
   ) async {
@@ -129,22 +151,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Settings explains a failed Security log summary read', (
-    tester,
-  ) async {
-    await mount(tester, FailingLog()..failRead = true);
-    await tester.ensureVisible(find.text('Security log'));
-    expect(
-      find.descendant(
-        of: vaultControl(VaultSemanticIds.settingsSecurityLog),
-        matching: find.text(ShellCopy.couldnTLoadTapToRetry),
-      ),
-      findsOneWidget,
-    );
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'Settings has no eager log preview and opening shows read errors',
+    (tester) async {
+      final log = FailingLog()..failRead = true;
+      await mount(tester, log);
+      expect(log.reads, 0);
+      await tester.ensureVisible(find.text('Security log'));
+      expect(
+        find.descendant(
+          of: vaultControl(VaultSemanticIds.settingsSecurityLog),
+          matching: find.text(ShellCopy.couldnTLoadTapToRetry),
+        ),
+        findsNothing,
+      );
+      await tapLog(tester);
+      await tester.pumpAndSettle();
+      expect(log.reads, 1);
+      expect(find.text('Security log couldn’t be loaded'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('Settings explains a failed Security log opening', (
+  testWidgets('opening errors stay on the existing Security log error screen', (
     tester,
   ) async {
     await mount(tester, FailingLog());
@@ -156,8 +186,11 @@ void main() {
         of: vaultControl(VaultSemanticIds.settingsSecurityLog),
         matching: find.text(ShellCopy.couldnTLoadTapToRetry),
       ),
-      findsOneWidget,
+      findsNothing,
     );
+    expect(find.text('Security log couldn’t be loaded'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+    expect(find.text('Not available in this vault'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -168,28 +201,21 @@ void main() {
         final log = FailingLog()..failRead = !openingFailure;
         await mount(tester, log);
         final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
-        if (openingFailure) {
-          failCapture = true;
-          await tapLog(tester);
-          await tester.pumpAndSettle();
-        }
-        expect(
-          find.descendant(
-            of: row,
-            matching: find.text(ShellCopy.couldnTLoadTapToRetry),
-          ),
-          findsOneWidget,
-        );
+        failCapture = openingFailure;
+        await tapLog(tester);
+        await tester.pumpAndSettle();
+        expect(find.text('Security log couldn’t be loaded'), findsOneWidget);
+        expect(find.text('Try again'), findsOneWidget);
         log.failRead = false;
         failCapture = false;
-        await tapLog(tester);
+        await tester.tap(find.text('Try again'));
         await tester.pumpAndSettle();
         expect(find.text('No events yet.'), findsOneWidget);
         await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         await tester.pumpAndSettle();
         expect(
           find.descendant(of: row, matching: find.text('0 events')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.descendant(
@@ -222,6 +248,8 @@ void main() {
       ),
       findsNothing,
     );
+    expect(find.text('Security log couldn’t be loaded'), findsNothing);
+    expect(find.text('Try again'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

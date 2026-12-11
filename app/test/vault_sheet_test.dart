@@ -19,6 +19,48 @@ Finder sheetSurface() => find.descendant(
 
 void main() {
   testWidgets(
+    'sheet Close keeps its spoken name without a long-press tooltip',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: VaultFloatingSheet(
+                maxHeight: 500,
+                child: VaultSheetContents(
+                  title: 'Public details',
+                  onClose: () {},
+                  child: const Text('Public fixture'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final close = vaultControl(VaultSemanticIds.actionClose);
+        final spoken = find.bySemanticsLabel('Close');
+        expect(spoken, findsOneWidget);
+        expect(
+          tester
+              .getSemantics(spoken)
+              .getSemanticsData()
+              .flagsCollection
+              .isButton,
+          isTrue,
+        );
+        final pointer = await tester.startGesture(tester.getCenter(close));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(Tooltip), findsNothing);
+        expect(find.bySemanticsLabel('Close'), findsOneWidget);
+        await pointer.cancel();
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+  testWidgets(
     'keyboard scroll-mode changes preserve a public draft and focus',
     (t) async {
       t.view.physicalSize = const Size(320, 568);
@@ -203,18 +245,18 @@ void main() {
       );
       expect(title.top, frame.top + 32);
       expect(body.top - title.bottom, 16);
-      expect(circle.top, frame.top + 15.5);
-      expect(circle.size, const Size.square(32));
+      expect(circle.center, close.center);
+      expect(circle.size, const Size.square(40));
       expect(close.size, const Size.square(48));
       if (direction == TextDirection.ltr) {
         expect(title.left, frame.left + 16);
         expect(close.right, frame.right - 8);
-        expect(circle.right, frame.right - 16);
+        expect(circle.right, frame.right - 12);
         expect(title.right, lessThanOrEqualTo(close.left - 8));
       } else {
         expect(title.right, frame.right - 16);
         expect(close.left, frame.left + 8);
-        expect(circle.left, frame.left + 16);
+        expect(circle.left, frame.left + 12);
         expect(title.left, greaterThanOrEqualTo(close.right + 8));
       }
       expect(t.takeException(), isNull);

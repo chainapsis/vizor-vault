@@ -17,6 +17,7 @@ import '../features/account/native/account_client.dart';
 import '../features/wallet/state/account_display_name_controller.dart';
 import '../features/wallet/native/account_avatar_client.dart';
 import '../core/wallet/wallet_selection_controller.dart';
+import '../core/wallet/wallet_display_identity.dart';
 import '../features/wallet/state/account_avatar_controller.dart';
 import '../features/address_check/native/address_check_client.dart';
 import '../features/scanning/native/camera_permission_client.dart';
@@ -184,6 +185,7 @@ class _RetirementAttempt {
   _RetirementAttempt(this.id);
   final String id;
   RetirementStatus? receipt;
+  bool launchRefused = false;
   bool selectionRetired = false;
   bool backgrounded = false;
   Completer<RetirementStatus>? pending;
@@ -760,13 +762,9 @@ class AppController extends ChangeNotifier {
         : const CredentialSigningHeader.request();
     return CredentialContext(
       flow,
-      hiddenVault: hasPassphraseWallet,
       vault: number == null || !hasViewingContext
           ? null
-          : CredentialVaultLabel(
-              accountDisplayName.customLabel ?? 'Vault $number',
-              number,
-            ),
+          : CredentialVaultLabel(homeWalletName, number),
       signing: flow == CredentialFlow.signing ? header : null,
       resultPresentation: switch (flow) {
         CredentialFlow.unlock => entry?.presentation.future,
@@ -904,7 +902,7 @@ class AppController extends ChangeNotifier {
       _settingsNamePresentation = null;
       accountAvatars.invalidate(preservePresentation: ownsTransition);
       if (!ownsTransition) {
-        _hiddenBaseProfile = null;
+        _returnVaultName = null;
         _invalidateAccountName();
         _clearHomePresentation();
         final owner = _privateOwner.current;
@@ -1433,13 +1431,16 @@ class AppController extends ChangeNotifier {
   var _accountNameEpoch = 0;
   int? _presentationRefreshEpoch;
   var _accountNameAvailable = false;
-  ({String name, AccountAvatar? avatar})? _hiddenBaseProfile;
+  String? _returnVaultName;
   var _homePresentationSettled = false;
   ({AccountDisplayName name, int networkEpoch})? _settingsNamePresentation;
   bool connectionIntroductionPending = false;
   var _disposed = false;
   var _active = true;
   bool _foregroundReadPending = false;
+  // A real foreground whose route could not refresh. Only that route's exit
+  // drains it; a later transient resume never replays it.
+  bool _foregroundReadDeferred = false;
   int _seenSigningReadSerial = 0;
   int _seenBiometricPolicyChangeSerial = 0;
   Completer<void>? _resume;
@@ -1486,6 +1487,8 @@ class AppController extends ChangeNotifier {
 
   bool get hasPassphraseWallet =>
       _walletContext == WalletContextKind.passphrase;
+  Object get walletDisplayContextToken =>
+      (walletPresentationEpoch, _walletIdentity);
   bool get hasViewingContext => _walletContext != WalletContextKind.unavailable;
   bool get canManagePassphraseWallet =>
       !busy &&
@@ -1494,17 +1497,37 @@ class AppController extends ChangeNotifier {
       stage == AppStage.shell &&
       !addresses.hasOwner &&
       _walletContext != WalletContextKind.unavailable;
-  AccountAvatar? get accountAvatar => accountAvatars.value;
+  AccountAvatar? get _derivedAvatar => walletDisplayIdentity == null
+      ? null
+      : AccountAvatar.values[walletDisplayIdentity!.avatar - 1];
+  AccountAvatar? get accountAvatar => hasPassphraseWallet
+      ? _derivedAvatar
+      : accountAvatars.value ??
+            (accountAvatars.available ? _derivedAvatar : null);
 
-  /// Confirmed base identity for display only while this hidden context is open.
-  /// This snapshot never grants profile editing or identifies a signing account.
-  ({String name, AccountAvatar? avatar})? get hiddenBaseProfile =>
+  ({int epoch, WalletContextIdentity context, WalletDisplayIdentity value})?
+  _displayIdentity;
+  WalletDisplayIdentity? get walletDisplayIdentity {
+    final display = _displayIdentity;
+    return !_disposed &&
+            _active &&
+            hasViewingContext &&
+            hasLockedVault &&
+            display?.epoch == walletPresentationEpoch &&
+            display?.context == _walletIdentity
+        ? display!.value
+        : null;
+  }
+
+  /// Confirmed return destination for the neutral confirmation only.
+  /// This never supplies the selected vault's profile or signing identity.
+  String? get returnVaultName =>
       !_disposed &&
           _active &&
           stage == AppStage.shell &&
           hasLockedVault &&
           homeShowsPassphraseBadge
-      ? _hiddenBaseProfile
+      ? _returnVaultName
       : null;
   bool get canEditAccountAvatar =>
       !busy &&
@@ -1586,15 +1609,21 @@ class AppController extends ChangeNotifier {
                 : accountNames.value)
             .homeLabel
       : null;
-  String get homeWalletName => switch (homeAccountLabel) {
-    final String value when value != ModelCopy.account0 => value,
-    _ =>
-      selectedWalletNumber == null ? 'Wallet' : 'Vault $selectedWalletNumber',
-  };
+  String get _defaultWalletName =>
+      selectedWalletNumber == null ? 'Wallet' : 'Vault $selectedWalletNumber';
+  String get homeWalletName => homeShowsPassphraseBadge
+      ? _defaultWalletName
+      : switch (homeAccountLabel) {
+          final String value when value != ModelCopy.account0 => value,
+          _ => _defaultWalletName,
+        };
 
   bool get homeAvatarReady =>
       hasPassphraseWallet || accountAvatars.presentationReady;
-  AccountAvatar? get homeAvatar => accountAvatars.presentationValue;
+  AccountAvatar? get homeAvatar => hasPassphraseWallet
+      ? _derivedAvatar
+      : accountAvatars.presentationValue ??
+            (accountAvatars.available ? _derivedAvatar : null);
   String? get signingAccountLabel =>
       hasViewingContext ? accountDisplayName.signingLabel : null;
   int get setupCompletionSerial => _setupCompletionSerial;
@@ -1911,6 +1940,10 @@ class AppController extends ChangeNotifier {
       _resume?.complete();
       _resume = null;
       _discardClosedSessionRequestNotice();
+      // This foreground owns the background observation, even when its route
+      // cannot refresh. Do not replay it after a later native prompt resumes.
+      final foregroundReadPending = _foregroundReadPending;
+      _foregroundReadPending = false;
       if (!networkBusy &&
           !recoveryBusy &&
           !_inventoryAuthenticating &&
@@ -1925,12 +1958,14 @@ class AppController extends ChangeNotifier {
           stage != AppStage.accountReveal &&
           stage != AppStage.recoveryGuide &&
           stage != AppStage.retirement) {
-        if (_foregroundReadPending) {
-          _foregroundReadPending = false;
+        if (foregroundReadPending) {
+          _foregroundReadDeferred = false;
           unawaited(_refreshSessionInventory());
         } else {
           unawaited(_drainInventory());
         }
+      } else if (foregroundReadPending) {
+        _foregroundReadDeferred = true;
       }
     }
     notifyListeners();
@@ -2017,6 +2052,8 @@ class AppController extends ChangeNotifier {
 
   bool get canManageWalletSecurity =>
       canManageWallet && section == AppSection.settings && !hasPassphraseWallet;
+  bool get canReadWalletUnlockSettings =>
+      canManageWallet && section == AppSection.settings;
 
   ({_SettingsPresentationKey key, SettingsPresentation value})?
   _settingsPresentation;
@@ -2056,9 +2093,7 @@ class AppController extends ChangeNotifier {
 
     // Read-only local facts settle on the existing screen. They grant no
     // native authorization and are published only for the same presentation.
-    final unlock = hasPassphraseWallet
-        ? Future<VaultUnlockSettings?>.value()
-        : read(_vault.readUnlockSettings);
+    final unlock = read(_vault.readUnlockSettings);
     final signing = hasPassphraseWallet
         ? Future<VaultSigningSettings?>.value()
         : read(_vault.readSigningSettings);
@@ -2116,14 +2151,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<VaultUnlockSettings?> readVaultUnlockSettings() async {
-    if (!canManageWalletSecurity) return null;
+    if (!canReadWalletUnlockSettings) return null;
     _settingsPresentation = null;
     final epoch = walletPresentationEpoch;
     final revision = _walletSecuritySettingsRevision;
     final route = _state.stamp;
     try {
       final settings = await _vault.readUnlockSettings();
-      return canManageWalletSecurity &&
+      return canReadWalletUnlockSettings &&
               epoch == walletPresentationEpoch &&
               revision == _walletSecuritySettingsRevision &&
               route == _state.stamp
@@ -2353,6 +2388,7 @@ class AppController extends ChangeNotifier {
     _settingsNavigation = null;
     _preparationSettingsVisit = null;
     _walletSummary = null;
+    _displayIdentity = null;
     _additionWelcome = false;
     if (!forAddition) {
       ++_additionIntentEpoch;
@@ -2624,30 +2660,39 @@ class AppController extends ChangeNotifier {
     await _drainInventory();
   }
 
-  Future<void> _drainInventory() async {
-    if (_pendingInventory == null ||
-        _disposed ||
-        !_active ||
-        inventoryBusy ||
-        _inventoryFlight != null ||
-        _inventoryAuthenticating ||
-        !_privateOwner.isIdle ||
-        _retirementAttempt != null ||
-        stage == AppStage.retirement ||
-        stage == AppStage.walletRemoved ||
-        stage == AppStage.walletFull ||
-        stage == AppStage.requestReview ||
-        requests.hasOwner ||
-        requests.hasCleanupFault ||
-        stage == AppStage.addressCheck ||
-        stage == AppStage.recoveryGuide ||
-        addresses.hasOwner ||
-        addresses.hasCleanupFault) {
-      return;
+  bool get _inventoryDrainReady =>
+      !(_disposed ||
+          !_active ||
+          inventoryBusy ||
+          _inventoryFlight != null ||
+          _inventoryAuthenticating ||
+          !_privateOwner.isIdle ||
+          _retirementAttempt != null ||
+          stage == AppStage.retirement ||
+          stage == AppStage.walletRemoved ||
+          stage == AppStage.walletFull ||
+          stage == AppStage.requestReview ||
+          requests.hasOwner ||
+          requests.hasCleanupFault ||
+          stage == AppStage.addressCheck ||
+          stage == AppStage.recoveryGuide ||
+          addresses.hasOwner ||
+          addresses.hasCleanupFault) &&
+      !(_selectionDraining || _privacyUnavailable || _sessionLockFailed);
+
+  Future<void> _drainInventory({bool routeExit = false}) async {
+    // A deferred foreground read starts only from a restored Home/Settings
+    // surface; from another origin it would replace that origin.
+    if (routeExit &&
+        _foregroundReadDeferred &&
+        stage == AppStage.shell &&
+        _inventoryDrainReady) {
+      _pendingInventory ??= (
+        reason: _InventoryReason.foreground,
+        authenticate: false,
+      );
     }
-    if (_selectionDraining || _privacyUnavailable || _sessionLockFailed) {
-      return;
-    }
+    if (_pendingInventory == null || !_inventoryDrainReady) return;
     final request = _pendingInventory!;
     _pendingInventory = null;
     final flight = _InventoryFlight(request);
@@ -2947,7 +2992,6 @@ class AppController extends ChangeNotifier {
     var presentationLoaded = true;
     if (hasLockedVault && stage == AppStage.shell) {
       presentationLoaded = await _loadPresentationForVerifiedVault();
-      unawaited(_refreshWalletSummary());
     }
     if (_disposed || !_active || epoch != _inventoryEpoch) {
       return _InventoryReadOutcome.stale;
@@ -2968,15 +3012,19 @@ class AppController extends ChangeNotifier {
       recoveryMessage = AppMessage.recoveryInterrupted;
       _setupInterruptionReceipt = Object();
     }
+    // Any successful authoritative read after the deferral has observed the
+    // post-background state; no later route exit may repeat it.
+    if (settledFailure == null) _foregroundReadDeferred = false;
     ++_completedInventorySerial;
     notifyListeners();
     return _InventoryReadOutcome.completed;
   }
 
   Future<bool> _loadPresentationForVerifiedVault() async {
+    unawaited(_refreshWalletSummary());
     if (hasPassphraseWallet) {
-      // Hidden identity uses only the acknowledged public base snapshot.
-      // Never read the base profile store from a hidden viewing session.
+      // This account has its own derived identity and default name. Never read
+      // the base profile store from this viewing session.
       _settingsNamePresentation = null;
       _accountNameAvailable = false;
       _homePresentationSettled = true;
@@ -3024,7 +3072,7 @@ class AppController extends ChangeNotifier {
     }
     accountAvatars.invalidate(preservePresentation: preserveAvatarPresentation);
     if (!preserveHomePresentation) {
-      _hiddenBaseProfile = null;
+      _returnVaultName = null;
       _clearHomePresentation();
       _homePresentationSettled = false;
     }
@@ -3141,10 +3189,7 @@ class AppController extends ChangeNotifier {
       _closingPassphrasePresentation = true;
     }
     if (!close) {
-      _hiddenBaseProfile = (
-        name: homeWalletName,
-        avatar: accountAvatars.presentationValue,
-      );
+      _returnVaultName = homeWalletName;
     }
     final epoch = ++_passphraseEpoch;
     ++_accountNameEpoch;
@@ -3200,7 +3245,7 @@ class AppController extends ChangeNotifier {
           (close && selected != WalletContextKind.base)) {
         throw const NativeFailure('invalid_passphrase_result');
       }
-      if (selected != WalletContextKind.passphrase) _hiddenBaseProfile = null;
+      if (selected != WalletContextKind.passphrase) _returnVaultName = null;
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _passphraseEpoch) return;
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
@@ -3780,6 +3825,9 @@ class AppController extends ChangeNotifier {
       if (!_disposed && epoch == _phraseEpoch && read != null) {
         await _observePhraseRead(read);
       }
+      if (!_disposed && epoch == _phraseEpoch && _foregroundReadDeferred) {
+        await _drainInventory(routeExit: true);
+      }
       read?.presented();
       done.complete();
     }());
@@ -4147,6 +4195,7 @@ class AppController extends ChangeNotifier {
         _dispatch(AppEvent.closeUnifiedScan, from: route);
       }
       notifyListeners();
+      if (_foregroundReadDeferred) await _drainInventory(routeExit: true);
     } finally {
       if (_scanExitPresentationRoute == route) {
         _scanExitPresentationRoute = null;
@@ -4198,7 +4247,7 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.closeRequest, from: route);
     }
     notifyListeners();
-    await _drainInventory();
+    await _drainInventory(routeExit: true);
   }
 
   Future<void> completeRequestResponse({
@@ -4276,7 +4325,7 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.closeAddress, from: route);
     }
     notifyListeners();
-    await _drainInventory();
+    await _drainInventory(routeExit: true);
   }
 
   Future<void> closeRequestReview({
@@ -4302,7 +4351,7 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.closeRequest, from: route);
     }
     notifyListeners();
-    await _drainInventory();
+    await _drainInventory(routeExit: true);
   }
 
   void acknowledgeAccount(bool value) {
@@ -4549,6 +4598,7 @@ class AppController extends ChangeNotifier {
           recoveryMessage = AppMessage.custodyCleanupUncertain;
         }
         notifyListeners();
+        if (_foregroundReadDeferred) await _drainInventory(routeExit: true);
       }
       read?.presented();
       done.complete();
@@ -4656,6 +4706,11 @@ class AppController extends ChangeNotifier {
       try {
         _recordRetirement(attempt, await _retirement.launch(attempt.id));
       } catch (error) {
+        // A typed admission refusal can leave no native attempt. Only an
+        // exact absent query may release that refusal; unknown replies retain
+        // their existing unconfirmed-removal recovery path.
+        attempt.launchRefused =
+            error is NativeFailure && error.code == 'vault_busy';
         _retainRetirementFailure(attempt, error);
         await _queryRetirement(attempt);
       }
@@ -4698,7 +4753,7 @@ class AppController extends ChangeNotifier {
       throw const NativeFailure('vault_storage');
     }
     if (!identical(_retirementAttempt, attempt)) return;
-    if (status == RetirementStatus.absent) {
+    if (status == RetirementStatus.absent && !attempt.launchRefused) {
       throw const NativeFailure('retirement_unconfirmed');
     }
     attempt.receipt = status;
@@ -4775,7 +4830,8 @@ class AppController extends ChangeNotifier {
     try {
       final status = await reply;
       if (_disposed || !identical(_retirementAttempt, attempt)) return;
-      if (status == RetirementStatus.cancelled) {
+      if (status == RetirementStatus.cancelled ||
+          (status == RetirementStatus.absent && attempt.launchRefused)) {
         _retirementAttempt = null;
         if (attempt.selectionRetired) {
           // Keep the public cancellation result until Keep. Native context stays
@@ -4858,8 +4914,9 @@ class AppController extends ChangeNotifier {
   Future<void> closeRetirement() async {
     if (_disposed || !_active || stage != AppStage.retirement) return;
     if (_retirementAttempt case final attempt?) {
+      final task = attempt.task ?? _awaitRetirement(attempt);
       await _queryRetirement(attempt);
-      await attempt.task;
+      await task;
       if (_disposed ||
           _retirementAttempt != null ||
           stage != AppStage.retirement) {
@@ -4873,8 +4930,9 @@ class AppController extends ChangeNotifier {
     });
     _blockAfterCleanup();
     notifyListeners();
-    if (stage == AppStage.shell && _pendingInventory != null) {
-      await _drainInventory();
+    if (stage == AppStage.shell &&
+        (_pendingInventory != null || _foregroundReadDeferred)) {
+      await _drainInventory(routeExit: true);
     } else if (stage == AppStage.shell && hasLockedVault) {
       await _loadPresentationForVerifiedVault();
     }
@@ -4956,8 +5014,8 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
     if (stage == AppStage.shell && hasLockedVault) {
-      if (_pendingInventory != null) {
-        await _drainInventory();
+      if (_pendingInventory != null || _foregroundReadDeferred) {
+        await _drainInventory(routeExit: true);
       } else {
         await _loadPresentationForVerifiedVault();
       }
@@ -5014,15 +5072,34 @@ class AppController extends ChangeNotifier {
 
   Future<void> _refreshWalletSummary() async {
     final epoch = walletPresentationEpoch;
+    final context = _walletIdentity;
     final previousSession = WalletSelectionController.latest;
-    if (!hasViewingContext || hasPassphraseWallet) return;
+    if (!hasViewingContext) return;
     try {
       final session = await WalletSelectionController.capture();
+      try {
+        final display = await WalletDisplayIdentity.read(
+          session,
+          viewingGeneration: context.generation,
+        );
+        if (!_disposed &&
+            _active &&
+            hasLockedVault &&
+            epoch == walletPresentationEpoch &&
+            context == _walletIdentity &&
+            session == WalletSelectionController.latest) {
+          _displayIdentity = (epoch: epoch, context: context, value: display);
+          notifyListeners();
+        }
+      } catch (_) {
+        // An unavailable projection never substitutes a different account.
+      }
       final summary = await WalletSelectionController.readSummary(session);
       if (!_disposed &&
           _active &&
           hasLockedVault &&
           epoch == walletPresentationEpoch &&
+          context == _walletIdentity &&
           session == WalletSelectionController.latest &&
           (_walletSummary != summary || previousSession != session)) {
         _walletSummary = summary;

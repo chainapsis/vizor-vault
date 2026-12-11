@@ -1024,7 +1024,7 @@ void main() {
             },
           );
           if (!completed) {
-            await tester.tap(find.byTooltip('Close').last);
+            await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
             await tester.pumpAndSettle();
             expect(app.requests.hasUnconfirmedResponse, isTrue);
             expect(app.pendingHomeAttention, isNull);

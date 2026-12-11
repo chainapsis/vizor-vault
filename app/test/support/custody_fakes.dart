@@ -266,6 +266,11 @@ class MemoryVaultService implements VaultClient {
 }
 
 class RecordingRecoveryService implements RecoveryClient {
+  Future<SetupFlowSnapshot> Function(SetupFlowSnapshot)? onResumeDisplay;
+  @override
+  Future<SetupFlowSnapshot> resumeDisplay(SetupFlowSnapshot suspended) =>
+      onResumeDisplay?.call(suspended) ??
+      (throw StateError('This fixture must script a fresh display'));
   final calls = <(RecoveryMode, RecoveryProfile)>[];
   Future<RecoveryOutcome> Function()? onLaunch;
   int _generation = 0;

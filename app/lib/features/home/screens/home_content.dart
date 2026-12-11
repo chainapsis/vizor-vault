@@ -2,16 +2,20 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+
+import '../../../core/design/widgets/vault_circular_button.dart';
+
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
-import '../../wallet/widgets/passphrase_wallet_badge.dart';
+import '../../../core/design/widgets/vault_identity.dart';
 import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/copy/screen_copy.dart';
-import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+import '../../../core/design/theme/design_tokens.dart'
+    show VaultMotion, VaultSizing;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
@@ -78,7 +82,6 @@ class HomeContent extends StatefulWidget {
     this.firstRun = false,
     this.onArrivalComplete,
     this.effects,
-    this.isHidden = false,
     this.isTestnet = false,
     this.scrollStorageKey,
     this.warning,
@@ -98,7 +101,7 @@ class HomeContent extends StatefulWidget {
   final bool admittedWithRisk;
   final bool scanBusy;
 
-  final bool firstRun, isHidden, isTestnet;
+  final bool firstRun, isTestnet;
   final VoidCallback? onArrivalComplete;
   final HomePresentationClient? effects;
   static const hintText = 'Slide up\nto unlock Vizor Vault';
@@ -1223,7 +1226,6 @@ class _HomeContentState extends State<HomeContent>
     final c = context.colors;
     final t = context.type;
     final blocked = widget.warning != null && !widget.admittedWithRisk;
-    final passphrase = widget.isHidden;
 
     Widget enter(int index, Widget child, {double leaveDy = 0}) => _LeaveWith(
       animation: _present,
@@ -1270,13 +1272,7 @@ class _HomeContentState extends State<HomeContent>
                     },
                     child: SizeChangedLayoutNotifier(
                       child: Column(
-                        children: [
-                          enter(
-                            0,
-                            _header(passphrase: passphrase),
-                            leaveDy: -8,
-                          ),
-                        ],
+                        children: [enter(0, _header(), leaveDy: -8)],
                       ),
                     ),
                   ),
@@ -1378,7 +1374,7 @@ class _HomeContentState extends State<HomeContent>
   /// The wallet's picture and name, with settings beside them. The
   /// passphrase wallet stands in for the wallet while it's open, with a way
   /// to close it.
-  Widget _header({required bool passphrase}) {
+  Widget _header() {
     final c = context.colors;
     final t = context.type;
     final name = widget.name;
@@ -1416,6 +1412,11 @@ class _HomeContentState extends State<HomeContent>
                     ),
                   ),
                 ),
+                if (VaultIdentityScope.maybeOf(context)?.shortId
+                    case final id?) ...[
+                  const SizedBox(height: 2),
+                  VaultShortId(value: id),
+                ],
               ],
             ),
           ),
@@ -1434,7 +1435,7 @@ class _HomeContentState extends State<HomeContent>
         children: [
           header,
           Visibility(
-            visible: passphrase || widget.isTestnet,
+            visible: widget.isTestnet,
             maintainState: true,
             maintainAnimation: true,
             maintainSize: true,
@@ -1446,10 +1447,7 @@ class _HomeContentState extends State<HomeContent>
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 8,
                   runSpacing: 4,
-                  children: [
-                    if (widget.isTestnet) const TestnetBadge(),
-                    if (passphrase) const PassphraseWalletBadge(),
-                  ],
+                  children: [if (widget.isTestnet) const TestnetBadge()],
                 ),
               ),
             ),
@@ -1682,7 +1680,7 @@ class _GearButton extends StatelessWidget {
 
   final VoidCallback? onPressed;
 
-  static const double size = 40;
+  static const double size = VaultSizing.circularButton;
 
   @override
   Widget build(BuildContext context) {
@@ -1692,27 +1690,19 @@ class _GearButton extends StatelessWidget {
       semanticLabel: 'Settings',
       scale: 0.92,
       onPressed: onPressed,
-      builder: (context, pressed) => SizedBox.square(
-        dimension: 48,
-        child: Center(
-          child: AnimatedContainer(
-            duration: VaultMotion.press,
-            curve: VaultMotion.easeOut,
-            width: size,
-            height: size,
-            decoration: ShapeDecoration(
-              color: c.isDark
-                  ? (pressed ? c.surfacePressed : c.surface)
-                  : (pressed ? c.canvas : c.surface),
-              shape: const CircleBorder(),
-              shadows: c.isDark ? null : _ActionCard._surfaceShadow,
-            ),
-            child: Icon(
-              VaultIcons.settings,
-              size: 22,
-              color: onPressed == null ? c.inkSecondary : c.ink,
-            ),
-          ),
+      builder: (context, pressed) => VaultCircularButton(
+        animated: true,
+        decoration: ShapeDecoration(
+          color: c.isDark
+              ? (pressed ? c.surfacePressed : c.surface)
+              : (pressed ? c.canvas : c.surface),
+          shape: const CircleBorder(),
+          shadows: c.isDark ? null : _ActionCard._surfaceShadow,
+        ),
+        child: Icon(
+          VaultIcons.settings,
+          size: 22,
+          color: onPressed == null ? c.inkSecondary : c.ink,
         ),
       ),
     );

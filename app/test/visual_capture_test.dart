@@ -34,10 +34,8 @@ Future<_ProductRig> _productRig(String scenario) async {
   final signer = VaultController(native);
   final accounts = RecordingAccountService();
   final addresses = RecordingAddressService();
-  accounts.onReveal = () async => AccountDisplay.fromNative(
-    fixture(),
-    lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-  );
+  accounts.onReveal = () async =>
+      AccountDisplay.fromNative(fixture(), lifetime: const UntimedQrLifetime());
   final empty = const {'protection', 'create', 'restore'}.contains(scenario);
   final vault = MemoryVaultService(
     state: scenario == 'storage-fault'

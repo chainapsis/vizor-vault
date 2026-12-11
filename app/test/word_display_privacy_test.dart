@@ -61,9 +61,6 @@ void main() {
           cancelNative: () async {
             closes++;
             await drain.future;
-            borrowed = false;
-            actor.end(WordDisplayEnd.interrupted);
-            words.publish(PrivacyCover(3, 1, state));
           },
         );
         native.onReady = (_) async {
@@ -81,13 +78,21 @@ void main() {
         final running = display.run();
         final ended = expectLater(
           running,
-          throwsA(
-            isA<WordDisplayTerminationFailure>().having(
-              (e) => e.code,
-              'code',
-              'vault_phrase_interrupted',
-            ),
-          ),
+          setup
+              ? completion(
+                  isA<WordDisplayTerminal>().having(
+                    (end) => end.reason,
+                    'reason',
+                    WordDisplayEnd.suspended,
+                  ),
+                )
+              : throwsA(
+                  isA<WordDisplayTerminationFailure>().having(
+                    (e) => e.code,
+                    'code',
+                    'vault_phrase_interrupted',
+                  ),
+                ),
         );
         await _flush();
         // Fake-native ordering only: OS installs cover while Flutter event stalls.
@@ -109,7 +114,15 @@ void main() {
         await privacy.acknowledgeFrame(covered);
         expect(privacy.covered, isTrue);
         expect(nativeCoverInstalled, isTrue);
-        expect(closes, 1);
+        expect(closes, 0, reason: 'native owns transient display drain');
+        unawaited(() async {
+          await drain.future;
+          borrowed = false;
+          actor.end(
+            setup ? WordDisplayEnd.suspended : WordDisplayEnd.interrupted,
+          );
+          words.publish(PrivacyCover(3, 1, state));
+        }());
         drain.complete();
         await ended;
         expect(privacy.current!.coverEpoch, 3);
@@ -118,7 +131,7 @@ void main() {
         expect(nativeCoverInstalled, isFalse);
         expect(
           closes,
-          1,
+          setup ? 0 : 1,
           reason: 'synchronous republish cannot reenter cancellation',
         );
         expect(actor.reads.length, 1);

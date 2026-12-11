@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
@@ -12,6 +13,8 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
 import 'support/vault_icon_finders.dart';
+
+import 'package:vizor_vault/core/design/theme/tokens.dart';
 
 List<QrFrame> _frames(int count) => List.generate(
   count,
@@ -133,6 +136,99 @@ void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
 }
 
 void main() {
+  for (final direction in TextDirection.values) {
+    for (final scale in [1.0, 1.5, 2.0]) {
+      testWidgets('expanded QR gap follows TextButton.icon $direction/$scale', (
+        t,
+      ) async {
+        const referenceIcon = ValueKey('reference-icon');
+        const referenceLabel = ValueKey('reference-label');
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: Directionality(
+                textDirection: direction,
+                child: Scaffold(
+                  body: Column(
+                    children: [
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size.square(48),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () {},
+                        icon: const SizedBox.square(
+                          key: referenceIcon,
+                          dimension: 24,
+                        ),
+                        label: const Text('Reference', key: referenceLabel),
+                      ),
+                      QrPlaybackControls(
+                        part: '1 of 3',
+                        playing: false,
+                        onTogglePlaying: () {},
+                        onNext: () {},
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        double gap(Finder icon, Finder label) {
+          final iconRect = t.getRect(icon), labelRect = t.getRect(label);
+          return direction == TextDirection.ltr
+              ? labelRect.left - iconRect.right
+              : iconRect.left - labelRect.right;
+        }
+
+        final actualGap = gap(
+          find.descendant(of: _playPause, matching: find.byType(VaultIcon)),
+          find.descendant(of: _playPause, matching: find.text('Play')),
+        );
+        expect(
+          actualGap,
+          closeTo(
+            gap(find.byKey(referenceIcon), find.byKey(referenceLabel)),
+            .01,
+          ),
+        );
+        expect(actualGap, closeTo(8 - 4 * (scale - 1), .01));
+        expect(t.getSize(_playPause).height, greaterThanOrEqualTo(48));
+        expect(t.takeException(), isNull);
+      });
+    }
+  }
+
+  for (final playing in [false, true]) {
+    testWidgets(
+      'named QR controls have no long-press tooltip; playing=$playing',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(_responseHost(playing: playing));
+          await tester.pumpAndSettle();
+          final label = playing ? ScreenCopy.pauseQr : ScreenCopy.playQr;
+          expect(find.bySemanticsLabel(label), findsOneWidget);
+          final pointer = await tester.startGesture(
+            tester.getCenter(_playPause),
+          );
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(Tooltip), findsNothing);
+          expect(find.bySemanticsLabel(label), findsOneWidget);
+          await pointer.cancel();
+          if (!playing) {
+            expect(find.bySemanticsLabel(ScreenCopy.nextFrame), findsOneWidget);
+          }
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  }
   testWidgets(
     'account control group stays fixed across digit and play changes',
     (tester) async {
@@ -300,9 +396,9 @@ void main() {
   testWidgets('time-left pill uses a flat surface and readable type', (
     tester,
   ) async {
-    for (final (brightness, card, heading) in const [
-      (Brightness.light, AppColors.lightBase, AppColors.lightHeading),
-      (Brightness.dark, AppColors.darkBase, AppColors.darkHeading),
+    for (final (brightness, card, heading) in [
+      (Brightness.light, VaultColors.light.surface, VaultColors.light.ink),
+      (Brightness.dark, VaultColors.dark.surface, VaultColors.dark.ink),
     ]) {
       await tester.pumpWidget(_pillHost(brightness));
 

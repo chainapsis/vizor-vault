@@ -6,66 +6,6 @@ import 'design_tokens.dart';
 import 'theme.dart';
 import 'tokens.dart';
 import 'typography.dart' as foundation;
-import 'vizor_palette.dart';
-
-abstract final class AppColors {
-  static const toggleThumb = Color(0xFFFFFFFF);
-  // Approved component and artwork colors; widget call sites use these exact tokens.
-  static const walletAppIconFill = Color(0xFFB90A4A);
-  static const readinessGround = Color(0xFF0F0F0F);
-  static const vaultLockPink = Color(0xFFEE568D);
-  static const offlineAirplaneFill = Color(0xFFFD7E35);
-  static const lightPrimary = VizorNeutral.p800Light;
-  static const recipientShieldedDark = Color(0xFFCF92A8);
-  static const cautionInkDark = VaultAmber.inkDark;
-  static const cautionInkLight = VaultAmber.inkLight;
-  static const cautionSurfaceDark = VaultAmber.softDark;
-  static const cautionSurfaceLight = VaultAmber.softLight;
-  static const darkOffTrack = Color(0xFF3D4242);
-  static const scanTrackLight = Color(0xFFE1E1E1);
-  static const cameraTrack = Color(0xFF3A4040);
-  static const inputErrorLight = Color(0xFFB3261E);
-  static const checkedLight = Color(0xFF007F49);
-  static const availableDark = Color(0xFF83D9AC);
-  static const destructiveTrack = Color(0xFFF6ECF9);
-  static const cameraBusyShade = Color(0xB3000000);
-
-  static const accent = Color(0xFFA83861);
-  static const primaryPressed = Color(0xFF862D4E);
-  static const destructiveButton = Color(0xFF772E89);
-  static const destructiveButtonPressed = Color(0xFF5E2673);
-  static const destructiveFocusLight = Color(0xFF9338A7);
-  static const onDestructiveButton = Color(0xFFE6C5EC);
-  static const darkSeal = Color(0xFFD9718F);
-  static const darkGround = VizorNeutral.p50Dark;
-  static const darkBase = VizorNeutral.p100Dark;
-  static const darkRaised = VizorNeutral.p150Dark;
-  static const darkSecondaryPressed = VizorNeutral.p200Dark;
-  static const darkHeading = VizorNeutral.p900Dark;
-  static const darkBody = VizorNeutral.p900Dark;
-  static const darkSecondary = VizorNeutral.p600Dark;
-  static const darkBorder = VizorNeutral.p150Dark;
-  static const darkControlOutline = Color(0xFF858686);
-
-  /// A QR plate a step below white, so it doesn't glare on a dark page.
-  static const darkQrPlate = VizorNeutral.p100Light;
-  static const lightGround = VizorNeutral.p50Light;
-  static const lightBase = VizorNeutral.p0Light;
-  static const lightRaised = VizorNeutral.p100Light;
-  static const lightHeading = VizorNeutral.p900Light;
-  static const lightBody = VizorNeutral.p900Light;
-  static const lightSecondary = VizorNeutral.p600Light;
-  static const lightBorder = VizorNeutral.p150Light;
-  static const lightControlOutline = Color(0xFF858686);
-  static const positive = Color(0xFF7EC5A0);
-  static const lightPositive = Color(0xFF226C52);
-  static const warning = VaultAmber.inkDark;
-  static const lightWarning = VaultAmber.inkLight;
-  static const lightPlumForeground = Color(0xFF772E89);
-  static const darkPlumForeground = Color(0xFFC48AD4);
-  static const destructive = Color(0xFFED9FA7);
-  static const lightDestructive = Color(0xFF963E49);
-}
 
 bool _assetLicensesRegistered = false;
 
@@ -99,16 +39,14 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
   final type = foundation.VaultType.forPlatform(
     platform ?? defaultTargetPlatform,
   );
-  final ground = dark ? AppColors.darkGround : AppColors.lightGround;
-  final base = dark ? AppColors.darkBase : AppColors.lightBase;
-  final raised = dark ? AppColors.darkRaised : AppColors.lightRaised;
-  final heading = dark ? AppColors.darkHeading : AppColors.lightHeading;
-  final body = dark ? AppColors.darkBody : AppColors.lightBody;
-  final secondary = dark ? AppColors.darkSecondary : AppColors.lightSecondary;
-  final border = dark ? AppColors.darkBorder : AppColors.lightBorder;
-  final controlOutline = dark
-      ? AppColors.darkControlOutline
-      : AppColors.lightControlOutline;
+  final ground = colors.canvas;
+  final base = colors.surface;
+  final raised = colors.surfaceSunken;
+  final heading = colors.ink;
+  final body = colors.ink;
+  final secondary = colors.inkSecondary;
+  final border = colors.hairline;
+  final controlOutline = colors.inkTertiary;
   final primaryButton = colors.primary;
   final onPrimary = colors.onPrimary;
 
@@ -116,12 +54,12 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
     brightness: brightness,
     primary: primaryButton,
     onPrimary: onPrimary,
-    secondary: dark ? AppColors.darkSeal : AppColors.accent,
-    onSecondary: dark ? AppColors.darkGround : AppColors.lightGround,
-    tertiary: dark ? AppColors.positive : AppColors.lightPositive,
+    secondary: colors.informationAccent,
+    onSecondary: colors.canvas,
+    tertiary: colors.ok,
     onTertiary: ground,
-    error: dark ? AppColors.destructive : AppColors.lightDestructive,
-    onError: dark ? AppColors.darkGround : Colors.white,
+    error: colors.danger,
+    onError: dark ? colors.canvas : colors.surface,
     surface: base,
     onSurface: heading,
     outline: border,
@@ -255,7 +193,7 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(VaultSizing.primaryAction),
         shape: const StadiumBorder(),
-        textStyle: VaultType.action.copyWith(fontFamily: type.body.fontFamily),
+        textStyle: type.headline,
       ).copyWith(animationDuration: VaultMotion.feedback),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -280,7 +218,7 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
         minimumSize: const Size(48, 48),
         shape: const StadiumBorder(),
         foregroundColor: heading,
-        textStyle: VaultType.action.copyWith(fontFamily: type.body.fontFamily),
+        textStyle: type.textLink,
       ).copyWith(animationDuration: VaultMotion.feedback),
     ),
     iconButtonTheme: IconButtonThemeData(
@@ -336,34 +274,34 @@ extension AppThemeContext on BuildContext {
   Color get groupedSurface => Theme.of(this).colorScheme.surface;
   Color get raisedSurface => Theme.of(this).colorScheme.surfaceContainerHighest;
   Color get secondaryText => Theme.of(this).brightness == Brightness.dark
-      ? AppColors.darkSecondary
-      : AppColors.lightSecondary;
+      ? VaultColors.dark.inkSecondary
+      : VaultColors.light.inkSecondary;
   Color get mutedIcon => Theme.of(this).brightness == Brightness.dark
-      ? AppColors.darkControlOutline
-      : AppColors.lightControlOutline;
+      ? VaultColors.dark.inkTertiary
+      : VaultColors.light.inkTertiary;
   Color get positiveMark => Theme.of(this).colorScheme.tertiary;
 
   /// Positive reading text on the selected theme's ground and card surfaces.
   Color get positiveText => Theme.of(this).brightness == Brightness.dark
-      ? AppColors.positive
-      : AppColors.checkedLight;
+      ? VaultColors.dark.ok
+      : VaultColors.light.ok;
   Color get plumForeground => Theme.of(this).brightness == Brightness.dark
-      ? AppColors.darkPlumForeground
-      : AppColors.lightPlumForeground;
+      ? VaultColors.dark.dangerInk
+      : VaultColors.light.dangerInk;
   Color get warningMark => Theme.of(this).brightness == Brightness.dark
-      ? AppColors.warning
-      : AppColors.lightWarning;
+      ? VaultColors.dark.warnInk
+      : VaultColors.light.warnInk;
 
   /// The plate under QR modules: white in light mode, a step below in dark.
   Color get qrPlate => Theme.of(this).brightness == Brightness.dark
-      ? AppColors.darkQrPlate
-      : AppColors.lightBase;
+      ? VaultColors.dark.qrPlate
+      : VaultColors.light.qrPlate;
 
   /// The crimson seal: hold-to-sign progress and the Signed locally seal only.
   Color get seal => Theme.of(this).brightness == Brightness.dark
-      ? AppColors.darkSeal
-      : AppColors.accent;
+      ? VaultColors.dark.informationAccent
+      : VaultColors.light.accent;
   Color get onSeal => Theme.of(this).brightness == Brightness.dark
-      ? AppColors.darkGround
-      : AppColors.lightGround;
+      ? VaultColors.dark.canvas
+      : VaultColors.light.canvas;
 }

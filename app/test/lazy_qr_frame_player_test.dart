@@ -411,7 +411,11 @@ void main() {
         (_playPause, VaultSemanticIds.qrPlay, 'Play QR'),
         (_next, VaultSemanticIds.qrNextFrame, 'Next frame'),
       ]) {
-        final style = tester.widget<TextButton>(target).style!;
+        final style = tester
+            .widget<TextButton>(
+              find.descendant(of: target, matching: find.byType(TextButton)),
+            )
+            .style!;
         final focus = style.side!.resolve({WidgetState.focused})!;
         expect(focus.color, const Color(0xFF141818));
         expect(focus.width, 2);

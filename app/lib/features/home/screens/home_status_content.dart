@@ -1,7 +1,9 @@
 // Current develop UI retained for Home states awaiting design.
 import 'package:material_ui/material_ui.dart';
 
-import '../../wallet/widgets/passphrase_wallet_badge.dart';
+import '../../../core/design/widgets/vault_circular_button.dart';
+
+import '../../../core/design/widgets/vault_identity.dart';
 import '../../wallet/widgets/testnet_badge.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
@@ -28,7 +30,6 @@ class HomeStatusContent extends StatelessWidget {
     this.animateEntrance = true,
     this.scanBusy = false,
     this.scrollStorageKey,
-    this.isHidden = false,
     this.isTestnet = false,
     this.unavailable,
   });
@@ -39,7 +40,7 @@ class HomeStatusContent extends StatelessWidget {
   final VoidCallback? onScan;
   final VoidCallback? onConnect;
   final VoidCallback? onAddress;
-  final bool isHidden, isTestnet;
+  final bool isTestnet;
   final bool animateEntrance, scanBusy;
   final PageStorageKey<Object>? scrollStorageKey;
   final Widget? unavailable;
@@ -109,6 +110,13 @@ class HomeStatusContent extends StatelessWidget {
                                                 ),
                                               ),
                                             ),
+                                            if (VaultIdentityScope.maybeOf(
+                                                  context,
+                                                )?.shortId
+                                                case final id?) ...[
+                                              const SizedBox(height: 2),
+                                              VaultShortId(value: id),
+                                            ],
                                           ],
                                         ),
                                       ),
@@ -122,44 +130,33 @@ class HomeStatusContent extends StatelessWidget {
                                           scale: .92,
                                           onPressed: onSettings,
                                           builder: (context, pressed) =>
-                                              SizedBox.square(
-                                                dimension: 48,
-                                                child: Center(
-                                                  child: AnimatedContainer(
-                                                    duration: VaultMotion.press,
-                                                    curve: VaultMotion.easeOut,
-                                                    width: 40,
-                                                    height: 40,
-                                                    decoration: BoxDecoration(
-                                                      color: colors.isDark
-                                                          ? (pressed
-                                                                ? colors
-                                                                      .surfacePressed
-                                                                : colors
-                                                                      .surface)
-                                                          : (pressed
-                                                                ? colors.surface
-                                                                : colors
-                                                                      .canvas),
-                                                      shape: BoxShape.circle,
-                                                      boxShadow: colors.isDark
-                                                          ? null
-                                                          : VaultShadows
-                                                                .surface,
-                                                    ),
-                                                    child: Icon(
-                                                      VaultIcons.settings,
-                                                      size: 22,
-                                                      color: colors.ink,
-                                                    ),
-                                                  ),
+                                              VaultCircularButton(
+                                                animated: true,
+                                                decoration: BoxDecoration(
+                                                  color: colors.isDark
+                                                      ? (pressed
+                                                            ? colors
+                                                                  .surfacePressed
+                                                            : colors.surface)
+                                                      : (pressed
+                                                            ? colors.surface
+                                                            : colors.canvas),
+                                                  shape: BoxShape.circle,
+                                                  boxShadow: colors.isDark
+                                                      ? null
+                                                      : VaultShadows.surface,
+                                                ),
+                                                child: Icon(
+                                                  VaultIcons.settings,
+                                                  size: 22,
+                                                  color: colors.ink,
                                                 ),
                                               ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  if (isHidden || isTestnet)
+                                  if (isTestnet)
                                     ConstrainedBox(
                                       constraints: const BoxConstraints(
                                         minHeight: 44,
@@ -173,8 +170,6 @@ class HomeStatusContent extends StatelessWidget {
                                           runSpacing: 4,
                                           children: [
                                             if (isTestnet) const TestnetBadge(),
-                                            if (isHidden)
-                                              const PassphraseWalletBadge(),
                                           ],
                                         ),
                                       ),

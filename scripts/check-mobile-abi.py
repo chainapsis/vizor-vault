@@ -112,6 +112,10 @@ class Token(ctypes.Structure):
 class LeaseResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("lease", Token)]
 
+class ContextStateResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("kind", ctypes.c_uint32),
+                ("generation", ctypes.c_uint64)]
+
 
 class QrLifetimeLeaseResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("lease", Token),
@@ -299,6 +303,8 @@ def main():
     library.vault_mobile_call.restype = Buffer
     library.vault_wallet_call.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_wallet_call.restype = FinishResult
+    library.vault_passphrase_context_status.argtypes = []
+    library.vault_passphrase_context_status.restype = ContextStateResult
     library.vault_mobile_free.argtypes = [Buffer]
     library.vault_mobile_free.restype = None
     library.vault_native_cancel_handle.argtypes = [Token]
@@ -317,6 +323,8 @@ def main():
         getattr(library, name).restype = FinishResult
     library.vault_custody_quiz_choose.argtypes = [Token, ctypes.c_uint64, ctypes.c_uint8]
     library.vault_custody_quiz_choose.restype = FinishResult
+    library.vault_custody_quiz_resume.argtypes = [Token, ctypes.c_uint64]
+    library.vault_custody_quiz_resume.restype = FinishResult
     library.vault_custody_quiz_return.argtypes = [Token]
     library.vault_custody_quiz_return.restype = ctypes.c_uint32
     library.vault_custody_abort.argtypes = [Token]
@@ -488,7 +496,8 @@ def main():
         generation = int.from_bytes(packet[4:12], "big")
         assert generation > 0
         options = tuple(int.from_bytes(packet[12 + slot * 2:14 + slot * 2], "big") for slot in range(5))
-        if expected_outcome < 3:
+        # Resumed (5) is a live challenge; only terminal outcomes carry no options.
+        if expected_outcome in (0, 1, 2, 5):
             assert all(0 <= word < 2048 for word in options)
             assert len({dictionary.splitlines()[word][0] for word in options}) == 5
         else:
@@ -521,9 +530,14 @@ def main():
         for remaining in (2, 1):
             wrong_slot = (correct(words, 0, options) + 1) % 5
             next_step, new_options = quiz(library.vault_custody_quiz_choose(token, step, wrong_slot), 2, 0, remaining)
-            assert next_step > step and len(set(options).intersection(new_options)) == 1
+            assert next_step > step and set(options) == set(new_options)
             assert take(library.vault_custody_quiz_choose(token, step, wrong_slot)) == (3, b"")
             step, options = next_step, new_options
+        resumed_step, resumed_options = quiz(library.vault_custody_quiz_resume(token, step), 5, 0, remaining)
+        assert resumed_step > step and set(options) == set(resumed_options)
+        assert take(library.vault_custody_quiz_resume(token, step)) == (3, b"")
+        assert take(library.vault_custody_quiz_choose(token, step, 0)) == (3, b"")
+        step, options = resumed_step, resumed_options
         for index in range(24):
             assert take(library.vault_custody_complete_creation(token)) == (3, b"")
             next_step, options = quiz(
@@ -720,6 +734,25 @@ def main():
     assert selected_identity["extra"] == staged_wallet["extra"]
     assert library.vault_viewing_status() == 0
     assert library.vault_network_state().network == selected_network.network
+
+    display_session = wallet_call(15)["extra"]
+    display_context = library.vault_passphrase_context_status()
+    assert display_context.status == 0 and display_context.generation > 0
+    display_generation = display_context.generation.to_bytes(8, "little")
+    projection = wallet_call(27, token=display_session, kind=display_generation)
+    display_account, _ = decode_account_export(expected_mobile_export)
+    # AccountExport CBOR field 6 is the account commitment; field 4 is the seed fingerprint.
+    display_digest = hashlib.sha256(
+        b"vizor-vault/display-identity/v1\x00" + display_account[6]
+    ).digest()
+    display_hex = display_digest[:4].hex().upper()
+    expected_display = (display_hex[:4] + " " + display_hex[4:]).encode("ascii") + bytes([display_digest[0] % 15 + 1])
+    assert projection == {"outcome": 0, "wait": 0, "token": bytes(32),
+                          "counter": b"", "document": b"", "extra": expected_display}
+    assert wallet_call(27, token=display_session, kind=b"\x01")["outcome"] != 0
+    assert wallet_call(27, token=display_session)["outcome"] != 0
+    assert wallet_call(27, token=display_session, kind=bytes(8))["outcome"] != 0
+    assert wallet_call(27, token=display_session[:-1], kind=display_generation)["outcome"] != 0
 
     def export_once():
         reserved = secret_call(library.vault_custody_export_begin, export_intent, 1)

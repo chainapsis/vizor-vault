@@ -739,7 +739,7 @@ void main() {
             matching: find.byType(IconButton),
           );
           expect(
-            tester.getSemantics(button).getSemanticsData().tooltip,
+            tester.getSemantics(button).getSemanticsData().label,
             ScreenCopy.close,
           );
           final retry = vaultControl(VaultSemanticIds.actionRetry);

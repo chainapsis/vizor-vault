@@ -208,7 +208,7 @@ void main() {
           of: vaultControl(VaultSemanticIds.settingsUnlockMethod),
           matching: find.text('PIN'),
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         vaultControl(VaultSemanticIds.settingsChangePasscode),

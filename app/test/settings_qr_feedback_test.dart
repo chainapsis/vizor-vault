@@ -231,13 +231,13 @@ void main() {
 
     for (final hidden in [false, true]) {
       testWidgets(
-        'timed account QR has one exit and scoped metadata $hidden ${viewport.name}',
+        'untimed account QR has one exit and scoped metadata $hidden ${viewport.name}',
         (tester) async {
           final rig = await rigFor(tester);
           if (hidden) await rig.app.openPassphraseWallet();
           final display = AccountDisplay.fromNative(
             fixture(),
-            lifetime: const TimedQrLifetime(Duration(seconds: 48)),
+            lifetime: const UntimedQrLifetime(),
           );
           rig.account.onReveal = () async => display;
           rig.app.selectSection(AppSection.home);
@@ -253,16 +253,17 @@ void main() {
               presentationService: _Presentation(),
             ),
           );
-          expect(rig.app.hasTimedAccountDisplay, isTrue);
-          expect(find.byType(QrTimeLeftPill), findsOneWidget);
+          expect(rig.app.hasTimedAccountDisplay, isFalse);
+          expect(find.byType(QrTimeLeftPill), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionBack), findsNothing);
           if (hidden) {
-            expect(find.text(AppCopy.passphraseWallet), findsOneWidget);
+            expect(find.text('Hidden vault'), findsNothing);
+            expect(find.text('Vault'), findsWidgets);
             expect(find.textContaining('start date'), findsNothing);
           }
           expect(find.textContaining('Account 0'), findsNothing);
-          final deadline = rig.app.accountDisplayRemaining;
+          expect(find.textContaining('Closes in'), findsNothing);
           await _show(tester, find.text(ScreenCopy.accountQrAccessCaution));
           await _paint(tester);
           final warning = tester.getRect(
@@ -273,10 +274,10 @@ void main() {
           await _capture(
             tester,
             boundary,
-            hidden ? 'account-qr-hidden-timer' : 'account-qr-timer',
+            hidden ? 'account-qr-hidden-untimed' : 'account-qr-untimed',
             viewport,
           );
-          expect(rig.app.accountDisplayRemaining, lessThanOrEqualTo(deadline));
+          expect(display.isClosed, isFalse);
           await tester.tap(done);
           await _paint(tester);
           expect(display.isClosed, isTrue);

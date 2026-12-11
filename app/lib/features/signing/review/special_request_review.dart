@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/vault_identity.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/review/native_signing_round_review.dart';
@@ -128,8 +130,22 @@ class SpecialRequestReview extends StatelessWidget {
             children: [
               DetailRow(
                 label: 'Account',
-                value: walletName,
-                valueLeading: accountAvatar,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                valueContent: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (accountAvatar != null) ...[
+                      accountAvatar!,
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: VaultIdentityValue(
+                        inheritNameStyle: true,
+                        fallbackName: walletName,
+                      ),
+                    ),
+                  ],
+                ),
               ),
               if (round.network == SpendNetwork.testnet)
                 const DetailRow(
@@ -190,7 +206,14 @@ class SpecialRequestReview extends StatelessWidget {
             : null,
       ),
       if (compact) ...[
-        DetailRow(label: 'Stays in', value: walletName),
+        DetailRow(
+          label: 'Stays in',
+          crossAxisAlignment: WrapCrossAlignment.center,
+          valueContent: VaultIdentityValue(
+            inheritNameStyle: true,
+            fallbackName: walletName,
+          ),
+        ),
         if (round.network == SpendNetwork.testnet)
           const DetailRow(
             label: ScreenCopy.networkLabel,
@@ -216,7 +239,14 @@ class SpecialRequestReview extends StatelessWidget {
           fact: DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
           warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
         ),
-        DetailRow(label: 'Stays in', value: walletName),
+        DetailRow(
+          label: 'Stays in',
+          crossAxisAlignment: WrapCrossAlignment.center,
+          valueContent: VaultIdentityValue(
+            inheritNameStyle: true,
+            fallbackName: walletName,
+          ),
+        ),
       ],
       if (round.members.any((member) => member.review.review.expiryHeight == 0))
         DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),

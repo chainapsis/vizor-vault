@@ -7,9 +7,9 @@ import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
+import '../../../core/design/theme/tokens.dart';
 
 typedef CameraResult = void Function(Map<String, dynamic> response);
 typedef CameraBuilder = Widget Function(String handle, CameraResult onResult);
@@ -376,7 +376,7 @@ class _QrCameraState extends State<QrCamera>
             child: FadeTransition(
               key: const ValueKey('qr-camera-first-frame-cover'),
               opacity: _previewCover,
-              child: const ColoredBox(color: AppColors.darkBase),
+              child: ColoredBox(color: VaultColors.dark.surface),
             ),
           ),
         ),

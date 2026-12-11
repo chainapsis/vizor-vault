@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/vault_identity.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -92,10 +94,7 @@ class _AccountScreenState extends State<AccountScreen> {
     final changeDensity = _density == 0 && offersCoarserDensity
         ? () => setState(() => _density = 1)
         : null;
-    final hidden = controller.hasPassphraseWallet;
-    final walletName = hidden
-        ? AppCopy.passphraseWallet
-        : controller.homeWalletName;
+    final walletName = controller.homeWalletName;
     final timed = controller.hasTimedAccountDisplay;
     // The shortest viewport where these details leave the QR its full size.
     final roomyHeight = 591 + (timed ? 40 : 0);
@@ -193,11 +192,16 @@ class _AccountScreenState extends State<AccountScreen> {
                         children: [
                           DetailRow(
                             label: ScreenCopy.walletLabel,
-                            value: walletName,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            textStyle: context.type.callout,
+                            valueContent: VaultIdentityValue(
+                              fallbackName: walletName,
+                            ),
                             verticalPadding: rowPadding,
                           ),
                           DetailRow(
                             label: ScreenCopy.networkLabel,
+                            textStyle: context.type.callout,
                             value: signerNetworkState.signerNetworkLabel,
                             verticalPadding: rowPadding,
                             valueColor: kSignerNetwork == 'testnet'

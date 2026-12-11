@@ -70,6 +70,7 @@ internal object NativeBridge {
     external fun vaultWords(token: ByteArray): ByteArray
     external fun vaultQuizBegin(token: ByteArray): ByteArray
     external fun vaultQuizChoose(token: ByteArray, generation: Long, option: Int): ByteArray
+    external fun vaultQuizResume(token: ByteArray, generation: Long): ByteArray
     external fun vaultQuizReturn(token: ByteArray): Int
     external fun vaultCompleteCreation(token: ByteArray): ByteArray
     external fun vaultAbort(token: ByteArray): Int

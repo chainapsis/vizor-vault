@@ -17,7 +17,6 @@ import '../../../core/design/motion/swap.dart';
 
 import '../native/connection_state_client.dart';
 import '../../../app/app_controller.dart';
-import 'connection_path_notice.dart';
 import 'connection_signal_panel.dart';
 import '../state/connection_state_controller.dart';
 import '../../../core/copy/controller_copy.dart';
@@ -205,6 +204,22 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     },
   );
 
+  // iOS shows the interface only through the decorative panel; expose the
+  // existing path text to assistive technology without visible change.
+  Widget _labelSignal({required Widget child}) {
+    final observation = widget.connections.observation;
+    final path = observation.support == ConnectionSupport.observed
+        ? null
+        : ModelCopy.connectionPath(observation);
+    if (path == null) return child;
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: path,
+      child: child,
+    );
+  }
+
   Widget _frame(
     BuildContext context, {
     required bool online,
@@ -223,30 +238,32 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              LayoutBuilder(
-                builder: (context, bounds) {
-                  final panel = ConnectionSignalPanel(
-                    signal: ConnectionSignal.active,
-                    height: 144,
-                    surface: context.colors.canvas,
-                  );
-                  if (widget.connections.observation.support !=
-                          ConnectionSupport.observed ||
-                      MediaQuery.textScalerOf(context).scale(16) <= 24) {
-                    return panel;
-                  }
-                  return SizedBox(
-                    height: 64,
-                    child: FittedBox(
-                      fit: BoxFit.contain,
-                      child: SizedBox(
-                        width: bounds.maxWidth,
-                        height: 144,
-                        child: panel,
+              _labelSignal(
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    final panel = ConnectionSignalPanel(
+                      signal: ConnectionSignal.active,
+                      height: 144,
+                      surface: context.colors.canvas,
+                    );
+                    if (widget.connections.observation.support !=
+                            ConnectionSupport.observed ||
+                        MediaQuery.textScalerOf(context).scale(16) <= 24) {
+                      return panel;
+                    }
+                    return SizedBox(
+                      height: 64,
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: SizedBox(
+                          width: bounds.maxWidth,
+                          height: 144,
+                          child: panel,
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
               Flexible(
                 key: const ValueKey('connection-remediation-body'),
@@ -391,52 +408,69 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       );
     }
 
+    // Design app help text: callout, secondary ink, 4-point side inset
+    // (network_gate.dart:113-114, 247).
+    Widget help(String text) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: BalancedText(
+        text,
+        textAlign: TextAlign.center,
+        style: context.type.callout.copyWith(
+          color: context.colors.inkSecondary,
+        ),
+      ),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        Column(
-          children: [
-            LayoutBuilder(
-              builder: (context, bounds) {
-                final style = context.type.title2.copyWith(
-                  color: context.colors.ink,
-                );
-                final painter = TextPainter(
-                  text: TextSpan(
-                    text: 'This phone is connected to a network',
-                    style: DefaultTextStyle.of(context).style.merge(style),
-                  ),
-                  textDirection: Directionality.of(context),
-                  textScaler: MediaQuery.textScalerOf(context),
-                )..layout(maxWidth: bounds.maxWidth);
-                final height = painter.height;
-                painter.dispose();
-                return ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: height),
-                  child: Center(
-                    child: BalancedText(
-                      _heading,
-                      textAlign: TextAlign.center,
-                      style: style,
+        // Bottom 10 plus the column's 12 gives the design app's 22-point gap
+        // between the heading group and the first fact
+        // (network_gate.dart:165).
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(
+            children: [
+              LayoutBuilder(
+                builder: (context, bounds) {
+                  final style = context.type.title2.copyWith(
+                    color: context.colors.ink,
+                  );
+                  final painter = TextPainter(
+                    text: TextSpan(
+                      text: 'This phone is connected to a network',
+                      style: DefaultTextStyle.of(context).style.merge(style),
                     ),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 6),
-            BalancedText(
-              ShellCopy.turnOnAirplaneModeBeforeSigning,
-              textAlign: TextAlign.center,
-              style: context.type.callout.copyWith(
-                color: context.colors.inkSecondary,
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                  )..layout(maxWidth: bounds.maxWidth);
+                  final height = painter.height;
+                  painter.dispose();
+                  return ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: height),
+                    child: Center(
+                      child: BalancedText(
+                        _heading,
+                        textAlign: TextAlign.center,
+                        style: style,
+                      ),
+                    ),
+                  );
+                },
               ),
-            ),
-          ],
+              const SizedBox(height: 6),
+              BalancedText(
+                ShellCopy.turnOnAirplaneModeBeforeSigning,
+                textAlign: TextAlign.center,
+                style: context.type.callout.copyWith(
+                  color: context.colors.inkSecondary,
+                ),
+              ),
+            ],
+          ),
         ),
         if (incomplete != null) Note(incomplete),
-        if (!android && ModelCopy.connectionPath(observation) != null)
-          ConnectionPathNotice(observation),
         if (android)
           AndroidConnectionFacts(
             observation: observation,
@@ -465,10 +499,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
             ],
           ),
         if (!android) ...[
-          const Text(ScreenCopy.openControlCenterAdvice),
+          help(ScreenCopy.openControlCenterAdvice),
           if (active.contains(ConnectionWarningCause.locationServicesOn) ||
               observation.locationServices == ConnectionSetting.unknown)
-            const Text(ScreenCopy.locationSettingsAdvice),
+            help(ScreenCopy.locationSettingsAdvice),
         ],
         if (widget.connections.settingsFailure case final failure?)
           Note(controllerMessageText(failure), tone: NoteTone.danger),

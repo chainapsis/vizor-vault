@@ -47,8 +47,13 @@ pub(crate) fn verify_selected_seed(
         seed,
         zip32::AccountId::ZERO,
     )
+    .map(crate::inline_key_slot::InlineKeySlot::new)
     .map_err(|_| TransparentInputError::SeedMismatch)?;
-    if account_privkey.to_account_pubkey().serialize().as_slice()
+    if account_privkey
+        .as_ref()
+        .to_account_pubkey()
+        .serialize()
+        .as_slice()
         != context.serialized_account_pubkey()
     {
         return Err(TransparentInputError::SeedMismatch);
@@ -81,6 +86,7 @@ pub(crate) fn sign_transparent_inputs(
     }
     let account_privkey =
         AccountPrivKey::from_seed(&network_params(network), seed, zip32::AccountId::ZERO)
+            .map(crate::inline_key_slot::InlineKeySlot::new)
             .map_err(|_| TransparentInputError::SeedMismatch)?;
 
     let mut resolved = pczt.clone();
@@ -94,6 +100,7 @@ pub(crate) fn sign_transparent_inputs(
             TransparentInputError::InvalidDerivation(input.action_index as usize),
         )?;
         let mut key = account_privkey
+            .as_ref()
             .derive_secret_key(key_scope(input.scope), child_index)
             .map_err(|_| TransparentInputError::SeedMismatch)?;
         let signed = signer.sign_transparent(input.action_index as usize, &key);

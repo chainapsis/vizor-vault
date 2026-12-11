@@ -8,17 +8,17 @@
     {
       "file": "plain-t-mainnet.native-review.json",
       "sha256": "3d04a6b6de281ed6b4c5040bec06d6693f73cfe8e840b2e7e667f84d78fe9704",
-      "origin": "/Users/rowan/keplr-workspace/docs/understand/vizor-offline-wallet-poc/reports/artifacts/vault2055-public-review-capture-inputs-20261029/plain-t-mainnet.native-review.json"
+      "origin": "Public synthetic capture: vault2055-public-review-capture-inputs-20261029/plain-t-mainnet.native-review.json"
     },
     {
       "file": "self-mainnet.native-review.json",
       "sha256": "1cf62fa85fc2bc510c47d3d44b5625dd86fb61dc8173e84f6ffb2ea9d123bf4c",
-      "origin": "/Users/rowan/keplr-workspace/docs/understand/vizor-offline-wallet-poc/reports/artifacts/vault2055-public-review-capture-inputs-20261029/self-mainnet.native-review.json"
+      "origin": "Public synthetic capture: vault2055-public-review-capture-inputs-20261029/self-mainnet.native-review.json"
     },
     {
       "file": "orchard-to-ironwood-mainnet.native-review.json",
       "sha256": "88230b2c3e1dbe6f678d2787320421cfe07901a4b09ea30c1fb72b355c9caa38",
-      "origin": "/Users/rowan/keplr-workspace/docs/understand/vizor-offline-wallet-poc/reports/artifacts/vault2055-public-review-capture-inputs-20261029/orchard-to-ironwood-mainnet.native-review.json"
+      "origin": "Public synthetic capture: vault2055-public-review-capture-inputs-20261029/orchard-to-ironwood-mainnet.native-review.json"
     }
   ]
 }

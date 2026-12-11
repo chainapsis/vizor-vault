@@ -1455,16 +1455,22 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             };
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &value))
         }
-        21 => {
+        21 | 27 => {
             if f[6].len() != 8
+                || (command == 27 && f[7].len() != 8)
                 || f.iter()
                     .enumerate()
-                    .any(|(i, field)| i != 6 && !field.is_empty())
+                    .any(|(i, field)| i != 6 && !(command == 27 && i == 7) && !field.is_empty())
             {
                 return Err(MultiWalletError::InvalidInput);
             }
-            let summary = selection::selected_wallet_summary(f[6])?;
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &summary))
+            if command == 27 {
+                let display = selection::selected_display_identity(f[6], f[7])?;
+                Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &display))
+            } else {
+                let summary = selection::selected_wallet_summary(f[6])?;
+                Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &summary))
+            }
         }
         0 => {
             let root = RootRecord::generate()?;
@@ -1717,6 +1723,21 @@ pub unsafe extern "C" fn vault_wallet_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_identity_command_requires_current_selection_and_exact_fields() {
+        let _serial = crate::global_c_abi_test_guard();
+        let _ = selection::lock();
+        let mut fields: [&[u8]; 8] = [&[]; 8];
+        fields[6] = &[0; 8];
+        assert_eq!(execute(27, fields), Err(MultiWalletError::InvalidInput));
+        fields[7] = &[0; 8];
+        assert_eq!(execute(27, fields), Err(MultiWalletError::StaleSelection));
+        fields[0] = &[1];
+        assert_eq!(execute(27, fields), Err(MultiWalletError::InvalidInput));
+        fields[0] = &[];
+        fields[6] = &[0; 7];
+        assert_eq!(execute(27, fields), Err(MultiWalletError::InvalidInput));
+    }
     #[derive(Default)]
     struct RetirementPause {
         armed: bool,

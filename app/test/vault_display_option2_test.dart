@@ -1,0 +1,464 @@
+import 'package:flutter/rendering.dart';
+
+import 'dart:ui' show Tristate;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+
+import 'dart:async';
+
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+
+import 'hidden_vault_notice_test.dart' show mountSettings, tapHiddenVault;
+import 'support/vault_semantic_finders.dart';
+import 'support/connection_state_fake.dart';
+import 'support/design_capture.dart';
+
+import 'package:vizor_vault/core/copy/screen_copy.dart';
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  Future<Object?> summary(MethodCall call) async => switch (call.method) {
+    'walletSelectionSession' => {'version': 1, 'session': 'ab00000000000000'},
+    'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 2},
+    'selectedWalletDisplayIdentity' => {
+      'version': 2,
+      'shortId': 'A3B6 9B12',
+      'avatar': 6,
+    },
+    _ => throw MissingPluginException(),
+  };
+  for (final (hidden, brightness) in [
+    (false, Brightness.light),
+    (true, Brightness.light),
+    (true, Brightness.dark),
+  ]) {
+    testWidgets('connected Settings capture hidden=$hidden $brightness', (
+      tester,
+    ) async {
+      final viewport = (
+        name: '390-${brightness.name}',
+        size: const Size(390, 844),
+        textScale: 1.0,
+        brightness: brightness,
+      );
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final service = ConnectionFake();
+      final connections = ConnectionStateController(service)
+        ..onLifecycle(AppLifecycleState.resumed);
+      addTearDown(connections.dispose);
+      await connections.refresh();
+      final boundary = GlobalKey();
+      var extra = false;
+      final rig = await mountSettings(
+        tester,
+        captureKey: boundary,
+        readyProfile: true,
+        profileName: 'Daily spending',
+        brightness: brightness,
+        connections: connections,
+        native: (call) async {
+          if (call.method == 'walletSelectionSession') {
+            return {'version': 1, 'session': 'aa00000000000000'};
+          }
+          if (call.method == 'selectedWalletDisplayIdentity') {
+            return {
+              'version': 2,
+              'shortId': extra ? '6A6D D350' : 'A3B6 9B12',
+              'avatar': extra ? 2 : 6,
+            };
+          }
+          return summary(call);
+        },
+      );
+      if (hidden) {
+        extra = true;
+        await tapHiddenVault(tester);
+      }
+      service.result = const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.off,
+        wifi: ConnectionSetting.on,
+        bluetooth: ConnectionSetting.off,
+        locationServices: ConnectionSetting.off,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      );
+      await connections.refresh();
+      await tester.pumpAndSettle();
+      final hints = <String, String?>{};
+      for (final id in [
+        VaultSemanticIds.phraseEntry,
+        VaultSemanticIds.passphraseEntry,
+      ]) {
+        final row = vaultControl(id);
+        final properties = tester.widget<Semantics>(row).properties;
+        expect(properties.enabled, isFalse);
+        expect(properties.hint, ScreenCopy.connectedToNetwork);
+        hints[id] = properties.hint;
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.byWidgetPredicate(
+              (w) => w is AnimatedOpacity && w.opacity == .4,
+            ),
+          ),
+          findsOneWidget,
+        );
+      }
+      await Scrollable.ensureVisible(
+        tester.element(vaultControl(VaultSemanticIds.phraseEntry)),
+        alignment: .3,
+      );
+      await tester.pumpAndSettle();
+      expect(rig.app.homeWalletName, hidden ? 'Vault 1' : 'Daily spending');
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: '${hidden ? 'B' : 'A'}-settings-connected',
+        viewport: viewport,
+        primaryControls: const [],
+        evidence: {
+          'connection': 'wifi on; public synthetic observation',
+          'disabledHints': hints,
+          'publicFixture': true,
+        },
+      );
+    });
+  }
+  for (final name in ['Vault 1', 'Daily spending']) {
+    testWidgets('B uses the default numbered name under A named $name', (
+      tester,
+    ) async {
+      final rig = await mountSettings(
+        tester,
+        readyProfile: true,
+        profileName: name == 'Vault 1' ? null : name,
+        native: summary,
+      );
+      expect(rig.app.homeWalletName, name);
+      await tapHiddenVault(tester);
+      expect(rig.app.homeWalletName, 'Vault 1');
+      expect(find.text('Vault 1'), findsWidgets);
+      expect(
+        find.descendant(
+          of: vaultControl(VaultSemanticIds.settingsName),
+          matching: find.text('Vault'),
+        ),
+        findsNothing,
+      );
+      expect(find.text('Daily spending'), findsNothing);
+    });
+  }
+  for (final password in [false, true]) {
+    testWidgets(
+      'A and B share row structure and actual unlock icon password=$password',
+      (tester) async {
+        final rig = await mountSettings(
+          tester,
+          readyProfile: true,
+          usesPassword: password,
+          native: summary,
+        );
+        final rows = [
+          VaultSemanticIds.phraseEntry,
+          VaultSemanticIds.passphraseEntry,
+          VaultSemanticIds.settingsUnlockMethod,
+          VaultSemanticIds.settingsSigning,
+          VaultSemanticIds.settingsSecurityLog,
+          VaultSemanticIds.settingsTestnet,
+          VaultSemanticIds.retirementEntry,
+        ];
+        List<Object?> structure(String id) {
+          final row = vaultControl(id);
+          final data = tester.widget<Semantics>(row).properties;
+          return [
+            tester
+                .widgetList<Icon>(
+                  find.descendant(of: row, matching: find.byType(Icon)),
+                )
+                .map((w) => w.icon)
+                .toList(),
+            tester
+                .widgetList<Text>(
+                  find.descendant(of: row, matching: find.byType(Text)),
+                )
+                .map((w) => w.data)
+                .toList(),
+            data.enabled,
+            data.toggled,
+            data.hint,
+          ];
+        }
+
+        final before = {for (final id in rows) id: structure(id)};
+        final expected = password ? VaultIcons.password : VaultIcons.pin;
+        expect(
+          (before[VaultSemanticIds.settingsUnlockMethod]!.first as List),
+          contains(expected),
+        );
+        await tapHiddenVault(tester);
+        for (final id in rows) {
+          expect(structure(id), before[id], reason: id);
+        }
+        expect(rig.app.canManageWalletSecurity, isFalse);
+        expect(rig.vault.unlockSettingsReads, greaterThan(1));
+      },
+    );
+  }
+  testWidgets(
+    'connected A and B use identical dimmed secret and extra-word rows',
+    (tester) async {
+      final service = ConnectionFake();
+      final connections = ConnectionStateController(service)
+        ..onLifecycle(AppLifecycleState.resumed);
+      addTearDown(connections.dispose);
+      await connections.refresh();
+      final rig = await mountSettings(
+        tester,
+        readyProfile: true,
+        connections: connections,
+      );
+      service.result = const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.off,
+        wifi: ConnectionSetting.on,
+        bluetooth: ConnectionSetting.off,
+        locationServices: ConnectionSetting.off,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      );
+      await connections.refresh();
+      await tester.pumpAndSettle();
+      final before = <String, SemanticsProperties>{};
+      for (final id in [
+        VaultSemanticIds.phraseEntry,
+        VaultSemanticIds.passphraseEntry,
+      ]) {
+        before[id] = tester.widget<Semantics>(vaultControl(id)).properties;
+      }
+      service.result = quietConnections;
+      await connections.refresh();
+      await tester.pumpAndSettle();
+      await tapHiddenVault(tester);
+      service.result = const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.off,
+        wifi: ConnectionSetting.on,
+        bluetooth: ConnectionSetting.off,
+        locationServices: ConnectionSetting.off,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      );
+      await connections.refresh();
+      await tester.pumpAndSettle();
+      for (final id in before.keys) {
+        final row = vaultControl(id);
+        final data = tester.widget<Semantics>(row).properties;
+        expect(data.enabled, before[id]!.enabled, reason: id);
+        expect(data.hint, before[id]!.hint, reason: id);
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.byWidgetPredicate(
+              (w) => w is AnimatedOpacity && w.opacity == .4,
+            ),
+          ),
+          findsOneWidget,
+        );
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(find.text('Not available in this vault'), findsNothing);
+        expect(find.text('Return to Public vault?'), findsNothing);
+        expect(find.byType(BottomSheet), findsOneWidget);
+        await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+        await tester.pumpAndSettle();
+      }
+      expect(rig.passphrase.launches, hasLength(1));
+      expect(rig.passphrase.closures, isEmpty);
+    },
+  );
+  for (final returnSheet in [false, true]) {
+    testWidgets(
+      'context sheet retires on background without closing the vault return=$returnSheet',
+      (tester) async {
+        final rig = await mountSettings(tester, readyProfile: true);
+        await tapHiddenVault(tester);
+        if (returnSheet) {
+          await tapHiddenVault(tester);
+        } else {
+          final phrase = vaultControl(VaultSemanticIds.phraseEntry);
+          await tester.ensureVisible(phrase);
+          await tester.tap(phrase);
+          await tester.pumpAndSettle();
+        }
+        expect(
+          find.text(
+            returnSheet
+                ? 'Return to Public vault?'
+                : 'Not available in this vault',
+          ),
+          findsOneWidget,
+        );
+        rig.app.setActive(false);
+        await tester.pumpAndSettle();
+        expect(find.text('Return to Public vault?'), findsNothing);
+        expect(find.text('Not available in this vault'), findsNothing);
+        expect(rig.passphrase.closures, isEmpty);
+      },
+    );
+  }
+  testWidgets('a delayed projection cannot paint a successor viewing context', (
+    tester,
+  ) async {
+    var extra = false;
+    final delayed = Completer<Object?>();
+    final rig = await mountSettings(
+      tester,
+      readyProfile: true,
+      native: (call) async {
+        switch (call.method) {
+          case 'walletSelectionSession':
+            return {'version': 1, 'session': 'ac00000000000000'};
+          case 'selectedWalletSummary':
+            return {'version': 2, 'number': 1, 'count': 2};
+          case 'selectedWalletDisplayIdentity':
+            return extra
+                ? delayed.future
+                : {'version': 2, 'shortId': 'A3B6 9B12', 'avatar': 6};
+          default:
+            throw MissingPluginException();
+        }
+      },
+    );
+    extra = true;
+    await tapHiddenVault(tester);
+    expect(rig.app.hasPassphraseWallet, isTrue);
+    expect(find.text('A3B6 9B12'), findsNothing);
+    extra = false;
+    await rig.app.closePassphraseWallet();
+    await tester.pumpAndSettle();
+    expect(rig.app.hasPassphraseWallet, isFalse);
+    delayed.complete({'version': 2, 'shortId': '6A6D D350', 'avatar': 2});
+    await tester.pumpAndSettle();
+    expect(find.text('A3B6 9B12'), findsWidgets);
+    expect(find.text('6A6D D350'), findsNothing);
+    expect(rig.app.homeAvatar?.id, '06');
+  });
+  testWidgets(
+    'both profiles show their own identity and restricted actions expose neutral semantics',
+    (tester) async {
+      var extra = false;
+      final rig = await mountSettings(
+        tester,
+        readyProfile: true,
+        native: (call) async {
+          switch (call.method) {
+            case 'walletSelectionSession':
+              return {'version': 1, 'session': 'ad00000000000000'};
+            case 'selectedWalletSummary':
+              return {'version': 2, 'number': 1, 'count': 2};
+            case 'selectedWalletDisplayIdentity':
+              return {
+                'version': 2,
+                'shortId': extra ? '6A6D D350' : 'A3B6 9B12',
+                'avatar': extra ? 2 : 6,
+              };
+            default:
+              throw MissingPluginException();
+          }
+        },
+      );
+      expect(find.text('A3B6 9B12'), findsWidgets);
+      expect(rig.app.homeAvatar?.id, '06');
+      extra = true;
+      await tapHiddenVault(tester);
+      expect(find.text('6A6D D350'), findsWidgets);
+      expect(find.text('A3B6 9B12'), findsNothing);
+      expect(rig.app.homeWalletName, 'Vault 1');
+      expect(rig.app.homeAvatar?.id, '02');
+      final semantics = tester.ensureSemantics();
+      try {
+        for (final id in [
+          VaultSemanticIds.settingsName,
+          VaultSemanticIds.phraseEntry,
+          VaultSemanticIds.settingsUnlockMethod,
+          VaultSemanticIds.settingsSigning,
+          VaultSemanticIds.settingsSecurityLog,
+          VaultSemanticIds.settingsTestnet,
+          VaultSemanticIds.retirementEntry,
+        ]) {
+          final row = vaultControl(id);
+          await tester.ensureVisible(row);
+          await tester.pumpAndSettle();
+          expect(
+            tester
+                .getSemantics(row)
+                .getSemanticsData()
+                .flagsCollection
+                .isEnabled,
+            Tristate.isTrue,
+          );
+          await tester.tap(row);
+          await tester.pumpAndSettle();
+          expect(find.text('Not available in this vault'), findsOneWidget);
+          expect(find.textContaining('Hidden vault'), findsNothing);
+          await tester.tap(find.text('Done'));
+          await tester.pumpAndSettle();
+        }
+      } finally {
+        semantics.dispose();
+      }
+      expect(rig.app.hasPassphraseWallet, isTrue);
+      expect(rig.passphrase.closures, isEmpty);
+    },
+  );
+  testWidgets(
+    'every vault uses the same extra-word row and ordinary restricted rows',
+    (tester) async {
+      final rig = await mountSettings(tester, readyProfile: true);
+      expect(find.text('Open with extra word'), findsOneWidget);
+      expect(find.textContaining('Other vaults stay'), findsNothing);
+      await tapHiddenVault(tester);
+      expect(rig.app.hasPassphraseWallet, isTrue);
+      expect(find.text('Open with extra word'), findsOneWidget);
+      expect(find.text('Hidden vault'), findsNothing);
+      expect(find.text('Public vault'), findsNothing);
+      expect(find.text('Vault'), findsWidgets);
+      final phrase = vaultControl(VaultSemanticIds.phraseEntry);
+      await tester.ensureVisible(phrase);
+      await tester.tap(phrase);
+      await tester.pumpAndSettle();
+      expect(find.text('Not available in this vault'), findsOneWidget);
+      expect(
+        find.text("This option can't be used in the current vault."),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(rig.app.hasPassphraseWallet, isTrue);
+      expect(rig.passphrase.closures, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'return confirmation cancels without closing and returns through existing close',
+    (tester) async {
+      final rig = await mountSettings(tester, readyProfile: true);
+      await tapHiddenVault(tester);
+      await tapHiddenVault(tester);
+      expect(find.text('Return to Public vault?'), findsOneWidget);
+      expect(rig.passphrase.closures, isEmpty);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(rig.app.hasPassphraseWallet, isTrue);
+      await tapHiddenVault(tester);
+      await tester.tap(find.text('Return'));
+      await tester.pumpAndSettle();
+      expect(rig.passphrase.closures, hasLength(1));
+      expect(rig.app.hasPassphraseWallet, isFalse);
+    },
+  );
+}

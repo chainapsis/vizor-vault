@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../../core/design/widgets/vault_identity.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -122,9 +124,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
     final display = controller.accountDisplay;
     if (display == null && !controller.accountBusy) _concealedSize = null;
     final id = controller.accountDisplayId;
-    final wallet = controller.hasPassphraseWallet
-        ? AppCopy.passphraseWallet
-        : controller.homeWalletName;
+    final wallet = controller.homeWalletName;
     final blocked = controller.homeConnectionBlocked;
     final message = controller.accountMessage;
     final showRetry = display == null && _concealedSize == null && !blocked;
@@ -398,6 +398,8 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
               ),
             ],
           ),
+          if (VaultIdentityScope.maybeOf(context)?.shortId case final id?)
+            Center(child: VaultShortId(value: id)),
           const SizedBox(height: 24),
           GroupCard(
             dividerIndent: 16,

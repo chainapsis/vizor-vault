@@ -18,7 +18,6 @@ import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
-import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -127,7 +126,7 @@ void main() {
           final fact = find
               .descendant(
                 of: find.byType(PaymentDetailsScreen),
-                matching: find.text(kind == 'fee' ? 'Fee' : 'Change · yours'),
+                matching: find.text(kind == 'fee' ? 'Fee' : 'Change'),
               )
               .first;
           await tester.ensureVisible(fact);
@@ -267,7 +266,7 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(PassphraseWalletBadge), findsOneWidget);
+    expect(find.text('Hidden vault'), findsNothing);
     expect(find.text(ScreenCopy.signingWith), findsOneWidget);
     expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
     expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);

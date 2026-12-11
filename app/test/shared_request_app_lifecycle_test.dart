@@ -176,6 +176,43 @@ void main() {
     },
   );
 
+  test('background during request close reloads the name at route exit, not on a later transient resume', () async {
+    await rig.dispose();
+    final names = RecordingAccountDisplayNameStore()
+      ..stored = AccountDisplayName.fromLocalInput('Custom');
+    rig = _LifecycleRig(names: names);
+    await rig.app.refreshInventory();
+    expect(rig.app.signingAccountLabel, 'Custom');
+    await rig.openAt(RequestPhase.reviewing);
+    final hiddenFrame = Completer<void>();
+    rig.onHiddenFrame = () => hiddenFrame.future;
+    final inspections = rig.vault.inspections;
+
+    // Actual background within grace closes the request but cannot finish
+    // its exact cleanup before the app returns.
+    rig.app.onLifecycle(AppLifecycleState.hidden);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await _settle();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.accountNameAvailable, isFalse);
+    expect(rig.vault.inspections, inspections);
+
+    hiddenFrame.complete();
+    await _settleUntil(
+      () => rig.app.stage == AppStage.shell && !rig.app.requests.hasOwner,
+    );
+    await _settleUntil(() => rig.app.accountNameAvailable);
+    expect(rig.app.signingAccountLabel, 'Custom');
+    expect(rig.vault.inspections, inspections + 1);
+
+    // The deferred observation is spent: a later native prompt's transient
+    // resume does not replay it.
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await _settle();
+    expect(rig.vault.inspections, inspections + 1);
+  });
+
   for (final scenario in [
     (phase: RequestPhase.scanning, state: AppLifecycleState.hidden),
     (phase: RequestPhase.verifying, state: AppLifecycleState.hidden),
