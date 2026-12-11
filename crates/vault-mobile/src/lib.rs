@@ -374,14 +374,20 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, StableError> {
 
 fn random_handle() -> Result<[u8; HANDLE_BYTES], StableError> {
     let mut handle = [0u8; HANDLE_BYTES];
-    getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
-    if handle == [0; HANDLE_BYTES] {
-        getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
+    fill_random_handle(&mut handle)?;
+    Ok(handle)
+}
+
+/// Fills a handle in place, so that a secret one is only ever in its owner.
+fn fill_random_handle(handle: &mut [u8; HANDLE_BYTES]) -> Result<(), StableError> {
+    getrandom::fill(handle).map_err(|_| StableError::InternalError)?;
+    if *handle == [0; HANDLE_BYTES] {
+        getrandom::fill(handle).map_err(|_| StableError::InternalError)?;
     }
-    if handle == [0; HANDLE_BYTES] {
+    if *handle == [0; HANDLE_BYTES] {
         return Err(StableError::InternalError);
     }
-    Ok(handle)
+    Ok(())
 }
 
 fn serialize_json(value: &impl Serialize) -> Result<Vec<u8>, StableError> {

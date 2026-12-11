@@ -481,7 +481,15 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     assert_eq!(outputs[1]["claimed_change"], true);
     assert!(outputs[1]["address"].as_str().unwrap().len() > 90);
 
-    let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
+    let erased = super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst);
+    let lease = reviewed.approve().unwrap();
+    // The fresh post-quantum lease is generated into its erasing owner, which the
+    // approval drops once the phase and the result hold their own copies.
+    assert_eq!(
+        super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst),
+        erased + 1
+    );
+    let handle = finish_with(lease, &selection).unwrap();
     let (metadata, response) = displayed(handle);
     assert_eq!(metadata["kind"], "signingRoundResponse");
     assert_eq!(metadata["operationId"], shown["operation_id"]);
