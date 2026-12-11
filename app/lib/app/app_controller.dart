@@ -2658,9 +2658,6 @@ class AppController extends ChangeNotifier {
       );
     }
     if (_pendingInventory == null || !_inventoryDrainReady) return;
-    // A read starting on Home/Settings after the deferral observes the same
-    // post-background state and reloads its presentation, so it settles it.
-    if (stage == AppStage.shell) _foregroundReadDeferred = false;
     final request = _pendingInventory!;
     _pendingInventory = null;
     final flight = _InventoryFlight(request);
@@ -2981,6 +2978,9 @@ class AppController extends ChangeNotifier {
       recoveryMessage = AppMessage.recoveryInterrupted;
       _setupInterruptionReceipt = Object();
     }
+    // Any successful authoritative read after the deferral has observed the
+    // post-background state; no later route exit may repeat it.
+    if (settledFailure == null) _foregroundReadDeferred = false;
     ++_completedInventorySerial;
     notifyListeners();
     return _InventoryReadOutcome.completed;
