@@ -245,3 +245,26 @@ fn a_change_during_derivation_refuses_the_address() {
         Err(VaultNativeStatus::ViewingStale)
     );
 }
+
+thread_local! {
+    static LOCK_DURING_DERIVATION: std::cell::Cell<Option<VaultNativeStatus>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[test]
+fn lock_waits_for_a_derivation_in_progress() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    // The seed is live inside the derivation, so Lock cannot report it done yet.
+    let lock = || LOCK_DURING_DERIVATION.set(Some(crate::vault_viewing_invalidate()));
+    assert_eq!(
+        changed_during_derivation(&selection.payload, lock),
+        Err(VaultNativeStatus::ViewingStale)
+    );
+    assert_eq!(
+        LOCK_DURING_DERIVATION.take(),
+        Some(VaultNativeStatus::Pending)
+    );
+    // Once the call has returned, nothing holds the seed and Lock finishes.
+    assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+}

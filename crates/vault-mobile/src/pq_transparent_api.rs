@@ -150,6 +150,8 @@ fn still_authorized(
 /// The Quantum-Safe setting and the selection must hold from capture until the
 /// address is returned.
 fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    // Lock and selection changes drain this worker, so they wait for the seed to go.
+    let _worker = crate::wallet_api::Worker::begin();
     let (claim, authorization, material) = authorized_read(payload, RECEIVE_ADDRESS_READ)?;
     // A hidden vault uses the passphrase of its native context, never one from the caller.
     let address = Zeroizing::new(
@@ -167,6 +169,8 @@ fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStat
 /// QR display. The Quantum-Safe setting and the selection must hold from capture
 /// until the display is returned.
 fn account_qr(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    // Lock and selection changes drain this worker, so they wait for the seed to go.
+    let _worker = crate::wallet_api::Worker::begin();
     let (claim, authorization, material) = authorized_read(payload, ACCOUNT_QR_READ)?;
     let identity = authorization.identity_arc();
     // A hidden vault uses the passphrase of its native context, never one from the caller.

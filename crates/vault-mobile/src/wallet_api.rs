@@ -193,9 +193,9 @@ thread_local! {
 
 // Claims never move threads: the local depth identifies only the new selection's
 // own ACK work, which must not wait for itself during its owned switch drain.
-struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
+pub(crate) struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Worker {
-    fn begin() -> Self {
+    pub(crate) fn begin() -> Self {
         WORKERS.fetch_add(1, Ordering::AcqRel);
         CURRENT_WORKERS.with(|depth| depth.set(depth.get() + 1));
         Self(std::marker::PhantomData)
