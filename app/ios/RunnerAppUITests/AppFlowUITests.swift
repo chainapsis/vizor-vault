@@ -3911,6 +3911,7 @@ final class AppFlowUITests: XCTestCase {
       "--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-presentation-preferences-e2e", "--vault-presentation-resume",
     ]
     launchOnFixtureNetwork()
+    authenticate("Allow")
     waitForNamedHome()
 
     revealAccountQr(credential: .pin("123456"))
@@ -3966,7 +3967,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func waitForNamedHome() {
-    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    waitForLockedHome()
     XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, "Field signer")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
