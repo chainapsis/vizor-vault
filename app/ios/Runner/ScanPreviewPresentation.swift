@@ -244,12 +244,6 @@ final class IOSScanPreviewHost: UIView {
     NotificationCenter.default.post(name: privacyCoverInstalled, object: window)
   }
 
-  static func makePrivacyCover(frame: CGRect) -> UIView {
-    IOSPrivacyCoverAppearance.makeCover(frame: frame)
-  }
-
-
-
   static func removePrivacyCoverIfSafe(in window: UIWindow, captureSafe: Bool,
                                        cleanupRequiresCover: Bool,
                                        stillSafe: @escaping () -> Bool = { true },
@@ -260,12 +254,6 @@ final class IOSScanPreviewHost: UIView {
       stillSafe: stillSafe, completion: completion)
   }
 
-  static func retirePrivacyCover(in window: UIWindow, under successor: UIView,
-                                captureSafe: Bool, cleanupRequiresCover: Bool) -> Bool {
-    privacyCoverAppearance.retireUnderOpaqueSuccessor(in: window, tag: privacyCoverTag,
-      successor: successor, foregroundActive: window.windowScene?.activationState == .foregroundActive,
-      captureSafe: captureSafe, cleanupRequiresCover: cleanupRequiresCover)
-  }
 }
 
 /// Native presentation state for one scan; it never grants input or key access.

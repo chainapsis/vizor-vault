@@ -197,12 +197,6 @@ final class IOSVaultStorageGate {
       guard gate.removal === self, !consumed, !closeRequested else { throw IOSVaultFailure.cancelled }
     }
     func requireUncommitted() throws { try gate.synchronized { try requireUncommittedLocked() } }
-    func requireCommitted() throws {
-      try gate.synchronized {
-        try gate.requireAvailable()
-        guard gate.removal === self, consumed, !running, !closeRequested else { throw IOSVaultFailure.storage }
-      }
-    }
     func commit<T>(_ body: () throws -> T) throws -> T {
       try gate.synchronized {
         try requireUncommittedLocked()
