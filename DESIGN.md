@@ -365,9 +365,9 @@ radius and a 3-point stroke.
   callout-based textLink role (16/22, semibold, tracking -0.31) across text
   links, dialog actions and QR playback labels. Preserve each caller's target,
   padding, foreground, disabled colors and focus ring.
-  The camera Cancel capsule uses the frame width, fixed 54-point height,
-  white StadiumBorder, black headline label (17/22, semibold), and its existing
-  disabled colors. Expanded QR links retain TextButton.icon's gap interpolation
+  The camera Cancel reuses the primary VaultButton under the app's dark theme,
+  with its frame width supplied from outside, 54-point minimum height and
+  headline label (17/22, semibold). Expanded QR links retain TextButton.icon's gap interpolation
   from 8 to 4 points as text scale rises from 1 to 2.
   VaultCircularButton shares VaultSizing.circularButton (40-point visual)
   across Back, Close, Settings, keyboard Done and icon-only QR/scan controls.

@@ -1356,20 +1356,15 @@ class _ScanCloseControl extends StatelessWidget {
     onTap: onPressed,
     excludeSemantics: true,
     child: showCancelPill
-        ? TextButton(
-            onPressed: onPressed,
-            style: TextButton.styleFrom(
-              minimumSize: const Size.fromHeight(VaultSizing.primaryAction),
-              fixedSize: const Size.fromHeight(VaultSizing.primaryAction),
-              padding: EdgeInsets.zero,
-              backgroundColor: Colors.white,
-              foregroundColor: Colors.black,
-              disabledBackgroundColor: Colors.white24,
-              disabledForegroundColor: Colors.white,
-              shape: const StadiumBorder(),
-              textStyle: context.type.headline,
+        ? Theme(
+            data: buildAppTheme(
+              Brightness.dark,
+              platform: Theme.of(context).platform,
             ),
-            child: const Text(ScreenCopy.cancel),
+            child: foundation.VaultButton(
+              label: ScreenCopy.cancel,
+              onPressed: onPressed,
+            ),
           )
         : IconButton(
             onPressed: onPressed,

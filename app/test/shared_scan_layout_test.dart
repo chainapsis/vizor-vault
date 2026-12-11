@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart'
     show RenderParagraph, RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,7 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
 
 const _viewports = <CaptureViewport>[
   (
@@ -122,6 +124,78 @@ final _states =
     ];
 
 void main() {
+  for (final brightness in Brightness.values) {
+    for (final large in [false, true]) {
+      testWidgets('fullscreen Cancel retains activation $brightness/$large', (
+        t,
+      ) async {
+        final viewport = (
+          name: 'fullscreen-cancel',
+          size: large ? const Size(320, 568) : const Size(390, 844),
+          textScale: large ? 2.0 : 1.0,
+          brightness: brightness,
+        );
+        configureCaptureViewport(t, viewport, safeArea: true);
+        final semantics = t.ensureSemantics();
+        try {
+          for (final enabled in [false, true]) {
+            var calls = 0;
+            await t.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(brightness),
+                home: SharedScanPresentation(
+                  requestViewfinder: true,
+                  cancelEnabled: enabled,
+                  camera: const SizedBox.expand(),
+                  message: ScreenCopy.pointCameraAtRequest,
+                  onCancel: () async => calls++,
+                ),
+              ),
+            );
+            await t.pumpAndSettle();
+            final close = vaultControl(VaultSemanticIds.requestCancel);
+            final bounds = t.getRect(close);
+            final frame = t.getRect(
+              find.byKey(const ValueKey('scan-viewport-square')),
+            );
+            expect(bounds.width, closeTo(frame.width, .01));
+            expect(bounds.height, greaterThanOrEqualTo(54));
+            expect(
+              bounds.bottom,
+              lessThanOrEqualTo(viewport.size.height - t.view.padding.bottom),
+            );
+            final label = t.getRect(
+              find.descendant(
+                of: close,
+                matching: find.text(ScreenCopy.cancel),
+              ),
+            );
+            expect(bounds.contains(label.topLeft), isTrue);
+            expect(bounds.contains(label.bottomRight), isTrue);
+            final data = t.getSemantics(close).getSemanticsData();
+            expect(data.label, ScreenCopy.cancelScan);
+            expect(data.hasAction(ui.SemanticsAction.tap), enabled);
+            await t.tapAt(Offset(bounds.left + 8, bounds.center.dy));
+            expect(calls, enabled ? 1 : 0);
+            await t.sendKeyEvent(LogicalKeyboardKey.tab);
+            await t.sendKeyEvent(LogicalKeyboardKey.enter);
+            expect(calls, enabled ? 2 : 0);
+            if (enabled) {
+              t.semantics.tap(
+                vaultSemanticsControl(VaultSemanticIds.requestCancel),
+              );
+              await t.pump();
+              expect(calls, 3);
+            }
+          }
+          expect(t.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      });
+    }
+  }
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
@@ -477,7 +551,7 @@ void main() {
           );
           final closeSize = tester.getSize(close);
           expect(closeSize.width, closeTo(rect.width, .01));
-          expect(closeSize.height, 54);
+          expect(closeSize.height, greaterThanOrEqualTo(54));
           expect(
             tester.getCenter(close).dx,
             closeTo(tester.getCenter(card).dx, .5),
@@ -535,8 +609,14 @@ void main() {
             );
           }
           expect(close.hitTestable(), findsOneWidget);
+          final closeBounds = tester.getRect(close);
+          // The test-only card clips its growing capsule at 320/200%.
+          // Keep its activation center reachable; runtime fullscreen scans
+          // retain the complete-target check below.
+          final clippedTestCard =
+              viewport.size == const Size(320, 568) && viewport.textScale == 2;
           expect(
-            tester.getRect(close).bottom,
+            clippedTestCard ? closeBounds.center.dy : closeBounds.bottom,
             lessThanOrEqualTo(
               viewport.size.height -
                   tester.view.padding.bottom / tester.view.devicePixelRatio,
