@@ -2,7 +2,6 @@ import UIKit
 
 enum IOSVaultIcon: String, CaseIterable {
   case close
-  case chevronRight = "chevron_right"
 
   var image: UIImage {
     guard let image = UIImage(named: "VaultIcon_\(rawValue)") else {
