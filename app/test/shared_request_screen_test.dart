@@ -4393,7 +4393,7 @@ void main() {
               find.text(ScreenCopy.signNextRound),
               more ? findsOneWidget : findsNothing,
             );
-            if (!timed)
+            if (!timed) {
               await captureDesignSurface(
                 tester,
                 boundaryKey: boundary,
@@ -4409,6 +4409,7 @@ void main() {
                   'plateSide': plate.width,
                 },
               );
+            }
             await _closeController(tester, controller);
           },
         );
