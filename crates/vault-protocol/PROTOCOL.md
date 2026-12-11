@@ -370,11 +370,16 @@ fragment geometry for the entire scan.
 
 Review refuses, without the seed, and signing refuses again:
 
-- Mainnet, in the envelope, the selected account or the PCZT; any other account;
+- Mainnet, in the envelope, the selected account or the PCZT; any other account.
+  Version 3 has no network byte and Regtest shares Testnet's coin type, so a Regtest
+  PCZT is the same bytes as a Testnet one and is reviewed as Testnet; its coins are
+  not Testnet coins;
 - any other input count or funding, inputs of both kinds, any bundle but a payment's
   Ironwood bundle, a proprietary or unknown field, a transparent or post-quantum
   signature, a lock time, a ZIP 233 amount, a modifiable flag, a post-quantum
-  output's user address or more than four key origins on one, a non-final sequence,
+  output's user address or more than four key origins on one, a post-quantum input
+  with an input script, a post-quantum coin whose script body is not one Bonsai key
+  (42 bytes) or an output whose body, when present, is not, a non-final sequence,
   a nonstandard script, more than 16
   outputs counting two for an Ironwood bundle, or a zero transparent or post-quantum
   output;
@@ -386,7 +391,9 @@ Review refuses, without the seed, and signing refuses again:
   other than 0, or a scheme or mode other than regular Bonsai;
 - an output origin for this account's seed under ZIP 333 that fails the same checks,
   names a key the output does not pay, or has a key index above every spent key's.
-  ZIP 374 has a signer ignore origins of other seeds or ZIPs, so review does;
+  ZIP 374 has a signer ignore origins of other seeds or ZIPs, so review does, but a
+  post-quantum origin of any seed whose coin type is not the PCZT's is refused, as
+  upstream's parser refuses it;
 - a transparent output with BIP 32 derivations, unless the request is a payment and
   the output has exactly one, which proves the address the account's own as a
   move-in's input is proven below;
@@ -410,7 +417,8 @@ A move-in is also refused for:
   one of its [transparent paths](#admission-refusal-and-response-handling);
 - an input whose script, or whose listed key, is not that of the key which the
   account's public key gives at that path;
-- a post-quantum output without a key origin, or with a key index other than 0,
+- a post-quantum output without this seed's ZIP 333 origin, or with a key index
+  other than 0,
   the only key that a restored wallet is sure to watch;
 - a transparent output to any address that is not an input's.
 

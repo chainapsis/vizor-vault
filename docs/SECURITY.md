@@ -1071,7 +1071,9 @@ response; these checks refuse with `32` only as defence in depth.
 
 All are limited to Testnet by the Vault's own checks, not upstream's: Rust
 refuses Mainnet at scan, at review and when the seed is used. NU8 has no Mainnet
-activation height yet. The round owner
+activation height yet. A ZIP 374 version 3 PCZT has no network byte, and Regtest
+shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
+its coins are not Testnet coins. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
 cleanup and response rules are those of a signing round. Native code cannot tell a
 payment or move-in from one. Post-quantum types and dependencies stay inside
@@ -1089,7 +1091,8 @@ the seed before the review would mean authenticating twice. Instead:
 - Review runs every check that needs no seed. An output that carries a key
   origin for this account's seed is the host's claim that the account owns it.
   Review requires that origin's key to be the one the output pays, and ignores
-  origins of other seeds or derivation ZIPs, as ZIP 374 asks. Every output is shown
+  origins of other seeds or derivation ZIPs, as ZIP 374 asks. An origin of any seed
+  whose coin type is not the PCZT's is still refused. Every output is shown
   with its full address and amount, claimed or not; none is hidden or summed
   into change. A claimed one is labeled as returning to the account, never as
   verified.
