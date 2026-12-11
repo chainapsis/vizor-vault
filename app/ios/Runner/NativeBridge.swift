@@ -5381,3 +5381,5 @@ enum IOSCapabilityProbe {
     #endif
   }
 }
+
+extension NativeBridge: IOSSecurityLogHost {}

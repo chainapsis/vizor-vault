@@ -1,19 +1,33 @@
 import Flutter
 import Foundation
 
+/// What the observer needs from the native bridge; tests supply their own.
+protocol IOSSecurityLogHost: AnyObject {
+  func captureSecurityLogTicket(session: String?) -> IOSSecurityLogTicket?
+  func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool
+  func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool
+  func securityLogOneTimeAddressVerification() -> Bool?
+  func securityLogAutoLockDelay() -> Int?
+}
+
+extension IOSSecurityLogHost {
+  func captureSecurityLogTicket() -> IOSSecurityLogTicket? { captureSecurityLogTicket(session: nil) }
+}
+
 /// Observes successful native channel outcomes and records only the fixed
 /// activity policy in IOSSecurityLogSource. It never delays or changes the
 /// observed operation's result.
 final class IOSWalletSecurityLogObserver {
-  private weak var bridge: NativeBridge?
+  private weak var bridge: IOSSecurityLogHost?
+  private let log: IOSWalletSecurityLog
 
-  init(bridge: NativeBridge) { self.bridge = bridge }
+  init(bridge: IOSSecurityLogHost, log: IOSWalletSecurityLog = .shared) { self.bridge = bridge; self.log = log }
 
   /// The admitted native setup invokes this once after durable completion.
   /// Public read/cancel receipts and Lock returns never record setup events.
   func recordCompletedSetup(mode: IOSRecoverySession.Mode) {
     guard let bridge, let current = bridge.captureSecurityLogTicket(), !current.hidden else { return }
-    IOSWalletSecurityLog.shared.record(current, kind: mode == .create ? .created : .restored) { [weak self] in
+    log.record(current, kind: mode == .create ? .created : .restored) { [weak self] in
       self?.bridge?.securityLogWorkerCurrent(current) == true
     }
   }
@@ -28,7 +42,7 @@ final class IOSWalletSecurityLogObserver {
   private func flushClearedFailures(retries: Int) {
     guard let bridge else { return }
     let retry = Self.flushStep(capture: { bridge.captureSecurityLogTicket() }) { ticket, count, failed in
-      IOSWalletSecurityLog.shared.record(ticket, kind: .failedUnlock, count: count, failed: failed) { [weak self] in
+      log.record(ticket, kind: .failedUnlock, count: count, failed: failed) { [weak self] in
         self?.bridge?.securityLogWorkerCurrent(ticket) == true
       }
     }
@@ -78,7 +92,7 @@ final class IOSWalletSecurityLogObserver {
               method: call.method, initial: initial?.session, response: value)
               .flatMap { bridge.captureSecurityLogTicket(session: $0) },
          initial?.hidden == current.hidden, initial?.walletID == current.walletID {
-        IOSWalletSecurityLog.shared.record(current, kind: kind) { [weak self] in
+        log.record(current, kind: kind) { [weak self] in
           self?.bridge?.securityLogWorkerCurrent(current) == true
         }
       }
@@ -91,7 +105,8 @@ final class IOSWalletSecurityLogObserver {
       return false
     }
     // Any log request from Flutter is a moment the standard vault's log may be reachable again.
-    flushClearedFailures()
+    // Queue that write now, on this main-thread call, so a read queued next sees it.
+    flushClearedFailures(retries: 20)
     let signal = call.method == "securityLogRecordSignal"
     guard let (session, kind) = IOSSecurityLogSource.request(call.arguments, signal: signal) else {
       result(Self.error(
@@ -104,12 +119,12 @@ final class IOSWalletSecurityLogObserver {
       return true
     }
     if let kind {
-      IOSWalletSecurityLog.shared.record(ticket, kind: kind) { [weak self] in
+      log.record(ticket, kind: kind) { [weak self] in
         self?.bridge?.securityLogWorkerCurrent(ticket) == true
       }
       result(nil)
     } else {
-      IOSWalletSecurityLog.shared.read(
+      log.read(
         ticket,
         current: { [weak self] in
           self?.bridge?.securityLogWorkerCurrent(ticket) == true

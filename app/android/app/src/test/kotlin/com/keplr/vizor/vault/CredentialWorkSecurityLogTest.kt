@@ -226,6 +226,27 @@ class CredentialWorkSecurityLogTest {
         } finally { ClearedFailureReports.listener = listener }
     }
 
+    @Test fun openingTheLogWritesAWaitingCountBeforeReadingIt() {
+        val listener = ClearedFailureReports.listener
+        try {
+            // A count left waiting while the extra-word vault was open.
+            ClearedFailureReports.listener = null
+            ClearedFailureReports.publish(4)
+            var reply: Any? = null
+            AndroidWalletSecurityLogObserver(driver.activity).handle(
+                MethodCall("securityLogRead", mapOf("version" to 1, "session" to "0100000000000000")),
+                object : MethodChannel.Result {
+                    override fun success(result: Any?) { reply = result }
+                    override fun error(code: String, message: String?, details: Any?) = fail(code)
+                    override fun notImplemented() = fail("Expected completion")
+                })
+            shadowOf(Looper.getMainLooper()).idle()
+            val events = (reply as Map<*, *>)["events"] as List<*>
+            assertEquals(8, (events.first() as Map<*, *>)["kind"])
+            assertEquals(4, (events.first() as Map<*, *>)["count"])
+        } finally { ClearedFailureReports.listener = listener }
+    }
+
     @Test fun signingAndCredentialChangesRecordTheirRawPurposeAndExactMutationSuccessor() {
         for (method in listOf("finishSharedSpend", "launchVaultPasscodeChange")) {
             val observer = AndroidWalletSecurityLogObserver(driver.activity)

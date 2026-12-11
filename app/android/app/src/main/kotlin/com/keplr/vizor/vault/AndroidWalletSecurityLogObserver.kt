@@ -75,7 +75,8 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         if (call.method !in setOf("securityLogRead", "securityLogRecordSignal")) return false
         // Any log request from Flutter is a moment the standard vault's log may be reachable again.
-        activity.get()?.flushClearedFailures()
+        // Queue that write now, on this main-thread call, so a read queued next sees it.
+        activity.get()?.flushClearedFailuresNow()
         val request = SecurityLogSource.request(
             call.arguments, call.method == "securityLogRecordSignal")
         if (request == null) {

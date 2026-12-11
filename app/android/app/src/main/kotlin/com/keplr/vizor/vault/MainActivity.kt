@@ -3700,6 +3700,8 @@ open class MainActivity : FlutterActivity() {
     internal fun flushClearedFailures() {
         accountHandler.post { flushClearedFailures(CLEARED_FAILURE_RETRIES) }
     }
+    /** Main thread only: queues the waiting write now, so a log read queued next sees it. */
+    internal fun flushClearedFailuresNow() = flushClearedFailures(CLEARED_FAILURE_RETRIES)
     private fun flushClearedFailures(retries: Int) {
         if (ClearedFailureReports.pending() == 0) return
         val ticket = captureSecurityLogTicket()

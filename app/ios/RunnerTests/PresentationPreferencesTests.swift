@@ -1254,6 +1254,40 @@ final class SecurityLogTests: XCTestCase {
     retiring.record(a, kind: .failedUnlock, count: 3, failed: { failures += 1 }, current: { true })
     XCTAssertEqual(failures, 4)
   }
+  func testOpeningTheLogWritesAWaitingCountBeforeReadingIt() throws {
+    final class Host: IOSSecurityLogHost {
+      let ticket: IOSSecurityLogTicket
+      init(_ ticket: IOSSecurityLogTicket) { self.ticket = ticket }
+      func captureSecurityLogTicket(session: String?) -> IOSSecurityLogTicket? { ticket }
+      func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
+      func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
+      func securityLogOneTimeAddressVerification() -> Bool? { nil }
+      func securityLogAutoLockDelay() -> Int? { nil }
+    }
+    _ = IOSClearedFailureReports.take()
+    defer { _ = IOSClearedFailureReports.take() }
+    // A count left waiting while the extra-word vault was open.
+    IOSClearedFailureReports.publish(4)
+    var jobs: [() -> Void] = []
+    let rust = FakeSecurityLogRust()
+    let host = Host(a)
+    let observer = IOSWalletSecurityLogObserver(
+      bridge: host, log: store(directory: try directory(), rust: rust, schedule: { jobs.append($0) }))
+    let replied = expectation(description: "read reply")
+    var events: [[String: Any]] = []
+    XCTAssertTrue(observer.handle(
+      FlutterMethodCall(methodName: "securityLogRead", arguments: ["version": 1, "session": session])
+    ) { value in
+      events = ((value as? [String: Any])?["events"] as? [[String: Any]]) ?? []
+      replied.fulfill()
+    })
+    // The write is queued before the read on the serial log worker.
+    while !jobs.isEmpty { jobs.removeFirst()() }
+    wait(for: [replied], timeout: 2)
+    XCTAssertEqual(rust.commands, [28, 29])
+    XCTAssertEqual(events.first?["kind"] as? Int, 8)
+    XCTAssertEqual(events.first?["count"] as? Int, 4)
+  }
   func testDecodeErasesTheCallersPlaintext() throws {
     var plain = Data([1, 1, 3, 0, 0, 0x4e, 0x20, 2])
     XCTAssertEqual(try IOSWalletSecurityLog.decode(&plain), [IOSSecurityLogEvent(kind: .signed, day: 20_000, count: 2)])
