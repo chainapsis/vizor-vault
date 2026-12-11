@@ -526,9 +526,7 @@ void main() {
           brightness: brightness,
         ), safeArea: true);
         final review = spendReviewFixture('migration-full-precision');
-        final alias = AccountDisplayName.fromLocalInput(
-          'Daily spending wallet kept offline for family',
-        );
+        final alias = AccountDisplayName.fromLocalInput('Daily spending vault');
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
@@ -1089,7 +1087,7 @@ void main() {
                     action: ScreenCopy.youMove,
                     review: review,
                     accountName: AccountDisplayName.fromLocalInput(
-                      'Daily spending wallet kept offline for family',
+                      'Daily spending vault',
                     ),
                     isPassphraseWallet: passphrase,
                     detailsContent: const SizedBox.shrink(),

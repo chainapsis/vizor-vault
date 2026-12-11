@@ -176,8 +176,8 @@ final class PlatformAccountDisplayNameClient
 
   AccountDisplayName _parseName(String value) {
     try {
-      final name = AccountDisplayName.fromLocalInput(value);
-      if (name.customLabel != value) {
+      final name = AccountDisplayName.fromStoredName(value);
+      if (name.isDefault) {
         throw const NativeFailure('invalid_presentation_response');
       }
       return name;

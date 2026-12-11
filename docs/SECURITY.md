@@ -35,15 +35,23 @@ is public. The unauthenticated empty/nonempty startup hint may choose Welcome or
 credential entry under the native owner; it never authorizes Home,
 initialization or overwrite.
 
-A vault name has one rule, owned by `vault-store` and applied to every slot
-write and read on both platforms. Empty selects the default name. Otherwise it
-is NFC, at most 128 UTF-8 bytes and 48 Unicode scalars, has no leading or
-trailing whitespace, and contains no control, format (except ZWJ U+200D),
+A vault name has one rule, owned by `vault-store`, on both platforms.
+Empty selects the default name. Otherwise a new or edited name
+is NFC, at most 128 UTF-8 bytes and 20 extended grapheme clusters (Unicode 16.0),
+has no leading or trailing whitespace, and contains no control, format (except ZWJ U+200D),
 line or paragraph separator, private-use, noncharacter or reserved
 default-ignorable scalar. Emoji, variation selectors and combining marks are
 allowed. Native code checks only the transport bounds (128 UTF-8 bytes,
 `invalid_argument`); a name refused by the rule reaches Flutter as
 `vault_invalid_input`.
+
+TestFlight builds already stored longer names. On read, a stored name that
+passes every other check above is projected to its first 20 extended grapheme
+clusters, with trailing whitespace left by the cut removed. The complete name
+is checked before the cut; invalid suffixes remain invalid. Unlock and reopen
+do not write this projection back. The next normal rewrite of that wallet's
+plaintext (for example a profile or credential save) persists it. New input
+over 20 graphemes is rejected without truncation.
 
 Each vault has one native credential:
 

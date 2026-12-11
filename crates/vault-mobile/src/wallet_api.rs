@@ -1851,8 +1851,7 @@ mod tests {
             for archetype in 0..VAULT_NAME_ARCHETYPES.len() {
                 let name = vault_persona_name(adjective, archetype);
                 assert!(name.is_ascii());
-                assert!(name.chars().count() <= 48);
-                assert!(name.len() <= 128);
+                assert!(is_valid_wallet_name(&name));
                 assert!(!name.chars().any(char::is_control));
                 assert!(names.insert(name));
             }
