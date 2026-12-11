@@ -548,6 +548,8 @@ enum FixtureVariant {
 
 struct OrdinaryFixtureValues<'a> {
     ordinal: u8,
+    /// The value of the synthetic note that the transaction spends.
+    input_value: u64,
     external_value: u64,
     change_value: u64,
     memo_text: &'a str,
@@ -563,6 +565,7 @@ fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<
         vault_protocol::NetworkId::Testnet,
         OrdinaryFixtureValues {
             ordinal: 0,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
@@ -586,6 +589,7 @@ pub fn build_vault_fixture_for_network(network: vault_protocol::NetworkId) -> Re
         network,
         OrdinaryFixtureValues {
             ordinal: 0,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
@@ -609,6 +613,7 @@ pub fn build_vault_nu7_fixture_for_network(
         network,
         OrdinaryFixtureValues {
             ordinal: 0,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
@@ -643,6 +648,7 @@ pub fn build_vault_fee_fixture_for_network(
         network,
         OrdinaryFixtureValues {
             ordinal,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value,
             memo_text: EXTERNAL_MEMO_TEXT,
@@ -726,12 +732,48 @@ fn build_independent_batch_item_for_seed_and_network_at_height(
         network,
         OrdinaryFixtureValues {
             ordinal: u8::try_from(ordinal).context("independent batch fixture ordinal")?,
+            input_value: INPUT_VALUE,
             external_value,
             change_value,
             memo_text: &memo,
             fee_zat: None,
         },
         target_height,
+    )
+}
+
+/// Builds an independent-bundle member as `build_independent_batch_item_for_seed_and_network`
+/// does, but spending a synthetic note of `input_value`, with all but the payment and the fee
+/// returning as change. Only tests of amounts near MAX_MONEY need it.
+pub fn build_independent_batch_item_with_input_for_seed_and_network(
+    seed: &[u8],
+    ordinal: usize,
+    network: vault_protocol::NetworkId,
+    input_value: u64,
+) -> Result<FixtureBuild> {
+    let external_value = *INDEPENDENT_BATCH_EXTERNAL_VALUES
+        .get(ordinal)
+        .context("independent batch fixture ordinal")?;
+    let change_value = input_value
+        .checked_sub(external_value)
+        .and_then(|value| value.checked_sub(FEE_VALUE))
+        .context("independent batch fixture amount conservation")?;
+    let memo = format!("Independent payment {}", ordinal + 1);
+    build_for_seed_at_height(
+        FixtureVariant::Normal,
+        true,
+        seed,
+        true,
+        network,
+        OrdinaryFixtureValues {
+            ordinal: u8::try_from(ordinal).context("independent batch fixture ordinal")?,
+            input_value,
+            external_value,
+            change_value,
+            memo_text: &memo,
+            fee_zat: None,
+        },
+        synthetic_nu6_3_target_height(network)?,
     )
 }
 
@@ -1132,6 +1174,7 @@ fn build_for_seed_at_height(
 ) -> Result<FixtureBuild> {
     let OrdinaryFixtureValues {
         ordinal,
+        input_value,
         external_value,
         change_value,
         memo_text,
@@ -1215,7 +1258,7 @@ fn build_for_seed_at_height(
             .add_output(
                 None,
                 spending_address,
-                orchard::value::NoteValue::from_raw(INPUT_VALUE),
+                orchard::value::NoteValue::from_raw(input_value),
                 Memo::Empty.encode().into_bytes(),
             )
             .context("build synthetic funding note")?;
@@ -1513,6 +1556,7 @@ mod tests {
                 network,
                 OrdinaryFixtureValues {
                     ordinal: 0,
+                    input_value: INPUT_VALUE,
                     external_value: EXTERNAL_VALUE,
                     change_value: CHANGE_VALUE,
                     memo_text: EXTERNAL_MEMO_TEXT,
@@ -1556,6 +1600,7 @@ mod tests {
                 network,
                 OrdinaryFixtureValues {
                     ordinal: 0,
+                    input_value: INPUT_VALUE,
                     external_value: EXTERNAL_VALUE,
                     change_value: CHANGE_VALUE,
                     memo_text: EXTERNAL_MEMO_TEXT,
