@@ -335,7 +335,7 @@ radius and a 3-point stroke.
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
 - **Unavailable Settings rows.** Restrictions remain authoritative, but a restricted
   selection uses ordinary ink, icons and chevrons. Tapping profile, recovery,
-  Unlock method, Ask before signing, Security log, Testnet or Remove opens the
+  Unlock method, Ask before signing, Testnet or Remove opens the
   same neutral sheet: Not available in this vault / This option can't be used in
   the current vault. / Done. Keep connection and capacity restrictions distinct.
   Unlock method, Ask before signing and Security log have no right-hand values

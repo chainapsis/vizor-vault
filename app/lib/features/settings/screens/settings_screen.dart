@@ -128,13 +128,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openSecurityLog() async {
-    if (!controller.canManageWalletSecurity) return;
+    if (!controller.canReadSecurityLog) return;
     final epoch = controller.walletPresentationEpoch;
     try {
       final session = await WalletSelectionController.capture();
       if (!mounted ||
           epoch != controller.walletPresentationEpoch ||
-          !controller.canManageWalletSecurity) {
+          !controller.canReadSecurityLog) {
         return;
       }
       await _push(
@@ -148,14 +148,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (_) {
       if (mounted &&
           epoch == controller.walletPresentationEpoch &&
-          controller.canManageWalletSecurity) {
+          controller.canReadSecurityLog) {
         var retry = false;
         await _push(
           ListenableBuilder(
             listenable: controller,
             builder: (routeContext, _) =>
                 epoch == controller.walletPresentationEpoch &&
-                    controller.canManageWalletSecurity
+                    controller.canReadSecurityLog
                 ? SecurityLogFailure(
                     onClose: () => Navigator.of(routeContext).pop(),
                     onRetry: () {
@@ -169,7 +169,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (retry &&
             mounted &&
             epoch == controller.walletPresentationEpoch &&
-            controller.canManageWalletSecurity) {
+            controller.canReadSecurityLog) {
           await _openSecurityLog();
         }
       }
@@ -819,9 +819,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: VaultIcons.history,
                     title: 'Security log',
                     identifier: VaultSemanticIds.settingsSecurityLog,
-                    onPressed: hidden
-                        ? explainHidden
-                        : controller.canManageWalletSecurity
+                    onPressed: controller.canReadSecurityLog
                         ? () => unawaited(_openSecurityLog())
                         : null,
                   ),

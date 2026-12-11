@@ -1202,43 +1202,70 @@ Lock and context retirement also prevent stale results from painting another vau
 
 ### Local security activity
 
-The Security log stores at most 20 events per base vault, newest insertion
-first. Each event is a fixed kind and int64 UTC epoch-millisecond device time.
-Allowed kinds are creation, restoration, completed signing, detected
-network/radio signals, ignored online warning and confirmed setting changes. No
-amounts, addresses, request/review IDs, payloads, vault names, output counts or
-credential values are allowed. Device-clock changes do not reorder entries.
-This is best-effort local activity, not a complete, append-only,
-rollback-resistant or tamper-proof audit log. Hidden vaults have no log.
+The Security log is for spotting tampering and air-gap breaks. Each vault keeps
+at most 20 rows, newest first. A row is a fixed kind, the device's local
+calendar day (days since 1970-01-01) and a count from 1 to 255. Kinds are vault
+created, vault restored, signed request, network detected, online warning
+ignored, security settings changed (unlock method, biometrics, signing policy,
+auto-lock, one-time address signing; not name or picture), recovery phrase
+viewed, and wrong PIN or password entered. No time of day, amounts, addresses,
+request/review IDs, payloads, vault names, output counts, network interface
+types or credential values are allowed. This is best-effort local activity, not
+a complete, append-only, rollback-resistant or tamper-proof audit log.
+
+Rust owns the row policy in one function for every platform. An event of the
+same kind on the same day as the newest row raises that row's count (saturating
+at 255); anything else adds a new row, so rows stay in order and separated
+same-day rows never merge. When a new row would exceed 20, the oldest row whose
+kind still has a newer row is removed, so the newest row of every kind stays.
+Rows older than 90 days expire on write and are hidden on read, including
+protected rows, unless the device date is earlier than the newest stored day.
+There is no clear action. The sealed attempt checkpoint also counts wrong PIN
+or password entries since the last successful check; new-PIN uniqueness checks
+during setup or a PIN change are not counted, and the count never changes
+delays. A successful check reports and clears it; three or more are recorded
+once, in the open standard vault's log, as wrong PIN or password entered with
+that count. Extra-word entry does not use the budget and is not counted.
 
 Use one sidecar per 16-byte vault ID, named by a domain-separated SHA-256. Rust
 seals the whole padded log with ChaCha20-Poly1305, fresh 96-bit OS nonce and
 authenticated store/vault identity. The fixed 211-byte envelope contains a
 format byte, nonce and ciphertext/tag; its 182-byte plaintext hides count,
-kinds and times. Derive its 256-bit key from authenticated slot entropy, a
+kinds and days. Derive its 256-bit key from authenticated slot entropy, a
 purpose-separated OS-root context and fixed store/vault IDs. Neither phrase nor
 OS root alone opens it. Keep only the derived key in the selected native owner;
 no key crosses ABI or Dart, and log work never reads root/seed or consumes a
-grant. Secret-bearing hash and MAC implementations must erase owned internal
-state; public QR digest algorithms remain unchanged.
+grant. Native code passes the stored bytes and one event to Rust and writes the
+returned envelope; it does not build or edit rows. Secret-bearing hash and MAC
+implementations must erase owned internal state; public QR digest algorithms
+remain unchanged.
 
-Android stores logs under `noBackupFilesDir/security-log-v1` with 0700/0600
+An extra-word vault never writes a log to storage. While it is open, Rust keeps
+its rows in memory inside the active hidden context, with the same rules and
+the same screen as a standard vault, and erases them when the context closes,
+on Lock and on process exit. The standard vault's log can be neither read nor
+written while an extra-word vault is open, and the in-memory log cannot be
+reached without one.
+
+Android stores logs under `noBackupFilesDir/security-log` with 0700/0600
 permissions. iOS uses Application Support with complete file protection,
 0700/0600 and verified backup exclusion. Filesystem metadata, replay and OS
-compromise while unlocked remain outside this best-effort protection. Native
-admission and delivery recheck exact selection, base context and foreground.
-Flutter may submit only fixed radio/ignored kinds with its session; native code
-originates critical-action events. Unknown observations are never inferred.
+compromise while unlocked remain outside this best-effort protection. The
+earlier `security-log-v1` directory is deleted on first use, best effort; its
+rows are not carried over. Native admission and delivery recheck exact
+selection, context and foreground.
+Flutter may submit only the network-detected and ignored kinds with its
+session; native code originates critical-action events. Unknown observations
+are never inferred.
 
 Logging uses a bounded serial queue and never blocks signing/setup/settings.
 Corrupt or unreadable logs are unavailable, not empty. Removal fences queued
 writes and deletes final/temporary log files before changing custody; cleanup
 failure blocks successful removal. Only exact proof of unchanged-document
 cancellation releases the transient cleanup fence; commit or uncertain cleanup
-retains it. Queue work uses a bounded Rust base-selection check and never
-synchronously dispatches to the main UI queue. The base log is unavailable
-while a hidden vault is active. No export, transport or diagnostics path is
-allowed. No forensic-erasure claim follows deletion.
+retains it. Queue work uses a bounded Rust selection check and never
+synchronously dispatches to the main UI queue. No export, transport or
+diagnostics path is allowed. No forensic-erasure claim follows deletion.
 
 ### Connection warning
 
