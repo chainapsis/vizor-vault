@@ -86,14 +86,17 @@ void main() {
   vec3 bodyColor = mix(vec3(.074, .074, .078), vec3(.25, .25, .30), rim * .5 * min(light, 1.4));
   color = clamp(mix(color, bodyColor, body), 0., 1.);
   if (uLight > .5) {
-    // How much the dark seal lightens its plate, eased so its white edge
-    // becomes the design's lavender and its dimmer sides still show.
-    vec3 added = color - vec3(.059, .059, .067);
-    float lit = (added.r + added.g + added.b) / 3.;
-    float glow = pow(clamp((lit - .02) / .92, 0., 1.), .6);
+    // Eases the light instead of saturating it: a brighter light deepens the
+    // lavender at the hexagon's edge but reaches no further, so the glow
+    // keeps hugging the hexagon. The still seal's edge is the design's
+    // #BFBBE0.
+    float ripple = 1. + .07 * uFlow * sin(max(sd, 0.) * .22 - t * 1.4);
+    float glow = (1. - exp(-1.3 * light)) * exp(-max(sd, 0.) / (reach * .9)) *
+        ripple * step(0., sd);
+    glow = mix(glow, rim * .25 * min(light, 1.4), body);
     // Fade out before the plate's edge.
     glow *= clamp(-sdRoundRect(q, uSize * .5, 24.) / (uSize.x * .06), 0., 1.);
-    color = mix(vec3(1.), vec3(.749, .733, .878), glow);
+    color = mix(vec3(1.), vec3(.647, .624, .827), glow);
   }
   fragColor = vec4(color * mask, mask);
 }

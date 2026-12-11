@@ -348,13 +348,21 @@ class _Scatter {
     double sn, {
     required bool light,
   }) {
-    final dark = _darkColorAt(px, py, cs, sn);
-    return light ? _lighten(dark) : dark;
-  }
-
-  static Color _darkColorAt(double px, double py, double cs, double sn) {
     final bx = cs * px - sn * py, by = sn * px + cs * py;
     final sd = _hexagon(bx, by, 50) - 14;
+    if (light) {
+      final glow = sd < 0
+          ? math.exp(sd / 13) * .225
+          : (1 - math.exp(-1.3 * .9)) * math.exp(-sd / (18 * .9));
+      // Pieces start a little deeper so they still show over the white QR.
+      final g = math.max(.3, glow);
+      return Color.from(
+        alpha: 1,
+        red: 1 - .353 * g,
+        green: 1 - .376 * g,
+        blue: 1 - .173 * g,
+      );
+    }
     if (sd < 0) {
       final rim = math.exp(sd / 13) * .45;
       return Color.fromARGB(
@@ -372,24 +380,6 @@ class _Scatter {
       channel(15, 102, 153),
       channel(15, 97, 158),
       channel(17, 135, 120),
-    );
-  }
-
-  // The shader's light mode, from its dark color. Pieces start a little
-  // deeper than the plate so they still show over the white QR plate.
-  static Color _lighten(Color dark) {
-    final lit = ((dark.r - .059) + (dark.g - .059) + (dark.b - .067)) / 3;
-    final glow = math.max(
-      .3,
-      math.pow(((lit - .02) / .92).clamp(0.0, 1.0), .6).toDouble(),
-    );
-    double mix(double ground, double lavender) =>
-        ground + (lavender - ground) * glow;
-    return Color.from(
-      alpha: 1,
-      red: mix(1, .749),
-      green: mix(1, .733),
-      blue: mix(1, .878),
     );
   }
 
