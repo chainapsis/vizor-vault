@@ -7133,6 +7133,14 @@ final class AppFlowUITests: XCTestCase {
             screen.isEnabled
           let settingsTitleIsInActiveScreen =
             identifier == "vault.screen.settings" && expectedText == "Settings" && screen.isEnabled
+          // Flutter may flatten the retirement heading beside its container.
+          // Bind that visible copy to both current, owned consent actions.
+          let retirementTitleIsInActiveScreen =
+            identifier == "vault.screen.retirement" && expectedText == "Remove this vault?" && screen.isEnabled &&
+            resolvedAction(identifier: "vault.retirement.approve", ownerScreen: identifier,
+                           requireButton: true) != nil &&
+            resolvedAction(identifier: "vault.retirement.keep", ownerScreen: identifier,
+                           requireButton: true) != nil
           // Lock's Flutter heading can also be a peer of its screen container.
           // Require the exact active Continue button before accepting that copy.
           let setupLockTitleIsInActiveScreen =
@@ -7179,6 +7187,7 @@ final class AppFlowUITests: XCTestCase {
                 (frame.maxY <= screen.frame.minY ||
                   ((partialStatusIsInActiveScan || welcomeTitleIsInActiveScreen || accountHeaderIsInActiveScreen ||
                       connectHeaderIsInActiveScreen || responseTitleIsInActiveScreen || settingsTitleIsInActiveScreen ||
+                      retirementTitleIsInActiveScreen ||
                       setupLockTitleIsInActiveScreen || backupTitleIsInActiveScreen) &&
                     screen.frame.contains(frame))) &&
                 windows[0].frame.contains(frame) && app.frame.contains(frame)
