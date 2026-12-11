@@ -38,6 +38,7 @@ const _stableUnifiedFailureCodes = {
   'native',
   'invalid_input',
   'binding_mismatch',
+  'mixed_purpose',
   'signing_failed',
   'scan_purpose_request_not_allowed',
 };

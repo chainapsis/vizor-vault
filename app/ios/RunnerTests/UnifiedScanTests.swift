@@ -370,10 +370,10 @@ final class UnifiedScanTests: XCTestCase {
   func testTypedRequestRefusalAtFirstRoundFrameFailsBeforeSelectedCapture() throws {
     for (status, failure): (UInt32, IOSVaultFailure) in [
       (1, .invalidInput), (3, .bindingMismatch), (8, .signingFailed),
-      (11, .networkMismatch), (13, .resourceLimit), (19, .unsupportedAddress), (27, .externalSaplingRecipient), (28, .orchardInflow), (29, .saplingNewFunds),
-      (20, .consensusBranchExpiry), (30, .expiryOutOfRange), (21, .oneTimeAddressVerificationDisabled),
+      (11, .networkMismatch), (13, .resourceLimit), (19, .unsupportedAddress), (27, .externalSaplingRecipient), (28, .orchardInflow), (29, .saplingNewFunds), (30, .mixedPurpose),
+      (20, .consensusBranchExpiry), (31, .expiryOutOfRange), (21, .oneTimeAddressVerificationDisabled),
       (22, .unsupportedRequest), (23, .unsupportedVersion),
-      (26, .roundContinuationUnavailable), (31, .pqTransparentSigningDisabled),
+      (26, .roundContinuationUnavailable), (32, .pqTransparentSigningDisabled),
     ] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundFailure(status)

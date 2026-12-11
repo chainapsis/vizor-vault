@@ -1269,7 +1269,7 @@ class RecoveryInstrumentation : Instrumentation() {
             var reviewMatched = false
             if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {
                 awaitFlutter(
-                    "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
+                    "This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request.",
                 )
                 awaitAppFaultRetired(activity)
                 awaitSharedSpendHome()
@@ -1548,7 +1548,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 SigningFaultScenario.RESPONSE_RENDER_REJECTED -> {
                     await { CredentialUi(this).isVisible() }
                     allow(activity)
-                    val message = "Signed response unavailable. Check your wallet app before signing again."
+                    val message = "Signed response unavailable. Check Vizor Wallet before signing again."
                     awaitFlutter(message)
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("responseConversionRejected")
@@ -1559,13 +1559,13 @@ class RecoveryInstrumentation : Instrumentation() {
                 SigningFaultScenario.CONSUMED_LEASE_REPLAY -> {
                     await { CredentialUi(this).isVisible() }
                     allow(activity)
-                    awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to your wallet app")
+                    awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to Vizor Wallet")
                     completeResponseToUsableHome()
                     stage = "signing-fault response acknowledged Home"
                     awaitSharedSpendHome()
                     activity.signingFaultControl.record("firstResponseDisplayedAndClosed")
                     cases.put(signingFaultCase(
-                        activity, scenario, "response_acknowledged", listOf("Review payment", "Show to your wallet app"),
+                        activity, scenario, "response_acknowledged", listOf("Review payment", "Show to Vizor Wallet"),
                     ))
                 }
                 SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION -> {
@@ -1846,7 +1846,7 @@ class RecoveryInstrumentation : Instrumentation() {
         authorizeAccountDisclosure(activity)
         stage = "signing-round account QR image and hide action"
         val accountQr = Regex(
-            "Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.",
+            "Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor Wallet\\.",
         )
         await {
             currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, accountQr) != null &&
@@ -2070,7 +2070,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (!inspectResponseFrames) {
             check(walkthroughCase in setOf("rounds-background", "response-back", "kill-response") &&
                 !replay && !completeResponse)
-            val pattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.")
+            val pattern = Regex("Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor Wallet\\.")
             await { currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, pattern) != null }
             val painted = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, pattern))
             val bounds = android.graphics.Rect().also(painted.third::getBoundsInScreen)
@@ -2256,7 +2256,7 @@ class RecoveryInstrumentation : Instrumentation() {
         progress: JSONObject,
     ): JSONObject {
         val labelPattern = Regex(
-            "Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.",
+            "Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor Wallet\\.",
         )
         fun current() = currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, labelPattern)
 
@@ -2560,7 +2560,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         if (serialObserver) {
             val label = Regex(
-                "Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.",
+                "Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor Wallet\\.",
             )
             stage = "signing-round observer waits for painted frame"
             var count: Int? = null
@@ -2801,8 +2801,8 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun awaitUnsupportedScanMessage(report: Bundle) {
-        val message = "This QR isn't a request or address from your wallet app."
-        val guidance = "Keep the camera on your wallet app's QR until it finishes."
+        val message = "This QR isn't a request or address from Vizor Wallet."
+        val guidance = "Keep the camera on Vizor Wallet's QR until it finishes."
         // Flutter's Android bridge combines a semantic label and its value in
         // one node. Compare complete public phrases within the scanner only.
         val expected = setOf(message, guidance)
@@ -3377,7 +3377,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.hasWindowFocus() }
         walkthroughCheckpoint("round_background_return")
         walkthroughAwaitHome(activity, normalUnlock = true)
-        awaitFlutter("The remaining requests were cancelled when Vizor Vault left the screen. Check your wallet app before continuing.")
+        awaitFlutter("The remaining requests were cancelled when Vizor Vault left the screen. Check Vizor Wallet before continuing.")
         val readsBeforeRejectedContinuation = E2EVaultKeys.protectedReads.get()
         val finishBeforeRejectedContinuation = activity.appFaultCounters.finishCalls.get()
         val childFrames = signingRoundAsset("base-owned-transparent-two-round", 1).frames
@@ -4708,7 +4708,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter(facts.roundName)
         revealFlutter("Snapshot height")
         revealFlutter(reviewBlockHeight(facts.snapshotHeight))
-        revealFlutter("Snapshot and round name are from your wallet app.")
+        revealFlutter("Round name and snapshot are from Vizor Wallet.")
         revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
         clickFlutterLabel("Back to review")
         awaitReviewAfterDetails("Sign vote")
@@ -4851,7 +4851,7 @@ class RecoveryInstrumentation : Instrumentation() {
             stage = "canonical paired approval authentication"
             allow(activity)
             stage = "canonical paired response presentation"
-            awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to your wallet app")
+            awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to Vizor Wallet")
             stage = "canonical paired native matrix snapshot"
             val frameEvidence = signingRoundFrameSnapshot(activity)
                 ?: error("Missing canonical signing-round response matrices")
@@ -5086,8 +5086,8 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString("currentPairedOwnedAddressChecks", addressEvidence.toString())
         revealFlutter("Total leaving Account 0")
         revealFlutter("${formatZat(review.getLong("external_debit_zat"))} ZEC")
-        revealFlutter("Signing with")
-        revealFlutter("Account 0 · Zcash ${review.getString("network")}")
+        revealFlutter("Signing with\nAccount 0")
+        revealFlutter("Network\nZcash ${review.getString("network")}")
         revealFlutter("Expires at block")
         revealFlutter(review.getLong("expiry_height").toString())
     }
@@ -5455,7 +5455,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "production camera request start"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-        awaitFlutter("Show a signing request or receiving address from your wallet app.")
+        awaitFlutter("Show a signing request or receiving address from Vizor Wallet.")
         allow(activity)
         await {
             activity.productionCameraFactorySelected.get() &&
@@ -5797,7 +5797,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Signed response")
         scrollFlutterToTop()
         val responseFrameCount = if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) 3 else 1
-        awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with your wallet app.")
+        awaitFlutter("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor Wallet.")
         check(E2EVaultKeys.protectedReads.get() == 2)
         val nativeResponse = activity.signedFixtureResponse?.copyOf()
             ?: error("No fresh two-app native response")
@@ -5836,7 +5836,7 @@ class RecoveryInstrumentation : Instrumentation() {
         publish("handoff_accepted", responseBytes = responseSize, responseSha256 = responseSha256)
         clickFlutter(FlutterTestOnlyControlId.RESPONSE_ACKNOWLEDGE)
         awaitFlutter("Signed locally")
-        check(flutterNode("Signed response QR frame 1 of $responseFrameCount. Scan with your wallet app.") == null)
+        check(flutterNode("Signed response QR frame 1 of $responseFrameCount. Scan with Vizor Wallet.") == null)
         clickFlutter(FlutterTestOnlyControlId.ACTION_HOME)
         awaitLockedHome()
         publish("complete", responseBytes = responseSize, responseSha256 = responseSha256)
@@ -5856,7 +5856,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.QR_PAUSE)
         val hashes = mutableListOf<String>()
         for (index in 1..3) {
-            awaitFlutter("Signed response QR frame $index of 3. Scan with your wallet app.")
+            awaitFlutter("Signed response QR frame $index of 3. Scan with Vizor Wallet.")
             Thread.sleep(100)
             val screen = publicScreenshot(
                 qrTextPredicate = { frame ->
@@ -6202,7 +6202,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun capturePassphraseAccountQrFrames(activity: E2EMainActivity): JSONObject {
         val labelPattern = Regex(
-            "Account QR frame ([1-6]) of ([1-6])\\. Scan with your wallet app\\.",
+            "Account QR frame ([1-6]) of ([1-6])\\. Scan with Vizor Wallet\\.",
         )
         fun current() = currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, labelPattern)
 
@@ -6348,7 +6348,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
             for (index in 1..2) {
-                val label = "Account QR frame $index of 2. Scan with your wallet app."
+                val label = "Account QR frame $index of 2. Scan with Vizor Wallet."
                 if (flutterNode(label) == null) clickFlutter(FlutterControlId.QR_NEXT_FRAME)
                 scrollFlutterToTop()
                 awaitFlutter(label)
@@ -6412,7 +6412,7 @@ class RecoveryInstrumentation : Instrumentation() {
         fun matches(node: AccessibilityNodeInfo): Boolean {
             if (node.text?.toString() == label) return true
             val description = node.contentDescription?.toString() ?: return false
-            if (description == label) return true
+            if (description == label || description.startsWith("$label\n")) return true
             // Android joins a Flutter label and its semantic state with a comma.
             return description.lineSequence().any { it == label } || description.startsWith("$label, ")
         }
@@ -6596,7 +6596,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutterActions(FlutterControlId.ACTION_SCAN_REQUEST)
         val scan = checkNotNull(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true))
         check(scan.isVisibleToUser && scan.isEnabled && scan.isClickable)
-        check(flutterNode("The response QR was closed. Check your wallet app before signing this request again.") == null)
+        check(flutterNode("The response QR was closed. Check Vizor Wallet before signing this request again.") == null)
         check(flutterNode(FlutterControlId.ACTION_CLOSE, action = true) == null)
     }
 
@@ -7517,10 +7517,10 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Wallet locked", "Vault storage needs attention", "Readiness check result", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
+        val visible = listOf("Wallet locked", "Vault storage needs attention", "Readiness check result", "Check what Vizor can see", "To Vizor Wallet", "Create wallet", "Other options",
             "Review payment", "Review transactions", "Review shielding", "Review migration", "Review internal move",
             "Review transfer", "Show response",
-            "Delegate voting power", "Continue voting delegation", "Show to your wallet app",
+            "Delegate voting power", "Continue voting delegation", "Show to Vizor Wallet",
             "Viewing stopped", "Show secret passphrase", "Secret passphrase hidden.",
             "Secret passphrase viewing cancelled.", "Secret passphrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your secret passphrase and inspect this device before retrying.",

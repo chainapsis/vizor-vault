@@ -123,10 +123,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Nothing was signed.'), findsOneWidget);
-        expect(
-          find.text('Check the account in your wallet app.'),
-          findsOneWidget,
-        );
+        expect(find.text('Check the account in Vizor Wallet.'), findsOneWidget);
         expect(
           find.textContaining(RegExp('another vault|PIN|password')),
           findsNothing,

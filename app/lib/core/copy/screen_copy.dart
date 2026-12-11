@@ -145,8 +145,6 @@ abstract final class ScreenCopy {
   static const recoveryWordsConsent =
       'Your secret passphrase gives full access to your funds. View it in private, and never share or record it.';
   static const delegationRecipientLabel = 'Delegation recipient';
-  static const snapshotAndRoundProvenance =
-      'Snapshot and round name are from your wallet app.';
   static const accountLabel = 'Account';
   // Approved shared signing presentation.
   static const youSend = 'You send',
@@ -154,9 +152,9 @@ abstract final class ScreenCopy {
       youMove = 'You move',
       youDelegate = 'You delegate';
   static const scanKeepCameraGuidance =
-      "Keep the camera on your wallet app's QR until it finishes.";
+      "Keep the camera on Vizor Wallet's QR until it finishes.";
   static const wrongNetworkCause =
-      'This request uses a different network. Use the same network as this vault in your wallet app, then scan again.';
+      'This request uses a different network. Use the same network as this vault in Vizor Wallet, then scan again.';
   static const scanResponse = 'Show to Vizor Wallet';
   static const responseInstruction =
       'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
@@ -250,28 +248,28 @@ abstract final class ScreenCopy {
       "Don't use it to receive into this wallet.";
   static const addressNotConfirmed = 'Address not confirmed';
   static String addressShieldedOwnershipUnconfirmedBody(String account) =>
-      "This phone couldn't confirm that this shielded address belongs to $account. This check doesn't verify one-time addresses. If you expected an address from $account, check the account selected in your wallet app.";
+      "This phone couldn't confirm that this shielded address belongs to $account. This check doesn't verify one-time addresses. If you expected an address from $account, check the account selected in Vizor Wallet.";
   static const addressPartlyChecked = 'Address only partly checked';
   static const addressDoesNotFullyMatch = "Address doesn't fully match";
   static const addressTypeUnsupported = 'Address type not supported';
   static const differentNetwork = 'Different network';
   static const networkUnsupported = 'Network not supported';
   static const addressOwnedMixedBody =
-      'It includes a change address. Ask your wallet app for a receiving address instead.';
+      'It includes a change address. Show a receiving address from Vizor Wallet instead.';
   static const useReceivingAddressInstead =
-      'Ask your wallet app for a receiving address instead.';
+      'Show a receiving address from Vizor Wallet instead.';
   static const addressInconclusiveWithUnsupportedBody =
-      "This phone couldn't confirm the public option and can't check every other option. Check the account and full address in your wallet app before using it.";
+      "This phone couldn't confirm the public option and can't check every other option. Check the account and full address in Vizor Wallet before using it.";
   static const addressInconclusiveBody =
-      "This phone couldn't confirm the public option. Check the account in your wallet app, or use a shielded receiving address.";
+      "This phone couldn't confirm the public option. Check the account in Vizor Wallet, or use a shielded receiving address.";
   static const addressPartialBody =
-      "This phone can't check every receiving option. Confirm the full address and account in your wallet app before using it.";
+      "This phone can't check every receiving option. Confirm the full address and account in Vizor Wallet before using it.";
   static const addressUnsupportedBody =
-      "This phone can't check this address. Ask your wallet app for a supported receiving address.";
+      "This phone can't check this address. Use a supported receiving address from Vizor Wallet.";
   static const addressRegtestBody =
-      "This address is for Regtest, which Vault can't check. Show an address for the current network in your wallet app.";
+      "This address is for Regtest, which Vault can't check. Show an address for the current network in Vizor Wallet.";
   static String addressMixedMismatchBody(String account) =>
-      "Part of this address isn't from $account. Check the account in your wallet app before using it.";
+      "Part of this address isn't from $account. Check the account in Vizor Wallet before using it.";
   static const wrongAddressNetworkBody =
       'This address uses a different network. Use a receiving address for this vault’s network.';
   static const matchesThisAccount = 'Matches this account';
@@ -300,7 +298,7 @@ abstract final class ScreenCopy {
   static const viewWords = 'View secret passphrase';
   static const closePhraseViewing = 'Close secret passphrase viewing';
   static const phraseViewingDetails =
-      'Enter your secret passphrase only in the offline signer’s recovery screen. Never enter it in your wallet app or send it through a QR. Screen capture protection depends on your operating system. Keep cameras and other people away. A vault opened with an extra word also needs that exact extra word. The secret passphrase does not include it.';
+      'Enter your secret passphrase only in the offline signer’s recovery screen. Never enter it in Vizor Wallet or send it through a QR. Screen capture protection depends on your operating system. Keep cameras and other people away. A vault opened with an extra word also needs that exact extra word. The secret passphrase does not include it.';
   static const viewingStopped = 'Viewing stopped';
   static const securityLogCouldNotBeLoaded = 'Security log couldn’t be loaded';
   static const retryWhileAppActive = 'Try again while this app is active.';
@@ -327,7 +325,7 @@ abstract final class ScreenCopy {
   static const keepRecoveryWordsOffline =
       'Keep your secret passphrase off connected devices';
   static const recoveryGuideDetail =
-      'Enter your secret passphrase only on a prepared offline signer. Never send it through QR or type it into your wallet app. A device fault does not by itself prove that your secret passphrase was exposed.';
+      'Enter your secret passphrase only on a prepared offline signer. Never send it through QR or type it into Vizor Wallet. A device fault does not by itself prove that your secret passphrase was exposed.';
   static const reviewPhoneProblem = 'Review a phone or wallet data problem';
   static const recoveryWordsMayBeExposed = 'Secret passphrase may be exposed';
   static const danger = 'Danger';
@@ -338,13 +336,13 @@ abstract final class ScreenCopy {
       'Use a different secret passphrase on another prepared offline signer.';
   static const connectFreshAccountStep = 'Connect and verify the new account';
   static const connectFreshAccountStepDetail =
-      'Use the new signer’s account QR to connect it to your wallet app, then verify its receiving address on that signer before sending funds.';
-  static const moveFundsStep = 'Move funds with your wallet app';
+      'Use the new signer’s account QR to connect it to Vizor Wallet, then verify its receiving address on that signer before sending funds.';
+  static const moveFundsStep = 'Move funds with Vizor Wallet';
   static const moveFundsStepDetail =
-      'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old wallet on another prepared offline signer first. Keep access to the old wallet until your wallet app confirms the move to the fresh wallet.';
+      'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old wallet on another prepared offline signer first. Keep access to the old wallet until Vizor Wallet confirms the move to the fresh wallet.';
   static const retireOldSignerStep = 'Retire the old signer last';
   static const retireOldSignerStepDetail =
-      'Confirm the transfer in your wallet app before removing old custody. This guide does not erase a vault.';
+      'Confirm the transfer in Vizor Wallet before removing old custody. This guide does not erase a vault.';
   static const keepRecoveryBackupStep = 'Keep your secret passphrase';
   static const keepRecoveryBackupStepDetail =
       'Keep this phone and your backup. Do not overwrite its storage or reinstall the app as a repair.';
@@ -381,7 +379,7 @@ abstract final class ScreenCopy {
   // QR presentation and scanning.
   static const preparingQr = 'Preparing QR…';
   static String qrFrameSemantics(String label, int index, int count) =>
-      '$label frame $index of $count. Scan with your wallet app.';
+      '$label frame $index of $count. Scan with Vizor Wallet.';
   static String qrPart(int index, int count) => 'Part $index of $count';
   static const pause = 'Pause';
   static const play = 'Play';
@@ -403,7 +401,7 @@ abstract final class ScreenCopy {
   static const productName = 'Vizor Vault';
   static const productNameFirst = 'Vizor';
   static const productNameSecond = ' Vault';
-  static const fromWalletApp = 'From your wallet app';
+  static const fromWalletApp = 'From Vizor Wallet';
 
   // Approval controls.
   static const slideToSign = 'Slide to sign';
@@ -539,7 +537,7 @@ abstract final class ScreenCopy {
   static const amountBeforeRounding = 'Amount before rounding';
   static const snapshotHeight = 'Snapshot height';
   static const snapshotFromWallet =
-      'Snapshot and round name are from your wallet app.';
+      'Round name and snapshot are from Vizor Wallet.';
   static String stageAndPart(int stage, int part) =>
       'Stage $stage · Part $part';
   static const scheduleDetail =
@@ -618,18 +616,18 @@ abstract final class ScreenCopy {
       '${action[0].toUpperCase()}${action.substring(1)}';
   static const cancelScan = 'Cancel scan';
   static const requestScanGuidance =
-      'Show the request QR in your wallet app, then scan it here.';
+      'Show the request QR in Vizor Wallet, then scan it here.';
   static const retryUnreadableRequest =
-      'Scan the request again. If it still cannot be read, create a new request in your wallet app.';
+      'Scan the request again. If it still cannot be read, create a new request in Vizor Wallet.';
   static const requestMalformed = "Request couldn't be read";
   static const requestAccountMismatch = "Request doesn't match this vault";
   static const requestSigningFailed = "Couldn't sign this request";
   static const checkRequestAccount =
-      'Check that your wallet app is connected to this account, then create the request again.';
+      'Check that Vizor Wallet is connected to this account, then create the request again.';
   static const prepareNewRequest =
-      'Return to your wallet app to prepare a new request.';
+      'Return to Vizor Wallet to prepare a new request.';
   static const checkWalletBeforeSigning =
-      'Check your wallet app before signing again.';
+      'Check Vizor Wallet before signing again.';
   static String requestOf(int index, int count) => 'Request $index of $count';
   static String responseBoundary(String boundary) =>
       'Response boundary: $boundary';
@@ -643,14 +641,14 @@ abstract final class ScreenCopy {
   static const scanARequest = 'Scan a request';
   static const signedResponseExpired = 'Signed response expired';
   static const signedResponseExpiredBody =
-      'This response is no longer available on this phone. Start a new request in your wallet app.';
+      'This response is no longer available on this phone. Start a new request in Vizor Wallet.';
   static const signedResponseUnavailable = 'Signed response unavailable';
   static const reviewExpired = 'Review expired';
   static const wrongNetwork = 'Wrong network';
   static const cameraAccessNeeded = 'Camera access needed';
   static const allowCameraToScan = 'Allow the camera to scan';
   static const cameraSettingsGuidance =
-      'Vault only reads QR codes from Vizor. Turn on Camera for Vizor Vault in Settings.';
+      'Vault only reads QR codes from Vizor Wallet. Turn on Camera for Vizor Vault in Settings.';
   static const backToHomeAfterScan = 'Back to home';
   static const restartVault = 'Restart Vizor Vault';
   static const walletAccessUnavailable = 'Wallet access unavailable';
@@ -666,8 +664,7 @@ abstract final class ScreenCopy {
   static const requestUnavailable = 'Request unavailable';
   static const nothingWasSigned = 'Nothing was signed.';
   static const otherWalletRefusal = "This vault can't sign this request.";
-  static const otherWalletRefusalDetail =
-      'Check the account in your wallet app.';
+  static const otherWalletRefusalDetail = 'Check the account in Vizor Wallet.';
   static const lockVault = 'Lock Vizor Vault';
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';
@@ -690,10 +687,10 @@ abstract final class ScreenCopy {
       'This request is for Zcash $requestNetwork. $walletName is on $walletNetwork.';
   static const unreadableQrRefusal = 'Vault can’t read this QR';
   static const unreadableQrRefusalDetail =
-      'Part of the code was damaged or missed. On Vizor, show the request again, then scan it from the start.';
+      'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
   static const requestSizeRefusal = 'This request is too large to sign at once';
   static const requestSizeRefusalDetail =
-      'On Vizor, send a smaller amount or fund fewer gift cards, then scan the new request.';
+      'On Vizor Wallet, send a smaller amount or fund fewer gift cards, then scan the new request.';
   static const saplingResponseViewingWarning =
       "Anyone who scans this can see this vault's Sapling activity.";
   static const externalSaplingRecipientRefusal =
@@ -702,21 +699,21 @@ abstract final class ScreenCopy {
       "Sapling funds can go to an Ironwood or transparent address, or stay in this vault.";
   static const orchardInflowRefusal = "This request would add funds to Orchard";
   static const orchardInflowRefusalDetail =
-      "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor.";
+      "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor Wallet.";
   static const saplingNewFundsRefusal = "Vault doesn't add new Sapling funds";
   static const saplingNewFundsRefusalDetail =
-      "This request would put funds into the older Sapling pool. Start a new request on Vizor.";
+      "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.";
   static const saplingRefusal = 'Vault can’t sign Sapling funds';
   static const saplingRefusalDetail =
       'Some of these funds are in the older Sapling pool.';
   static const upgradeExpiryRefusal =
       'This request would expire during a network upgrade';
   static const upgradeExpiryRefusalDetail =
-      'A Zcash network upgrade comes before this request could be confirmed. Start a new request on Vizor.';
+      'A Zcash network upgrade comes before this request could be confirmed. Start a new request on Vizor Wallet.';
   static const expiryOutOfRangeRefusal =
       'This request has no valid expiry height';
   static const expiryOutOfRangeRefusalDetail =
-      'Its expiry height is missing or higher than the network accepts. Start a new request on Vizor.';
+      'Its expiry height is missing or higher than the network accepts. Start a new request on Vizor Wallet.';
   static const scanAgain = 'Scan again';
   static const backToHome = 'Back to home';
   static const verifyingRequestAnnouncement =
@@ -724,7 +721,7 @@ abstract final class ScreenCopy {
   static const reviewReadyAnnouncement =
       'Request ready for review. Check the request details before signing.';
   static const signedResponseAnnouncement =
-      'Signed response ready. Scan it with your wallet app.';
+      'Signed response ready. Scan it with Vizor Wallet.';
 
   static const fee = 'Fee';
   static const change = 'Change';

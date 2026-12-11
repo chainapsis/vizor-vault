@@ -187,10 +187,11 @@ internal class VaultBeginRejection(status: Int) : Exception("native_begin_reject
         27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
         28 -> VaultFailureCode.ORCHARD_INFLOW
         29 -> VaultFailureCode.SAPLING_NEW_FUNDS
+        30 -> VaultFailureCode.MIXED_PURPOSE
         20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-        30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
+        31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
         21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-        31 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
+        32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
         1 -> VaultFailureCode.INVALID_INPUT
         2 -> VaultFailureCode.NATIVE
         3 -> VaultFailureCode.BINDING_MISMATCH
@@ -286,7 +287,7 @@ internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
                 28 -> VaultFailureCode.ORCHARD_INFLOW
                 29 -> VaultFailureCode.SAPLING_NEW_FUNDS
                 20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-                30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
+                31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
                 21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
                 1 -> VaultFailureCode.INVALID_INPUT
                 3 -> VaultFailureCode.BINDING_MISMATCH
@@ -353,7 +354,7 @@ internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): By
                 28 -> VaultFailureCode.ORCHARD_INFLOW
                 29 -> VaultFailureCode.SAPLING_NEW_FUNDS
                 20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-                30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
+                31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
                 1 -> VaultFailureCode.INVALID_INPUT
                 3 -> VaultFailureCode.BINDING_MISMATCH
                 8 -> VaultFailureCode.SIGNING_FAILED
@@ -1297,7 +1298,7 @@ internal class AndroidVaultCoordinator(
                     28 -> VaultFailureCode.ORCHARD_INFLOW
                     29 -> VaultFailureCode.SAPLING_NEW_FUNDS
                     20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-                    30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
+                    31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
                     21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
                     22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                     23 -> VaultFailureCode.UNSUPPORTED_VERSION
@@ -2271,7 +2272,7 @@ internal class AndroidVaultCoordinator(
                             28 -> VaultFailureCode.ORCHARD_INFLOW
                             29 -> VaultFailureCode.SAPLING_NEW_FUNDS
                             20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-                            30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
+                            31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
                             21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
                             22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                             23 -> VaultFailureCode.UNSUPPORTED_VERSION

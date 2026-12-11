@@ -503,6 +503,7 @@ void main() {
       'orchard_inflow',
       'external_sapling_recipient',
       'sapling_new_funds',
+      'mixed_purpose',
       'expiry_out_of_range',
       'one_time_address_verification_disabled',
       'pq_transparent_signing_disabled',
@@ -682,6 +683,7 @@ void main() {
       for (final code in [
         'invalid_input',
         'binding_mismatch',
+        'mixed_purpose',
         'signing_failed',
         'unsupported_address',
         'consensus_branch_expiry',

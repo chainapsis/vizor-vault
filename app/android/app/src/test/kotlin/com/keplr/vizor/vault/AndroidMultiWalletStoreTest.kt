@@ -1206,7 +1206,7 @@ class AndroidMultiWalletStoreTest {
     @Test fun aQuantumStorageKeyTheSeedDoesNotOwnKeepsItsCauseAtSigning() {
         val fixture = fixture()
         fixture.installRootAndDocument()
-        fixture.native.signingStatus = 32
+        fixture.native.signingStatus = 33
         val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x44 }, ByteArray(32) { 0x54 }) {}
         val lifetime = activeLifetime()
         val ticket = lifetime.reserve()
@@ -1305,7 +1305,7 @@ class AndroidMultiWalletStoreTest {
 
     @Test fun quantumSafeAddressRefusalsKeepTheirCauseAndEraseThePacket() {
         val cases = listOf(
-            ByteBuffer.allocate(4).putInt(31).array() to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
+            ByteBuffer.allocate(4).putInt(32).array() to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
             ByteBuffer.allocate(4).putInt(11).array() to VaultFailureCode.NETWORK_MISMATCH,
             ByteBuffer.allocate(4).putInt(3).array() to VaultFailureCode.BINDING_MISMATCH,
             ByteBuffer.allocate(4).putInt(15).array() to VaultFailureCode.UNAVAILABLE,
@@ -1366,7 +1366,7 @@ class AndroidMultiWalletStoreTest {
             ByteBuffer.allocate(4).putInt(0).array() + display.encodeToByteArray()
         val withoutKeys = String(syntheticPqAccountQrDisplay()).replace(",\"quantumStorage\":true}", "}")
         val cases = listOf(
-            ByteBuffer.allocate(4).putInt(31).array() to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
+            ByteBuffer.allocate(4).putInt(32).array() to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
             ByteBuffer.allocate(4).putInt(11).array() to VaultFailureCode.NETWORK_MISMATCH,
             ByteBuffer.allocate(4).putInt(3).array() to VaultFailureCode.BINDING_MISMATCH,
             ByteBuffer.allocate(4).putInt(15).array() to VaultFailureCode.UNAVAILABLE,

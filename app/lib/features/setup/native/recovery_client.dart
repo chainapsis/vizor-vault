@@ -57,8 +57,6 @@ enum SetupQuizEnd {
   unavailable,
 }
 
-enum SetupBiometricNotice { none, later }
-
 enum SetupBackupAction {
   revealWords(SetupFlowPhase.backupIntroduction),
   showWordsAgain(SetupFlowPhase.backupExhausted),
@@ -100,7 +98,6 @@ final class SetupFlowSnapshot {
     this.useBiometrics,
     this.biometricName,
     this.biometricAvailability,
-    this.biometricNotice,
     this.code,
     this.round,
     this.triesLeft,
@@ -116,7 +113,6 @@ final class SetupFlowSnapshot {
   final bool? useBiometrics;
   final String? biometricName;
   final SetupBiometricAvailability? biometricAvailability;
-  final SetupBiometricNotice? biometricNotice;
   final String? code;
   final int? round, triesLeft;
   final SetupQuizEnd? quizEnd;
@@ -144,7 +140,6 @@ final class SetupFlowSnapshot {
     }
     SetupCredentialMethod? method;
     SetupBiometricAvailability? availability;
-    SetupBiometricNotice? notice;
     if (phase == SetupFlowPhase.lockChoice) {
       keys.addAll({
         'method',
@@ -172,12 +167,6 @@ final class SetupFlowSnapshot {
               availability != SetupBiometricAvailability.available)) {
         invalid();
       }
-    } else if (phase == SetupFlowPhase.backupIntroduction) {
-      keys.add('biometricNotice');
-      notice = SetupBiometricNotice.values
-          .where((n) => n.name == value['biometricNotice'])
-          .firstOrNull;
-      if (notice == null) invalid();
     } else if (phase == SetupFlowPhase.quizReady) {
       keys.addAll({'round', 'triesLeft'});
       if (value['round'] is! int ||
@@ -228,7 +217,6 @@ final class SetupFlowSnapshot {
       useBiometrics: value['useBiometrics'] as bool?,
       biometricName: value['biometricName'] as String?,
       biometricAvailability: availability,
-      biometricNotice: notice,
       code: value['code'] as String?,
       round: value['round'] as int?,
       triesLeft: value['triesLeft'] as int?,

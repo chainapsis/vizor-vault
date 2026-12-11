@@ -1,7 +1,10 @@
 import 'package:vizor_vault/core/copy/model_copy.dart';
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
@@ -61,55 +64,38 @@ void main() {
       expect(name.isDefault, isFalse);
     });
 
-    test('allows 48 single-byte code points and rejects the 49th', () {
-      final accepted = List.filled(48, 'a').join();
-      final rejected = '${accepted}a';
-
-      expect(AccountDisplayName.fromLocalInput(accepted).customLabel, accepted);
-      expect(
-        () => AccountDisplayName.fromLocalInput(rejected),
-        throwsA(isA<FormatException>()),
-      );
-    });
-
-    test(
-      'accepts 128 UTF-8 bytes and rejects the next multibyte character',
-      () {
-        final emojiBoundary = List.filled(32, '😀').join();
-        final emojiOverLimit = '$emojiBoundary😀';
-        final koreanBoundary = List.filled(42, '한').join();
-        final koreanOverLimit = '$koreanBoundary한';
-
-        expect(
-          AccountDisplayName.fromLocalInput(emojiBoundary).customLabel,
-          emojiBoundary,
-        );
-        expect(
-          AccountDisplayName.fromLocalInput(koreanBoundary).customLabel,
-          koreanBoundary,
-        );
-        expect(
-          () => AccountDisplayName.fromLocalInput(emojiOverLimit),
-          throwsA(
-            isA<FormatException>().having(
-              (error) => error.message,
-              'message',
-              AccountDisplayName.tooLongFormatError,
-            ),
-          ),
-        );
-        expect(
-          () => AccountDisplayName.fromLocalInput(koreanOverLimit),
-          throwsA(
-            isA<FormatException>().having(
-              (error) => error.message,
-              'message',
-              AccountDisplayName.tooLongFormatError,
-            ),
-          ),
-        );
-      },
-    );
+    final fixture = jsonDecode(
+      File('../fixtures/app/vault_name_policy_v1.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    for (final vector in fixture['vectors'] as List<dynamic>) {
+      test('shared name vector: ${vector['id']}', () {
+        expect(fixture['unicode_version'], '16.0.0');
+        final input = vector['input'] as String;
+        expect(input.characters.length, vector['graphemes']);
+        expect(utf8.encode(input).length, vector['utf8_bytes']);
+        if (vector['dart_valid'] == true) {
+          final name = AccountDisplayName.fromLocalInput(input);
+          expect(name.customLabel ?? '', vector['dart_label']);
+        } else {
+          expect(
+            () => AccountDisplayName.fromLocalInput(input),
+            throwsA(isA<FormatException>()),
+          );
+        }
+        final storedLabel = vector['stored_dart_label'] as String?;
+        if (storedLabel != null) {
+          expect(
+            AccountDisplayName.fromStoredName(input).customLabel ?? '',
+            storedLabel,
+          );
+        } else {
+          expect(
+            () => AccountDisplayName.fromStoredName(input),
+            throwsFormatException,
+          );
+        }
+      });
+    }
 
     test(
       'rejects controls, line breaks, and bidi controls before trimming',

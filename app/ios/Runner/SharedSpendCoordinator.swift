@@ -1196,7 +1196,7 @@ final class IOSSigningRoundCoordinator {
         case 5: failure = .expired
         case 9: failure = .storage
         case 11: failure = .networkMismatch
-        case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30, 31:
+        case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30, 31, 32:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
             Self.zero(native.response.display) && Self.zero(native.response.acknowledgement) &&
@@ -1856,6 +1856,7 @@ final class IOSSigningRoundCoordinator {
     switch failure {
     case .invalidInput: return "invalid_input"
     case .bindingMismatch: return "binding_mismatch"
+    case .mixedPurpose: return "mixed_purpose"
     case .signingFailed: return "signing_failed"
     case .inactive: return "inactive"
     case .busy: return "busy"

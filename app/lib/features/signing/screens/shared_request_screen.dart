@@ -1686,6 +1686,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     {
       SharedRequestController.wrongNetworkMessage,
       SharedRequestController.bindingMismatchMessage,
+      SharedRequestController.mixedPurposeMessage,
       SharedRequestController.signingFailedMessage,
       SharedRequestController.quantumStorageNotOwnedMessage,
       SharedRequestController.resourceLimitMessage,

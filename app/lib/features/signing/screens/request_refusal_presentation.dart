@@ -47,6 +47,11 @@ RequestRefusalPresentation? requestRefusalPresentation(
   String? walletNetwork,
   required bool ios,
 }) => switch (message?.code) {
+  ControllerMessageCode.requestMixedPurpose => _refusal(
+    ScreenCopy.requestVerificationFailed,
+    ResultTone.danger,
+    detail: '',
+  ),
   ControllerMessageCode.requestAccountMismatch => _refusal(
     ScreenCopy.otherWalletRefusal,
     ResultTone.danger,

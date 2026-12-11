@@ -542,11 +542,11 @@ pass before review or authentication, except that post-quantum ownership is
 response QR. Other existing local refusals remain `InvalidInput`,
 `ResourceLimit`, `BindingMismatch`, `NetworkMismatch`,
 `OneTimeAddressVerificationDisabled` (`21`), `UnsupportedSapling`,
-`ConsensusBranchExpiry`, `ExpiryOutOfRange` (`30`) and the [pool policy](#pool-policy) refusals. These are
-local UI statuses, not wire messages. `PqTransparentSigningDisabled` (`31`) is
+`ConsensusBranchExpiry`, `ExpiryOutOfRange` (`31`) and the [pool policy](#pool-policy) refusals. These are
+local UI statuses, not wire messages. `PqTransparentSigningDisabled` (`32`) is
 the refusal of a post-quantum request while its
 [setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
-is off. `PqTransparentNotOwned` (`32`) is the refusal at signing when the seed
+is off. `PqTransparentNotOwned` (`33`) is the refusal at signing when the seed
 does not own a claimed post-quantum key.
 
 Account and request admission supports account index 0 only. Shielded and
@@ -580,6 +580,11 @@ Governance members keep their Ironwood-only validator.
 | Positive Sapling output to an external recipient | `SpendError::SaplingExternalRecipient` | `SigningRoundPrepareError::ExternalSaplingRecipient` | `ExternalSaplingRecipient` (`27`) |
 | Orchard net inflow | `SpendError::OrchardInflow` | `SigningRoundPrepareError::OrchardInflow` | `OrchardInflow` (`28`) |
 | New Sapling funds | `SpendError::SaplingNewFunds` | `SigningRoundPrepareError::SaplingNewFunds` | `SaplingNewFunds` (`29`) |
+| Payment and voting-delegation members in one request | Purpose mismatch between members or with the signed prefix | `SigningRoundPrepareError::MixedPurpose` | `MixedPurpose` (`30`) |
+
+`MixedPurpose` is a local preparation status, with no QR wire-format change.
+It prevents signing the refused round; it does not revoke signatures or
+responses already produced for an earlier round of that request.
 
 **Orchard.** Verified Orchard output value must not exceed verified Orchard
 input value ([ZIP 2006](https://zips.z.cash/zip-2006#consensus-rules), in force

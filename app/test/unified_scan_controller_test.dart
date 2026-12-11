@@ -1285,7 +1285,7 @@ void main() {
       );
       expect(
         controllerMessageText(value.controller.message!),
-        "Payment links can't be checked here. Show the plain address QR in your wallet app.",
+        "Payment links can't be checked here. Show the plain address QR in Vizor Wallet.",
       );
       expect(value.prepared, isEmpty);
       expect(value.service.selectionAcks, isEmpty);
@@ -1332,7 +1332,7 @@ void main() {
       expect(
         controllerMessageText(value.controller.message!),
         'This address is for Mainnet and is too long to check. '
-        'Ask your wallet app for a shorter receiving address on this vault’s network.',
+        'Use a shorter receiving address from Vizor Wallet on this vault’s network.',
       );
       await value.controller.close();
     },
@@ -1405,6 +1405,7 @@ void main() {
         ('orchard_inflow', SharedRequestController.orchardInflowMessage),
         ('sapling_new_funds', SharedRequestController.saplingNewFundsMessage),
         ('binding_mismatch', SharedRequestController.bindingMismatchMessage),
+        ('mixed_purpose', SharedRequestController.mixedPurposeMessage),
         ('signing_failed', SharedRequestController.signingFailedMessage),
         ('network_mismatch', UnifiedScanController.networkMismatchMessage),
         ('resource_limit', SharedRequestController.resourceLimitMessage),
@@ -1487,7 +1488,7 @@ void main() {
         );
         expect(
           controllerMessageText(value.controller.terminalFailure!.message),
-          "This QR isn't a request or address from your wallet app.",
+          "This QR isn't a request or address from Vizor Wallet.",
         );
         expect(value.prepared, isEmpty);
         expect(value.service.selectionAcks, isEmpty);

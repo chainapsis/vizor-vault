@@ -105,7 +105,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         scan = lane.split('stage = "source-part boundary ${scenario.wireName} scan"', 1)[1]
         rejection = scan.split("if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {", 1)[1].split("} else {", 1)[0]
         self.assertIn(
-            '"This request exceeds the supported limits. Return to your wallet app to prepare a new request."',
+            '"This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request."',
             rejection,
         )
         self.assertIn("awaitAppFaultRetired(activity)", rejection)
@@ -212,7 +212,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('check(!unified.getBoolean("ownerPresent"))', boundary)
         self.assertIn('runtime.getInt("cameraOwnersAfter") == 0', boundary)
         self.assertIn('expectedClosure.forEachIndexed', boundary)
-        self.assertIn('Return to your wallet app to prepare a new request.', boundary)
+        self.assertIn('Return to Vizor Wallet to prepare a new request.', boundary)
         self.assertIn('awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review transactions")', boundary)
         self.assertIn("activity::signingRoundReviewSnapshot", boundary)
         self.assertIn('runtime.getInt("reviewNativeCalls") == 0', boundary)

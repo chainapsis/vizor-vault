@@ -1477,6 +1477,7 @@ fn map_prepare(
     use vault_core::signing_round_verification::SigningRoundPrepareError;
     match error {
         SigningRoundPrepareError::Binding => VaultNativeStatus::BindingMismatch,
+        SigningRoundPrepareError::MixedPurpose => VaultNativeStatus::MixedPurpose,
         SigningRoundPrepareError::NotRoundZero => VaultNativeStatus::RoundContinuationUnavailable,
         SigningRoundPrepareError::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
         SigningRoundPrepareError::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,

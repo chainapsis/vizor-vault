@@ -437,7 +437,7 @@ class VaultCoordinatorTest {
             27 to VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
             28 to VaultFailureCode.ORCHARD_INFLOW,
             29 to VaultFailureCode.SAPLING_NEW_FUNDS,
-            30 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
+            31 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
             20 to VaultFailureCode.CONSENSUS_BRANCH_EXPIRY,
             21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
             22 to VaultFailureCode.UNSUPPORTED_REQUEST, 23 to VaultFailureCode.UNSUPPORTED_VERSION,

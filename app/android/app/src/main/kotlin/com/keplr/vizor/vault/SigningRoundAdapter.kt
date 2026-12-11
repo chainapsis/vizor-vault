@@ -890,11 +890,12 @@ internal class AndroidSigningRoundAdapter(
         27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
         28 -> VaultFailureCode.ORCHARD_INFLOW
         29 -> VaultFailureCode.SAPLING_NEW_FUNDS
+        30 -> VaultFailureCode.MIXED_PURPOSE
         20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-        30 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
+        31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
         21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-        31 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
-        32 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED
+        32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
+        33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED
         22 -> VaultFailureCode.UNSUPPORTED_REQUEST
         23 -> VaultFailureCode.UNSUPPORTED_VERSION
         26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE

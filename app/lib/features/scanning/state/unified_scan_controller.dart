@@ -179,6 +179,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'native',
     'invalid_input',
     'binding_mismatch',
+    'mixed_purpose',
     'signing_failed',
     'scan_purpose_request_not_allowed',
   };
@@ -1083,6 +1084,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'network_mismatch' => networkMismatchMessage,
     'invalid_input' => SharedRequestController.invalidInputMessage,
     'binding_mismatch' => SharedRequestController.bindingMismatchMessage,
+    'mixed_purpose' => SharedRequestController.mixedPurposeMessage,
     'signing_failed' => SharedRequestController.signingFailedMessage,
     'external_sapling_recipient' =>
       SharedRequestController.externalSaplingRecipientMessage,

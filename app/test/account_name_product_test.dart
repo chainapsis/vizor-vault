@@ -152,6 +152,33 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
+  testWidgets('name save rejects 21 graphemes without truncating the input', (
+    tester,
+  ) async {
+    final names = ProductAccountDisplayNameStore(
+      stored: AccountDisplayName.fromLocalInput('Main'),
+    );
+    await pumpLockedProduct(tester, names);
+    await openAccountNameEditor(tester);
+    final accepted = List.filled(20, 'q\u0301').join();
+    final rejected = '${accepted}q\u0301';
+    await tester.enterText(_nameInput, rejected);
+    await tester.tap(_saveName);
+    await pumpProductFrames(tester);
+    expect(names.saves, 0);
+    expect(names.stored?.customLabel, 'Main');
+    expect(tester.widget<TextField>(_nameInput).controller!.text, rejected);
+    expect(find.text('Name or picture could not be saved.'), findsOneWidget);
+
+    await tester.enterText(_nameInput, accepted);
+    await tester.tap(_saveName);
+    await pumpProductFrames(tester);
+    expect(names.saves, 1);
+    expect(names.lastSaved?.customLabel, accepted);
+    expect(find.byType(WalletNamePage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Home renders the saved generated vault name', (tester) async {
     final names = ProductAccountDisplayNameStore(
       stored: AccountDisplayName.fromLocalInput('Mistbound Trailguard'),

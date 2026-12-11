@@ -1676,12 +1676,12 @@ open class MainActivity : FlutterActivity() {
                             credentialAccepted = { checkNotNull(owner).credentialAccepted() },
                             credentialRewound = { checkNotNull(owner).rewindCredential() },
                             credentialCancelled = { checkNotNull(owner).returnToSetupChoice() },
-                            publicPhase = { phase, later ->
+                            publicPhase = { phase ->
                                 val current = checkNotNull(owner)
                                 if (setupFlow === current && !current.isTerminal) {
                                     if (!overlay.detachForPublic()) throw VaultFailure(VaultFailureCode.STORAGE)
                                     appPrivacyCover.reconsiderSafety()
-                                    current.publishPublic(phase, later,
+                                    current.publishPublic(phase,
                                         if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,
                                         if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizTriesLeft else null) { snapshot ->
                                         if (phase == SetupBackupPhase.WORDS_READY)
@@ -3093,6 +3093,15 @@ open class MainActivity : FlutterActivity() {
         // A retained review, scan or input owner keeps custody busy; otherwise
         // reset the idle generic session.
         if (!cameraPermissionReturn && !custodyBusy) resetNativeSession()
+        restoreInputKeepAwakeIfSafe()
+    }
+
+    private fun restoreInputKeepAwakeIfSafe() {
+        val parent = setupFlow ?: return
+        if (isForeground && nativeWindowFocused && screenIsInteractive() &&
+            !isDestroyed && !isFinishing && !parent.isTerminal &&
+            parent.snapshot()["phase"] == SetupBackupPhase.RESTORE_INPUT.wire &&
+            recoveryOwner?.restoreInputActive == true) idlePreferences.beginSecret(parent)
     }
 
     private fun interruptScanOwners(preserveShared: Boolean = false) {
@@ -3165,6 +3174,7 @@ open class MainActivity : FlutterActivity() {
         } else if (setupFlow?.displaySuspended == true) protectTransientOsCover()
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) currentCapture?.republishTorch()
+        if (hasFocus) restoreInputKeepAwakeIfSafe()
     }
 
     override fun onUserLeaveHint() {

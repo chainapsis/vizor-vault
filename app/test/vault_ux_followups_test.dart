@@ -325,12 +325,10 @@ void main() {
         controllerMessageText(
           SharedRequestController.unconfirmedResponseMessage,
         ),
-        'Check your wallet app before signing this transaction again.',
+        'Check Vizor Wallet before signing this transaction again.',
       );
       expect(
-        find.text(
-          'Check your wallet app before signing this transaction again.',
-        ),
+        find.text('Check Vizor Wallet before signing this transaction again.'),
         findsOneWidget,
       );
       expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);

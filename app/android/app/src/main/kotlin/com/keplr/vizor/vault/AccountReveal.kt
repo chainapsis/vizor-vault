@@ -65,7 +65,7 @@ internal object AccountReveal {
         9 -> VaultFailureCode.STORAGE
         11 -> VaultFailureCode.NETWORK_MISMATCH
         7, 14, 15 -> VaultFailureCode.UNAVAILABLE
-        31 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
+        32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
         else -> VaultFailureCode.NATIVE
     }
 

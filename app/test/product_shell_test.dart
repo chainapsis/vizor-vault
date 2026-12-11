@@ -939,7 +939,7 @@ void main() {
     );
     expect(
       find.text(
-        'Show a signing request or receiving address from your wallet app.',
+        'Show a signing request or receiving address from Vizor Wallet.',
       ),
       findsNothing,
     );

@@ -35,15 +35,23 @@ is public. The unauthenticated empty/nonempty startup hint may choose Welcome or
 credential entry under the native owner; it never authorizes Home,
 initialization or overwrite.
 
-A vault name has one rule, owned by `vault-store` and applied to every slot
-write and read on both platforms. Empty selects the default name. Otherwise it
-is NFC, at most 128 UTF-8 bytes and 48 Unicode scalars, has no leading or
-trailing whitespace, and contains no control, format (except ZWJ U+200D),
+A vault name has one rule, owned by `vault-store`, on both platforms.
+Empty selects the default name. Otherwise a new or edited name
+is NFC, at most 128 UTF-8 bytes and 20 extended grapheme clusters (Unicode 16.0),
+has no leading or trailing whitespace, and contains no control, format (except ZWJ U+200D),
 line or paragraph separator, private-use, noncharacter or reserved
 default-ignorable scalar. Emoji, variation selectors and combining marks are
 allowed. Native code checks only the transport bounds (128 UTF-8 bytes,
 `invalid_argument`); a name refused by the rule reaches Flutter as
 `vault_invalid_input`.
+
+TestFlight builds already stored longer names. On read, a stored name that
+passes every other check above is projected to its first 20 extended grapheme
+clusters, with trailing whitespace left by the cut removed. The complete name
+is checked before the cut; invalid suffixes remain invalid. Unlock and reopen
+do not write this projection back. The next normal rewrite of that wallet's
+plaintext (for example a profile or credential save) persists it. New input
+over 20 graphemes is rejected without truncation.
 
 Each vault has one native credential:
 
@@ -1049,9 +1057,9 @@ setting never changes the other. Only a
 the Quantum-Safe address on My address or the account QR with Quantum storage
 keys uses this setting, and a fault reading it never refuses an ordinary request.
 With the setting off, the first scanned frame is refused with
-`PqTransparentSigningDisabled` (`31`). The request captures the native claim
+`PqTransparentSigningDisabled` (`32`). The request captures the native claim
 before review and rechecks it at approval, before the seed is used and before
-returning a response, so turning it off refuses with `31` even after review.
+returning a response, so turning it off refuses with `32` even after review.
 
 All are limited to Testnet because upstream key derivation is provisional.
 Rust refuses Mainnet at scan, at review and when the seed is used. The round owner
@@ -1081,7 +1089,7 @@ the seed before the review would mean authenticating twice. Instead:
 - Signing, after authentication, repeats every check, requires the same hash,
   and re-derives the key of every spent post-quantum coin and of every claimed
   output. One false claim refuses the request before any signature exists, with
-  `PqTransparentNotOwned` (`32`), so the screen can name the cause.
+  `PqTransparentNotOwned` (`33`), so the screen can name the cause.
 
 So no signature exists for a review that showed a false label. A host can make the
 user approve a request that is then refused; it cannot make the vault sign one whose
