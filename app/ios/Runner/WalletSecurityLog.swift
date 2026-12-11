@@ -61,8 +61,11 @@ final class IOSWalletSecurityLog {
     self.directory = directory; self.today = today; self.schedule = schedule; self.protect = protect; self.verify = verify; self.native = native
   }
   /// The device's local calendar date, counted in days from 1970-01-01.
+  /// Only the preferred calendar's time zone is used; the date is always Gregorian.
   static func localEpochDay(at now: Date = Date(), calendar: Calendar = .current) -> Int {
-    let components = calendar.dateComponents([.year, .month, .day], from: now)
+    var local = Calendar(identifier: .gregorian)
+    local.timeZone = calendar.timeZone
+    let components = local.dateComponents([.year, .month, .day], from: now)
     var utc = Calendar(identifier: .gregorian)
     utc.timeZone = TimeZone(identifier: "UTC")!
     guard let midnight = utc.date(from: components) else { return -1 }
@@ -114,7 +117,7 @@ final class IOSWalletSecurityLog {
     if ticket.hidden {
       try? schedule { [self] in
         guard current() else { return }
-        _ = try? native(30, Data(), event, ticket.session, Data())
+        _ = try? native(30, Data(), event, ticket.session, ticket.walletID)
       }
       return
     }
@@ -146,9 +149,11 @@ final class IOSWalletSecurityLog {
             guard !retired.contains(key) else { throw IOSVaultFailure.cancelled }
             var existing = try readSealed(key) ?? Data()
             defer { existing.resetBytes(in: 0..<existing.count) }
-            events = try Self.decode(native(29, existing, Self.bigEndian(day), ticket.session, ticket.walletID))
+            var plain = try native(29, existing, Self.bigEndian(day), ticket.session, ticket.walletID)
+            events = try Self.decode(&plain)
           } else {
-            events = try Self.decode(native(31, Data(), Self.bigEndian(day), ticket.session, Data()))
+            var plain = try native(31, Data(), Self.bigEndian(day), ticket.session, ticket.walletID)
+            events = try Self.decode(&plain)
           }
           guard current() else { throw IOSVaultFailure.cancelled }
           return events
@@ -157,20 +162,21 @@ final class IOSWalletSecurityLog {
     } catch { completion(.failure(error)) }
   }
   /// Plaintext from Rust: `[1][rows]` then `[kind][day u32 BE][count]` per row, newest first.
-  static func decode(_ plain: Data) throws -> [IOSSecurityLogEvent] {
-    var bytes = plain
-    defer { bytes.resetBytes(in: 0..<bytes.count) }
-    let raw = [UInt8](bytes)
-    guard raw.count >= 2, raw[0] == 1, Int(raw[1]) <= capacity, raw.count == 2 + Int(raw[1]) * 6 else {
-      throw IOSVaultFailure.storage
-    }
-    return try (0..<Int(raw[1])).map { index in
-      let offset = 2 + index * 6
-      guard let kind = IOSSecurityEventKind(rawValue: raw[offset]) else { throw IOSVaultFailure.storage }
-      let day = raw[(offset + 1)...(offset + 4)].reduce(0) { ($0 << 8) | Int($1) }
-      let count = Int(raw[offset + 5])
-      guard day <= maximumDay, count >= 1 else { throw IOSVaultFailure.storage }
-      return IOSSecurityLogEvent(kind: kind, day: day, count: count)
+  /// Parses in place and erases the caller's buffer, valid or not.
+  static func decode(_ plain: inout Data) throws -> [IOSSecurityLogEvent] {
+    defer { plain.resetBytes(in: 0..<plain.count) }
+    return try plain.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+      guard raw.count >= 2, raw[0] == 1, Int(raw[1]) <= capacity, raw.count == 2 + Int(raw[1]) * 6 else {
+        throw IOSVaultFailure.storage
+      }
+      return try (0..<Int(raw[1])).map { index in
+        let offset = 2 + index * 6
+        guard let kind = IOSSecurityEventKind(rawValue: raw[offset]) else { throw IOSVaultFailure.storage }
+        let day = (1...4).reduce(0) { ($0 << 8) | Int(raw[offset + $1]) }
+        let count = Int(raw[offset + 5])
+        guard day <= maximumDay, count >= 1 else { throw IOSVaultFailure.storage }
+        return IOSSecurityLogEvent(kind: kind, day: day, count: count)
+      }
     }
   }
   /// Deletes the log directory of the earlier format, whose rows are not carried over.
@@ -240,6 +246,12 @@ final class IOSWalletSecurityLog {
     try protect(destination, false); try verify(destination, false)
     try sync(directory)
   }
+  /// The generation an extra-word ticket carries; Rust refuses it once that context closes.
+  static func hiddenBinding(session: String) throws -> Data {
+    let binding = try nativeOperation(32, stored: Data(), value: Data(), session: session, walletID: Data())
+    guard binding.count == 8 else { throw IOSVaultFailure.storage }
+    return binding
+  }
   static func isCurrent(session: String, walletID: Data) -> Bool {
     (try? nativeOperation(25, stored: Data(), value: Data(), session: session, walletID: walletID).isEmpty) == true
   }
@@ -259,7 +271,8 @@ final class IOSWalletSecurityLog {
   }
 }
 
-/// A standard-vault ticket names its wallet; an extra-word ticket has no wallet id and no file.
+/// A standard-vault ticket names its wallet. An extra-word ticket has no file; its walletID
+/// holds the hidden context's 8-byte generation, which Rust checks on every command.
 struct IOSSecurityLogTicket {
   let walletID: Data
   let session: String

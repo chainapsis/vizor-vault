@@ -19,15 +19,20 @@ final class IOSWalletBytes {
 }
 
 /// Borrows the Rust-owned packet. Only ciphertext, a private token and numeric status are copied.
-/// Delivers the count of wrong PIN or password entries a successful check cleared.
+/// Wrong PIN or password entries reported by successful checks and not yet written. The count
+/// lives in process memory only until the standard vault's log is reachable; later reports add
+/// to it, saturating at 255.
 enum IOSClearedFailureReports {
   private static let gate = NSLock()
-  private static var listener: ((Int) -> Void)?
-  static func install(_ value: ((Int) -> Void)?) { gate.lock(); listener = value; gate.unlock() }
+  private static var listener: (() -> Void)?
+  private static var waiting = 0
+  static func install(_ value: (() -> Void)?) { gate.lock(); listener = value; gate.unlock() }
   static func publish(_ count: Int) {
-    gate.lock(); let current = listener; gate.unlock()
-    current?(count)
+    gate.lock(); waiting = min(255, waiting + count); let current = listener; gate.unlock()
+    current?()
   }
+  static func pending() -> Int { gate.lock(); defer { gate.unlock() }; return waiting }
+  static func take() -> Int { gate.lock(); defer { gate.unlock() }; let count = waiting; waiting = 0; return count }
 }
 
 final class IOSWalletReply {

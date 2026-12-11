@@ -950,6 +950,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   #endif
   private var channel: FlutterMethodChannel?
   private lazy var securityLogObserver = IOSWalletSecurityLogObserver(bridge: self)
+  private var securityLogForegroundObserver: NSObjectProtocol?
   private lazy var connectionPath = IOSConnectionPathMonitor { [unowned self] snapshot in
     self.channel?.invokeMethod("connectionPathChanged", arguments: snapshot)
   }
@@ -2615,9 +2616,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     let effects = IOSSceneQrPresentationEffects(window: window, idle: idlePreferences)
     #endif
     qrPresentation = IOSQrPresentationController(effects: effects)
-    IOSClearedFailureReports.install { [weak self] count in
-      DispatchQueue.main.async { self?.securityLogObserver.recordClearedFailures(count) }
+    IOSClearedFailureReports.install { [weak self] in
+      DispatchQueue.main.async { self?.securityLogObserver.flushClearedFailures() }
     }
+    if let previous = securityLogForegroundObserver { NotificationCenter.default.removeObserver(previous) }
+    securityLogForegroundObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.securityLogObserver.flushClearedFailures() }
     let channel = FlutterMethodChannel(
       name: Self.channelName,
       binaryMessenger: messenger
@@ -4904,7 +4909,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       let session = try multiWallet.selectionSession().wire
       guard expected == nil || expected == session else { return nil }
       // The extra-word vault's log lives only in Rust memory for this session.
-      if context == .passphrase { return IOSSecurityLogTicket(walletID: Data(), session: session, hidden: true) }
+      if context == .passphrase {
+        return IOSSecurityLogTicket(
+          walletID: try IOSWalletSecurityLog.hiddenBinding(session: session), session: session, hidden: true)
+      }
       let identity = try multiWallet.selectedCredentialIdentity()
       guard try multiWallet.selectionSession().wire == session,
             vault.passphraseContextKind() == .base, lifecycleGate.ticketIfActive() != nil else { return nil }

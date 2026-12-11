@@ -18,22 +18,15 @@ final class IOSWalletSecurityLogObserver {
     }
   }
 
-  /// Main-thread only. Cleared failures waiting for the standard vault's log to be reachable.
-  private var pendingClearedFailures = 0
-
-  /// Records wrong PIN or password entries a successful check cleared, in the standard vault only.
-  func recordClearedFailures(_ count: Int) {
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      self.pendingClearedFailures = min(255, self.pendingClearedFailures + count)
-      self.flushClearedFailures(retries: 20)
-    }
+  /// Writes waiting wrong-entry counts once the standard vault's log is reachable. An unlock can
+  /// still be settling when its reply arrives, so this retries briefly; the count also waits
+  /// across the extra-word vault, and the next Security log request or foreground return writes it.
+  func flushClearedFailures() {
+    DispatchQueue.main.async { [weak self] in self?.flushClearedFailures(retries: 20) }
   }
 
-  // An unlock can still be settling when its reply arrives, and the budget is already reset,
-  // so the count waits in memory and is retried briefly; a later report adds to it.
   private func flushClearedFailures(retries: Int) {
-    guard pendingClearedFailures > 0, let bridge else { return }
+    guard IOSClearedFailureReports.pending() > 0, let bridge else { return }
     guard let current = bridge.captureSecurityLogTicket(), !current.hidden else {
       if retries > 0 {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
@@ -42,8 +35,8 @@ final class IOSWalletSecurityLogObserver {
       }
       return
     }
-    let count = pendingClearedFailures
-    pendingClearedFailures = 0
+    let count = IOSClearedFailureReports.take()
+    guard count > 0 else { return }
     IOSWalletSecurityLog.shared.record(current, kind: .failedUnlock, count: count) { [weak self] in
       self?.bridge?.securityLogWorkerCurrent(current) == true
     }
@@ -86,6 +79,8 @@ final class IOSWalletSecurityLogObserver {
     guard call.method == "securityLogRead" || call.method == "securityLogRecordSignal" else {
       return false
     }
+    // Any log request from Flutter is a moment the standard vault's log may be reachable again.
+    flushClearedFailures()
     let signal = call.method == "securityLogRecordSignal"
     guard let (session, kind) = IOSSecurityLogSource.request(call.arguments, signal: signal) else {
       result(Self.error(

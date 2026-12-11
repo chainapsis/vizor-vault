@@ -992,10 +992,10 @@ private final class FakeSecurityLogRust {
     case 28: return try seal(walletID, rows: Array(([value] + rows(walletID, stored)).prefix(20)))
     case 29: return plain(try rows(walletID, stored))
     case 30:
-      guard stored.isEmpty, walletID.isEmpty else { throw IOSVaultFailure.invalidInput }
+      guard stored.isEmpty, walletID.count == 8 else { throw IOSVaultFailure.invalidInput }
       hidden.insert(value, at: 0); return Data()
     case 31:
-      guard stored.isEmpty, walletID.isEmpty else { throw IOSVaultFailure.invalidInput }
+      guard stored.isEmpty, walletID.count == 8 else { throw IOSVaultFailure.invalidInput }
       return plain(hidden)
     default: throw IOSVaultFailure.invalidInput
     }
@@ -1018,7 +1018,7 @@ final class SecurityLogTests: XCTestCase {
   private let session = "0100000000000000"
   private lazy var a = IOSSecurityLogTicket(walletID: Data(repeating: 1, count: 16), session: session)
   private lazy var b = IOSSecurityLogTicket(walletID: Data(repeating: 2, count: 16), session: session)
-  private lazy var extraWord = IOSSecurityLogTicket(walletID: Data(), session: session, hidden: true)
+  private lazy var extraWord = IOSSecurityLogTicket(walletID: Data(repeating: 7, count: 8), session: session, hidden: true)
   private func store(directory: URL, rust: FakeSecurityLogRust = FakeSecurityLogRust(), today: @escaping () -> Int = { 20_000 },
                      schedule: @escaping (@escaping () -> Void) throws -> Void = { $0() }) -> IOSWalletSecurityLog {
     IOSWalletSecurityLog(directory: directory, today: today, schedule: schedule, verify: { path, isDirectory in
@@ -1145,8 +1145,10 @@ final class SecurityLogTests: XCTestCase {
       return bytes
     }
     let expected = [IOSSecurityLogEvent(kind: .failedUnlock, day: 2_932_896, count: 255)]
-    XCTAssertEqual(try IOSWalletSecurityLog.decode(row(8, 2_932_896, 255)), expected)
-    XCTAssertEqual(try IOSWalletSecurityLog.decode(Data([1, 0])), [])
+    var full = row(8, 2_932_896, 255)
+    XCTAssertEqual(try IOSWalletSecurityLog.decode(&full), expected)
+    var empty = Data([1, 0])
+    XCTAssertEqual(try IOSWalletSecurityLog.decode(&empty), [])
     var trailing = row(3, 1, 1)
     trailing.append(0)
     // The earlier 9-byte rows (kind and millisecond time) are not read.
@@ -1154,7 +1156,8 @@ final class SecurityLogTests: XCTestCase {
     let invalid: [Data] = [Data([2, 0]), row(9, 1, 1), row(0, 1, 1), row(3, 1, 0),
                            row(3, 2_932_897, 1), trailing, Data([1, 21]), Data([1]), earlier]
     for bytes in invalid {
-      XCTAssertThrowsError(try IOSWalletSecurityLog.decode(bytes))
+      var copy = bytes
+      XCTAssertThrowsError(try IOSWalletSecurityLog.decode(&copy))
     }
   }
   func testTheEarlierLogDirectoryIsDeletedWithoutBlocking() throws {
@@ -1184,7 +1187,34 @@ final class SecurityLogTests: XCTestCase {
       let after = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 10, day: 5, hour: 0, minute: 30)))
       XCTAssertEqual(IOSWalletSecurityLog.localEpochDay(at: before, calendar: calendar), 20_000, zone)
       XCTAssertEqual(IOSWalletSecurityLog.localEpochDay(at: after, calendar: calendar), 20_001, zone)
+      // A non-Gregorian preferred calendar only lends its time zone.
+      for identifier in [Calendar.Identifier.buddhist, .japanese, .islamicUmmAlQura] {
+        var preferred = Calendar(identifier: identifier)
+        preferred.timeZone = calendar.timeZone
+        XCTAssertEqual(IOSWalletSecurityLog.localEpochDay(at: before, calendar: preferred), 20_000, "\(zone) \(identifier)")
+        XCTAssertEqual(IOSWalletSecurityLog.localEpochDay(at: after, calendar: preferred), 20_001, "\(zone) \(identifier)")
+      }
     }
+  }
+  func testWaitingWrongEntriesAccumulateUntilTakenOnce() {
+    var notified = 0
+    IOSClearedFailureReports.install { notified += 1 }
+    defer { IOSClearedFailureReports.install(nil); _ = IOSClearedFailureReports.take() }
+    _ = IOSClearedFailureReports.take()
+    IOSClearedFailureReports.publish(200)
+    IOSClearedFailureReports.publish(100)
+    XCTAssertEqual(notified, 2)
+    XCTAssertEqual(IOSClearedFailureReports.pending(), 255)
+    XCTAssertEqual(IOSClearedFailureReports.take(), 255)
+    XCTAssertEqual(IOSClearedFailureReports.take(), 0)
+  }
+  func testDecodeErasesTheCallersPlaintext() throws {
+    var plain = Data([1, 1, 3, 0, 0, 0x4e, 0x20, 2])
+    XCTAssertEqual(try IOSWalletSecurityLog.decode(&plain), [IOSSecurityLogEvent(kind: .signed, day: 20_000, count: 2)])
+    XCTAssertTrue(plain.allSatisfy { $0 == 0 })
+    var invalid = Data([1, 1, 9, 0, 0, 0, 1, 1])
+    XCTAssertThrowsError(try IOSWalletSecurityLog.decode(&invalid))
+    XCTAssertTrue(invalid.allSatisfy { $0 == 0 })
   }
   func testSourcesRecordOnlyAuthoritativeCompletionAndNeverRedisplayOrHiddenEvents() {
     func event(_ method: String, _ status: String) -> IOSSecurityEventKind? {
