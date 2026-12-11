@@ -369,7 +369,12 @@ radius and a 3-point stroke.
   them across the scroll body and dock.
   From a page, the link opens the existing floating sheet, whose fixed header X
   is the only Close. Inside a sheet, it expands the existing details inline,
-  with no nested route or copy action. Expose collapsed/expanded state on the
+  with no nested route or copy action: a full-width surfaceSunken box
+  (VaultRadius.row corners, VaultSpacing.md inset, VaultSpacing.sm below the
+  link, callout in secondary ink) that reveals over VaultMotion.base, with the
+  chevron pointing down when closed and up when open (right from a page).
+  The chevron sits 1.5 points lower than the label's line center so it
+  matches the lowercase middle (Rowan-approved optical alignment). Expose collapsed/expanded state on the
   focusable disclosure button. Notice details stay in the scroll body
   so expanded diagnostics cannot crowd out the actions. Keep the existing text
   styles. Use ScreenCopy.detailsForSupport for both labels. A caller may observe its exact sheet route to retain dismissal

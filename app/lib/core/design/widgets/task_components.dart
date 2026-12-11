@@ -7,6 +7,7 @@ import '../theme/theme.dart';
 import '../theme/vault_icons.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
+import '../theme/tokens.dart' show VaultRadius, VaultSpace;
 import '../motion/vault_motion.dart';
 import 'vault_components.dart';
 import 'vault_sheet.dart';
@@ -459,9 +460,20 @@ class _VaultSupportDetailsState extends State<VaultSupportDetails> {
                   ),
                 ),
                 const SizedBox(width: 4),
-                RotatedBox(
-                  quarterTurns: inline && _expanded ? 1 : 0,
-                  child: const Icon(VaultIcons.chevronRight, size: 18),
+                // In a sheet the details open in place: down when closed,
+                // up when open. From a page it opens another sheet: right.
+                // Optical alignment: the centered glyph sits on the cap
+                // middle; move it down to the lowercase middle of the label.
+                Transform.translate(
+                  offset: const Offset(0, 1.5),
+                  child: AnimatedRotation(
+                    turns: !inline ? 0 : (_expanded ? 0.75 : 0.25),
+                    duration: VaultMotion.reduced(context)
+                        ? Duration.zero
+                        : VaultMotion.base,
+                    curve: VaultMotion.easeOut,
+                    child: const Icon(VaultIcons.chevronRight, size: 18),
+                  ),
                 ),
               ],
             ),
@@ -473,7 +485,48 @@ class _VaultSupportDetailsState extends State<VaultSupportDetails> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [link, if (_expanded) widget.details],
+      children: [
+        link,
+        TweenAnimationBuilder<double>(
+          tween: Tween(end: _expanded ? 1 : 0),
+          duration: VaultMotion.reduced(context)
+              ? Duration.zero
+              : VaultMotion.base,
+          curve: VaultMotion.easeOut,
+          builder: (context, reveal, box) => reveal == 0
+              ? const SizedBox(width: double.infinity)
+              : ClipRect(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    heightFactor: reveal,
+                    child: Opacity(
+                      opacity: reveal,
+                      child: SizedBox(width: double.infinity, child: box),
+                    ),
+                  ),
+                ),
+          child: Padding(
+            padding: const EdgeInsets.only(top: VaultSpace.sm),
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: context.colors.surfaceSunken,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(VaultRadius.row),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(VaultSpace.md),
+                child: DefaultTextStyle.merge(
+                  style: context.type.callout.copyWith(
+                    color: context.colors.inkSecondary,
+                  ),
+                  child: widget.details,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
