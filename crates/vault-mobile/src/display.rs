@@ -21,12 +21,25 @@ pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
 pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 600;
 const ACCOUNT_DENSITY_FRAME_COUNTS: [usize; 3] = [2, 4, 8];
 const MAX_ACCOUNT_FRAMES: usize = 8;
+/// The largest response one kind of round may show: its primary frames and canonical bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ResponseLimit {
+    pub(crate) frames: usize,
+    pub(crate) bytes: usize,
+}
+
+/// An ordinary round keeps the limit it had before post-quantum responses. At 600 bytes a
+/// frame the byte bound binds first, at 22 frames.
+pub(crate) const SIGNING_ROUND_RESPONSE_LIMIT: ResponseLimit = ResponseLimit {
+    frames: 32,
+    bytes: 12_800,
+};
 /// A response of three post-quantum signatures (23,524 bytes) is 40 frames. Phones read
 /// 40 frames at the response's interval; docs/QR_TRANSPORT.md has the measurement.
-pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 40;
-/// Every frame carries at most 600 bytes, so the byte bound follows from the frame bound.
-pub(super) const MAX_SIGNING_ROUND_RESPONSE_BYTES: usize =
-    MAX_SIGNING_ROUND_RESPONSE_FRAMES * SPEND_RESPONSE_FRAGMENT_BYTES;
+pub(crate) const PQ_TRANSPARENT_RESPONSE_LIMIT: ResponseLimit = ResponseLimit {
+    frames: 40,
+    bytes: 24_000,
+};
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 
@@ -299,12 +312,12 @@ pub(crate) fn signing_round_response_geometry(
         .map_err(|_| StableError::TransportLimit)?;
     let canonical_bytes = canonical.len();
     drop(canonical);
-    response_geometry(canonical_bytes, &|size| {
+    response_geometry(canonical_bytes, SIGNING_ROUND_RESPONSE_LIMIT, &|size| {
         UrFragmentEncoder::for_signing_round_response(response, size)
     })
 }
 
-/// Geometry of a post-quantum response, under the signing-round display limits.
+/// Geometry of a post-quantum response, under its own display limit.
 pub(crate) fn pq_transparent_response_geometry(
     response: &PqTransparentResponse,
 ) -> Result<SigningRoundResponseGeometry, StableError> {
@@ -312,19 +325,23 @@ pub(crate) fn pq_transparent_response_geometry(
         .encode()
         .map_err(|_| StableError::TransportLimit)?
         .len();
-    response_geometry(canonical_bytes, &|size| {
+    response_geometry(canonical_bytes, PQ_TRANSPARENT_RESPONSE_LIMIT, &|size| {
         UrFragmentEncoder::for_pq_transparent_response(response, size)
     })
 }
 
 fn response_geometry(
     canonical_bytes: usize,
+    limit: ResponseLimit,
     encoder: ResponseEncoder<'_>,
 ) -> Result<SigningRoundResponseGeometry, StableError> {
+    if canonical_bytes > limit.bytes {
+        return Err(StableError::TransportLimit);
+    }
     let mut encoder =
         encoder(SPEND_RESPONSE_FRAGMENT_BYTES).map_err(|_| StableError::TransportLimit)?;
     let fragment_count = encoder.fragment_count();
-    if fragment_count > MAX_SIGNING_ROUND_RESPONSE_FRAMES {
+    if fragment_count > limit.frames {
         return Err(StableError::TransportLimit);
     }
     let mut max_side = 0usize;
@@ -779,7 +796,7 @@ mod tests {
         assert_eq!(signing_round_response_slot(bytes, 277), None);
         // Past it the 100-byte cycle would exceed the fragment cap and is left out. The
         // largest response has two cycles, then 114 slots of repair tail.
-        let bytes = MAX_SIGNING_ROUND_RESPONSE_BYTES;
+        let bytes = PQ_TRANSPARENT_RESPONSE_LIMIT.bytes;
         for (start, size, count) in [(0, 600, 40), (40, 200, 120)] {
             assert_eq!(
                 signing_round_response_slot(bytes, start),
@@ -798,7 +815,7 @@ mod tests {
         );
         assert_eq!(signing_round_response_slot(bytes, 274), None);
         // A receiver admits every unique frame of any response in one scan.
-        for bytes in 1..=MAX_SIGNING_ROUND_RESPONSE_BYTES {
+        for bytes in 1..=PQ_TRANSPARENT_RESPONSE_LIMIT.bytes {
             let primary = bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
             let cycles: usize = response_cycles(bytes).map(|(_, count)| count).sum();
             let tail = vault_protocol::repair_tail_len(primary, primary_repair_budget(bytes));
@@ -1100,8 +1117,8 @@ mod tests {
             let geometry = pq_transparent_response_geometry(&response).unwrap();
             assert_eq!(geometry.canonical_bytes, 7_890);
             assert_eq!(geometry.fragment_count, 14);
-            assert!(geometry.canonical_bytes <= MAX_SIGNING_ROUND_RESPONSE_BYTES);
-            assert!(geometry.fragment_count <= MAX_SIGNING_ROUND_RESPONSE_FRAMES);
+            assert!(geometry.canonical_bytes <= PQ_TRANSPARENT_RESPONSE_LIMIT.bytes);
+            assert!(geometry.fragment_count <= PQ_TRANSPARENT_RESPONSE_LIMIT.frames);
             assert!(geometry.max_side > 0 && geometry.max_side <= MAX_SIDE);
             // Both coarser cycles remain available, then the primary playback continues.
             for (start, size, count) in [(0, 600, 14), (14, 200, 40), (54, 100, 79)] {
@@ -1131,7 +1148,8 @@ mod tests {
             let geometry = signing_round_response_geometry(&fixture.response).unwrap();
             assert_eq!(geometry.canonical_bytes, expected_bytes);
             assert_eq!(geometry.fragment_count, expected_frames);
-            assert!(geometry.fragment_count <= MAX_SIGNING_ROUND_RESPONSE_FRAMES);
+            assert!(geometry.canonical_bytes <= SIGNING_ROUND_RESPONSE_LIMIT.bytes);
+            assert!(geometry.fragment_count <= SIGNING_ROUND_RESPONSE_LIMIT.frames);
             assert!(geometry.max_side <= MAX_SIDE);
             assert!(geometry.qr_payload_bytes <= geometry.fragment_count * MAX_SIDE * MAX_SIDE);
 

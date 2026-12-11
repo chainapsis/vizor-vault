@@ -1507,8 +1507,9 @@ fn map_projection(
 
 fn validate_projected_response_fragment_count(
     fragment_count: usize,
+    limit: display::ResponseLimit,
 ) -> Result<(), VaultNativeStatus> {
-    if fragment_count > display::MAX_SIGNING_ROUND_RESPONSE_FRAMES {
+    if fragment_count > limit.frames {
         return Err(VaultNativeStatus::ResponseLimit);
     }
     Ok(())
@@ -1517,14 +1518,15 @@ fn validate_projected_response_fragment_count(
 fn validate_projected_response_geometry(
     bytes: usize,
     fragments: usize,
+    limit: display::ResponseLimit,
 ) -> Result<(), VaultNativeStatus> {
     if bytes == 0
-        || bytes > display::MAX_SIGNING_ROUND_RESPONSE_BYTES
+        || bytes > limit.bytes
         || fragments != bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES)
     {
         return Err(VaultNativeStatus::ResponseLimit);
     }
-    validate_projected_response_fragment_count(fragments)
+    validate_projected_response_fragment_count(fragments, limit)
 }
 
 fn projected_response_geometry(canonical_bytes: usize, fragment_count: usize) -> (usize, usize) {
