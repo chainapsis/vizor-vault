@@ -589,8 +589,8 @@ only its public address, which is neither stored nor logged. Rust also binds eac
 these two reveals to its read: the purpose-5 or purpose-6 read allows one
 reveal call with the record it released, for that purpose, before the
 grant's deadline and in the same session. Any later read, Lock or other vault
-withdraws it, and the reveal call uses it up before any other check, so a
-refused call uses it too. A copy of the record kept after its reveal, kept
+withdraws it, and the reveal call takes it as it starts and checks it after
+the setting, network and selection, so a refused call uses it up too. A copy of the record kept after its reveal, kept
 across Lock, or released for another purpose, reveals nothing. The purpose-6 read
 releases the seed once to derive the selected account's Testnet post-quantum
 public keys 0 and 1
