@@ -224,7 +224,7 @@ void main() {
           find.byType(LazyQrFramePlayer),
         );
         expect(player.maximumFrameCount, 128);
-        expect(player.frameInterval, const Duration(milliseconds: 250));
+        expect(player.frameInterval, const Duration(milliseconds: 167));
         expect(player.source.frameCount, primaryCount);
         expect(service.frameRequests.single.index, 0);
         expect(find.textContaining('Part '), findsNothing);
@@ -240,7 +240,7 @@ void main() {
           ];
           final start = service.frameRequests.length;
           for (var tick = 0; tick < slots.length; tick++) {
-            await tester.pump(const Duration(milliseconds: 250));
+            await tester.pump(const Duration(milliseconds: 167));
             await tester.pump();
           }
           expect(
