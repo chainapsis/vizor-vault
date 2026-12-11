@@ -234,6 +234,27 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final brightness in Brightness.values) {
+    testWidgets('the seal label follows the ${brightness.name} theme', (
+      tester,
+    ) async {
+      await _open(tester, enabled: true, brightness: brightness);
+      await tester.tap(
+        vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+      );
+      await tester.pumpAndSettle();
+      final label = tester.widget<Text>(
+        find.text(ScreenCopy.quantumSafeSealHint),
+      );
+      expect(
+        label.style?.color,
+        brightness == Brightness.light
+            ? AppColors.lightHeading
+            : const Color(0xFFD6D4E0),
+      );
+    });
+  }
+
   testWidgets(
     'Quantum-Safe closes the shielded display, waits under its seal and has no rotation',
     (tester) async {

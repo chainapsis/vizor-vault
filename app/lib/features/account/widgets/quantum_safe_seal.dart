@@ -142,15 +142,17 @@ class _QuantumSafeSealState extends State<QuantumSafeSeal>
   @override
   Widget build(BuildContext context) {
     final shader = _shader;
+    final colors = context.colors;
+    final light = !colors.isDark;
     final plate = shader == null
-        ? const DecoratedBox(
+        ? DecoratedBox(
             decoration: BoxDecoration(
-              color: Color(0xFF0F0F11),
-              borderRadius: BorderRadius.all(Radius.circular(24)),
+              color: light ? colors.canvas : const Color(0xFF0F0F11),
+              borderRadius: const BorderRadius.all(Radius.circular(24)),
             ),
           )
         : CustomPaint(
-            painter: _SealPainter(shader, _time, _open),
+            painter: _SealPainter(shader, _time, _open, light: light),
             child: const SizedBox.expand(),
           );
     final idle = !widget.opening;
@@ -203,7 +205,9 @@ class _SealLabel extends StatelessWidget {
       text,
       textAlign: TextAlign.center,
       style: context.type.callout.copyWith(
-        color: const Color(0xFFD6D4E0),
+        color: context.colors.isDark
+            ? const Color(0xFFD6D4E0)
+            : context.colors.ink,
         fontWeight: FontWeight.w600,
       ),
     ),
@@ -211,12 +215,13 @@ class _SealLabel extends StatelessWidget {
 }
 
 class _SealPainter extends CustomPainter {
-  _SealPainter(this.shader, this.time, this.open)
+  _SealPainter(this.shader, this.time, this.open, {required this.light})
     : super(repaint: Listenable.merge([time, open]));
 
   final ui.FragmentShader shader;
   final ValueListenable<double> time;
   final Animation<double> open;
+  final bool light;
   _Scatter? _scatter;
 
   static double _clamp(double v) => v.clamp(0.0, 1.0).toDouble();
@@ -243,13 +248,14 @@ class _SealPainter extends CustomPainter {
     float(spin);
     float(1);
     float(1);
+    float(light ? 1 : 0);
     final rect = Offset.zero & size;
     final paint = Paint()..shader = shader;
     if (scatter <= 0) {
       canvas.drawRect(rect, paint);
       return;
     }
-    final pieces = _scatter ??= _Scatter(size);
+    final pieces = _scatter ??= _Scatter(size, light: light);
     canvas.saveLayer(rect, Paint());
     canvas.drawRect(rect, paint);
     canvas.drawPath(
@@ -270,12 +276,15 @@ class _SealPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SealPainter old) =>
-      old.shader != shader || old.time != time || old.open != open;
+      old.shader != shader ||
+      old.time != time ||
+      old.open != open ||
+      old.light != light;
 }
 
 /// The plate as small squares, each leaving at its own moment.
 class _Scatter {
-  _Scatter(Size size) {
+  _Scatter(Size size, {required bool light}) {
     final side = size.width;
     final n = math.max(1, (side / 6).round());
     final cell = side / n;
@@ -301,7 +310,7 @@ class _Scatter {
             life: .18 + random.nextDouble() * .1,
             size: cell * (.7 + random.nextDouble() * .5),
             color: _roundedRect(qx, qy, side)
-                ? _colorAt(qx * scale, qy * scale, cs, sn)
+                ? _colorAt(qx * scale, qy * scale, cs, sn, light: light)
                 : null,
           ),
         );
@@ -332,7 +341,18 @@ class _Scatter {
   }
 
   // A still estimate of the shader's color at a point.
-  static Color _colorAt(double px, double py, double cs, double sn) {
+  static Color _colorAt(
+    double px,
+    double py,
+    double cs,
+    double sn, {
+    required bool light,
+  }) {
+    final dark = _darkColorAt(px, py, cs, sn);
+    return light ? _lighten(dark) : dark;
+  }
+
+  static Color _darkColorAt(double px, double py, double cs, double sn) {
     final bx = cs * px - sn * py, by = sn * px + cs * py;
     final sd = _hexagon(bx, by, 50) - 14;
     if (sd < 0) {
@@ -352,6 +372,24 @@ class _Scatter {
       channel(15, 102, 153),
       channel(15, 97, 158),
       channel(17, 135, 120),
+    );
+  }
+
+  // The shader's light mode, from its dark color. Pieces start a little
+  // deeper than the plate so they still show over the white QR plate.
+  static Color _lighten(Color dark) {
+    final lit = ((dark.r - .059) + (dark.g - .059) + (dark.b - .067)) / 3;
+    final glow = math.max(
+      .3,
+      math.pow(((lit - .02) / .92).clamp(0.0, 1.0), .6).toDouble(),
+    );
+    double mix(double ground, double lavender) =>
+        ground + (lavender - ground) * glow;
+    return Color.from(
+      alpha: 1,
+      red: mix(.969, .749),
+      green: mix(.969, .733),
+      blue: mix(.969, .878),
     );
   }
 

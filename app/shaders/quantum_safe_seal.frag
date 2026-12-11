@@ -1,7 +1,8 @@
-// Quantum-Safe address seal: a dark plate whose hexagon is lit from behind.
+// Quantum-Safe address seal: a plate whose hexagon is lit from behind.
 // Driven by lib/features/account/widgets/quantum_safe_seal.dart. The hexagon
 // stays still; only the light around it moves. uSpin turns the hexagon while
-// the seal opens; uBoost brightens the light just before it does.
+// the seal opens; uBoost brightens the light just before it does. In light
+// mode the same light is drawn as a lavender glow on a light plate.
 #version 460 core
 #include <flutter/runtime_effect.glsl>
 
@@ -13,6 +14,7 @@ uniform float uBoost;  // 0..1
 uniform float uSpin;   // radians
 uniform float uGlow;   // light strength
 uniform float uFlow;   // how much the light moves
+uniform float uLight;  // 0 dark, 1 light
 
 out vec4 fragColor;
 
@@ -83,5 +85,15 @@ void main() {
   float rim = exp(min(sd, 0.) / 13.);
   vec3 bodyColor = mix(vec3(.074, .074, .078), vec3(.25, .25, .30), rim * .5 * min(light, 1.4));
   color = clamp(mix(color, bodyColor, body), 0., 1.);
+  if (uLight > .5) {
+    // How much the dark seal lightens its plate, eased so its white edge
+    // becomes the design's lavender and its dimmer sides still show.
+    vec3 added = color - vec3(.059, .059, .067);
+    float lit = (added.r + added.g + added.b) / 3.;
+    float glow = pow(clamp((lit - .02) / .92, 0., 1.), .6);
+    // Fade out before the plate's edge, which the light page does not show.
+    glow *= clamp(-sdRoundRect(q, uSize * .5, 24.) / (uSize.x * .06), 0., 1.);
+    color = mix(vec3(.969), vec3(.749, .733, .878), glow);
+  }
   fragColor = vec4(color * mask, mask);
 }
