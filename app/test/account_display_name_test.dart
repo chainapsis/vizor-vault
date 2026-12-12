@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 
 final class MemoryAccountDisplayNameStore implements AccountDisplayNameClient {
   AccountDisplayName? stored;
@@ -46,17 +47,15 @@ Future<void> settle() => Future<void>.delayed(Duration.zero);
 void main() {
   group('AccountDisplayName', () {
     test('empty local input uses the Account 0 labels', () {
-      for (final input in ['', '   ']) {
-        final name = AccountDisplayName.fromLocalInput(input);
-        expect(name, AccountDisplayName.defaultAccount0);
-        expect(name.homeLabel, 'Account 0');
-        expect(name.signingLabel, 'Account 0');
-        expect(name.customLabel, isNull);
-      }
+      final name = AccountDisplayName.fromLocalInput('');
+      expect(name, AccountDisplayName.defaultAccount0);
+      expect(name.homeLabel, 'Account 0');
+      expect(name.signingLabel, 'Account 0');
+      expect(name.customLabel, isNull);
     });
 
-    test('trims and preserves a Korean custom alias for display only', () {
-      final name = AccountDisplayName.fromLocalInput('  로완 금고  ');
+    test('preserves a Korean custom alias for display only', () {
+      final name = AccountDisplayName.fromLocalInput('로완 금고');
 
       expect(name.customLabel, '로완 금고');
       expect(name.homeLabel, '로완 금고');
@@ -73,56 +72,73 @@ void main() {
         final input = vector['input'] as String;
         expect(input.characters.length, vector['graphemes']);
         expect(utf8.encode(input).length, vector['utf8_bytes']);
-        if (vector['dart_valid'] == true) {
+        // Preflight must pass every name Rust accepts. Only Rust decides NFC.
+        if (vector['rust_valid'] as bool) {
           final name = AccountDisplayName.fromLocalInput(input);
-          expect(name.customLabel ?? '', vector['dart_label']);
-        } else {
-          expect(
-            () => AccountDisplayName.fromLocalInput(input),
-            throwsA(isA<FormatException>()),
-          );
+          expect(name.customLabel ?? '', input);
+          expect(CredentialVaultLabel(input, 1).name, input);
         }
-        final storedLabel = vector['stored_dart_label'] as String?;
+        final storedLabel = vector['stored_rust_label'] as String?;
         if (storedLabel != null) {
           expect(
             AccountDisplayName.fromStoredName(input).customLabel ?? '',
             storedLabel,
-          );
-        } else {
-          expect(
-            () => AccountDisplayName.fromStoredName(input),
-            throwsFormatException,
           );
         }
       });
     }
 
     test(
-      'rejects controls, line breaks, and bidi controls before trimming',
+      'checks byte and character limits and hidden suffixes before display',
       () {
-        for (final input in [
-          'name\n',
-          '\tname',
-          'name\u007f',
-          'name\u009f',
-          'name\u061c',
-          'name\u200e',
-          'name\u202e',
-          'name\u2066',
-        ]) {
+        expect(
+          () => AccountDisplayName.fromLocalInput('a' * 21),
+          throwsFormatException,
+        );
+        expect(
+          () => AccountDisplayName.fromLocalInput('q${'\u0301' * 64}'),
+          throwsFormatException,
+        );
+        for (final suffix in ['\u200c', '\u2028', '\ue000', '\u{10ffff}']) {
           expect(
-            () => AccountDisplayName.fromLocalInput(input),
-            throwsA(
-              isA<FormatException>().having(
-                (error) => error.message,
-                'message',
-                'Invalid account display name',
-              ),
-            ),
+            () => AccountDisplayName.fromStoredName('${'a' * 20}$suffix'),
+            throwsFormatException,
           );
         }
       },
     );
+
+    test('leaves NFC decisions to Rust and preserves the submitted text', () {
+      for (final input in ['e\u0301', 'Cafe\u0301', '\u1100\u1161']) {
+        expect(AccountDisplayName.fromLocalInput(input).customLabel, input);
+      }
+    });
+
+    test('rejects controls and malformed UTF-16', () {
+      for (final input in [
+        'name\n',
+        'a\ud800b',
+        'a\udfffb',
+        '\tname',
+        'name\u007f',
+        'name\u009f',
+        'name\u061c',
+        'name\u200e',
+        'name\u202e',
+        'name\u2066',
+      ]) {
+        expect(
+          () => AccountDisplayName.fromLocalInput(input),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              'Invalid account display name',
+            ),
+          ),
+        );
+      }
+    });
   });
 
   group('AccountDisplayNameController', () {
@@ -338,7 +354,7 @@ void main() {
         await controller.saveLocalInput('Stored');
         final savesBefore = store.saveCalls;
 
-        await controller.saveLocalInput('   ');
+        await controller.saveLocalInput('');
 
         expect(store.saveCalls, savesBefore);
         expect(store.clearCalls, 1);

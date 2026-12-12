@@ -3885,9 +3885,11 @@ final class AppFlowUITests: XCTestCase {
     input.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
     input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue,
                           count: originalName.utf16.count))
-    input.typeText(String(repeating: "n", count: 21))
+    let oversizedName = String(repeating: "n", count: 21)
+    input.typeText(oversizedName)
+    XCTAssertEqual(input.value as? String, oversizedName)
     tap(identifier: "vault.settings.name.save")
-    wait("Name or picture could not be saved.")
+    wait("This name is too long. Try a shorter name.")
     tap(identifier: "vault.action.back")
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     XCTAssertTrue(element(identifier: "vault.settings.name").label.contains(originalName))

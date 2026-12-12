@@ -25,8 +25,8 @@ void main() {
       expect(memo.bytes, bytes);
       expect(memo.hex.length, 1024);
       expect(
-        AccountDisplayName.fromLocalInput('local\u200bname').customLabel,
-        'local\u200bname',
+        () => AccountDisplayName.fromLocalInput('local\u200bname'),
+        throwsFormatException,
       );
       expect(
         () => AccountDisplayName.fromLocalInput('local\u202ename'),

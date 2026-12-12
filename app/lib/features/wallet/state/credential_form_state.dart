@@ -1,14 +1,15 @@
-import 'dart:convert';
-
 import '../../../core/native/credential_operation_contract.dart';
+import 'account_display_name_controller.dart';
 
 /// Verified public context owned by the caller, never a native screen command.
 final class CredentialVaultLabel {
   CredentialVaultLabel(this.name, this.number) {
-    if (utf8.encode(name).length > 128 ||
-        number < 1 ||
-        number > 5 ||
-        name.runes.any((r) => r < 32 || r == 127)) {
+    if (number < 1 || number > 5) {
+      throw const CredentialFailure(CredentialFailureCode.invalidRequest);
+    }
+    try {
+      AccountDisplayName.precheck(name);
+    } on FormatException {
       throw const CredentialFailure(CredentialFailureCode.invalidRequest);
     }
   }
