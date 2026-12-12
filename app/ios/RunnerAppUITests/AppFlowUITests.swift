@@ -6373,7 +6373,13 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertEqual(captured, Set(1...count))
       return count
     }
+    var observed = Set([initial.0])
     repeat {
+      guard let (index, total) = position(), total == count, (1...count).contains(index) else {
+        XCTFail("Account autoplay exposed an invalid frame label")
+        return 0
+      }
+      observed.insert(index)
       let capture = XCTAttachment(screenshot: app.screenshot())
       samples += 1
       capture.name = "\(attachmentPrefix)-sample-\(samples).png"
@@ -6382,6 +6388,7 @@ final class AppFlowUITests: XCTestCase {
       if count == 1 { break }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     } while Date() < deadline && samples < 80
+    XCTAssertEqual(observed, Set(1...count))
     XCTAssertTrue(count == 1 ? samples == 1 : samples > 1)
     let receipt = try! JSONSerialization.data(withJSONObject: [
       "schema": "vault.ios-account-qr-captures.v1",
