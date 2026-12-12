@@ -2681,9 +2681,11 @@ final class IOSVaultCoordinator {
     if !accepted { completion(.failure(.inactive)) }
   }
 
-  /// Approval is admitted on main before the one and only protected read.
+  /// Validate the returned approval lease before credential admission and the
+  /// one and only protected read, all on main.
   func finishSigningRound(review: VaultNativeToken, binding: [UInt8], pinDisplayDetail: [String: Any]?,
                           deadline _: TimeInterval,
+                          admitted: () -> Void,
                           diagnostics: IOSPhraseDiagnosticTrace,
                           completion: @escaping SigningRoundFinishCompletion) {
     precondition(Thread.isMainThread)
@@ -2732,10 +2734,13 @@ final class IOSVaultCoordinator {
       }
       diagnostics.mark("signing-lifetime")
       guard let qrLifetime = IOSQrLifetime.capture(
-              kind: begun.lifetime_kind, remainingMs: begun.remaining_ms, now: now()),
-            let actionDeadline = qrLifetime.protectedActionDeadline(now: now()) else {
+              kind: begun.lifetime_kind, remainingMs: begun.remaining_ms, now: now()) else {
         diagnostics.fail("storage", nativeStatus: 0)
         latchCleanupFault(custody); return .storage
+      }
+      guard let actionDeadline = qrLifetime.protectedActionDeadline(now: now()) else {
+        diagnostics.fail("expired", nativeStatus: 0)
+        return .expired
       }
       guard let ticket = lifetime.reserve(deadline: actionDeadline) else {
         // The terminal owner retained by IOSSigningRoundCoordinator performs
@@ -2744,6 +2749,7 @@ final class IOSVaultCoordinator {
         diagnostics.fail("inactive", nativeStatus: 0)
         return .inactive
       }
+      admitted()
       let owner = IOSSigningRoundLeaseOwner(taking: &begun.lease, pinDisplayDetail: pinDisplayDetail)
       read(ticket: ticket, intent: .signingRoundFinish(owner), custody: custody,
            admissionTicket: admissionTicket,

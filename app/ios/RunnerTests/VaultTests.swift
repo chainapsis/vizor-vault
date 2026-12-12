@@ -974,11 +974,11 @@ final class VaultTests: XCTestCase {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
       var approvalReturned = false, clockReads = 0
       let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(), sessions: sessions, now: {
+        testExpectations: SyntheticVaultExpectations(), now: {
           guard approvalReturned else { return 100 }
           clockReads += 1
           return clockReads == 1 ? 100 : 101
-        })
+        }, sessions: sessions)
       sessions.roundApprovalOverride = { _, binding in
         XCTAssertEqual(binding.count, 32)
         var result = VaultRoundLeaseResult()
@@ -993,12 +993,15 @@ final class VaultTests: XCTestCase {
       var review = VaultNativeToken()
       withUnsafeMutableBytes(of: &review) { $0.initializeMemory(as: UInt8.self, repeating: 0x23) }
       var failure: IOSVaultFailure?
+      var admissions = 0
       coordinator.finishSigningRound(review: review, binding: [UInt8](repeating: 7, count: 32),
-        pinDisplayDetail: nil, deadline: 120, diagnostics: IOSPhraseDiagnosticTrace(signing: true)) {
+        pinDisplayDetail: nil, deadline: 120, admitted: { admissions += 1 },
+        diagnostics: IOSPhraseDiagnosticTrace(signing: true)) {
           if case .failure(let value) = $0 { failure = value }
           else { XCTFail("An expired or malformed approval cannot sign") }
         }
       XCTAssertEqual(failure, expected)
+      XCTAssertEqual(admissions, 0)
       XCTAssertEqual(coordinator.hasCleanupFault, faulted)
       XCTAssertEqual(sessions.viewingInvalidations, faulted ? 1 : 0)
       XCTAssertTrue(keychain.readPolicies.isEmpty, "No protected Keychain read or prompt may start")

@@ -713,7 +713,7 @@ final class IOSSigningRoundCoordinator {
   typealias Review = (VaultNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
                       @escaping (Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
   typealias Finish = (VaultNativeToken, [UInt8], [String: Any]?, TimeInterval, IOSVaultStorageGate.Owner,
-                      IOSPhraseDiagnosticTrace,
+                      IOSPhraseDiagnosticTrace, @escaping () -> Void,
                       @escaping (Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
   typealias Redisplay = (VaultRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,
                          IOSPhraseDiagnosticTrace,
@@ -1396,7 +1396,7 @@ final class IOSSigningRoundCoordinator {
   }
 
   func finish(id: String, reviewId: String, binding: String,
-              admitted: () -> Void = {},
+              admitted: @escaping () -> Void = {},
               completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard let current = operation, current.id == id, let stage = current.stage,
@@ -1417,12 +1417,30 @@ final class IOSSigningRoundCoordinator {
       diagnostics.fail("expired")
       completion(.failure(.expired)); terminateCurrent(.expired); return
     }
-    admitted()
-    stage.phase = .authorizing
-    finishProtected(reviewToken, review.binding, review.pinSigningDetail, actionDeadline, current.storageOwner, diagnostics) { result in
-      guard self.operation === current, current.stage === stage, stage.phase == .authorizing else { return }
+    var protectedAdmitted = false
+    finishProtected(reviewToken, review.binding, review.pinSigningDetail, actionDeadline, current.storageOwner, diagnostics, {
+      guard self.operation === current, current.stage === stage, stage.phase == .reviewing,
+            !protectedAdmitted else { return }
+      protectedAdmitted = true
+      stage.phase = .authorizing
+      admitted()
+    }) { result in
+      guard self.operation === current, current.stage === stage,
+            stage.phase == (protectedAdmitted ? .authorizing : .reviewing) else { return }
       if current.lifecycleTerminating {
         _ = self.terminateNow(current); completion(.failure(.cancelled)); return
+      }
+      if !protectedAdmitted {
+        if case .failure(.expired) = result {
+          // Keep the exact review owner for cancelSharedSpendReview. That
+          // request concealment, rather than terminal cancel, preserves a
+          // previously accepted round while Dart presents ordinary expiry.
+          diagnostics.fail("expired")
+          completion(.failure(.expired)); return
+        }
+        if case .success = result {
+          completion(.failure(.native)); self.terminateCurrent(.native); return
+        }
       }
       switch result {
       case .failure(let failure):
