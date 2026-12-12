@@ -5562,9 +5562,23 @@ final class AppFlowUITests: XCTestCase {
   private func assertBasicCustodyCorruptSurface() {
     // This is the real Flutter classification surface. No native reply or
     // public failure receipt is injected by the adapter.
-    wait("Your wallet data didn't pass its check")
+    let title = "Your wallet data didn't pass its check"
+    let headings = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
+    guard headings.firstMatch.waitForExistence(timeout: 15) else {
+      if element("Enter a vault's PIN").exists {
+        XCTFail("Document authentication returned to standalone unlock instead of the corrupt wallet result")
+      } else {
+        XCTFail("Missing exact corrupt wallet accessibility heading")
+      }
+      return
+    }
+    XCTAssertEqual(headings.count, 1)
+    wait("Keep your secret passphrase before continuing.")
     assertBasicPrivateDisclosureAbsent()
-    XCTAssertTrue(element(identifier: "vault.recovery.steps").exists)
+    XCTAssertFalse(element(identifier: "vault.screen.credential").exists)
+    let steps = element(identifier: "vault.recovery.steps")
+    XCTAssertTrue(steps.exists && steps.isEnabled && steps.isHittable)
+    XCTAssertEqual(steps.label, "Review recovery steps")
     for identifier in ["vault.wordDisplay.position.1", "vault.wordDisplay.done",
                        "vault.wordDisplay.close", "vault.recovery.input.word",
                        "vault.account_export.hide", "vault.qr.frame"] {
