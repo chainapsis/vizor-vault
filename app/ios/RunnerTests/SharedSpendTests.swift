@@ -1763,8 +1763,19 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testSigningRoundCancellationRetainsFrozenReviewForFreshRetry() {
+    checkSigningRoundFinishFailure(.cancelled, hasPrior: true)
+  }
+
+  func testExpiredApprovalBeforeAdmissionKeepsPriorRoundUntilReviewCancellation() {
+    checkSigningRoundFinishFailure(.expired, hasPrior: true)
+  }
+
+  func testExpiredApprovalBeforeAdmissionCancelsCleanlyWithoutAPriorRound() {
+    checkSigningRoundFinishFailure(.expired, hasPrior: false)
+  }
+
+  private func checkSigningRoundFinishFailure(_ failure: IOSVaultFailure, hasPrior: Bool) {
     onMain {
-      for failure in [IOSVaultFailure.cancelled] {
       let id = String(repeating: "a", count: 64)
       let operationId = String(repeating: "ab", count: 32)
       let aliases = ["1", "2", "3", "4", "5", "6"].map {
@@ -1778,6 +1789,7 @@ final class SharedSpendTests: XCTestCase {
       var terminalCount = 0
       var now: TimeInterval = 100
       var finishDeadlines: [TimeInterval] = []
+      var admissions = 0
       var redisplayRoundIndex = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
@@ -1798,6 +1810,7 @@ final class SharedSpendTests: XCTestCase {
         event: { _ in }
       )
 
+      if hasPrior {
       let first = try! coordinator.adopt(
         id: id, begin: roundScan(30), storageOwner: owner
       ).get()
@@ -1820,11 +1833,12 @@ final class SharedSpendTests: XCTestCase {
         id: id,
         reviewId: firstReview!["reviewId"] as! String,
         binding: firstReview!["binding"] as! String
-      ) { firstResponse = try? $0.get() }
+      , admitted: { admissions += 1 }) { firstResponse = try? $0.get() }
       finishCompletion?(.success((roundReplay(32).response, roundLifetime(now: now))))
       XCTAssertEqual(try! coordinator.concealResponse(
         id: id, displayId: firstResponse!["displayId"] as! String
       ).get()["status"] as? String, "hidden")
+      }
 
       let second = try! coordinator.adopt(
         id: id, begin: roundScan(40), storageOwner: owner
@@ -1838,7 +1852,7 @@ final class SharedSpendTests: XCTestCase {
       var reviewed: [String: Any]?
       coordinator.acknowledgeHidden(id: id, handle: second.handle) { reviewed = try? $0.get() }
       acknowledgement?(roundReviewed(42))
-      reviewCompletion?(.success((roundReview(operationId: operationId), roundLifetime(now: now))))
+      reviewCompletion?(.success((roundReview(operationId: operationId, roundIndex: hasPrior ? 1 : 0), roundLifetime(now: now))))
 
       XCTAssertEqual(reviewed?["ownerId"] as? String, id)
       var finishFailure: IOSVaultFailure?
@@ -1846,12 +1860,23 @@ final class SharedSpendTests: XCTestCase {
         id: id,
         reviewId: reviewed!["reviewId"] as! String,
         binding: reviewed!["binding"] as! String
-      ) { finishFailure = $0.failure }
+      , admitted: { admissions += 1 }) { finishFailure = $0.failure }
       now = 110
       finishCompletion?(.failure(failure))
       XCTAssertEqual(finishFailure, failure)
       XCTAssertEqual(requestRetireCount, 0)
       XCTAssertEqual(terminalCount, 0)
+      if failure == .expired {
+        XCTAssertEqual(admissions, hasPrior ? 1 : 0, "Late approval expiry must precede credential admission")
+        XCTAssertFalse(coordinator.hasCleanupFault)
+        let cancelled = try! coordinator.cancelReview(id: id, reviewId: reviewed!["reviewId"] as! String).get()
+        XCTAssertEqual(cancelled["status"] as? String, "cancelled")
+        XCTAssertEqual(cancelled["retained"] as? Bool, hasPrior)
+        XCTAssertEqual(requestRetireCount, 1)
+        XCTAssertEqual(terminalCount, 0)
+        XCTAssertTrue(coordinator.canStart(id: id))
+        return
+      }
       XCTAssertFalse(coordinator.canStart(id: id))
       var redisplayFailure: IOSVaultFailure?
       coordinator.redisplayResponse(id: id) { redisplayFailure = $0.failure }
@@ -1870,7 +1895,6 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertNil(finishFailure)
       XCTAssertEqual(retriedResponse?["phase"] as? String, "response")
       XCTAssertEqual(terminalCount, 0)
-      }
     }
   }
 

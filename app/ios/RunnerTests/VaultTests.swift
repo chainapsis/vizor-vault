@@ -521,6 +521,10 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var cancellations = 0
   var cancellationResults: [UInt32] = []
   var roundReviews = 0
+  var roundApprovalOverride: ((VaultNativeToken, UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult)?
+  func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult {
+    roundApprovalOverride?(review, binding) ?? vault_round_approve(review, binding.baseAddress, binding.count)
+  }
   var roundReviewOverride: ((VaultNativeToken) -> VaultRoundReviewResult)?
   var phraseBeginOverride: (() -> VaultPhraseBeginResult)?
   var phraseWriteOverride: ((UnsafeMutableBufferPointer<UInt8>) -> UInt32)?
@@ -957,6 +961,49 @@ func testSetupPrivateWork() -> IOSPrivateWorkRegistration {
 }
 
 final class VaultTests: XCTestCase {
+  func testApprovalExpiringBeforeProtectedAdmissionDoesNotFaultCustody() {
+    checkApprovalLifetimeBoundary(kind: IOSQrLifetime.timedTag, expected: .expired, faulted: false)
+  }
+
+  func testMalformedSuccessfulApprovalStillFaultsBeforeProtectedRead() {
+    checkApprovalLifetimeBoundary(kind: 0, expected: .storage, faulted: true)
+  }
+
+  private func checkApprovalLifetimeBoundary(kind: UInt32, expected: IOSVaultFailure, faulted: Bool) {
+    onMain {
+      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+      var approvalReturned = false, clockReads = 0
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+        testExpectations: SyntheticVaultExpectations(), sessions: sessions, now: {
+          guard approvalReturned else { return 100 }
+          clockReads += 1
+          return clockReads == 1 ? 100 : 101
+        })
+      sessions.roundApprovalOverride = { _, binding in
+        XCTAssertEqual(binding.count, 32)
+        var result = VaultRoundLeaseResult()
+        result.status = 0
+        result.lifetime_kind = kind
+        result.remaining_ms = 1
+        withUnsafeMutableBytes(of: &result.lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x34) }
+        approvalReturned = true
+        return result
+      }
+      coordinator.didBecomeActive()
+      var review = VaultNativeToken()
+      withUnsafeMutableBytes(of: &review) { $0.initializeMemory(as: UInt8.self, repeating: 0x23) }
+      var failure: IOSVaultFailure?
+      coordinator.finishSigningRound(review: review, binding: [UInt8](repeating: 7, count: 32),
+        pinDisplayDetail: nil, deadline: 120, diagnostics: IOSPhraseDiagnosticTrace(signing: true)) {
+          if case .failure(let value) = $0 { failure = value }
+          else { XCTFail("An expired or malformed approval cannot sign") }
+        }
+      XCTAssertEqual(failure, expected)
+      XCTAssertEqual(coordinator.hasCleanupFault, faulted)
+      XCTAssertEqual(sessions.viewingInvalidations, faulted ? 1 : 0)
+      XCTAssertTrue(keychain.readPolicies.isEmpty, "No protected Keychain read or prompt may start")
+    }
+  }
   static func syntheticSessionSnapshot() -> IOSSessionSnapshot {
     var revision: UInt64 = 0
     var faulted = false
