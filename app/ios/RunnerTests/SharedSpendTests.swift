@@ -12,7 +12,49 @@ func observedWipes(_ action: () throws -> Void) rethrows -> [Int] {
   return lengths
 }
 
+enum OrdinarySendAdapterContract {
+  static func load() throws -> (cases: [[String: Any]], binding: [UInt8]) {
+    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "ordinary-send-review", withExtension: "json"))
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    XCTAssertEqual(corpus["schema"] as? String, "vault.ordinary-send-adapter-contract.v1")
+    XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
+    XCTAssertEqual(corpus["normalized_fields"] as? [String], [])
+    let cases = try XCTUnwrap(corpus["cases"] as? [[String: Any]])
+    XCTAssertEqual(cases.count, 7)
+    XCTAssertEqual(Set(cases.compactMap { $0["id"] as? String }), Set([
+      "valid", "wrong_member_schema", "wrong_binding", "missing_ownership_claim",
+      "conflicting_fee_flag", "oversized_geometry", "status_33",
+    ]))
+    let proof = try XCTUnwrap(corpus["binding_proof"] as? [String: Any])
+    let hex = try XCTUnwrap(proof["review_binding"] as? String)
+    let binding = try stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
+      let start = hex.index(hex.startIndex, offsetBy: offset)
+      let end = hex.index(start, offsetBy: 2)
+      return try XCTUnwrap(UInt8(hex[start..<end], radix: 16))
+    }
+    XCTAssertEqual(binding.count, 32)
+    return (cases, binding)
+  }
+}
+
 final class SharedSpendTests: XCTestCase {
+  func testLiveOrdinarySendAdapterMutations() throws {
+    let corpus = try OrdinarySendAdapterContract.load()
+    for item in corpus.cases where item["status"] as? Int == 0 {
+      let id = try XCTUnwrap(item["id"] as? String)
+      let review = try XCTUnwrap(item["review"] as? [String: Any])
+      let parsed = parseRustSchemaTwoRound(review, binding: corpus.binding)
+      let accepted = id == "valid" || id == "missing_ownership_claim"
+      XCTAssertEqual(parsed != nil, accepted, id)
+      if let parsed {
+        // Native forwards the missing output role unchanged; Dart refuses that projection.
+        XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
+        XCTAssertEqual(parsed.binding, corpus.binding, id)
+      }
+    }
+  }
+
   private func onMain(_ body: () -> Void) {
     if Thread.isMainThread { body() }
     else { DispatchQueue.main.sync(execute: body) }

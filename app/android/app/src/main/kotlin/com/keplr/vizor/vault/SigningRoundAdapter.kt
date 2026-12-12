@@ -380,8 +380,11 @@ internal class AndroidSigningRoundAdapter(
                                 if (pair.any { it != 0.toByte() }) fail(VaultFailureCode.NATIVE)
                                 val reviewPacket = native.review(handle)
                                 val facts = try {
-                                    if (reviewPacket.size !in 69..(ResponseLimits.maximumReviewBytes + 68)) fail(VaultFailureCode.NATIVE)
+                                    if (reviewPacket.size !in 68..(ResponseLimits.maximumReviewBytes + 68)) fail(VaultFailureCode.NATIVE)
+                                    if (ByteBuffer.wrap(reviewPacket).int != 0 &&
+                                        (reviewPacket.size != 68 || (4 until reviewPacket.size).any { reviewPacket[it] != 0.toByte() })) fail(VaultFailureCode.NATIVE)
                                     requireStatus(reviewPacket)
+                                    if (reviewPacket.size == 68) fail(VaultFailureCode.NATIVE)
                                     val r = ByteBuffer.wrap(reviewPacket); r.int
                                     val returned = ByteArray(32).also(r::get)
                                     val exact = returned.contentEquals(handle); returned.fill(0)
@@ -1008,7 +1011,8 @@ internal fun validSigningRoundReview(
             if (members.any { member ->
                 val review = obj(member["review"]) ?: return false
                 val inputs = objects(review["inputs"], 128) ?: return false
-                member["change_index_unusual"] !is Boolean || review["fee_above_standard"] !is Boolean ||
+                uint(review["schema_version"]) != 3L ||
+                    member["change_index_unusual"] !is Boolean || review["fee_above_standard"] !is Boolean ||
                     review["change_index_unusual"] !is Boolean || !validateOpaqueZeroOutputs(review["opaque_zero_outputs"]) ||
                     inputs.any { !validateShieldedInputAddressSource(it) }
             }) return false
