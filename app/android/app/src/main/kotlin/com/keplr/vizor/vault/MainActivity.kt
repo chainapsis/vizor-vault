@@ -511,7 +511,7 @@ open class MainActivity : FlutterActivity() {
         lifecycleLockForegroundRetryPending = false
         // A completed Rust receipt can outlive its native cleanup. Newly admitted
         // work needs a new Rust fence rather than joining that earlier receipt.
-        val lease = try { sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork } ?: sessionSelection.begin() } catch (_: Exception) {
+        val lease = try { sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork } ?: sessionSelection.beginExplicit() } catch (_: Exception) {
             privateWorkEffects.applyRetirements()
             result.error("vault_storage", "Wallet lock did not complete.", null); return
         }

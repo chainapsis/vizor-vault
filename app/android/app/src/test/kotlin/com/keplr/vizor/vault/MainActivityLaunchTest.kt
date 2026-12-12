@@ -412,6 +412,99 @@ class MainActivityLaunchTest {
         checkQueuedForegroundLockRetry(secondExpires = false, explicit = true, recreateBeforeRetry = true)
     }
 
+    @Test fun concurrentUserCompletionCannotOrphanTheNextLifecycleFence() {
+        checkCompletionBetweenLifecycleStateAndFence(staleReceipt = false)
+    }
+
+    @Test fun staleUserReceiptCannotOrphanTheNextLifecycleFence() {
+        checkCompletionBetweenLifecycleStateAndFence(staleReceipt = true)
+    }
+
+    private fun checkCompletionBetweenLifecycleStateAndFence(staleReceipt: Boolean) {
+        val activity = launchController().get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        val scripted = activity.sessionSelection.driver as TestSessionDriver
+        val stepEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseStep = java.util.concurrent.CountDownLatch(1)
+        val stepCompleted = java.util.concurrent.CountDownLatch(1)
+        val oldStateRead = java.util.concurrent.CountDownLatch(1)
+        val fenceStarted = java.util.concurrent.CountDownLatch(1)
+        val firstStep = java.util.concurrent.atomic.AtomicBoolean(true)
+        val freshFence = java.util.concurrent.atomic.AtomicBoolean(false)
+        val firstTicket = java.util.concurrent.atomic.AtomicLong()
+        val claims = java.util.concurrent.atomic.AtomicInteger()
+        val order = java.util.Collections.synchronizedList(mutableListOf<String>())
+        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+            if (command == SessionCommand.LOCK_STEP && firstStep.compareAndSet(true, false)) {
+                stepEntered.countDown()
+                check(releaseStep.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                scripted.call(command, now, ticket).also {
+                    order += "completed:${it.flags}"
+                    stepCompleted.countDown()
+                }
+            } else if (command == SessionCommand.LOCK_RECEIPT && staleReceipt && freshFence.get() && ticket == firstTicket.get()) {
+                scripted.call(command, now, ticket).copy(status = 15)
+            } else {
+                scripted.call(command, now, ticket).also { result ->
+                    if (command == SessionCommand.LOCK_CLAIM && result.status == 0) {
+                        if (claims.incrementAndGet() == 1) firstTicket.set(result.ticket)
+                    }
+                    if (command == SessionCommand.STATE && result.flags and SessionCommand.LOCK_IN_FLIGHT != 0 && fenceStarted.count == 0L) {
+                        order += "old-state:${result.flags}"
+                        oldStateRead.countDown()
+                        check(stepCompleted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                    }
+                    if (command == SessionCommand.LOCK_FENCE && stepCompleted.count == 0L) {
+                        freshFence.set(true)
+                        order += "fresh-fence:${result.flags}"
+                    }
+                }
+            }
+        }, { 0 }, {}, { true })
+        val replies = mutableListOf<String>()
+        val reply = object : io.flutter.plugin.common.MethodChannel.Result {
+            override fun success(result: Any?) { replies += "locked" }
+            override fun error(code: String, message: String?, details: Any?) { replies += code }
+            override fun notImplemented() = fail("Expected Lock")
+        }
+        val lifecycle = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
+        val autoLock = AndroidAutoLockOwner({ 0 }, { true }, SystemVaultScheduler(), activity.sessionSelection::fence) {
+            event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.BACKGROUND)
+        }
+        autoLock.attach(activity) { if (activity.sessionSelection.isDraining()) lifecycle.invoke(activity) }
+        autoLock.start(activity)
+        val fencer = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val worker = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(activity, "probeExecutor")
+        try {
+            MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly", io.flutter.plugin.common.MethodChannel.Result::class.java,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, reply, false)
+            assertTrue(stepEntered.await(1, java.util.concurrent.TimeUnit.SECONDS))
+            val fenced = fencer.submit { fenceStarted.countDown(); autoLock.stop(activity) }
+            assertTrue(fenceStarted.await(1, java.util.concurrent.TimeUnit.SECONDS))
+            // An unserialized fence reaches STATE while the worker is held.
+            // A serialized fence waits outside STATE until that step completes.
+            oldStateRead.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            releaseStep.countDown()
+            fenced.get(2, java.util.concurrent.TimeUnit.SECONDS)
+            worker.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            autoLock.start(activity)
+            MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground").apply { isAccessible = true }.invoke(activity)
+            worker.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals("A completed user request cannot orphan a fresh fence: $order", 0,
+                activity.sessionSelection.state().flags and (SessionCommand.LOCK_PENDING or SessionCommand.LOCK_IN_FLIGHT))
+            assertEquals(2, claims.get())
+            assertEquals(listOf(if (staleReceipt) "vault_inactive" else "locked"), replies)
+            activity.sessionSelection.requireAdmission()
+        } finally {
+            releaseStep.countDown()
+            fencer.shutdownNow()
+            MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner").apply { isAccessible = true }.invoke(activity)
+        }
+    }
+
     private fun checkQueuedForegroundLockRetry(secondExpires: Boolean, inactiveBeforeExpiry: Boolean = false,
         explicit: Boolean = false, userOverridesLifecycle: Boolean = false, recreateBeforeRetry: Boolean = false) {
         assertFalse(TestSessionEnvironment.process.isDraining())
