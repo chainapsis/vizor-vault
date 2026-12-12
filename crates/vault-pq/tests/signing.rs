@@ -469,6 +469,23 @@ fn expiry_is_bounded() {
         refusal_for(account(), &request(&oversized, &unsigned.funding[0])),
         PqError::Malformed
     );
+    // With more than one field wrong, upstream's parser decides which is reported. It
+    // reads the transaction version before the expiry, so an unsupported version wins
+    // over an expiry past the node's maximum. Both are refused before review.
+    let mut both = replace_once(
+        &unsigned.pczt,
+        &varint(EXPIRY_HEIGHT),
+        &varint(500_000_000u32),
+    );
+    assert_eq!(
+        both[8], 7,
+        "the global starts with the v7 transaction version"
+    );
+    both[8] = 6;
+    assert_eq!(
+        refusal_for(account(), &request(&both, &unsigned.funding[0])),
+        PqError::Unsupported
+    );
 }
 
 #[test]
