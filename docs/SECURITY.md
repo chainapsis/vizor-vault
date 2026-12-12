@@ -1376,9 +1376,13 @@ conditions.
   read bounded to five seconds inside its existing 15-second presentation
   deadline. Foreground reloading uses the same two bounded reads. Both close
   or refuse the hidden context if the reads still fail; no alternate title
-  admits it. While foreground Settings waits for a current projection, base
-  and hidden contexts use the same title-free loading profile with no active
-  profile controls, independently of whether the privacy cover has released.
+  admits it. An empty base name also requires its current native persona:
+  Home and the account/receive QR actions stay unavailable until it is confirmed.
+  Its required read retries once with the same bounds, then exposes a retry
+  instead of an indefinite loading profile. Hidden and base-empty Settings use
+  the same title-free pending card. A confirmed saved base alias remains usable
+  if its optional ID/avatar read fails; that pre-existing lookup is not a name
+  dependency. Privacy-cover release does not confirm a persona.
   Only the resulting string reaches Dart, in the exact live display context:
   no profile write, preference, cache file, retained-presentation store or log
   is added. The name retires with the context. Someone who remembers a

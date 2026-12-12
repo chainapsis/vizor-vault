@@ -1523,6 +1523,21 @@ class AppController extends ChangeNotifier {
   bool get hasViewingContext =>
       _walletContext != WalletContextKind.unavailable &&
       (!hasPassphraseWallet || walletDisplayIdentity != null);
+  // Saved base aliases keep their existing presentation admission. Native
+  // personas need a current projection before a name-bearing QR can open.
+  bool get hasAccountContextName =>
+      hasViewingContext &&
+      ((!hasPassphraseWallet && !accountNames.value.isDefault) ||
+          walletDisplayIdentity != null);
+  ({int epoch, WalletContextIdentity context})? _basePersonaFailure;
+  bool get basePersonaNameFailed =>
+      !_disposed &&
+      _active &&
+      _walletContext == WalletContextKind.base &&
+      accountNames.value.isDefault &&
+      walletDisplayIdentity == null &&
+      _basePersonaFailure?.epoch == walletPresentationEpoch &&
+      _basePersonaFailure?.context == _walletIdentity;
   bool get canManagePassphraseWallet =>
       !busy &&
       !extraWords.cleanupUncertain &&
@@ -1641,6 +1656,9 @@ class AppController extends ChangeNotifier {
   bool get homeAccessUnavailable =>
       hasLockedVault &&
       (_homePresentationRefreshFailed ||
+          (_walletContext == WalletContextKind.base &&
+              accountNames.value.isDefault &&
+              walletDisplayIdentity == null) ||
           (!hasViewingContext && !_hasRetainedHomePresentation));
   String? get homeAccountLabel => _hasRetainedHomePresentation
       ? _homePresentationName!.homeLabel
@@ -3102,7 +3120,6 @@ class AppController extends ChangeNotifier {
       _homePresentationSettled = true;
       return true;
     }
-    unawaited(_refreshWalletSummary());
     _settingsNamePresentation = null;
     final epoch = ++_accountNameEpoch;
     _presentationRefreshEpoch = epoch;
@@ -3125,8 +3142,35 @@ class AppController extends ChangeNotifier {
     }
     _accountNameAvailable = loaded && !accountNames.busy;
     _homePresentationSettled = true;
+    var projectionReady = true;
+    if (accountNames.value.isDefault && walletDisplayIdentity == null) {
+      final context = _walletIdentity;
+      final presentation = walletPresentationEpoch;
+      _basePersonaFailure = null;
+      notifyListeners();
+      projectionReady = await _refreshWalletDisplayIdentity(attempts: 2);
+      if (_disposed ||
+          !_active ||
+          epoch != _accountNameEpoch ||
+          context != _walletIdentity ||
+          presentation != walletPresentationEpoch) {
+        return false;
+      }
+      if (!projectionReady) {
+        _basePersonaFailure = (epoch: presentation, context: context);
+      }
+      if (projectionReady && _homePresentationRefreshFailed) {
+        _completeHomePresentationRefresh();
+      }
+      unawaited(_refreshWalletSummary(refreshDisplay: false));
+    } else {
+      // An optional ID/avatar lookup must not hide a confirmed saved alias.
+      unawaited(
+        _refreshWalletSummary(refreshDisplay: !accountNames.value.isDefault),
+      );
+    }
     notifyListeners();
-    return loaded && !accountNames.busy;
+    return loaded && !accountNames.busy && projectionReady;
   }
 
   void _invalidateAccountName({
@@ -3135,6 +3179,7 @@ class AppController extends ChangeNotifier {
     bool preserveAvatarPresentation = false,
     bool preserveSettingsNamePresentation = false,
   }) {
+    _basePersonaFailure = null;
     if (!preserveSettingsNamePresentation) {
       _settingsNamePresentation = null;
     } else if (_accountNameAvailable && !accountNames.busy) {
@@ -3960,7 +4005,7 @@ class AppController extends ChangeNotifier {
       !homeConnectionBlocked &&
       !busy &&
       hasLockedVault &&
-      hasViewingContext &&
+      hasAccountContextName &&
       stage == AppStage.shell &&
       !_setupCleanupFault;
 
@@ -4467,7 +4512,7 @@ class AppController extends ChangeNotifier {
     if (busy ||
         accountBiometricPolicyChanged ||
         !hasLockedVault ||
-        !hasViewingContext ||
+        !hasAccountContextName ||
         (quantumStorage && !accountQuantumStorageAvailable) ||
         (!accountAcknowledged && !_showReceiveAddress) ||
         (_showReceiveAddress && homeConnectionBlocked) ||

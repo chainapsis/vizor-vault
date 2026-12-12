@@ -32,7 +32,7 @@ class ConnectWalletPage extends StatelessWidget {
     final enabled =
         !controller.busy &&
         controller.hasLockedVault &&
-        controller.hasViewingContext;
+        controller.hasAccountContextName;
     Future<void> reveal({required bool quantumStorage}) async {
       controller.acknowledgeAccount(true);
       await controller.revealAccount(quantumStorage: quantumStorage);

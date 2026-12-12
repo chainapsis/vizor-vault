@@ -701,12 +701,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     builder: (context, _) {
       final c = context.colors;
       final profile = _currentProfile();
-      // A released privacy cover is independent of current profile readiness.
-      // Base and hidden contexts share this same pending surface; it carries
-      // no old, empty or substitute account title and admits no profile edit.
+      // Only a required native persona waits for this projection. A confirmed
+      // saved base alias remains usable if its optional ID/avatar read fails.
+      final personaFailed = controller.basePersonaNameFailed;
+      final needsPersona =
+          controller.hasPassphraseWallet ||
+          controller.accountNames.value.isDefault;
       final profilePending =
           controller.isActive &&
-          (controller.walletDisplayIdentity == null ||
+          ((!controller.hasViewingContext && !personaFailed) ||
+              (needsPersona &&
+                  controller.walletDisplayIdentity == null &&
+                  !personaFailed) ||
               (!controller.hasPassphraseWallet &&
                   controller.accountNames.busy));
       final hiddenPresentation =
@@ -764,14 +770,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
             content: _entryContent([
               _ProfileCard(
                 loading: profilePending,
-                name: profile.name,
-                detail: profile.detail,
-                shortId: controller.walletDisplayIdentity?.shortId,
-                avatar: profile.avatar,
+                name: personaFailed
+                    ? ShellCopy.couldnTLoadTapToRetry
+                    : profile.name,
+                detail: personaFailed ? ShellCopy.checkWallet : profile.detail,
+                shortId: personaFailed
+                    ? null
+                    : controller.walletDisplayIdentity?.shortId,
+                avatar: personaFailed ? null : profile.avatar,
                 avatarSize: _avatarSize,
-                nameIsNotice: profile.nameIsNotice,
+                nameIsNotice: personaFailed || profile.nameIsNotice,
                 onPressed: profilePending
                     ? null
+                    : personaFailed
+                    ? controller.busy
+                          ? null
+                          : () => unawaited(controller.refreshInventory())
                     : hidden
                     ? explainHidden
                     : controller.canManageWallet &&
