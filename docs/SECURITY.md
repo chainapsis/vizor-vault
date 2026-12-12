@@ -1097,6 +1097,13 @@ the seed before the review would mean authenticating twice. Instead:
 - A transparent output needs no claim. If it carries the path of its key, review
   proves it from the account's public key, or refuses the request. It may then be
   labeled as verified. Without a path it is a recipient.
+- An output that returns to the account says so and no more. A proven transparent
+  output is shown as the account's own ("Transparent · yours", "Back to you") whether
+  its path is an external receiving address or a change address. A post-quantum
+  output that claims one of the account's keys is shown as going back to its
+  Quantum storage. The review does not name the scope or key an output pays. It
+  shows the full address, as for any output, and warns when a returning transparent
+  output's index is unusually high.
 - The approved review hash commits to the whole request and to each label.
 - Signing, after authentication, repeats every check, requires the same hash,
   and re-derives the key of every spent post-quantum coin and of every claimed
