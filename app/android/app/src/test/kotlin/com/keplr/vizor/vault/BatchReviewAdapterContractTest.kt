@@ -1,0 +1,81 @@
+package com.keplr.vizor.vault
+
+import java.nio.ByteBuffer
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class BatchReviewAdapterContractTest {
+    private fun runCase(id: String, accepted: Boolean) {
+        val corpus = JSONObject(javaClass.getResourceAsStream("/batch-review.json")!!.use {
+            it.readBytes().toString(Charsets.UTF_8)
+        })
+        assertTrue(corpus.getBoolean("public_fixture"))
+        assertEquals(0, corpus.getJSONArray("normalized_fields").length())
+        val cases = corpus.getJSONArray("cases")
+        val values = (0 until cases.length()).map { cases.getJSONObject(it) }
+        assertEquals(10, values.size)
+        assertEquals(setOf("valid", "wrong_member_schema", "wrong_binding", "member_count", "member_order",
+            "expected_prefix_mismatch", "projected_prefix_mismatch", "conflicting_fee_flag",
+            "oversized_geometry", "status_26"), values.map { it.getString("id") }.toSet())
+        val selected = values.single { it.getString("id") == id }
+        val proof = corpus.getJSONObject("binding_proof")
+        val bindingHex = proof.getString("review_binding")
+        val binding = bindingHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        assertEquals(corpus.getJSONObject("predecessor_review").getString("projected_prefix_digest"),
+            proof.getString("expected_prefix_digest"))
+        val native = RoundNativeFake()
+        binding.copyInto(native.binding)
+        val body = selected.getJSONObject("review").toString().toByteArray()
+        val status = selected.getInt("status")
+        native.reviewPacketOverride = if (status == 0) ByteBuffer.allocate(68 + body.size)
+            .putInt(0).put(native.review).put(binding).put(body).array()
+            else ByteBuffer.allocate(68).putInt(status).array()
+        val scheduler = RoundScheduler()
+        val events = mutableListOf<Map<String, Any?>>()
+        val protected = RoundProtectedFake(native)
+        val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add)
+        val operation = "ab".repeat(32)
+        val alias = adapter.start(operation).getOrThrow().handle
+        assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+        assertTrue(adapter.cameraStopped(alias))
+        var result: Result<Map<String, Any?>>? = null
+        adapter.acknowledgeHidden(operation, alias) { result = it }
+        scheduler.drain()
+        val completed = requireNotNull(result)
+        assertEquals(id, accepted, completed.isSuccess)
+        if (accepted) {
+            val shown = completed.getOrThrow()
+            assertEquals(bindingHex, shown["binding"])
+            // Prefix meaning belongs to Rust; native forwards the exact structurally valid JSON.
+            assertEquals(selected.getJSONObject("review").toString(), JSONObject(shown["review"] as Map<*, *>).toString())
+            adapter.terminate(operation) {}
+            scheduler.drain()
+            assertEquals(1, native.terminals)
+        } else {
+            assertEquals(id, VaultFailureCode.NATIVE, (completed.exceptionOrNull() as VaultFailure).code)
+            assertEquals(1, native.cancellations)
+            assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
+        }
+        assertEquals(0, protected.reads)
+        assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
+        assertFalse(adapter.hasOwner)
+        assertFalse(adapter.hasCleanupFault)
+    }
+
+    @Test fun actualTwoMemberContinuationPasses() = runCase("valid", true)
+    @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false)
+    @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
+    @Test fun changedMemberCountIsRejected() = runCase("member_count", false)
+    @Test fun changedMemberOrderIsRejected() = runCase("member_order", false)
+    @Test fun expectedPrefixSemanticsAreLeftWithRust() = runCase("expected_prefix_mismatch", true)
+    @Test fun projectedPrefixSemanticsAreLeftWithRust() = runCase("projected_prefix_mismatch", true)
+    @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false)
+    @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
+    @Test fun status26KeepsTheExistingShortPacketFailure() = runCase("status_26", false)
+}

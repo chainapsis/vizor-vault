@@ -38,7 +38,53 @@ enum OrdinarySendAdapterContract {
   }
 }
 
+enum BatchReviewAdapterContract {
+  static func load() throws -> (cases: [[String: Any]], binding: [UInt8]) {
+    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "batch-review", withExtension: "json"))
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    XCTAssertEqual(corpus["schema"] as? String, "vault.batch-review-adapter-contract.v1")
+    XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
+    XCTAssertEqual(corpus["normalized_fields"] as? [String], [])
+    let cases = try XCTUnwrap(corpus["cases"] as? [[String: Any]])
+    XCTAssertEqual(cases.count, 10)
+    XCTAssertEqual(Set(cases.compactMap { $0["id"] as? String }), Set([
+      "valid", "wrong_member_schema", "wrong_binding", "member_count", "member_order",
+      "expected_prefix_mismatch", "projected_prefix_mismatch", "conflicting_fee_flag",
+      "oversized_geometry", "status_26",
+    ]))
+    let proof = try XCTUnwrap(corpus["binding_proof"] as? [String: Any])
+    let predecessor = try XCTUnwrap(corpus["predecessor_review"] as? [String: Any])
+    XCTAssertEqual(predecessor["projected_prefix_digest"] as? String, proof["expected_prefix_digest"] as? String)
+    let hex = try XCTUnwrap(proof["review_binding"] as? String)
+    let binding = try stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
+      let start = hex.index(hex.startIndex, offsetBy: offset)
+      let end = hex.index(start, offsetBy: 2)
+      return try XCTUnwrap(UInt8(hex[start..<end], radix: 16))
+    }
+    XCTAssertEqual(binding.count, 32)
+    return (cases, binding)
+  }
+}
+
 final class SharedSpendTests: XCTestCase {
+  func testActualBatchContinuationAdapterMutations() throws {
+    let corpus = try BatchReviewAdapterContract.load()
+    for item in corpus.cases where item["status"] as? Int == 0 {
+      let id = try XCTUnwrap(item["id"] as? String)
+      let review = try XCTUnwrap(item["review"] as? [String: Any])
+      let parsed = parseRustSchemaTwoRound(review, binding: corpus.binding)
+      let accepted = ["valid", "expected_prefix_mismatch", "projected_prefix_mismatch"].contains(id)
+      XCTAssertEqual(parsed != nil, accepted, id)
+      if let parsed {
+        // Rust owns prefix meaning; native forwards its bounded projection unchanged.
+        XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
+        XCTAssertEqual(parsed.binding, corpus.binding, id)
+        XCTAssertEqual(parsed.roundIndex, 1, id)
+      }
+    }
+  }
+
   func testLiveOrdinarySendAdapterMutations() throws {
     let corpus = try OrdinarySendAdapterContract.load()
     for item in corpus.cases where item["status"] as? Int == 0 {

@@ -19,6 +19,9 @@ use vault_test_host::round_tex_fixture::{
     OwnedLinkedFixtureBuild, build_owned_round_tex_fixture_for_seed_and_network,
 };
 
+#[path = "tests/batch_contract.rs"]
+mod batch_contract;
+
 fn limits() -> SigningRoundLimits {
     SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
 }
