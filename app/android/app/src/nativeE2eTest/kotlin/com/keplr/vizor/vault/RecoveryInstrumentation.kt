@@ -6446,44 +6446,14 @@ class RecoveryInstrumentation : Instrumentation() {
         return visit(root)
     }
 
-    private data class CameraPaymentObservation(
-        val groups: List<List<E2ECameraTextNode>>,
-        val forward: Set<Int>, val backward: Set<Int>,
-        val bounds: Map<Int, android.graphics.Rect>,
-    )
-
     private fun cameraTextGroups(): List<List<E2ECameraTextNode>> =
-        cameraPaymentObservation(mutableMapOf()).groups
+        E2ECameraPaymentObservation.read(uiAutomation.rootInActiveWindow, targetContext.packageName, mutableMapOf()).groups
 
-    private fun cameraPaymentObservation(identities: MutableMap<AccessibilityNodeInfo, Int>): CameraPaymentObservation {
-        val root = uiAutomation.rootInActiveWindow ?: return CameraPaymentObservation(emptyList(), emptySet(), emptySet(), emptyMap())
-        check(root.packageName?.toString() == targetContext.packageName)
-        // AccessibilityNodeInfo equality identifies the same window/virtual node,
-        // independent of text or changing bounds. Never deduplicate rows by label.
-        fun identity(node: AccessibilityNodeInfo): Int = identities.getOrPut(node) { identities.size + 1 }
-        val groups = mutableListOf<List<E2ECameraTextNode>>()
-        val forward = mutableSetOf<Int>(); val backward = mutableSetOf<Int>()
-        val parentBounds = mutableMapOf<Int, android.graphics.Rect>()
-        fun visit(parent: AccessibilityNodeInfo) {
-            val parentId = identity(parent)
-            parentBounds[parentId] = android.graphics.Rect().also(parent::getBoundsInScreen)
-            val actions = parent.actionList.map { it.id }.toSet()
-            if (AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions) forward += parentId
-            if (AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in actions) backward += parentId
-            val children = (0 until parent.childCount).mapNotNull(parent::getChild)
-            groups += children.map { node ->
-                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
-                E2ECameraTextNode(
-                    node.contentDescription?.toString() ?: node.text?.toString().orEmpty(),
-                    bounds.left, bounds.top, bounds.right, bounds.bottom, node.isVisibleToUser,
-                    identity(node), parentId,
-                )
-            }
-            children.forEach(::visit)
-        }
-        visit(root)
-        return CameraPaymentObservation(groups, forward, backward, parentBounds)
-    }
+    private fun cameraPaymentObservation(identities: MutableMap<AccessibilityNodeInfo, Int>): E2ECameraPaymentObservation =
+        E2ECameraPaymentObservation.awaitComplete(
+            read = { E2ECameraPaymentObservation.read(uiAutomation.rootInActiveWindow, targetContext.packageName, identities) },
+            poll = { Thread.sleep(50) },
+        )
 
     private fun collectCameraPaymentDetails(): E2ECameraPaymentPage {
         stage = "Flutter camera payment overlapping traversal"
