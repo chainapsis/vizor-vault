@@ -154,8 +154,9 @@ Regenerate from current code, then run the owned-device verifiers:
 
 Budget the canonical request that crosses QR, not the proved PCZT retained by
 Vizor. Derive source-part count from actual canonical bytes and chosen fragment
-size; under the 180-source-part round limit, 200-byte fragments permit at most
-36,000 bytes before other caps. Parser text bounds do not prove renderability.
+size. As a calculation example, under the 180-source-part round limit,
+200-byte fragments permit at most 36,000 bytes before other caps; this is not
+a Wallet send profile. Parser text bounds do not prove renderability.
 
 Preflight every primary frame and bounded fountain sequence at error correction
 M before ownership transfer; emit iteratively. A measured scan profile must fit
@@ -170,6 +171,24 @@ sequence/unique/attempt/cumulative and preflight resource caps. Malformed or
 inconsistent framing remains malformed. Retire the matched scan before a fresh
 request; never expose payload/raw parser errors. Signing/response failures keep
 their separate possible-handoff meaning.
+
+### Wallet request send profiles
+
+On mobile, the online Wallet measures the QR square, including its quiet zone,
+before sending. It selects MobileWide at 320 logical pixels or more and Mobile
+below that. Desktop always uses the Desktop profile. Mobile uses 300-byte
+pieces; Desktop and MobileWide use 600-byte pieces. The Wallet shows the first
+frame as soon as it is ready and schedules the next every 200 ms while the
+request is visible. These product settings are separate from
+the SDK's 800-byte default and the 200-byte calculation example above.
+
+| Request family | Mobile | Desktop / MobileWide | Source-part cap |
+| --- | ---: | ---: | ---: |
+| Ordinary round | 300 B | 600 B | 180 |
+| Post-quantum | 300 B | 600 B | 128 |
+
+The envelope and family-specific inner limits still apply; the profile is not
+permission to fill every source part or an optical capacity measurement.
 
 ## Platform adapters and privacy
 
@@ -198,15 +217,17 @@ Keep viewing data out of diagnostics.
 | Limit | Cap |
 | --- | ---: |
 | Canonical account CBOR | 2 KiB |
-| Density cycle frames | 2, 4, 8 |
+| Generated density cycle frames | 2, 4, 8 |
 | QR side / typed presentation | 117 modules / 96 KiB |
 
 Use Orchard + Sapling + P2PKH UFVK, EC M, black square modules, white background
 and four-module quiet zone. Account disclosure includes no proof-generation
 key. Ordinary receive addresses use only Orchard. The Testnet Quantum-Safe
 address has its own authorized reveal and QR.
-New disclosure starts at original density;
-**Scan not working?** begins the coarser cycle at frame 1 within the same lease.
+Native generates and validates all three cycles. New disclosure starts at
+2 frames; **Scan not working?** selects the 4-frame cycle at frame 1 within
+the same lease. Flutter offers that change once. The generated 8-frame cycle
+is not selectable in the current screen.
 Playback is 500 ms with pause/play and next controls. Expiry, privacy, hidden ACK
 and owned-buffer cleanup apply at every density. Hiding cannot revoke a copy.
 Clear owned mutable module buffers without writing borrowed read-only engine
@@ -227,8 +248,12 @@ Round responses are lazy metadata plus one regenerated indexed frame, with
 most 12,800 bytes (22 frames); a post-quantum response is at most 24,000 bytes
 and 40 frames. Rust applies each kind's limit before review. Kotlin, Swift and
 Dart bound any round response at 40 frames, and Kotlin and Swift show only the
-response whose geometry was reviewed. Phones were measured reading 40 primary
-frames at 167 ms. Post-quantum responses above 12,800 bytes have no 100-byte
+response whose geometry was reviewed. The 40-primary-frame evidence at 167 ms
+is one iPhone 12 mini sender / Galaxy A53 receiver pair running separate bench
+apps with a synthetic three-input response. All 12 measured runs (8 normal
+and 4 hard) completed reassembly and recorded `first_pos = 0`. This does not establish arbitrary
+entry, Wallet-to-Vault sending, signature verification or coarser-cycle scan
+capacity. Post-quantum responses above 12,800 bytes have no 100-byte
 cycle, which would exceed the fragment cap, and their 200-byte cycle has 65 to
 120 frames; that cycle was not measured.
 Protocol policy caps the round at 40 members, 96 aggregate signatures, 64
@@ -271,6 +296,15 @@ two coarser cycles, each longer than the one before and at most 128 frames.
 When both cycles are present, the first has at most 64 frames. The repair tail
 has at most two slots per fragment left in the receiver's budget. The side of
 a tail frame is bounded by the primary maximum.
+
+Generation and selection are separate: Flutter's response player allows one
+change from primary playback to the first generated coarser cycle. A second
+coarser cycle, when generated, is not selectable; it still reserves unique
+fragments in the repair budget. For a 7,890-byte post-quantum response, Rust
+generates 14/40/79 frames and Flutter selects 14 then 40. At 23,524 bytes the
+cycles are 40/118, with no 100-byte cycle. The primary player goes directly
+from its primary frames to the repair tail; coarser slots are selected only
+through the density action, not inserted into primary playback.
 
 Flutter strictly parses native matrices for the immutable response. Deliberate
 scan acknowledgement/discard clears modules before exact revoke, rendered-hidden

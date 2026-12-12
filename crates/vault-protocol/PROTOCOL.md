@@ -49,14 +49,18 @@ map as depth 1. Each container inside an unknown information value has at most
 most 1024 bytes.
 
 An account body is at most 2 KiB. The current Orchard + Sapling + P2PKH
-account display uses exactly 2, 4 and 8 source frames for its primary and two
-coarser cycles, with piece-size limit `ceil(body_bytes / frame_count)`.
+account display generates exactly 2, 4 and 8 source frames for its primary and
+two coarser cycles, with piece-size limit `ceil(body_bytes / frame_count)`.
 Actual counts and capacity must pass before disclosure. The optical limit is
-117 modules at EC M and the native display limit remains 96 KiB.
+117 modules at EC M and the native display limit remains 96 KiB. The current
+Flutter screen selects only the 2-frame cycle and then the 4-frame cycle;
+the generated 8-frame cycle is not selectable.
 UR fragments are at most 4096 bytes of text. A QR code may hold one in uppercase,
 which takes fewer modules, and Vault draws its own that way. A scanner converts text
 that starts with `UR:` to lowercase first. Fragment
-payload is normally 800 bytes and never more than 1536 bytes. General messages
+data defaults to 800 bytes in the SDK; the protocol limit is 1536 bytes. The
+[Wallet send profiles](../../docs/QR_TRANSPORT.md#wallet-request-send-profiles)
+choose their own piece sizes and playback interval. General messages
 allow 128 source fragments, sequence number 1024, 256 unique fragments, 512
 receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,
 1024, 512, 2048, and 2 MiB respectively. One receive session admits exactly
@@ -72,12 +76,18 @@ Vault round responses start with 600-byte pieces. An ordinary round's response i
 12,800 bytes; a [post-quantum response](#vv-pq-request-and-vv-pq-response) is at most
 24,000 bytes and 40 frames.
 Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
-when both are present the 200-byte cycle has at most 64. A cycle that would
-exceed its frame cap is omitted.
+when both are present the 200-byte cycle has at most 64. A cycle with the same
+frame count as the preceding cycle is omitted; generation stops at the first
+cycle exceeding its frame cap. Flutter allows one density change, to the first
+generated coarser cycle. Any second coarser cycle remains generated and counted
+against the unique-fragment budget, but is not selectable.
 Projection of the original cycle must succeed before review. The original cycle, if it
 has several frames, also has repair frames: fountain parts with later sequence numbers,
-up to 1024, whose mixed pieces follow from the sequence number and CRC32 alone. A
-receiver can use one in place of a frame it missed and needs no schedule. The coarser
+up to 1024, whose mixed pieces follow from the sequence number, primary source
+count K and payload CRC32. Receivers use the fountain headers without knowing
+the display schedule; a repair frame does not guarantee recovery of any one
+missing primary frame. The display tail contains only complete groups of a
+primary repeat followed by repair frames. The coarser
 cycles have none. Every unique frame of a response, repair frames included, fits the
 receiver's 256 unique fragments; see the
 [display order](../../docs/QR_TRANSPORT.md#native-signed-response-qr-conversion).
@@ -103,7 +113,7 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 4 | ZIP 32 seed fingerprint `b32` | required, non-authority |
 | 5 | canonical Orchard + Sapling + P2PKH UFVK text | required, at most 1024 bytes |
 | 6 | account ID `b32` | required and recomputed by the receiver |
-| 21 | text | optional import display name, at most 64 bytes |
+| 21 | text | optional import display name, at most 64 UTF-8 bytes |
 | 23 | Quantum storage keys | optional, see [below](#quantum-storage-keys) |
 
 The current Vault export profile includes the complete 128-byte Sapling DFVK.
@@ -113,8 +123,11 @@ use only Orchard. Account disclosure includes no proof-generation key.
 Sapling spends follow the [pool policy](#pool-policy) and the
 [current-contract policy](../../docs/SECURITY.md#current-contract).
 
-Key 22 was a wallet-start height. The Vault no longer sends it, and an importer
-treats it as unknown information, so an older account QR imports as the same account.
+Key 22 is unknown information, not an interpreted wallet-start height. It is
+skipped only after the original message passes canonical and resource checks.
+Vault emits neither key 21 nor key 22. A valid name (21) may be retained for
+import display, but changes neither the account ID nor semantic account
+equality. This identity rule does not bypass validation of its encoded value.
 
 The account QR has no capability word, TEX extension, P2PKH public key,
 pairing envelope, or QR-byte commitment. Transparent and TEX public context is
@@ -372,8 +385,11 @@ key 5 for a move-in, never both, and never carries the PCZT.
   24,000 bytes and 40 frames.
 - Key 5 has one entry per input, in input order, as a round response would: pool 1
   and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
-  bytes for one input and 1,453 bytes for 20, which take 3, 8 and 15 frames at the
-  round response's 600, 200 and 100-byte pieces.
+  bytes for one input and 1,453 bytes for 20. The 20-input response generates
+  3, 8 and 15 frames at the round response's 600, 200 and 100-byte pieces;
+  Flutter selects 3 then 8. The one-input response generates 1 then 2 frames:
+  the duplicate 1-frame 200-byte cycle is omitted, so its coarser cycle uses
+  100-byte pieces.
 
 Both families use the general message transport limits. A request keeps one
 fragment geometry for the entire scan.
