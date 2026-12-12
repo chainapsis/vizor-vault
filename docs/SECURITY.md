@@ -900,8 +900,9 @@ expiry and selection replacement leave the previous network selected. Returning
 from Testnet to Mainnet needs no credential or biometric prompt.
 The choice is process-only and is never persisted. A hidden vault and a
 network switch never overlap: Rust refuses switch authorization and begin while
-a hidden vault is open and refuses opening one while a switch is pending, and
-Settings disables the switch for an open hidden vault.
+a hidden vault is open and refuses opening one while a switch is pending.
+Settings keeps the Testnet toggle visually available for an open hidden vault,
+but interaction opens the shared restriction sheet instead of switching networks.
 The switch also requires an open, idle viewing session with no live request,
 address or scan owner. One canonical Mainnet custody record derives both networks by
 explicit native ZIP32 intent; QR bytes never select a network or custody
@@ -1184,12 +1185,13 @@ conditions.
   hidden vault retains that name for the `Return to ...?` title
   ([app_controller.dart:3188](../app/lib/app/app_controller.dart#L3188),
   [settings_screen.dart:337](../app/lib/features/settings/screens/settings_screen.dart#L337)).
-- Five management entries remain visible but open the same `Not available in
+- Six Settings entries remain visible but open the same `Not available in
   this vault` sheet: profile, Show secret passphrase, Unlock method, Ask before
-  signing and Remove this vault. The hidden-context selector and sheet are at
+  signing, Remove this vault and Testnet. The hidden-context selector and sheet
+  are at
   [settings_screen.dart:639](../app/lib/features/settings/screens/settings_screen.dart#L639)
   and [settings_screen.dart:317](../app/lib/features/settings/screens/settings_screen.dart#L317);
-  the row guards are at lines 690, 724, 790, 807 and 977 of that file.
+  the row guards are at lines 690, 724, 790, 807, 977 and 887 of that file.
 - A hidden vault uses the `Vault N` default name and an account-derived avatar,
   rather than the base vault's saved name or picture. Someone who remembers a
   customized base presentation can notice the difference
@@ -1200,10 +1202,14 @@ conditions.
   the hidden vault and disappear when it closes, so the persistent setting can
   have no corresponding row in the base log. Auto-lock is available in that
   context at [settings_screen.dart:855](../app/lib/features/settings/screens/settings_screen.dart#L855)
-  and persists through [PresentationPreferences.swift:173](../app/ios/Runner/PresentationPreferences.swift#L173);
+  and persists through
+  [AutoLock.kt:115](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/AutoLock.kt#L115)
+  and [PresentationPreferences.kt:165](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/PresentationPreferences.kt#L165)
+  on Android, and [PresentationPreferences.swift:173](../app/ios/Runner/PresentationPreferences.swift#L173)
+  on iOS;
   hidden log writes stay in memory at
   [WalletSecurityLog.kt:58](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/WalletSecurityLog.kt#L58)
-  and close drops the active context at
+  and close drops the active context with `active_hidden.take()` at
   [passphrase_context.rs:396](../crates/vault-mobile/src/viewing_api/passphrase_context.rs#L396).
 
 ## Wallet-data privacy
