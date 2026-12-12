@@ -13062,7 +13062,7 @@ final class VaultTests: XCTestCase {
     let session = try store.selectionSession().wire
     let done = expectation(description: "security log read")
     var count = -1
-    IOSWalletSecurityLog.shared.read(walletID: walletID, session: session) {
+    IOSWalletSecurityLog.shared.read(IOSSecurityLogTicket(walletID: walletID, session: session)) {
       count = (try? $0.get())?.count ?? 0
       done.fulfill()
     }

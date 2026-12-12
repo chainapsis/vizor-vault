@@ -1378,7 +1378,7 @@ final class SecurityLogTests: XCTestCase {
     func captureSecurityLogTicket(session: String?) -> IOSSecurityLogTicket? { ticket }
     func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
     func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool { true }
-    func securityLogOneTimeAddressVerification() -> Bool? { nil }
+    func securityLogExperimentalSetting(_ method: String) -> Bool? { nil }
     func securityLogAutoLockDelay() -> Int? { nil }
   }
   func testPhraseAuthorizationWithoutWordPublicationDoesNotRecordAView() throws {

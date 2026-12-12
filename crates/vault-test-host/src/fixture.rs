@@ -689,6 +689,7 @@ pub fn build_vault_nu8_fixture_for_network(
         network,
         OrdinaryFixtureValues {
             ordinal: 0,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
