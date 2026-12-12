@@ -126,6 +126,43 @@ fn map_intake_transport(error: vault_protocol::Error) -> VaultNativeStatus {
     }
 }
 
+#[cfg(test)]
+mod qr_boundary_vectors {
+    use super::*;
+
+    #[test]
+    fn shared_combined_pczt_and_child_vectors_keep_resource_status() {
+        let fixture = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/qr-transport-boundaries.tsv"
+        ))
+        .unwrap();
+        let mut checked = 0;
+        for line in fixture.lines().filter(|line| !line.starts_with('#')) {
+            let fields: Vec<_> = line.split('\t').collect();
+            assert_eq!(fields.len(), 5);
+            if !matches!(fields[1], "combined_pczt" | "children") {
+                continue;
+            }
+            let body = hex::decode(fields[4]).unwrap();
+            let result = SigningRoundRequest::decode(&body);
+            if fields[3] == "complete" {
+                assert!(result.is_ok(), "{}", fields[0]);
+            } else {
+                assert_eq!(fields[3], "resource_limit");
+                assert_eq!(
+                    map_receive("ur:vv-round-request/", result.unwrap_err()),
+                    VaultNativeStatus::ResourceLimit,
+                    "{}",
+                    fields[0]
+                );
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 4);
+    }
+}
+
 pub(super) fn map_receive(fragment: &str, error: vault_protocol::Error) -> VaultNativeStatus {
     if matches!(
         error,

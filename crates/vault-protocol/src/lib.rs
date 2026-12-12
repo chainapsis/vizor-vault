@@ -1705,6 +1705,9 @@ fn preflight(fragment: &str, max_source_parts: u32) -> Result<Preflight, Error> 
         if kind != ur::ur::Kind::SinglePart || bytes.len() > MAX_UR_PAYLOAD_BYTES {
             return Err(Error::InvalidUrFraming);
         }
+        if bytes.len() > MAX_FRAGMENT_DATA_BYTES {
+            return Err(Error::FragmentDataLimit(bytes.len()));
+        }
         return Ok(Preflight {
             single_message: Some(bytes),
             metadata: None,

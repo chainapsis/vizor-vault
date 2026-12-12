@@ -28,6 +28,10 @@ use crate::{
 
 const ROUND_REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/unified-spend-round/request/v2\0";
 
+#[cfg(test)]
+#[path = "qr_boundary_vectors.rs"]
+mod qr_boundary_vectors;
+
 /// Bounded transport progress for one closed-codec signing-round request.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundRequestReceiveStatus {
@@ -817,9 +821,9 @@ fn validate_request_shape(
         }
         total_pczt = total_pczt
             .checked_add(child.request.pczt().len())
-            .ok_or(invalid("PCZT bytes"))?;
+            .ok_or(Error::ResourceLimit)?;
         if total_pczt > MAX_PCZT_BYTES {
-            return Err(invalid("combined PCZT bytes"));
+            return Err(Error::ResourceLimit);
         }
         if !request_ids.insert(child.request.request_id)
             || !request_digests.insert(child.request.request_digest)
