@@ -966,13 +966,29 @@ class AppController extends ChangeNotifier {
           if (extraWords.presented) unawaited(extraWords.cancelAndRelease());
         }
         if (setupFlow.active) unawaited(setupFlow.cancel());
+        // Native can publish Lock before the failed credential reply. Keep
+        // only the read being closed eligible to report its custody fault.
+        final closingRead = switch (command) {
+          PrivateOperationKind.phrase => _phraseRead,
+          PrivateOperationKind.account => _accountRead,
+          _ => null,
+        };
+        final retiringRoute = _privateRouteEpoch;
         _retireWalletPresentation();
-        _dispatch(AppEvent.walletEntryClosed);
-        _coldEntryAttempted = false;
-        _pendingInventory = (
-          reason: _InventoryReason.coldEntry,
-          authenticate: false,
-        );
+        if (closingRead != null &&
+            identical(closingRead.lease, owner) &&
+            closingRead.cleanupRoute == retiringRoute) {
+          closingRead.cleanupRoute = _privateRouteEpoch;
+        }
+        if (custodyFault != null) {
+          _dispatch(AppEvent.storageFault);
+        } else {
+          _dispatch(AppEvent.walletEntryClosed);
+          _pendingInventory = (
+            reason: _InventoryReason.coldEntry,
+            authenticate: false,
+          );
+        }
       }
     }
     _reconcileRetirementAfterSelection();
@@ -2768,6 +2784,7 @@ class AppController extends ChangeNotifier {
           // release. EMPTY still needs an exact native inspect/Welcome handoff.
           await enter();
         } else if (observed?.state == VaultState.locked &&
+            custodyFault == null &&
             (_walletEntryState != WalletEntryState.opened ||
                 _expectedCreatedProfile != null) &&
             (_walletEntryState != WalletEntryState.adding ||

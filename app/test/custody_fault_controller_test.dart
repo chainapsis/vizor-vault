@@ -114,6 +114,53 @@ void main() {
   });
   tearDown(() => rig.dispose());
 
+  for (final purpose in ['account', 'phrase']) {
+    for (final lockFirst in [true, false]) {
+      test(
+        '$purpose custody failure survives session retirement, lockFirst=$lockFirst',
+        () async {
+          final cleanup = Completer<void>();
+          late Future<void> viewing;
+          late void Function() fail;
+          const fault = CustodyFault.corrupt();
+          if (purpose == 'phrase') {
+            final read = Completer<PhraseOutcome>();
+            rig.phrase.onLaunch = () => read.future;
+            rig.phrase.onCancel = () => cleanup.future;
+            rig.app.selectSection(AppSection.settings);
+            rig.app.openPhraseView();
+            rig.app.acknowledgePhrase(true);
+            viewing = rig.app.launchPhraseView();
+            fail = () => read.completeError(fault);
+          } else {
+            final read = Completer<AccountDisplay>();
+            rig.account.onReveal = () => read.future;
+            rig.account.onCancel = () => cleanup.future;
+            rig.app.openAccountReveal();
+            rig.app.acknowledgeAccount(true);
+            viewing = rig.app.revealAccount();
+            fail = () => read.completeError(fault);
+          }
+          await settle();
+          final inspections = rig.vault.authenticatedInspections;
+          if (lockFirst) rig.vault.sessions.locked();
+          fail();
+          await settle();
+          cleanup.complete();
+          await viewing;
+          if (!lockFirst) {
+            expect(rig.app.stage, AppStage.storageBlocked);
+            rig.vault.sessions.locked();
+            expect(rig.app.stage, AppStage.storageBlocked);
+          }
+          await settle();
+          await rig.assertBlocked(fault);
+          expect(rig.vault.authenticatedInspections, inspections);
+        },
+      );
+    }
+  }
+
   for (final fault in [
     const CustodyFault.missing(),
     CustodyFault.corrupt(
