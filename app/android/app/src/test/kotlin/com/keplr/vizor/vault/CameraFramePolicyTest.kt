@@ -22,9 +22,10 @@ class CameraFramePolicyTest {
     @Test
     fun `shared mixed-case body is passed unchanged for Rust to refuse`() {
         val vector = sharedBoundary("mixed_case")
-        val mixed = vector[4]
+        val mixed = vector[6]
         val lower = mixed.lowercase()
         assertEquals("invalid_ur_framing", vector[3])
+        assertEquals("invalid_ur_framing", vector[5])
         assertTrue(mixed.startsWith("ur:vv-round-request/"))
         assertFalse(mixed == lower)
         assertEquals(mixed, CameraFramePolicy.lowercaseUr(mixed))
@@ -38,7 +39,9 @@ class CameraFramePolicyTest {
     @Test
     fun `shared non-ASCII length vector cannot reach native parsing`() {
         val vector = sharedBoundary("non_ascii")
-        val text = vector[4]
+        val text = vector[6]
+        assertEquals("invalid_ur_framing", vector[3])
+        assertEquals("unsupported_request", vector[5])
         assertEquals(1500, vector[2].toInt())
         assertEquals(1500, text.length)
         assertEquals(4500, text.toByteArray(Charsets.UTF_8).size)
