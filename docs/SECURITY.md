@@ -1305,10 +1305,12 @@ on every load; never persist it plaintext.
 Creation, restoration and backup confirmation keep one opaque native draft with
 no input countdown. Final Protect/restore creates an authoritative platform
 ticket capped at 300 seconds; Rust's confirming clock is also at most 300
-seconds and cannot extend the platform ticket. Confirmation checks all 24 word positions in order, with five choices per
-position and three shared mistakes across the whole quiz. Wrong-answer feedback
+seconds and cannot extend the platform ticket. Confirmation checks all 24
+word positions in order, with five choices per position and three shared mistakes across the whole quiz. Wrong-answer feedback
 shows only the current position and remaining mistakes, without retaining the
-wrong option or an earlier answer. The third mistake erases and retires the draft. A verified creation draft may transfer once; stale,
+wrong option or an earlier answer. The third mistake ends this quiz attempt.
+**Show my words** returns to the same draft. A verified creation draft may
+transfer once; stale,
 changed or unchecked answers cannot publish custody. Background, lock/capture,
 reset and exact cancellation erase the draft; late results cannot replace a
 newer one.
