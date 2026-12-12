@@ -2172,6 +2172,84 @@ void main() {
       },
     );
 
+    for (final (method, fault, identifier, retryKey) in [
+      (
+        'pqTransparentSigning',
+        'pq_transparent_signing_setting_unavailable',
+        VaultSemanticIds.settingsPqTransparentSigning,
+        'pq-transparent-signing-recheck',
+      ),
+      (
+        'oneTimeAddressVerification',
+        'one_time_address_verification_setting_unavailable',
+        VaultSemanticIds.settingsOneTimeAddressVerification,
+        'one-time-address-verification-recheck',
+      ),
+    ]) {
+      testWidgets('experimental $method recovers only on explicit recheck', (
+        tester,
+      ) async {
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        var pending = true;
+        var failEnable = true;
+        final writes = <(String, bool)>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == '${method}Read' && pending) {
+            throw PlatformException(code: fault);
+          }
+          switch (call.method) {
+            case 'pqTransparentSigningRead':
+            case 'oneTimeAddressVerificationRead':
+              return {'version': 1, 'enabled': false};
+            case 'pqTransparentSigningSet':
+            case 'oneTimeAddressVerificationSet':
+              final enabled = (call.arguments as Map)['enabled'] as bool;
+              writes.add((call.method, enabled));
+              pending = enabled && failEnable;
+              if (pending) {
+                failEnable = false;
+                throw PlatformException(code: fault);
+              }
+              return {'version': 1, 'enabled': enabled};
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await pumpLockedHome(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+
+        final toggle = vaultControl(identifier);
+        final retry = find.byKey(ValueKey(retryKey));
+        final expected = <(String, bool)>[];
+        // First repair a pending marker at launch, then a failed enable whose
+        // recovery read still reports the native fault.
+        for (final shouldEnable in [false, true]) {
+          await Scrollable.ensureVisible(tester.element(retry), alignment: .5);
+          await tester.pumpAndSettle();
+          expect(writes, expected);
+          expect(tester.widget<Semantics>(toggle).properties.onTap, isNull);
+          await tester.tap(retry);
+          await tester.pumpAndSettle();
+          expected.add(('${method}Set', false));
+          expect(writes, expected);
+          expect(retry, findsNothing);
+          expect(tester.widget<Semantics>(toggle).properties.toggled, isFalse);
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          expected.add(('${method}Set', true));
+          expect(writes, expected);
+          expect(
+            tester.widget<Semantics>(toggle).properties.toggled,
+            shouldEnable,
+          );
+        }
+        expect(retry, findsNothing);
+      });
+    }
+
     testWidgets(
       'experimental toggle stays closed after a failed read and offers a recheck',
       (tester) async {
@@ -2182,8 +2260,16 @@ void main() {
         messenger.setMockMethodCallHandler(channel, (call) async {
           switch (call.method) {
             case 'oneTimeAddressVerificationRead':
-              if (++reads == 1) throw PlatformException(code: 'vault_busy');
-              return {'version': 1, 'enabled': false};
+              // Busy, a malformed reply and the other setting's fault are
+              // all inconclusive. Rechecking them must never write OFF.
+              return switch (++reads) {
+                1 => throw PlatformException(code: 'vault_busy'),
+                2 => {'version': 1, 'enabled': 0},
+                3 => throw PlatformException(
+                  code: 'pq_transparent_signing_setting_unavailable',
+                ),
+                _ => {'version': 1, 'enabled': true},
+              };
             case 'pqTransparentSigningRead':
               return {'version': 1, 'enabled': false};
             case 'oneTimeAddressVerificationSet':
@@ -2244,11 +2330,14 @@ void main() {
           ),
           findsOneWidget,
         );
-        await tester.tap(recheck);
-        await tester.pumpAndSettle();
-        expect(reads, 2);
-        expect(writes, 0);
+        for (final count in [2, 3, 4]) {
+          await tester.tap(recheck);
+          await tester.pumpAndSettle();
+          expect(reads, count);
+          expect(writes, 0);
+        }
         expect(recheck, findsNothing);
+        expect(tester.widget<Semantics>(key).properties.toggled, isTrue);
         expect(tester.widget<Semantics>(key).properties.onTap, isNotNull);
         expect(tester.takeException(), isNull);
       },

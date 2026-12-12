@@ -1,9 +1,17 @@
+import 'package:flutter/services.dart' show PlatformException;
+
 import '../../../core/native/native_client.dart';
 
 final class ExperimentalPreference {
   const ExperimentalPreference({required this.enabled});
 
   final bool enabled;
+}
+
+/// Only a native read reporting this setting's latched OFF state can authorize
+/// a repair. Transport errors and malformed replies provide no such evidence.
+final class ExperimentalSettingNeedsRepair extends NativeFailure {
+  const ExperimentalSettingNeedsRepair._(super.code);
 }
 
 abstract interface class ExperimentalSettingClient {
@@ -50,7 +58,12 @@ final class PlatformExperimentalSettingClient
   Future<Object?> _invoke(String method, Map<String, Object> arguments) async {
     try {
       return await _channel.invokeMethod<Object?>(method, arguments);
-    } catch (_) {
+    } catch (error) {
+      if (method == _read &&
+          error is PlatformException &&
+          error.code == _unavailable) {
+        throw ExperimentalSettingNeedsRepair._(_unavailable);
+      }
       throw NativeFailure(_unavailable);
     }
   }
