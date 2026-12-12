@@ -60,8 +60,9 @@ fn pq_approval_rollback_keeps_the_review_and_rejects_old_authority() {
         );
         assert_eq!(seed_derivations_on_this_thread(), before);
         complete_response(index, &unsigned, finish_with(second, &selection).unwrap());
+        let duplicate = second; // RED: consumed lease
         assert_eq!(
-            finish_with(second, &selection).err(),
+            finish_with(duplicate, &selection).err(),
             Some(VaultNativeStatus::InvalidLease)
         );
         assert_eq!(
@@ -142,8 +143,17 @@ fn assert_no_publication() {
     ));
 }
 
+fn finish_and_check_drain(lease: VaultNativeToken, payload: &[u8]) -> Option<VaultNativeStatus> {
+    WORKER_PAYLOAD_PROBES.with(|count| assert_eq!(count.get(), 0));
+    WORKER_DRAIN_VIOLATIONS.with(|count| count.set(0));
+    let result = finish(RoundLease::from_bytes(lease.bytes), payload).err();
+    WORKER_PAYLOAD_PROBES.with(|count| assert_eq!(count.get(), 0));
+    WORKER_DRAIN_VIOLATIONS.with(|count| assert_eq!(count.get(), 0));
+    result
+}
+
 #[test]
-fn pq_approval_selection_change_before_seed_refuses_the_detached_finish() {
+fn pq_approval_selection_change_after_record_validation_refuses_before_signing() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
     enable(true);
@@ -152,8 +162,8 @@ fn pq_approval_selection_change_before_seed_refuses_the_detached_finish() {
     arm(&FINISH_AUTHORIZATION_PAUSE);
     let worker = std::thread::spawn(move || {
         let before = seed_derivations_on_this_thread();
-        let result = finish(RoundLease::from_bytes(lease.bytes), &selection.payload);
-        (result.err(), seed_derivations_on_this_thread() - before)
+        let result = finish_and_check_drain(lease, &selection.payload);
+        (result, seed_derivations_on_this_thread() - before)
     });
     wait(&FINISH_AUTHORIZATION_PAUSE);
     let invalidate = true; // RED: authorization currentness
@@ -166,7 +176,9 @@ fn pq_approval_selection_change_before_seed_refuses_the_detached_finish() {
     release(&FINISH_AUTHORIZATION_PAUSE);
     let (error, derivations) = worker.join().unwrap();
     assert_eq!(error, Some(VaultNativeStatus::ViewingStale));
-    assert_eq!(derivations, 0);
+    // The original custody-record validation derives once before the pause.
+    // The stale authorization prevents the additional PQ signing derivation.
+    assert_eq!(derivations, 1);
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
     assert_no_publication();
 }
@@ -181,8 +193,7 @@ fn pq_approval_cancel_before_publication_blocks_all_four_actions() {
         let lease = reviewed.approve().unwrap();
         let payload = selection.payload.to_vec();
         arm(&SIGNING_PAUSE);
-        let worker =
-            std::thread::spawn(move || finish(RoundLease::from_bytes(lease.bytes), &payload).err());
+        let worker = std::thread::spawn(move || finish_and_check_drain(lease, &payload));
         wait(&SIGNING_PAUSE);
         let cancel = true; // RED: publication cancellation
         if cancel {
@@ -205,6 +216,32 @@ fn pq_approval_cancel_before_publication_blocks_all_four_actions() {
 }
 
 #[test]
+fn pq_approval_selection_change_before_publication_discards_the_signed_response() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let reviewed = review(&request(0x71, &unsigned())).unwrap();
+    let lease = reviewed.approve().unwrap();
+    arm(&SIGNING_PAUSE);
+    let worker = std::thread::spawn(move || finish_and_check_drain(lease, &selection.payload));
+    wait(&SIGNING_PAUSE);
+    let invalidate = true; // RED: publication selection change
+    if invalidate {
+        assert_eq!(
+            crate::vault_viewing_invalidate(),
+            VaultNativeStatus::Pending
+        );
+    }
+    release(&SIGNING_PAUSE);
+    assert_eq!(
+        worker.join().unwrap(),
+        Some(VaultNativeStatus::ViewingStale)
+    );
+    assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+    assert_no_publication();
+}
+
+#[test]
 fn pq_approval_changed_fresh_identity_or_account_never_returns_a_response() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
@@ -220,9 +257,15 @@ fn pq_approval_changed_fresh_identity_or_account_never_returns_a_response() {
         .unwrap();
     let hash = base.review_pq_transparent(&request).unwrap().hash();
     let authorized = &other; // RED: changed viewing identity
+    let operation = base
+        .prepare_pq_transparent(request.clone())
+        .unwrap()
+        .approve(hash)
+        .unwrap();
+    let lease = Zeroizing::new(*operation.lease_bytes());
     let before = seed_derivations_on_this_thread();
     let result = public_bip39_vault(NetworkId::Testnet)
-        .sign_pq_transparent(None, authorized, &request, hash);
+        .finish_pq_transparent_authorized(operation, &lease, None, authorized);
     assert_eq!(result.err(), Some(VaultPqError::IdentityMismatch));
     assert_eq!(seed_derivations_on_this_thread() - before, 1);
     let changed_account = true; // RED: changed selected account
@@ -231,8 +274,14 @@ fn pq_approval_changed_fresh_identity_or_account_never_returns_a_response() {
     } else {
         (None, &base)
     };
+    let operation = base
+        .prepare_pq_transparent(request)
+        .unwrap()
+        .approve(hash)
+        .unwrap();
+    let lease = Zeroizing::new(*operation.lease_bytes());
     let result = public_bip39_vault(NetworkId::Testnet)
-        .sign_pq_transparent(passphrase, authorized, &request, hash);
+        .finish_pq_transparent_authorized(operation, &lease, passphrase, authorized);
     assert_eq!(
         result.err(),
         Some(VaultPqError::Request(PqError::WrongAccount))

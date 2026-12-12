@@ -19,6 +19,7 @@
 //! ```
 
 use super::{VaultError, VaultMaterial, VaultProcessViewingIdentity};
+use crate::native_operation::{NativePqOperation, PreparedPqOperation};
 use crate::passphrase::NativePassphrase;
 use vault_protocol::{
     NetworkId, ReviewHash,
@@ -33,11 +34,20 @@ pub use vault_pq::{
 #[derive(Debug, PartialEq, Eq)]
 pub enum VaultPqError {
     Material(VaultError),
+    LeaseMismatch,
     IdentityMismatch,
     Request(PqError),
 }
 
 impl VaultProcessViewingIdentity {
+    /// Prepares the immutable request without secret material or signing authority.
+    pub fn prepare_pq_transparent(
+        &self,
+        request: PqTransparentRequest,
+    ) -> Result<PreparedPqOperation, PqError> {
+        PreparedPqOperation::new(self, request)
+    }
+
     /// Checks one request without the seed and describes it for approval.
     pub fn review_pq_transparent(
         &self,
@@ -58,9 +68,31 @@ impl VaultProcessViewingIdentity {
 }
 
 impl VaultMaterial {
+    /// Consumes approved authority and checks its lease before deriving a seed.
+    /// The existing signer then repeats review and ownership validation against
+    /// the freshly derived identity matched to native authorization.
+    pub fn finish_pq_transparent_authorized(
+        self,
+        operation: NativePqOperation,
+        lease: &[u8; 32],
+        passphrase: Option<&NativePassphrase>,
+        authorized_identity: &VaultProcessViewingIdentity,
+    ) -> Result<PqTransparentResponse, VaultPqError> {
+        if !operation.matches_lease(lease) {
+            return Err(VaultPqError::LeaseMismatch);
+        }
+        let prepared = operation.into_prepared();
+        self.sign_pq_transparent(
+            passphrase,
+            authorized_identity,
+            prepared.request(),
+            prepared.review().hash(),
+        )
+    }
+
     /// Repeats every check, proves every ownership claim, then signs exactly the
     /// approved review.
-    pub fn sign_pq_transparent(
+    fn sign_pq_transparent(
         self,
         passphrase: Option<&NativePassphrase>,
         authorized_identity: &VaultProcessViewingIdentity,
@@ -120,5 +152,40 @@ impl VaultMaterial {
             return Err(VaultPqError::IdentityMismatch);
         }
         run(seed.as_slice(), identity.pq_account()).map_err(VaultPqError::Request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_vault::{VaultDraft, seed_derivations_on_this_thread};
+    use vault_protocol::{AccountCommitment, RequestId};
+
+    #[test]
+    fn raw_pq_mainnet_refusal_precedes_seed_derivation() {
+        // Published entropy-zero BIP39 vector, never a real wallet.
+        let mut words = [0; 24];
+        words[23] = 102;
+        let material = VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let identity = material.process_viewing_identity().unwrap();
+        let request = PqTransparentRequest::new(
+            RequestId::new([7; 32]),
+            NetworkId::Testnet,
+            AccountCommitment::new([7; 32]),
+            b"invalid public test PCZT",
+            &[],
+        )
+        .unwrap();
+        let before = seed_derivations_on_this_thread();
+        assert_eq!(
+            material
+                .sign_pq_transparent(None, &identity, &request, ReviewHash::new([0; 32]))
+                .err(),
+            Some(VaultPqError::Request(PqError::WrongNetwork))
+        );
+        assert_eq!(seed_derivations_on_this_thread(), before);
     }
 }
