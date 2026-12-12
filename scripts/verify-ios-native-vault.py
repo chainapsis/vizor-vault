@@ -120,12 +120,12 @@ SELECTED_PIN_TESTS = [
 
 SIGNING_TESTS = [
     "VaultTests/testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume()",
-    "SharedSpendTests/testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN()",
     "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",
     "SharedSpendTests/testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference()",
     "SharedSpendTests/testQrLifetimeTagsAndChannelValuesAreStrict()",
     "SharedSpendTests/testRoundMembersRequireVerifiedShieldedAddressSource()",
+    "SharedSpendTests/testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN()",
     "SharedSpendTests/testSigningRoundActualMixedSourceFixturePreservesAmountsAndBinding()",
     "SharedSpendTests/testSigningRoundActualSaplingReviewRequiresTheCompleteClosedPoolSet()",
     "SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()",
