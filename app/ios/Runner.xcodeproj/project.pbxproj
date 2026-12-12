@@ -596,7 +596,6 @@
 				7D5345414C00000100000005 /* account-export.cbor in Resources */,
 				7D5345414C00000100000006 /* request.cbor in Resources */,
 				7D5345414C0000010000000D /* request-frames.json in Resources */,
-				7D5345414C00000100000030 /* multiple-recipient-request-frames.json in Resources */,
 				7D54524E5350000100000045 /* transparent-operation-native-vault in Resources */,
 				7D5345414C00000100000021 /* receive-addresses.json in Resources */,
 				7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */,
