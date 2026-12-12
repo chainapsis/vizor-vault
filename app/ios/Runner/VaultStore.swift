@@ -1257,30 +1257,18 @@ private final class IOSVaultStore {
         }
         return finished ?? .failure(.cancelled)
       }
-      let seedDisplay: (
-        derive: (UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult,
-        accepts: ([String: Any]) -> Bool
-      )?
+      let seedDisplay: ((UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult)?
       switch intent {
-      case .pqReceiveAddress:
-        seedDisplay = ({ [sessions] in sessions.pqReceiveAddress($0) },
-          { $0["kind"] as? String == "pqReceiveAddress" })
-      case .pqAccountQr:
-        // Only an account display whose QR carries the keys, never the one without.
-        seedDisplay = ({ [sessions] in sessions.pqAccountQr($0) }, { object in
-          guard object["kind"] as? String == "account",
-                let flag = object["quantumStorage"] as? NSNumber else { return false }
-          return CFGetTypeID(flag) == CFBooleanGetTypeID() && flag.boolValue
-        })
-      default:
-        seedDisplay = nil
+      case .pqReceiveAddress: seedDisplay = sessions.pqReceiveAddress
+      case .pqAccountQr: seedDisplay = sessions.pqAccountQr
+      default: seedDisplay = nil
       }
       if let seedDisplay {
         guard admission.isCurrent(admissionTicket), isCurrent() else { return failed(.cancelled) }
         // Rust reads the borrowed record only during this call, which uses up the
         // grant its read left; the selected payload owner erases it when this
         // closure returns.
-        let display = IOSNativeVaultBuffer(seedDisplay.derive(
+        let display = IOSNativeVaultBuffer(seedDisplay(
           UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)))
         guard isCurrent(), admission.isCurrent(admissionTicket) else {
           display.close(); return failed(.cancelled)
@@ -1294,16 +1282,6 @@ private final class IOSVaultStore {
           default: return failed(IOSVaultFailure.ownerFailure(display.status) ?? .native)
           }
         }
-        // Publish only the display this read derives, never another kind.
-        let accepted = display.withBytes { bytes -> Bool in
-          guard let base = bytes.baseAddress, bytes.count <= 96 * 1024 else { return false }
-          let borrowed = Data(
-            bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: bytes.count, deallocator: .none)
-          guard let object = try? JSONSerialization.jsonObject(with: borrowed) as? [String: Any]
-          else { return false }
-          return seedDisplay.accepts(object)
-        } ?? false
-        guard accepted else { display.close(); return failed(.native) }
         return display.publicResult(maximumBytes: 96 * 1024)
       }
       let result: VaultNativeFinishResult

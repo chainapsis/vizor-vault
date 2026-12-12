@@ -1371,18 +1371,12 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test fun quantumStorageAccountQrRefusalsKeepTheirCauseAndEraseThePacket() {
-        fun success(display: String) =
-            ByteBuffer.allocate(4).putInt(0).array() + display.encodeToByteArray()
-        val withoutKeys = String(syntheticPqAccountQrDisplay()).replace(",\"quantumStorage\":true}", "}")
         val cases = listOf(
             ByteBuffer.allocate(4).putInt(32).array() to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
             ByteBuffer.allocate(4).putInt(11).array() to VaultFailureCode.NETWORK_MISMATCH,
             ByteBuffer.allocate(4).putInt(3).array() to VaultFailureCode.BINDING_MISMATCH,
             ByteBuffer.allocate(4).putInt(15).array() to VaultFailureCode.UNAVAILABLE,
-            // Success is only an account display that says it carries the keys.
-            success(withoutKeys) to VaultFailureCode.NATIVE,
-            success(withoutKeys.dropLast(1) + ",\"quantumStorage\":false}") to VaultFailureCode.NATIVE,
-            success(String(syntheticPqAddressDisplay())) to VaultFailureCode.NATIVE,
+            ByteArray(4) + syntheticPqAddressDisplay() to VaultFailureCode.NATIVE,
         )
         for ((packet, code) in cases) {
             val fixture = fixture(); fixture.installRootAndDocument()

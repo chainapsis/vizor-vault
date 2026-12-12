@@ -7375,7 +7375,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testQuantumSafeAddressPublishesOnlyAPqReceiveAddressDisplay() throws {
+  func testQuantumSafeRevealsHandOffOpaqueRustBuffersAndRejectMalformedResults() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
     defer {
@@ -7383,28 +7383,22 @@ final class VaultTests: XCTestCase {
       try? FileManager.default.removeItem(at: directory)
     }
     onMain { coordinator.didBecomeActive() }
-    // A real Rust allocation of the shielded receive-address display.
-    let intent = Data(repeating: 0x71, count: 32)
-    let begun = intent.withUnsafeBytes {
-      vault_custody_export_begin(IOSAccountExportKind.receiveAddress.rawValue, $0.baseAddress, $0.count)
+    for account in [false, true] {
+      func stub(_ result: @escaping () -> VaultNativeFinishResult) {
+        if account { sessions.pqAccountQrOverride = result }
+        else { sessions.pqReceiveAddressOverride = result }
+      }
+      stub { VaultNativeFinishResult(status: 0, response: VaultMobileBuffer(data: nil, len: 0)) }
+      XCTAssertNil(revealQuantumSafe(coordinator, account: account, expected: .native))
+      // A refusal must have no payload. Use a real Rust allocation for the release path.
+      stub { VaultNativeFinishResult(status: 32, response: vault_custody_dictionary().response) }
+      XCTAssertNil(revealQuantumSafe(coordinator, account: account, expected: .native))
+      // The public dictionary stands in for opaque bytes owned and freed by Rust.
+      stub { vault_custody_dictionary() }
+      XCTAssertNotNil(revealQuantumSafe(coordinator, account: account))
     }
-    XCTAssertEqual(begun.status, 0)
-    var shielded: VaultNativeFinishResult? = vault_custody_export_finish(begun.lease)
-    XCTAssertEqual(shielded?.status, 0)
-    let shieldedKind = shielded.flatMap { result -> String? in
-      guard let data = result.response.data else { return nil }
-      let object = try? JSONSerialization.jsonObject(with: Data(bytes: data, count: result.response.len))
-      return (object as? [String: Any])?["kind"] as? String
-    }
-    XCTAssertEqual(shieldedKind, "receiveAddress")
-    for wrongKind in [{ () -> VaultNativeFinishResult in
-      defer { shielded = nil }
-      return shielded ?? VaultNativeFinishResult(status: 9, response: VaultMobileBuffer(data: nil, len: 0))
-    }, { vault_custody_dictionary() }] {
-      sessions.pqReceiveAddressOverride = wrongKind
-      XCTAssertNil(revealQuantumSafe(coordinator, expected: .native))
-    }
-    XCTAssertEqual(sessions.pqReceiveAddressCalls, 2)
+    XCTAssertEqual(sessions.pqReceiveAddressCalls, 3)
+    XCTAssertEqual(sessions.pqAccountQrCalls, 3)
     XCTAssertEqual(sessions.viewingInvalidations, 0)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
@@ -7596,48 +7590,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pqAccountQrValidRecords, 5)
     XCTAssertEqual(sessions.pqReceiveAddressCalls, 0)
     XCTAssertEqual(sessions.pairingExports, 1, "Only the shielded account QR used the export lease")
-    XCTAssertFalse(coordinator.hasCleanupFault)
-  }
-
-  func testQuantumSafeAccountPublishesOnlyAnAccountDisplayThatCarriesKeys() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
-    // Real Rust allocations of displays that this read must not publish: the
-    // account QR without keys, the shielded receive address and an unrelated reply.
-    var account: VaultNativeFinishResult? = try shieldedAccountDisplayResult(store: store)
-    let accountKind = account.flatMap { result -> [String: Any]? in
-      guard let data = result.response.data else { return nil }
-      return (try? JSONSerialization.jsonObject(with: Data(bytes: data, count: result.response.len)))
-        as? [String: Any]
-    }
-    XCTAssertEqual(accountKind?["kind"] as? String, "account")
-    XCTAssertNil(accountKind?["quantumStorage"])
-    let intent = Data(repeating: 0x71, count: 32)
-    let begun = intent.withUnsafeBytes {
-      vault_custody_export_begin(IOSAccountExportKind.receiveAddress.rawValue, $0.baseAddress, $0.count)
-    }
-    XCTAssertEqual(begun.status, 0)
-    var receive: VaultNativeFinishResult? = vault_custody_export_finish(begun.lease)
-    XCTAssertEqual(receive?.status, 0)
-    let unavailable = VaultNativeFinishResult(status: 9, response: VaultMobileBuffer(data: nil, len: 0))
-    for wrongKind in [{ () -> VaultNativeFinishResult in
-      defer { account = nil }
-      return account ?? unavailable
-    }, { () -> VaultNativeFinishResult in
-      defer { receive = nil }
-      return receive ?? unavailable
-    }, { vault_custody_dictionary() }] {
-      sessions.pqAccountQrOverride = wrongKind
-      XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .native))
-    }
-    XCTAssertEqual(sessions.pqAccountQrCalls, 3)
-    XCTAssertEqual(sessions.viewingInvalidations, 0)
-    XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -13544,31 +13496,6 @@ final class VaultTests: XCTestCase {
     defer { vault_mobile_free(rendered.display) }
     XCTAssertEqual(rendered.status, 0)
     return Data(bytes: try XCTUnwrap(rendered.display.data), count: rendered.display.len)
-  }
-
-  /// A Rust-owned account display without keys, handed over as a finish result
-  /// whose buffer the receiver frees.
-  private func shieldedAccountDisplayResult(store: IOSMultiWalletStore) throws -> VaultNativeFinishResult {
-    let intent = Data(repeating: 0xab, count: 32)
-    let begun = intent.withUnsafeBytes {
-      vault_custody_export_begin(IOSAccountExportKind.account.rawValue, $0.baseAddress, $0.count)
-    }
-    XCTAssertEqual(begun.status, 0)
-    defer { _ = vault_custody_export_cancel(begun.lease) }
-    let lease = withUnsafeBytes(of: begun.lease) { Data($0) }
-    let pin = IOSWalletPIN()
-    defer { pin.erase() }
-    [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    let verified = try store.verifySelectedOperation(
-      pin: pin, lease: lease, selectedSession: store.selectionSession(),
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
-    XCTAssertEqual(verified.outcome, .ok)
-    let pairing = vault_custody_export_finish(begun.lease)
-    defer { vault_mobile_free(pairing.response) }
-    XCTAssertEqual(pairing.status, 0)
-    let rendered = vault_custody_render_account(pairing.response.data, pairing.response.len)
-    XCTAssertEqual(rendered.status, 0)
-    return VaultNativeFinishResult(status: rendered.status, response: rendered.display)
   }
 
   private func nativeJSON(_ object: [String: Any]) -> [String: Any] {
