@@ -11,8 +11,11 @@
 
 use crate::{
     MAX_OUTPUT_BYTES, VaultNativeFinishResult, VaultNativeStatus, display,
-    experimental_policy::Claim, into_buffer, pq_transparent_policy::POLICY, selected_network,
-    vault_api, viewing_api,
+    experimental_policy::Claim,
+    into_buffer,
+    pq_transparent_policy::POLICY,
+    selected_network, vault_api, viewing_api,
+    viewing_api::wallet_selection::{self, WalletAction},
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -46,15 +49,42 @@ thread_local! {
 const RECEIVE_ADDRESS_READ: u8 = 5;
 const ACCOUNT_QR_READ: u8 = 6;
 
+/// What a protected read made for a reveal hands on to it: its purpose and deadline,
+/// the wallet action that its PIN authorized, and the read's token.
+pub(crate) struct RevealRead {
+    purpose: u8,
+    deadline: Instant,
+    action: WalletAction,
+    token: Zeroizing<[u8; 32]>,
+}
+
+impl RevealRead {
+    pub(crate) fn new(
+        purpose: u8,
+        deadline: Instant,
+        action: WalletAction,
+        token: Zeroizing<[u8; 32]>,
+    ) -> Self {
+        Self {
+            purpose,
+            deadline,
+            action,
+            token,
+        }
+    }
+}
+
 /// The one reveal that the last protected read allows: the purpose it was read for,
-/// a digest of the record it released, the read's deadline, and the viewing
-/// generation it was made in. Lock, another vault or any other invalidation starts a
-/// new generation, so a grant never outlives the session of its read.
+/// a digest of the record it released, the read's deadline, the wallet action the
+/// read was authorized for and the read's token. The reveal needs that action still
+/// current: Lock, another vault or vault session, a network change or any rewrite of
+/// the selected wallet ends it. Releasing the read's token withdraws the grant.
 struct RevealGrant {
     purpose: u8,
     record: Zeroizing<[u8; 32]>,
     deadline: Instant,
-    generation: u64,
+    action: WalletAction,
+    token: Zeroizing<[u8; 32]>,
 }
 
 static REVEAL_GRANT: Mutex<Option<RevealGrant>> = Mutex::new(None);
@@ -63,29 +93,35 @@ fn record_digest(record: &[u8]) -> Zeroizing<[u8; 32]> {
     Zeroizing::new(Sha256::digest(record).into())
 }
 
-fn viewing_generation() -> Option<u64> {
-    viewing_api::healthy_lock()
-        .ok()
-        .map(|viewing| viewing.generation)
-}
-
 /// Called with every protected read of the selected vault. A read made for a reveal,
 /// with its one-use grant, allows that reveal of that record once, before the read's
-/// deadline and in the same session. Any other read withdraws it.
-pub(crate) fn note_protected_read(granted: Option<(u8, Instant)>, record: &[u8]) {
-    let generation = viewing_generation();
-    let grant = granted
-        .filter(|(purpose, _)| matches!(*purpose, RECEIVE_ADDRESS_READ | ACCOUNT_QR_READ))
-        .zip(generation)
-        .map(|((purpose, deadline), generation)| RevealGrant {
-            purpose,
+/// deadline and while the read's wallet action is current. Any other read withdraws it.
+/// The grant is published under the viewing lock, only if the action is still current
+/// there, so nothing that ends the action falls between the check and the grant.
+/// `REVEAL_GRANT` is always the innermost lock.
+pub(crate) fn note_protected_read(granted: Option<RevealRead>, record: &[u8]) {
+    let Some(read) =
+        granted.filter(|read| matches!(read.purpose, RECEIVE_ADDRESS_READ | ACCOUNT_QR_READ))
+    else {
+        withdraw_reveal_grant();
+        return;
+    };
+    let Ok(viewing) = viewing_api::healthy_lock() else {
+        withdraw_reveal_grant();
+        return;
+    };
+    let grant =
+        wallet_selection::action_is_current_in(&viewing, &read.action).then(|| RevealGrant {
+            purpose: read.purpose,
             record: record_digest(record),
-            deadline,
-            generation,
+            deadline: read.deadline,
+            action: read.action,
+            token: read.token,
         });
     *REVEAL_GRANT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = grant;
+    drop(viewing);
 }
 
 /// Withdraws the reveal grant and the digest it keeps. Lock and every other gate
@@ -96,11 +132,41 @@ pub(crate) fn withdraw_reveal_grant() {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
+/// Withdraws the grant of the read with this token, as cancelling or releasing that
+/// read does after it returned its record.
+pub(crate) fn withdraw_reveal_grant_for(token: &[u8]) {
+    let mut grant = REVEAL_GRANT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if grant
+        .as_ref()
+        .is_some_and(|grant| grant.token.as_slice() == token)
+    {
+        *grant = None;
+    }
+}
+
+/// A read for `purpose` by the selected wallet's current action, as in a test. It
+/// selects the public test wallet first if the test installed viewing without one.
+#[cfg(test)]
+pub(crate) fn reveal_read_for_test(purpose: u8, deadline: Instant) -> RevealRead {
+    wallet_selection::select_public_wallet_for_test();
+    RevealRead::new(
+        purpose,
+        deadline,
+        wallet_selection::current_read_action_for_test(),
+        Zeroizing::new([0x77; 32]),
+    )
+}
+
 /// What an unused protected read for `purpose` of `record` grants, as in a test.
 #[cfg(test)]
 pub(crate) fn grant_reveal_for_test(purpose: u8, record: &[u8]) {
     note_protected_read(
-        Some((purpose, Instant::now() + std::time::Duration::from_secs(60))),
+        Some(reveal_read_for_test(
+            purpose,
+            Instant::now() + std::time::Duration::from_secs(60),
+        )),
         record,
     );
 }
@@ -113,18 +179,19 @@ fn take_reveal_grant() -> Result<Option<RevealGrant>, VaultNativeStatus> {
         .take())
 }
 
-/// Requires the grant of the read made for this reveal, in this generation. A record
-/// copied from another read, or kept after its reveal, reveals nothing.
+/// Requires the grant of the read made for this reveal, by a wallet action that is
+/// still current. A record copied from another read, or kept after its reveal, reveals
+/// nothing.
 fn check_reveal_grant(
     grant: Option<RevealGrant>,
     purpose: u8,
     record: &[u8],
-    generation: u64,
+    viewing: &viewing_api::ViewingOwner,
 ) -> Result<(), VaultNativeStatus> {
     let grant = grant.ok_or(VaultNativeStatus::BindingMismatch)?;
     if grant.purpose != purpose
         || grant.deadline <= Instant::now()
-        || grant.generation != generation
+        || !wallet_selection::action_is_current_in(viewing, &grant.action)
         || *grant.record != *record_digest(record)
     {
         return Err(VaultNativeStatus::BindingMismatch);
@@ -157,7 +224,7 @@ fn authorized_read(
         let viewing = viewing_api::healthy_lock()?;
         let authorization =
             viewing_api::selected_authorization_claim(&viewing, viewing.generation)?;
-        check_reveal_grant(grant, purpose, payload, viewing.generation)?;
+        check_reveal_grant(grant, purpose, payload, &viewing)?;
         authorization
     };
     let material = vault_api::selected_material(payload)?;

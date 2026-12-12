@@ -12,6 +12,7 @@ use vault_protocol::{
     pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus, PqTransparentRequest},
 };
 use vault_store::native_vault::{VaultMaterial, VaultSigningRoundFinishError};
+use zeroize::Zeroize as _;
 
 pub(super) enum RoundRequest {
     Round(Box<SigningRoundRequest>),
@@ -176,17 +177,53 @@ impl RoundReviewBinding {
     }
 }
 
+/// The one-use lease an approval grants. It is generated or copied straight into
+/// this owner and erased on every exit; on the heap, a move copies no lease bytes.
+pub(super) struct ApprovalLease(Box<[u8; HANDLE_BYTES]>);
+
+impl ApprovalLease {
+    fn fresh() -> Result<Self, VaultNativeStatus> {
+        let mut lease = Self(Box::new([0; HANDLE_BYTES]));
+        crate::fill_random_handle(&mut lease.0).map_err(|_| VaultNativeStatus::Unavailable)?;
+        Ok(lease)
+    }
+
+    fn copy_of(bytes: &[u8; HANDLE_BYTES]) -> Self {
+        let mut lease = Self(Box::new([0; HANDLE_BYTES]));
+        lease.0.copy_from_slice(bytes);
+        lease
+    }
+
+    /// Copies the lease into an erasing destination.
+    pub(super) fn copy_into(&self, destination: &mut [u8; HANDLE_BYTES]) {
+        destination.copy_from_slice(self.0.as_slice());
+    }
+}
+
+impl Drop for ApprovalLease {
+    fn drop(&mut self) {
+        self.0.zeroize();
+        #[cfg(test)]
+        APPROVAL_LEASES_ERASED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// How many approval leases have been erased, for tests.
+#[cfg(test)]
+pub(super) static APPROVAL_LEASES_ERASED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 pub(super) enum RoundPrepared {
     Round(Box<PreparedSigningRound>),
     Pq(Box<PqPrepared>),
 }
 
 impl RoundPrepared {
-    /// Returns the approved operation and its fresh one-use lease.
+    /// Returns the approved operation and its fresh one-use lease, already owned.
     pub(super) fn approve(
         self,
         observed: RoundReviewBinding,
-    ) -> Result<(RoundOperation, [u8; HANDLE_BYTES]), VaultNativeStatus> {
+    ) -> Result<(RoundOperation, ApprovalLease), VaultNativeStatus> {
         use vault_store::native_operation::SigningRoundApprovalError;
         match (self, observed) {
             (Self::Round(prepared), RoundReviewBinding::Round(observed)) => {
@@ -196,13 +233,13 @@ impl RoundPrepared {
                     }
                     SigningRoundApprovalError::EntropyUnavailable => VaultNativeStatus::Unavailable,
                 })?;
-                let lease = *operation.lease_bytes();
+                let lease = ApprovalLease::copy_of(operation.lease_bytes());
                 Ok((RoundOperation::Round(Box::new(operation)), lease))
             }
             (Self::Pq(prepared), RoundReviewBinding::Pq(observed))
                 if observed == prepared.review().hash() =>
             {
-                let lease = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+                let lease = ApprovalLease::fresh()?;
                 Ok((RoundOperation::Pq(prepared), lease))
             }
             _ => Err(VaultNativeStatus::BindingMismatch),

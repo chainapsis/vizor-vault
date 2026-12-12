@@ -25,6 +25,8 @@ internal class VaultFailure(
     val diagnostic: VaultCryptoDiagnostic? = null,
     val waitMs: Long = 0,
     val cancelledByUser: Boolean = false,
+    /** The failure keeps its code, but ends viewing as a custody fault on a fresh read does. */
+    val invalidatesViewing: Boolean = false,
 ) : Exception(code.name)
 
 internal enum class AndroidVaultProfile(val wireId: String, val tag: Byte, val keyLevel: Int) {
