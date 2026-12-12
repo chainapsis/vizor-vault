@@ -28,6 +28,7 @@ final class ProductAccountDisplayNameStore implements AccountDisplayNameClient {
 
   AccountDisplayName? stored;
   bool failLoads = false;
+  bool rejectName = false;
   bool failSavesAfterApplying = false;
   int loads = 0;
   int saves = 0;
@@ -44,6 +45,7 @@ final class ProductAccountDisplayNameStore implements AccountDisplayNameClient {
   @override
   Future<void> save(AccountDisplayName name) async {
     saves++;
+    if (rejectName) throw const NativeFailure('invalid_account_display_name');
     lastSaved = name;
     stored = name;
     if (failSavesAfterApplying) {
@@ -152,6 +154,49 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
+  testWidgets('a native name refusal uses the field warning', (tester) async {
+    final names = ProductAccountDisplayNameStore(
+      stored: AccountDisplayName.fromLocalInput('Main'),
+    )..rejectName = true;
+    await pumpLockedProduct(tester, names);
+    await openAccountNameEditor(tester);
+    await tester.enterText(_nameInput, 'Travel');
+    await tester.tap(_saveName);
+    await pumpProductFrames(tester);
+    expect(names.saves, 1);
+    expect(names.stored?.customLabel, 'Main');
+    expect(find.text('Choose a different vault name.'), findsOneWidget);
+    expect(find.text('Name or picture could not be saved.'), findsNothing);
+  });
+
+  for (final invalid in ['a\u200cb', 'e\u0301', ' Padded ']) {
+    testWidgets(
+      'invalid name stays editable without a write: ${invalid.codeUnits}',
+      (tester) async {
+        final names = ProductAccountDisplayNameStore(
+          stored: AccountDisplayName.fromLocalInput('Main'),
+        );
+        await pumpLockedProduct(tester, names);
+        await openAccountNameEditor(tester);
+        await tester.enterText(_nameInput, invalid);
+        await tester.tap(_saveName);
+        await pumpProductFrames(tester);
+        expect(names.saves, 0);
+        expect(names.clears, 0);
+        expect(tester.widget<TextField>(_nameInput).controller!.text, invalid);
+        expect(find.text('Choose a different vault name.'), findsOneWidget);
+        expect(find.text('Name or picture could not be saved.'), findsNothing);
+        await tester.enterText(_nameInput, 'Café');
+        await pumpProductFrames(tester);
+        expect(find.text('Choose a different vault name.'), findsNothing);
+        await tester.tap(_saveName);
+        await pumpProductFrames(tester);
+        expect(names.lastSaved?.customLabel, 'Café');
+        expect(names.saves, 1);
+      },
+    );
+  }
+
   testWidgets('name save rejects 21 graphemes without truncating the input', (
     tester,
   ) async {
@@ -168,7 +213,10 @@ void main() {
     expect(names.saves, 0);
     expect(names.stored?.customLabel, 'Main');
     expect(tester.widget<TextField>(_nameInput).controller!.text, rejected);
-    expect(find.text('Name or picture could not be saved.'), findsOneWidget);
+    expect(
+      find.text('This name is too long. Try a shorter name.'),
+      findsOneWidget,
+    );
 
     await tester.enterText(_nameInput, accepted);
     await tester.tap(_saveName);

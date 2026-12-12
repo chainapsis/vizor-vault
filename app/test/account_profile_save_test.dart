@@ -243,6 +243,13 @@ void main() {
           final input = vaultControlDescendant<TextField>(
             VaultSemanticIds.settingsNameInput,
           );
+          if (mode == 'combined') {
+            await tester.enterText(input, 'a\u200cb');
+            await tester.tap(saveControl);
+            await pumpFrames(tester);
+            expect(native.writes, isEmpty);
+            expect(find.text('Choose a different vault name.'), findsOneWidget);
+          }
           if (mode != 'picture only') {
             await tester.enterText(input, 'Capture vault');
           }
