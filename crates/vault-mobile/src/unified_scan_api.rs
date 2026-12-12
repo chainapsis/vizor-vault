@@ -31,10 +31,6 @@ impl UnifiedSelection {
 pub(super) struct UnifiedScanSession {
     pub(super) token: Zeroizing<[u8; HANDLE_BYTES]>,
     pub(super) opened_at: Instant,
-    // Structural metadata copied into RoundIntakeContext; `lifetime` alone
-    // controls QR wall-clock expiry.
-    pub(super) intake_context_deadline: Instant,
-    pub(super) lifetime: qr_lifetime::QrLifetime,
     pub(super) selection: UnifiedSelection,
 }
 
@@ -54,17 +50,12 @@ pub(super) fn validate_transfer_locked(
     viewing: &viewing_api::ViewingOwner,
     session: &mut SessionOwner,
     neutral: VaultNativeToken,
-    now: Instant,
 ) -> Result<(), VaultNativeStatus> {
     let SessionState::UnifiedScan(current) = &session.state else {
         return Err(VaultNativeStatus::InvalidHandle);
     };
     if *current.token != neutral.bytes {
         return Err(VaultNativeStatus::InvalidHandle);
-    }
-    if current.lifetime.is_expired_at(now) {
-        session.state = SessionState::Idle;
-        return Err(VaultNativeStatus::Expired);
     }
     if selected_network() != current.selection.network
         || network_api::activation_epoch() != current.selection.activation_epoch
@@ -130,12 +121,8 @@ pub(super) fn address_compute_is_current(
     )
 }
 
-fn begin() -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeStatus> {
+fn begin() -> Result<VaultNativeToken, VaultNativeStatus> {
     let now = Instant::now();
-    let lifetime = qr_lifetime::QrLifetime::capture_at(now, SESSION_TIMEOUT)?;
-    let intake_context_deadline = now
-        .checked_add(SESSION_TIMEOUT)
-        .ok_or(VaultNativeStatus::ResourceLimit)?;
     let token = fresh_handle_distinct_from(&[])?;
     let viewing = viewing_api::healthy_lock()?;
     if viewing_api::selection_mutation_pending(&viewing)
@@ -168,35 +155,32 @@ fn begin() -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeSta
     session.state = SessionState::UnifiedScan(UnifiedScanSession {
         token: Zeroizing::new(token),
         opened_at: now,
-        intake_context_deadline,
-        lifetime,
         selection,
     });
-    Ok((VaultNativeToken { bytes: token }, lifetime))
+    Ok(VaultNativeToken { bytes: token })
 }
 
 fn adopt_address(
     neutral: VaultNativeToken,
     address: &[u8],
-) -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeStatus> {
+) -> Result<VaultNativeToken, VaultNativeStatus> {
     address_api::candidate(address)?;
-    let now = Instant::now();
     let mut viewing = viewing_api::healthy_lock()?;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    validate_transfer_locked(&viewing, &mut session, neutral, now)?;
+    validate_transfer_locked(&viewing, &mut session, neutral)?;
     let handle = fresh_handle_distinct_from(&[neutral.bytes])?;
     address_api::adopt_unified_locked(&mut viewing, &mut session, neutral, handle)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_unified_scan_begin() -> VaultQrLifetimeLeaseResult {
+pub extern "C" fn vault_unified_scan_begin() -> VaultNativeLeaseResult {
     let _network_entry = network_api::entry();
     match catch_unwind(begin).unwrap_or(Err(VaultNativeStatus::Internal)) {
-        Ok((lease, lifetime)) => VaultQrLifetimeLeaseResult::success(lease, lifetime),
-        Err(status) => VaultQrLifetimeLeaseResult::failure(status),
+        Ok(lease) => VaultNativeLeaseResult::success(lease),
+        Err(status) => VaultNativeLeaseResult::failure(status),
     }
 }
 
@@ -209,7 +193,7 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_address(
     neutral: VaultNativeToken,
     address: *const u8,
     len: usize,
-) -> VaultQrLifetimeLeaseResult {
+) -> VaultNativeLeaseResult {
     let _network_entry = network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
         if len > MAX_SCANNED_ADDRESS_BYTES {
@@ -224,8 +208,8 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_address(
     }))
     .unwrap_or(Err(VaultNativeStatus::Internal));
     match result {
-        Ok((lease, lifetime)) => VaultQrLifetimeLeaseResult::success(lease, lifetime),
-        Err(status) => VaultQrLifetimeLeaseResult::failure(status),
+        Ok(lease) => VaultNativeLeaseResult::success(lease),
+        Err(status) => VaultNativeLeaseResult::failure(status),
     }
 }
 
@@ -315,10 +299,9 @@ mod tests {
     }
 
     #[test]
-    fn transfer_preserves_exact_lifetime_and_retires_expired_or_stale_neutral() {
+    fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
         let _guard = crate::global_c_abi_test_guard();
         let _payload = install_viewing();
-        qr_lifetime::finite_captures_for_test(true);
         let neutral = vault_unified_scan_begin();
         assert_eq!(neutral.status, VaultNativeStatus::Ok);
         let captured = {
@@ -326,7 +309,7 @@ mod tests {
             let SessionState::UnifiedScan(value) = &owner.state else {
                 panic!("neutral owner must be active")
             };
-            value.lifetime
+            Arc::clone(&value.selection.identity)
         };
         let address = own_address();
         // SAFETY: The owned string remains readable for this call.
@@ -334,33 +317,34 @@ mod tests {
             vault_unified_scan_adopt_address(neutral.lease, address.as_ptr(), address.len())
         };
         assert_eq!(adopted.status, VaultNativeStatus::Ok);
-        let selected = {
-            let owner = OWNER.get().unwrap().lock().unwrap();
-            let SessionState::Address(value) = &owner.state else {
-                panic!("address owner must be active")
-            };
-            value.lifetime
-        };
-        assert_eq!(selected, captured);
-        assert!(adopted.remaining_ms <= neutral.remaining_ms);
+        assert_ne!(neutral.lease.bytes, adopted.lease.bytes);
+        let viewing = viewing_api::owner().lock().unwrap();
+        let selected = viewing_api::selected_identity(&viewing).unwrap();
+        assert!(Arc::ptr_eq(&selected, &captured));
+        drop(viewing);
+        assert_eq!(
+            crate::vault_native_cancel_handle(neutral.lease),
+            VaultNativeStatus::InvalidHandle
+        );
+
+        assert!(Arc::ptr_eq(&selected, &captured));
+
         assert_eq!(
             crate::vault_native_cancel_handle(adopted.lease),
             VaultNativeStatus::Ok
         );
 
         let expired = vault_unified_scan_begin();
-        {
-            let mut owner = OWNER.get().unwrap().lock().unwrap();
-            let SessionState::UnifiedScan(value) = &mut owner.state else {
-                panic!("neutral owner must be active")
-            };
-            value.lifetime.set_deadline_for_test(Instant::now());
-        }
+        assert_eq!(
+            crate::vault_native_cancel_handle(expired.lease),
+            VaultNativeStatus::Ok
+        );
+
         // SAFETY: The owned string remains readable for this call.
         let result = unsafe {
             vault_unified_scan_adopt_address(expired.lease, address.as_ptr(), address.len())
         };
-        assert_eq!(result.status, VaultNativeStatus::Expired);
+        assert_eq!(result.status, VaultNativeStatus::InvalidHandle);
         assert!(matches!(
             OWNER.get().unwrap().lock().unwrap().state,
             SessionState::Idle

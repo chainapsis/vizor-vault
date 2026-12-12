@@ -15,7 +15,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/biometric_policy_change.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_outcome.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
@@ -36,10 +35,7 @@ void main() {
     return rig;
   }
 
-  AccountDisplay display() => AccountDisplay.fromNative(
-    fixture(),
-    lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-  );
+  AccountDisplay display() => AccountDisplay.fromNative(fixture());
 
   test(
     'only the fixed native and normalized names become terminal notices',

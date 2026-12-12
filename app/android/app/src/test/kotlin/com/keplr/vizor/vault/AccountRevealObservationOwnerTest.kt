@@ -6,20 +6,17 @@ import org.junit.Test
 
 class AccountRevealObservationOwnerTest {
     private val id = "a".repeat(64)
-    private fun value(bytes: ByteArray) = mapOf("version" to 1, "id" to id, "display" to bytes,
-        "lifetime" to mapOf("kind" to "timed", "remainingMs" to 100))
+    private fun value(bytes: ByteArray) = mapOf("version" to 1, "id" to id, "display" to bytes)
 
-    @Test fun largeOriginalDisplayTransfersOnceWithoutNewAuthenticationOrLifetime() {
-        var now = 10L
+    @Test fun largeOriginalDisplayTransfersOnceWithoutNewAuthentication() {
         val engine = Any()
-        val owner = AccountRevealObservationOwner(id, engine, { true }, { now })
+        val owner = AccountRevealObservationOwner(id, engine, { true })
         val source = ByteArray(5000) { 7 }
-        owner.completed(value(source), AndroidQrLifetime.Timed(110))
+        owner.completed(value(source))
         source.fill(0)
         assertEquals(VaultFailureCode.CANCELLED, assertThrows(VaultFailure::class.java) { owner.read(Any()) }.code)
-        now = 60
         val result = owner.read(engine)
-        assertEquals(mapOf("kind" to "timed", "remainingMs" to 50), result["lifetime"])
+
         val transferred = result["display"] as ByteArray
         assertArrayEquals(ByteArray(5000) { 7 }, transferred)
         owner.close()
@@ -110,8 +107,8 @@ class AccountRevealObservationOwnerTest {
     @Test fun quantumStorageAccountQrIsStoredForReadAccountRevealAndEndsOnClose() {
         for (closeFirst in listOf(false, true)) {
             val engine = Any()
-            val owner = AccountRevealObservationOwner(id, engine, { true }, { 10L })
-            owner.completed(value(syntheticPqAccountQrDisplay()), AndroidQrLifetime.Untimed)
+            val owner = AccountRevealObservationOwner(id, engine, { true })
+            owner.completed(value(syntheticPqAccountQrDisplay()))
             val retained = AccountRevealObservationOwner::class.java.getDeclaredField("display")
                 .apply { isAccessible = true }.get(owner) as ByteArray
             if (closeFirst) {
@@ -121,8 +118,8 @@ class AccountRevealObservationOwnerTest {
                     assertThrows(VaultFailure::class.java) { owner.read(engine) }.code)
             } else {
                 val reply = owner.read(engine)
-                assertEquals(setOf("version", "id", "display", "lifetime"), reply.keys)
-                assertEquals(mapOf("kind" to "untimed"), reply["lifetime"])
+                assertEquals(setOf("version", "id", "display"), reply.keys)
+
                 assertArrayEquals(syntheticPqAccountQrDisplay(), reply["display"] as ByteArray)
                 (reply["display"] as ByteArray).fill(0)
                 assertThrows(VaultFailure::class.java) { owner.read(engine) }
@@ -134,8 +131,8 @@ class AccountRevealObservationOwnerTest {
     @Test fun quantumSafeDisplayIsStoredForReadAccountRevealAndEndsOnClose() {
         for (closeFirst in listOf(false, true)) {
             val engine = Any()
-            val owner = AccountRevealObservationOwner(id, engine, { true }, { 10L })
-            owner.completed(value(syntheticPqAddressDisplay()), AndroidQrLifetime.Untimed)
+            val owner = AccountRevealObservationOwner(id, engine, { true })
+            owner.completed(value(syntheticPqAddressDisplay()))
             val retained = AccountRevealObservationOwner::class.java.getDeclaredField("display")
                 .apply { isAccessible = true }.get(owner) as ByteArray
             if (closeFirst) {
@@ -146,9 +143,9 @@ class AccountRevealObservationOwnerTest {
                     assertThrows(VaultFailure::class.java) { owner.read(engine) }.code)
             } else {
                 val reply = owner.read(engine)
-                assertEquals(setOf("version", "id", "display", "lifetime"), reply.keys)
+                assertEquals(setOf("version", "id", "display"), reply.keys)
                 assertEquals(1, reply["version"]); assertEquals(id, reply["id"])
-                assertEquals(mapOf("kind" to "untimed"), reply["lifetime"])
+
                 assertArrayEquals(syntheticPqAddressDisplay(), reply["display"] as ByteArray)
                 (reply["display"] as ByteArray).fill(0)
                 assertThrows(VaultFailure::class.java) { owner.read(engine) }
@@ -157,18 +154,18 @@ class AccountRevealObservationOwnerTest {
         }
     }
 
-    @Test fun expiryAndConcealEraseUnconsumedBytesAndNeverRenewTheDisplay() {
-        for (expire in listOf(false, true)) {
-            var now = 10L
+    @Test fun concealAndOwnerReplacementEraseUnconsumedBytes() {
+        for (replace in listOf(false, true)) {
+            var current = true
             val engine = Any()
-            val owner = AccountRevealObservationOwner(id, engine, { true }, { now })
-            owner.completed(value(ByteArray(5000) { 8 }), AndroidQrLifetime.Timed(110))
+            val owner = AccountRevealObservationOwner(id, engine, { current })
+            owner.completed(value(ByteArray(5000) { 8 }))
             val retained = AccountRevealObservationOwner::class.java.getDeclaredField("display")
                 .apply { isAccessible = true }.get(owner) as ByteArray
-            if (expire) now = 110 else owner.close()
+            if (replace) current = false else owner.close()
             assertThrows(VaultFailure::class.java) { owner.read(engine) }
             assertTrue(retained.all { it == 0.toByte() })
-            assertThrows(VaultFailure::class.java) { owner.completed(value(ByteArray(5000)), AndroidQrLifetime.Timed(210)) }
+            assertThrows(VaultFailure::class.java) { owner.completed(value(ByteArray(5000))) }
         }
     }
 }

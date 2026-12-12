@@ -345,7 +345,6 @@ void main() {
     await controller.approve();
     await _pumpWidgetFrames(tester);
 
-    expect(controller.hasTimedResponseDeadline, isTrue);
     // The shared response layout keeps its geometry across density changes.
     final instruction = find.text(ScreenCopy.responseInstruction);
     final plate = find.byKey(const ValueKey('qr-plate-square'));
@@ -900,6 +899,67 @@ void main() {
     },
   );
 
+  test(
+    'committed successor review retires the prior response descriptor',
+    () async {
+      late RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) {
+          final review = service.defaultRoundReview(id);
+          final successor = service.roundScanAcknowledgements.length > 1;
+          final content = review['content'] as Map;
+          return {
+            ...review,
+            'round_index': successor ? 1 : 0,
+            'roundCount': 2,
+            'final_round': successor,
+            'expected_prefix_digest': successor ? '56' * 32 : null,
+            'first_ordinal': successor ? 1 : 0,
+            'end_ordinal': successor ? 2 : 1,
+            'content': {
+              ...content,
+              'members': [
+                for (final member in content['members'] as List)
+                  {...member as Map, 'global_ordinal': successor ? 1 : 0},
+              ],
+            },
+          };
+        },
+      )..installChannel();
+      service.transformReply = (method, value) =>
+          method == 'cancelSharedSpendReview'
+          ? {...value as Map, 'retained': true}
+          : value;
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await _flush();
+      await controller.approve();
+      await controller.hideResponse();
+      expect(controller.canRedisplayResponse, isTrue);
+      await controller.start();
+      service.emitScanReady(id);
+      await _flush();
+      expect(controller.phase, RequestPhase.reviewing);
+      await controller.close();
+      expect(controller.hasOwner, isTrue);
+      expect(controller.canRedisplayResponse, isFalse);
+      await controller.redisplayResponse();
+      expect(service.redisplays, isEmpty);
+    },
+  );
+
   test('closing a round review cancels that exact review', () async {
     final service = RecordingSharedSpendService(canonicalRound: true)
       ..installChannel();
@@ -957,81 +1017,64 @@ void main() {
     expect((finish.arguments as Map)['id'], _replacementOwnerId);
   });
 
-  for (final oldTimed in [false, true]) {
-    for (final freshTimed in [false, true]) {
-      for (final replay in [false, true]) {
-        test(
-          'final candidate selects ${replay ? 'replay' : 'replacement'} policy old=$oldTimed fresh=$freshTimed',
-          () async {
-            final service = RecordingSharedSpendService(
-              canonicalRound: true,
-              autoClose: oldTimed,
-            )..installChannel();
-            final controller = SharedRequestController(
-              service,
-              waitForHiddenFrame: () async {},
-              camera: _AllowedCamera(),
-            );
-            addTearDown(() async {
-              if (controller.hasOwner) await controller.close(terminal: true);
-              controller.dispose();
-              await service.dispose();
-            });
-            await controller.start();
-            final id = controller.operationId!;
-            service.emitScanReady(id);
-            await _flush();
-            await controller.approve();
-            await controller.hideResponse();
-            Map<String, Object> policy(bool timed) => timed
-                ? {'kind': 'timed', 'remainingMs': 120000}
-                : {'kind': 'untimed'};
-            service.lifetimeOverride = policy(oldTimed && freshTimed);
-            service.transformReply = (method, value) {
-              final reply = Map<String, dynamic>.from(value! as Map);
-              if (method == 'startSigningScan') {
-                reply['stagedFinalCandidate'] = true;
-              } else if (method == 'acknowledgeSigningScanHidden') {
-                service.lifetimeOverride = policy(
-                  replay ? oldTimed : freshTimed,
-                );
-                if (replay) {
-                  return {
-                    'version': 1,
-                    'id': id,
-                    'outcome': 'replay',
-                    'ownerId': id,
-                    'phase': 'response',
-                    'displayId': sharedSpendFixtureDisplayId,
-                    'frameCount': 2,
-                    'coarserFrameCounts': <int>[],
-                    'repairFrameCount': 0,
-                    'lifetime': service.lifetimeOverride,
-                  };
-                }
-                reply['outcome'] = 'replaced';
-                reply['ownerId'] = _replacementOwnerId;
-                reply['lifetime'] = service.lifetimeOverride;
-              }
-              return reply;
-            };
-            await controller.start();
-            expect(controller.phase, RequestPhase.scanning);
-            expect(controller.hasTimedBudget, oldTimed && freshTimed);
-            service.lifetimeOverride = policy(replay ? oldTimed : freshTimed);
-            service.emitScanReady(id);
-            await _flush();
-            expect(
-              controller.phase,
-              replay ? RequestPhase.responded : RequestPhase.reviewing,
-            );
-            expect(controller.operationId, replay ? id : _replacementOwnerId);
-            expect(controller.hasTimedBudget, replay ? oldTimed : freshTimed);
-            expect(service.approvals, [id]);
-          },
+  for (final replay in [false, true]) {
+    test(
+      'final candidate selects ${replay ? 'replay' : 'replacement'} for the exact owner',
+      () async {
+        final service = RecordingSharedSpendService(canonicalRound: true)
+          ..installChannel();
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
         );
-      }
-    }
+        addTearDown(() async {
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await controller.start();
+        final id = controller.operationId!;
+        service.emitScanReady(id);
+        await _flush();
+        await controller.approve();
+        await controller.hideResponse();
+        service.transformReply = (method, value) {
+          final reply = Map<String, dynamic>.from(value! as Map);
+          if (method == 'startSigningScan') {
+            reply['stagedFinalCandidate'] = true;
+          } else if (method == 'acknowledgeSigningScanHidden') {
+            if (replay) {
+              return {
+                'version': 1,
+                'id': id,
+                'outcome': 'replay',
+                'ownerId': id,
+                'phase': 'response',
+                'displayId': sharedSpendFixtureDisplayId,
+                'frameCount': 2,
+                'coarserFrameCounts': <int>[],
+                'repairFrameCount': 0,
+              };
+            }
+            reply['outcome'] = 'replaced';
+            reply['ownerId'] = _replacementOwnerId;
+          }
+          return reply;
+        };
+        await controller.start();
+        expect(controller.phase, RequestPhase.scanning);
+        service.emitScanReady(id);
+        await _flush();
+        expect(
+          controller.phase,
+          replay ? RequestPhase.responded : RequestPhase.reviewing,
+        );
+        expect(controller.operationId, replay ? id : _replacementOwnerId);
+
+        expect(service.approvals, [id]);
+      },
+    );
   }
 
   test(

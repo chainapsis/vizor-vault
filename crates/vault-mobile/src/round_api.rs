@@ -161,10 +161,6 @@ static REPLAY_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::
     OnceLock::new();
 
 #[cfg(test)]
-static REPLAY_BUDGET_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
-    OnceLock::new();
-
-#[cfg(test)]
 std::thread_local! {
     static WORKER_PAYLOAD_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static WORKER_DRAIN_VIOLATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -283,8 +279,7 @@ pub struct RoundLease(Zeroizing<[u8; HANDLE_BYTES]>);
 
 pub struct RoundApproveResult {
     pub lease: RoundLease,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
+    pub action_remaining_ms: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,16 +290,12 @@ pub struct RoundResponseHandle {
 
 pub struct RoundFinishResult {
     pub response: RoundResponseHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 pub struct RoundBegin {
     review: RoundReviewHandle,
     request_retire: RoundRequestRetireToken,
     terminal_cancel: RoundTerminalCancelToken,
-    lifetime_kind: u32,
-    remaining_ms: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,8 +306,6 @@ pub struct RoundHiddenHandle([u8; HANDLE_BYTES]);
 
 pub struct RoundScanBegin {
     pub scan: RoundScanHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
     pub staged_final_candidate: bool,
 }
 
@@ -338,8 +327,6 @@ pub enum RoundScanFrameStatus {
 
 pub struct RoundScanFrameResult {
     pub status: RoundScanFrameStatus,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,20 +342,14 @@ pub struct RoundScanStatus {
     pub phase: RoundScanPhase,
     pub unique_fragments: u32,
     pub expected_fragments: u32,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 pub struct RoundHiddenResult {
     pub hidden: RoundHiddenHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 pub struct RoundReplayResult {
     pub response: RoundResponseHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 pub enum RoundHiddenOutcome {
@@ -388,14 +369,6 @@ impl RoundBegin {
 
     pub const fn request_retire(&self) -> RoundRequestRetireToken {
         self.request_retire
-    }
-
-    pub const fn remaining_ms(&self) -> u32 {
-        self.remaining_ms
-    }
-
-    pub const fn lifetime_kind(&self) -> u32 {
-        self.lifetime_kind
     }
 }
 
@@ -468,15 +441,11 @@ pub struct RoundResponseGeometry {
 pub struct RoundReviewSnapshot {
     data: Option<Arc<RoundReviewData>>,
     claim: Option<RoundWorkerClaim>,
-    lifetime_kind: u32,
-    remaining_ms: u32,
 }
 
 pub struct RoundResponseSnapshot {
     data: Option<Zeroizing<Vec<u8>>>,
     claim: Option<RoundWorkerClaim>,
-    lifetime_kind: u32,
-    remaining_ms: u32,
 }
 
 pub struct RoundResponseFrameSnapshot {
@@ -484,21 +453,11 @@ pub struct RoundResponseFrameSnapshot {
     claim: Option<RoundWorkerClaim>,
     index: usize,
     frame_count: usize,
-    lifetime_kind: u32,
-    remaining_ms: u32,
 }
 
 impl RoundResponseSnapshot {
     pub fn metadata(&self) -> &[u8] {
         self.data.as_deref().map_or(&[], Vec::as_slice)
-    }
-
-    pub const fn remaining_ms(&self) -> u32 {
-        self.remaining_ms
-    }
-
-    pub const fn lifetime_kind(&self) -> u32 {
-        self.lifetime_kind
     }
 }
 
@@ -520,14 +479,6 @@ impl RoundResponseFrameSnapshot {
     pub const fn frame_count(&self) -> usize {
         self.frame_count
     }
-
-    pub const fn remaining_ms(&self) -> u32 {
-        self.remaining_ms
-    }
-
-    pub const fn lifetime_kind(&self) -> u32 {
-        self.lifetime_kind
-    }
 }
 
 impl Drop for RoundResponseSnapshot {
@@ -545,12 +496,6 @@ impl Drop for RoundResponseFrameSnapshot {
 }
 
 impl RoundReviewSnapshot {
-    pub const fn lifetime_kind(&self) -> u32 {
-        self.lifetime_kind
-    }
-    pub const fn remaining_ms(&self) -> u32 {
-        self.remaining_ms
-    }
     pub fn review_payload(&self) -> &[u8] {
         &self.data.as_ref().expect("live review snapshot").payload
     }
@@ -672,7 +617,6 @@ pub(super) enum RoundSession {
 
 pub(super) struct RoundStagingSession {
     predecessor: RoundRespondedSession,
-    fresh_lifetime: qr_lifetime::QrLifetime,
     phase: RoundStagePhase,
 }
 
@@ -691,8 +635,6 @@ struct RoundStageClosing {
     predecessor_acknowledgement: [u8; HANDLE_BYTES],
     predecessor_request_retire: [u8; HANDLE_BYTES],
     predecessor_terminal_cancel: [u8; HANDLE_BYTES],
-    predecessor_deadline: Instant,
-    predecessor_lifetime: qr_lifetime::QrLifetime,
 }
 
 pub(super) struct RoundIntakeSession {
@@ -746,64 +688,11 @@ fn stage_phase_request_retire(phase: &RoundStagePhase) -> [u8; HANDLE_BYTES] {
     }
 }
 
-fn stage_phase_lifetime(phase: &RoundStagePhase) -> qr_lifetime::QrLifetime {
-    match phase {
-        RoundStagePhase::Intake(phase) => match phase.as_ref() {
-            RoundIntakePhase::Collecting(value) => value.context.lifetime,
-            RoundIntakePhase::Receiving(value) => value.lifetime,
-            RoundIntakePhase::AwaitingCameraStop(value)
-            | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.lifetime,
-        },
-        RoundStagePhase::Preparing(value) => value.lifetime,
-        RoundStagePhase::Closing(value) => value.predecessor_lifetime,
-    }
-}
-
-fn staging_lifetime(staging: &RoundStagingSession) -> qr_lifetime::QrLifetime {
-    match &staging.phase {
-        RoundStagePhase::Intake(phase) => match phase.as_ref() {
-            RoundIntakePhase::AwaitingCameraStop(decoded)
-            | RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) => {
-                match decoded.classification {
-                    RoundRequestClassification::Replay | RoundRequestClassification::Successor => {
-                        staging.predecessor.value.lifetime
-                    }
-                    RoundRequestClassification::Replacement => staging.fresh_lifetime,
-                    RoundRequestClassification::Ordinary => decoded.context.lifetime,
-                }
-            }
-            _ => stage_phase_lifetime(&staging.phase),
-        },
-        RoundStagePhase::Preparing(_) if staging.predecessor.value.binding.final_round => {
-            staging.fresh_lifetime
-        }
-        _ => stage_phase_lifetime(&staging.phase),
-    }
-}
-
-fn stage_requires_live_predecessor(staging: &RoundStagingSession) -> bool {
-    if !staging.predecessor.value.binding.final_round {
-        return true;
-    }
-    match &staging.phase {
-        RoundStagePhase::Intake(phase) => matches!(
-            phase.as_ref(),
-            RoundIntakePhase::AwaitingCameraStop(decoded)
-                | RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded)
-                if decoded.classification == RoundRequestClassification::Replay
-        ),
-        RoundStagePhase::Preparing(_) => false,
-        RoundStagePhase::Closing(_) => true,
-    }
-}
-
 struct RoundIntakeContext {
     scan: [u8; HANDLE_BYTES],
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     opened_at: Instant,
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     origin: viewing_api::SelectedOrigin,
     identity: Arc<VaultProcessViewingIdentity>,
@@ -820,8 +709,6 @@ struct RoundFramePredecessorAnchor {
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     acknowledgement: [u8; HANDLE_BYTES],
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
 }
@@ -835,8 +722,6 @@ impl RoundFramePredecessorAnchor {
             request_retire: predecessor.value.request_retire,
             terminal_cancel: predecessor.value.terminal_cancel,
             acknowledgement: predecessor.value.acknowledgement,
-            deadline: predecessor.value.deadline,
-            lifetime: predecessor.value.lifetime,
             generation: predecessor.value.generation,
             binding: predecessor.value.binding,
         }
@@ -852,8 +737,6 @@ impl RoundFramePredecessorAnchor {
             && self.request_retire == predecessor.value.request_retire
             && self.terminal_cancel == predecessor.value.terminal_cancel
             && self.acknowledgement == predecessor.value.acknowledgement
-            && self.deadline == predecessor.value.deadline
-            && self.lifetime == predecessor.value.lifetime
             && self.generation == predecessor.value.generation
             && self.binding == predecessor.value.binding
     }
@@ -863,8 +746,6 @@ struct RoundFramePublicationAnchor {
     scan: [u8; HANDLE_BYTES],
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     origin: viewing_api::SelectedOrigin,
     identity: Weak<VaultProcessViewingIdentity>,
@@ -877,8 +758,6 @@ impl RoundFramePublicationAnchor {
             scan: context.scan,
             request_retire: context.request_retire,
             terminal_cancel: context.terminal_cancel,
-            deadline: context.deadline,
-            lifetime: context.lifetime,
             generation: context.generation,
             origin: context.origin,
             identity: Arc::downgrade(&context.identity),
@@ -894,8 +773,6 @@ impl RoundFramePublicationAnchor {
         self.scan == context.scan
             && self.request_retire == context.request_retire
             && self.terminal_cancel == context.terminal_cancel
-            && self.deadline == context.deadline
-            && self.lifetime == context.lifetime
             && self.generation == context.generation
             && self.origin == context.origin
             && self.identity.ptr_eq(&Arc::downgrade(&context.identity))
@@ -958,8 +835,6 @@ struct RoundIntakeReceiving {
     scan: [u8; HANDLE_BYTES],
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     preserves_eligible_prior: bool,
     progress: RoundScanProgress,
@@ -1019,8 +894,6 @@ struct RoundPreparing {
     terminal_cancel: [u8; HANDLE_BYTES],
     request: RoundRequestIdentity,
     opened_at: Instant,
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     intake_scan: Option<[u8; HANDLE_BYTES]>,
     intake_progress: RoundScanProgress,
@@ -1031,7 +904,6 @@ struct RoundReviewing {
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     opened_at: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
     prepared: RoundPrepared,
@@ -1045,7 +917,6 @@ struct RoundApproving {
     terminal_cancel: [u8; HANDLE_BYTES],
     opened_at: Instant,
     deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
 }
@@ -1056,7 +927,6 @@ struct RoundAuthorizing {
     terminal_cancel: [u8; HANDLE_BYTES],
     opened_at: Instant,
     deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
     operation: RoundOperation,
@@ -1071,7 +941,6 @@ struct RoundSigning {
     terminal_cancel: [u8; HANDLE_BYTES],
     opened_at: Instant,
     deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
@@ -1083,8 +952,6 @@ struct RoundResponded {
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     acknowledgement: [u8; HANDLE_BYTES],
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
     response: Arc<RoundResponsePayload>,
@@ -1109,7 +976,6 @@ pub(super) struct AcceptedPrefixOwner {
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     delivery: RoundDeliveryState,
-    lifetime: qr_lifetime::QrLifetime,
 }
 
 #[derive(Default)]
@@ -1374,12 +1240,6 @@ fn map_geometry(value: display::SigningRoundResponseGeometry) -> RoundResponseGe
     }
 }
 
-fn deadline(opened_at: Instant) -> Result<Instant, VaultNativeStatus> {
-    opened_at
-        .checked_add(SESSION_TIMEOUT)
-        .ok_or(VaultNativeStatus::ResourceLimit)
-}
-
 fn not_expired(value: Instant) -> Result<(), VaultNativeStatus> {
     if Instant::now() >= value {
         Err(VaultNativeStatus::Expired)
@@ -1388,61 +1248,7 @@ fn not_expired(value: Instant) -> Result<(), VaultNativeStatus> {
     }
 }
 
-fn not_expired_lifetime(value: qr_lifetime::QrLifetime) -> Result<(), VaultNativeStatus> {
-    if value.is_expired() {
-        Err(VaultNativeStatus::Expired)
-    } else {
-        Ok(())
-    }
-}
-
 fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
-    let staged_expiry = {
-        let mut viewing = viewing_api::healthy_lock()?;
-        let mut session = OWNER
-            .get_or_init(|| Mutex::new(SessionOwner::default()))
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
-        let stage_action = match &session.state {
-            SessionState::Round(round) => match round.as_ref() {
-                RoundSession::Staging(staging) => {
-                    let replacement =
-                        accepted_owner_replaced(&viewing, &staging.predecessor.published);
-                    let predecessor_expired = staging.predecessor.value.lifetime.is_expired();
-                    let stage_expired = staging_lifetime(staging).is_expired();
-                    match &staging.phase {
-                        RoundStagePhase::Closing(expected)
-                            if replacement && predecessor_expired =>
-                        {
-                            Some((None, Some(*expected)))
-                        }
-                        phase
-                            if replacement && predecessor_expired
-                                || !predecessor_expired && stage_expired =>
-                        {
-                            stage_phase_scan(phase).map(|scan| (Some(scan), None))
-                        }
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        match stage_action {
-            Some((Some(scan), None)) => Some(begin_stage_rollback_locked(
-                &mut viewing,
-                &mut session,
-                scan,
-            )?),
-            Some((None, Some(expected))) => Some(StageRollbackCleanup::Finalizer { expected }),
-            _ => None,
-        }
-    };
-    if let Some(cleanup) = staged_expiry {
-        finish_stage_cleanup(cleanup);
-        return Ok(true);
-    }
     let (retirement, expected) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
@@ -1630,7 +1436,7 @@ fn begin_stage_rollback_locked(
             CountedDetachedStaging::new(staging, cleanup_claim),
         ));
     }
-    if !accepted_current || staging.predecessor.value.lifetime.is_expired() {
+    if !accepted_current {
         let retirement =
             retire_for_lifecycle(viewing, session)?.ok_or(VaultNativeStatus::Internal)?;
         let expected = viewing
@@ -1654,11 +1460,7 @@ fn begin_stage_rollback_locked(
     let RoundSession::Staging(staging) = *round else {
         unreachable!("validated staged round")
     };
-    let RoundStagingSession {
-        predecessor,
-        fresh_lifetime,
-        phase,
-    } = *staging;
+    let RoundStagingSession { predecessor, phase } = *staging;
     let expected = RoundStageClosing {
         scan: expected_scan,
         request_retire: stage_phase_request_retire(&phase),
@@ -1667,13 +1469,10 @@ fn begin_stage_rollback_locked(
         predecessor_acknowledgement: predecessor.value.acknowledgement,
         predecessor_request_retire: predecessor.value.request_retire,
         predecessor_terminal_cancel: predecessor.value.terminal_cancel,
-        predecessor_deadline: predecessor.value.deadline,
-        predecessor_lifetime: predecessor.value.lifetime,
     };
     session.state = SessionState::Round(Box::new(RoundSession::Staging(Box::new(
         RoundStagingSession {
             predecessor,
-            fresh_lifetime,
             phase: RoundStagePhase::Closing(expected),
         },
     ))));
@@ -1750,8 +1549,6 @@ fn finish_stage_rollback(
         || staging.predecessor.value.acknowledgement != expected.predecessor_acknowledgement
         || staging.predecessor.value.request_retire != expected.predecessor_request_retire
         || staging.predecessor.value.terminal_cancel != expected.predecessor_terminal_cancel
-        || staging.predecessor.value.deadline != expected.predecessor_deadline
-        || staging.predecessor.value.lifetime != expected.predecessor_lifetime
         || staging.predecessor.value.generation != expected.generation
     {
         return Ok(StageRollbackFinish::Pending);
@@ -1771,7 +1568,7 @@ fn finish_stage_rollback(
             && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
             && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
     });
-    if !current || staging.predecessor.value.lifetime.is_expired() {
+    if !current {
         let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
         let marker = viewing
             .round
@@ -1826,28 +1623,6 @@ fn finalize_stage_cleanup(expected: RoundStageClosing) -> Result<bool, VaultNati
     }
 }
 
-fn finish_stage_cleanup(cleanup: StageRollbackCleanup) {
-    match cleanup {
-        StageRollbackCleanup::Stage { payload, expected } => {
-            drop(payload);
-            let _ = finalize_stage_cleanup(expected);
-        }
-        StageRollbackCleanup::Finalizer { expected } => {
-            let _ = finalize_stage_cleanup(expected);
-        }
-        StageRollbackCleanup::DetachedReplacement(staging) => drop(staging),
-        StageRollbackCleanup::Retirement {
-            retirement,
-            expected,
-        } => {
-            drop(retirement);
-            if let Ok(mut viewing) = viewing_api::healthy_lock() {
-                let _ = finish_exact_retirement(&mut viewing, expected);
-            }
-        }
-    }
-}
-
 struct ExactStageGuard {
     scan: [u8; HANDLE_BYTES],
     handle: [u8; HANDLE_BYTES],
@@ -1855,13 +1630,11 @@ struct ExactStageGuard {
     request_retire: [u8; HANDLE_BYTES],
     terminal_cancel: [u8; HANDLE_BYTES],
     opened_at: Instant,
-    deadline: Instant,
     generation: u64,
     predecessor_handle: [u8; HANDLE_BYTES],
     predecessor_acknowledgement: [u8; HANDLE_BYTES],
     predecessor_request_retire: [u8; HANDLE_BYTES],
     predecessor_terminal_cancel: [u8; HANDLE_BYTES],
-    predecessor_deadline: Instant,
     predecessor_generation: u64,
     predecessor_published: Option<Arc<AcceptedLogicalPrefix>>,
     predecessor_response: Option<Arc<RoundResponsePayload>>,
@@ -1926,13 +1699,11 @@ impl ExactStageGuard {
             request_retire: preparing.request_retire,
             terminal_cancel: preparing.terminal_cancel,
             opened_at: preparing.opened_at,
-            deadline: preparing.deadline,
             generation: preparing.generation,
             predecessor_handle: staging.predecessor.value.handle,
             predecessor_acknowledgement: staging.predecessor.value.acknowledgement,
             predecessor_request_retire: staging.predecessor.value.request_retire,
             predecessor_terminal_cancel: staging.predecessor.value.terminal_cancel,
-            predecessor_deadline: staging.predecessor.value.deadline,
             predecessor_generation: staging.predecessor.value.generation,
             predecessor_published: Some(Arc::clone(&staging.predecessor.published)),
             predecessor_response: Some(Arc::clone(&staging.predecessor.value.response)),
@@ -1980,7 +1751,6 @@ impl Drop for ExactStageGuard {
                     && preparing.request_retire == self.request_retire
                     && preparing.terminal_cancel == self.terminal_cancel
                     && preparing.opened_at == self.opened_at
-                    && preparing.deadline == self.deadline
                     && preparing.generation == self.generation);
             let exact_closing = matches!(&staging.phase, RoundStagePhase::Closing(closing)
                 if closing.scan == self.scan
@@ -1992,7 +1762,6 @@ impl Drop for ExactStageGuard {
                 || staging.predecessor.value.acknowledgement != self.predecessor_acknowledgement
                 || staging.predecessor.value.request_retire != self.predecessor_request_retire
                 || staging.predecessor.value.terminal_cancel != self.predecessor_terminal_cancel
-                || staging.predecessor.value.deadline != self.predecessor_deadline
                 || staging.predecessor.value.generation != self.predecessor_generation
                 || !self
                     .predecessor_published
@@ -2035,7 +1804,7 @@ impl Drop for ExactStageGuard {
                                     .is_some_and(|selected| Arc::ptr_eq(selected, identity))
                         })
                 });
-            if !current || staging.predecessor.value.lifetime.is_expired() {
+            if !current {
                 let retirement = retire_for_lifecycle(&mut viewing, &mut session)
                     .ok()
                     .flatten()?;
@@ -2183,21 +1952,12 @@ impl ActiveRoundSession {
 
 impl RoundSession {
     fn is_expired(&self, now: Instant) -> bool {
-        match self {
-            Self::Active(active) => match &active.phase {
-                ActiveRoundPhase::Approving(value) => value.deadline <= now,
-                ActiveRoundPhase::Authorizing(value) => value.deadline <= now,
-                ActiveRoundPhase::Signing(value) => value.deadline <= now,
-                ActiveRoundPhase::Preparing(value) => value.lifetime.is_expired(),
-                ActiveRoundPhase::Reviewing(value) => value.lifetime.is_expired(),
-            },
-            Self::Staging(staging) => {
-                (stage_requires_live_predecessor(staging)
-                    && staging.predecessor.value.lifetime.is_expired())
-                    || staging_lifetime(staging).is_expired()
-            }
-            _ => self.lifetime().is_expired(),
-        }
+        matches!(self, Self::Active(active) if match &active.phase {
+            ActiveRoundPhase::Approving(value) => value.deadline <= now,
+            ActiveRoundPhase::Authorizing(value) => value.deadline <= now,
+            ActiveRoundPhase::Signing(value) => value.deadline <= now,
+            ActiveRoundPhase::Preparing(_) | ActiveRoundPhase::Reviewing(_) => false,
+        })
     }
 
     fn request_retire(&self) -> [u8; HANDLE_BYTES] {
@@ -2322,26 +2082,6 @@ impl RoundSession {
             }
             Self::Staging(_) => false,
             Self::Responded(_) => false,
-        }
-    }
-
-    fn lifetime(&self) -> qr_lifetime::QrLifetime {
-        match self {
-            Self::Intake(intake) => match &intake.phase {
-                RoundIntakePhase::Collecting(value) => value.context.lifetime,
-                RoundIntakePhase::Receiving(value) => value.lifetime,
-                RoundIntakePhase::AwaitingCameraStop(value)
-                | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.lifetime,
-            },
-            Self::Staging(staging) => staging_lifetime(staging),
-            Self::Active(active) => match &active.phase {
-                ActiveRoundPhase::Preparing(value) => value.lifetime,
-                ActiveRoundPhase::Reviewing(value) => value.lifetime,
-                ActiveRoundPhase::Approving(value) => value.lifetime,
-                ActiveRoundPhase::Authorizing(value) => value.lifetime,
-                ActiveRoundPhase::Signing(value) => value.lifetime,
-            },
-            Self::Responded(value) => value.value.lifetime,
         }
     }
 }

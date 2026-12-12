@@ -1116,7 +1116,7 @@ fn cancelling_at_each_step_leaves_nothing_behind() {
     let reviewed = review(&request).unwrap();
     let cancelled = reviewed.approve().unwrap();
     assert_eq!(
-        crate::vault_round_rollback(cancelled).status,
+        crate::vault_round_rollback(cancelled),
         VaultNativeStatus::Ok
     );
     let lease = reviewed.approve().unwrap();
@@ -1126,28 +1126,20 @@ fn cancelling_at_each_step_leaves_nothing_behind() {
 }
 
 #[test]
-fn an_expired_review_is_retired() {
+fn a_cancelled_pq_review_is_retired() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
     enable(true);
     let reviewed = review(&request(0x51, &unsigned())).unwrap();
     let (_, binding) = reviewed.shown().unwrap();
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("round owner")
-        };
-        let RoundSession::Active(active) = round.as_mut() else {
-            panic!("active round")
-        };
-        let ActiveRoundPhase::Reviewing(value) = &mut active.phase else {
-            panic!("review")
-        };
-        value.lifetime.set_deadline_for_test(Instant::now());
-    }
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+
     assert_eq!(
         reviewed.approve_observed(&binding).err(),
-        Some(VaultNativeStatus::Expired)
+        Some(VaultNativeStatus::InvalidHandle)
     );
     assert!(reviewed.shown().is_err());
 }

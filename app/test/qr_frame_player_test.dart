@@ -14,8 +14,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/design_capture.dart';
 import 'support/vault_icon_finders.dart';
 
-import 'package:vizor_vault/core/design/theme/tokens.dart';
-
 List<QrFrame> _frames(int count) => List.generate(
   count,
   (_) => QrFrame.fromNative({'size': 21, 'modules': '0' * (21 * 21)}),
@@ -48,18 +46,6 @@ Widget _host(
           ),
         ],
       ),
-    ),
-  ),
-);
-
-Widget _pillHost(Brightness brightness, {double scale = 1}) => MaterialApp(
-  theme: buildAppTheme(brightness),
-  themeAnimationDuration: Duration.zero,
-  home: MediaQuery.withClampedTextScaling(
-    minScaleFactor: scale,
-    maxScaleFactor: scale,
-    child: const Scaffold(
-      body: Center(child: QrTimeLeftPill(remaining: Duration(seconds: 125))),
     ),
   ),
 );
@@ -279,35 +265,6 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
-  testWidgets('timed QR caption wraps at full scale in a narrow pill', (
-    tester,
-  ) async {
-    final semantics = tester.ensureSemantics();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: MediaQuery(
-          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
-          child: const Center(
-            child: SizedBox(
-              width: 200,
-              child: QrTimeLeftPill(remaining: Duration(seconds: 119)),
-            ),
-          ),
-        ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-    final caption = find.text('Closes in 1:59');
-    expect(caption, findsOneWidget);
-    expect(tester.getSize(caption).height, greaterThan(32));
-    expect(tester.getSize(caption).width, lessThanOrEqualTo(162));
-    expect(
-      tester.getSemantics(find.byKey(const ValueKey('qr-time-left'))).value,
-      'Closes in 1:59',
-    );
-    semantics.dispose();
-  });
 
   testWidgets('account frame accessibility bounds match the visible QR plate', (
     tester,
@@ -392,41 +349,6 @@ void main() {
   );
 
   setUpAll(loadCaptureFonts);
-
-  testWidgets('time-left pill uses a flat surface and readable type', (
-    tester,
-  ) async {
-    for (final (brightness, card, heading) in [
-      (Brightness.light, VaultColors.light.surface, VaultColors.light.ink),
-      (Brightness.dark, VaultColors.dark.surface, VaultColors.dark.ink),
-    ]) {
-      await tester.pumpWidget(_pillHost(brightness));
-
-      final pill = find.byKey(const ValueKey('qr-time-left'));
-      final decoration = tester.widget<DecoratedBox>(
-        find.descendant(of: pill, matching: find.byType(DecoratedBox)),
-      );
-      final box = decoration.decoration as BoxDecoration;
-      final label = tester.widget<Text>(find.text('Closes in 2:05'));
-      final clock = tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.clock));
-
-      expect(tester.getSize(pill).height, 32);
-      expect(box.color, card);
-      expect(box.border, isNull);
-      expect(box.boxShadow, isNull);
-      expect(label.style?.fontSize, 17);
-      expect(label.style?.fontWeight, FontWeight.w500);
-      expect(label.style?.color, heading);
-      expect(clock.color, heading);
-    }
-
-    await tester.pumpWidget(_pillHost(Brightness.light, scale: 2));
-    expect(
-      tester.getSize(find.byKey(const ValueKey('qr-time-left'))).height,
-      greaterThan(32),
-    );
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets(
     'animated QR image keeps an exact frame label separate from text',

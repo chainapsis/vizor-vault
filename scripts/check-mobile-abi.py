@@ -135,23 +135,20 @@ class ContextStateResult(ctypes.Structure):
                 ("generation", ctypes.c_uint64)]
 
 
-class QrLifetimeLeaseResult(ctypes.Structure):
+class RoundLeaseResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("lease", Token),
-                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+                ("action_remaining_ms", ctypes.c_uint32)]
 
 
 class RoundScanResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("scan", Token),
                 ("unique_fragments", ctypes.c_uint32),
                 ("expected_fragments", ctypes.c_uint32),
-                ("lifetime_kind", ctypes.c_uint32),
-                ("remaining_ms", ctypes.c_uint32),
                 ("frame_state", ctypes.c_uint32)]
 
 
 class RoundHiddenResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("hidden", Token),
-                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+    _fields_ = [("status", ctypes.c_uint32), ("hidden", Token),]
 
 
 class RoundResponseHandle(ctypes.Structure):
@@ -161,26 +158,22 @@ class RoundResponseHandle(ctypes.Structure):
 class RoundHiddenAckResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
                 ("review", Token), ("request_retire", Token), ("terminal_cancel", Token),
-                ("response", RoundResponseHandle), ("lifetime_kind", ctypes.c_uint32),
-                ("remaining_ms", ctypes.c_uint32)]
+                ("response", RoundResponseHandle),]
 
 
 class RoundReviewResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("review", Token),
-                ("review_binding", ctypes.c_uint8 * 32), ("review_json", Buffer),
-                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+                ("review_binding", ctypes.c_uint8 * 32), ("review_json", Buffer),]
 
 
 class RoundResponseResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("response", RoundResponseHandle),
-                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+    _fields_ = [("status", ctypes.c_uint32), ("response", RoundResponseHandle),]
 
 
 class RoundFrameResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("modules", Buffer),
                 ("index", ctypes.c_uint32), ("frame_count", ctypes.c_uint32),
-                ("side", ctypes.c_uint32), ("lifetime_kind", ctypes.c_uint32),
-                ("remaining_ms", ctypes.c_uint32)]
+                ("side", ctypes.c_uint32),]
 
 
 class PhraseBeginResult(ctypes.Structure):
@@ -285,8 +278,7 @@ def authorize_public_testnet_fixture(library):
 
 
 class DisplayResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("display", Buffer),
-                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+    _fields_ = [("status", ctypes.c_uint32), ("display", Buffer),]
 
 
 def main():
@@ -350,17 +342,18 @@ def main():
     library.vault_custody_export_begin.argtypes = [
         ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
-    library.vault_custody_export_begin.restype = QrLifetimeLeaseResult
-    assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
-    assert QrLifetimeLeaseResult.lifetime_kind.offset == 36
-    assert ctypes.sizeof(RoundScanResult) == 56
-    assert RoundScanResult.frame_state.offset == 52
+    library.vault_custody_export_begin.restype = LeaseResult
+    assert ctypes.sizeof(LeaseResult) == 36
+    assert ctypes.sizeof(RoundLeaseResult) == 40
+    assert RoundLeaseResult.action_remaining_ms.offset == 36
+    assert ctypes.sizeof(RoundScanResult) == 48
+    assert RoundScanResult.frame_state.offset == 44
     library.vault_unified_scan_begin.argtypes = []
-    library.vault_unified_scan_begin.restype = QrLifetimeLeaseResult
+    library.vault_unified_scan_begin.restype = LeaseResult
     library.vault_unified_scan_adopt_address.argtypes = [
         Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
-    library.vault_unified_scan_adopt_address.restype = QrLifetimeLeaseResult
+    library.vault_unified_scan_adopt_address.restype = LeaseResult
     library.vault_unified_scan_adopt_round.argtypes = [
         Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
@@ -415,7 +408,7 @@ def main():
     assert ctypes.sizeof(NetworkSwitchResult) == 40
     assert NetworkSwitchResult.requires_read.offset == 36
     library.vault_address_scan_begin.argtypes = []
-    library.vault_address_scan_begin.restype = QrLifetimeLeaseResult
+    library.vault_address_scan_begin.restype = LeaseResult
     pointer = ctypes.POINTER(ctypes.c_uint8)
     round_functions = {
         "vault_custody_round_scan_begin": ([], RoundScanResult),
@@ -424,7 +417,7 @@ def main():
         "vault_round_acknowledge_hidden": ([Token], RoundHiddenAckResult),
         "vault_round_cancel_intake": ([Token], ctypes.c_uint32),
         "vault_custody_round_review": ([Token], RoundReviewResult),
-        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], RoundLeaseResult),
         "vault_custody_round_finish": ([Token, pointer, ctypes.c_size_t], RoundResponseResult),
         "vault_round_redisplay": ([RoundResponseHandle], DisplayResult),
         "vault_round_response_frame": ([RoundResponseHandle, ctypes.c_uint32], RoundFrameResult),
@@ -665,7 +658,6 @@ def main():
     rejected_round = library.vault_unified_scan_adopt_round(neutral.lease, None, 1)
     assert rejected_round.status == 1 and not any(rejected_round.scan.bytes)
     assert rejected_round.unique_fragments == rejected_round.expected_fragments == 0
-    assert rejected_round.lifetime_kind == rejected_round.remaining_ms == 0
     assert rejected_round.frame_state == 0
     assert library.vault_native_cancel_handle(neutral.lease) == 0
 
@@ -775,7 +767,6 @@ def main():
     def export_once():
         reserved = secret_call(library.vault_custody_export_begin, export_intent, 1)
         assert reserved.status == 0 and bytes(reserved.lease.bytes) != bytes(32)
-        assert (reserved.lifetime_kind, reserved.remaining_ms) == (2, 0)
         try:
             assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
             selected_session = wallet_call(15)
@@ -930,9 +921,10 @@ def main():
         wrong = bytearray(binding)
         wrong[0] ^= 1
         denied = secret_call(library.vault_round_approve, wrong, active.review)
-        assert denied.status == 3 and not any(denied.lease.bytes)
+        assert denied.status == 3 and not any(denied.lease.bytes) and denied.action_remaining_ms == 0
         approved = secret_call(library.vault_round_approve, binding, active.review)
         assert approved.status == 0 and any(approved.lease.bytes)
+        assert 0 < approved.action_remaining_ms <= 120_000
         assert library.vault_custody_round_scan_begin().status == 4
         wrong_lease = Token.from_buffer_copy(approved.lease)
         wrong_lease.bytes[0] ^= 1

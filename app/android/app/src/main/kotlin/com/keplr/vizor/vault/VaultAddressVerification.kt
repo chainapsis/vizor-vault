@@ -159,9 +159,9 @@ internal class AndroidVaultAddressScan(
     private val work: PrivateWork,
     private val rootWork: (String) -> PrivateWorkRegistration?,
 ) {
-    data class Adoption(val handle: String, val lifetime: AndroidQrLifetime)
+    data class Adoption(val handle: String)
     private enum class Phase { PREPARING, SCANNING, COMPLETING, STOPPING_CAMERA, CANDIDATE, AUTHORIZING, PRESENTING, RETIRING }
-    private class Operation(val id: String, val lifetime: AndroidQrLifetime, val network: Int, val ticket: Long?,
+    private class Operation(val id: String, val network: Int, val ticket: Long?,
         val parentWork: PrivateWorkRegistration? = null) {
         @Volatile var phase = Phase.PREPARING
         var handle: ByteArray? = null
@@ -191,10 +191,10 @@ internal class AndroidVaultAddressScan(
             val parent = rootWork(id)
             if (parent != null && (parent.kind != RustPrivateWork.ADDRESS_SCAN || !parent.live))
                 throw VaultFailure(VaultFailureCode.CANCELLED)
-            val begun = consumeQrLifetimeLeasePacket(beginNative(), scheduler.now())
+            val begun = consumeNativeLeasePacket(beginNative())
             val network = selectedNetwork()
             if (network !in 1..2) throw VaultFailure(VaultFailureCode.NATIVE)
-            val admitted = Operation(id, begun.lifetime, network, if (parent == null) work.begin() else null, parent)
+            val admitted = Operation(id, network, if (parent == null) work.begin() else null, parent)
             current = admitted; operation = admitted; admitted.handle = begun.lease
             admitted.hex = admitted.handle!!.joinToString("") { "%02x".format(it) }
             activeFailure(admitted)?.let { throw VaultFailure(it) }
@@ -204,7 +204,7 @@ internal class AndroidVaultAddressScan(
             }
             activeFailure(admitted)?.let { throw VaultFailure(it) }
             admitted.phase = Phase.SCANNING
-            if (runCatching { completion(Result.success(Adoption(admitted.hex!!, admitted.lifetime))) }.isFailure) retire(admitted, VaultFailureCode.NATIVE)
+            if (runCatching { completion(Result.success(Adoption(admitted.hex!!))) }.isFailure) retire(admitted, VaultFailureCode.NATIVE)
         } catch (failure: Exception) {
             if (current?.handle == null && failure !is VaultBeginRejection) work.fault()
             val code = if (failure is VaultBeginRejection) failure.code else (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
@@ -218,9 +218,9 @@ internal class AndroidVaultAddressScan(
     fun presentationReady(id: String, handle: String) = operation?.let {
         it.id == id && it.hex == handle && it.phase == Phase.PRESENTING && it.result != null && activeFailure(it) == null
     } == true
-    fun cameraLifetime(handle: String) = operation?.takeIf { it.hex == handle }?.lifetime
+    fun ownsCamera(handle: String) = operation?.hex == handle
 
-    fun adoptCandidate(id: String, lease: AndroidQrLifetimeLease, candidate: ByteArray,
+    fun adoptCandidate(id: String, lease: NativeLease, candidate: ByteArray,
         stopped: UnifiedStoppedTransfer, network: Int, parentWork: PrivateWorkRegistration): Result<Adoption> = runCatching {
         scheduler.requireMain()
         if (hasCleanupFault || hasOwner || network !in 1..2 || selectedNetwork() != network ||
@@ -228,13 +228,13 @@ internal class AndroidVaultAddressScan(
             if (runCatching { cancelNative(lease.lease) }.getOrNull() !in setOf(0, 2, 5)) work.fault()
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
-        val current = Operation(id, lease.lifetime, network, null, parentWork)
+        val current = Operation(id, network, null, parentWork)
         current.handle = lease.lease.copyOf(); current.hex = current.handle!!.joinToString("") { "%02x".format(it) }
         current.candidate = candidate.copyOf(); operation = current
         try {
             stopped.claim(current.hex!!); activeFailure(current)?.let { throw VaultFailure(it) }
             current.phase = Phase.CANDIDATE
-            Adoption(current.hex!!, current.lifetime)
+            Adoption(current.hex!!)
         } catch (failure: Exception) {
             retire(current, (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE); throw failure
         }
@@ -285,7 +285,7 @@ internal class AndroidVaultAddressScan(
         current.completion = completion; activeFailure(current)?.let { retire(current, it); return }
         current.phase = Phase.AUTHORIZING
         try {
-            val deadline = current.lifetime.protectedActionDeadline(scheduler.now())
+            val deadline = protectedActionDeadline(scheduler.now())
             if (deadline == null) { retire(current, VaultFailureCode.EXPIRED); return }
             coordinator.verifyAddress(current.handle!!, current.candidate!!, current.network, deadline) { verified ->
                 if (operation !== current || current.phase != Phase.AUTHORIZING) return@verifyAddress
@@ -327,13 +327,12 @@ internal class AndroidVaultAddressScan(
         current.ticket != null && work.retirement(current.ticket) != PrivateWorkRetirement.LIVE ->
             if (work.faulted) VaultFailureCode.STORAGE else VaultFailureCode.CANCELLED
         !foreground() -> VaultFailureCode.CANCELLED
-        current.lifetime.failure(scheduler.now()) != null -> VaultFailureCode.EXPIRED
         else -> null
     }
 
     private fun retire(current: Operation, reason: VaultFailureCode, userCancelled: Boolean = false) {
         if (operation !== current) return
-        val userCancellation = userCancelled && !hasCleanupFault && current.lifetime.failure(scheduler.now()) == null
+        val userCancellation = userCancelled && !hasCleanupFault
         if (current.phase == Phase.RETIRING) { if (!userCancellation) protect(); return }
         current.phase = Phase.RETIRING; if (reason == VaultFailureCode.STORAGE) work.fault()
         current.result?.close(); current.result = null

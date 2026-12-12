@@ -28,9 +28,9 @@ class MainActivityAddressCaptureClosureTest {
         assertTrue(fault.protections > 0)
         val interrupted = Fixture(); interrupted.addresses.interrupt()
         assertEquals(listOf(false), interrupted.revocations)
-        val expired = Fixture(timed = true); expired.scheduler.clock += 1_000
-        expired.addresses.cancelAndDrain(expired.id, userCancelled = true) {}
-        assertEquals(listOf(false), expired.revocations)
+        val retained = Fixture(); retained.scheduler.clock += 120_001
+        retained.addresses.cancelAndDrain(retained.id, userCancelled = true) {}
+        assertEquals(listOf(true), retained.revocations)
     }
 
     @Test fun transientPauseStillDiscardsAStandaloneAddressScan() {
@@ -48,7 +48,7 @@ class MainActivityAddressCaptureClosureTest {
             } as VaultNativeSessions, { root }, {})
         val revocations = mutableListOf<Boolean>()
         val addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { false },
-            { java.nio.ByteBuffer.allocate(44).putInt(0).put(ByteArray(32) { 3 }).putInt(2).putInt(0).array() },
+            { java.nio.ByteBuffer.allocate(36).putInt(0).put(ByteArray(32) { 3 }).array() },
             { error("No candidate") }, { true }, {}, { 0 }, { _, cancelled -> revocations.add(cancelled) },
             {}, { 2 }, TestPrivateWork(), { root.privateWork })
         for ((name, value) in listOf("nativeVault\$delegate" to vault, "addressScans\$delegate" to addresses)) {
@@ -74,7 +74,7 @@ class MainActivityAddressCaptureClosureTest {
         override fun error(code: String, message: String?, details: Any?) { error = code }
         override fun notImplemented() = fail("Unexpected method")
     }
-    private class Fixture(val timed: Boolean = false) {
+    private class Fixture {
         val id = "12".repeat(32); val source = "23".repeat(32); val selected = "34".repeat(32)
         val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val use = owner.acquireUse()
@@ -114,7 +114,7 @@ class MainActivityAddressCaptureClosureTest {
             addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },
                 { error("No new scan") }, { addressClassification() }, { false }, { registry.clearHandle(it)?.invoke() },
                 { nativeCancelStatus }, { _, userCancelled -> revocations.add(userCancelled) }, { protections++ }, { 2 }, TestPrivateWork(), { _ -> null })
-            val lease = AndroidQrLifetimeLease(ByteArray(32) { 0x34 }, if (timed) AndroidQrLifetime.Timed(scheduler.now() + 100) else AndroidQrLifetime.Untimed)
+            val lease = NativeLease(ByteArray(32) { 0x34 })
             try {
                 addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),
                     UnifiedCaptureStop(source, physical).transfer(physical), 2,

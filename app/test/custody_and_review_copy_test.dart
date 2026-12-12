@@ -49,10 +49,7 @@ void main() {
       AppCopy.message(AppMessage.phraseUnavailable),
       'Your secret passphrase can’t be shown from this installation. Restore using your secret passphrase.',
     );
-    expect(
-      ScreenCopy.signedResponseExpiredBody,
-      'This response is no longer available on this phone. Start a new request in Vizor Wallet.',
-    );
+
     expect(
       ScreenCopy.wrongNetworkCause,
       'This request uses a different network. Use the same network as this vault in Vizor Wallet, then scan again.',

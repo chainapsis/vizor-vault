@@ -288,7 +288,7 @@ then the existing fixed-capacity sensitive writer. Round-response encoding,
 including generic message dispatch, preserves a zeroizing output owner;
 plain-`Vec` escape APIs must not export key-bearing responses. UR payload,
 returned fragment text, renderer inputs and matrices each have their own
-cleanup owner under the existing response lifetime/retirement/ACK rules.
+cleanup owner under the response owner-retirement and hidden-ACK rules.
 
 Only the existing approved QR matrix may cross into Dart as display data. It
 intentionally encodes recoverable proving and viewing authority; raw proof keys, CBOR or
@@ -307,11 +307,10 @@ trial-decrypt that scope's incoming Sapling notes and detect their spends.
 The account QR already discloses the full DFVK, so this is not an additional
 capability; the disclosure now occurs at every approved Sapling signing rather
 than only at pairing. A Sapling response QR needs the same viewing warning as
-the account QR. Its existing captured display-lifetime policy and concealment
-rules stay unchanged: untimed when automatic QR closing is OFF (the default),
-or the original 120-second request deadline when ON. Signing and protected
-access retain their separate finite budgets. This field introduces no timer
-extension or Sapling-specific lifetime override.
+the account QR. Display stays open until its exact owner exits or is revoked;
+elapsed display time does not close it. Concealment and hidden acknowledgements
+still apply. Signing and protected access retain their separate finite budgets.
+This field introduces no timer extension or Sapling-specific display policy.
 
 **Capacity.** With the native response's nine current fields, one entry adds
 exactly 70 canonical bytes; two add 138 (key 11, list and entry headers, scope

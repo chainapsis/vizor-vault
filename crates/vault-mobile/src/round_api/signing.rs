@@ -115,9 +115,7 @@ fn prepare_round(
     let fresh_terminal = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let request_identity = RoundRequestIdentity::from_request(&request)?;
     let opened_at = Instant::now();
-    let fresh_expires_at = deadline(opened_at)?;
-    let fresh_lifetime = qr_lifetime::QrLifetime::capture_at(opened_at, SESSION_TIMEOUT)?;
-    let (generation, terminal_cancel, claim, prior, lifetime, expires_at) = {
+    let (generation, terminal_cancel, claim, prior) = {
         let mut viewing = viewing_api::healthy_lock()?;
         if viewing.round.closing.is_some() {
             return Err(VaultNativeStatus::Pending);
@@ -135,7 +133,7 @@ fn prepare_round(
         if !session.is_idle() {
             return Err(VaultNativeStatus::Pending);
         }
-        let (lineage, prior, lifetime) = match mode {
+        let (lineage, prior) = match mode {
             PrepareMode::RoundZero => {
                 if viewing.round.accepted.is_some() {
                     return Err(VaultNativeStatus::Pending);
@@ -153,7 +151,7 @@ fn prepare_round(
                 if request_identity.expected_prefix.is_some() {
                     return Err(VaultNativeStatus::BindingMismatch);
                 }
-                (ActiveLineage::RoundZero, None, fresh_lifetime)
+                (ActiveLineage::RoundZero, None)
             }
             PrepareMode::Continuation => {
                 let accepted = viewing
@@ -207,11 +205,9 @@ fn prepare_round(
                             .continuation()
                             .ok_or(VaultNativeStatus::BindingMismatch)?,
                     ),
-                    accepted.lifetime,
                 )
             }
         };
-        let expires_at = lifetime.deadline().unwrap_or(fresh_expires_at);
         let terminal_cancel = lineage.terminal_cancel(fresh_terminal);
         let claim = arm_worker(&mut viewing, Arc::clone(&identity), None)?;
         session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
@@ -222,21 +218,12 @@ fn prepare_round(
                 terminal_cancel,
                 request: request_identity,
                 opened_at,
-                deadline: expires_at,
-                lifetime,
                 generation,
                 intake_scan: None,
                 intake_progress: RoundScanProgress::default(),
             }),
         })));
-        (
-            generation,
-            terminal_cancel,
-            claim,
-            prior,
-            lifetime,
-            expires_at,
-        )
+        (generation, terminal_cancel, claim, prior)
     };
     complete_preparation(
         PreparationWork {
@@ -248,8 +235,6 @@ fn prepare_round(
             request_retire,
             terminal_cancel,
             opened_at,
-            expires_at,
-            lifetime,
             generation,
             prior,
             intake_scan: None,
@@ -267,8 +252,6 @@ pub(super) struct PreparationWork {
     pub(super) request_retire: [u8; HANDLE_BYTES],
     pub(super) terminal_cancel: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
-    pub(super) expires_at: Instant,
-    pub(super) lifetime: qr_lifetime::QrLifetime,
     pub(super) generation: u64,
     pub(super) prior: Option<Arc<ComputedSigningPrefix>>,
     pub(super) intake_scan: Option<[u8; HANDLE_BYTES]>,
@@ -461,8 +444,6 @@ pub(super) fn complete_preparation(
         request_retire,
         terminal_cancel,
         opened_at,
-        expires_at,
-        lifetime,
         generation,
         prior,
         intake_scan,
@@ -475,9 +456,8 @@ pub(super) fn complete_preparation(
     } = review_request(identity, request, policy, limits, prior, request_identity)?;
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
-    let begin_remaining_ms = {
+    {
         let viewing = viewing_api::healthy_lock()?;
-        not_expired_lifetime(lifetime)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -498,8 +478,6 @@ pub(super) fn complete_preparation(
             || current.request != request_identity
             || current.generation != generation
             || current.opened_at != opened_at
-            || current.deadline != expires_at
-            || current.lifetime != lifetime
             || current.intake_scan != intake_scan
         {
             return Err(VaultNativeStatus::ViewingStale);
@@ -509,13 +487,11 @@ pub(super) fn complete_preparation(
             request_retire,
             terminal_cancel,
             opened_at,
-            lifetime,
             generation,
             binding,
             prepared,
             review,
         }));
-        lifetime.remaining_ms()
     };
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_REPLY_PAUSE);
@@ -526,8 +502,6 @@ pub(super) fn complete_preparation(
         review: RoundReviewHandle(handle),
         request_retire: RoundRequestRetireToken(request_retire),
         terminal_cancel: RoundTerminalCancelToken(terminal_cancel),
-        lifetime_kind: lifetime.kind(),
-        remaining_ms: begin_remaining_ms,
     })
 }
 
@@ -548,8 +522,6 @@ pub(super) fn complete_staged_preparation(
         request_retire,
         terminal_cancel,
         opened_at,
-        expires_at,
-        lifetime,
         generation,
         prior,
         intake_scan,
@@ -574,7 +546,7 @@ pub(super) fn complete_staged_preparation(
     } = review_request(identity, request, policy, limits, prior, request_identity)?;
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
-    let (effective_lifetime, predecessor, retired_accepted) = {
+    let (predecessor, retired_accepted) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let selected = viewing_api::selected_identity(&viewing)
             .ok_or(VaultNativeStatus::ViewingUnavailable)?;
@@ -600,8 +572,6 @@ pub(super) fn complete_staged_preparation(
             || current.request != request_identity
             || current.generation != generation
             || current.opened_at != opened_at
-            || current.deadline != expires_at
-            || current.lifetime != lifetime
             || current.intake_scan != intake_scan
         {
             return Err(VaultNativeStatus::ViewingStale);
@@ -619,19 +589,6 @@ pub(super) fn complete_staged_preparation(
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let effective_lifetime = match classification {
-            RoundRequestClassification::Successor => {
-                not_expired_lifetime(staging.predecessor.value.lifetime)?;
-                not_expired_lifetime(lifetime)?;
-                if lifetime != staging.predecessor.value.lifetime {
-                    return Err(VaultNativeStatus::ViewingStale);
-                }
-                staging.predecessor.value.lifetime
-            }
-            RoundRequestClassification::Replacement => staging.fresh_lifetime,
-            _ => unreachable!(),
-        };
-        not_expired_lifetime(effective_lifetime)?;
         let origin =
             viewing_api::selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?;
         if classification == RoundRequestClassification::Successor {
@@ -690,14 +647,13 @@ pub(super) fn complete_staged_preparation(
                 request_retire,
                 terminal_cancel,
                 opened_at,
-                lifetime: effective_lifetime,
                 generation,
                 binding,
                 prepared,
                 review,
             })),
         })));
-        (effective_lifetime, predecessor, retired_accepted)
+        (predecessor, retired_accepted)
     };
     #[cfg(test)]
     pause_cleanup_once_for_test(&PUBLICATION_RETIREMENT_DROP_PAUSE);
@@ -710,8 +666,6 @@ pub(super) fn complete_staged_preparation(
         review: RoundReviewHandle(handle),
         request_retire: RoundRequestRetireToken(request_retire),
         terminal_cancel: RoundTerminalCancelToken(terminal_cancel),
-        lifetime_kind: effective_lifetime.kind(),
-        remaining_ms: effective_lifetime.remaining_ms(),
     })
 }
 
@@ -741,18 +695,14 @@ pub fn review(handle: RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNat
     if value.handle != handle.0 {
         return Err(VaultNativeStatus::InvalidHandle);
     }
-    not_expired_lifetime(value.lifetime)?;
     if value.generation != viewing.generation {
         return Err(VaultNativeStatus::ViewingStale);
     }
     let data = Arc::clone(&value.review);
-    let remaining_ms = value.lifetime.remaining_ms();
     let claim = arm_worker(&mut viewing, identity, None)?;
     Ok(RoundReviewSnapshot {
         data: Some(data),
         claim: Some(claim),
-        lifetime_kind: value.lifetime.kind(),
-        remaining_ms,
     })
 }
 
@@ -791,12 +741,11 @@ pub fn approve(
             return Err(VaultNativeStatus::BindingMismatch);
         }
         value.binding.experimental.check()?;
-        not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let claim = arm_worker(&mut viewing, identity, None)?;
-        let action_deadline = value.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?;
+        let action_deadline = protected_action_deadline()?;
         let replacement = RoundApproving {
             reservation,
             handle: value.handle,
@@ -804,7 +753,6 @@ pub fn approve(
             terminal_cancel: value.terminal_cancel,
             opened_at: value.opened_at,
             deadline: action_deadline,
-            lifetime: value.lifetime,
             generation: value.generation,
             binding: value.binding,
         };
@@ -824,7 +772,6 @@ pub fn approve(
                 action_deadline,
                 value.generation,
                 value.binding,
-                value.lifetime,
             ),
             value.review,
             claim,
@@ -875,7 +822,6 @@ pub fn approve(
             terminal_cancel: marker.2,
             opened_at: marker.3,
             deadline: marker.4,
-            lifetime: marker.7,
             generation: marker.5,
             binding: marker.6,
             operation,
@@ -891,12 +837,11 @@ pub fn approve(
     lease.copy_into(&mut exported);
     Ok(RoundApproveResult {
         lease: RoundLease(exported),
-        lifetime_kind: qr_lifetime::QR_LIFETIME_TIMED,
-        remaining_ms,
+        action_remaining_ms: remaining_ms,
     })
 }
 
-pub fn rollback_authorization(lease: RoundLease) -> Result<(u32, u32), VaultNativeStatus> {
+pub fn rollback_authorization(lease: RoundLease) -> Result<(), VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
@@ -920,7 +865,6 @@ pub fn rollback_authorization(lease: RoundLease) -> Result<(u32, u32), VaultNati
     if *value.lease != *lease.0 {
         return Err(VaultNativeStatus::InvalidLease);
     }
-    not_expired_lifetime(value.lifetime)?;
     if value.generation != viewing.generation {
         return Err(VaultNativeStatus::ViewingStale);
     }
@@ -931,7 +875,6 @@ pub fn rollback_authorization(lease: RoundLease) -> Result<(u32, u32), VaultNati
         terminal_cancel: value.terminal_cancel,
         opened_at: value.opened_at,
         deadline: value.deadline,
-        lifetime: value.lifetime,
         generation: value.generation,
         binding: value.binding,
     };
@@ -941,19 +884,17 @@ pub fn rollback_authorization(lease: RoundLease) -> Result<(u32, u32), VaultNati
         unreachable!()
     };
     let value = *value;
-    let lifetime = value.lifetime;
     round.phase = ActiveRoundPhase::Reviewing(Box::new(RoundReviewing {
         handle: value.handle,
         request_retire: value.request_retire,
         terminal_cancel: value.terminal_cancel,
         opened_at: value.opened_at,
-        lifetime,
         generation: value.generation,
         binding: value.binding,
         prepared: value.operation.into_prepared(),
         review: value.review,
     }));
-    Ok((lifetime.kind(), lifetime.remaining_ms()))
+    Ok(())
 }
 
 pub(crate) fn approve_observed(
@@ -1002,7 +943,6 @@ pub fn finish(
             return Err(VaultNativeStatus::InvalidLease);
         }
         value.binding.experimental.check()?;
-        not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation {
             return Err(VaultNativeStatus::ViewingStale);
         }
@@ -1013,7 +953,6 @@ pub fn finish(
             terminal_cancel: value.terminal_cancel,
             opened_at: value.opened_at,
             deadline: value.deadline,
-            lifetime: value.lifetime,
             generation: value.generation,
             binding: value.binding,
             lease: Zeroizing::new(*value.lease),
@@ -1035,7 +974,6 @@ pub fn finish(
                 value.generation,
                 value.binding,
                 value.expected_geometry,
-                value.lifetime,
             ),
             claim,
         )
@@ -1088,7 +1026,7 @@ pub fn finish(
     });
     #[cfg(test)]
     pause_before_publication_for_test();
-    let remaining_ms = {
+    {
         let mut viewing = viewing_api::healthy_lock()?;
         if !authorization.is_current(&viewing) || viewing.generation != marker.4 {
             return Err(VaultNativeStatus::ViewingStale);
@@ -1131,8 +1069,6 @@ pub fn finish(
                 request_retire: marker.1,
                 terminal_cancel: marker.2,
                 acknowledgement,
-                deadline: marker.3,
-                lifetime: marker.7,
                 generation: marker.4,
                 binding: marker.5,
                 response,
@@ -1146,9 +1082,7 @@ pub fn finish(
             request_retire: marker.1,
             terminal_cancel: marker.2,
             delivery: RoundDeliveryState::AwaitingExplicitAcknowledgement,
-            lifetime: marker.7,
         };
-        let remaining_ms = marker.7.remaining_ms();
         let retired_session =
             std::mem::replace(&mut session.state, SessionState::Round(Box::new(responded)));
         let retired_accepted = viewing.round.accepted.replace(accepted_owner);
@@ -1163,7 +1097,6 @@ pub fn finish(
         #[cfg(test)]
         pause_cleanup_once_for_test(&PUBLICATION_RETIREMENT_DROP_PAUSE);
         drop(retirement);
-        remaining_ms
     };
     #[cfg(test)]
     pause_cleanup_once_for_test(&FINISH_PUBLICATION_PAUSE);
@@ -1176,7 +1109,5 @@ pub fn finish(
             handle: marker.0,
             acknowledgement,
         },
-        lifetime_kind: marker.7.kind(),
-        remaining_ms,
     })
 }

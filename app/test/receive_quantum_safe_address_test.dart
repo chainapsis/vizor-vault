@@ -10,7 +10,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/tokens.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
@@ -111,15 +110,9 @@ Future<_Harness> _open(
   final signer = VaultController(CustodyObservationNative());
   final account = _Account();
   account.onReceiveAddressReveal = () async =>
-      AccountDisplay.fromReceiveAddress(
-        _shieldedReceipt('q'),
-        lifetime: const UntimedQrLifetime(),
-      );
+      AccountDisplay.fromReceiveAddress(_shieldedReceipt('q'));
   account.onQuantumSafeReveal = () async =>
-      AccountDisplay.fromQuantumSafeAddress(
-        _quantumSafeReceipt('p'),
-        lifetime: const UntimedQrLifetime(),
-      );
+      AccountDisplay.fromQuantumSafeAddress(_quantumSafeReceipt('p'));
   final controller = AppController(
     signer,
     passphraseService: PassphraseFake(),
@@ -168,7 +161,6 @@ void main() {
   test('a Quantum-Safe receipt must be a Testnet pqReceiveAddress', () {
     final valid = AccountDisplay.fromQuantumSafeAddress(
       _quantumSafeReceipt('p'),
-      lifetime: const UntimedQrLifetime(),
     );
     expect(valid.quantumSafe, isTrue);
     expect(valid.receiveAddress, _quantumSafe('p'));
@@ -178,7 +170,7 @@ void main() {
       final display = AccountDisplay.fromQuantumSafeAddress({
         ..._quantumSafeReceipt('p'),
         'address': address,
-      }, lifetime: const UntimedQrLifetime());
+      });
       expect(display.receiveAddress, address);
       display.close();
     }
@@ -194,16 +186,13 @@ void main() {
         () => AccountDisplay.fromQuantumSafeAddress({
           ..._quantumSafeReceipt('p'),
           ...mutation,
-        }, lifetime: const UntimedQrLifetime()),
+        }),
         throwsA(isA<NativeFailure>()),
         reason: '$mutation',
       );
     }
     expect(
-      () => AccountDisplay.fromReceiveAddress(
-        _quantumSafeReceipt('p'),
-        lifetime: const UntimedQrLifetime(),
-      ),
+      () => AccountDisplay.fromReceiveAddress(_quantumSafeReceipt('p')),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -211,10 +200,7 @@ void main() {
   test('a Quantum-Safe receipt is refused on Mainnet', () async {
     await _selectNetwork(1);
     expect(
-      () => AccountDisplay.fromQuantumSafeAddress(
-        _quantumSafeReceipt('p'),
-        lifetime: const UntimedQrLifetime(),
-      ),
+      () => AccountDisplay.fromQuantumSafeAddress(_quantumSafeReceipt('p')),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -408,10 +394,7 @@ void main() {
   ) async {
     final h = await _open(tester, enabled: true);
     h.account.onQuantumSafeReveal = () async =>
-        AccountDisplay.fromReceiveAddress(
-          _shieldedReceipt('z'),
-          lifetime: const UntimedQrLifetime(),
-        );
+        AccountDisplay.fromReceiveAddress(_shieldedReceipt('z'));
     await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
     await tester.pumpAndSettle();
     await tester.tap(

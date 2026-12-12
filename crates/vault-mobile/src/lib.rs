@@ -16,7 +16,6 @@ mod one_time_policy;
 mod phrase_api;
 mod pq_transparent_api;
 mod pq_transparent_policy;
-mod qr_lifetime;
 mod round_abi;
 pub mod round_api;
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -39,8 +38,8 @@ pub use export_api::{
     vault_custody_export_begin, vault_custody_export_cancel, vault_custody_export_finish,
 };
 pub use native_api::{
-    VaultNativeDisplayResult, VaultNativeFinishResult, VaultNativeLeaseResult,
-    VaultNativeRollbackResult, VaultNativeStatus, VaultNativeToken, vault_native_cancel_handle,
+    VaultNativeDisplayResult, VaultNativeFinishResult, VaultNativeLeaseResult, VaultNativeStatus,
+    VaultNativeToken, vault_native_cancel_handle,
 };
 pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
@@ -48,7 +47,6 @@ pub use phrase_api::{
 };
 pub use pq_transparent_api::{vault_custody_pq_account_qr, vault_custody_pq_receive_address};
 pub use pq_transparent_policy::vault_pq_transparent_signing_policy_set;
-pub use qr_lifetime::VaultQrLifetimeLeaseResult;
 pub use round_abi::{
     VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
     VaultRoundHiddenAcknowledgeResult, VaultRoundHiddenResult, VaultRoundLeaseResult,
@@ -107,6 +105,23 @@ const MAX_INPUT_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const HANDLE_BYTES: usize = 32;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Each protected action owns a finite budget independently of presentation.
+fn protected_action_deadline() -> Result<Instant, VaultNativeStatus> {
+    #[cfg(test)]
+    let duration = Duration::from_millis(
+        PROTECTED_ACTION_TIMEOUT_MS.load(std::sync::atomic::Ordering::SeqCst),
+    );
+    #[cfg(not(test))]
+    let duration = SESSION_TIMEOUT;
+    Instant::now()
+        .checked_add(duration)
+        .ok_or(VaultNativeStatus::Internal)
+}
+
+#[cfg(test)]
+static PROTECTED_ACTION_TIMEOUT_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(120_000);
 
 use network_api::selected_network;
 pub use network_api::{
@@ -217,7 +232,7 @@ pub(crate) struct ProcessOwnerTestGuard {
 
 #[cfg(test)]
 fn reset_process_owner_for_test() {
-    qr_lifetime::finite_captures_for_test(false);
+    PROTECTED_ACTION_TIMEOUT_MS.store(120_000, std::sync::atomic::Ordering::SeqCst);
     one_time_policy::POLICY.reset_for_test();
     pq_transparent_policy::POLICY.reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
@@ -338,9 +353,7 @@ impl SessionOwner {
                 phrase.stage != phrase_api::PhraseStage::Revealed
                     && now.saturating_duration_since(phrase.opened_at) >= SESSION_TIMEOUT
             }
-            SessionState::Address(address) => address.lifetime.is_expired_at(now),
-            SessionState::UnifiedScan(unified) => unified.lifetime.is_expired_at(now),
-            state if export_api::is_export_state(state) => export_api::is_expired(state, now),
+            SessionState::Address(_) | SessionState::UnifiedScan(_) => false,
             SessionState::Round(_) => false,
             _ => false,
         }

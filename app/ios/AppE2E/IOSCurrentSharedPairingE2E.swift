@@ -66,9 +66,9 @@ enum IOSCanonicalPairedE2E {
       context?.recordRefusal("native_adoption_status")
     }
   }
-  static func recordHiddenAcknowledgement(status: UInt32, outcome: UInt32, remainingMs: UInt32) {
+  static func recordHiddenAcknowledgement(status: UInt32, outcome: UInt32) {
     guard let context, status == UInt32(VAULT_STATUS_EXTERNAL_SAPLING_RECIPIENT) else { return }
-    precondition(outcome == 0 && remainingMs == 0)
+    precondition(outcome == 0)
     context.recordRefusal("native_hidden_acknowledgement_status")
   }
   static func recordReview(_ result: VaultRoundReviewResult) { context?.recordReview(result) }

@@ -545,8 +545,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var beforePairingRender: (() -> Void)?
   var afterPairingRender: (() -> Void)?
   var pairingExportOverride: (() -> VaultNativeFinishResult)?
-  var pairingExportBeginOverride: (() -> VaultQrLifetimeLeaseResult)?
-  var pairingExportRemainingMsOverride: UInt32?
+  var pairingExportBeginOverride: (() -> VaultNativeLeaseResult)?
   var pairingRenderOverride: (() -> VaultNativeDisplayResult)?
   var passphraseBegins = 0
   var passphraseSubmits = 0
@@ -593,14 +592,11 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     viewingInvalidations += 1
     return vault_viewing_invalidate()
   }
-  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultNativeLeaseResult {
     pairingExportBegins.append((kind.rawValue, Data(buffer: intent)))
     var result = pairingExportBeginOverride?()
       ?? vault_custody_export_begin(kind.rawValue, intent.baseAddress, intent.count)
-    if let remainingMs = pairingExportRemainingMsOverride, result.status == 0 {
-      result.lifetime_kind = IOSQrLifetime.timedTag
-      result.remaining_ms = remainingMs
-    }
+
     if result.status == 0 {
       pairingExportLeases.append(withUnsafeBytes(of: result.lease) { Data($0) })
     }
@@ -4276,7 +4272,7 @@ final class VaultTests: XCTestCase {
 
   private func addressOwner(_ coordinator: IOSVaultCoordinator, registry: IOSCameraAdmissionRegistry,
                             clock: VaultTestClock, foreground: @escaping () -> Bool = { true },
-                            begin: @escaping () -> VaultQrLifetimeLeaseResult = vault_address_scan_begin,
+                            begin: @escaping () -> VaultNativeLeaseResult = vault_address_scan_begin,
                             cancelNative: @escaping (VaultNativeToken) -> UInt32 = vault_native_cancel_handle,
                             revoke: @escaping (String) -> Void = { _ in },
                             protect: @escaping () -> Void = {},
@@ -6305,7 +6301,7 @@ final class VaultTests: XCTestCase {
       defer { frame.close() }
       var cancellations = 0, bindings = 0
       let owner = IOSVaultAddressScan(coordinator: coordinator, now: { 0 }, foreground: { true },
-        cameraOccupied: { false }, beginNative: { XCTFail("Adoption never starts a fresh lease"); return VaultQrLifetimeLeaseResult() },
+        cameraOccupied: { false }, beginNative: { XCTFail("Adoption never starts a fresh lease"); return VaultNativeLeaseResult() },
         registerCamera: { _ in XCTFail("Refused registration cannot admit a camera"); return false }, clearCamera: { _ in },
         cancelNative: { observed in
           XCTAssertEqual(withUnsafeBytes(of: observed) { Array($0) }, [UInt8](repeating: 0x42, count: 32))
@@ -6317,10 +6313,7 @@ final class VaultTests: XCTestCase {
         if !refuse {
           _ = IOSPrivateWorkEffects { _ in work }.bind(VAULT_WORK_UNIFIED_SCAN, root: root, protect: {}, retire: { _ in })
         }
-        let result = owner.adoptUnified(id: "address",
-          native: VaultQrLifetimeLeaseResult(status: 0, lease: token, lifetime_kind: IOSQrLifetime.untimedTag, remaining_ms: 0),
-          originalLifetime: .untimed, storageOwner: root, candidate: frame, stopped: stopped, network: .selected,
-          bindCapture: { _ in bindings += 1; return false })
+        let result = owner.adoptUnified(id: "address", native: VaultNativeLeaseResult(status: 0, lease: token), storageOwner: root, candidate: frame, stopped: stopped, network: .selected, bindCapture: { _ in bindings += 1; return false })
         XCTAssertEqual(result.failure, cancelled == 0 ? (refuse ? .busy : .cancelled) : .storage)
       }
       XCTAssertEqual(cancellations, 1)
@@ -6433,8 +6426,8 @@ final class VaultTests: XCTestCase {
   }
 
   func testAddressUserCancelOmitsOnlyTheScenePlateWhileOtherExitsProtect() {
-    enum Exit { case user, inactive, expired, cleanupFault, workFault, interrupt }
-    for exit in [Exit.user, .inactive, .expired, .interrupt, .cleanupFault, .workFault] {
+    enum Exit { case user, inactive, cleanupFault, workFault, interrupt }
+    for exit in [Exit.user, .inactive, .interrupt, .cleanupFault, .workFault] {
       let clock = VaultTestClock()
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
         now: clock.now, sessions: FaultVaultSessions())
@@ -6443,12 +6436,6 @@ final class VaultTests: XCTestCase {
       let work = IOSTestPrivateWork(); work.failEnd = exit == .workFault
       var active = true, revocations = 0, protections = 0
       let owner = addressOwner(coordinator, registry: registry, clock: clock, foreground: { active },
-        begin: {
-          // Default scans are untimed; time this one so its original deadline can pass.
-          var begin = vault_address_scan_begin()
-          if exit == .expired { begin.lifetime_kind = IOSQrLifetime.timedTag; begin.remaining_ms = 60_000 }
-          return begin
-        },
         cancelNative: { let status = vault_native_cancel_handle($0); return exit == .cleanupFault ? 9 : status },
         revoke: { _ in revocations += 1 }, protect: { protections += 1 }, work: work)
       onMain {
@@ -6456,7 +6443,6 @@ final class VaultTests: XCTestCase {
         switch exit {
         case .user, .cleanupFault, .workFault: XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
         case .inactive: active = false; XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
-        case .expired: clock.set(1_000); XCTAssertTrue(owner.cancel(id: "address", userCancelled: true))
         case .interrupt: owner.interrupt()
         }
         XCTAssertEqual(revocations, 1, "Flutter revocation is never skipped")
@@ -6897,7 +6883,6 @@ final class VaultTests: XCTestCase {
     let root = try coordinator.storageGate.reserveOwner()
     var native = VaultRoundScanResult()
     native.status = 0; native.frame_state = 0
-    native.lifetime_kind = IOSQrLifetime.untimedTag
     _ = withUnsafeMutableBytes(of: &native.scan) { $0.initializeMemory(as: UInt8.self, repeating: 0x72) }
     let selected = try rounds.adopt(id: id, begin: native, storageOwner: root).get().handle
     XCTAssertTrue(registry.beginScan(selected, purpose: .requestReview))
@@ -7203,7 +7188,7 @@ final class VaultTests: XCTestCase {
       coordinator.didBecomeActive()
       coordinator.exportAccount(id: Self.accountRevealId) { result in
         XCTAssertNil(result.failure)
-        handle = try? result.get().0
+        handle = try? result.get()
         authorized.fulfill()
       }
     }
@@ -7311,7 +7296,7 @@ final class VaultTests: XCTestCase {
       coordinator.didBecomeActive()
       coordinator.exportAccount(id: Self.accountRevealId, kind: .receiveAddress) { result in
         XCTAssertNil(result.failure)
-        XCTAssertNotNil((try? result.get())?.0?.withBytes { $0.count })
+        XCTAssertNotNil((try? result.get())?.withBytes { $0.count })
         ready.fulfill()
       }
     }
@@ -7850,8 +7835,7 @@ final class VaultTests: XCTestCase {
     create(coordinator)
     let readsBefore = keychain.readPolicies.count
     sessions.pairingExportBeginOverride = {
-      VaultQrLifetimeLeaseResult(
-        status: 4, lease: VaultNativeToken(), lifetime_kind: 0, remaining_ms: 0)
+      VaultNativeLeaseResult(status: 4, lease: VaultNativeToken())
     }
     XCTAssertNil(export(coordinator, expected: .busy))
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
@@ -7874,7 +7858,7 @@ final class VaultTests: XCTestCase {
       if render {
         sessions.pairingRenderOverride = {
           VaultNativeDisplayResult(
-            status: 3, display: VaultMobileBuffer(data: nil, len: 0), lifetime_kind: 0, remaining_ms: 0)
+            status: 3, display: VaultMobileBuffer(data: nil, len: 0))
         }
       } else {
         sessions.pairingExportOverride = {
@@ -7887,14 +7871,13 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testExpiringAccountPairingDisclosureKeepsItsOriginalDeadline() throws {
+  func testProtectedAccountPairingWorkKeepsItsOriginalDeadline() throws {
     let keychain = SyntheticVaultKeychain()
-    let sessions = FaultVaultSessions()
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(
-      sessions: sessions, testLegacyKeychain: keychain)
+      sessions: sessions, now: clock.now, testLegacyKeychain: keychain)
     defer { try? FileManager.default.removeItem(at: directory) }
     onMain { coordinator.didBecomeActive() }
-    sessions.pairingExportRemainingMsOverride = 2_000
     let reading = expectation(description: "viewing-only account finish entered")
     let terminal = expectation(description: "expired account owner retired")
     let release = DispatchSemaphore(value: 0)
@@ -7909,7 +7892,8 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [reading], timeout: 8)
-    DispatchQueue.global().asyncAfter(deadline: .now() + 2.1) { release.signal() }
+    clock.set(221)
+    release.signal()
     wait(for: [terminal], timeout: 8)
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
     XCTAssertEqual(sessions.pairingExports, 1)
@@ -12663,7 +12647,7 @@ final class VaultTests: XCTestCase {
     var handle: IOSVaultDisplayBuffer?
     var callbacks = 0
     onMain { coordinator.exportAccount(id: Self.accountRevealId) { result in
-      handle = try? result.get().0
+      handle = try? result.get()
       callbacks += 1
       done.fulfill()
     } }
@@ -13102,7 +13086,7 @@ final class VaultTests: XCTestCase {
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
     wait(for: [replied], timeout: 8)
     let value = try XCTUnwrap(reply as? [String: Any])
-    XCTAssertEqual(Set(value.keys), ["version", "id", "display", "lifetime"])
+    XCTAssertEqual(Set(value.keys), ["version", "id", "display"])
     XCTAssertEqual(value["version"] as? Int, 1)
     XCTAssertEqual(value["id"] as? String, context.id)
     let expected = try XCTUnwrap((value["display"] as? FlutterStandardTypedData)?.data)
@@ -13111,7 +13095,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["network"] as? String, "testnet")
     XCTAssertEqual(display["address"] as? String,
       try publicQuantumSafeAddress())
-    XCTAssertTrue(IOSQrLifetime.validatesChannelValue(value["lifetime"]))
     XCTAssertEqual(biometricChecks, 0, "Credential-only signing policy; the phrase-only biometric rule does not apply")
     XCTAssertEqual(context.sessions.pqReceiveAddressCalls, 1)
     XCTAssertEqual(context.sessions.pqReceiveAddressValidRecords, 1)
@@ -13237,7 +13220,7 @@ final class VaultTests: XCTestCase {
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
     wait(for: [replied], timeout: 8)
     let value = try XCTUnwrap(reply as? [String: Any])
-    XCTAssertEqual(Set(value.keys), ["version", "id", "display", "lifetime"])
+    XCTAssertEqual(Set(value.keys), ["version", "id", "display"])
     XCTAssertEqual(value["version"] as? Int, 1)
     XCTAssertEqual(value["id"] as? String, context.id)
     let expected = try XCTUnwrap((value["display"] as? FlutterStandardTypedData)?.data)
@@ -13247,7 +13230,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["network"] as? String, "testnet")
     XCTAssertEqual((display["frames"] as? [Any])?.count, 2)
     XCTAssertEqual((display["coarserFrames"] as? [[Any]])?.map(\.count), [4, 8])
-    XCTAssertTrue(IOSQrLifetime.validatesChannelValue(value["lifetime"]))
     XCTAssertEqual(biometricChecks, 0, "Credential-only signing policy; the phrase-only biometric rule does not apply")
     XCTAssertEqual(context.sessions.pqAccountQrCalls, 1)
     XCTAssertEqual(context.sessions.pqAccountQrValidRecords, 1)
@@ -13558,7 +13540,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.exportAccount(id: Self.accountRevealId) { result in
         XCTAssertEqual(result.failure, expected)
-        handle = try? result.get().0
+        handle = try? result.get()
         value = handle?.withBytes { Data(buffer: $0) }
         done.fulfill()
       }
@@ -13583,7 +13565,7 @@ final class VaultTests: XCTestCase {
     onMain {
       let completion: IOSVaultCoordinator.AccountExportCompletion = { result in
         XCTAssertEqual(result.failure, expected, file: file, line: line)
-        handle = try? result.get().0
+        handle = try? result.get()
         value = handle?.withBytes { Data(buffer: $0) }
         done.fulfill()
       }

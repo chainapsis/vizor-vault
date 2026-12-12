@@ -95,9 +95,8 @@ class _AccountScreenState extends State<AccountScreen> {
         ? () => setState(() => _density = 1)
         : null;
     final walletName = controller.homeWalletName;
-    final timed = controller.hasTimedAccountDisplay;
     // The shortest viewport where these details leave the QR its full size.
-    final roomyHeight = 591 + (timed ? 40 : 0);
+    const roomyHeight = 591;
     final qr = displayId == null
         ? null
         : QrPresentationSurface(
@@ -176,12 +175,7 @@ class _AccountScreenState extends State<AccountScreen> {
                   details: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (timed && roomy) const SizedBox(height: 8),
-                      if (timed)
-                        Center(
-                          child: _AccountQrTimeLeft(controller: controller),
-                        ),
-                      SizedBox(height: timed && !roomy ? 4 : 8),
+                      const SizedBox(height: 8),
                       if (display.carriesQuantumStorage) ...[
                         const _CarriesPools(),
                         SizedBox(height: roomy ? 12 : 8),
@@ -330,57 +324,6 @@ class _AccountQrContentBox extends RenderBox
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
-}
-
-class _AccountQrTimeLeft extends StatefulWidget {
-  const _AccountQrTimeLeft({required this.controller});
-
-  final AppController controller;
-
-  @override
-  State<_AccountQrTimeLeft> createState() => _AccountQrTimeLeftState();
-}
-
-class _AccountQrTimeLeftState extends State<_AccountQrTimeLeft>
-    with WidgetsBindingObserver {
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-      _start();
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _start();
-      if (mounted) setState(() {});
-    } else {
-      _timer?.cancel();
-      _timer = null;
-    }
-  }
-
-  void _start() {
-    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      QrTimeLeftPill(remaining: widget.controller.accountDisplayRemaining);
 }
 
 /// What this account QR hands to Vizor Wallet, as the pools it carries. Shown

@@ -933,7 +933,6 @@ void main() {
             'frameCount': 3,
             'coarserFrameCounts': <int>[],
             'repairFrameCount': 0,
-            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
           };
         }
         if (call.method == 'sharedSpendResponseFrame') {

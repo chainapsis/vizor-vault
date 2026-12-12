@@ -38,11 +38,11 @@ class UnifiedScanCoordinatorTest {
         }
     }
 
-    @Test fun cancellationAfterExpiryDoesNotQualifyForTheForegroundExemption() {
-        val f = Fixture(timed = true); f.start()
+    @Test fun explicitUserCancellationKeepsItsOriginAfterElapsedPresentationTime() {
+        val f = Fixture(); f.start()
         f.scheduler.clock += 100_000
         f.cancel {}; f.scheduler.drain()
-        assertEquals(listOf(false), f.revocations)
+        assertEquals(listOf(true), f.revocations)
     }
 
     @Test fun userCancellationIsDistinctFromInterruptAndUnpublishedRetirement() {
@@ -121,7 +121,7 @@ class UnifiedScanCoordinatorTest {
         assertEquals(1, f.rootReleases)
     }
 
-    internal class Fixture(val timed: Boolean = false, var ready: Boolean = false, val withCapture: Boolean = true,
+    internal class Fixture(var ready: Boolean = false, val withCapture: Boolean = true,
         val registrationElapsed: Long = 0, queuedMain: Boolean = false, val rootGeneration: Long = 1) {
         val revocations = mutableListOf<Boolean>()
         val targetCancelOrigins = mutableListOf<Boolean>()
@@ -151,9 +151,7 @@ class UnifiedScanCoordinatorTest {
         var pendingTargetHidden: ((Result<Unit>) -> Unit)? = null
         val classifications = mutableListOf<ByteArray>()
         private var initialUnique = 1; private var initialExpected = 3
-        private var selectedLifetime: AndroidQrLifetime = AndroidQrLifetime.Untimed
-        fun lease(token: Byte): ByteArray = ByteBuffer.allocate(44).putInt(0).put(ByteArray(32) { token })
-            .putInt(if (timed) 1 else 2).putInt(if (timed) 100 else 0).array()
+        fun lease(token: Byte): ByteArray = ByteBuffer.allocate(36).putInt(0).put(ByteArray(32) { token }).array()
         val native = object : UnifiedScanNative {
             override fun begin() = lease(1)
             override fun messageType(fragment: ByteArray) = urMessageType
@@ -166,41 +164,32 @@ class UnifiedScanCoordinatorTest {
             }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? {
                 adopted++; input = fragment; observedInput = fragment.copyOf(); afterNativeAdopt?.invoke()
-                return if (nullAdoption) null else ByteBuffer.allocate(56).putInt(if (ready) 0 else 4)
+                return if (nullAdoption) null else ByteBuffer.allocate(48).putInt(if (ready) 0 else 4)
                     .put(ByteArray(32) { 2 }).putInt(1).putInt(if (ready) 1 else 3)
-                    .putInt(if (timed) 1 else 2).putInt(if (timed) 100 else 0).putInt(if (ready) 3 else 1).array()
+                    .putInt(if (ready) 3 else 1).array()
             }
             override fun cancel(neutral: ByteArray): Int { nativeCancelled++; return nativeCancelStatus }
         }
         val target = object : UnifiedScanTarget {
             private fun request(id: String, unique: Int, expected: Int, signingRound: Boolean,
-                lifetime: AndroidQrLifetime, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>> = runCatching {
+                capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>> = runCatching {
                 requestTargetEntries++
                 if (!activate) throw VaultFailure(VaultFailureCode.CANCELLED)
-                capture.selectRequest(
-                    capture.source,
-                    selectedAlias,
-                    unique,
-                    expected,
-                    lifetime,
-                    if (signingRound) SelectedScanTransportBounds.ROUND else SelectedScanTransportBounds.SPEND,
-                )
-                initialUnique = unique; initialExpected = expected; selectedLifetime = lifetime
+                capture.selectRequest(capture.source, selectedAlias, unique, expected, if (signingRound) SelectedScanTransportBounds.ROUND else SelectedScanTransportBounds.SPEND)
+                initialUnique = unique; initialExpected = expected
                 targetOwned = true
-                mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "phase" to "scanning",
-                    "stagedFinalCandidate" to false, "signingRound" to signingRound,
-                    "lifetime" to lifetime.channelValue(scheduler.now()))
+                mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "phase" to "scanning", "stagedFinalCandidate" to false, "signingRound" to signingRound)
             }.onFailure { rejectedSelected++ }
             override fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord,
-                activate: Boolean) = request(id, first.unique, first.expected, true, first.lifetime, capture, activate)
-            override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
+                activate: Boolean) = request(id, first.unique, first.expected, true, capture, activate)
+            override fun address(id: String, lease: NativeLease, address: ByteArray,
                 stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = runCatching {
                 stop.claim(selectedAlias); targetOwned = true
-                mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "lifetime" to lease.lifetime.channelValue(scheduler.now()))
+                mapOf("version" to 1, "id" to id, "handle" to selectedAlias)
             }
             override fun cameraStopped(id: String, handle: String): Boolean {
                 val record = capture!!; stoppedSelected++
-                return record.selectedMailbox!!.ready(record.selectedBinding!!, initialUnique, initialExpected, selectedLifetime)
+                return record.selectedMailbox!!.ready(record.selectedBinding!!, initialUnique, initialExpected)
             }
             override fun current(id: String, selection: String, handle: String) = targetOwned && handle == selectedAlias
             override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean, completion: (Result<Unit>) -> Unit) {
@@ -271,7 +260,7 @@ class UnifiedScanCoordinatorTest {
     }
 
     @Test fun transientInactivityKeepsAScanningOperationAndRestoresOnlyItsLiveGrant() {
-        val f = Fixture(timed = true)
+        val f = Fixture()
         f.start()
         assertTrue(f.awake)
         // MainActivity revokes keep-awake on transient inactivity and does not interrupt the scan.
@@ -285,7 +274,7 @@ class UnifiedScanCoordinatorTest {
         f.keepAwake.revokeAll()
         f.scheduler.clock += 600_000
         f.coordinator.restoreKeepAwake()
-        assertFalse("An expired scan never reacquires its grant", f.awake)
+        assertTrue("A retained scan reacquires its grant after elapsed presentation time", f.awake)
     }
 
     @Test fun scannerBackgroundReleasesWakeGrantBeforeCaptureDrain() {
@@ -299,21 +288,20 @@ class UnifiedScanCoordinatorTest {
     }
 
     @Test fun startReplyMatchesStrictDartSessionEnvelopeAfterPlatformCodecDelivery() {
-        for (timed in listOf(false, true)) {
-            val f = Fixture(timed = timed, registrationElapsed = 17)
+        run {
+            val f = Fixture(registrationElapsed = 17)
             val encoded = StandardMessageCodec.INSTANCE.encodeMessage(f.start())!!
             encoded.flip()
             val delivered = StandardMessageCodec.INSTANCE.decodeMessage(encoded) as Map<*, *>
             // UnifiedScanSession.fromReply requires exactly these keys, including phase.
-            assertEquals(setOf("version", "id", "handle", "generation", "phase", "lifetime"), delivered.keys)
+            assertEquals(setOf("version", "id", "handle", "generation", "phase"), delivered.keys)
             assertEquals(1, delivered["version"])
             assertEquals(f.id, delivered["id"])
             assertEquals(f.alias, delivered["handle"])
             assertEquals("scanning", delivered["phase"])
             assertEquals(1L, delivered["generation"])
             assertEquals(f.coordinator.captureSourceGeneration(f.alias), delivered["generation"])
-            assertEquals(if (timed) mapOf("kind" to "timed", "remainingMs" to 83)
-                else mapOf("kind" to "untimed"), delivered["lifetime"])
+
             assertTrue(f.coordinator.allowsCamera(f.alias))
         }
     }
@@ -382,7 +370,7 @@ class UnifiedScanCoordinatorTest {
         assertEquals(physical.generation, record.selectedBinding!!.captureGeneration)
         assertEquals(1, f.registrations); assertEquals(1, f.rebinds); assertEquals(0, f.stops)
         assertNull(record.admit(ScanCaptureDebt.WORKER, 2))
-        assertEquals("scanning", record.selectedMailbox!!.read(record.selectedBinding!!, 10)["phase"])
+        assertEquals("scanning", record.selectedMailbox!!.read(record.selectedBinding!!)["phase"])
         assertTrue(f.input!!.all { it == 0.toByte() }); assertEquals(1, f.adopted)
         assertTrue(f.ack().isSuccess)
         record.admit(ScanCaptureDebt.WORKER, 2)!!.close()
@@ -606,7 +594,7 @@ class UnifiedScanCoordinatorTest {
         assertEquals("revoked", result!!.getOrThrow()["status"])
         assertEquals(1, f.stops); assertEquals(1, f.targetCancelled)
         assertFalse(f.ack().isSuccess)
-        assertEquals("revoked", f.capture!!.selectedMailbox!!.read(f.capture!!.selectedBinding!!, 10)["phase"])
+        assertEquals("revoked", f.capture!!.selectedMailbox!!.read(f.capture!!.selectedBinding!!)["phase"])
     }
     @Test fun lostAckReplyCannotLetAStaleSourceCancelTheCommittedSelection() {
         val f = Fixture(); f.start(); f.frame(); f.adoptNow(); assertTrue(f.ack().isSuccess)
@@ -626,13 +614,13 @@ class UnifiedScanCoordinatorTest {
         assertEquals("absent", bad!!.getOrThrow()["status"])
         assertEquals(0, f.stops + f.adopted); assertTrue(f.root.isCurrent)
     }
-    @Test fun untimedDoesNotInventExpiryAndTimedReadyCannotOutliveItsOriginalDeadline() {
+    @Test fun elapsedPresentationTimePreservesCollectingAndReadyCaptureOwners() {
         val untimed = Fixture(); untimed.start(); untimed.frame(); untimed.scheduler.advance(1_000_000)
         assertEquals("scanning", untimed.adoptNow()["requestState"])
-        val timed = Fixture(timed = true, ready = true); timed.start(); timed.frame()
+        val timed = Fixture(ready = true); timed.start(); timed.frame()
         var reply: Result<Map<String, Any?>>? = null; timed.adopt { reply = it }
         timed.scheduler.advance(101); assertNull(reply)
-        timed.stopped(); assertTrue(reply!!.isFailure); assertFalse(timed.targetOwned)
+        timed.stopped(); assertTrue(reply!!.isSuccess); assertTrue(timed.targetOwned)
     }
     @Test fun cancellationInsideNativeAdoptionCannotPublishOrLeakTheFirstBuffer() {
         val f = Fixture(); f.start(); f.frame()

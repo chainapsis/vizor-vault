@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 
 import 'account_service_test.dart' show fixture;
@@ -245,7 +244,6 @@ class _Rig {
           ? _base
           : _nativeReview(scenario.fixture!),
       canonicalRound: scenario.canonical,
-      autoClose: false,
       roundReviewBuilder: scenario.canonical
           ? (id) => scenario.fixture?.startsWith('@') == true
                 ? (jsonDecode(
@@ -302,10 +300,7 @@ class _Rig {
       passphraseService: PassphraseFake(),
       sharedSpendService: service,
       accountService: RecordingAccountService()
-        ..onReveal = (() async => AccountDisplay.fromNative(
-          fixture(),
-          lifetime: const UntimedQrLifetime(),
-        )),
+        ..onReveal = (() async => AccountDisplay.fromNative(fixture())),
       requestCameraService: _Camera(permission.future),
       waitForHiddenFrame: () async {},
     );
@@ -394,7 +389,7 @@ class _Rig {
     if (!verification.isCompleted) verification.complete();
     await _pump(tester);
     if (!scenario.canonical) {
-      await service.emitReview(app.requests.operationId!, remainingMs: 120000);
+      await service.emitReview(app.requests.operationId!);
     }
     await _pump(tester);
     expect(

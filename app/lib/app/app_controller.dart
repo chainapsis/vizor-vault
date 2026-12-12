@@ -35,7 +35,6 @@ import '../core/native/privacy_event_client.dart';
 import '../core/native/session_state.dart';
 import '../core/native/word_display_contract.dart';
 import '../features/settings/native/auto_lock_client.dart';
-import '../core/qr/qr_lifetime.dart';
 import '../features/recovery/native/phrase_view_client.dart';
 import '../features/wallet/native/passphrase_client.dart';
 import '../features/wallet/state/extra_word_route_controller.dart';
@@ -93,7 +92,7 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
   final void Function(SelectedScanSnapshot state)
   _preserveSelectedTerminalCause;
   final String? Function(SelectedScanSnapshot state) _applySelectedState;
-  final void Function(QrLifetime maximumLifetime) _commit;
+  final void Function() _commit;
   final Future<PrivateCloseOutcome> Function(NativeFailure? failure) _cleanup;
 
   @override
@@ -111,7 +110,7 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
       _applySelectedState(state);
 
   @override
-  void commit(QrLifetime maximumLifetime) => _commit(maximumLifetime);
+  void commit() => _commit();
 
   @override
   Future<PrivateCloseOutcome> cleanup({NativeFailure? failure}) =>
@@ -320,11 +319,6 @@ final class _ObservedAccountDisplayNameStore
   }
 }
 
-Duration Function() _newAccountClock() {
-  final watch = Stopwatch()..start();
-  return () => watch.elapsed;
-}
-
 typedef SettingsPresentation = ({
   VaultUnlockSettings? unlock,
   VaultSigningSettings? signing,
@@ -368,7 +362,6 @@ class AppController extends ChangeNotifier {
     SessionStateEventClient? sessionStates,
     Future<void> Function()? waitForHiddenFrame,
     this.prepareExplicitLock,
-    Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
   }) : securityLog = securityLogService ?? const PlatformSecurityLogClient(),
        _vault =
@@ -405,7 +398,6 @@ class AppController extends ChangeNotifier {
            PlatformRetirementClient(credentialOperations: credentialOperations),
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _canWaitForHiddenFrame = waitForHiddenFrame != null,
-       _accountNow = accountNow ?? _newAccountClock(),
        _state = AppState(initialStage) {
     _account =
         accountService ??
@@ -738,7 +730,6 @@ class AppController extends ChangeNotifier {
   final Future<void> Function() _waitForHiddenFrame;
   final bool _canWaitForHiddenFrame;
   final Future<bool> Function()? prepareExplicitLock;
-  final Duration Function() _accountNow;
   static const _accountExpiredMessage = AppMessage.accountQrExpired;
   static const _setupCompletedMessage = AppMessage.setupCompleted;
   static const applicationSettingsFailureMessage =
@@ -1448,8 +1439,6 @@ class AppController extends ChangeNotifier {
       isBiometricPolicyChangeAppMessage(accountMessage);
   String? _accountId;
   int _accountEpoch = 0;
-  Timer? _accountTimeout;
-  Duration? _accountDisplayDeadline;
   bool get _accountClosing =>
       _privateOwner.isKind(PrivateOperationKind.account) &&
       _privateOwner.current!.phase == PrivateOperationPhase.closing;
@@ -1502,17 +1491,6 @@ class AppController extends ChangeNotifier {
             _accountRead?.id == _accountId
         ? _accountId
         : null;
-  }
-
-  bool get hasTimedAccountDisplay =>
-      accountDisplay != null &&
-      !accountDisplay!.isClosed &&
-      _accountDisplayDeadline != null;
-
-  Duration get accountDisplayRemaining {
-    if (!hasTimedAccountDisplay) return Duration.zero;
-    final remaining = _accountDisplayDeadline! - _accountNow();
-    return remaining.isNegative ? Duration.zero : remaining;
   }
 
   bool get hasPassphraseWallet =>
@@ -4124,10 +4102,9 @@ class AppController extends ChangeNotifier {
                 requests.preserveUnifiedSelectedTerminalCause(adoption, state),
             applySelectedState: (state) =>
                 requests.applyUnifiedSelectedState(adoption, state),
-            commit: (maximumLifetime) {
+            commit: () {
               final preparedCommit = requests.prepareUnifiedSelectionCommit(
                 adoption,
-                maximumLifetime,
               );
               transfer(
                 AppEvent.selectUnifiedRequest,
@@ -4154,10 +4131,9 @@ class AppController extends ChangeNotifier {
               throw const NativeFailure('invalid_unified_scan_selection'),
           applySelectedState: (_) =>
               throw const NativeFailure('invalid_unified_scan_selection'),
-          commit: (maximumLifetime) {
+          commit: () {
             final preparedCommit = addresses.prepareUnifiedSelectionCommit(
               adoption,
-              maximumLifetime,
             );
             transfer(
               AppEvent.selectUnifiedAddress,
@@ -4420,7 +4396,6 @@ class AppController extends ChangeNotifier {
     if (lease == null) return;
     final epoch = ++_accountEpoch;
     final id = newPrivateOperationId();
-    final admittedAt = _accountNow();
     final entryRoute = _state.stamp;
     final read = _PrivateRead(id, lease);
     _accountRead = read;
@@ -4468,28 +4443,8 @@ class AppController extends ChangeNotifier {
         display.close();
         return;
       }
-      final deadline = switch (display.lifetime) {
-        TimedQrLifetime(:final remaining) =>
-          (_accountNow() + remaining) <
-                  (admittedAt + const Duration(seconds: 120))
-              ? _accountNow() + remaining
-              : admittedAt + const Duration(seconds: 120),
-        UntimedQrLifetime() => null,
-      };
-      if (display.lifetime is TimedQrLifetime) {
-        _accountTimeout = Timer(
-          deadline! - _accountNow(),
-          () => unawaited(
-            closeAccountReveal(
-              returnHome: false,
-              message: _accountExpiredMessage,
-            ),
-          ),
-        );
-      }
       _pendingAccountDisplay = display;
-      // Keep a completed viewing disclosure hidden while the scene is inactive,
-      // without extending the original account presentation window.
+      // Keep a completed viewing disclosure hidden while the scene is inactive.
       while (!_disposed && epoch == _accountEpoch && !_active) {
         _resume ??= Completer<void>();
         await _resume!.future;
@@ -4504,17 +4459,9 @@ class AppController extends ChangeNotifier {
         display.close();
         return;
       }
-      if (deadline != null && _accountNow() >= deadline) {
-        display.close();
-        await closeAccountReveal(
-          returnHome: false,
-          message: _accountExpiredMessage,
-        );
-        return;
-      }
+
       accountDisplay = display;
       if (_showReceiveAddress) _receiveAddressOpening = false;
-      _accountDisplayDeadline = deadline;
     } on NativeFailure catch (failure) {
       if (!_disposed && epoch == _accountEpoch) {
         if (const {
@@ -4605,9 +4552,7 @@ class AppController extends ChangeNotifier {
       read.cleanupRoute = _privateRouteEpoch;
     }
     _accountId = null;
-    _accountTimeout?.cancel();
-    _accountTimeout = null;
-    _accountDisplayDeadline = null;
+
     accountDisplay?.close();
     accountDisplay = null;
     _pendingAccountDisplay?.close();
@@ -5543,8 +5488,7 @@ class AppController extends ChangeNotifier {
       unawaited(_phrase.cancel(phraseId).catchError((_) {}));
     }
     unawaited(_privacySubscription?.cancel());
-    _accountTimeout?.cancel();
-    _accountDisplayDeadline = null;
+
     accountDisplay?.close();
     accountDisplay = null;
     _pendingAccountDisplay?.close();

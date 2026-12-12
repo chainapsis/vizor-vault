@@ -66,7 +66,6 @@ pub(super) enum RoundReceived {
 
 /// The first fragment's type selects one kind for the rest of the scan.
 pub(super) struct RoundReassembler {
-    lifetime: ReassemblyLifetime,
     selected: Option<SelectedReassembler>,
 }
 
@@ -99,15 +98,8 @@ fn pq_received<T>(
 }
 
 impl RoundReassembler {
-    pub(super) fn new(lifetime: qr_lifetime::QrLifetime) -> Self {
-        Self {
-            lifetime: if lifetime.deadline().is_some() {
-                ReassemblyLifetime::Timed
-            } else {
-                ReassemblyLifetime::Untimed
-            },
-            selected: None,
-        }
+    pub(super) fn new() -> Self {
+        Self { selected: None }
     }
 
     pub(super) fn receive(
@@ -119,15 +111,13 @@ impl RoundReassembler {
         if kind == UrMessageType::PqRequest {
             pq_transparent_api::admit_scan()?;
         }
-        let lifetime = self.lifetime;
         let received = match self.selected.get_or_insert_with(|| match kind {
-            UrMessageType::PqRequest => {
-                SelectedReassembler::Pq(Box::new(PqTransparentReassembler::requests(lifetime)))
+            UrMessageType::PqRequest => SelectedReassembler::Pq(Box::new(
+                PqTransparentReassembler::requests(ReassemblyLifetime::Untimed),
+            )),
+            _ => {
+                SelectedReassembler::Round(Box::new(SigningRoundRequestReassembler::new_untimed()))
             }
-            _ => SelectedReassembler::Round(Box::new(match lifetime {
-                ReassemblyLifetime::Timed => SigningRoundRequestReassembler::new(),
-                ReassemblyLifetime::Untimed => SigningRoundRequestReassembler::new_untimed(),
-            })),
         }) {
             SelectedReassembler::Round(reassembler) => {
                 reassembler

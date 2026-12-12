@@ -259,17 +259,12 @@ def verify_build_command(command):
     return sha256(definitions[0].encode())
 
 
-def _lifetime(value):
-    # This fresh-install lane exercises the captured default-OFF policy only.
-    return isinstance(value, dict) and set(value) == {"kind"} and value["kind"] == "untimed"
-
-
 def _progress(value, handle, unique, expected):
     return (isinstance(value, dict)
-            and set(value) == {"ok", "handle", "status", "uniqueFragments", "expectedFragments", "lifetime"}
+            and set(value) == {"ok", "handle", "status", "uniqueFragments", "expectedFragments"}
             and value.get("ok") is True and value.get("handle") == handle
             and value.get("status") == "incomplete" and value.get("uniqueFragments") == unique
-            and value.get("expectedFragments") == expected and _lifetime(value.get("lifetime")))
+            and value.get("expectedFragments") == expected)
 
 
 def verify_evidence(evidence, manifest, expected_review):
@@ -371,14 +366,12 @@ def verify_evidence(evidence, manifest, expected_review):
                 or candidate.get("version") != 1 or candidate.get("id") != owner["id"] \
                 or candidate.get("handle") != neutral[index] or candidate.get("phase") != "candidate" \
                 or type(candidate.get("generation")) is not int or candidate["generation"] <= 0 \
-                or not isinstance(candidate.get("result"), dict) or set(candidate["result"]) != {"lifetime"} \
-                or not _lifetime(candidate["result"]["lifetime"]):
+                or not isinstance(candidate.get("result"), dict) or set(candidate["result"]) != set():
             raise RuntimeError("Invalid actual unified candidate event")
         raw = intake["nativeAdoption"]
         raw_expected = {"status": 4 if accepted else 13, "frameState": 1 if accepted else 0,
                         "scanPresent": accepted, "uniqueFragments": 1 if accepted else 0,
                         "expectedFragments": count if accepted else 0,
-                        "lifetimeKind": 2 if accepted else 0, "remainingMs": 0,
                         "protectedReads": reads, "authenticationEvents": auth}
         if not isinstance(raw, dict) or set(raw) != set(raw_expected) or raw != raw_expected \
                 or raw.get("scanPresent") is not accepted \
@@ -394,10 +387,10 @@ def verify_evidence(evidence, manifest, expected_review):
                 raise RuntimeError("Unified adoption did not preserve first-fragment progress")
             session = reply["session"]
             if not isinstance(session, dict) or set(session) != {
-                    "version", "id", "handle", "phase", "lifetime", "stagedFinalCandidate"} \
+                    "version", "id", "handle", "phase", "stagedFinalCandidate", "signingRound"} \
                     or session.get("version") != 1 or session.get("id") != owner["id"] \
                     or session.get("handle") != handles[index] or session.get("phase") != "scanning" \
-                    or session.get("stagedFinalCandidate") is not False or not _lifetime(session.get("lifetime")):
+                    or session.get("stagedFinalCandidate") is not False or session.get("signingRound") is not True:
                 raise RuntimeError("Invalid selected owner in native adoption reply")
             if intake["errorEvent"] is not None:
                 raise RuntimeError("Accepted unified request emitted a neutral error")
@@ -449,16 +442,15 @@ def verify_evidence(evidence, manifest, expected_review):
             order += ["nativeAdoptionProgress", "nativePrefixConsumed", "sameCaptureTransferred",
                       "nativeSelectionAckAccepted", "selectedTailResumed"]
             first, last = owner["firstProgress"], owner["lastProgress"]
-            if any(not isinstance(value, dict) or set(value) != {"uniqueFragments", "expectedFragments", "lifetime"}
+            if any(not isinstance(value, dict) or set(value) != {"uniqueFragments", "expectedFragments"}
                    or value.get("uniqueFragments") != unique or value.get("expectedFragments") != count
-                   or not _lifetime(value.get("lifetime")) for value, unique in ((first, 2), (last, count - 1))):
+                   for value, unique in ((first, 2), (last, count - 1))):
                 raise RuntimeError("Invalid selected-tail progress receipts")
             expected_summary = {"matchedOracle": True, "operationId": expected_review["operationId"],
-                                "reviewBinding": expected_review["reviewBinding"], "memberCount": len(expected_review["members"]),
-                                "lifetime": {"kind": "untimed"}}
+                                "reviewBinding": expected_review["reviewBinding"], "memberCount": len(expected_review["members"])}
             ready = owner["scanReady"]
-            if not isinstance(ready, dict) or set(ready) != {"handle", "lifetime"} \
-                    or ready.get("handle") != handles[index] or not _lifetime(ready.get("lifetime")) \
+            if not isinstance(ready, dict) or set(ready) != {"handle"} \
+                    or ready.get("handle") != handles[index] \
                     or owner["review"] != expected_summary or owner["error"] is not None \
                     or owner["terminalReply"] != {"version": 1, "id": owner["id"], "status": "closed"}:
                 raise RuntimeError("Selected request did not terminate the verified review with the exact closed reply after native cleanup")

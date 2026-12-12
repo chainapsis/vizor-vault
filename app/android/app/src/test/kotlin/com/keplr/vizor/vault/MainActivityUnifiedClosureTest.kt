@@ -25,7 +25,7 @@ class MainActivityUnifiedClosureTest {
         override fun error(code: String, message: String?, details: Any?) { error = code }
         override fun notImplemented() = fail("Unexpected method")
     }
-    private class Fixture(val lifetime: AndroidQrLifetime = AndroidQrLifetime.Untimed, withSdk: Boolean = false) {
+    private class Fixture(withSdk: Boolean = false) {
         val id = "ab".repeat(32); val source = "cd".repeat(32); val selected: String
         val scheduler = RoundScheduler()
         var rounds: AndroidSigningRoundAdapter? = null
@@ -49,14 +49,14 @@ class MainActivityUnifiedClosureTest {
             })
             check(cameras.associateRecord(physical, record)); record.fence {}
             if (withSdk) {
-                val native = RoundNativeFake().apply { lifetimeKind = 2; remaining = 0 }
+                val native = RoundNativeFake()
                 sdk = native
                 val adapter = AndroidSigningRoundAdapter(scheduler, native, RoundProtectedFake(native), { true },
                     { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {}, native::decode)
                 rounds = adapter
-                val packet = java.nio.ByteBuffer.allocate(56).putInt(0).put(native.scan).putInt(1).putInt(1)
-                    .putInt(2).putInt(0).putInt(3).array()
-                selected = UnifiedRoundAdoption.consume(packet, lifetime, scheduler.now()).use {
+                val packet = java.nio.ByteBuffer.allocate(48).putInt(0).put(native.scan).putInt(1).putInt(1)
+                    .putInt(3).array()
+                selected = UnifiedRoundAdoption.consume(packet).use {
                     adapter.adoptInitial(id, it, record, true).getOrThrow().handle
                 }
                 val shared = AndroidSharedSpendCoordinator(scheduler, RoundProtectedFake(native), { true },
@@ -66,7 +66,7 @@ class MainActivityUnifiedClosureTest {
                 binding = record.selectedBinding!!
             } else {
                 selected = "ef".repeat(32)
-                binding = record.selectRequest(record.source, selected, 1, 3, lifetime, SelectedScanTransportBounds.ROUND)
+                binding = record.selectRequest(record.source, selected, 1, 3, SelectedScanTransportBounds.ROUND)
             }
             check(cameras.transferConsumer(physical, selected) != null)
             check(record.acknowledgeSelection(record.source, selected))
@@ -96,7 +96,7 @@ class MainActivityUnifiedClosureTest {
             record.close {}; stopped()
             val adapter = rounds
             if (adapter != null) assertTrue(adapter.cameraStopped(selected))
-            else assertTrue(record.selectedMailbox!!.ready(binding, 3, 3, lifetime))
+            else assertTrue(record.selectedMailbox!!.ready(binding, 3, 3))
         }
     }
 
@@ -349,20 +349,20 @@ class MainActivityUnifiedClosureTest {
         assertEquals("hidden", (repeat.value as Map<*, *>)["status"]); assertEquals(1, f.viewReleases)
         assertTrue(f.owner.isCurrent)
     }
-    @Test fun readAndConsumeUseTheNativeRevisionAndExpiredConsumedReadyBecomesANewError() {
-        val now = SystemClock.elapsedRealtime()
-        val f = Fixture(AndroidQrLifetime.Timed(now + 20)); f.ready()
+    @Test fun readAndConsumeKeepTheNativeRevisionAfterElapsedPresentationTime() {
+        val f = Fixture(); f.ready()
         val read = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
         val revision = read["revision"] as Int
         val consumed = f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
         assertEquals("consumed", consumed["status"])
-        ShadowSystemClock.advanceBy(Duration.ofMillis(21))
-        val expired = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
-        assertEquals("expired", expired["code"]); assertEquals("error", expired["phase"])
-        assertEquals(false, expired["consumed"]); assertTrue((expired["revision"] as Int) > revision)
-        assertFalse(expired.containsKey("lifetime")); assertFalse(expired.containsKey("progress"))
-        val stale = f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
-        assertEquals("changed", stale["status"])
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(121))
+        val retained = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
+        assertEquals("scanReady", retained["phase"])
+        assertEquals(true, retained["consumed"])
+        assertEquals(revision, retained["revision"])
+        assertFalse(retained.containsKey("lifetime"))
+        val repeated = f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
+        assertEquals("consumed", repeated["status"])
     }
     @Test fun foreignSelectedHandleCannotCancelOrRetireTheCurrentCapture() {
         val f = Fixture()
