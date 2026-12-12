@@ -1,10 +1,24 @@
 #!/usr/bin/env python3
-"""Reject retirement witnesses for UI scenarios the current actor does not run."""
+"""Check the iOS project and the app's retirement evidence."""
+from collections import Counter
 from pathlib import Path
+import re
 import runpy
 import unittest
 
 M = runpy.run_path(str(Path(__file__).with_name("verify-ios-app.py")))
+
+
+class RunnerProjectTests(unittest.TestCase):
+    def test_xcode_object_ids_are_unique(self):
+        project = Path(__file__).resolve().parents[1] / "app/ios/Runner.xcodeproj/project.pbxproj"
+        # Inspect declarations before plist parsing can silently collapse duplicate keys.
+        # References and TargetAttributes entries do not declare an isa.
+        source = project.read_text()
+        ids = re.findall(r"^\s*(\w+)\s*(?:/\*.*?\*/\s*)?=\s*\{\s*isa\s*=", source, re.MULTILINE)
+        self.assertTrue(ids)
+        self.assertEqual(len(ids), len(re.findall(r"\bisa\s*=", source)))
+        self.assertEqual([key for key, count in Counter(ids).items() if count > 1], [])
 
 
 class RetirementEvidenceTests(unittest.TestCase):
