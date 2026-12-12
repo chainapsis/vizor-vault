@@ -539,13 +539,15 @@ manifest. Do not hand-author or update digest hex in this document.
 
 ## Admission, refusal, and response handling
 
-For signing, the Vault accepts only `vv-round-request` and refuses the
+For signing, the Vault accepts `vv-round-request` and, under its
+[own conditions](#vv-pq-request-and-vv-pq-response), `vv-pq-request`. It refuses the
 [retired flat request types](#refused-message-types). The UR type selects the decoder.
 After selecting the expected family it validates the entire CBOR for
 canonicality, resource bounds, defined keys and child shapes. Unknown
-`vv-*` types, and PCZT encodings other than 1 and 2, are refused before review
+`vv-*` types, and round PCZT encodings other than 1 and 2, are refused before review
 with local `UnsupportedVersion` (`23`) and the existing
-`unsupportedRequestVersion` update guidance. Other unsupported
+`unsupportedRequestVersion` update guidance. A `vv-pq-request` whose PCZT is not
+version 4 is refused before review with `UnsupportedRequest` (`22`). Other unsupported
 UR types retain local `UnsupportedRequest` (`22`) and their existing guidance.
 There is no fallback to an older namespace or decoder.
 
@@ -570,9 +572,9 @@ scope 0 external, 1 internal, or 2 ephemeral, and non-hardened child below
 network, and post-authentication seed/passphrase identity are independently
 verified. Fingerprints and path strings alone grant no authority.
 
-Response families are paired by kind name. Vault answers only
-`vv-round-request`, with `vv-round-response`. A round retains its selected
-family for every member. There is no v1 reader for the old `zos` format.
+Response families are paired by kind name. Vault answers `vv-round-request` with
+`vv-round-response`, and `vv-pq-request` with `vv-pq-response`. A round retains its
+selected family for every member. There is no v1 reader for the old `zos` format.
 
 The wallet claims exactly one pending request using the matching type and full
 identity tuple, validates every binding and signature against its stored exact

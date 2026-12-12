@@ -481,7 +481,15 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     assert_eq!(outputs[1]["claimed_change"], true);
     assert!(outputs[1]["address"].as_str().unwrap().len() > 90);
 
-    let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
+    let erased = super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst);
+    let lease = reviewed.approve().unwrap();
+    // The fresh post-quantum lease is generated into its erasing owner, which the
+    // approval drops once the phase and the result hold their own copies.
+    assert_eq!(
+        super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst),
+        erased + 1
+    );
+    let handle = finish_with(lease, &selection).unwrap();
     let (metadata, response) = displayed(handle);
     assert_eq!(metadata["kind"], "signingRoundResponse");
     assert_eq!(metadata["operationId"], shown["operation_id"]);
@@ -876,7 +884,15 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
     // A stranger's address under a path of ours.
     let mut false_path = wallet.move_out(0, 0).unwrap();
     false_path.outputs[0].to = Receiver::P2pkh;
+    // A PCZT version other than 4 is an unsupported request (22), not the round
+    // family's unsupported version (23).
+    let mut other_version = unsigned();
+    other_version.pczt[4..8].copy_from_slice(&3u32.to_le_bytes());
     for (request, expected) in [
+        (
+            request(0x51, &other_version),
+            VaultNativeStatus::UnsupportedRequest,
+        ),
         (
             request_for(
                 0x51,

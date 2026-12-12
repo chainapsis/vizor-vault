@@ -4672,6 +4672,7 @@ fn atomic_time_approval_expiry_exports_no_lease() {
     }
     arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
     let review = begun.review();
+    let erased = super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst);
     let worker = std::thread::spawn(move || approve(review, binding));
     wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
     {
@@ -4694,6 +4695,11 @@ fn atomic_time_approval_expiry_exports_no_lease() {
     assert_eq!(
         worker.join().unwrap().err(),
         Some(VaultNativeStatus::Expired)
+    );
+    // The lease generated before the refusal is erased, not left in a plain local.
+    assert_eq!(
+        super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst),
+        erased + 1
     );
     assert!(
         viewing_api::owner()

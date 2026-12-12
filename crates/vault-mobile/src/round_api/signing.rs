@@ -863,6 +863,8 @@ pub fn approve(
         }
         let remaining_ms = positive_remaining_ms(marker.4)?;
         let expected_geometry = review.geometry;
+        let mut held = Zeroizing::new([0; HANDLE_BYTES]);
+        lease.copy_into(&mut held);
         round.phase = ActiveRoundPhase::Authorizing(Box::new(RoundAuthorizing {
             handle: marker.0,
             request_retire: marker.1,
@@ -874,15 +876,17 @@ pub fn approve(
             binding: marker.6,
             operation,
             review,
-            lease: Zeroizing::new(lease),
+            lease: held,
             expected_geometry,
         }));
         remaining_ms
     };
     let claim = phase_guard.disarm();
     drop(claim);
+    let mut exported = Zeroizing::new([0; HANDLE_BYTES]);
+    lease.copy_into(&mut exported);
     Ok(RoundApproveResult {
-        lease: RoundLease(Zeroizing::new(lease)),
+        lease: RoundLease(exported),
         lifetime_kind: qr_lifetime::QR_LIFETIME_TIMED,
         remaining_ms,
     })

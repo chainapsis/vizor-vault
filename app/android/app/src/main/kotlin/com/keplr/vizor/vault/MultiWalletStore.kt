@@ -932,7 +932,12 @@ internal class AndroidMultiWalletStore(
                                                 ByteArray(0), ByteArray(0), intent, ByteArray(0),
                                                 ByteArray(0), checkNotNull(grant),
                                             ).use { selected ->
-                                                grant?.fill(0); grant = null
+                                                // A Quantum-Safe reveal keeps the read's token until it is
+                                                // done: releasing it below withdraws a reveal that never ran.
+                                                if (purpose != AndroidPqReveal.ADDRESS.purpose &&
+                                                    purpose != AndroidPqReveal.ACCOUNT_QR.purpose) {
+                                                    grant?.fill(0); grant = null
+                                                }
                                                 if (selected.outcome != 0 || selected.extra.size != 80) {
                                                     throw walletRefusal(selected)
                                                 }
@@ -1112,7 +1117,11 @@ internal class AndroidMultiWalletStore(
                 val status = if (packet.size >= 4) ByteBuffer.wrap(packet).int else null
                 if (status == 0) onPublished()
                 // A request refusal keeps its cause, which the round reports to Flutter.
-                status?.let(vaultRequestRefusals::get)?.let { throw VaultFailure(it) }
+                // At finish, 3 can also mean that the record no longer derives the
+                // authorized identity, so it ends viewing as well, as it does on iOS.
+                status?.let(vaultRequestRefusals::get)?.let {
+                    throw VaultFailure(it, invalidatesViewing = status == 3)
+                }
             } catch (failure: Exception) {
                 packet.fill(0)
                 throw failure
