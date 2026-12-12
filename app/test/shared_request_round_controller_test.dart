@@ -843,12 +843,21 @@ void main() {
     final cancelling = controller.close();
     await cancelStarted.future;
     final terminal = controller.close(terminal: true);
+    final repeatedTerminal = controller.close(terminal: true);
+    expect(controller.phase, RequestPhase.closing);
+    expect(controller.hasOwner, isTrue);
+    expect(service.cancellations, [id]);
+    expect(service.terminated, isEmpty);
     releaseCancel.complete();
-    await Future.wait([cancelling, terminal]);
+    await Future.wait([cancelling, terminal, repeatedTerminal]);
 
     expect(service.cancellations, [id]);
     expect(service.terminated, [id]);
     expect(controller.hasOwner, isFalse);
+    final terminalCall = service.channelCalls.singleWhere(
+      (call) => call.method == 'terminateSigningOperation',
+    );
+    expect(terminalCall.arguments, {'version': 1, 'id': id});
   });
 
   test(

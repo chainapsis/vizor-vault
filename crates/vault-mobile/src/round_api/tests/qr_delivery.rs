@@ -3,6 +3,9 @@ use crate::{VaultMobileBuffer, VaultNativeToken};
 use serde_json::Value;
 use vault_protocol::pq_transparent::PqTransparentRequest;
 
+#[path = "lifecycle.rs"]
+mod lifecycle;
+
 #[derive(Clone, Copy)]
 enum PublicCase {
     Ordinary,

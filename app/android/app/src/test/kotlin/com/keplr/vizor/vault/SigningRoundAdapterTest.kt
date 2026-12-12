@@ -58,6 +58,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var cancellationCheck: () -> Unit = {}
     var cancellationStatus = 0
     var conceals = 0
+    val concealedRequests = mutableListOf<ByteArray>()
     var terminals = 0
     val cancelledRounds = mutableListOf<ByteArray>()
     var terminalStatus = 0
@@ -146,7 +147,10 @@ internal class RoundNativeFake : SigningRoundNative {
         cancelledScans.add(scan.copyOf())
         cancellationCheck(); cancellations++; return cancellationStatus
     }
-    override fun conceal(request: ByteArray): Int { conceals++; return 0 }
+    override fun conceal(request: ByteArray): Int {
+        concealedRequests.add(request.copyOf())
+        conceals++; return 0
+    }
     override fun terminate(terminal: ByteArray): Int {
         cancelledRounds.add(terminal.copyOf())
         terminals++; return terminalStatus
@@ -657,6 +661,48 @@ class SigningRoundAdapterTest {
             f.scheduler.drain()
             assertFalse(f.coordinator.hasOwner)
         }
+    }
+
+    @Test fun `queued successor hidden reply drains exact scan before terminal escalation`() {
+        val f = Fixture()
+        f.response()
+        f.native.roundIndex = 1
+        val alias = f.capture()
+        f.scheduler.drain()
+        // Record the actual native cleanup argument, before the adapter erases it.
+        f.native.cancellationStatus = 4
+        var hidden: Result<Map<String, Any?>>? = null
+        var cancelled: Result<Boolean>? = null
+        f.coordinator.acknowledgeHidden(f.id, alias) { hidden = it }
+        f.coordinator.cancelScan(f.id, alias) { cancelled = it }
+        f.coordinator.interrupt()
+        f.scheduler.drain()
+        assertNull(cancelled)
+        assertEquals(VaultFailureCode.CANCELLED, (hidden!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasOwner)
+        assertTrue(f.coordinator.start("cd".repeat(32)).isFailure)
+        assertArrayEquals(f.native.scan, f.native.cancelledScans.single())
+        assertTrue(f.native.hiddenPacket!!.all { it == 0.toByte() })
+        assertArrayEquals(f.native.retire, f.native.concealedRequests.single())
+        assertEquals(0, f.native.terminals)
+
+        f.native.cancellationStatus = 0
+        f.scheduler.advance(20)
+        assertTrue(cancelled!!.isSuccess)
+        assertFalse(f.coordinator.hasOwner)
+        assertEquals(2, f.native.cancelledScans.size)
+        f.native.cancelledScans.forEach { assertArrayEquals(f.native.scan, it) }
+        assertArrayEquals(f.native.terminal, f.native.cancelledRounds.single())
+        assertEquals(1, f.native.approvals)
+        assertEquals(1, f.protected.reads)
+        assertFalse(f.coordinator.hasCleanupFault)
+        f.native.roundIndex = 0
+        val replacement = f.reviewed("cd".repeat(32))
+        assertEquals("reviewing", replacement["phase"])
+        assertEquals(1, f.native.approvals)
+        assertEquals(1, f.protected.reads)
+        f.coordinator.terminate("cd".repeat(32)) {}
+        f.scheduler.drain()
     }
 
     @Test fun lateCapturedFramePreservesTheFirstTerminalWhileCancellationDrains() {
