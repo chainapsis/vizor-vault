@@ -3,10 +3,46 @@ import CryptoKit
 import UIKit
 @testable import Runner
 
+func observedWipes(_ action: () throws -> Void) rethrows -> [Int] {
+  var lengths: [Int] = []
+  try IOSSharedSpendBytes.$observeErase.withValue({ count, cleared in
+    XCTAssertTrue(cleared)
+    lengths.append(count)
+  }, operation: action)
+  return lengths
+}
+
 final class SharedSpendTests: XCTestCase {
   private func onMain(_ body: () -> Void) {
     if Thread.isMainThread { body() }
     else { DispatchQueue.main.sync(execute: body) }
+  }
+
+  func testHandleRetiresBothResponseTokensAndErasesAThrowingBorrow() throws {
+    let handle = IOSNativeHandle(roundReplay(10).response)
+    let wipes = try observedWipes {
+      XCTAssertThrowsError(try handle.withValue { pair -> Bool in
+        handle.close()
+        XCTAssertTrue(IOSSharedSpendBytes.sameToken(pair.display, token(10)))
+        XCTAssertTrue(IOSSharedSpendBytes.sameToken(pair.acknowledgement, token(11)))
+        throw IOSVaultFailure.cancelled
+      })
+      handle.close()
+      XCTAssertNil(handle.withValue { _ in true })
+    }
+    XCTAssertEqual(wipes, Array(repeating: MemoryLayout<VaultRoundResponseHandle>.size, count: 2))
+  }
+
+  func testHandleDeinitErasesTokenAndComparisonChecksEveryByte() {
+    let wipes = observedWipes {
+      let handle = IOSNativeHandle(token())
+      for index in 0..<MemoryLayout<VaultNativeToken>.size {
+        var other = token()
+        withUnsafeMutableBytes(of: &other) { $0[index] ^= 1 }
+        XCTAssertFalse(IOSSharedSpendBytes.sameToken(handle.value, other))
+      }
+    }
+    XCTAssertEqual(wipes, [MemoryLayout<VaultNativeToken>.size])
   }
 
 
@@ -1147,9 +1183,12 @@ final class SharedSpendTests: XCTestCase {
         let adopted = try! coordinator.adopt(id: id, begin: self.roundScan(10), storageOwner: owner).get()
         _ = coordinator.acceptFrame(self.roundScan(10, state: 3, unique: 1, expected: 1), handle: adopted.handle)
         XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, result: self.roundHidden(11), completeCamera: { true }))
-        coordinator.acknowledgeHidden(id: id, handle: adopted.handle) { result in
-          completions += 1; observed = result.failure
+        let wipes = observedWipes {
+          coordinator.acknowledgeHidden(id: id, handle: adopted.handle) { result in
+            completions += 1; observed = result.failure
+          }
         }
+        XCTAssertTrue(wipes.contains(MemoryLayout<VaultRoundHiddenAcknowledgeResult>.size))
         XCTAssertEqual(observed, expected, "Native status \(status)")
         XCTAssertEqual(completions, 1); XCTAssertEqual(cancelled, 1)
         XCTAssertFalse(coordinator.hasOwner)
@@ -1331,6 +1370,7 @@ final class SharedSpendTests: XCTestCase {
         var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
         var reviewOperationId = String(repeating: "ab", count: 32)
         var reviewRoundIndex = 0
+        var deliverReview: (() -> Void)?
         var clock: TimeInterval = 100
         let gate = IOSVaultStorageGate()
         let owner = try! gate.reserveOwner()
@@ -1338,9 +1378,8 @@ final class SharedSpendTests: XCTestCase {
           now: { clock }, foreground: { true },
           acknowledge: { _, completion in acknowledgement = completion },
           review: { _, _, _, completion in
-            completion(.success(self.roundReview(
-              operationId: reviewOperationId, roundIndex: reviewRoundIndex
-            )))
+            let review = self.roundReview(operationId: reviewOperationId, roundIndex: reviewRoundIndex)
+            deliverReview = { completion(.success(review)) }
           },
           finish: { _, _, _, _, _, completion in
             completion(.success(self.roundReplay(12).response))
@@ -1375,6 +1414,8 @@ final class SharedSpendTests: XCTestCase {
           reviewed = try? $0.get()
         }
         acknowledgement?(roundReviewed(12))
+        deliverReview?()
+        deliverReview = nil
         var signed: [String: Any]?
         coordinator.finish(
           id: id,
@@ -1406,7 +1447,13 @@ final class SharedSpendTests: XCTestCase {
         coordinator.acknowledgeHidden(id: id, handle: second.handle) {
           replacement = try? $0.get()
         }
-        acknowledgement?(roundReviewed(22, outcome: 3))
+        let wipes = observedWipes {
+          acknowledgement?(roundReviewed(22, outcome: 3))
+        }
+        XCTAssertTrue(wipes.contains(MemoryLayout<VaultRoundHiddenAcknowledgeResult>.size))
+        XCTAssertNil(replacement)
+        deliverReview?()
+        deliverReview = nil
 
         XCTAssertEqual(replacement?["outcome"] as? String, "replaced")
         XCTAssertNotEqual(replacement?["ownerId"] as? String, id)
@@ -2296,7 +2343,8 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(work.pending.count, 1)
       XCTAssertEqual(owner.privateWork?.kind, VAULT_WORK_SIGNING_ROUND)
 
-      drainCompletion?(0)
+      let wipes = observedWipes { drainCompletion?(0) }
+      XCTAssertTrue(wipes.contains(MemoryLayout<VaultNativeToken>.size))
 
       XCTAssertEqual(try! termination!.get()["status"] as? String, "closed")
       XCTAssertEqual(directCancels, 1)

@@ -98,8 +98,59 @@ enum IOSSharedSpendBytes {
     bytes.map { String(format: "%02x", $0) }.joined()
   }
 
+  #if DEBUG
+  // A test can count completed wipes without receiving the pointer or its contents.
+  @TaskLocal static var observeErase: ((Int, Bool) -> Void)?
+  #endif
+
+  static func sameToken(_ lhs: VaultNativeToken, _ rhs: VaultNativeToken) -> Bool {
+    withUnsafeBytes(of: lhs) { left in
+      withUnsafeBytes(of: rhs) { right in
+        var difference: UInt8 = 0
+        for index in left.indices { difference |= left[index] ^ right[index] }
+        return difference == 0
+      }
+    }
+  }
+
   static func erase(_ bytes: UnsafeMutableRawBufferPointer) {
     _ = memset_s(bytes.baseAddress, bytes.count, 0, bytes.count)
+    #if DEBUG
+    observeErase?(bytes.count, bytes.allSatisfy { $0 == 0 })
+    #endif
+  }
+}
+
+/// Owns one fixed-size C handle. A queued borrow can outlive the cleanup
+/// request, so it uses a separate, scoped copy and never holds the lock in C.
+final class IOSNativeHandle<Value: BitwiseCopyable> {
+  private let lock = NSLock()
+  private var storage: Value
+  private var closed = false
+
+  init(_ value: Value) { storage = value }
+  deinit { close() }
+
+  func close() {
+    lock.lock(); defer { lock.unlock() }
+    guard !closed else { return }
+    closed = true
+    withUnsafeMutableBytes(of: &storage) { IOSSharedSpendBytes.erase($0) }
+  }
+
+  /// Synchronous calls on the owning executor borrow the current C value.
+  var value: Value {
+    lock.lock(); defer { lock.unlock() }
+    return storage
+  }
+
+  func withValue<T>(_ body: (Value) throws -> T) rethrows -> T? {
+    lock.lock()
+    guard !closed else { lock.unlock(); return nil }
+    var value = storage
+    lock.unlock()
+    defer { withUnsafeMutableBytes(of: &value) { IOSSharedSpendBytes.erase($0) } }
+    return try body(value)
   }
 }
 
@@ -723,24 +774,28 @@ final class IOSSigningRoundCoordinator {
   }
   private final class Stage {
     let alias: String
-    let scan: VaultNativeToken
-    var hidden: VaultNativeToken?
+    let scan: IOSNativeHandle<VaultNativeToken>
+    var hidden: IOSNativeHandle<VaultNativeToken>?
     var phase: Phase = .scanning
     var review: IOSSigningRoundReview?
-    var reviewToken: VaultNativeToken?
+    var reviewToken: IOSNativeHandle<VaultNativeToken>?
     var reviewId: String?
-    var requestRetire: VaultNativeToken?
+    var requestRetire: IOSNativeHandle<VaultNativeToken>?
     var diagnostics: IOSPhraseDiagnosticTrace?
     var preparationCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     let stagedFinalCandidate: Bool
     init(alias: String, scan: VaultNativeToken,
          stagedFinalCandidate: Bool) {
-      self.alias = alias; self.scan = scan
+      self.alias = alias; self.scan = IOSNativeHandle(scan)
       self.stagedFinalCandidate = stagedFinalCandidate
     }
+    func closeHandles() {
+      scan.close(); hidden?.close(); reviewToken?.close(); requestRetire?.close()
+    }
+    deinit { closeHandles() }
   }
   private final class Response {
-    var handle: VaultRoundResponseHandle
+    let handle: IOSNativeHandle<VaultRoundResponseHandle>
     var metadata: IOSSigningRoundMetadata?
     let metadataIdentity: IOSSigningRoundMetadata.Identity
     var frameFence = IOSSigningRoundFrameFence()
@@ -748,7 +803,7 @@ final class IOSSigningRoundCoordinator {
     var displayId: String?
     let roundIndex: Int
     let diagnostics: IOSPhraseDiagnosticTrace
-    init(handle: VaultRoundResponseHandle, metadata: IOSSigningRoundMetadata, displayId: String?,
+    init(handle: IOSNativeHandle<VaultRoundResponseHandle>, metadata: IOSSigningRoundMetadata, displayId: String?,
          roundIndex: Int, diagnostics: IOSPhraseDiagnosticTrace) {
       self.handle = handle; self.metadata = metadata; self.displayId = displayId
       self.metadataIdentity = metadata.identity
@@ -760,10 +815,14 @@ final class IOSSigningRoundCoordinator {
     var id: String
     var nativeOperationId: String?
     let storageOwner: IOSVaultStorageGate.Owner
-    var stage: Stage?
-    var response: Response?
+    var stage: Stage? {
+      didSet { if oldValue !== stage { oldValue?.closeHandles() } }
+    }
+    var response: Response? {
+      didSet { if oldValue !== response { oldValue?.handle.close() } }
+    }
     var retainedPrefix = false
-    var terminalCancel: VaultNativeToken?
+    var terminalCancel: IOSNativeHandle<VaultNativeToken>?
     var lifecycleTerminating = false
     var pendingTermination: (requestedId: String, completion: (Result<[String: Any], IOSVaultFailure>) -> Void)?
     init(id: String, storageOwner: IOSVaultStorageGate.Owner) {
@@ -971,7 +1030,8 @@ final class IOSSigningRoundCoordinator {
         return .failure(hasCleanupFault ? .storage : .native)
       }
       stage.phase = .awaitingCameraStop
-      let hidden = cameraStoppedNative(result.scan)
+      var hidden = cameraStoppedNative(result.scan)
+      defer { withUnsafeMutableBytes(of: &hidden) { IOSSharedSpendBytes.erase($0) } }
       guard cameraStopped(
         handle: alias, result: hidden,
         completeCamera: { stopped.claim(selectedHandle: alias) }, emitEvent: false) else {
@@ -997,7 +1057,7 @@ final class IOSSigningRoundCoordinator {
 
   func ownsHandle(_ alias: String) -> Bool { operation?.stage?.alias == alias }
   func id(for alias: String) -> String? { operation?.stage?.alias == alias ? operation?.id : nil }
-  func token(for alias: String) -> VaultNativeToken? { operation?.stage?.alias == alias ? operation?.stage?.scan : nil }
+  func token(for alias: String) -> VaultNativeToken? { operation?.stage?.alias == alias ? operation?.stage?.scan.value : nil }
   func storageOwner(for alias: String) -> IOSVaultStorageGate.Owner? {
     guard let current = operation, current.stage?.alias == alias,
           current.storageOwner.isCurrent else { return nil }
@@ -1065,8 +1125,7 @@ final class IOSSigningRoundCoordinator {
     guard result.status == 0 || result.status == 4 else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
-
-    guard Self.same(result.scan, stage.scan) else {
+    guard IOSSharedSpendBytes.sameToken(result.scan, stage.scan.value) else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
     guard (1...512).contains(result.unique_fragments),
@@ -1114,7 +1173,7 @@ final class IOSSigningRoundCoordinator {
       terminateCurrent(.cancelled)
       return false
     }
-    stage.hidden = result.hidden
+    stage.hidden = IOSNativeHandle(result.hidden)
     stage.phase = .awaitingHidden
 
     if emitEvent {
@@ -1136,14 +1195,16 @@ final class IOSSigningRoundCoordinator {
     endKeepAwake(current.id)
     stage.phase = .preparing
     stage.preparationCompletion = completion
-    acknowledge(hidden) { native in
+    acknowledge(hidden.value) { result in
+      var native = result
+      defer { withUnsafeMutableBytes(of: &native) { IOSSharedSpendBytes.erase($0) } }
       guard self.operation === current, current.stage === stage else { return }
       if stage.phase == .cancelling { return }
       guard stage.phase == .preparing else { return }
       if current.lifecycleTerminating {
         if native.status == 0, [UInt32(1), 3].contains(native.outcome),
            Self.nonzero(native.terminal_cancel) {
-          current.terminalCancel = native.terminal_cancel
+          current.terminalCancel = IOSNativeHandle(native.terminal_cancel)
         }
         _ = self.terminateNow(current)
         completion(.failure(.cancelled))
@@ -1184,7 +1245,7 @@ final class IOSSigningRoundCoordinator {
         guard Self.zero(native.review), Self.zero(native.request_retire), Self.zero(native.terminal_cancel),
               Self.validResponse(native.response),
               let predecessor = current.response,
-              Self.same(native.response, predecessor.handle) else {
+              Self.same(native.response, predecessor.handle.value) else {
           completion(.failure(.native)); self.terminateCurrent(.native); return
         }
         guard let actionDeadline = IOSProtectedAction.deadline(now: self.now()) else {
@@ -1219,9 +1280,9 @@ final class IOSSigningRoundCoordinator {
             current.retainedPrefix = metadata.roundIndex > 0
             if let display = current.response?.displayId { self.concealDisplay(display) }
             current.response?.frameFence.close(); current.response?.metadata?.close()
-            current.response = Response(handle: native.response, metadata: metadata, displayId: displayId,
-                                        roundIndex: metadata.roundIndex,
-                                        diagnostics: predecessor.diagnostics)
+            current.response = Response(
+              handle: IOSNativeHandle(predecessor.handle.value), metadata: metadata, displayId: displayId,
+              roundIndex: metadata.roundIndex, diagnostics: predecessor.diagnostics)
             current.stage = nil
             if let pending = current.pendingTermination {
               current.pendingTermination = nil
@@ -1244,13 +1305,14 @@ final class IOSSigningRoundCoordinator {
             Self.nonzero(native.terminal_cancel), !Self.validResponse(native.response) else {
         completion(.failure(.native)); self.terminateCurrent(.native); return
       }
-      stage.reviewToken = native.review
-      stage.requestRetire = native.request_retire
-      current.terminalCancel = native.terminal_cancel
+      stage.reviewToken = IOSNativeHandle(native.review)
+      stage.requestRetire = IOSNativeHandle(native.request_retire)
+      current.terminalCancel = IOSNativeHandle(native.terminal_cancel)
       stage.phase = .reviewing
       guard let actionDeadline = IOSProtectedAction.deadline(now: self.now()) else {
         completion(.failure(.expired)); self.terminateCurrent(.expired); return
       }
+      let replacement = native.outcome == 3
       self.review(native.review, actionDeadline, current.storageOwner) { result in
         guard self.operation === current, current.stage === stage, stage.phase == .reviewing else {
           if case .success(let review) = result { review.close() }
@@ -1263,7 +1325,6 @@ final class IOSSigningRoundCoordinator {
           guard let reviewId = self.makeAlias() else {
             review.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
           }
-          let replacement = native.outcome == 3
           let priorNativeId = current.nativeOperationId
           guard replacement == (priorNativeId != nil && priorNativeId != review.operationId) else {
             review.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
@@ -1329,7 +1390,7 @@ final class IOSSigningRoundCoordinator {
     }
     admitted()
     stage.phase = .authorizing
-    finishProtected(reviewToken, review.binding, review.pinSigningDetail, current.storageOwner, diagnostics) { result in
+    finishProtected(reviewToken.value, review.binding, review.pinSigningDetail, current.storageOwner, diagnostics) { result in
       guard self.operation === current, current.stage === stage, stage.phase == .authorizing else { return }
       if current.lifecycleTerminating {
         _ = self.terminateNow(current); completion(.failure(.cancelled)); return
@@ -1349,6 +1410,7 @@ final class IOSSigningRoundCoordinator {
           completion(.failure(failure)); self.terminateCurrent(failure)
         }
       case .success(let response):
+        let responseOwner = IOSNativeHandle(response)
         guard let redisplayDeadline = IOSProtectedAction.deadline(now: self.now()) else {
           diagnostics.mark("signing-lifetime")
           diagnostics.fail("expired", nativeStatus: 0)
@@ -1392,7 +1454,7 @@ final class IOSSigningRoundCoordinator {
             }
             stage.review?.close(); stage.review = nil
             current.stage = nil
-            current.response = Response(handle: response, metadata: metadata, displayId: displayId,
+            current.response = Response(handle: responseOwner, metadata: metadata, displayId: displayId,
                                         roundIndex: review.roundIndex, diagnostics: diagnostics)
             let descriptor = self.responseDescriptor(
               current, displayId: displayId, metadata: metadata.identity)
@@ -1416,7 +1478,7 @@ final class IOSSigningRoundCoordinator {
     let fence = response.frameFence
     response.framePending = true
     var replied = false
-    fetchFrame(response.handle, index, metadata.identity, current.storageOwner, fence,
+    fetchFrame(response.handle.value, index, metadata.identity, current.storageOwner, fence,
                response.diagnostics) { result in
       precondition(Thread.isMainThread)
       // A platform adapter owns exactly one callback; reject a broken duplicate
@@ -1481,7 +1543,7 @@ final class IOSSigningRoundCoordinator {
     guard !response.framePending, response.metadata == nil, foreground(), current.storageOwner.isCurrent,
           let actionDeadline = IOSProtectedAction.deadline(now: now())
     else { completion(.failure(.busy)); return }
-    redisplayProtected(response.handle, actionDeadline, current.storageOwner, response.diagnostics) { result in
+    redisplayProtected(response.handle.value, actionDeadline, current.storageOwner, response.diagnostics) { result in
       guard self.operation === current, current.response === response else {
         if case .success(let metadata) = result { metadata.close() }
         return
@@ -1536,7 +1598,7 @@ final class IOSSigningRoundCoordinator {
       let retained = operation.map { $0.response != nil || $0.retainedPrefix } ?? false
       return .success(["version": 1, "id": id, "status": "absent", "retained": retained])
     }
-    let status = concealRequest(token)
+    let status = concealRequest(token.value)
     guard [UInt32(0), 2, 5].contains(status) else {
       hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
     }
@@ -1586,9 +1648,9 @@ final class IOSSigningRoundCoordinator {
     let id = current.id
     let released: Bool
     if let token = current.terminalCancel {
-      released = [UInt32(0), 2, 5].contains(terminalCancel(token))
+      released = [UInt32(0), 2, 5].contains(terminalCancel(token.value))
     } else if let scan = current.stage?.scan {
-      released = [UInt32(0), 2, 5].contains(cancelIntake(scan))
+      released = [UInt32(0), 2, 5].contains(cancelIntake(scan.value))
     } else { released = false }
     guard released else {
       hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
@@ -1618,9 +1680,9 @@ final class IOSSigningRoundCoordinator {
     }
     let released: Bool
     if let token = current.terminalCancel {
-      released = [UInt32(0), 2, 5].contains(terminalCancel(token))
+      released = [UInt32(0), 2, 5].contains(terminalCancel(token.value))
     } else if let scan = current.stage?.scan {
-      released = [UInt32(0), 2, 5].contains(cancelIntake(scan))
+      released = [UInt32(0), 2, 5].contains(cancelIntake(scan.value))
     } else { released = false }
     if !released { hasCleanupFault = true; current.storageOwner.block() }
     close(current)
@@ -1690,12 +1752,12 @@ final class IOSSigningRoundCoordinator {
     }
     let cleanupDeadline = now() + IOSProtectedAction.seconds
     if drainAsynchronously {
-      drainIntake(stage.scan, cleanupDeadline, finish)
+      drainIntake(stage.scan.value, cleanupDeadline, finish)
       return true
     }
-    let status = cancelIntake(stage.scan)
+    let status = cancelIntake(stage.scan.value)
     if status == 4 {
-      drainIntake(stage.scan, cleanupDeadline, finish)
+      drainIntake(stage.scan.value, cleanupDeadline, finish)
       return true
     }
     finish(status)
@@ -1713,7 +1775,8 @@ final class IOSSigningRoundCoordinator {
     let pending = current.pendingTermination
     current.pendingTermination = nil
     current.stage?.review?.close(); current.response?.frameFence.close(); current.response?.metadata?.close()
-    current.stage = nil; current.response = nil; operation = nil
+    current.stage = nil; current.response = nil; current.terminalCancel = nil
+    operation = nil
     endKeepAwake(current.id)
     current.storageOwner.close()
     pending?.completion(.failure(.cancelled))
@@ -1771,13 +1834,11 @@ final class IOSSigningRoundCoordinator {
     withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
   }
   private static func zero(_ token: VaultNativeToken) -> Bool { !nonzero(token) }
-  private static func same(_ lhs: VaultNativeToken, _ rhs: VaultNativeToken) -> Bool {
-    withUnsafeBytes(of: lhs) { Array($0) } == withUnsafeBytes(of: rhs) { Array($0) }
-  }
   private static func same(
     _ lhs: VaultRoundResponseHandle, _ rhs: VaultRoundResponseHandle
   ) -> Bool {
-    same(lhs.display, rhs.display) && same(lhs.acknowledgement, rhs.acknowledgement)
+    IOSSharedSpendBytes.sameToken(lhs.display, rhs.display) &&
+      IOSSharedSpendBytes.sameToken(lhs.acknowledgement, rhs.acknowledgement)
   }
   static func validResponse(_ response: VaultRoundResponseHandle) -> Bool {
     nonzero(response.display) && nonzero(response.acknowledgement)
