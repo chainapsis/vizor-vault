@@ -14,7 +14,8 @@ internal class RoundScheduler : VaultScheduler {
     val workers = ArrayDeque<() -> Unit>()
     val mains = ArrayDeque<() -> Unit>()
     val timers = mutableListOf<Timer>()
-    override fun now() = clock
+    var tick = 0L
+    override fun now() = clock.also { clock += tick }
     override fun requireMain() { check(Thread.currentThread() === mainThread) }
     override fun worker(body: () -> Unit) { workers.addLast(body) }
     override fun main(body: () -> Unit) { mains.addLast(body) }
@@ -60,6 +61,9 @@ internal class RoundNativeFake : SigningRoundNative {
     var intakeFrames = 0
     var physicalStops = 0
     var reviewDelay: () -> Unit = {}
+    var reviewHandle: ByteArray? = null
+    var approvalPacket: ByteArray? = null
+    var hiddenPacket: ByteArray? = null
     val scan = ByteArray(32) { 1 }
     val review = ByteArray(32) { 2 }
     val retire = ByteArray(32) { 3 }
@@ -82,11 +86,16 @@ internal class RoundNativeFake : SigningRoundNative {
         return packet(number(outcome), if (outcome in setOf(1, 3)) review else ByteArray(32),
             if (outcome in setOf(1, 3)) retire else ByteArray(32), if (outcome in setOf(1, 3)) terminal else ByteArray(32),
             if (outcome == 2) pair else ByteArray(64), number(lifetimeKind), number(remaining))
+            .also { hiddenPacket = it }
     }
-    override fun review(review: ByteArray): ByteArray { reviewDelay(); return packet(this.review, binding, number(lifetimeKind), number(remaining), byteArrayOf(1)) }
+    override fun review(review: ByteArray): ByteArray {
+        reviewHandle = review
+        reviewDelay()
+        return packet(this.review, binding, number(lifetimeKind), number(remaining), byteArrayOf(1))
+    }
     override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray): ByteArray {
         approvals++; assertArrayEquals(this.binding, binding); assertArrayEquals(this.terminal, terminal)
-        return packet(ByteArray(32) { 8 }, number(lifetimeKind), number(remaining))
+        return packet(ByteArray(32) { 8 }, number(lifetimeKind), number(remaining)).also { approvalPacket = it }
     }
     override fun rollback(lease: ByteArray): ByteArray {
         rollbacks++
@@ -143,9 +152,15 @@ internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedS
     var pendingCancellation: ((Result<Unit>) -> Unit)? = null
     var failure: VaultFailureCode? = null
     var lastDeadline: Long? = null
+    var observedLease: ByteArray? = null
+    var observedRetire: ByteArray? = null
+    var observedTerminal: ByteArray? = null
     override fun finishRound(id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray,
         deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         reads++
+        observedLease = lease
+        observedRetire = requestRetire
+        observedTerminal = terminal
         failure?.let { completion(Result.failure(VaultFailure(it))); return }
         lastDeadline = deadline
         completion(Result.success(ByteBuffer.allocate(72).put(native.pair)
@@ -782,6 +797,97 @@ class SigningRoundAdapterTest {
             assertTrue(f.coordinator.redisplay(f.id).isSuccess)
             assertEquals(1, f.protected.reads)
             assertEquals(0, f.native.terminals)
+        }
+    }
+
+    @Test fun rejectedReviewErasesTheActualHandleBorrowedByNative() {
+        for (reason in listOf("invalid review", "invalid lifetime", "native failure", "wrong operation")) {
+            val f = Fixture()
+            if (reason == "wrong operation") {
+                f.response()
+                f.native.nativeId = "fe".repeat(32)
+            }
+            val alias = f.capture()
+            when (reason) {
+                "invalid review" -> f.native.memberCount = 0
+                "invalid lifetime" -> f.native.reviewDelay = { f.native.remaining = 0 }
+                "native failure" -> f.native.reviewDelay = { throw VaultFailure(VaultFailureCode.NATIVE) }
+            }
+            var reply: Result<Map<String, Any?>>? = null
+            f.coordinator.acknowledgeHidden(f.id, alias) { reply = it }
+            f.scheduler.drain()
+            assertEquals(reason, VaultFailureCode.NATIVE, (reply!!.exceptionOrNull() as VaultFailure).code)
+            assertTrue(reason, f.native.hiddenPacket!!.all { it == 0.toByte() })
+            assertTrue(reason, f.native.reviewHandle!!.all { it == 0.toByte() })
+        }
+    }
+
+    @Test fun approvalExpiryAndInvalidLifetimeEraseThePacketBeforeReplyWithoutAdmitting() {
+        for (expired in listOf(true, false)) {
+            val f = Fixture()
+            val review = f.reviewed()
+            // The clock reaches the captured deadline on the very next read.
+            f.scheduler.tick = 1
+            f.native.remaining = if (expired) 1 else 0
+            var code: VaultFailureCode? = null
+            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String,
+                admitted = { fail("unexpected credential admission") }) {
+                assertTrue(f.native.approvalPacket!!.all { byte -> byte == 0.toByte() })
+                code = (it.exceptionOrNull() as VaultFailure).code
+            }
+            f.scheduler.drain()
+            assertEquals(if (expired) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE, code)
+            assertEquals(0, f.protected.reads)
+            assertEquals(if (expired) 0 else 1, f.native.terminals)
+            if (expired) assertFalse(f.events.any { it["phase"] in listOf("revoked", "error") })
+        }
+    }
+
+    @Test fun transferredHandlesLiveUntilTheirRespectiveOwnersRetire() {
+        val f = Fixture()
+        val review = f.reviewed()
+        assertArrayEquals(f.native.review, f.native.reviewHandle)
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { it.getOrThrow() }
+        assertTrue(f.native.reviewHandle!!.all { it == 0.toByte() })
+        assertTrue(f.protected.observedRetire!!.all { it == 0.toByte() })
+        assertTrue(f.protected.observedLease!!.all { it == 0.toByte() })
+        assertArrayEquals(f.native.terminal, f.protected.observedTerminal)
+        f.coordinator.terminate(f.id)
+        f.scheduler.drain()
+        assertTrue(f.protected.observedTerminal!!.all { it == 0.toByte() })
+    }
+
+    @Test fun replayMismatchErasesThePacketAndKeepsTheRetainedResponse() {
+        val f = Fixture()
+        f.response()
+        f.native.outcome = 2
+        f.native.beginState = 4
+        val alias = f.capture()
+        val original = f.native.pair[63]
+        f.native.pair[63] = 9
+        var reply: Result<Map<String, Any?>>? = null
+        f.coordinator.acknowledgeHidden(f.id, alias) { reply = it }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.NATIVE, (reply!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.native.hiddenPacket!!.all { it == 0.toByte() })
+        f.native.pair[63] = original
+        assertTrue(f.coordinator.redisplay(f.id).isSuccess)
+        assertEquals(1, f.protected.reads)
+    }
+
+    @Test fun eachHalfOfTheResponsePairRequiresANonzeroByte() {
+        for (missing in listOf(0, 1, null)) {
+            val f = Fixture()
+            val review = f.reviewed()
+            f.native.pair.fill(0)
+            if (missing != 0) f.native.pair[31] = 1
+            if (missing != 1) f.native.pair[32] = 1
+            var reply: Result<Map<String, Any?>>? = null
+            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { reply = it }
+            f.scheduler.drain()
+            if (missing == null) assertTrue(reply!!.isSuccess)
+            else assertEquals(VaultFailureCode.NATIVE, (reply!!.exceptionOrNull() as VaultFailure).code)
+            assertTrue(f.protected.observedLease!!.all { it == 0.toByte() })
         }
     }
 
