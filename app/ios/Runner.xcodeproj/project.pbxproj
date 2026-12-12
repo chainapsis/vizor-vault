@@ -104,6 +104,8 @@
 		F27000000000000100000002 /* CaptureAuthorityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F27000000000000200000002 /* CaptureAuthorityTests.swift */; };
 		EE84085E9841E380F04CEAB9 /* KeyboardToolbarHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 820FD07D6FB0784592F8D66A /* KeyboardToolbarHandler.swift */; };
 		83CDED8BEC3CEBD072706EBC /* KeyboardToolbarHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F01A9A28EC60479198220A1 /* KeyboardToolbarHandlerTests.swift */; };
+		9EBEC7E288A9CF80A04783CB /* AppThemePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9692E9EEE06B95D5912607B2 /* AppThemePreferences.swift */; };
+		688C06E1262B4C9CD580A00A /* AppThemePreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BC0906FA9EF978A8CB50AB8 /* AppThemePreferencesTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -242,6 +244,8 @@
 		F27000000000000200000002 /* CaptureAuthorityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAuthorityTests.swift; sourceTree = "<group>"; };
 		820FD07D6FB0784592F8D66A /* KeyboardToolbarHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardToolbarHandler.swift; sourceTree = "<group>"; };
 		5F01A9A28EC60479198220A1 /* KeyboardToolbarHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardToolbarHandlerTests.swift; sourceTree = "<group>"; };
+		9692E9EEE06B95D5912607B2 /* AppThemePreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppThemePreferences.swift; sourceTree = "<group>"; };
+		4BC0906FA9EF978A8CB50AB8 /* AppThemePreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppThemePreferencesTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -268,6 +272,7 @@
 			isa = PBXGroup;
 			children = (
 				C02120000000000200000002 /* ConnectionPathMonitorTests.swift */,
+				4BC0906FA9EF978A8CB50AB8 /* AppThemePreferencesTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				F20261206000000200000001 /* credential_operation_v1.json */,
 				F20261210000000200000004 /* privacy-cover-transitions.json */,
@@ -379,6 +384,7 @@
 				820FD07D6FB0784592F8D66A /* KeyboardToolbarHandler.swift */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
+				9692E9EEE06B95D5912607B2 /* AppThemePreferences.swift */,
 				7D5345414C00000200000001 /* NativeBridge.swift */,
 				7D4F52434800000200000001 /* IOSSelectedWalletAuthorizationPresenter.swift */,
 				7D4F52434800000200000002 /* IOSWalletSecurityLogObserver.swift */,
@@ -676,6 +682,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */,
+				688C06E1262B4C9CD580A00A /* AppThemePreferencesTests.swift in Sources */,
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
 				7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */,
@@ -711,6 +718,7 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
+				9EBEC7E288A9CF80A04783CB /* AppThemePreferences.swift in Sources */,
 				7D5345414C00000100000001 /* NativeBridge.swift in Sources */,
 				7D4F52434800000100000001 /* IOSSelectedWalletAuthorizationPresenter.swift in Sources */,
 				7D4F52434800000100000002 /* IOSWalletSecurityLogObserver.swift in Sources */,

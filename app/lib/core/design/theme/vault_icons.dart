@@ -25,6 +25,7 @@ abstract final class VaultIcons {
     fontFamily: _symbols,
     matchTextDirection: true,
   ); // chevron_right
+  static const contrast = IconData(0xeb37, fontFamily: _symbols); // contrast
   static const check = IconData(0xe668, fontFamily: _symbols); // check
   static const close = IconData(0xe5cd, fontFamily: _symbols); // close
   /// Bare information mark, without a surrounding circle.

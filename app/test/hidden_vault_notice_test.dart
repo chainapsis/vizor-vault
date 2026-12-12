@@ -23,6 +23,11 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/account_name_fakes.dart';
 import 'support/account_avatar_fakes.dart';
+import 'support/app_appearance_fake.dart';
+
+import 'package:vizor_vault/features/settings/native/security_log_client.dart';
+
+import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
 
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
@@ -37,6 +42,8 @@ mountSettings(
   bool usesPassword = false,
   Brightness brightness = Brightness.light,
   ConnectionStateController? connections,
+  AppAppearanceClient? appearanceService,
+  SecurityLogClient? securityLogService,
   Future<Object?> Function(MethodCall)? native,
 }) async {
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -69,6 +76,8 @@ mountSettings(
   );
   final app = AppController(
     signer,
+    appearanceService: appearanceService ?? MemoryAppAppearance(),
+    securityLogService: securityLogService,
     passphraseService: passphrase..sessions = vault.sessions,
     vaultService: vault,
     connections: connections,
