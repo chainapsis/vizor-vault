@@ -1,6 +1,12 @@
 //! A post-quantum payment, or a move of the account's own coins to or from a
 //! post-quantum key, through the entry points that native code calls.
 
+#[path = "pq_approval_tests.rs"]
+mod approval;
+
+#[path = "pq_store_approval_tests.rs"]
+mod store_approval;
+
 use super::fixture_tests::{InstalledSelection, public_bip39_vault};
 use super::tests::install_one_time_testnet_selection as install_testnet;
 use super::*;
@@ -17,10 +23,7 @@ use vault_protocol::{
         PqTransparentResponse,
     },
 };
-use vault_store::native_vault::{
-    VaultMaterial,
-    pq_transparent::{PqError, VaultPqError},
-};
+use vault_store::native_vault::pq_transparent::{PqError, VaultPqError};
 use vault_test_host::pq_wallet::{
     COIN_VALUE, Origin, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
 };
@@ -785,14 +788,7 @@ fn mainnet_is_refused_at_every_step() {
             PqError::WrongNetwork
         );
     }
-    let [testnet, ..] = testnet;
-    let material: VaultMaterial = selection.material;
-    assert_eq!(
-        material
-            .sign_pq_transparent(None, &identity, &testnet, ReviewHash::new([0; 32]))
-            .unwrap_err(),
-        VaultPqError::Request(PqError::WrongNetwork)
-    );
+    // The raw material-before-seed refusal is tested in its private store owner.
 }
 
 #[test]
