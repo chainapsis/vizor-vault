@@ -30,6 +30,19 @@ fn metadata(response: crate::VaultRoundResponseHandle) -> Value {
     serde_json::from_slice(bytes.bytes()).unwrap()
 }
 
+fn assert_request_metadata(request: &RoundRequest, actual: &Value) {
+    let expected = request.identity().unwrap();
+    assert_eq!(
+        actual["operationId"],
+        hex::encode(expected.operation_id.as_bytes())
+    );
+    assert_eq!(actual["roundIndex"], expected.round_index);
+    assert_eq!(
+        actual["roundDigest"],
+        hex::encode(expected.round_digest.as_bytes())
+    );
+}
+
 fn finish_public(
     ready: &crate::VaultRoundHiddenAcknowledgeResult,
     selection: &fixture_tests::InstalledSelection,
@@ -204,7 +217,9 @@ fn batch_continuation_header_drift_preserves_the_exact_predecessor() {
         assert_eq!(valid.outcome, 1);
         assert_eq!(valid.terminal_cancel.bytes, prior_terminal.0.bytes);
         let signed = finish_public(&valid, &setup.selection);
-        assert_eq!(metadata(signed)["roundIndex"], 1);
+        let signed_metadata = metadata(signed);
+        assert_request_metadata(&setup.request, &signed_metadata);
+        assert_eq!(signed_metadata["roundIndex"], 1);
         let stale = crate::vault_round_redisplay(prior.clone().into());
         let bytes = Buffer(stale.metadata_json);
         assert_eq!(stale.status, VaultNativeStatus::InvalidHandle);
@@ -225,6 +240,7 @@ fn public_family_replay_keeps_prefix_and_replacement_retires_old_authority() {
         assert_eq!(first.outcome, 1);
         let original = finish_public(&first, &setup.selection);
         let baseline = metadata(original.clone());
+        assert_request_metadata(&setup.request, &baseline);
         let prior_prefix = {
             let viewing = viewing_api::owner().lock().unwrap();
             Arc::downgrade(&viewing.round.accepted.as_ref().unwrap().accepted)
@@ -258,6 +274,7 @@ fn public_family_replay_keeps_prefix_and_replacement_retires_old_authority() {
         let current = finish_public(&adopted, &setup.selection);
         assert!(prior_prefix.upgrade().is_none());
         let current_metadata = metadata(current.clone());
+        assert_request_metadata(&next, &current_metadata);
         assert_eq!(
             crate::vault_round_terminal_cancel(first.terminal_cancel),
             VaultNativeStatus::InvalidHandle
