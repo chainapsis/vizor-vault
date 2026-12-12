@@ -132,21 +132,25 @@ pub enum PqOutputKind {
 /// What the user approves. A transparent-funded request moves in; a payment to
 /// an own external PQ key still sends value in the conservative review total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum PqAction {
-    Send,
-    MoveIn,
-    MoveOut,
-    Shielding,
+    // Stable tags in the version 2 review hash, independent of declaration order.
+    Send = 0,
+    MoveIn = 1,
+    MoveOut = 2,
+    Shielding = 3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum PqOutputRole {
-    Recipient,
+    // Stable tags in the version 2 review hash, independent of declaration order.
+    Recipient = 0,
     /// An external own-key payment. Only signing proves the ownership claim;
     /// scope 0 is never internal change and its value counts as leaving.
-    OwnAddressPayment,
+    OwnAddressPayment = 1,
     /// Review proved ownership using the viewing identity.
-    VerifiedReturn,
+    VerifiedReturn = 2,
 }
 
 /// One output, described only by what the transaction itself commits to.
@@ -773,8 +777,8 @@ fn outputs(
         let own = own_key(account, output)?;
         let claimed = own.is_some();
         if let Some(claim) = own {
-            // A restored wallet watches barely past its paid keys, so change sent
-            // above every spent key could be lost on restore.
+            // A signed payment to an own PQ address can use no key index higher
+            // than the highest one spent: restore watches barely past paid keys.
             if claim.key.index > highest_spent {
                 return Err(PqError::KeyOrigin);
             }

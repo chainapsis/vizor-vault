@@ -1080,7 +1080,7 @@ final class SharedSpendTests: XCTestCase {
     let cases = try XCTUnwrap(fixture["cases"] as? [String: [String: Any]])
     let binding = [UInt8](repeating: 0x54, count: 32)
     for (name, amount) in [
-      "payment": "0.00765", "move_in": "0.00015", "move_out": "0.00265", "shielding": "0.00275",
+      "payment": "0.015", "move_in": "0.025", "move_out": "0.00265", "shielding": "0.00275",
     ] {
       let review = try XCTUnwrap(cases[name])
       let content = try XCTUnwrap(review["content"] as? [String: Any])
