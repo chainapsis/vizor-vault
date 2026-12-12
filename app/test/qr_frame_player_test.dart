@@ -495,6 +495,40 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'single-frame QR survives former deadlines until its exact owner closes',
+    (tester) async {
+      final frames = _frames(1);
+      addTearDown(frames.single.close);
+      final semantics = tester.ensureSemantics();
+      var closed = false;
+      try {
+        await tester.pumpWidget(_host(frames, isClosed: () => closed));
+        final frame = find.bySemanticsIdentifier(
+          VaultSemanticIds.qrResponseFrame(1),
+        );
+        expect(frame, findsOneWidget);
+        await tester.pump(const Duration(days: 1));
+        expect(_plate, findsOneWidget);
+        expect(frame, findsOneWidget);
+        expect(find.textContaining('Closes in'), findsNothing);
+        expect(
+          (tester.widget<CustomPaint>(_plate).painter! as QrMatrixPainter)
+              .frame,
+          same(frames.single),
+        );
+        closed = true;
+        await tester.pumpWidget(_host(frames, isClosed: () => closed));
+        expect(_plate, findsNothing);
+        expect(frame, findsNothing);
+        expect(find.byKey(const ValueKey('qr-plate-square')), findsOneWidget);
+      } finally {
+        semantics.dispose();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
+
   testWidgets('a closed single-frame owner leaves an unlabelled plate', (
     tester,
   ) async {
