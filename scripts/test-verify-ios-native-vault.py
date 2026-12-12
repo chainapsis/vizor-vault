@@ -194,6 +194,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
             self.assertIsNotNone(re.search(rf"\bfunc\s+{re.escape(selector)}\s*\(", path.read_text()), identifier)
         self.assertIn("VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()", MODULE.REQUIRED_TESTS)
+        self.assertIn("SharedSpendTests/testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN()", MODULE.REQUIRED_TESTS)
         self.assertNotIn("VaultTests/testActualNativeSigningRetainsResponseUntilExplicitDiscard()", MODULE.REQUIRED_TESTS)
 
     def _run_main(self, root, summary, tree, *, bad_run=False, changed=False):
