@@ -64,10 +64,13 @@ Each vault has one native credential:
   slot subkeys.
 
 Every occupied slot is checked. Exactly one match opens that vault, no match is
-a credential mismatch, and multiple matches are a storage fault. Opening keeps
-only the selected slot key and non-spending viewing identity in the session.
-Explicit Lock, observed device lock and selection change retire them. Actual
-background follows [Auto-lock and background privacy](#auto-lock-and-background-privacy).
+a credential mismatch, and multiple matches are a storage fault. The open
+base session retains the selected slot key, derived activity log key, wallet
+presentation data and non-spending viewing identity. It also tracks the
+selection, occupied slot count, document commitment and credential method.
+Explicit Lock, observed device lock and selection change start retirement
+of that session. Actual background follows
+[Auto-lock and background privacy](#auto-lock-and-background-privacy).
 Opening a vault never authorizes later signing or phrase display.
 
 OS and explicit Lock use `vault_session_transition`: Rust owns the admission
@@ -879,8 +882,14 @@ Secrets may exist in native/Rust memory during authorized work. Minimize copies
 and lifetime; zeroize every owned secret buffer on success, error and
 cancellation. Do not promise erasure of compiler registers, framework/OS/FFI
 copies, dependency allocations or data after OS compromise. Lock, actual
-background, timeout and cancellation clear pending approval and app-owned
-secrets. Seed generation and signing randomness come from the native OS CSPRNG;
+background, timeout and cancellation revoke pending approval immediately
+and retire the affected private work. Clear its owned secret buffers as
+that work drains. On actual background, only the selected base session and
+its data qualify for Auto-lock grace. The configured delay of 0, 30 or 60
+seconds limits how long the session can resume without unlocking. It does
+not set a deadline for erasing in-flight references.
+
+Seed generation and signing randomness come from the native OS CSPRNG.
 QR input and request IDs cannot select them. Deterministic seeds/RNGs are test
 only.
 
