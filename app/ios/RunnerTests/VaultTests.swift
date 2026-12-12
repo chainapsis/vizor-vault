@@ -3606,6 +3606,37 @@ final class VaultTests: XCTestCase {
     } catch { XCTAssertEqual(error as? IOSVaultFailure, expected, file: file, line: line) }
   }
 
+  func testActualVotingStatus30KeepsItsExistingRefusalWithoutPublishingReview() throws {
+    for corpus in try VotingReviewAdapterContract.load() {
+      let item = try XCTUnwrap(corpus.cases.first { $0["id"] as? String == "status_30" })
+      let status = try XCTUnwrap(item["status"] as? UInt32)
+      XCTAssertEqual(status, 30)
+      let sessions = FaultVaultSessions()
+      sessions.roundReviewOverride = { _ in
+        var refused = VaultRoundReviewResult()
+        refused.status = status
+        return refused
+      }
+      let gate = IOSVaultStorageGate()
+      let coordinator = IOSVaultCoordinator(
+        testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+        storageGate: gate, sessions: sessions)
+      let delivered = expectation(description: "voting refused before review publication")
+      var token = VaultNativeToken()
+      withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
+      onMain {
+        coordinator.didBecomeActive()
+        coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
+          XCTAssertEqual($0.failure, .mixedPurpose)
+          delivered.fulfill()
+        }
+      }
+      wait(for: [delivered], timeout: 8)
+      XCTAssertEqual(sessions.roundReviews, 1)
+      try gate.reserveRemoval().close()
+    }
+  }
+
   func testActualBatchStatus26KeepsItsExistingRefusalWithoutPublishingReview() throws {
     let corpus = try BatchReviewAdapterContract.load()
     let item = try XCTUnwrap(corpus.cases.first { $0["id"] as? String == "status_26" })

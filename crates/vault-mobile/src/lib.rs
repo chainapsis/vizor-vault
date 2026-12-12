@@ -654,6 +654,9 @@ pub(crate) fn public_orchard_address(
 }
 
 #[cfg(test)]
+mod test_governance;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

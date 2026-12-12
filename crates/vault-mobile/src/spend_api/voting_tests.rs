@@ -1,8 +1,7 @@
 use super::*;
-use vault_core::{
-    governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
-    signing_account::SigningAccountContext,
-    signing_round_verification::{self as rounds, SigningMemberReview, SigningRoundLimits},
+use crate::test_governance::fixtures;
+use vault_core::signing_round_verification::{
+    self as rounds, SigningMemberReview, SigningRoundLimits,
 };
 use vault_protocol::{
     RequestId, SigningRequest,
@@ -11,11 +10,6 @@ use vault_protocol::{
     },
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
-#[path = "../../../test-support/governance/governance_fixture.rs"]
-mod fixtures;
-#[path = "../../../test-support/governance/governance.rs"]
-mod support;
-
 fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {
     let context = fixtures::account(f);
     let account = context.account_context();

@@ -67,7 +67,54 @@ enum BatchReviewAdapterContract {
   }
 }
 
+enum VotingReviewAdapterContract {
+  static func load() throws -> [(name: String, cases: [[String: Any]], binding: [UInt8])] {
+    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(forResource: "voting-review", withExtension: "json"))
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    XCTAssertEqual(corpus["schema"] as? String, "vault.voting-review-adapter-contract.v1")
+    XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
+    XCTAssertEqual(corpus["normalized_fields"] as? [String], [])
+    let families = try XCTUnwrap(corpus["families"] as? [[String: Any]])
+    XCTAssertEqual(families.compactMap { $0["family"] as? String }, ["single", "multi"])
+    return try families.map { family in
+      let name = try XCTUnwrap(family["family"] as? String)
+      let cases = try XCTUnwrap(family["cases"] as? [[String: Any]])
+      var ids = Set(["valid", "wrong_member_schema", "wrong_binding", "member_count",
+        "round_context_conflict", "snapshot_conflict", "hotkey_conflict", "raw_total_conflict",
+        "delegated_total_conflict", "oversized_geometry", "status_30"])
+      if name == "multi" { ids.insert("member_order") }
+      XCTAssertEqual(cases.count, ids.count)
+      XCTAssertEqual(Set(cases.compactMap { $0["id"] as? String }), ids)
+      let proof = try XCTUnwrap(family["binding_proof"] as? [String: Any])
+      let hex = try XCTUnwrap(proof["review_binding"] as? String)
+      let binding = try stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
+        let start = hex.index(hex.startIndex, offsetBy: offset)
+        let end = hex.index(start, offsetBy: 2)
+        return try XCTUnwrap(UInt8(hex[start..<end], radix: 16))
+      }
+      XCTAssertEqual(binding.count, 32)
+      return (name, cases, binding)
+    }
+  }
+}
+
 final class SharedSpendTests: XCTestCase {
+  func testActualSingleAndMultiVotingAdapterMutations() throws {
+    for family in try VotingReviewAdapterContract.load() {
+      for item in family.cases where item["status"] as? Int == 0 {
+        let id = try XCTUnwrap(item["id"] as? String)
+        let review = try XCTUnwrap(item["review"] as? [String: Any])
+        let parsed = parseRustSchemaTwoRound(review, binding: family.binding)
+        XCTAssertEqual(parsed != nil, id == "valid", "\(family.name):\(id)")
+        if let parsed {
+          XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review))
+          XCTAssertEqual(parsed.binding, family.binding)
+          XCTAssertEqual(parsed.roundIndex, 0)
+        }
+      }
+    }
+  }
+
   func testActualBatchContinuationAdapterMutations() throws {
     let corpus = try BatchReviewAdapterContract.load()
     for item in corpus.cases where item["status"] as? Int == 0 {

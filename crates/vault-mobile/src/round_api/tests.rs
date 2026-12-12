@@ -22,6 +22,9 @@ use vault_test_host::round_tex_fixture::{
 #[path = "tests/batch_contract.rs"]
 mod batch_contract;
 
+#[path = "tests/voting_contract.rs"]
+mod voting_contract;
+
 fn limits() -> SigningRoundLimits {
     SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
 }
