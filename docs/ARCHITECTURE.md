@@ -625,7 +625,7 @@ Cancellation, Lock, background, expiry and replacement invalidate approval.
 | Structure/policy | Bounded parsing; supported pool, branch, version, flags and action set; opaque metadata only under the protocol policy |
 | Real spends | Required note fields, nullifier/rk verification with the local FVK and actual ownership |
 | Values/outputs | Value and note commitments, cross-address restrictions, checked totals/fee/value balance |
-| Review | Actual receiver and amount, derived change ownership, ordinary memo bound to signed ciphertext; auxiliary UA only after receiver match |
+| Review | Actual receiver and amount, verified change ownership, ordinary memo bound to signed ciphertext, auxiliary UA only after receiver match. Show seed-dependent post-quantum returns as claims and prove ownership of all such inputs and returns before the first signature. |
 | Dummy/padding | Verify zero value and version-specific dummy rules before excluding actions; no host dummy flag or ordinary-output verification bypass |
 
 Follow the pinned upstream rules for dummy signing principals and zero-value
