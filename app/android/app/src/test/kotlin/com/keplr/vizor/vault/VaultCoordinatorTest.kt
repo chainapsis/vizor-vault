@@ -2575,6 +2575,31 @@ class VaultCoordinatorTest {
     }
 
     private val addressId = "cd".repeat(32)
+    @Test fun addressScanAliasHidesLeaseAndStaysBoundUntilHiddenCleanup() {
+        val f = fixture(); f.existingVault()
+        var handle = ""
+        f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
+        val leaseHex = f.native.activeScan!!.joinToString("") { "%02x".format(it) }
+        assertNotEquals(leaseHex, handle)
+        assertTrue(handle.matches(Regex("[0-9a-f]{64}")))
+        assertFalse(f.addressScans.ownsHandle(leaseHex))
+        f.addressScans.cancelHandle(leaseHex)
+        assertTrue(f.addressScans.allowsCamera(handle))
+        f.addressScans.cancelHandle(handle)
+        f.scheduler.drain()
+        assertTrue(f.addressScans.ownsHandle(handle))
+        assertFalse(f.addressScans.allowsCamera(handle))
+        f.addressScans.acknowledgeHidden(addressId) { assertTrue(it.isSuccess) }
+        assertFalse(f.addressScans.ownsHandle(handle))
+        val retired = handle
+        f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
+        assertNotEquals(retired, handle)
+        f.addressScans.cancelHandle(retired)
+        assertTrue(f.addressScans.allowsCamera(handle))
+        f.addressScans.cancelHandle(handle); f.scheduler.drain()
+        f.addressScans.acknowledgeHidden(addressId) { assertTrue(it.isSuccess) }
+    }
+
     private fun addressCandidate(f: Fixture): String {
         var handle: String? = null
         f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
@@ -2604,6 +2629,8 @@ class VaultCoordinatorTest {
         val adopted = f.addressScans.adoptCandidate(addressId,
             NativeLease(token), bytes, stopped, 2,
             PrivateWorkEffects { TestPrivateWork() }.begin(RustPrivateWork.UNIFIED_SCAN) {}!!).getOrThrow()
+        assertNotEquals("58".repeat(32), adopted.handle)
+        assertNotEquals(capture.handle, adopted.handle)
         bytes.fill(0); token.fill(0)
         assertEquals(0, f.addressBegins)
         assertFalse(f.addressScans.allowsCamera(adopted.handle))
@@ -2616,6 +2643,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertTrue(drained!!.isSuccess)
         assertTrue(f.addressScans.hasOwner)
+        assertTrue(f.addressScans.ownsHandle(adopted.handle))
         var hidden: Result<Boolean>? = null
         f.addressScans.acknowledgeHidden(addressId) { hidden = it }
         assertTrue(hidden!!.isSuccess)

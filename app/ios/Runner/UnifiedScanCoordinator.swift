@@ -204,6 +204,7 @@ final class IOSUnifiedScanCoordinator {
 
   private let storageGate: IOSVaultStorageGate
   private let beginNative: () -> VaultNativeLeaseResult
+  private let makeAlias: () -> String?
   private let adoptAddressNative: AddressNative
   private let adoptRoundNative: RoundNative
   private let prepareRoundHandle: () -> String?
@@ -263,7 +264,8 @@ final class IOSUnifiedScanCoordinator {
     cancelSelected: @escaping CancelSelected,
     selectedStateChanged: @escaping ([String: Any]) -> Void,
     event: @escaping ([String: Any]) -> Void,
-    keepAwake: @escaping (String, Bool) -> Void = { _, _ in }
+    keepAwake: @escaping (String, Bool) -> Void = { _, _ in },
+    makeAlias: @escaping () -> String? = IOSSharedSpendBytes.randomAlias
   ) {
     self.storageGate = storageGate; self.beginNative = beginNative
     self.adoptAddressNative = adoptAddressNative; self.adoptRoundNative = adoptRoundNative
@@ -278,6 +280,7 @@ final class IOSUnifiedScanCoordinator {
     self.adoptRound = adoptRound; self.cancelSelected = cancelSelected; self.event = event
     self.selectedStateChanged = selectedStateChanged
     self.keepAwake = keepAwake
+    self.makeAlias = makeAlias
     self.workEffects = workEffects; self.retireRoot = retireRoot
   }
 
@@ -498,7 +501,7 @@ final class IOSUnifiedScanCoordinator {
       root.close()
       return .failure(hasCleanupFault ? .storage : Self.failure(begin.status))
     }
-    guard let alias = Self.hex(begin.lease) else {
+    guard let alias = IOSUnifiedScanCommand.identity(makeAlias()) else {
       if !Self.released(cancelNeutral(begin.lease)) { hasCleanupFault = true; root.block() }
       root.close(); return .failure(hasCleanupFault ? .storage : .native)
     }
@@ -1331,10 +1334,6 @@ final class IOSUnifiedScanCoordinator {
 
   private static func nonzero(_ token: VaultNativeToken) -> Bool {
     withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
-  }
-  private static func hex(_ token: VaultNativeToken) -> String? {
-    guard nonzero(token) else { return nil }
-    return withUnsafeBytes(of: token) { $0.map { String(format: "%02x", $0) }.joined() }
   }
   private static func released(_ status: UInt32) -> Bool { [UInt32(0), 2, 5].contains(status) }
   private static func failure(_ status: UInt32) -> IOSVaultFailure {

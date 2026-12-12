@@ -6187,6 +6187,81 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(unknown.wire?["reason"] as? String, "native")
   }
 
+  func testAddressScanAliasHidesLeaseAndStaysBoundUntilHiddenCleanup() {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    let registry = IOSCameraAdmissionRegistry(), clock = VaultTestClock()
+    var lease = VaultNativeToken()
+    withUnsafeMutableBytes(of: &lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x42) }
+    let leaseHex = String(repeating: "42", count: 32)
+    var cancelled = 0
+    let owner = addressOwner(coordinator, registry: registry, clock: clock,
+      begin: { VaultNativeLeaseResult(status: 0, lease: lease) },
+      cancelNative: { observed in
+        XCTAssertEqual(withUnsafeBytes(of: observed) { Array($0) }, [UInt8](repeating: 0x42, count: 32))
+        cancelled += 1; return 0
+      })
+    var alias = ""
+    onMain {
+      coordinator.didBecomeActive()
+      owner.start(id: "address") { alias = try! $0.get().handle }
+      XCTAssertNotEqual(alias, leaseHex)
+      XCTAssertTrue(IOSSharedSpendBytes.isDigest(alias))
+      XCTAssertFalse(owner.ownsHandle(leaseHex))
+      owner.cancelHandle(leaseHex)
+      XCTAssertTrue(owner.allowsCamera(alias))
+      owner.cancelHandle(alias)
+      XCTAssertTrue(owner.ownsHandle(alias))
+      XCTAssertFalse(owner.allowsCamera(alias))
+    }
+    acknowledgeAddress(owner)
+    XCTAssertEqual(cancelled, 1)
+    XCTAssertFalse(owner.ownsHandle(alias))
+    let retired = alias
+    onMain {
+      owner.start(id: "address") { alias = try! $0.get().handle }
+      XCTAssertNotEqual(alias, retired)
+      owner.cancelHandle(retired)
+      XCTAssertTrue(owner.allowsCamera(alias))
+      owner.cancelHandle(alias)
+    }
+    acknowledgeAddress(owner)
+    XCTAssertEqual(cancelled, 2)
+  }
+
+  func testAdoptedAddressAliasDiffersFromLeaseAndNeutralOwner() throws {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    let work = IOSTestPrivateWork()
+    let root = try coordinator.storageGate.reserveOwner()
+    defer { root.close() }
+    var lease = VaultNativeToken()
+    withUnsafeMutableBytes(of: &lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x42) }
+    let frame = IOSUnifiedFrozenFrame(Array((receiveCases()[1]["address"] as! String).utf8))
+    defer { frame.close() }
+    let owner = IOSVaultAddressScan(coordinator: coordinator, foreground: { true }, cameraOccupied: { false },
+      beginNative: { XCTFail("Adoption must keep its native lease"); return VaultNativeLeaseResult() },
+      registerCamera: { _ in false }, clearCamera: { _ in }, cancelNative: { _ in 0 },
+      revoke: { _ in }, protect: {}, work: work, workEffects: IOSPrivateWorkEffects { _ in work })
+    let neutral = String(repeating: "1", count: 64)
+    let admission = IOSCameraAdmission(token: 1, viewId: 1, handle: neutral, generation: 1, purpose: .unified)
+    let stopped = IOSUnifiedCaptureStop(handle: neutral, admission: admission)
+    var alias = "", bound = ""
+    onMain {
+      _ = IOSPrivateWorkEffects { _ in work }.bind(VAULT_WORK_UNIFIED_SCAN, root: root, protect: {}, retire: { _ in })
+      let reply = try! owner.adoptUnified(id: "address",
+        native: VaultNativeLeaseResult(status: 0, lease: lease),
+        storageOwner: root, candidate: frame, stopped: stopped, network: .selected,
+        bindCapture: { bound = $0; return true }).get()
+      alias = reply["handle"] as! String
+      XCTAssertNotEqual(alias, String(repeating: "42", count: 32))
+      XCTAssertNotEqual(alias, neutral)
+      XCTAssertEqual(alias, bound)
+      owner.cancelHandle(alias)
+      XCTAssertTrue(owner.ownsHandle(alias))
+    }
+    acknowledgeAddress(owner)
+    XCTAssertFalse(owner.ownsHandle(alias))
+  }
+
   func testAddressCheckUsesProcessViewAndVerifiesAllSixOriginalVaultCases() {
     for entry in receiveCases() {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
