@@ -4581,7 +4581,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       do {
         let display = try multiWallet.selectedDisplayIdentity(session: request.0, generation: request.1)
-        result(["version": 2, "shortId": display.shortId, "avatar": display.avatar])
+        result(["version": 2, "shortId": display.shortId, "avatar": display.avatar, "name": display.name])
       } catch {
         result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now."))
       }

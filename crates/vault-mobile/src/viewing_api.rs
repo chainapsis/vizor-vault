@@ -256,6 +256,21 @@ impl SelectedDisclosureClaim {
     pub(super) fn identity(&self) -> &VaultProcessViewingIdentity {
         &self.snapshot.identity
     }
+    pub(super) fn account_export(
+        &self,
+    ) -> Result<vault_protocol::AccountExport, VaultNativeStatus> {
+        let owner = healthy_lock()?;
+        if !self.is_current(&owner) {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        let name = account_name_for_origin(
+            self.identity(),
+            self.snapshot.origin,
+            owner.wallet.as_deref(),
+        )?;
+        drop(owner);
+        finish_named_export(self.identity(), name)
+    }
     fn is_current(&self, owner: &ViewingOwner) -> bool {
         !selection_mutation_pending(owner)
             && owner.generation == self.snapshot.generation
@@ -337,6 +352,19 @@ impl SelectedAuthorizationClaim {
         }
     }
 
+    pub(super) fn account_export(
+        &self,
+    ) -> Result<vault_protocol::AccountExport, VaultNativeStatus> {
+        let owner = healthy_lock()?;
+        if !self.is_current(&owner) || selection_mutation_pending(&owner) {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        let identity = self.identity_arc();
+        let name = account_name_for_origin(&identity, self.origin(), owner.wallet.as_deref())?;
+        drop(owner);
+        finish_named_export(&identity, name)
+    }
+
     pub(super) fn is_current(&self, owner: &ViewingOwner) -> bool {
         if network::mutation_pending(owner) {
             return false;
@@ -375,6 +403,46 @@ impl SelectedAuthorizationClaim {
             Self::LegacyTest => true,
         }
     }
+}
+
+/// Both producers use native origin and selected-slot metadata, never a Dart
+/// label. Only a base name can be reused; hidden and base-empty labels are PRFs
+/// of the device-local purpose key and a network-independent seed fingerprint.
+fn account_name_for_origin(
+    identity: &VaultProcessViewingIdentity,
+    origin: SelectedOrigin,
+    wallet: Option<&vault_store::multi_wallet::SelectedWallet>,
+) -> Result<Zeroizing<String>, VaultNativeStatus> {
+    let wallet = wallet.ok_or(VaultNativeStatus::ViewingUnavailable)?;
+    if origin == SelectedOrigin::Base
+        && let Some(name) = wallet.account_qr_name()
+    {
+        return Ok(Zeroizing::new(name.to_owned()));
+    }
+    let fingerprint = Zeroizing::new(
+        identity
+            .signing_account()
+            .transparent_context()
+            .seed_fingerprint(),
+    );
+    wallet
+        .derived_account_qr_name(&fingerprint)
+        .map(Zeroizing::new)
+        .map_err(|_| VaultNativeStatus::Unavailable)
+}
+
+// Reconstruct and encode viewing data outside the owner lock. The detached
+// label clears even if identity reconstruction fails; AccountExport takes its
+// buffer without another private copy and clears it on every later exit.
+fn finish_named_export(
+    identity: &VaultProcessViewingIdentity,
+    mut name: Zeroizing<String>,
+) -> Result<vault_protocol::AccountExport, VaultNativeStatus> {
+    identity
+        .account_export()
+        .map_err(|_| VaultNativeStatus::BindingMismatch)?
+        .with_display_name(Some(std::mem::take(&mut *name)))
+        .map_err(|_| VaultNativeStatus::ResponseLimit)
 }
 
 pub(super) fn selected_origin(owner: &ViewingOwner) -> Option<SelectedOrigin> {

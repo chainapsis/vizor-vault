@@ -620,11 +620,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _networkSelectionFailed = false;
       // The native switch keeps this exact vault selected. Retain only public
       // profile paint while inventory and target-network metadata are reread.
-      _networkProfile = (
-        epoch: epoch,
-        profile: _currentProfile(),
-        walletName: controller.homeWalletName,
-      );
+      // A derived base-empty persona belongs only to the live context DTO.
+      // Only an actual saved base profile may enter retained network paint.
+      _networkProfile = controller.accountNames.value.isDefault
+          ? null
+          : (
+              epoch: epoch,
+              profile: _currentProfile(),
+              walletName: controller.homeWalletName,
+            );
     });
     try {
       final session = await controller.captureNetworkEdit();

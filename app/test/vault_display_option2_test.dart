@@ -28,6 +28,7 @@ void main() {
     'selectedWalletDisplayIdentity' => {
       'version': 2,
       'shortId': 'A3B6 9B12',
+      'name': 'Calm Owl',
       'avatar': 6,
     },
     _ => throw MissingPluginException(),
@@ -69,6 +70,7 @@ void main() {
             return {
               'version': 2,
               'shortId': extra ? '6A6D D350' : 'A3B6 9B12',
+              'name': 'Calm Owl',
               'avatar': extra ? 2 : 6,
             };
           }
@@ -114,7 +116,7 @@ void main() {
         alignment: .3,
       );
       await tester.pumpAndSettle();
-      expect(rig.app.homeWalletName, hidden ? 'Vault 1' : 'Daily spending');
+      expect(rig.app.homeWalletName, hidden ? 'Calm Owl' : 'Daily spending');
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -130,7 +132,7 @@ void main() {
     });
   }
   for (final name in ['Vault 1', 'Daily spending']) {
-    testWidgets('B uses the default numbered name under A named $name', (
+    testWidgets('B uses its native persona under A named $name', (
       tester,
     ) async {
       final rig = await mountSettings(
@@ -139,10 +141,11 @@ void main() {
         profileName: name == 'Vault 1' ? null : name,
         native: summary,
       );
-      expect(rig.app.homeWalletName, name);
+      expect(rig.app.homeWalletName, name == 'Vault 1' ? 'Calm Owl' : name);
       await tapHiddenVault(tester);
-      expect(rig.app.homeWalletName, 'Vault 1');
-      expect(find.text('Vault 1'), findsWidgets);
+      expect(rig.app.homeWalletName, 'Calm Owl');
+      expect(find.text('Calm Owl'), findsWidgets);
+      expect(find.text('Vault 1'), findsNothing);
       expect(
         find.descendant(
           of: vaultControl(VaultSemanticIds.settingsName),
@@ -327,7 +330,12 @@ void main() {
           case 'selectedWalletDisplayIdentity':
             return extra
                 ? delayed.future
-                : {'version': 2, 'shortId': 'A3B6 9B12', 'avatar': 6};
+                : {
+                    'version': 2,
+                    'shortId': 'A3B6 9B12',
+                    'avatar': 6,
+                    'name': 'Public vault',
+                  };
           default:
             throw MissingPluginException();
         }
@@ -341,10 +349,17 @@ void main() {
     await rig.app.closePassphraseWallet();
     await tester.pumpAndSettle();
     expect(rig.app.hasPassphraseWallet, isFalse);
-    delayed.complete({'version': 2, 'shortId': '6A6D D350', 'avatar': 2});
+    delayed.complete({
+      'version': 2,
+      'shortId': '6A6D D350',
+      'avatar': 2,
+      'name': 'Moonlit Envoy',
+    });
     await tester.pumpAndSettle();
     expect(find.text('A3B6 9B12'), findsWidgets);
     expect(find.text('6A6D D350'), findsNothing);
+    expect(rig.app.walletDisplayIdentity?.name, 'Public vault');
+    expect(find.text('Moonlit Envoy'), findsNothing);
     expect(rig.app.homeAvatar?.id, '06');
   });
   testWidgets(
@@ -364,6 +379,7 @@ void main() {
               return {
                 'version': 2,
                 'shortId': extra ? '6A6D D350' : 'A3B6 9B12',
+                'name': 'Calm Owl',
                 'avatar': extra ? 2 : 6,
               };
             default:
@@ -377,7 +393,7 @@ void main() {
       await tapHiddenVault(tester);
       expect(find.text('6A6D D350'), findsWidgets);
       expect(find.text('A3B6 9B12'), findsNothing);
-      expect(rig.app.homeWalletName, 'Vault 1');
+      expect(rig.app.homeWalletName, 'Calm Owl');
       expect(rig.app.homeAvatar?.id, '02');
       final semantics = tester.ensureSemantics();
       try {

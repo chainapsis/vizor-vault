@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, AttemptReservation, Clock, CommittedDocument, MultiWalletError,
     Passcode, PasscodeChange, PendingWrite, PreparedAddition, RootRecord, SelectedWallet,
-    SetupOrigin, UnlockedWallet, VaultDocument, WalletPlaintext, is_setup_month,
-    is_valid_wallet_name,
+    SetupOrigin, UnlockedWallet, VAULT_NAME_ADJECTIVES, VAULT_NAME_ARCHETYPES, VaultDocument,
+    WalletPlaintext, is_setup_month, is_valid_wallet_name,
 };
 use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletAction};
 
@@ -30,50 +30,6 @@ const STALE: u32 = 6;
 const PENDING: u32 = 7;
 const INVALID: u32 = 8;
 const EMPTY_TOKEN: [u8; 32] = [0; 32];
-const VAULT_NAME_ADJECTIVES: [&str; 20] = [
-    "Windborne",
-    "Steadfast",
-    "Dutiful",
-    "Valiant",
-    "Clever",
-    "Radiant",
-    "Resolute",
-    "Gentle",
-    "Stalwart",
-    "Vigilant",
-    "Dawnlit",
-    "Moonlit",
-    "Trailwise",
-    "Silver",
-    "Emerald",
-    "Amber",
-    "Ivory",
-    "Mistbound",
-    "Loyal",
-    "Kindred",
-];
-const VAULT_NAME_ARCHETYPES: [&str; 20] = [
-    "Protector",
-    "Wardbearer",
-    "Defender",
-    "Banneret",
-    "Wayfinder",
-    "Pathfinder",
-    "Steward",
-    "Herald",
-    "Falconer",
-    "Castellan",
-    "Observer",
-    "Envoy",
-    "Voyager",
-    "Scholar",
-    "Artificer",
-    "Caretaker",
-    "Captain",
-    "Smith",
-    "Trailguard",
-    "Pioneer",
-];
 const VAULT_AVATAR_COUNT: usize = 15;
 
 static GATE: OnceLock<Mutex<Gate>> = OnceLock::new();
@@ -1857,6 +1813,9 @@ pub unsafe extern "C" fn vault_wallet_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod account_name {
+        include!("wallet_api_account_name_tests.rs");
+    }
     #[test]
     fn display_identity_command_requires_current_selection_and_exact_fields() {
         let _serial = crate::global_c_abi_test_guard();
@@ -3458,6 +3417,103 @@ mod tests {
             unsafe { crate::vault_mobile_free(result.response) };
         }
         result.status
+    }
+
+    #[test]
+    fn account_qr_truncates_an_edited_multibyte_name_at_64_bytes() {
+        let _serial = crate::global_c_abi_test_guard();
+        let (root, current) = open_quantum_safe_wallet();
+        let name = "😀".repeat(20);
+        let staged = call(
+            12,
+            [
+                &root,
+                &current.doc,
+                &current.counter,
+                &[],
+                name.as_bytes(),
+                &clock(),
+                &call(15, [&[]; 8]).extra,
+                &[3],
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        assert_eq!(
+            call(
+                4,
+                [
+                    &[],
+                    &staged.doc,
+                    &staged.counter,
+                    &[],
+                    &[],
+                    &[],
+                    &staged.token,
+                    &[]
+                ]
+            )
+            .code,
+            OK
+        );
+        let exported = copied_native(crate::export_api::export_for_test(1));
+        let Message::AccountExport(account) =
+            Message::decode_for_ur_type("vv-account", &exported).unwrap()
+        else {
+            panic!("account")
+        };
+        assert_eq!(account.display_name, Some("😀".repeat(16)));
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn account_qr_exports_the_stored_generated_name_in_both_forms() {
+        let _serial = crate::global_c_abi_test_guard();
+        let (root, current) = open_quantum_safe_wallet();
+        let original = call(11, [&[]; 8]).extra;
+        let (name, avatar) = presentation_name_avatar(&original);
+        let exported = copied_native(crate::export_api::export_for_test(1));
+        let Message::AccountExport(account) =
+            Message::decode_for_ur_type("vv-account", &exported).unwrap()
+        else {
+            panic!("account")
+        };
+        assert_eq!(account.display_name.as_deref(), Some(name.as_str()));
+        let staged = call(
+            12,
+            [
+                &root,
+                &current.doc,
+                &current.counter,
+                &[],
+                name.as_bytes(),
+                &clock(),
+                &call(15, [&[]; 8]).extra,
+                &[avatar],
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        let committed = call(
+            4,
+            [
+                &[],
+                &staged.doc,
+                &staged.counter,
+                &[],
+                &[],
+                &[],
+                &staged.token,
+                &[],
+            ],
+        );
+        assert_eq!(committed.code, OK);
+        let exported = copied_native(crate::export_api::export_for_test(1));
+        let Message::AccountExport(account) =
+            Message::decode_for_ur_type("vv-account", &exported).unwrap()
+        else {
+            panic!("account")
+        };
+        assert_eq!(account.display_name.as_deref(), Some(name.as_str()));
+        assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 
     #[test]

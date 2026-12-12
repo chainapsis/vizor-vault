@@ -770,7 +770,7 @@ class AppController extends ChangeNotifier {
         : const CredentialSigningHeader.request();
     return CredentialContext(
       flow,
-      vault: number == null || !hasViewingContext
+      vault: number == null || !hasViewingContext || homeWalletName.isEmpty
           ? null
           : CredentialVaultLabel(homeWalletName, number),
       signing: flow == CredentialFlow.signing ? header : null,
@@ -907,6 +907,7 @@ class AppController extends ChangeNotifier {
           PrivateOperationKind.retirement,
         }.contains(command);
     if (previous != null && previous.context != state.context) {
+      _displayIdentity = null;
       _settingsNamePresentation = null;
       // Its cached Security log rows belong to the previous context.
       _settingsPresentation = null;
@@ -1611,11 +1612,19 @@ class AppController extends ChangeNotifier {
       hasLockedVault &&
       hasViewingContext &&
       !hasPassphraseWallet;
-  AccountDisplayName get accountDisplayName => hasPassphraseWallet
-      ? AccountDisplayName.defaultAccount0
-      : _accountNameAvailable
-      ? accountNames.value
-      : AccountDisplayName.defaultAccount0;
+  AccountDisplayName get accountDisplayName {
+    if (hasPassphraseWallet ||
+        (_accountNameAvailable && accountNames.value.isDefault)) {
+      final name = walletDisplayIdentity?.name;
+      return name == null
+          ? AccountDisplayName.defaultAccount0
+          : AccountDisplayName.fromStoredName(name);
+    }
+    return _accountNameAvailable
+        ? accountNames.value
+        : AccountDisplayName.defaultAccount0;
+  }
+
   bool get _hasRetainedHomePresentation =>
       _foregroundPresentationRefresh &&
       _homePresentationContext != null &&
@@ -1639,13 +1648,13 @@ class AppController extends ChangeNotifier {
                 : accountNames.value)
             .homeLabel
       : null;
-  String get _defaultWalletName =>
-      selectedWalletNumber == null ? 'Wallet' : 'Vault $selectedWalletNumber';
-  String get homeWalletName => homeShowsPassphraseBadge
-      ? _defaultWalletName
+  String get homeWalletName =>
+      homeShowsPassphraseBadge ||
+          (hasHomePresentation && accountNames.value.isDefault)
+      ? walletDisplayIdentity?.name ?? ''
       : switch (homeAccountLabel) {
           final String value when value != ModelCopy.account0 => value,
-          _ => _defaultWalletName,
+          _ => '',
         };
 
   bool get homeAvatarReady =>
@@ -3058,7 +3067,7 @@ class AppController extends ChangeNotifier {
   Future<bool> _loadPresentationForVerifiedVault() async {
     unawaited(_refreshWalletSummary());
     if (hasPassphraseWallet) {
-      // This account has its own derived identity and default name. Never read
+      // This account has its own native derived identity and name. Never read
       // the base profile store from this viewing session.
       _settingsNamePresentation = null;
       _accountNameAvailable = false;
@@ -3127,7 +3136,11 @@ class AppController extends ChangeNotifier {
       return;
     }
     _homePresentationContext = _walletContext;
-    _homePresentationName = accountDisplayName;
+    // Derived labels belong only to the exact live display identity. Retained
+    // presentation can hold a saved base alias, never a derived persona.
+    _homePresentationName = hasPassphraseWallet
+        ? AccountDisplayName.defaultAccount0
+        : accountNames.value;
     _foregroundPresentationRefresh = true;
     _homePresentationRefreshFailed = false;
   }
@@ -3139,7 +3152,11 @@ class AppController extends ChangeNotifier {
     }
     final sameContext = _homePresentationContext == _walletContext;
     if (hasPassphraseWallet || _accountNameAvailable) {
-      _homePresentationName = accountDisplayName;
+      // Derived labels belong only to the exact live display identity. Retained
+      // presentation can hold a saved base alias, never a derived persona.
+      _homePresentationName = hasPassphraseWallet
+          ? AccountDisplayName.defaultAccount0
+          : accountNames.value;
     } else if (!sameContext) {
       _homePresentationName = AccountDisplayName.defaultAccount0;
     }
@@ -4048,6 +4065,7 @@ class AppController extends ChangeNotifier {
         preserveHomePresentation: true,
         preserveAvatarPresentation: true,
       );
+      _displayIdentity = null;
       _foregroundReadPending = true;
     }
     setActive(state == AppLifecycleState.resumed);
@@ -5503,6 +5521,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _displayIdentity = null;
     _recoveryCloseTimer?.cancel();
     _inventoryFlight?.presented();
     _phraseRead?.presented();

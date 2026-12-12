@@ -1010,6 +1010,11 @@ credential and, when selected in **Ask before signing**, its biometric second
 factor. This reveal-only authorization uses the shared attempt budget and binds
 the selected account, network, generations, activation, owner and original
 deadline. Cancellation or failure shows no QR.
+The stored name is included in either account QR as informational key 21 (at
+most 64 UTF-8 bytes at a grapheme boundary); hidden contexts use a stable,
+device-secret-derived persona name with the same distribution as generated base names.
+Empty stored base names use their own derived persona. Neither account identity nor
+key 23 includes this label. No birthday or start height is added.
 
 QR generation still uses only the selected viewing identity and reads no seed.
 Credential verification releases nothing, derives nothing from slot plaintext
@@ -1355,8 +1360,13 @@ conditions.
   [settings_screen.dart:639](../app/lib/features/settings/screens/settings_screen.dart#L639)
   and [settings_screen.dart:317](../app/lib/features/settings/screens/settings_screen.dart#L317);
   the row guards are at lines 690, 724, 790, 807, 977 and 887 of that file.
-- A hidden vault uses the `Vault N` default name and an account-derived avatar,
-  rather than the base vault's saved name or picture. Someone who remembers a
+- A hidden vault uses its device-private derived `<Adjective> <Archetype>`
+  persona and an account-derived avatar, rather than the base vault's saved
+  name or picture. The same native persona labels its account QR and all live
+  context titles; a base slot with an empty stored name follows this rule too.
+  Only the resulting string reaches Dart, in the exact live display context:
+  no profile write, preference, cache file, retained-presentation store or log
+  is added. The name retires with the context. Someone who remembers a
   customized base presentation can notice the difference
   ([app_controller.dart:1605](../app/lib/app/app_controller.dart#L1605),
   [app_controller.dart:1493](../app/lib/app/app_controller.dart#L1493)).
