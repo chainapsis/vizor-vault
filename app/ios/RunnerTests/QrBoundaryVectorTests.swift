@@ -111,7 +111,7 @@ final class QrBoundaryVectorTests: XCTestCase {
     }
   }
 
-  func testBothSinglePartDataBoundariesReachNativeForEveryPurpose() throws {
+  func testBothSinglePartDataBoundariesReachSubmitForEveryPurpose() throws {
     let rows = try vectors()
     for size in [1536, 1537] {
       let row = try XCTUnwrap(rows.first { $0.id == "single-\(size)" })
