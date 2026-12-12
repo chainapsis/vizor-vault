@@ -74,7 +74,13 @@ internal class SessionSelection(
         runCatching { driver.call(command, now(), ticket) }.getOrDefault(SessionTransitionResult.unavailable())
     fun state() = command(SessionCommand.STATE)
     fun isDraining() = state().lockPending
-    fun fence() { command(SessionCommand.LOCK_FENCE) }
+    fun fence() {
+        // Auto-lock fences before posting its Activity callback. Reconcile the
+        // previous request while its pending state is still observable; a new
+        // fence must not inherit a completed or refused user request's policy.
+        requiresExplicitLockRetry()
+        command(SessionCommand.LOCK_FENCE)
+    }
     fun begin(): Lease? {
         val result = command(SessionCommand.LOCK_CLAIM)
         if (result.status == 4) return null

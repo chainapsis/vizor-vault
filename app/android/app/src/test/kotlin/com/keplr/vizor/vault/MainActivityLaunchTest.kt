@@ -179,7 +179,7 @@ class MainActivityLaunchTest {
             assertEquals(listOf(mapOf("version" to 1, "status" to "locked")), values)
             assertTrue(events.isEmpty())
             assertFalse(TestSessionEnvironment.process.isDraining())
-            MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }.invoke(activity)
+            exerciseProductionAutoLockDelivery(activity)
             assertEquals(listOf("sessionState"), events)
             assertTrue(privacyCover(activity).held)
         } finally {
@@ -481,7 +481,7 @@ class MainActivityLaunchTest {
                     }
                 } else activity
                 retry.invoke(target)
-                lock.invoke(target)
+                exerciseProductionAutoLockDelivery(target, expectDrained = false)
                 assertEquals("Neither foreground nor background can retry a failed user Lock", 1, claims.get())
                 assertTrue(TestSessionEnvironment.process.isDraining())
                 userLock.invoke(target, reply, false)
@@ -491,7 +491,7 @@ class MainActivityLaunchTest {
                 assertEquals(listOf("vault_busy", "locked"), replies)
                 assertEquals(2, claims.get())
                 assertFalse(TestSessionEnvironment.process.isDraining())
-                lock.invoke(target)
+                exerciseProductionAutoLockDelivery(target)
                 assertEquals("A settled user Lock cannot suppress a later lifecycle Lock", 3, claims.get())
                 return
             }

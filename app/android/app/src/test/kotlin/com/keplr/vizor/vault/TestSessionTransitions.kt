@@ -111,6 +111,34 @@ internal object TestSessionEnvironment {
     }
 }
 
+/** Exercises Auto-lock's synchronous fence followed by its posted Activity delivery. */
+internal fun exerciseProductionAutoLockDelivery(activity: MainActivity, expectDrained: Boolean = true) {
+    val lock = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
+    val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground").apply { isAccessible = true }
+    var deliveries = 0
+    val owner = AndroidAutoLockOwner({ 0 }, { true }, SystemVaultScheduler(), activity.sessionSelection::fence) {
+        event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.BACKGROUND)
+    }
+    owner.attach(activity) {
+        deliveries++
+        if (activity.sessionSelection.isDraining()) lock.invoke(activity)
+    }
+    owner.start(activity)
+    owner.stop(activity)
+    org.junit.Assert.assertTrue("Auto-lock fences before delivering its Activity callback", activity.sessionSelection.isDraining())
+    org.junit.Assert.assertEquals(0, deliveries)
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    owner.start(activity)
+    retry.invoke(activity)
+    val worker = MainActivity::class.java.getDeclaredField("probeExecutor").apply { isAccessible = true }
+        .get(activity) as java.util.concurrent.ExecutorService
+    worker.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    org.junit.Assert.assertEquals(1, deliveries)
+    org.junit.Assert.assertEquals("Only a still-pending user Lock suppresses the lifecycle request",
+        !expectDrained, activity.sessionSelection.isDraining())
+}
+
 internal fun testMainActivityController(intent: Intent? = null) =
     testMainActivityController(MainActivity::class.java, intent)
 
