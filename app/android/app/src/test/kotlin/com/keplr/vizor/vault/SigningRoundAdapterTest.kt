@@ -120,6 +120,8 @@ internal class RoundNativeFake : SigningRoundNative {
         return packet(byteArrayOf(2))
     }
     var frameCalls = 0
+    val responseFrameArguments = mutableListOf<Triple<ByteArray, ByteArray, Int>>()
+    var responsePacketOverride: ByteArray? = null
     var lastPacket: ByteArray? = null
     var responseCount = 1
     var memberCount = 1
@@ -132,12 +134,13 @@ internal class RoundNativeFake : SigningRoundNative {
     var responseIndexOverride: Int? = null
     var responseDelay: () -> Unit = {}
     override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray {
+        responseFrameArguments.add(Triple(display.copyOf(), acknowledgement.copyOf(), index))
         frameCalls++; responseDelay()
         assertArrayEquals(pair.copyOfRange(0, 32), display)
         assertArrayEquals(pair.copyOfRange(32, 64), acknowledgement)
-        return packet(number(responseIndexOverride ?: index), number(responseCount), number(responseSide),
+        return (responsePacketOverride?.copyOf() ?: packet(number(responseIndexOverride ?: index), number(responseCount), number(responseSide),
             ByteArray(responseSide * responseSide) { if (it == 0) 0x31 else 0x30 })
-            .also { lastPacket = it }
+            ).also { lastPacket = it }
     }
     override fun cancel(scan: ByteArray): Int {
         cancelledScans.add(scan.copyOf())
@@ -1071,6 +1074,55 @@ class SigningRoundAdapterTest {
             f.scheduler.drain()
             assertEquals(VaultFailureCode.NATIVE, (result!!.exceptionOrNull() as VaultFailure).code)
             assertEquals(0, f.native.frameCalls)
+        }
+    }
+
+    @Test fun `frame packet corruption never delivers modules and exact native arguments are retained`() {
+        for (fault in listOf("valid", "truncated", "oversized", "ascii")) {
+            val f = Fixture()
+            f.native.responseSide = 117
+            val packet = ByteBuffer.allocate(16 + 117 * 117).putInt(0).putInt(0).putInt(1).putInt(117)
+                .put(ByteArray(117 * 117) { 0x31 }).array()
+            f.native.responsePacketOverride = when (fault) {
+                "truncated" -> packet.copyOf(packet.size - 1)
+                "oversized" -> packet + byteArrayOf(0x31)
+                "ascii" -> packet.also { it[16 + 200] = 0x32 }
+                else -> packet
+            }
+            val display = f.response()["displayId"] as String
+            var delivered: ByteArray? = null
+            var successes = 0
+            val failures = mutableListOf<String>()
+            f.requestFrame(display, 0) { reply ->
+                deliverRoundResponseFrame(f.id, display, reply, object : io.flutter.plugin.common.MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        successes++
+                        val value = result as Map<*, *>
+                        assertEquals(setOf("version", "id", "displayId", "index", "count", "size", "modules"), value.keys)
+                        assertEquals(f.id, value["id"]); assertEquals(display, value["displayId"])
+                        assertEquals(0, value["index"]); assertEquals(1, value["count"])
+                        assertEquals(117, value["size"])
+                        delivered = value["modules"] as ByteArray
+                        assertTrue(delivered!!.all { it == 0x31.toByte() })
+                    }
+                    override fun error(code: String, message: String?, details: Any?) { failures += code }
+                    override fun notImplemented() = fail("Unexpected frame method")
+                })
+            }
+            f.scheduler.drain()
+            assertEquals(fault, if (fault == "valid") 1 else 0, successes)
+            assertEquals(fault, if (fault == "valid") emptyList<String>() else listOf("vault_native"), failures)
+            assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+            if (fault == "valid") assertTrue(delivered!!.all { it == 0.toByte() }) else assertNull(delivered)
+            val (nativeDisplay, acknowledgement, index) = f.native.responseFrameArguments.single()
+            assertArrayEquals(f.native.pair.copyOfRange(0, 32), nativeDisplay)
+            assertArrayEquals(f.native.pair.copyOfRange(32, 64), acknowledgement)
+            assertEquals(0, index)
+            assertEquals(1, f.native.approvals); assertEquals(1, f.protected.reads)
+            f.coordinator.terminate(f.id) {}; f.scheduler.drain()
+            assertArrayEquals(f.native.terminal, f.native.cancelledRounds.single())
+            assertTrue(f.native.cancelledScans.isEmpty())
+            assertFalse(f.coordinator.hasOwner); assertFalse(f.coordinator.hasCleanupFault)
         }
     }
 

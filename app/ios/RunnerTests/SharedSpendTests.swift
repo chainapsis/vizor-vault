@@ -1730,6 +1730,8 @@ final class SharedSpendTests: XCTestCase {
       var alias = 0
       var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var frameRequests = 0
+      var requestedIndexes: [Int] = []
+      var protectedFinishes = 0
       var frameCompletions: [
         (Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void
       ] = []
@@ -1741,14 +1743,19 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, completion in
           completion(.success(self.roundReview(operationId: operationId, roundIndex: 0, fragmentCount: 32)))
         },
-        finish: { _, _, _, _, _, admit, completion in admit();
+        finish: { _, _, _, _, _, admit, completion in protectedFinishes += 1; admit();
           completion(.success(self.roundReplay(30).response))
         },
         redisplay: { _, _, _, _, completion in
           completion(.success(self.roundFrames(roundIndex: 0, frameCount: 32)))
         },
-        frame: { _, _, _, _, _, _, completion in
+        frame: { pair, index, metadata, storageOwner, _, _, completion in
+          XCTAssertTrue(IOSSharedSpendBytes.sameToken(pair.display, self.roundReplay(30).response.display))
+          XCTAssertTrue(IOSSharedSpendBytes.sameToken(pair.acknowledgement, self.roundReplay(30).response.acknowledgement))
+          XCTAssertEqual(metadata.frameCount, 32)
+          XCTAssertTrue(storageOwner === owner)
           frameRequests += 1
+          requestedIndexes.append(index)
           frameCompletions.append(completion)
         },
         cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
@@ -1783,7 +1790,8 @@ final class SharedSpendTests: XCTestCase {
       let firstDisplay = response!["displayId"] as! String
 
       var firstReply: Result<[String: Any], IOSVaultFailure>?
-      coordinator.frame(id: id, displayId: firstDisplay, index: 31) { firstReply = $0 }
+      var firstReplies = 0
+      coordinator.frame(id: id, displayId: firstDisplay, index: 31) { firstReplies += 1; firstReply = $0 }
       var overlappingFailure: IOSVaultFailure?
       coordinator.frame(id: id, displayId: firstDisplay, index: 31) {
         overlappingFailure = $0.failure
@@ -1792,7 +1800,8 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(overlappingFailure, .native)
 
       let firstFrame = IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x31, count: 441))
-      frameCompletions.removeFirst()(.success(firstFrame))
+      let firstCompletion = frameCompletions.removeFirst()
+      firstCompletion(.success(firstFrame))
       let value = try! firstReply!.get()
       XCTAssertEqual(
         Set(value.keys),
@@ -1810,6 +1819,30 @@ final class SharedSpendTests: XCTestCase {
       )
       XCTAssertNil(firstFrame.string())
 
+      // A broken duplicate for the completed request must not settle a newer load.
+      var secondReply: Result<[String: Any], IOSVaultFailure>?
+      coordinator.frame(id: id, displayId: firstDisplay, index: 30) { secondReply = $0 }
+      XCTAssertEqual(frameRequests, 2)
+      let duplicate = IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x30, count: 441))
+      firstCompletion(.success(duplicate))
+      XCTAssertNil(duplicate.string())
+      XCTAssertNil(duplicate.typedData())
+      XCTAssertEqual(firstReplies, 1)
+      XCTAssertEqual(protectedFinishes, 1)
+      XCTAssertNil(secondReply)
+      var duplicateOverlapFailure: IOSVaultFailure?
+      coordinator.frame(id: id, displayId: firstDisplay, index: 29) { duplicateOverlapFailure = $0.failure }
+      XCTAssertEqual(duplicateOverlapFailure, .native)
+      XCTAssertEqual(frameRequests, 2)
+      let secondFrame = IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x31, count: 441))
+      frameCompletions.removeFirst()(.success(secondFrame))
+      let secondValue = try! secondReply!.get()
+      XCTAssertEqual(secondValue["id"] as? String, id)
+      XCTAssertEqual(secondValue["displayId"] as? String, firstDisplay)
+      XCTAssertEqual(secondValue["index"] as? Int, 30)
+      XCTAssertEqual(secondValue["count"] as? Int, 32)
+      XCTAssertNil(secondFrame.string())
+
       XCTAssertEqual(
         try! coordinator.concealResponse(id: id, displayId: firstDisplay).get()["status"] as? String,
         "hidden"
@@ -1821,7 +1854,7 @@ final class SharedSpendTests: XCTestCase {
       coordinator.frame(id: id, displayId: secondDisplay, index: 31) {
         staleFailure = $0.failure
       }
-      XCTAssertEqual(frameRequests, 2)
+      XCTAssertEqual(frameRequests, 3)
       XCTAssertEqual(
         try! coordinator.concealResponse(id: id, displayId: secondDisplay).get()["status"] as? String,
         "hidden"
@@ -1832,6 +1865,8 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(staleFailure, .cancelled)
       XCTAssertNil(staleFrame.string())
       XCTAssertFalse(coordinator.hasPrivatePresentation)
+      XCTAssertEqual(requestedIndexes, [31, 30, 31])
+      XCTAssertEqual(protectedFinishes, 1)
     }
   }
 
