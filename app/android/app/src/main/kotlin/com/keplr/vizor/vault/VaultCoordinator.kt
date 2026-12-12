@@ -607,55 +607,45 @@ internal class AndroidVaultCoordinator(
     private fun driveContextClose(work: CloseWork) {
         if (closeWork !== work || work.scheduled) return
         work.scheduled = true
-        fun finish(result: Result<Boolean>) {
+        fun finish(terminal: SessionTransitionResult) {
             if (closeWork !== work) return
+            // Recheck a successful receipt after the queue hop. A stale caller
+            // must never invalidate the successor's viewing context.
+            val receipt = if (terminal.status == 0) sessionCommand(SessionCommand.CLOSE_STEP, work.ticket) else terminal
+            val result = when (receipt.status) {
+                0 -> Result.success(receipt.changed)
+                15 -> Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
+                else -> {
+                    // A standalone close has no later Lock to retire the hidden owner.
+                    cleanupFault = true
+                    sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
+                    runCatching { admission.transition { nativeAccess.viewingInvalidate() } }
+                    val code = if (terminal.status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE
+                    Result.failure(VaultFailure(code))
+                }
+            }
             closeWork = null
             try { work.callbacks.forEach { callback -> runCatching { callback(result) } } }
             finally { notifyCleanupWaiters() }
         }
         if (hasCleanupFault) {
-            sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
-            finish(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            finish(SessionTransitionResult.unavailable())
             return
         }
         try {
             scheduler.worker {
-                val result = runCatching {
-                    var terminal: SessionTransitionResult
+                val terminal = runCatching {
+                    var step: SessionTransitionResult
                     do {
-                        val step = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
-                        when (step.status) {
-                            0 -> Unit
-                            4 -> Thread.sleep(10)
-                            5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
-                            15 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                            else -> throw VaultFailure(VaultFailureCode.STORAGE)
-                        }
-                        terminal = step
-                    } while (terminal.status == 4)
-                    terminal.changed
-                }
-                if (result.exceptionOrNull()?.let { it !is VaultFailure } == true) {
-                    sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
-                }
-                scheduler.main {
-                    val delivered = if (result.isSuccess) {
-                        val receipt = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
-                        when (receipt.status) {
-                            0 -> Result.success(receipt.changed)
-                            15 -> Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
-                            else -> {
-                                sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
-                                Result.failure(VaultFailure(VaultFailureCode.STORAGE))
-                            }
-                        }
-                    } else result
-                    finish(delivered)
-                }
+                        step = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
+                        if (step.status == 4) Thread.sleep(10)
+                    } while (step.status == 4)
+                    step
+                }.getOrElse { SessionTransitionResult.unavailable() }
+                scheduler.main { finish(terminal) }
             }
         } catch (_: Exception) {
-            sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
-            finish(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            finish(SessionTransitionResult.unavailable())
         }
     }
 
