@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -307,6 +308,39 @@ void main() {
     expect(plain.controller.accountDisplay!.carriesQuantumStorage, isFalse);
     expect(find.text(ScreenCopy.carriesQuantumStorage), findsNothing);
   });
+
+  testWidgets(
+    'a refused Quantum storage account QR is unavailable, not a custody warning',
+    (tester) async {
+      for (final code in ['vault_unavailable', 'vault_denied']) {
+        final harness = await _open(tester, network: 2, enabled: true);
+        harness.account.onQuantumStorageReveal = () async =>
+            throw NativeFailure(code);
+        await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
+        await tester.pumpAndSettle();
+        expect(
+          harness.account.quantumStorageReveals,
+          hasLength(1),
+          reason: code,
+        );
+        expect(
+          harness.controller.accountMessage,
+          AppMessage.accountRevealActive,
+          reason: code,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+      // The account QR without keys keeps its message for the same refusal.
+      final plain = await _open(tester, network: 2, enabled: true);
+      plain.account.onReveal = () async =>
+          throw const NativeFailure('vault_unavailable');
+      await tester.tap(
+        vaultControl(VaultSemanticIds.accountExportShieldedOnly),
+      );
+      await tester.pumpAndSettle();
+      expect(plain.controller.accountMessage, AppMessage.accountRevealStorage);
+    },
+  );
 
   testWidgets('the controller asks for keys only where the page offers them', (
     tester,
