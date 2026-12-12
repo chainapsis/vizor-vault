@@ -1534,7 +1534,7 @@ class AndroidMultiWalletStoreTest {
             }
             val observation = value?.observation ?: throw VaultFailure(VaultFailureCode.MISSING)
             return when {
-                useUnknownUnusablePolicy -> observation.copy(securityLevel = 0)
+                useUnknownUnusablePolicy -> observation.copy(securityLevel = KeyProperties.SECURITY_LEVEL_UNKNOWN)
                 else -> observation
             }
         }

@@ -47,8 +47,10 @@ class CanonicalPairedSigningContractTest {
                 listOf("ur:test-request/1-4/lpadamcs", "ur:test-request/2-4/oeadgdst"),
             )
         }
+        val single = listOf("ur:test-request/1-1/lpadamcs")
+        assertEquals(single, CanonicalPairedSigningContract.validatePrimaryCycle(single))
         assertThrows(IllegalStateException::class.java) {
-            CanonicalPairedSigningContract.validatePrimaryCycle(listOf("ur:crypto-psbt/1-1/lpadamcs"))
+            CanonicalPairedSigningContract.validatePrimaryCycle(listOf("ur:test-request/lpadamcs"))
         }
     }
 

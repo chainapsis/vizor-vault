@@ -1,5 +1,6 @@
 package com.keplr.vizor.vault
 
+import android.security.keystore.KeyProperties
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -726,10 +727,13 @@ class VaultStoreTest {
             good.copy(hardwareAuthentication = true), good.copy(onBodyReuse = true),
         )
         rejected.forEach { assertFalse(AndroidVaultPolicy.accepts(AndroidVaultProfile.STRONGBOX, it)) }
-        assertTrue(AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, good.copy(securityLevel = 1)))
+        val tee = good.copy(securityLevel = AndroidVaultProfile.TEE.keyLevel)
+        assertTrue(AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, tee))
         assertFalse(AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, good))
-        assertTrue(WalletRootKeyAdmission.accepts(AndroidVaultProfile.TEE, good.copy(securityLevel = 1)))
-        assertFalse(WalletRootKeyAdmission.accepts(AndroidVaultProfile.TEE, good.copy(securityLevel = 0)))
+        val software = good.copy(securityLevel = KeyProperties.SECURITY_LEVEL_SOFTWARE)
+        assertFalse(AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, software))
+        assertFalse(WalletRootKeyAdmission.accepts(AndroidVaultProfile.STRONGBOX, tee))
+        assertTrue(WalletRootKeyAdmission.accepts(AndroidVaultProfile.TEE, tee))
     }
 
     @Test fun roundTripPersistsOnlyAuthenticatedCiphertextAndWipesOwnedPlaintext() {
