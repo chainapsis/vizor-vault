@@ -381,7 +381,7 @@ Review refuses, without the seed, and signing refuses again:
   signature, a lock time, a ZIP 233 amount, a modifiable flag, a post-quantum
   output's user address or more than four key origins on one, a post-quantum input
   with an input script, a post-quantum coin whose script body is not one Bonsai key
-  (42 bytes) or an output whose body, when present, is not, a non-final sequence,
+  (42 bytes) or an output whose body, when present, is not 42 bytes long, a non-final sequence,
   a nonstandard script, more than 16
   outputs counting two for an Ironwood bundle, or a zero transparent or post-quantum
   output;
@@ -400,6 +400,13 @@ Review refuses, without the seed, and signing refuses again:
   the output has exactly one, which proves the address the account's own as a
   move-in's input is proven below;
 - expiry 0, above 499,999,999, or below Testnet's NU8 height.
+
+A post-quantum output's body, when present, establishes less than a key. Vault checks
+only that it is 42 bytes long. Upstream's parser checks that it matches the output's
+commitment and that the key of every origin on the output is in it. Review shows
+every output by the address of its commitment. Only an output that claims one of this
+account's keys must be the single-key output of that key, which signing re-derives;
+any other output's body is checked for size and commitment, not read as a key.
 
 An Ironwood bundle must only shield value to the account. A payment is also refused
 for a bundle:
@@ -549,7 +556,7 @@ canonicality, resource bounds, defined keys and child shapes. Unknown
 `vv-*` types, and round PCZT encodings other than 1 and 2, are refused before review
 with local `UnsupportedVersion` (`23`) and the existing
 `unsupportedRequestVersion` update guidance. A `vv-pq-request` whose PCZT is not
-version 4 is refused before review with `UnsupportedRequest` (`22`). Other unsupported
+ZIP 374 version 3 is refused before review with `UnsupportedRequest` (`22`). Other unsupported
 UR types retain local `UnsupportedRequest` (`22`) and their existing guidance.
 There is no fallback to an older namespace or decoder.
 
