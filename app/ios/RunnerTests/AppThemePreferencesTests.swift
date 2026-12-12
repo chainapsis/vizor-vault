@@ -212,8 +212,9 @@ final class AppThemePreferencesTests: XCTestCase {
     window.makeKeyAndVisible()
     defer { window.isHidden = true }
     preference.register(window)
-    let cover = IOSPrivacyCoverAppearance.makeCover(frame: window.bounds)
-    window.addSubview(cover)
+    let appearance = IOSPrivacyCoverAppearance()
+    appearance.install(in: window, tag: IOSScanPreviewHost.privacyCoverTag)
+    let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
 
     let messenger = ThemeTestMessenger()
     preference.bind(messenger: messenger)
