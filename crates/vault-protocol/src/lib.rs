@@ -773,7 +773,9 @@ impl UrFragmentEncoder {
     /// Information fields are preserved without re-encoding known fields.
     /// This validates wire structure and embedded hashes, not transaction ownership
     /// or signing authority. Account maps use one UR and must fit its piece-data
-    /// limit. Larger accounts must use [`Self::for_account_multipart`].
+    /// limit. Larger accounts must use [`Self::for_account_multipart`], which
+    /// re-encodes the typed account and omits unknown information fields that
+    /// decoding skipped.
     pub fn from_encoded_message(
         ur_type: UrMessageType,
         body: &[u8],
