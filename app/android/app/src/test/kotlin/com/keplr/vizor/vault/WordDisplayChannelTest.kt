@@ -43,6 +43,40 @@ class WordDisplayChannelTest {
     private fun call(method: String, fields: Any?) =
         codec.encodeMethodCall(MethodCall(method, fields)).apply { flip() }
 
+    @Test fun phrasePublicationRequiresSuccessfulCurrentWordReadAndTransport() {
+        for (outcome in listOf("success", "cancelled", "readFailure", "snapshotFailure", "transportFailure")) {
+            val messenger = Messenger(); val endpoint = Endpoint(); val engine = Any()
+            val phrase = WordDisplayRequest("2".repeat(64))
+            var completeRead: ((Result<WordDisplayReply.Words>) -> Unit)? = null
+            var publications = 0
+            val owner = WordDisplayOwner(PrivateWorkEffects { TestPrivateWork() }, phrase, engine,
+                { null }, { completeRead = it }, { _, done -> done(true) }, {})
+            val channel = CredentialOperationChannel(messenger, endpoint,
+                publishSessionState = { outcome != "snapshotFailure" }, sessionDeliveryFailed = {},
+                wordInterrupted = owner::interrupt) { method, fields, reply ->
+                owner.receive(engine, fields, method.endsWith(".consume"), reply)
+            }
+            try {
+                messenger.receive(call("wordDisplay.phrase.awaitTerminal", phrase.fields()))
+                messenger.receive(call("wordDisplay.phrase.consume", phrase.fields()))
+                assertEquals(0, publications)
+                if (outcome == "cancelled") owner.close(WordDisplayEnd.CANCELLED)
+                messenger.throwAfterCopy = outcome == "transportFailure"
+                val source = ByteArray(52).also { it[51] = 1 }
+                val words = AndroidPhraseWords(source)
+                if (outcome == "readFailure") {
+                    completeRead!!(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)))
+                    words.close()
+                } else {
+                    completeRead!!(Result.success(WordDisplayReply.Words(phrase, listOf("public", "sample"),
+                        words::wordIndex, words::close, published = { publications++ })))
+                }
+                assertEquals(outcome, if (outcome == "success") 1 else 0, publications)
+                assertTrue(source.all { it == 0.toByte() })
+            } finally { messenger.throwAfterCopy = false; owner.interrupt(); channel.close() }
+        }
+    }
+
     @Test fun failedSnapshotErasesWordsBeforeReportingTransportUncertainty() {
         val messenger = Messenger()
         val source = ByteArray(52).also { it[51] = 1 }

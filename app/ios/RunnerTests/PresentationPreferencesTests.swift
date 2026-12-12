@@ -1277,6 +1277,15 @@ final class SecurityLogTests: XCTestCase {
     func securityLogOneTimeAddressVerification() -> Bool? { nil }
     func securityLogAutoLockDelay() -> Int? { nil }
   }
+  func testPhraseAuthorizationWithoutWordPublicationDoesNotRecordAView() throws {
+    let log = store(directory: try directory())
+    let host = Host(a)
+    let observer = IOSWalletSecurityLogObserver(bridge: host, log: log)
+    let authorize = observer.wrap(FlutterMethodCall(methodName: "launchPhraseView", arguments: nil)) { _ in }
+    authorize(["version": 1, "status": "readAuthorized"])
+    // A later cancellation/read failure has no word packet to publish.
+    XCTAssertTrue(try XCTUnwrap(read(log, a)).get().isEmpty)
+  }
   func testAFailedObserverWriteOfTheWaitingCountPutsItBack() throws {
     _ = IOSClearedFailureReports.take()
     defer { _ = IOSClearedFailureReports.take() }
@@ -1345,7 +1354,7 @@ final class SecurityLogTests: XCTestCase {
     }
     XCTAssertEqual(event("launchVaultPasscodeChange", "changed"), .settings)
     XCTAssertNil(event("launchVaultPasscodeChange", "cancelled"))
-    XCTAssertEqual(event("launchPhraseView", "readAuthorized"), .phraseViewed)
+    XCTAssertNil(event("launchPhraseView", "readAuthorized"))
     for status in ["cancelled", "closed", "completed"] { XCTAssertNil(event("launchPhraseView", status)) }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: false), .settings)
     XCTAssertNil(IOSSecurityLogSource.event(method: "oneTimeAddressVerificationSet", arguments: ["enabled": true], response: ["enabled": true], previousEnabled: true))
@@ -1359,7 +1368,7 @@ final class SecurityLogTests: XCTestCase {
       XCTAssertFalse(IOSSecurityLogSource.methods.contains(method))
       XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["version": 2, "session": session]))
     }
-    XCTAssertTrue(IOSSecurityLogSource.methods.isSuperset(of: ["configureVaultSigningSettings", "launchPhraseView"]))
+    XCTAssertTrue(IOSSecurityLogSource.methods.contains("configureVaultSigningSettings"))
   }
   func testKindTagsMatchTheRustFormat() {
     XCTAssertEqual(IOSSecurityEventKind.allCases.map(\.rawValue), [1, 2, 3, 4, 5, 6, 7, 8])

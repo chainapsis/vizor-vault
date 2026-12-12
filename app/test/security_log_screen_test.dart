@@ -298,6 +298,71 @@ void main() {
     expect(find.byType(SecurityLogEntry), findsOneWidget);
     expect(find.text('Signed request'), findsOneWidget);
   });
+  for (final failed in [false, true]) {
+    testWidgets(
+      'an initial read completed while inactive retries on return (failed: $failed)',
+      (tester) async {
+        final pending = Completer<List<SecurityLogEvent>>();
+        final log = _ReadTrackingSecurityLog()..pendingRead = pending;
+        final app = await opened(log: log);
+        await mount(
+          tester,
+          SecurityLogScreen(
+            controller: app,
+            session: app.securityLogSession!,
+            epoch: app.walletPresentationEpoch,
+            client: log,
+          ),
+          pending: true,
+        );
+        expect(find.text('Loading events…'), findsOneWidget);
+        app.setActive(false);
+        await tester.pump();
+        log.pendingRead = null;
+        log.events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
+        if (failed) {
+          pending.completeError(const NativeFailure('vault_inactive'));
+        } else {
+          pending.complete(log.events);
+        }
+        await tester.pump();
+        app.setActive(true);
+        await tester.pumpAndSettle();
+        expect(log.reads, hasLength(2));
+        expect(find.text('Loading events…'), findsNothing);
+        expect(find.text('Signed request'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets(
+    'returning while the original read is pending does not overlap reads',
+    (tester) async {
+      final pending = Completer<List<SecurityLogEvent>>();
+      final log = _ReadTrackingSecurityLog()..pendingRead = pending;
+      final app = await opened(log: log);
+      await mount(
+        tester,
+        SecurityLogScreen(
+          controller: app,
+          session: app.securityLogSession!,
+          epoch: app.walletPresentationEpoch,
+          client: log,
+        ),
+        pending: true,
+      );
+      app.setActive(false);
+      await tester.pump();
+      app.setActive(true);
+      await tester.pump();
+      expect(log.reads, hasLength(1));
+      pending.complete([SecurityLogEvent(SecurityEventKind.signed, 20000, 1)]);
+      await tester.pumpAndSettle();
+      expect(find.text('Signed request'), findsOneWidget);
+      expect(log.reads, hasLength(1));
+    },
+  );
+
   testWidgets('lock hides a loaded log and rejects late reads', (tester) async {
     final log = RecordingSecurityLog()
       ..pendingRead = Completer<List<SecurityLogEvent>>();

@@ -33,6 +33,8 @@ class SecurityLogScreen extends StatefulWidget {
 class _SecurityLogScreenState extends State<SecurityLogScreen> {
   List<SecurityLogEvent>? _events;
   bool _failed = false;
+  bool _reading = false;
+  late bool _wasCurrent;
 
   /// The vault context (standard or extra-word, with its generation) these rows
   /// belong to. Closing an extra-word vault keeps the session and epoch, so rows
@@ -51,19 +53,26 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_retireIfStale);
+    _wasCurrent = _current;
+    widget.controller.addListener(_controllerChanged);
     _read();
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_retireIfStale);
+    widget.controller.removeListener(_controllerChanged);
     super.dispose();
   }
 
   /// Drops the rows and leaves, rather than keeping a blank page over another vault.
-  void _retireIfStale() {
-    if (!_stale) return;
+  void _controllerChanged() {
+    final current = _current;
+    final returned = current && !_wasCurrent;
+    _wasCurrent = current;
+    if (!_stale) {
+      if (returned && _events == null) _read();
+      return;
+    }
     if (_events != null) setState(() => _events = null);
     if (_retiring) return;
     _retiring = true;
@@ -77,7 +86,8 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
   }
 
   Future<void> _read() async {
-    if (!_current) return;
+    if (!_current || _reading) return;
+    _reading = true;
     try {
       final events = await widget.client.read(widget.session);
       if (mounted && _current) {
@@ -90,6 +100,8 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
       if (mounted && _current) {
         setState(() => _failed = true);
       }
+    } finally {
+      _reading = false;
     }
   }
 

@@ -266,7 +266,7 @@ class SecurityLogSourceTest {
         }
         assertEquals(SecurityEventKind.SETTINGS, event("launchVaultPasscodeChange", "changed"))
         assertNull(event("launchVaultPasscodeChange", "cancelled"))
-        assertEquals(SecurityEventKind.PHRASE_VIEWED, event("launchPhraseView", "readAuthorized"))
+        assertNull(event("launchPhraseView", "readAuthorized"))
         for (status in listOf("cancelled", "closed", "completed")) assertNull(event("launchPhraseView", status))
         assertEquals(SecurityEventKind.SETTINGS, SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
         assertNull(SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), true))
@@ -277,7 +277,7 @@ class SecurityLogSourceTest {
             assertFalse(method in SecurityLogSource.methods)
             assertNull(SecurityLogSource.event(method, null, mapOf("version" to 2, "session" to "0100000000000000")))
         }
-        for (method in listOf("configureVaultSigningSettings", "launchPhraseView")) assertTrue(method in SecurityLogSource.methods)
+        assertTrue("configureVaultSigningSettings" in SecurityLogSource.methods)
     }
 
     @Test fun eventsStartedInTheExtraWordVaultCannotAttachToTheStandardLog() {

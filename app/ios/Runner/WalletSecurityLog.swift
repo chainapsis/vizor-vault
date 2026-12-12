@@ -292,7 +292,7 @@ struct IOSSecurityLogTicket {
 enum IOSSecurityLogSource {
   /// Name and picture changes are not security settings and are not recorded.
   static let methods: Set<String> = ["finishSharedSpend", "oneTimeAddressVerificationSet", "autoLockSet",
-    "launchVaultPasscodeChange", "configureVaultBiometrics", "configureVaultSigningSettings", "launchPhraseView"]
+    "launchVaultPasscodeChange", "configureVaultBiometrics", "configureVaultSigningSettings"]
   static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, eligibleAtStart: Bool = true, previousDelaySeconds: Int? = nil) -> IOSSecurityEventKind? {
     guard eligibleAtStart else { return nil }
     guard let value = response as? [String: Any] else { return nil }
@@ -308,7 +308,6 @@ enum IOSSecurityLogSource {
     case "launchVaultPasscodeChange": return value["status"] as? String == "changed" ? .settings : nil
     case "configureVaultBiometrics", "configureVaultSigningSettings":
       return value["status"] as? String == "configured" ? .settings : nil
-    case "launchPhraseView": return value["status"] as? String == "readAuthorized" ? .phraseViewed : nil
     case "oneTimeAddressVerificationSet":
       guard let previousEnabled, let enabled = value["enabled"] as? Bool,
             enabled == args?["enabled"] as? Bool, previousEnabled != enabled else { return nil }

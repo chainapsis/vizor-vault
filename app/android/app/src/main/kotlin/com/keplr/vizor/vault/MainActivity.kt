@@ -2040,6 +2040,7 @@ open class MainActivity : FlutterActivity() {
         scope.credential = child
         scope.committed = true
         val request = WordDisplayRequest(id)
+        val securityLogTicket = captureSecurityLogTicket()
         var authorized = false
         lateinit var display: WordDisplayOwner
         display = WordDisplayOwner(privateWorkEffects, request, engine,
@@ -2057,7 +2058,14 @@ open class MainActivity : FlutterActivity() {
                 nativeVault.consumePhrase(id) { result ->
                     reply(result.mapCatching { packet ->
                         val words = AndroidPhraseWords(checkNotNull(packet))
-                        WordDisplayReply.Words(request, phraseDictionary, words::wordIndex, words::close)
+                        WordDisplayReply.Words(request, phraseDictionary, words::wordIndex, words::close,
+                            published = {
+                                securityLogTicket?.let { ticket ->
+                                    WalletSecurityLog.forApp(this).record(ticket, SecurityEventKind.PHRASE_VIEWED) {
+                                        securityLogWorkerCurrent(ticket)
+                                    }
+                                }
+                            })
                     })
                 }
             },

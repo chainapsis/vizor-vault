@@ -4234,7 +4234,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       var authenticated = false
       var presented: IOSPhraseDisplayOwner!
-      let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root) { [weak self] completion in
+      let securityLogTicket = captureSecurityLogTicket()
+      let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root, published: { [weak self] in
+        guard let self, let ticket = securityLogTicket else { return }
+        IOSWalletSecurityLog.shared.record(ticket, kind: .phraseViewed) { [weak self] in
+          self?.securityLogWorkerCurrent(ticket) == true
+        }
+      }) { [weak self] completion in
         guard let self else { return }
         if self.phrasePresenter === presented { self.phrasePresenter = nil; self.phraseAuthorizationReady = nil }
         self.phraseAdmission.finish(completion)

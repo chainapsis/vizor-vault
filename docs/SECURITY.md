@@ -1276,6 +1276,11 @@ including one that goes away and comes back, is recorded once in the standard
 vault's log at its next Home observation after return. Lock or process exit
 before then drops it.
 
+Recovery-phrase viewing is recorded only after the protected word read succeeds
+and its word packet is published through the native display channel. A read
+grant, cancelled read or failed word delivery does not record a view. The event
+retains the vault/context captured before authorization.
+
 Logging uses a bounded serial queue and never blocks signing/setup/settings.
 Corrupt or unreadable logs are unavailable, not empty. Removal fences queued
 writes and deletes final/temporary log files before changing custody; cleanup

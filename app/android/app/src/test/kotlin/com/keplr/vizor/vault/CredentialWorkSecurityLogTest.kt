@@ -175,11 +175,12 @@ class CredentialWorkSecurityLogTest {
         admission.success(value)
     }
 
-    @Test fun signingSettingsAndPhraseViewingRecordThroughTheCredentialCompletion() {
+    @Test fun phraseAuthorizationFollowedByCancellationOrReadFailureNeverRecordsAView() {
         complete("configureVaultSigningSettings", mapOf("version" to 1, "status" to "configured"))
         complete("launchPhraseView", mapOf("version" to 1, "id" to "0".repeat(64), "status" to "cancelled"))
         complete("launchPhraseView", mapOf("version" to 1, "id" to "0".repeat(64), "status" to "readAuthorized"))
-        assertEquals(listOf(SecurityEventKind.PHRASE_VIEWED, SecurityEventKind.SETTINGS), events())
+        // The later word read may be cancelled or fail; authorization alone is not a view.
+        assertEquals(listOf(SecurityEventKind.SETTINGS), events())
     }
 
     @Test fun extraWordSigningGoesToRustMemoryOnly() {

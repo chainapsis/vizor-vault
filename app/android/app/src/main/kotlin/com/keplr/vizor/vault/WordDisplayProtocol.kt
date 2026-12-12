@@ -68,7 +68,8 @@ internal sealed interface WordDisplayReply {
     }
     /** Only zeroizable native indices and the public dictionary are borrowed during synchronous encoding. */
     class Words(override val request: WordDisplayRequest, val dictionary: List<String>,
-        val index: (Int) -> Int?, val erase: () -> Unit, val triesLeft: Int? = null) : WordDisplayReply
+        val index: (Int) -> Int?, val erase: () -> Unit, val triesLeft: Int? = null,
+        val published: () -> Unit = {}) : WordDisplayReply
     class Retired(override val request: WordDisplayRequest, val uncertain: Boolean) : WordDisplayReply
     class Answered(override val request: WordDisplayRequest, val correct: Boolean, val triesLeft: Int) : WordDisplayReply
     class Advanced(override val request: WordDisplayRequest, val phase: SetupBackupPhase) : WordDisplayReply
