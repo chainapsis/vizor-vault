@@ -1,0 +1,28 @@
+{
+  "coarserPieceBytes": [
+    200,
+    100
+  ],
+  "ordinary": {
+    "bytes": 12800,
+    "frames": 32
+  },
+  "platform": {
+    "maximumCoarserCycles": 2,
+    "maximumCycleFrames": 128,
+    "maximumEnvelopeBytes": 71680,
+    "maximumFirstOfPair": 64,
+    "maximumFrames": 40,
+    "maximumMembers": 40,
+    "maximumMetadataBytes": 4096,
+    "maximumReviewBytes": 262144,
+    "maximumSequenceNumber": 1024,
+    "maximumSide": 117,
+    "repairSlotsPerFragment": 2,
+    "responseUniqueFragments": 256
+  },
+  "pq": {
+    "bytes": 24000,
+    "frames": 40
+  }
+}

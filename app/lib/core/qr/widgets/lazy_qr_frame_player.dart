@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../qr_frame.dart';
+import '../response_limits.dart';
 import '../qr_frame_source.dart';
 import '../../native/native_client.dart';
 import '../../copy/screen_copy.dart';
@@ -70,10 +71,10 @@ class _LoadRequest {
 class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     with WidgetsBindingObserver {
   static const _minimumFrameCount = 1;
-  static const _maximumFrameCount = 128;
+  static const _maximumFrameCount = ResponseLimits.maximumCycleFrames;
 
   /// A response's repair frames stay within the UR sequence numbers.
-  static const _maximumRepairFrameCount = 1024;
+  static const _maximumRepairFrameCount = ResponseLimits.maximumSequenceNumber;
 
   QrFrame? _frame;
   Timer? _timer;

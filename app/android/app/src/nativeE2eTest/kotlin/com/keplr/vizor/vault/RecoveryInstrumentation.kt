@@ -2262,7 +2262,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         await { current() != null }
         val total = current()?.second ?: error("Missing signing-round response QR frame count")
-        check(total in 1..32 && expected.length() == total)
+        check(total in 1..ResponseLimits.maximumFrames && expected.length() == total)
         val frames = org.json.JSONArray()
         val captureAttempts = org.json.JSONArray()
         val transitionTrace = org.json.JSONArray()
@@ -2474,7 +2474,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         return JSONObject()
             .put("frameCount", total)
-            .put("framePolicy", "1..32")
+            .put("framePolicy", "1..${ResponseLimits.maximumFrames}")
             .put("pixelDecode", "ZXing QR detector from displayed response screenshot crop")
             .put("matchesNativeMatrixFragments", true)
             .put("captureAttempts", captureAttempts)
@@ -2484,7 +2484,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun decodeSigningRoundMatrices(source: JSONObject): org.json.JSONArray {
         check(source.getInt("version") == 1)
         val frames = source.getJSONArray("frames")
-        check(frames.length() in 1..32)
+        check(frames.length() in 1..ResponseLimits.maximumFrames)
         return org.json.JSONArray().also { decoded ->
             repeat(frames.length()) { index ->
                 val frame = frames.getJSONObject(index)
@@ -6538,7 +6538,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     val match = labelPattern.matchEntire(line) ?: return@forEach
                     val index = match.groupValues[1].toInt()
                     val count = match.groupValues[2].toInt()
-                    check(index == idIndex && count in 1..256 && index in 1..count)
+                    val maximum = if (kind == FlutterQrFrameKind.RESPONSE) ResponseLimits.maximumFrames else 256
+                    check(index == idIndex && count in 1..maximum && index in 1..count)
                     matches.add(Triple(index, count, node))
                 }
             }

@@ -97,9 +97,9 @@ internal class NativeRoundFixture private constructor(
             try {
                 val metadata = NativeBridge.roundRedisplay(display, acknowledgement)
                 val count = try {
-                    check(metadata.size > 12 && ByteBuffer.wrap(metadata).int == 0)
+                    check(metadata.size in 13..(12 + ResponseLimits.maximumMetadataBytes) && ByteBuffer.wrap(metadata).int == 0)
                     JSONObject(metadata.copyOfRange(12, metadata.size).toString(Charsets.UTF_8))
-                        .getInt("frameCount").also { check(it in 1..32) }
+                        .getInt("frameCount").also { check(it in 1..ResponseLimits.maximumFrames) }
                 } finally { metadata.fill(0) }
                 val frames = JSONArray()
                 repeat(count) { index ->
@@ -108,7 +108,7 @@ internal class NativeRoundFixture private constructor(
                         val fields = ByteBuffer.wrap(packet)
                         check(fields.int == 0 && fields.int == index && fields.int == count)
                         val side = fields.int
-                        check(side in 21..117 && side % 4 == 1 && packet.size == 24 + side * side)
+                        check(side in 21..ResponseLimits.maximumSide && side % 4 == 1 && packet.size == 24 + side * side)
                         val modules = packet.copyOfRange(24, packet.size)
                         try {
                             check(modules.all { it == 48.toByte() || it == 49.toByte() })

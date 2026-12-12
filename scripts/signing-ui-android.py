@@ -16,6 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+LIMITS = json.loads((ROOT / "fixtures/mobile/response-limits.json").read_text())["platform"]
 CAPTURE_PREFLIGHT = runpy.run_path(str(ROOT / "scripts/capture-preflight.py"))
 PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
@@ -431,7 +432,7 @@ def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
         raise AdapterError("Android displayed-response evidence shape changed")
     records = value["frames"]
     if (type(value["frameCount"]) is not int or value["frameCount"] != len(frames)
-            or value["framePolicy"] != "1..32"
+            or value["framePolicy"] != f"1..{LIMITS['maximumFrames']}"
             or value["pixelDecode"] != "ZXing QR detector from displayed response screenshot crop"
             or value["matchesNativeMatrixFragments"] is not True
             or not isinstance(value["captureAttempts"], list)
@@ -513,7 +514,7 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
             or value["responseCryptographicVerification"] != "pending-independent-host-verifier"):
         raise AdapterError("Android signing-round case changed its exact fixture or authorization facts")
     decoded = value["decodedResponseFrames"]
-    if (not isinstance(decoded, list) or not 1 <= len(decoded) <= 32
+    if (not isinstance(decoded, list) or not 1 <= len(decoded) <= LIMITS["maximumFrames"]
             or any(not isinstance(frame, str)
                    or not frame.startswith(f"ur:{ur_types['roundResponse']}/")
                    or not 1 <= len(frame.encode()) <= 4096 for frame in decoded)):
@@ -528,7 +529,7 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
         if (not isinstance(frame, dict) or set(frame) != {"index", "count", "size", "modules"}
                 or frame["index"] != index or type(frame["index"]) is not int
                 or frame["count"] != len(decoded) or type(frame["count"]) is not int
-                or type(frame["size"]) is not int or not 21 <= frame["size"] <= 117
+                or type(frame["size"]) is not int or not 21 <= frame["size"] <= LIMITS["maximumSide"]
                 or not isinstance(frame["modules"], str)
                 or len(frame["modules"]) != frame["size"] * frame["size"]
                 or set(frame["modules"]) - {"0", "1"}):

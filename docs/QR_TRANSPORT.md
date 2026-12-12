@@ -236,8 +236,15 @@ Actual encoder frame count is authoritative; not every maximum-member shape fits
 Before review, project exact canonical byte count and `UrFragmentEncoder` frame
 count. Finish encodes real signatures, requires those two counts to match,
 generates real frames serially and rejects any side above 117. Projected maximum
-side is informational and may differ from real maximum side. Metadata has no
-frame list. No eager flat/batch/linked response is a product fallback.
+side is informational and may differ from real maximum side. Response metadata
+is at most 4 KiB of JSON and has no frame list. No eager flat/batch/linked
+response is a product fallback.
+
+Rust generates the [response limits](../fixtures/mobile/response-limits.json)
+and the Kotlin, Swift and Dart constants compiled into the app and test targets.
+The ABI and signing UI scripts read the same fixture. After a limit changes, run
+`VAULT_WRITE_RESPONSE_LIMITS_FIXTURE=1 cargo test -p vault-mobile response_limits_fixture_matches_rust`
+to regenerate all four files. The test fails on drift without the flag.
 
 Frame slots run through the primary cycle of N frames, the coarser cycles, and
 then a repair tail that continues the primary playback; frame count stays N.
@@ -254,10 +261,11 @@ so that a density change cannot exhaust that limit. Finish also renders the
 widest tail frame, the one with the largest sequence number, into the maximum
 side. **Scan not working?** cycles stay pure. Rust sends the schedule in the
 response metadata, as `coarserFrameCounts` and `repairFrameCount`, and Kotlin,
-Swift and Dart look slots up in it instead of deriving it. They keep only its
-bounds: at most two coarser cycles, each longer than the one before and at most
-128 frames, and a tail of at most twice the 256-fragment budget the cycles leave.
-The side of a tail frame is bounded by the primary maximum.
+Swift and Dart look slots up in it instead of deriving it. They admit up to
+two coarser cycles, each longer than the one before and at most 128 frames.
+When both cycles are present, the first has at most 64 frames. The repair tail
+has at most two slots per fragment left in the receiver's budget. The side of
+a tail frame is bounded by the primary maximum.
 
 Flutter strictly parses native matrices for the immutable response. Deliberate
 scan acknowledgement/discard clears modules before exact revoke, rendered-hidden

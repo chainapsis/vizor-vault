@@ -63,6 +63,40 @@ Map<String, dynamic> _expectRustProjection(
 }
 
 void main() {
+  test('payment review enforces the round member limit', () {
+    NativeSigningRoundReview parse(int count) {
+      final source = jsonDecode(
+        File('../fixtures/app/signing_round_one_time_mixed_review.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final content = source['content'] as Map;
+      final member = (content['members'] as List).single as Map;
+      source['end_ordinal'] = count;
+      content['members'] = [
+        for (var i = 0; i < count; i++) {...member, 'global_ordinal': i},
+      ];
+      content['fee_zat'] *= count;
+      content['total_leaving_zat'] *= count;
+      for (final pool in content['pools'] as List) {
+        pool['input_zat'] *= count;
+        pool['owned_output_zat'] *= count;
+        pool['external_output_zat'] *= count;
+        pool['net_zat'] = (int.parse(pool['net_zat']) * count).toString();
+      }
+      return NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+    }
+
+    final fixture = jsonDecode(
+      File('../fixtures/mobile/response-limits.json').readAsStringSync(),
+    );
+    final limit = fixture['platform']['maximumMembers'] as int;
+    expect(parse(limit).members, hasLength(limit));
+    expect(() => parse(limit + 1), throwsFormatException);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
     'actual mixed producer fixture preserves source order amounts and binding',

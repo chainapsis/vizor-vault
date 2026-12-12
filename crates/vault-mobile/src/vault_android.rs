@@ -1183,7 +1183,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundRedisplay<'l
         if result.0.status == VaultNativeStatus::Ok {
             if result.0.metadata_json.data.is_null()
                 || result.0.metadata_json.len == 0
-                || result.0.metadata_json.len > MAX_OUTPUT_BYTES
+                || result.0.metadata_json.len > crate::display::MAX_RESPONSE_METADATA_BYTES
             {
                 return ptr::null_mut();
             }
