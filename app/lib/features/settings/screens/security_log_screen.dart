@@ -145,7 +145,7 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
             ],
             const SizedBox(height: 24),
             Text(
-              'Vizor Vault keeps the last 20 events for 90 days.',
+              'Recent events for this vault.',
               style: context.type.footnote.copyWith(
                 color: context.colors.inkSecondary,
               ),
