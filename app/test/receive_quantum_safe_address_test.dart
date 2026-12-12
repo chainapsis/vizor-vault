@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -364,6 +365,34 @@ void main() {
     expect(h.controller.accountDisplay?.quantumSafe, isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'a refused Quantum-Safe reveal is unavailable, not a custody warning',
+    (tester) async {
+      // The setting, the read's grant or the selection refused it. Native code reports
+      // that as unavailable (iOS) or denied; neither is a sign of damaged custody.
+      for (final code in ['vault_unavailable', 'vault_denied']) {
+        final h = await _open(tester, enabled: true);
+        h.account.onQuantumSafeReveal = () async => throw NativeFailure(code);
+        await tester.tap(
+          vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+        );
+        await tester.pumpAndSettle();
+        expect(h.account.quantumSafeReveals, hasLength(1), reason: code);
+        expect(h.controller.accountDisplay, isNull, reason: code);
+        expect(
+          h.controller.accountMessage,
+          AppMessage.accountRevealActive,
+          reason: code,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
 
   testWidgets('a shielded receipt is refused where Quantum-Safe was asked', (
     tester,
