@@ -4,6 +4,19 @@
 //! The review runs on the selected viewing identity alone. No account data names
 //! a post-quantum key, so the review reports ownership of one as the host's claim
 //! and signing re-derives each claimed key from the seed before it signs.
+//!
+//! A request and a hash alone must not expose a raw material signer.
+//!
+//! ```compile_fail
+//! fn raw_finish_is_private(
+//!     material: vault_store::native_vault::VaultMaterial,
+//!     identity: &vault_store::native_vault::VaultProcessViewingIdentity,
+//!     request: &vault_protocol::pq_transparent::PqTransparentRequest,
+//!     review: vault_protocol::ReviewHash,
+//! ) {
+//!     let _ = material.sign_pq_transparent(None, identity, request, review);
+//! }
+//! ```
 
 use super::{VaultError, VaultMaterial, VaultProcessViewingIdentity};
 use crate::passphrase::NativePassphrase;

@@ -1,6 +1,9 @@
 //! A post-quantum payment, or a move of the account's own coins to or from a
 //! post-quantum key, through the entry points that native code calls.
 
+#[path = "pq_approval_tests.rs"]
+mod approval;
+
 use super::fixture_tests::{InstalledSelection, public_bip39_vault};
 use super::tests::install_one_time_testnet_selection as install_testnet;
 use super::*;
