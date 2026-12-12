@@ -168,10 +168,12 @@ final class UnifiedScanController extends ChangeNotifier {
     'orchard_inflow',
     'sapling_new_funds',
     'consensus_branch_expiry',
+    'expiry_out_of_range',
     'unsupported_qr',
     'unsupported_request',
     'unsupported_version',
     'one_time_address_verification_disabled',
+    'pq_transparent_signing_disabled',
     'round_continuation_unavailable',
     'storage',
     'native',
@@ -1091,9 +1093,12 @@ final class UnifiedScanController extends ChangeNotifier {
     'unsupported_address' => SharedRequestController.unsupportedAddressMessage,
     'consensus_branch_expiry' =>
       SharedRequestController.consensusBranchExpiryMessage,
+    'expiry_out_of_range' => SharedRequestController.expiryOutOfRangeMessage,
     'resource_limit' => SharedRequestController.resourceLimitMessage,
     'one_time_address_verification_disabled' =>
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+    'pq_transparent_signing_disabled' =>
+      SharedRequestController.pqTransparentSigningDisabledMessage,
     'round_continuation_unavailable' => const ControllerMessage(
       ControllerMessageCode.roundContinuationUnavailable,
     ),

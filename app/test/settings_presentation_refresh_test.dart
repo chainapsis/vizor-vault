@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
-import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -46,14 +46,14 @@ final class _Names implements AccountDisplayNameClient {
   Future<void> clear() async {}
 }
 
-final class _HeldPreference implements OneTimeAddressVerificationClient {
-  final reply = Completer<OneTimeAddressVerificationPreference>();
+final class _HeldPreference implements ExperimentalSettingClient {
+  final reply = Completer<ExperimentalPreference>();
   int writes = 0;
-  static const current = OneTimeAddressVerificationPreference(enabled: true);
+  static const current = ExperimentalPreference(enabled: true);
   @override
-  Future<OneTimeAddressVerificationPreference> read() async => current;
+  Future<ExperimentalPreference> read() async => current;
   @override
-  Future<OneTimeAddressVerificationPreference> set({required bool enabled}) {
+  Future<ExperimentalPreference> set({required bool enabled}) {
     writes++;
     return reply.future;
   }
@@ -237,7 +237,7 @@ void main() {
             }
             qr.reply.complete(
               committed
-                  ? const OneTimeAddressVerificationPreference(enabled: false)
+                  ? const ExperimentalPreference(enabled: false)
                   : _HeldPreference.current,
             );
             await tester.pumpAndSettle();

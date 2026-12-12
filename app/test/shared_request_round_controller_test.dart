@@ -161,10 +161,13 @@ void main() {
     },
   );
 
-  for (final coarseCounts in [
-    <int>[64, 128],
-    <int>[128],
-    <int>[],
+  // The primary playback continues past its 32 frames with the repair tail
+  // that native defines after the cycles: one primary frame in every five,
+  // until the cycles and repair frames fill one receiver's 256 fragments.
+  for (final (coarseCounts, repairFrames) in [
+    (<int>[64, 128], 40),
+    (<int>[128], 120),
+    (<int>[], 280),
   ]) {
     testWidgets(
       'round screen completes 32 frames with one help step for $coarseCounts',
@@ -221,7 +224,7 @@ void main() {
           find.byType(LazyQrFramePlayer),
         );
         expect(player.maximumFrameCount, 128);
-        expect(player.frameInterval, const Duration(milliseconds: 250));
+        expect(player.frameInterval, const Duration(milliseconds: 167));
         expect(player.source.frameCount, primaryCount);
         expect(service.frameRequests.single.index, 0);
         expect(find.textContaining('Part '), findsNothing);
@@ -230,13 +233,14 @@ void main() {
         Future<void> expectFullCycle(int count, int offset) async {
           final slots = [
             for (var index = 0; index < count; index++) offset + index,
-            // The first cycle's repair frames come after all of its parts.
+            // The first cycle's playback continues after all of the cycles.
             if (offset == 0)
-              for (var index = 0; index < count; index++) repairSlot + index,
+              for (var index = 0; index < repairFrames; index++)
+                repairSlot + index,
           ];
           final start = service.frameRequests.length;
           for (var tick = 0; tick < slots.length; tick++) {
-            await tester.pump(const Duration(milliseconds: 250));
+            await tester.pump(const Duration(milliseconds: 167));
             await tester.pump();
           }
           expect(

@@ -26,10 +26,11 @@ MINIMUM_SUITE_PASSES = {
     "CredentialBiometricLifecycleTests": 7,
     "CredentialChannelTests": 20,
     "HomePresentationEffectsTests": 3,
-    "MultiWalletTests": 116,
+    "MultiWalletTests": 118,
     "NativeWorkTests": 13,
     "OneTimeAddressVerificationPreferenceTests": 14,
     "PassphraseTests": 5,
+    "PqTransparentSigningPreferenceTests": 3,
     "PresentationPreferencesTests": 11,
     "PrivacyCoverAppearanceTests": 10,
     "QrCameraTeardownTests": 6,
@@ -41,12 +42,12 @@ MINIMUM_SUITE_PASSES = {
     "SecurityLogTests": 12,
     "SelectedScanStateTests": 15,
     "SetupFlowTests": 13,
-    "SharedSpendTests": 40,
+    "SharedSpendTests": 43,
     "UnifiedScanTests": 39,
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,
-    "VaultTests": 261,
+    "VaultTests": 278,
     "WordDisplayTests": 8,
 }
 
@@ -119,6 +120,7 @@ SELECTED_PIN_TESTS = [
 
 SIGNING_TESTS = [
     "VaultTests/testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume()",
+    "SharedSpendTests/testPaymentRoundAcceptsAPostQuantumMemberWithoutReadingItsOutputs()",
     "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",
     "SharedSpendTests/testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference()",

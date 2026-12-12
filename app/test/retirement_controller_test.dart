@@ -1,4 +1,4 @@
-import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 
 import 'support/setup_test_steps.dart';
 
@@ -78,7 +78,7 @@ class RetirementRig {
   RetirementRig({
     CustodyObservationNative? native,
     RecoveryClient? recoveryClient,
-    OneTimeAddressVerificationClient? oneTimeAddressVerificationService,
+    ExperimentalSettingClient? oneTimeAddressVerificationService,
     ConnectionStateController? connections,
     Future<void> Function()? waitForHiddenFrame,
     Future<bool> Function()? prepareExplicitLock,

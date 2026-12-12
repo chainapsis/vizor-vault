@@ -6,7 +6,8 @@ Its three typed UR families are `vv-account`, `vv-round-request` and
 Message bodies, logical manifests and semantic hash preimages carry no format
 version element. Software versions are not transmitted in QR data.
 
-The current Vault application admits `vv-round-request` only. It refuses the
+The current Vault application admits `vv-round-request`, and the experimental
+`vv-pq-request` behind a setting. It refuses the
 retired flat `vv-sign-*` and `vv-batch-*` types before review or protected
 retrieval. Those types have no SDK codec; see
 [refused message types](PROTOCOL.md#refused-message-types).

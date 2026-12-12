@@ -14,6 +14,7 @@ internal object NativeBridge {
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
     external fun oneTimeAddressVerificationPolicySet(enabled: Int): Int
+    external fun pqTransparentSigningPolicySet(enabled: Int): Int
     external fun autoLockEvent(event: Int, nowMs: Long, deviceSafe: Int, delaySeconds: Int, timerEpoch: Long): ByteArray?
     external fun sessionTransition(event: Int, nowMs: Long, ticket: Long): ByteArray?
     external fun sessionSnapshot(nativeFault: Int): ByteArray?
@@ -94,6 +95,12 @@ internal object NativeBridge {
     external fun vaultValidate(authenticated: ByteArray): Int
     // 0 selected network, 1 invalid, 11 another network.
     external fun vaultNetworkStatus(authenticated: ByteArray): Int
+    // Status, then the Quantum-Safe receive address display. The protected
+    // record of a fresh purpose-5 read stays in this direct buffer, as for signing.
+    external fun vaultPqReceiveAddress(authenticated: ByteBuffer): ByteArray
+    // Status, then the display of the account QR with Quantum storage keys. The
+    // protected record of a fresh purpose-6 read stays in this direct buffer.
+    external fun vaultPqAccountQr(authenticated: ByteBuffer): ByteArray
     external fun publishVaultFile(directory: ByteArray, temporaryName: ByteArray, target: Int): Int
     external fun beginVaultRemovalFiles(directory: ByteArray): ByteArray
     external fun stepVaultRemovalFiles(token: ByteArray, stage: Int): Int

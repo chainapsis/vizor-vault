@@ -38,6 +38,7 @@ enum SpecialRequestKind {
   static SpecialRequestKind? fromRound(NativeSigningRoundReview? round) {
     if (round == null) return null;
     if (round.voting != null) return vote;
+    if (!round.isPayment) return null;
     if (round.roundCount == 1 &&
         round.members.length == 1 &&
         round.allMembersShielding) {

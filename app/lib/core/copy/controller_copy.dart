@@ -54,6 +54,8 @@ String controllerMessageText(
   ControllerMessageCode.requestMixedPurpose =>
     ScreenCopy.requestVerificationFailed,
   ControllerMessageCode.requestSigningFailed => "This request couldn't be signed. Return to Vizor Wallet to prepare a new request.",
+  ControllerMessageCode.quantumStorageNotOwned =>
+    'Nothing was signed. Create a new request in Vizor Wallet.',
   ControllerMessageCode.requestResourceLimit => 'This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request.',
   ControllerMessageCode.unsupportedRequest =>
     "Vizor Vault can’t read this signing request. ${ScreenCopy.prepareNewRequest}",
@@ -65,6 +67,8 @@ String controllerMessageText(
     ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.saplingUnsupported => 'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
   ControllerMessageCode.consensusBranchExpiry => 'This transaction expires before the selected network upgrade starts. Return to Vizor Wallet to prepare a new request.',
+  ControllerMessageCode.expiryOutOfRange =>
+    ScreenCopy.expiryOutOfRangeRefusalDetail,
   ControllerMessageCode.cameraAccessRetry =>
     'Camera access is unavailable. Try scanning again.',
   ControllerMessageCode.unconfirmedSigningResponse =>
@@ -123,6 +127,8 @@ String controllerMessageText(
     'This setting could not be changed. Check it again.',
   ControllerMessageCode.oneTimeAddressVerificationDisabled =>
     'Enable one-time address verification in Settings to use this request.',
+  ControllerMessageCode.pqTransparentSigningDisabled =>
+    'Enable Quantum-Safe signing in Settings to use this request.',
   ControllerMessageCode.connectionSettingsOpenFailed => 'Connection settings could not be opened. Open system settings manually and check again.',
   ControllerMessageCode.applicationSettingsOpenFailed => "App settings could not be opened. Open this app's settings manually, then retry.",
 };

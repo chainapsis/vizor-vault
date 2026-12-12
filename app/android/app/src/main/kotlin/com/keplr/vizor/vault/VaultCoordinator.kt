@@ -14,6 +14,7 @@ internal sealed interface WalletPinAuthorizationDetail {
     data object Phrase : WalletPinAuthorizationDetail
     data object Sign : WalletPinAuthorizationDetail
     data object Account : WalletPinAuthorizationDetail
+    data object QuantumSafeAddress : WalletPinAuthorizationDetail
     data object Network : WalletPinAuthorizationDetail
 }
 
@@ -188,7 +189,9 @@ internal class VaultBeginRejection(status: Int) : Exception("native_begin_reject
         29 -> VaultFailureCode.SAPLING_NEW_FUNDS
         30 -> VaultFailureCode.MIXED_PURPOSE
         20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+        31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
         21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+        32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
         1 -> VaultFailureCode.INVALID_INPUT
         2 -> VaultFailureCode.NATIVE
         3 -> VaultFailureCode.BINDING_MISMATCH
@@ -284,6 +287,7 @@ internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
                 28 -> VaultFailureCode.ORCHARD_INFLOW
                 29 -> VaultFailureCode.SAPLING_NEW_FUNDS
                 20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+                31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
                 21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
                 1 -> VaultFailureCode.INVALID_INPUT
                 3 -> VaultFailureCode.BINDING_MISMATCH
@@ -302,6 +306,14 @@ internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
 internal enum class AndroidAccountExportKind(val nativeValue: Int) {
     ACCOUNT(1),
     RECEIVE_ADDRESS(2),
+}
+
+/** A Quantum-Safe reveal derived from the seed, by the read purpose its one-use grant is bound to. */
+internal enum class AndroidPqReveal(val purpose: Byte) {
+    /** The Quantum-Safe receive address of key 0. */
+    ADDRESS(5),
+    /** The account QR with Quantum storage keys 0 and 1. */
+    ACCOUNT_QR(6),
 }
 
 internal enum class AndroidPassphraseSubmitResult {
@@ -342,6 +354,7 @@ internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): By
                 28 -> VaultFailureCode.ORCHARD_INFLOW
                 29 -> VaultFailureCode.SAPLING_NEW_FUNDS
                 20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+                31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
                 1 -> VaultFailureCode.INVALID_INPUT
                 3 -> VaultFailureCode.BINDING_MISMATCH
                 8 -> VaultFailureCode.SIGNING_FAILED
@@ -466,6 +479,8 @@ internal class AndroidVaultCoordinator(
         }
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit,
             val whenDisplaySafe: (() -> Unit) -> Unit) : Intent
+        /** No Rust session: the purpose-5 or purpose-6 read grant is bound to [operation], the reveal id. */
+        class PqReveal(val kind: AndroidPqReveal, val operation: ByteArray, val admissionTicket: Long) : Intent
         class PassphraseOpen(
             val id: String,
             val token: ByteArray,
@@ -487,6 +502,7 @@ internal class AndroidVaultCoordinator(
                 is RoundSign -> { lease.fill(0); requestRetire.fill(0); terminal.fill(0) }
                 is PhraseReveal -> handle.fill(0)
                 is AccountExport -> token.fill(0)
+                is PqReveal -> operation.fill(0)
                 is PassphraseOpen -> token.fill(0)
             }
         }
@@ -1043,6 +1059,70 @@ internal class AndroidVaultCoordinator(
         start(intent, { result -> completion(result.map { it to qrLifetime }) }, reservation)
     }
 
+    /**
+     * The Quantum-Safe receive address: the account reveal's owner, id and lifetime, but a
+     * fresh purpose-5 protected read under the signing credential policy. Nothing is stored.
+     */
+    fun revealPqReceiveAddress(
+        id: String,
+        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+    ) = revealPq(AndroidPqReveal.ADDRESS, id, completion)
+
+    /**
+     * The account QR with Quantum storage keys: the account reveal's owner, id, lifetime and
+     * credential policy, but a fresh purpose-6 protected read instead of the verification-only
+     * account export. Nothing is stored.
+     */
+    fun revealPqAccountQr(
+        id: String,
+        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+    ) = revealPq(AndroidPqReveal.ACCOUNT_QR, id, completion)
+
+    private fun revealPq(
+        kind: AndroidPqReveal,
+        id: String,
+        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+    ) {
+        scheduler.requireMain()
+        val failure = when {
+            cleanupFault -> VaultFailureCode.STORAGE
+            isBusy -> VaultFailureCode.BUSY
+            else -> null
+        }
+        if (failure != null) {
+            completion(Result.failure(VaultFailure(failure)))
+            return
+        }
+        val operationBytes = try { decodeAccountExportIntent(id) }
+        catch (failure: VaultFailure) { completion(Result.failure(failure)); return }
+        if (operationBytes.all { it == 0.toByte() }) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)))
+            return
+        }
+        var reservation: Reservation? = null
+        var capturedLifetime: AndroidQrLifetime? = null
+        val intent = try {
+            admission.transition {
+                // Like the account QR, this display has no native lifetime policy.
+                val begun: AndroidQrLifetime = AndroidQrLifetime.Untimed
+                val actionDeadline = begun.protectedActionDeadline(scheduler.now())
+                    ?: throw VaultFailure(VaultFailureCode.EXPIRED)
+                val currentReservation = reserve(actionDeadline)
+                reservation = currentReservation
+                onCustodyAdmission()
+                lifetime.requireActive(currentReservation.ticket)
+                capturedLifetime = begun
+                Intent.PqReveal(kind, operationBytes.copyOf(), admission.ticket())
+            }
+        } catch (error: Exception) {
+            reservation?.let { lifetime.cancel(it.ticket); closeReservation(it) }
+            completion(Result.failure(stableFailure(error)))
+            return
+        } finally { operationBytes.fill(0) }
+        val qrLifetime = checkNotNull(capturedLifetime)
+        start(intent, { result -> completion(result.map { it to qrLifetime }) }, reservation)
+    }
+
     fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailure) -> Unit,
         whenDisplaySafe: (() -> Unit) -> Unit,
         completion: (Result<ByteArray?>) -> Unit) {
@@ -1220,6 +1300,7 @@ internal class AndroidVaultCoordinator(
                     28 -> VaultFailureCode.ORCHARD_INFLOW
                     29 -> VaultFailureCode.SAPLING_NEW_FUNDS
                     20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+                    31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
                     21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
                     22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                     23 -> VaultFailureCode.UNSUPPORTED_VERSION
@@ -1627,7 +1708,8 @@ internal class AndroidVaultCoordinator(
             }
         val ticket = reservation.ticket
         val signingAuthorization = try {
-            if (intent is Intent.RoundSign || intent is Intent.NetworkAuthorization ||
+            if (intent is Intent.RoundSign || intent is Intent.PqReveal ||
+                intent is Intent.NetworkAuthorization ||
                 intent is Intent.AccountExport && intent.kind == AndroidAccountExportKind.ACCOUNT)
                 biometricPresenter.captureSigningAuthorization() else null
         } catch (failure: Exception) {
@@ -1726,6 +1808,10 @@ internal class AndroidVaultCoordinator(
                         intent.published.set(true)
                     }
                     is Intent.AccountExport -> store.prepareAccountDisclosureAuthorization(intent.token)
+                    is Intent.PqReveal -> when (intent.kind) {
+                        AndroidPqReveal.ADDRESS -> store.preparePqReceiveAddress(intent.operation)
+                        AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation)
+                    }
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
                     is Intent.PassphraseOpen -> store.preparePassphraseOpen(intent.token)
                 }
@@ -1753,7 +1839,8 @@ internal class AndroidVaultCoordinator(
 
     private fun authenticate(current: Operation) {
         if (current.intent is Intent.RoundSign || current.intent is Intent.PhraseReveal ||
-            current.intent is Intent.AccountExport || current.intent is Intent.NetworkAuthorization) {
+            current.intent is Intent.AccountExport || current.intent is Intent.PqReveal ||
+            current.intent is Intent.NetworkAuthorization) {
             requestSelectedPasscode(current)
             return
         }
@@ -1770,6 +1857,11 @@ internal class AndroidVaultCoordinator(
                 is Intent.PhraseReveal -> WalletPinAuthorizationDetail.Phrase
                 is Intent.RoundSign -> WalletPinAuthorizationDetail.Sign
                 is Intent.AccountExport -> WalletPinAuthorizationDetail.Account
+                is Intent.PqReveal -> when (current.intent.kind) {
+                    AndroidPqReveal.ADDRESS -> WalletPinAuthorizationDetail.QuantumSafeAddress
+                    // The account QR, with or without keys, asks as the account QR does.
+                    AndroidPqReveal.ACCOUNT_QR -> WalletPinAuthorizationDetail.Account
+                }
                 is Intent.NetworkAuthorization -> WalletPinAuthorizationDetail.Network
                 else -> throw VaultFailure(VaultFailureCode.NATIVE)
             }
@@ -2102,6 +2194,14 @@ internal class AndroidVaultCoordinator(
                     complete(current, result)
                     return
                 }
+                // Like the account reveal, any Rust transition after admission
+                // refuses the derived display.
+                if (current.intent is Intent.PqReveal &&
+                    !admission.isCurrent(current.intent.admissionTicket)) {
+                    result.getOrNull()?.fill(0)
+                    retire(current, VaultFailure(VaultFailureCode.CANCELLED))
+                    return
+                }
                 // A shared-spend review has copied all public review data out
                 // of the protected read. Release this Android custody before
                 // the final, freshly authenticated signing read. The Rust
@@ -2174,6 +2274,7 @@ internal class AndroidVaultCoordinator(
                             28 -> VaultFailureCode.ORCHARD_INFLOW
                             29 -> VaultFailureCode.SAPLING_NEW_FUNDS
                             20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+                            31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
                             21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
                             22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                             23 -> VaultFailureCode.UNSUPPORTED_VERSION
@@ -2319,7 +2420,8 @@ internal class AndroidVaultCoordinator(
         current.prompt = null
         runCatching { current.biometricPrompt?.close() }
         current.biometricPrompt = null
-        if (uncertainCreation || failure != null && protectedCustodyFault(current.intent, failure.code)) {
+        if (uncertainCreation || failure != null &&
+            (failure.invalidatesViewing || protectedCustodyFault(current.intent, failure.code))) {
             val invalidated = runCatching { admission.transition { nativeAccess.viewingInvalidate() == 0 } }
                 .getOrDefault(false)
             if (!invalidated) cleanupFault = true
@@ -2410,6 +2512,9 @@ internal class AndroidVaultCoordinator(
             }.getOrDefault(false)
         }
         if (intent is Intent.NetworkEntry || intent is Intent.NetworkAuthorization) return@transition true
+        // No Rust session exists. Its read releases the read's token once the reveal is
+        // done, which withdraws a reveal grant that was never used.
+        if (intent is Intent.PqReveal) return@transition true
         if (intent is Intent.PhraseReveal) {
             return@transition runCatching { sessions.cancelHandle(intent.handle) in setOf(0, 2, 5) }.getOrDefault(false)
         }
@@ -2437,6 +2542,7 @@ internal class AndroidVaultCoordinator(
                 is Intent.NetworkEntry -> error("Network entry uses exact cleanup")
                 is Intent.NetworkAuthorization -> error("Network authorization uses exact cleanup")
                 is Intent.AccountExport -> error("Account exports use exact cleanup")
+                is Intent.PqReveal -> error("A Quantum-Safe reveal has no native session")
                 is Intent.PassphraseOpen -> error("Passphrase opening uses exact cleanup")
             }
             status == 0 || status == 5
@@ -2446,7 +2552,7 @@ internal class AndroidVaultCoordinator(
 
     private fun protectedCustodyFault(intent: Intent, code: VaultFailureCode): Boolean {
         val freshRead = intent is Intent.RoundSign || intent is Intent.PhraseReveal ||
-            intent is Intent.PassphraseOpen
+            intent is Intent.PassphraseOpen || intent is Intent.PqReveal
         return freshRead && code in setOf(
             VaultFailureCode.CUSTODY_MISSING,
             VaultFailureCode.CUSTODY_CORRUPT,

@@ -11,6 +11,14 @@ use vault_store::multi_wallet::{
 };
 use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletAction};
 
+#[cfg(test)]
+thread_local! {
+    /// Runs once on this thread between a selected read's last currentness check and
+    /// the reveal grant it leaves.
+    static AFTER_SELECTED_PAYLOAD: std::cell::Cell<Option<fn()>> =
+        const { std::cell::Cell::new(None) };
+}
+
 const MAX_PACKET: usize = 4096;
 const OK: u32 = 0;
 const MISMATCH: u32 = 1;
@@ -198,9 +206,9 @@ thread_local! {
 // own ACK work, which must not wait for itself during its owned switch drain.
 // Drop only after releasing Gate and Viewing guards: retirement payment takes
 // Viewing even without debt, and Gate -> Viewing when debt is outstanding.
-struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
+pub(crate) struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Worker {
-    fn begin() -> Self {
+    pub(crate) fn begin() -> Self {
         WORKERS.fetch_add(1, Ordering::AcqRel);
         CURRENT_WORKERS.with(|depth| depth.set(depth.get() + 1));
         Self(std::marker::PhantomData)
@@ -256,6 +264,8 @@ impl WalletTransitionGate {
     }
 
     pub(crate) fn invalidate_pending(&mut self) -> RetiredWalletAdmissions {
+        // A reveal grant goes with the read token it was made under.
+        crate::pq_transparent_api::withdraw_reveal_grant();
         let gate = &mut self.0;
         gate.epoch = gate.epoch.saturating_add(1);
         gate.busy = false;
@@ -459,11 +469,14 @@ fn refused(error: MultiWalletError) -> Vec<u8> {
 }
 
 fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    // Read purposes: 1 ordinary signing, 2 shared spend, 3 signing round, 4 recovery
+    // phrase, 5 post-quantum receive address, 6 account QR with post-quantum keys.
+    // Each one-use grant is bound to its intent.
     let read_intent = if f[7] == [7] {
         let intent: [u8; 33] = f[4]
             .try_into()
             .map_err(|_| MultiWalletError::InvalidInput)?;
-        if !(1..=4).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
+        if !(1..=6).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
             return Err(MultiWalletError::InvalidInput);
         }
         Some(intent)
@@ -1327,6 +1340,9 @@ fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWall
     if handle.len() != 32 || handle == EMPTY_TOKEN {
         return Err(MultiWalletError::InvalidAttempt);
     }
+    // A read that already returned its record may still allow one reveal. Its
+    // release withdraws that first, even while other work keeps the gate busy.
+    crate::pq_transparent_api::withdraw_reveal_grant_for(handle);
     let entry = {
         let worker;
         let mut gate = gate()?;
@@ -1591,7 +1607,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let _worker = Worker::begin();
             let root = RootRecord::from_protected_record(f[0])?;
             let doc = VaultDocument::open(&root, f[1])?;
-            let read = if f[6].is_empty() {
+            let (read, granted) = if f[6].is_empty() {
                 let auth = {
                     let mut gate = gate()?;
                     {
@@ -1609,14 +1625,35 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     }
                     gate.read.take().ok_or(MultiWalletError::StaleSelection)?.1
                 };
-                selection::read_selected_authorized(&doc, &auth.action)?
+                // The reveal this read allows keeps the read's token, so that
+                // releasing or cancelling the read withdraws it.
+                let mut token = Zeroizing::new([0u8; 32]);
+                token.copy_from_slice(f[7]);
+                let read = selection::read_selected_authorized(&doc, &auth.action)?;
+                (
+                    read,
+                    Some(crate::pq_transparent_api::RevealRead::new(
+                        auth.intent[0],
+                        auth.deadline,
+                        auth.action,
+                        token,
+                    )),
+                )
             } else {
                 if !f[4].is_empty() || !f[7].is_empty() {
                     return Err(MultiWalletError::InvalidInput);
                 }
-                selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?
+                (
+                    selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?,
+                    None,
+                )
             };
             let payload = read.canonical_payload()?;
+            #[cfg(test)]
+            if let Some(hook) = AFTER_SELECTED_PAYLOAD.with(|hook| hook.take()) {
+                hook();
+            }
+            crate::pq_transparent_api::note_protected_read(granted, payload.as_slice());
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], payload.as_slice()))
         }
         6 => {
@@ -3217,7 +3254,7 @@ mod tests {
         let (mut current, done) =
             round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
         assert_eq!(done.code, OK);
-        for purpose in 1..=4 {
+        for purpose in 1..=6 {
             let mut intent = [42; 33];
             intent[0] = purpose;
             let session = call(15, [&[]; 8]).extra;
@@ -3291,6 +3328,27 @@ mod tests {
                 .code,
                 STALE
             );
+            // The same operation under another purpose, such as the Quantum-Safe
+            // address for the account QR with keys, is another intent.
+            let mut other_purpose = intent;
+            other_purpose[0] = if purpose == 6 { 5 } else { 6 };
+            assert_eq!(
+                call(
+                    5,
+                    [
+                        &root,
+                        &next.doc,
+                        &[],
+                        &[],
+                        &other_purpose,
+                        &[],
+                        &[],
+                        &granted.token
+                    ]
+                )
+                .code,
+                STALE
+            );
             let read = call(
                 5,
                 [
@@ -3325,6 +3383,237 @@ mod tests {
             );
             current = next;
         }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    /// A selected wallet on Testnet with the Quantum-Safe setting on, opened and
+    /// switched through the production commands.
+    fn open_quantum_safe_wallet() -> (Vec<u8>, Reply) {
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra.to_vec();
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (current, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        // Native code binds the custody generation it opened, as the viewing fixture does.
+        // SAFETY: The fixed fixture generation remains readable for this call.
+        assert_eq!(
+            unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+            VaultNativeStatus::Ok
+        );
+        let switch = crate::viewing_api::network::begin_with_verified_fixture(
+            NetworkId::Testnet as u32,
+            &[1; 32],
+        );
+        assert_eq!(switch.status, VaultNativeStatus::Ok);
+        let record = material();
+        // SAFETY: The test-owned record remains readable for this call.
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(switch.token, record.as_ptr(), record.len())
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(switch.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_pq_transparent_signing_policy_set(1),
+            VaultNativeStatus::Ok
+        );
+        (root, current)
+    }
+
+    /// The protected read native code makes for the Quantum-Safe account QR: a PIN
+    /// reauthorization for purpose 6, then command 5. Returns the record and the
+    /// read's token.
+    fn account_qr_read(root: &[u8], current: &mut Reply) -> (Zeroizing<Vec<u8>>, Vec<u8>) {
+        let session = call(15, [&[]; 8]).extra;
+        let mut intent = [42; 33];
+        intent[0] = 6;
+        let (next, granted) = reauthorize(
+            root,
+            &current.doc,
+            &current.counter,
+            b"012345",
+            &intent,
+            &session,
+        );
+        assert_eq!(granted.code, OK);
+        let read = call(
+            5,
+            [root, &next.doc, &[], &[], &intent, &[], &[], &granted.token],
+        );
+        assert_eq!(read.code, OK);
+        current.doc = next.doc;
+        current.counter = next.counter;
+        (read.extra, granted.token)
+    }
+
+    fn reveal_account_qr(record: &[u8]) -> VaultNativeStatus {
+        // SAFETY: The test-owned record remains readable for this call.
+        let result = unsafe { crate::vault_custody_pq_account_qr(record.as_ptr(), record.len()) };
+        if result.status == VaultNativeStatus::Ok {
+            // SAFETY: The library returned this buffer, and it is freed once.
+            unsafe { crate::vault_mobile_free(result.response) };
+        }
+        result.status
+    }
+
+    #[test]
+    fn a_quantum_safe_reveal_needs_the_read_action_still_current() {
+        let _serial = crate::global_c_abi_test_guard();
+        let (root, mut current) = open_quantum_safe_wallet();
+        // A real read reveals once.
+        let (record, _) = account_qr_read(&root, &mut current);
+        assert_eq!(reveal_account_qr(&record), VaultNativeStatus::Ok);
+        // A profile rewrite of the same vault, acknowledged between the read and the
+        // reveal, ends the read's wallet action, so the reveal is refused.
+        let (record, _) = account_qr_read(&root, &mut current);
+        let staged = call(
+            12,
+            [
+                &root,
+                &current.doc,
+                &[],
+                &[],
+                b"Public fixture",
+                &clock(),
+                &call(15, [&[]; 8]).extra,
+                &[3],
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        let done = call(
+            4,
+            [
+                &[],
+                &staged.doc,
+                &staged.counter,
+                &[],
+                &[],
+                &[],
+                &staged.token,
+                &[],
+            ],
+        );
+        assert_eq!(done.code, OK);
+        assert_eq!(
+            reveal_account_qr(&record),
+            VaultNativeStatus::BindingMismatch
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn a_hidden_close_during_the_read_leaves_no_quantum_safe_reveal() {
+        let _serial = crate::global_c_abi_test_guard();
+        let (root, mut current) = open_quantum_safe_wallet();
+        let record = material();
+        let begun = crate::vault_passphrase_context_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        // SAFETY: The public extra word and record remain readable for each call.
+        unsafe {
+            let word = "public extra word";
+            assert_eq!(
+                crate::vault_passphrase_context_submit(
+                    begun.context,
+                    word.as_ptr(),
+                    word.len(),
+                    word.as_ptr(),
+                    word.len(),
+                ),
+                VaultNativeStatus::Ok
+            );
+            assert_eq!(
+                crate::vault_custody_passphrase_context_prepare(
+                    begun.context,
+                    record.as_ptr(),
+                    record.len(),
+                ),
+                VaultNativeStatus::Ok
+            );
+        }
+        assert_eq!(
+            crate::vault_passphrase_context_commit(begun.context),
+            VaultNativeStatus::Ok
+        );
+        // The hidden vault closes after the read's last currentness check and before
+        // the read leaves its grant. The record is the same for the base vault, so
+        // only the read's own action can tell that the base session never read it.
+        fn close_hidden() {
+            let close = crate::vault_passphrase_context_close_begin();
+            assert_eq!(close.status, VaultNativeStatus::Ok);
+            assert_eq!(
+                crate::vault_passphrase_context_close_commit(close.close),
+                VaultNativeStatus::Ok
+            );
+        }
+        AFTER_SELECTED_PAYLOAD.with(|hook| hook.set(Some(close_hidden)));
+        let (record, _) = account_qr_read(&root, &mut current);
+        // The hook ran: the base vault is selected again.
+        assert_eq!(crate::vault_passphrase_context_status().kind, 1);
+        assert_eq!(
+            reveal_account_qr(&record),
+            VaultNativeStatus::BindingMismatch
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn cancelling_a_read_withdraws_its_quantum_safe_reveal() {
+        let _serial = crate::global_c_abi_test_guard();
+        let (root, mut current) = open_quantum_safe_wallet();
+        let (record, token) = account_qr_read(&root, &mut current);
+        // Native code releases the read's token after command 5, as on cancel before
+        // the reveal derives. That withdraws the reveal the read allowed.
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
+            OK
+        );
+        assert_eq!(
+            reveal_account_qr(&record),
+            VaultNativeStatus::BindingMismatch
+        );
+        // Another read's token leaves the grant alone.
+        let (record, _) = account_qr_read(&root, &mut current);
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &[9; 32], &[]]).code,
+            OK
+        );
+        assert_eq!(reveal_account_qr(&record), VaultNativeStatus::Ok);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn selected_secret_read_refuses_an_unknown_purpose() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (current, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        let now = clock();
+        let reserve = |purpose: u8| {
+            let mut intent = [42; 33];
+            intent[0] = purpose;
+            let fields: [&[u8]; 8] = [
+                &root,
+                &current.doc,
+                &current.counter,
+                &[],
+                &intent,
+                &now,
+                &session,
+                &[7],
+            ];
+            call(2, fields).code
+        };
+        for purpose in [0, 7, u8::MAX] {
+            assert_eq!(reserve(purpose), INVALID, "purpose {purpose}");
+        }
+        assert_eq!(reserve(6), OK);
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 

@@ -353,6 +353,14 @@ def main():
     library.vault_custody_export_cancel.restype = ctypes.c_uint32
     library.vault_custody_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_custody_validate.restype = ctypes.c_uint32
+    library.vault_custody_pq_receive_address.argtypes = [
+        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_custody_pq_receive_address.restype = FinishResult
+    library.vault_custody_pq_account_qr.argtypes = [
+        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_custody_pq_account_qr.restype = FinishResult
     library.vault_viewing_install_begin.argtypes = []
     library.vault_viewing_install_begin.restype = ViewingInstallResult
     library.vault_custody_viewing_install_prepare.argtypes = [
@@ -577,6 +585,19 @@ def main():
     assert library.vault_custody_validate(None, 80) == 1
     for length in (0, 32, 64, 79, 81):
         assert secret_call(library.vault_custody_validate, (payload + bytes(81))[:length]) == 1
+    # The Quantum-Safe address refuses a malformed buffer, then the default-off
+    # setting, before it reads the record.
+    assert take(library.vault_custody_pq_receive_address(None, 80)) == (1, b"")
+    for length in (0, 79, 81):
+        refused = secret_call(library.vault_custody_pq_receive_address, (payload + bytes(81))[:length])
+        assert take(refused) == (1, b"")
+    assert take(secret_call(library.vault_custody_pq_receive_address, payload)) == (32, b"")
+    # So does the account QR with Quantum storage keys.
+    assert take(library.vault_custody_pq_account_qr(None, 80)) == (1, b"")
+    for length in (0, 79, 81):
+        refused = secret_call(library.vault_custody_pq_account_qr, (payload + bytes(81))[:length])
+        assert take(refused) == (1, b"")
+    assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (32, b"")
     fixture_export = (fixture / "account-export.cbor").read_bytes()
     # Both synced sources use the current O+S+T export for this public seed.
     assert hashlib.sha256(fixture_export).hexdigest() == (
@@ -957,6 +978,8 @@ def main():
                    "canonical exact account export after selected credential kind8 zero ACK",
                    "account finish-before-auth, read-grant reuse and ACK replay rejected",
                    "corrupt protected payload rejected",
+                   "Quantum-Safe address buffer and default-off setting refusals",
+                   "Quantum storage account QR buffer and default-off setting refusals",
                    "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
                    "camera stop then hidden ACK before review", "round exact binding and one-use finish",
                    "bounded response metadata and native mutable frames with paired free"],

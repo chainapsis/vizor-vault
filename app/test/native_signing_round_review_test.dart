@@ -225,12 +225,12 @@ void main() {
     },
   );
 
-  test('synthetic geometry boundary admits 32 fragments but not 33', () {
+  test('synthetic geometry boundary admits 40 fragments but not 41', () {
     final source = jsonDecode(
       File('../fixtures/app/signing_round_schema2_review.json')
           .readAsStringSync(),
     ) as Map<String, dynamic>;
-    for (final count in [1, 12, 13, 32, 33]) {
+    for (final count in [1, 12, 13, 32, 40, 41]) {
       final geometry = <String, dynamic>{
         ...source['projected_response_geometry'] as Map<String, dynamic>,
         'fragment_count': count,
@@ -239,7 +239,7 @@ void main() {
         ...source,
         'projected_response_geometry': geometry,
       }, expectedBinding: source['review_binding'] as String);
-      if (count <= 32) {
+      if (count <= 40) {
         expect(parse().projectedResponseFragments, count);
       } else {
         expect(parse, throwsFormatException);

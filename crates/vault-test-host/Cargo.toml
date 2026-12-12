@@ -53,6 +53,16 @@ secrecy = "0.8"
 serde = { version = "1", features = ["derive"] }
 # Fixture manifests, reports and JSON outputs. serde-rs; MIT OR Apache-2.0.
 serde_json = "1"
+# Public BIP-39 vectors for the post-quantum fixture wallets. rust-bitcoin; CC0-1.0.
+bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize", "alloc"] }
+# The NU8 family below imitates the wallet side of post-quantum transparent
+# requests, at the versions vault-pq signs with. zakura-core; MIT OR Apache-2.0.
+pq_keys = { package = "zakura-pq-keys", git = "https://github.com/zakura-core/wallet-libraries", rev = "fcfa779fc76788932586cfc5e6d4b44ba12c0760", default-features = false }
+pq_orchard = { package = "zakura-orchard", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false, features = ["backend-halo2"] }
+pq_pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "fcfa779fc76788932586cfc5e6d4b44ba12c0760", default-features = false, features = ["v3"] }
+pq_primitives = { package = "zakura-primitives", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false, features = ["transparent-inputs", "backend-halo2"] }
+pq_protocol = { package = "zakura-protocol", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false, features = ["std"] }
+pq_transparent = { package = "zakura-transparent", version = "=7.0.0-alpha.5", git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2", default-features = false, features = ["transparent-inputs"] }
 # Custody-free transaction validation under test. This workspace.
 vault-core = { path = "../vault-core" }
 # Native custody, storage and secret signing. This workspace.
@@ -87,5 +97,7 @@ zip32 = "0.2"
 zcash_proofs = { package = "zakura-proofs", version = "=5.4.0", default-features = false }
 
 [dev-dependencies]
+# Allocation bound of the post-quantum funding parser. This workspace.
+vault-pq = { path = "../vault-pq" }
 # Temporary output directories for fixture tests. MIT OR Apache-2.0.
 tempfile = "3"

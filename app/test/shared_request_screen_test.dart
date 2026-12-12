@@ -975,6 +975,12 @@ void main() {
       false,
     ),
     (
+      'expiry_out_of_range',
+      ScreenCopy.expiryOutOfRangeRefusal,
+      ScreenCopy.expiryOutOfRangeRefusalDetail,
+      false,
+    ),
+    (
       'binding_mismatch',
       ScreenCopy.otherWalletRefusal,
       ScreenCopy.otherWalletRefusalDetail,
@@ -1047,6 +1053,7 @@ void main() {
           'invalid_input',
           'resource_limit',
           'consensus_branch_expiry',
+          'expiry_out_of_range',
           'unsupported_address',
           'external_sapling_recipient',
           'orchard_inflow',
@@ -1163,6 +1170,13 @@ void main() {
         'one_time_address_verification_disabled',
         ResultTone.neutral,
         ScreenCopy.oneTimeOffRefusal,
+        true,
+      ),
+      (
+        'pq-transparent-off',
+        'pq_transparent_signing_disabled',
+        ResultTone.neutral,
+        ScreenCopy.pqTransparentOffRefusal,
         true,
       ),
     ]) {

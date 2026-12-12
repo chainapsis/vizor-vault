@@ -253,6 +253,24 @@ class WalletSecurityLogTest {
 }
 
 class SecurityLogSourceTest {
+    @Test fun showingTheQuantumSafeAddressLeavesNoSecurityLogEntry() {
+        // The observer wraps only these methods; every other result passes through unlogged.
+        assertFalse("revealQuantumSafeAddress" in SecurityLogSource.methods)
+        assertNull(SecurityLogSource.event("revealQuantumSafeAddress", mapOf("version" to 1, "id" to "a".repeat(64)), null))
+        assertNull(SecurityLogSource.event("revealQuantumSafeAddress", mapOf("version" to 1, "id" to "a".repeat(64)),
+            mapOf("version" to 1, "id" to "a".repeat(64), "status" to "completed")))
+    }
+
+    @Test fun showingTheAccountQrWithQuantumStorageLeavesNoSecurityLogEntry() {
+        // Like the account QR without keys, it is a disclosure, not a logged protected action.
+        for (method in listOf("revealQuantumSafeAccount", "revealAccount")) {
+            assertFalse(method in SecurityLogSource.methods)
+            assertNull(SecurityLogSource.event(method, mapOf("version" to 1, "id" to "a".repeat(64)), null))
+            assertNull(SecurityLogSource.event(method, mapOf("version" to 1, "id" to "a".repeat(64)),
+                mapOf("version" to 1, "id" to "a".repeat(64), "status" to "completed")))
+        }
+    }
+
     @Test fun onlyAuthoritativeCompletionsGenerateProtectedActionEvents() {
         fun event(method: String, status: String) = SecurityLogSource.event(method, mapOf("mode" to "create"), mapOf("status" to status))
         assertNull(event("launchRecovery", "completed"))
@@ -270,6 +288,9 @@ class SecurityLogSourceTest {
         for (status in listOf("cancelled", "closed", "completed")) assertNull(event("launchPhraseView", status))
         assertEquals(SecurityEventKind.SETTINGS, SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
         assertNull(SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), true))
+        assertEquals(SecurityEventKind.SETTINGS, SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
+        assertNull(SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), true))
+        assertNull(SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), null))
     }
 
     @Test fun nameAndPictureChangesAreNotSecuritySettings() {

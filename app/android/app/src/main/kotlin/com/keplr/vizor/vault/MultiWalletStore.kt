@@ -765,7 +765,7 @@ internal class AndroidMultiWalletStore(
         deferWords: Boolean = false,
         body: (ByteArray, ByteArray?) -> ByteArray,
     ): VaultWordRead {
-        if ((!verificationOnly && purpose !in 1.toByte()..4.toByte()) ||
+        if ((!verificationOnly && purpose !in 1.toByte()..6.toByte()) ||
             (verificationOnly && purpose !in setOf(8.toByte(), 9.toByte())) || operation.size != 32 ||
             operation.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val use = acquireUse()
@@ -958,7 +958,12 @@ internal class AndroidMultiWalletStore(
                                                 ByteArray(0), ByteArray(0), intent, ByteArray(0),
                                                 ByteArray(0), checkNotNull(grant),
                                             ).use { selected ->
-                                                grant?.fill(0); grant = null
+                                                // A Quantum-Safe reveal keeps the read's token until it is
+                                                // done: releasing it below withdraws a reveal that never ran.
+                                                if (purpose != AndroidPqReveal.ADDRESS.purpose &&
+                                                    purpose != AndroidPqReveal.ACCOUNT_QR.purpose) {
+                                                    grant?.fill(0); grant = null
+                                                }
                                                 if (selected.outcome != 0 || selected.extra.size != 80) {
                                                     throw walletRefusal(selected)
                                                 }
@@ -1135,7 +1140,14 @@ internal class AndroidMultiWalletStore(
             val packet =
                 native.roundFinish(lease, terminal, it)
             try {
-                if (packet.size >= 4 && ByteBuffer.wrap(packet).int == 0) onPublished()
+                val status = if (packet.size >= 4) ByteBuffer.wrap(packet).int else null
+                if (status == 0) onPublished()
+                // A request refusal keeps its cause, which the round reports to Flutter.
+                // At finish, 3 can also mean that the record no longer derives the
+                // authorized identity, so it ends viewing as well, as it does on iOS.
+                status?.let(vaultRequestRefusals::get)?.let {
+                    throw VaultFailure(it, invalidatesViewing = status == 3)
+                }
             } catch (failure: Exception) {
                 packet.fill(0)
                 throw failure
@@ -1143,6 +1155,18 @@ internal class AndroidMultiWalletStore(
             nativePayload(packet)
         }
     }
+
+    // Purpose 5: the record goes to Rust in a cleared direct buffer, as for signing.
+    override fun preparePqReceiveAddress(operation: ByteArray): VaultSelectedAuthorization =
+        selectedAuthorizedRead(AndroidPqReveal.ADDRESS.purpose, operation) { payload, _ ->
+            direct(payload) { AccountReveal.consumePqReceiveAddress(native.pqReceiveAddress(it)) }
+        }
+
+    // Purpose 6: the same, for the account QR with Quantum storage keys.
+    override fun preparePqAccountQr(operation: ByteArray): VaultSelectedAuthorization =
+        selectedAuthorizedRead(AndroidPqReveal.ACCOUNT_QR.purpose, operation) { payload, _ ->
+            direct(payload) { AccountReveal.consumePqAccountQr(native.pqAccountQr(it)) }
+        }
 
     override fun prepareNetworkEntry(token: ByteArray) =
         selectedRead(readIntent = token) {
@@ -1521,6 +1545,8 @@ internal class AndroidMultiWalletStore(
                 2, 6, 15 -> VaultFailureCode.CANCELLED
                 4 -> VaultFailureCode.BUSY
                 21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+                32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
+                33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED
                 22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                 23 -> VaultFailureCode.UNSUPPORTED_VERSION
                 26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE

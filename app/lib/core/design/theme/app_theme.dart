@@ -292,6 +292,11 @@ extension AppThemeContext on BuildContext {
       ? VaultColors.dark.warnInk
       : VaultColors.light.warnInk;
 
+  /// The plate under QR modules: white in light mode, a step below in dark.
+  Color get qrPlate => Theme.of(this).brightness == Brightness.dark
+      ? VaultColors.dark.qrPlate
+      : VaultColors.light.qrPlate;
+
   /// The crimson seal: hold-to-sign progress and the Signed locally seal only.
   Color get seal => Theme.of(this).brightness == Brightness.dark
       ? VaultColors.dark.informationAccent

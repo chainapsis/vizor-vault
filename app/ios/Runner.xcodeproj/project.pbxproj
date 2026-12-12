@@ -10,6 +10,7 @@
 		F20261212000000100000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000005 /* PrivacyInfo.xcprivacy */; };
 		F20261206000000100000001 /* credential_operation_v1.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261206000000200000001 /* credential_operation_v1.json */; };
 		F20261210000000100000004 /* privacy-cover-transitions.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261210000000200000004 /* privacy-cover-transitions.json */; };
+		F20261212000000100000001 /* pq-public-vault-testnet.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000001 /* pq-public-vault-testnet.json */; };
 		4A4352454400000100000004 /* CredentialProtocolTestClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000004 /* CredentialProtocolTestClient.swift */; };
 		4A4352454400000100000003 /* IOSCredentialNativeSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */; };
 		4A4352454400000100000002 /* IOSAppPrivacyCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000002 /* IOSAppPrivacyCover.swift */; };
@@ -142,6 +143,7 @@
 /* Begin PBXFileReference section */
 		F20261212000000200000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F20261210000000200000004 /* privacy-cover-transitions.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/privacy-cover-transitions.json"; sourceTree = "<group>"; };
+		F20261212000000200000001 /* pq-public-vault-testnet.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/pq-public-vault-testnet.json"; sourceTree = "<group>"; };
 		F20261206000000200000001 /* credential_operation_v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/app/credential_operation_v1.json"; sourceTree = "<group>"; };
 		4A4352454400000200000004 /* CredentialProtocolTestClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProtocolTestClient.swift; sourceTree = "<group>"; };
 		4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialNativeSurface.swift; sourceTree = "<group>"; };
@@ -278,6 +280,7 @@
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				F20261206000000200000001 /* credential_operation_v1.json */,
 				F20261210000000200000004 /* privacy-cover-transitions.json */,
+				F20261212000000200000001 /* pq-public-vault-testnet.json */,
 				7D5345414C00000200000004 /* VaultTests.swift */,
 				7D5041535300000200000062 /* PassphraseTests.swift */,
 				7D5345414C00000200000042 /* PresentationPreferencesTests.swift */,
@@ -567,6 +570,7 @@
 			files = (
 				F20261206000000100000001 /* credential_operation_v1.json in Resources */,
 				F20261210000000100000004 /* privacy-cover-transitions.json in Resources */,
+				F20261212000000100000001 /* pq-public-vault-testnet.json in Resources */,
 				7D5345414C00000100000005 /* account-export.cbor in Resources */,
 				7D5345414C00000100000006 /* request.cbor in Resources */,
 				7D5345414C0000010000000D /* request-frames.json in Resources */,

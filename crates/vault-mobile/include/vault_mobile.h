@@ -29,12 +29,28 @@ typedef enum VaultUrMessageType {
   VAULT_UR_BATCH_REQUEST = 6, VAULT_UR_BATCH_RESPONSE = 7,
   VAULT_UR_UNSUPPORTED_PROTOCOL = 8
 } VaultUrMessageType;
-/* Fixed local refusal statuses; never serialized as response QR data. */
-enum { VAULT_STATUS_UNSUPPORTED_REQUEST = 22, VAULT_STATUS_UNSUPPORTED_VERSION = 23,
+/* Native result statuses. Rust's VaultNativeStatus owns the numbers; they are
+ * never serialized as response QR data. */
+enum { VAULT_STATUS_OK = 0, VAULT_STATUS_INVALID_INPUT = 1,
+       VAULT_STATUS_INVALID_HANDLE = 2, VAULT_STATUS_BINDING_MISMATCH = 3,
+       VAULT_STATUS_PENDING = 4, VAULT_STATUS_EXPIRED = 5,
+       VAULT_STATUS_INVALID_LEASE = 6, VAULT_STATUS_UNAVAILABLE = 7,
+       VAULT_STATUS_SIGNING_FAILED = 8, VAULT_STATUS_INTERNAL = 9,
+       VAULT_STATUS_RESPONSE_LIMIT = 10, VAULT_STATUS_NETWORK_MISMATCH = 11,
+       VAULT_STATUS_RESOURCE_LIMIT = 13, VAULT_STATUS_VIEWING_UNAVAILABLE = 14,
+       VAULT_STATUS_VIEWING_STALE = 15, VAULT_STATUS_PASSPHRASE_MISMATCH = 16,
+       VAULT_STATUS_UNSUPPORTED_SAPLING = 19,
+       VAULT_STATUS_CONSENSUS_BRANCH_EXPIRY = 20,
+       VAULT_STATUS_ONE_TIME_ADDRESS_VERIFICATION_DISABLED = 21,
+       VAULT_STATUS_UNSUPPORTED_REQUEST = 22,
+       VAULT_STATUS_UNSUPPORTED_VERSION = 23, VAULT_STATUS_BACKUP_MISMATCH = 24,
+       VAULT_STATUS_BACKUP_EXHAUSTED = 25,
        VAULT_STATUS_ROUND_CONTINUATION_UNAVAILABLE = 26,
        VAULT_STATUS_EXTERNAL_SAPLING_RECIPIENT = 27,
        VAULT_STATUS_ORCHARD_INFLOW = 28, VAULT_STATUS_SAPLING_NEW_FUNDS = 29,
-       VAULT_STATUS_MIXED_PURPOSE = 30 };
+       VAULT_STATUS_MIXED_PURPOSE = 30, VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31,
+       VAULT_STATUS_PQ_TRANSPARENT_SIGNING_DISABLED = 32,
+       VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33 };
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
 /* Direct native custody only. These values never cross a Flutter channel. */
@@ -94,6 +110,8 @@ typedef struct VaultNativeLeaseResult {
 
 // enabled must be 0 or 1; returns the existing native status code.
 uint32_t vault_one_time_address_verification_policy_set(uint32_t enabled);
+// enabled must be 0 or 1; returns the existing native status code.
+uint32_t vault_pq_transparent_signing_policy_set(uint32_t enabled);
 
 /* Process registry of admitted private work and its sticky cleanup-fault
  * latch. Kind 1 is receive-address verification. Begin returns a nonzero
@@ -459,6 +477,37 @@ uint32_t vault_custody_validate(const uint8_t *input, size_t len);
 /* Validate canonical custody before native-selected network derivation:
  * 0 valid, 1 invalid. Grants no request or signing authority. */
 uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
+/* Quantum-Safe receive address of the selected vault: Testnet post-quantum
+ * key 0, derived from the seed on every call. Pass the 80-byte protected record
+ * of a fresh read with purpose 5 and clear it after the call; that read allows
+ * one call with its record before its deadline and while the wallet action of
+ * the read's credential is current. Any later read, Lock, other vault or
+ * session, rewrite of the selected vault, or release of the read's token ends
+ * it. Every call after the length
+ * check uses it up, refused or not. A hidden vault derives with its native
+ * passphrase context. Refusals, in order: 1 null or wrong length, 32 setting
+ * off, 7 not Testnet, 4 network switch pending, 14 no selected vault, 3 no such
+ * unused read of this record by a current wallet action, 1 invalid record, 3 record of
+ * another vault or selection changed before derivation, 11 record not of
+ * Testnet, 8 derivation failed; after derivation, 15 Lock or selection changed,
+ * 32 setting changed. 9 internal, 10 display limit. Success is UTF-8 JSON {ok,
+ * kind "pqReceiveAddress", network "testnet", address, frame {size, modules}}.
+ * Until the call, Rust keeps only that read's grant: a SHA-256 of the record,
+ * the read's wallet action and its token. It writes no log event. Free the
+ * result. */
+VaultNativeFinishResult vault_custody_pq_receive_address(const uint8_t *payload, size_t len);
+/* The selected vault's account QR with its Quantum storage keys: the account
+ * export of vault_custody_export_finish kind 1, plus Testnet post-quantum keys 0
+ * and 1 as information key 23, derived from the seed on every call. Pass the
+ * 80-byte protected record of a fresh read with purpose 6 and clear it after the
+ * call; that read allows one call with its record, as for the address. A
+ * hidden vault derives with its native passphrase context. Refusals are
+ * those of vault_custody_pq_receive_address, and 3 if the viewing export fails
+ * after derivation. Success is the UTF-8 account display JSON of
+ * vault_custody_render_account with "quantumStorage":true, which only a QR
+ * carrying key 23 has. Rust keeps only the read's grant, as for the address,
+ * and writes no log event. Free the result. */
+VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.
  * Begin is keyless. Fresh protected retrieval is the platform caller's duty.

@@ -247,7 +247,7 @@ internal class WalletSecurityLog(
 
 internal object SecurityLogSource {
     /** Name and picture changes are not security settings and are not recorded. */
-    val methods = setOf("finishSharedSpend", "oneTimeAddressVerificationSet", "autoLockSet",
+    val methods = setOf("finishSharedSpend", "oneTimeAddressVerificationSet", "pqTransparentSigningSet", "autoLockSet",
         "launchVaultPasscodeChange", "configureVaultBiometrics", "configureVaultSigningSettings")
     fun event(method: String, arguments: Any?, response: Any?, previousEnabled: Boolean? = null, eligibleAtStart: Boolean = true, previousDelaySeconds: Int? = null): SecurityEventKind? {
         if (!eligibleAtStart) return null
@@ -264,7 +264,7 @@ internal object SecurityLogSource {
             "launchVaultPasscodeChange" -> if (value["status"] == "changed") SecurityEventKind.SETTINGS else null
             "configureVaultBiometrics", "configureVaultSigningSettings" ->
                 if (value["status"] == "configured") SecurityEventKind.SETTINGS else null
-            "oneTimeAddressVerificationSet" -> if (previousEnabled != null && value["enabled"] is Boolean &&
+            "oneTimeAddressVerificationSet", "pqTransparentSigningSet" -> if (previousEnabled != null && value["enabled"] is Boolean &&
                 value["enabled"] == args?.get("enabled") && previousEnabled != value["enabled"]) SecurityEventKind.SETTINGS else null
             else -> null
         }

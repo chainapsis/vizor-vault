@@ -23,7 +23,9 @@ use zcash_primitives::transaction::{
     txid::{TxIdDigester, to_txid},
 };
 use zcash_protocol::{
-    consensus::{BranchId, Network, NetworkConstants, NetworkUpgrade, Parameters},
+    consensus::{
+        BlockHeight, BranchId, Network, NetworkConstants, NetworkType, NetworkUpgrade, Parameters,
+    },
     memo::{Memo, MemoBytes},
     value::Zatoshis,
 };
@@ -56,7 +58,7 @@ pub fn signer_view_bytes(original: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// The original synthetic target selects NU7 and is retained as an explicit-height case.
-pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 10_000_000;
+pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 4_600_000;
 const SYNTHETIC_NU6_3_ACTIVATION_OFFSET: u32 = 20;
 const SYNTHETIC_NU7_ACTIVATION_OFFSET: u32 = 20;
 
@@ -106,6 +108,58 @@ pub fn synthetic_nu7_target_height(network: vault_protocol::NetworkId) -> Result
         BranchId::for_height(&params, target_height.into()) == BranchId::Nu7
             && BranchId::for_height(&params, expiry_height.into()) == BranchId::Nu7,
         "synthetic target and expiry must remain inside the standard NU7 era"
+    );
+    Ok(target_height)
+}
+
+/// Synthetic NU8 activation, above every explicit fixture height (the highest
+/// existing one, `ORIGINAL_POST_NU7_TARGET_HEIGHT`, must keep selecting NU7).
+const SYNTHETIC_NU8_ACTIVATION_HEIGHT: u32 = 20_000_000;
+const SYNTHETIC_NU8_ACTIVATION_OFFSET: u32 = 20;
+
+/// The standard network schedule plus a synthetic NU8 activation height.
+///
+/// Mainnet has no NU8 height, so both networks use the same synthetic one.
+/// Below NU8's own height this schedule is identical to the standard one.
+#[derive(Clone, Copy, Debug)]
+pub struct SyntheticNu8Schedule(pub Network);
+
+impl Parameters for SyntheticNu8Schedule {
+    fn network_type(&self) -> NetworkType {
+        self.0.network_type()
+    }
+
+    fn activation_height(&self, nu: NetworkUpgrade) -> Option<BlockHeight> {
+        match nu {
+            NetworkUpgrade::Nu8 => Some(BlockHeight::from_u32(SYNTHETIC_NU8_ACTIVATION_HEIGHT)),
+            other => self.0.activation_height(other),
+        }
+    }
+}
+
+pub fn synthetic_schedule(network: vault_protocol::NetworkId) -> SyntheticNu8Schedule {
+    SyntheticNu8Schedule(match network {
+        vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
+        vault_protocol::NetworkId::Testnet => Network::TestNetwork,
+    })
+}
+
+/// Selects a target inside the synthetic NU8 era of [`synthetic_schedule`].
+pub fn synthetic_nu8_target_height(network: vault_protocol::NetworkId) -> Result<u32> {
+    let params = synthetic_schedule(network);
+    let activation = params
+        .activation_height(NetworkUpgrade::Nu8)
+        .context("synthetic NU8 activation")?;
+    let target_height = u32::from(activation)
+        .checked_add(SYNTHETIC_NU8_ACTIVATION_OFFSET)
+        .context("synthetic NU8 target overflow")?;
+    let expiry_height = target_height
+        .checked_add(default_tx_expiry_delta(&params, target_height.into()))
+        .context("synthetic NU8 expiry overflow")?;
+    ensure!(
+        BranchId::for_height(&params, target_height.into()) == BranchId::Nu8
+            && BranchId::for_height(&params, expiry_height.into()) == BranchId::Nu8,
+        "synthetic target and expiry must remain inside the synthetic NU8 era"
     );
     Ok(target_height)
 }
@@ -623,6 +677,27 @@ pub fn build_vault_nu7_fixture_for_network(
     )
 }
 
+/// Builds a fresh ordinary native-vault fixture in the synthetic NU8 era.
+pub fn build_vault_nu8_fixture_for_network(
+    network: vault_protocol::NetworkId,
+) -> Result<FixtureBuild> {
+    build_for_seed_at_height(
+        FixtureVariant::Normal,
+        true,
+        &SYNTHETIC_VAULT_SEED,
+        true,
+        network,
+        OrdinaryFixtureValues {
+            ordinal: 0,
+            external_value: EXTERNAL_VALUE,
+            change_value: CHANGE_VALUE,
+            memo_text: EXTERNAL_MEMO_TEXT,
+            fee_zat: None,
+        },
+        synthetic_nu8_target_height(network)?,
+    )
+}
+
 /// Builds real SDK commitments for a selected fee without mutating a PCZT.
 /// Two padded Ironwood actions make a 2,000-zat fee exactly 1,000 per action.
 /// Proof production is unnecessary for the compact signer view returned here.
@@ -635,6 +710,7 @@ pub fn build_vault_fee_fixture_for_network(
     let target = match branch {
         vault_core::SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network)?,
         vault_core::SupportedConsensusBranch::Nu7 => synthetic_nu7_target_height(network)?,
+        vault_core::SupportedConsensusBranch::Nu8 => synthetic_nu8_target_height(network)?,
     };
     let change_value = INPUT_VALUE
         .checked_sub(EXTERNAL_VALUE)
@@ -839,6 +915,21 @@ pub fn build_multiple_recipient_vault_nu7_fixture_for_seed_and_network(
     )
 }
 
+/// Builds the multiple-recipient vault fixture in the synthetic NU8 era.
+pub fn build_multiple_recipient_vault_nu8_fixture_for_seed_and_network(
+    seed: &[u8],
+    recipient_count: usize,
+    network: vault_protocol::NetworkId,
+) -> Result<MultipleRecipientFixtureBuild> {
+    build_multiple_recipient_fixture_for_seed_and_network_at_height(
+        seed,
+        recipient_count,
+        true,
+        network,
+        synthetic_nu8_target_height(network)?,
+    )
+}
+
 pub fn build_multiple_recipient_fixture_for_seed_and_network(
     seed: &[u8],
     recipient_count: usize,
@@ -865,10 +956,7 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
         (2..=MULTIPLE_RECIPIENT_VALUES.len()).contains(&recipient_count),
         "multiple-recipient fixture count is outside the supported range"
     );
-    let params = match network {
-        vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
-        vault_protocol::NetworkId::Testnet => Network::TestNetwork,
-    };
+    let params = synthetic_schedule(network);
     let coin_type = params.network_type().coin_type();
     ensure!(
         coin_type
@@ -880,7 +968,7 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     );
     let account = zip32::AccountId::ZERO;
     let account_ufvk = if canonical_vault_account {
-        canonical_vault_ufvk(&params, seed, account)?
+        canonical_vault_ufvk(&params.0, seed, account)?
     } else {
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|error| anyhow::anyhow!("derive synthetic sender key: {error:?}"))?
@@ -1015,7 +1103,10 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
         .map_err(|error| anyhow::anyhow!("build multiple-recipient PCZT: {error:?}"))?;
     let expected_branch = BranchId::for_height(&params, target_height.into());
     ensure!(
-        matches!(expected_branch, BranchId::Nu6_3 | BranchId::Nu7),
+        matches!(
+            expected_branch,
+            BranchId::Nu6_3 | BranchId::Nu7 | BranchId::Nu8
+        ),
         "multiple-recipient target must select a supported consensus branch"
     );
     ensure!(
@@ -1180,10 +1271,7 @@ fn build_for_seed_at_height(
         memo_text,
         fee_zat,
     } = values;
-    let params = match network {
-        vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
-        vault_protocol::NetworkId::Testnet => Network::TestNetwork,
-    };
+    let params = synthetic_schedule(network);
     let coin_type = params.network_type().coin_type();
     ensure!(
         coin_type
@@ -1195,7 +1283,7 @@ fn build_for_seed_at_height(
     );
     let account = zip32::AccountId::ZERO;
     let account_ufvk = if canonical_vault_account {
-        canonical_vault_ufvk(&params, seed, account)?
+        canonical_vault_ufvk(&params.0, seed, account)?
     } else {
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|e| anyhow::anyhow!("derive synthetic unified spending key: {e:?}"))?
@@ -1350,7 +1438,10 @@ fn build_for_seed_at_height(
     );
     let expected_branch = BranchId::for_height(&params, target_height.into());
     ensure!(
-        matches!(expected_branch, BranchId::Nu6_3 | BranchId::Nu7),
+        matches!(
+            expected_branch,
+            BranchId::Nu6_3 | BranchId::Nu7 | BranchId::Nu8
+        ),
         "fixture target must select a supported consensus branch"
     );
     ensure!(

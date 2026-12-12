@@ -504,7 +504,9 @@ void main() {
       'external_sapling_recipient',
       'sapling_new_funds',
       'mixed_purpose',
+      'expiry_out_of_range',
       'one_time_address_verification_disabled',
+      'pq_transparent_signing_disabled',
     ]) {
       final refusal = UnifiedScanEvent.fromNative({
         'version': 1,
@@ -685,10 +687,12 @@ void main() {
         'signing_failed',
         'unsupported_address',
         'consensus_branch_expiry',
+        'expiry_out_of_range',
         'unsupported_qr',
         'unsupported_request',
         'unsupported_version',
         'one_time_address_verification_disabled',
+        'pq_transparent_signing_disabled',
       ]) {
         platformCode = 'vault_$code';
         await expectLater(

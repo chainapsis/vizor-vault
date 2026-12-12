@@ -7,6 +7,7 @@ import '../qr_frame.dart';
 import '../qr_frame_source.dart';
 import '../../native/native_client.dart';
 import '../../copy/screen_copy.dart';
+import '../../design/theme/app_theme.dart';
 import '../../design/theme/design_tokens.dart';
 import 'qr_frame_player.dart';
 import '../../design/widgets/task_components.dart';
@@ -55,23 +56,24 @@ class _LoadRequest {
     required this.source,
     required this.sourceSerial,
     required this.generation,
-    required this.index,
+    required this.position,
     required this.automatic,
-    this.repair = false,
   });
 
   final QrFrameSource source;
   final int sourceSerial;
   final int generation;
-  final int index;
+  final int position;
   final bool automatic;
-  final bool repair;
 }
 
 class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     with WidgetsBindingObserver {
   static const _minimumFrameCount = 1;
   static const _maximumFrameCount = 128;
+
+  /// A response's repair frames stay within the UR sequence numbers.
+  static const _maximumRepairFrameCount = 1024;
 
   QrFrame? _frame;
   Timer? _timer;
@@ -87,11 +89,11 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   bool _unavailableReported = false;
   bool _disposed = false;
   int _frameCount = 0;
-  int _index = 0;
+  int _repairFrameCount = 0;
 
-  /// Whether the visible frame is the repair frame at [_index]. Only automatic
-  /// playback shows those, on every second pass.
-  bool _repair = false;
+  /// The visible frame's playback position. Past [_frameCount], only automatic
+  /// playback shows repair frames, before it starts again.
+  int _position = 0;
   int _sourceSerial = 0;
   int _generation = 0;
 
@@ -120,8 +122,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       _invalidate(closeFrame: true);
       _eligible = false;
       _sourceSerial++;
-      _index = 0;
-      _repair = false;
+      _position = 0;
       _playing = true;
       _failed = false;
       _unavailableReported = false;
@@ -170,14 +171,18 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   void _configureSource() {
     try {
       _frameCount = widget.source.frameCount;
+      _repairFrameCount = widget.source.repairFrameCount;
     } catch (_) {
       _frameCount = 0;
+      _repairFrameCount = 0;
     }
     if (widget.frameInterval <= Duration.zero ||
         widget.maximumFrameCount < _minimumFrameCount ||
         widget.maximumFrameCount > _maximumFrameCount ||
         _frameCount < _minimumFrameCount ||
         _frameCount > widget.maximumFrameCount ||
+        _repairFrameCount < 0 ||
+        _repairFrameCount > _maximumRepairFrameCount ||
         _sourceClosed()) {
       _failed = true;
       _reportUnavailable(const NativeFailure('invalid_shared_spend_frame'));
@@ -224,7 +229,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
           source: widget.source,
           sourceSerial: _sourceSerial,
           generation: _generation,
-          index: _index,
+          position: _position,
           automatic: false,
         ),
       );
@@ -291,7 +296,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     QrFrame? loaded;
     NativeFailure? failure;
     try {
-      loaded = await request.source.load(request.index, repair: request.repair);
+      loaded = await request.source.load(request.position);
     } catch (error) {
       failure = error is NativeFailure
           ? error
@@ -320,8 +325,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       } else {
         final previous = _frame;
         _frame = loaded;
-        _index = request.index;
-        _repair = request.repair;
+        _position = request.position;
         _clearPreparingLabelDelay();
         previous?.close();
         setState(() {});
@@ -362,17 +366,13 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         return;
       }
       if (_playing && _frameCount > 1) {
-        final next = (_index + 1) % _frameCount;
         _queueOrStart(
           _LoadRequest(
             source: widget.source,
             sourceSerial: _sourceSerial,
             generation: _generation,
-            index: next,
+            position: (_position + 1) % (_frameCount + _repairFrameCount),
             automatic: true,
-            repair: next == 0
-                ? !_repair && widget.source.hasRepairFrames
-                : _repair,
           ),
         );
       } else {
@@ -391,13 +391,13 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         _queuedLoad = null;
       }
       // Paused, the code is the part that its label names.
-      if (_repair) {
+      if (_position >= _frameCount) {
         _queueOrStart(
           _LoadRequest(
             source: widget.source,
             sourceSerial: _sourceSerial,
             generation: _generation,
-            index: _index,
+            position: _labelIndex,
             automatic: false,
           ),
         );
@@ -408,6 +408,10 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     setState(() {});
     _scheduleTick();
   }
+
+  /// The part that the visible frame's label names. Repair frames continue
+  /// its count.
+  int get _labelIndex => _frameCount == 0 ? 0 : _position % _frameCount;
 
   void _showPrevious() => _showFrame(-1);
   void _showNext() => _showFrame(1);
@@ -427,7 +431,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       source: widget.source,
       sourceSerial: _sourceSerial,
       generation: _generation,
-      index: (_index + step + _frameCount) % _frameCount,
+      position: (_labelIndex + step + _frameCount) % _frameCount,
       automatic: false,
     );
     _queueOrStart(request);
@@ -464,13 +468,13 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         final showPreparing = _preparingLabelDelay == null;
         final plate = Semantics(
           identifier: visible || showPreparing
-              ? widget.semanticsIdentifierForPosition?.call(_index + 1)
+              ? widget.semanticsIdentifierForPosition?.call(_labelIndex + 1)
               : null,
           container: true,
           label: visible
               ? ScreenCopy.qrFrameSemantics(
                   widget.label,
-                  _index + 1,
+                  _labelIndex + 1,
                   _frameCount,
                 )
               : showPreparing
@@ -489,6 +493,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
                         painter: QrMatrixPainter(
                           frame,
                           quietZoneOutside: widget.platePadding,
+                          background: context.qrPlate,
                         ),
                       )
                     : showPreparing
@@ -501,7 +506,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         return QrHelpPlayback(
           key: const ValueKey('response-qr-card'),
           plate: plate,
-          index: _index,
+          index: _labelIndex,
           count: _frameCount,
           playing: _playing,
           helpOpen: widget.helpOpen,

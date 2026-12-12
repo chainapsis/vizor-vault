@@ -1,0 +1,375 @@
+//! Native-owner NU8 twins using a fresh synthetic-schedule NU8 Builder fixture.
+
+use super::fixture_tests::{final_one_child_round, install_base_selection};
+use super::*;
+use std::sync::OnceLock;
+use vault_core::SupportedConsensusBranch;
+use vault_protocol::{RequestId, SigningRequest};
+
+fn fresh_pczt() -> &'static [u8] {
+    // One fixture per network: tests below select Testnet as well as Mainnet.
+    static PCZT: [OnceLock<Vec<u8>>; 2] = [OnceLock::new(), OnceLock::new()];
+    let network = crate::selected_network();
+    let slot = match network {
+        vault_protocol::NetworkId::Mainnet => 0,
+        vault_protocol::NetworkId::Testnet => 1,
+    };
+    PCZT[slot].get_or_init(|| {
+        vault_test_host::fixture::build_vault_nu8_fixture_for_network(network)
+            .unwrap()
+            .signer_pczt
+    })
+}
+
+fn changed_global(bytes: &[u8], field: &str, value: u32) -> Vec<u8> {
+    let pczt = pczt::v2::Pczt::try_from(pczt::Pczt::parse(bytes).unwrap()).unwrap();
+    let mut wire = serde_json::to_value(pczt).unwrap();
+    wire["global"][field] = value.into();
+    serde_json::from_value::<pczt::v2::Pczt>(wire)
+        .unwrap()
+        .serialize()
+}
+
+fn child(account: AccountCommitment, tag: u8, bytes: Vec<u8>) -> SigningRequest {
+    SigningRequest::new(
+        RequestId::new([tag ^ 0x80; 32]),
+        crate::selected_network(),
+        account,
+        bytes,
+    )
+    .unwrap()
+}
+
+fn product_begin() -> RoundScanHandle {
+    // The public product ABI, including its supported-era admission capture.
+    let result = crate::vault_custody_round_scan_begin();
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    RoundScanHandle(result.scan.bytes)
+}
+
+#[test]
+fn nu8_product_scan_review_fresh_lease_and_original_bound_signature() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let request = final_one_child_round(child(
+        selection.account_commitment,
+        0x71,
+        fresh_pczt().to_vec(),
+    ));
+    let pools = sign_and_verify(&selection, request, SupportedConsensusBranch::Nu8);
+    eprintln!("NU8 product signature pools: {pools:?}");
+    assert!(
+        pools
+            .iter()
+            .all(|pool| *pool == vault_protocol::PoolId::Ironwood)
+    );
+}
+
+fn sign_and_verify(
+    selection: &fixture_tests::InstalledSelection,
+    request: SigningRoundRequest,
+    branch: SupportedConsensusBranch,
+) -> Vec<vault_protocol::PoolId> {
+    let begun = intake_tests::complete_intake(product_begin(), &request);
+    let terminal = begun.terminal_cancel();
+    let snapshot = review(begun.review()).unwrap();
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    let finished = finish(
+        approve(begun.review(), binding).unwrap().lease,
+        &selection.payload,
+    )
+    .unwrap();
+    let response = {
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!("round")
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!("response")
+        };
+        responded
+            .value
+            .response
+            .response
+            .response()
+            .encode()
+            .unwrap()
+    };
+    let identity = selection.material.process_viewing_identity().unwrap();
+    let prepared = vault_core::signing_round_verification::prepare_round_zero(
+        identity.signing_account(),
+        SpendPolicy::provisional_exact(crate::selected_network(), branch),
+        request,
+        vault_core::signing_round_verification::SigningRoundLimits::new(
+            64,
+            4096,
+            64,
+            8 * 1024 * 1024,
+            8 * 1024 * 1024,
+            64,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let verified = prepared.verify_response(&response).unwrap();
+    let pools = verified.response().children()[0]
+        .signatures()
+        .iter()
+        .map(|s| s.pool)
+        .collect();
+    assert_ne!(finished.response.handle, [0; HANDLE_BYTES]);
+    terminal_cancel(terminal).unwrap();
+    pools
+}
+
+#[test]
+fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_authority() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let first = child(selection.account_commitment, 0x73, fresh_pczt().to_vec());
+    let second = child(
+        selection.account_commitment,
+        0x74,
+        changed_global(
+            fresh_pczt(),
+            "consensus_branch_id",
+            u32::from(SupportedConsensusBranch::Nu7),
+        ),
+    );
+    let manifest = vault_protocol::logical_manifest::LogicalSigningManifest::new(
+        vault_protocol::logical_manifest::LogicalOperationId::new([0x75; 32]),
+        first.network,
+        first.account_commitment,
+        vec![
+            vault_protocol::logical_manifest::LogicalManifestChild::new(
+                0,
+                first.request_id,
+                first.request_digest,
+            ),
+            vault_protocol::logical_manifest::LogicalManifestChild::new(
+                1,
+                second.request_id,
+                second.request_digest,
+            ),
+        ],
+        vec![vault_protocol::logical_manifest::LogicalManifestRound::new(
+            0, 0, 2,
+        )],
+        vec![],
+    )
+    .unwrap();
+    let mixed = SigningRoundRequest::round_zero(
+        manifest,
+        vec![
+            vault_protocol::signing_round::SigningRoundRequestChild::new(0, first),
+            vault_protocol::signing_round::SigningRoundRequestChild::new(1, second),
+        ],
+    )
+    .unwrap();
+    let admission = crate::branch_admission::RoundAdmission::Supported(crate::selected_network());
+    assert!(matches!(
+        admission.resolve(&mixed),
+        Err(VaultNativeStatus::InvalidInput)
+    ));
+    let unknown = final_one_child_round(child(
+        selection.account_commitment,
+        0x76,
+        changed_global(fresh_pczt(), "consensus_branch_id", 0xdead_beef),
+    ));
+    assert!(matches!(
+        admission.resolve(&unknown),
+        Err(VaultNativeStatus::InvalidInput)
+    ));
+    for raw in [0x42e1_3091, 0x42e1_3093, 0x7719_0ad8] {
+        let neighbour = final_one_child_round(child(
+            selection.account_commitment,
+            0x77,
+            changed_global(fresh_pczt(), "consensus_branch_id", raw),
+        ));
+        assert!(matches!(
+            admission.resolve(&neighbour),
+            Err(VaultNativeStatus::InvalidInput)
+        ));
+    }
+    let other = match crate::selected_network() {
+        vault_protocol::NetworkId::Mainnet => vault_protocol::NetworkId::Testnet,
+        vault_protocol::NetworkId::Testnet => vault_protocol::NetworkId::Mainnet,
+    };
+    assert!(matches!(
+        crate::branch_admission::RoundAdmission::Supported(other).resolve(&unknown),
+        Err(VaultNativeStatus::NetworkMismatch)
+    ));
+    // The core exact-policy seam must also reject every mismatched member.
+    let identity = selection.material.process_viewing_identity().unwrap();
+    assert!(
+        vault_core::signing_round_verification::prepare_round_zero(
+            identity.signing_account(),
+            SpendPolicy::provisional_exact(
+                crate::selected_network(),
+                SupportedConsensusBranch::Nu8
+            ),
+            mixed,
+            vault_core::signing_round_verification::SigningRoundLimits::new(
+                64,
+                4096,
+                64,
+                8 * 1024 * 1024,
+                8 * 1024 * 1024,
+                64
+            )
+            .unwrap(),
+        )
+        .is_err()
+    );
+}
+
+/// Requires the process-owner test guard. Selects `network` through the production
+/// network switch and returns the selection the native owner now holds.
+fn select(network: vault_protocol::NetworkId) -> fixture_tests::InstalledSelection {
+    let selection = match network {
+        vault_protocol::NetworkId::Mainnet => install_base_selection(),
+        vault_protocol::NetworkId::Testnet => {
+            let switched = super::tests::install_one_time_testnet_selection();
+            // The switch keeps the installed custody payload; the Testnet material
+            // supplies the host-side identity that verifies the response.
+            let material = fixture_tests::public_bip39_vault(network);
+            let selected = crate::viewing_api::snapshot().unwrap();
+            let account_commitment = selected
+                .identity
+                .signing_account()
+                .account_context()
+                .account_commitment();
+            assert_eq!(
+                material
+                    .process_viewing_identity()
+                    .unwrap()
+                    .signing_account()
+                    .account_context()
+                    .account_commitment(),
+                account_commitment
+            );
+            fixture_tests::InstalledSelection {
+                material,
+                payload: switched.payload,
+                generation: selected.generation,
+                account_commitment,
+                hidden_context: None,
+            }
+        }
+    };
+    assert_eq!(crate::selected_network(), network);
+    selection
+}
+
+/// The lowest NU8 expiry: NU8 activation on Testnet, and NU7 on Mainnet, which has
+/// no NU8 height.
+fn nu8_floor(network: vault_protocol::NetworkId) -> u32 {
+    match network {
+        vault_protocol::NetworkId::Mainnet => 3_543_405,
+        vault_protocol::NetworkId::Testnet => 4_726_000,
+    }
+}
+
+#[test]
+fn nu8_expiry_outside_the_floor_and_node_maximum_is_refused_before_review() {
+    for network in [
+        vault_protocol::NetworkId::Mainnet,
+        vault_protocol::NetworkId::Testnet,
+    ] {
+        for (expiry, expected) in [
+            (0, VaultNativeStatus::ExpiryOutOfRange),
+            (
+                nu8_floor(network) - 1,
+                VaultNativeStatus::ConsensusBranchExpiry,
+            ),
+            (500_000_000, VaultNativeStatus::ExpiryOutOfRange),
+        ] {
+            let _guard = crate::lock_process_owner_for_test();
+            let selection = select(network);
+            let request = final_one_child_round(child(
+                selection.account_commitment,
+                0x72,
+                changed_global(fresh_pczt(), "expiry_height", expiry),
+            ));
+            let scan = product_begin();
+            intake_tests::feed(scan, &request);
+            let hidden = camera_stopped(scan).unwrap().hidden;
+            let outcome = acknowledge_hidden(hidden).map(|_| ());
+            assert_eq!(outcome, Err(expected), "{network:?} expiry={expiry}");
+            assert!(matches!(
+                scan_status(scan),
+                Err(VaultNativeStatus::InvalidHandle)
+            ));
+            // Failure grants no lease and drains enough to admit a fresh exchange.
+            let again = product_begin();
+            cancel_intake(again).unwrap();
+        }
+    }
+}
+
+#[test]
+fn nu8_request_with_an_expiry_inside_the_window_is_signed_on_both_networks() {
+    for network in [
+        vault_protocol::NetworkId::Mainnet,
+        vault_protocol::NetworkId::Testnet,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = select(network);
+        let pczt = fresh_pczt();
+        let expiry = *pczt::Pczt::parse(pczt).unwrap().global().expiry_height();
+        assert!(
+            expiry >= nu8_floor(network) && expiry <= 499_999_999,
+            "{network:?} fixture expiry={expiry}"
+        );
+        let request =
+            final_one_child_round(child(selection.account_commitment, 0x78, pczt.to_vec()));
+        let pools = sign_and_verify(&selection, request, SupportedConsensusBranch::Nu8);
+        assert!(!pools.is_empty(), "{network:?} expiry={expiry}");
+    }
+}
+
+#[test]
+fn nu7_pczt_relabelled_as_nu8_is_admitted_as_nu8_and_then_refused_by_its_own_signatures() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let nu7 =
+        vault_test_host::fixture::build_vault_nu7_fixture_for_network(crate::selected_network())
+            .unwrap()
+            .signer_pczt;
+    let request = final_one_child_round(child(
+        selection.account_commitment,
+        0x7a,
+        changed_global(&nu7, "consensus_branch_id", 0x42e1_3092),
+    ));
+    let admission = crate::branch_admission::RoundAdmission::Supported(crate::selected_network());
+    let policy = admission.resolve(&request).unwrap();
+    assert_eq!(policy.consensus_branch, SupportedConsensusBranch::Nu8);
+    let scan = product_begin();
+    intake_tests::feed(scan, &request);
+    let hidden = camera_stopped(scan).unwrap().hidden;
+    let outcome = acknowledge_hidden(hidden).map(|_| ());
+    eprintln!("NU7 PCZT relabelled NU8: {outcome:?}");
+    assert!(outcome.is_err());
+    let again = product_begin();
+    cancel_intake(again).unwrap();
+}
+
+#[test]
+fn newer_pczt_encoding_asks_for_an_update_before_review() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let mut bytes = fresh_pczt().to_vec();
+    bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
+    let request = final_one_child_round(child(selection.account_commitment, 0x79, bytes));
+    let scan = product_begin();
+    intake_tests::feed(scan, &request);
+    let hidden = camera_stopped(scan).unwrap().hidden;
+    assert!(matches!(
+        acknowledge_hidden(hidden),
+        Err(VaultNativeStatus::UnsupportedVersion)
+    ));
+    // Failure grants no lease and drains enough to admit a fresh exchange.
+    let again = product_begin();
+    cancel_intake(again).unwrap();
+}

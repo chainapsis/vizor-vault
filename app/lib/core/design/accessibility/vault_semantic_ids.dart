@@ -105,6 +105,8 @@ abstract final class VaultSemanticIds {
   static const settingsAutoLock = 'vault.settings.auto_lock';
   static const settingsOneTimeAddressVerification =
       'vault.settings.one_time_address_verification';
+  static const settingsPqTransparentSigning =
+      'vault.settings.pq_transparent_signing';
   static const settingsRecheck = 'vault.settings.recheck';
   static const connectionSettingsOpen = 'vault.connection_settings.open';
 
@@ -117,7 +119,12 @@ abstract final class VaultSemanticIds {
   static const homeShowMyAddress = 'vault.home.show_my_address';
   static const screenReceiveAddress = 'vault.screen.receive_address';
   static const receiveAddressRotate = 'vault.receive_address.rotate';
+  static const receiveAddressShielded = 'vault.receive.address.kind.shielded';
+  static const receiveAddressQuantumSafe =
+      'vault.receive.address.kind.quantum_safe';
   static const receiveAddressQr = 'vault.receive_address.qr';
+  static const receiveAddressQuantumSafeSeal =
+      'vault.receive_address.quantum_safe_seal';
   static const receiveAddressValue = 'vault.receive_address.value';
   static const homeConnectWallet = 'vault.home.connect_wallet';
   static const homeUnlock = 'vault.home.unlock';
@@ -136,6 +143,7 @@ abstract final class VaultSemanticIds {
   static const actionContinue = 'vault.action.continue';
 
   static const accountExportApprove = 'vault.account_export.approve';
+  static const accountExportShieldedOnly = 'vault.account_export.shielded_only';
   static const accountExportHide = 'vault.account_export.hide';
   static const accountExportHowToConnect =
       'vault.account_export.how_to_connect';

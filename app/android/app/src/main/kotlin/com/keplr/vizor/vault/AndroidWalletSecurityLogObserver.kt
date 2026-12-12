@@ -24,9 +24,7 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
         if (call.method !in SecurityLogSource.methods) return original
         val owner = activity.get() ?: return original
         val initial = owner.captureSecurityLogTicket()
-        val previous = if (call.method == "oneTimeAddressVerificationSet") {
-            owner.securityLogOneTimeAddressVerification()
-        } else null
+        val previous = owner.securityLogExperimentalSetting(call.method)
         val previousDelay = if (initial != null && call.method == "autoLockSet") {
             owner.securityLogAutoLockDelay()
         } else null

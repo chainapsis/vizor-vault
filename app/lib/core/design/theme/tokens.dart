@@ -45,6 +45,7 @@ class VaultColors {
     required this.dangerGlint,
     required this.dangerInk,
     required this.informationAccent,
+    required this.qrPlate,
   });
 
   final Brightness brightness;
@@ -146,6 +147,10 @@ class VaultColors {
   /// App-specific; the prototype's brand accent keeps its own role.
   final Color informationAccent;
 
+  /// The plate under QR modules and their quiet zone: white in light mode and
+  /// a step below white in dark mode, so the plate doesn't glare on a dark page.
+  final Color qrPlate;
+
   /// Existing operational button finishes, retained without changing their
   /// states. These app-specific values are not prototype palette roles.
   static const destructiveButtonFill = Color(0xFF772E89);
@@ -191,6 +196,7 @@ class VaultColors {
     dangerGlint: VizorPlum.p800Light,
     dangerInk: destructiveButtonFill,
     informationAccent: VizorCrimson.p300Light,
+    qrPlate: VizorNeutral.p0Light,
   );
 
   static const dark = VaultColors(
@@ -226,6 +232,7 @@ class VaultColors {
     dangerGlint: VizorPlum.p900Dark,
     dangerInk: Color(0xFFC48AD4),
     informationAccent: Color(0xFFD9718F),
+    qrPlate: VizorNeutral.p100Light,
   );
 }
 

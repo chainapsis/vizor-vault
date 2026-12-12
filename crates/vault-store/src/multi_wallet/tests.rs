@@ -1038,6 +1038,15 @@ fn activity_cipher_is_fixed_size_authenticated_and_survives_credential_changes()
     ] {
         assert!(initial.seal_activity(invalid).is_err());
     }
+    // Every kind native code records, and no other.
+    for kind in 0..=u8::MAX {
+        let event = [1, 1, kind, 0, 0, 0, 0, 1, 2, 3, 4];
+        let sealed = initial.seal_activity(&event);
+        assert_eq!(sealed.is_ok(), (1..=9).contains(&kind), "{kind}");
+        if let Ok(sealed) = sealed {
+            assert_eq!(initial.open_activity(&sealed).unwrap().as_slice(), event);
+        }
+    }
     let renamed = document
         .rewrite_presentation(&initial, "another public name", 2)
         .unwrap();

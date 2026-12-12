@@ -57,7 +57,8 @@ void main() {
           if (call.method == 'autoLockRead') {
             return {'version': 1, 'delaySeconds': 0};
           }
-          if (call.method == 'oneTimeAddressVerificationRead') {
+          if (call.method == 'oneTimeAddressVerificationRead' ||
+              call.method == 'pqTransparentSigningRead') {
             return {'version': 1, 'enabled': false};
           }
           throw MissingPluginException(call.method);

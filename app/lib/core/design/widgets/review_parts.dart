@@ -14,6 +14,7 @@ import 'grouped.dart';
 import 'balanced_text.dart';
 import 'pool_badge.dart';
 import 'pressable.dart';
+import 'vault_icon.dart';
 import '../../../features/signing/review/review_presentation.dart'
     show reviewAddressGroups;
 
@@ -260,11 +261,19 @@ class PayeeCard extends StatelessWidget {
     required this.transparent,
     this.addressIdentifier,
     this.addressKey,
+    this.amount,
+    this.quantumSafe = false,
   });
   final String kind, address;
   final bool transparent;
+
+  /// A post-quantum address: transparent on chain, marked as Quantum storage.
+  final bool quantumSafe;
   final String? addressIdentifier;
   final Key? addressKey;
+
+  /// What this address receives, where a review lists several.
+  final DetailRow? amount;
 
   @override
   Widget build(BuildContext context) => Section(
@@ -272,14 +281,19 @@ class PayeeCard extends StatelessWidget {
       DetailRow(
         label: ScreenCopy.to,
         value: kind,
-        valueLeading: PoolIcon(shielded: !transparent),
-        valueColor: transparent ? context.colors.warnInk : null,
+        valueLeading: quantumSafe
+            ? const ExcludeSemantics(
+                child: VaultIcon(VaultGlyph.poolQuantumSafe, size: 18),
+              )
+            : PoolIcon(shielded: !transparent),
+        valueColor: transparent && !quantumSafe ? context.colors.warnInk : null,
         below: VaultIdentifiedSemantics(
           key: addressKey,
           identifier: addressIdentifier,
           child: AddressBlock(address),
         ),
       ),
+      ?amount,
     ],
   );
 }

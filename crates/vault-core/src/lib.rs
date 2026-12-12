@@ -377,8 +377,10 @@ pub enum Error {
     InvalidPczt(String),
     #[error("unsupported consensus branch")]
     UnsupportedConsensusBranch,
-    #[error("NU7 transaction expires before this network activates NU7")]
+    #[error("transaction expires before its network upgrade can activate")]
     ConsensusBranchExpiry,
+    #[error("NU8 transaction expiry height is zero or above the node maximum")]
+    ExpiryOutOfRange,
     #[error("request digest mismatch")]
     RequestDigestMismatch,
     #[error("account commitment mismatch")]
