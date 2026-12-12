@@ -5488,12 +5488,10 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         val retainedBinding = binding ?: error("No retained production camera binding")
-        val fixtureManifest = targetContext.assets.open("native-vault/manifest.json").use {
-            JSONObject(it.readBytes().toString(Charsets.UTF_8))
-        }
-        val expectedRequestDigest = fixtureManifest.getString("request_digest")
-        val expectedReviewHash = fixtureManifest.getString("review_hash")
-        val expectedEffectHash = fixtureManifest.getString("effect_hash")
+        val cameraFixture = E2ECameraFixtures.read { targetContext.assets.open(it) }
+        val expectedRequestDigest = cameraFixture.requestDigest
+        val expectedReviewHash = cameraFixture.reviewHash
+        val expectedEffectHash = cameraFixture.effectHash
         retainedBinding.requireFixture(expectedRequestDigest, expectedReviewHash, expectedEffectHash)
         var cameraXRuntimeEvidence: JSONObject? = null
         run {
@@ -5548,9 +5546,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 ScanCaptureDebt.entries.all { debts.getInt(it.name) == 0 }
             })
             check(cameraXEvidence.getString("selectedMailboxStatus") == "retired")
-            val cameraRequestFrameCount = targetContext.assets.open("native-vault/request-frames.json").use {
-                JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames").length()
-            }
+            val cameraRequestFrameCount = cameraFixture.requestFrameCount
             check(cameraXEvidence.getInt("selectedMailboxRevision") == cameraRequestFrameCount)
             check(cameraXEvidence.getString("selectedMailboxPhase") == "scanReady")
             check(cameraXEvidence.getBoolean("selectedMailboxConsumed"))
@@ -5567,30 +5563,21 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!cameraXEvidence.getBoolean("previewBound"))
             check(!cameraXEvidence.getBoolean("analysisBound"))
             check(cameraXEvidence.getInt("hostChildCount") == 0)
-            val expectedReview = targetContext.assets.open("native-vault/native-review.json").use {
-                JSONObject(it.readBytes().toString(Charsets.UTF_8))
-            }
-            val recipient = expectedReview.getJSONObject("external")
-            val unit = fixtureAmountUnit()
-            check(currentSharedSigningAction().contains(
-                "send ${formatZat(recipient.getLong("amount_zat"))} $unit",
-            ))
-            scrollFlutterToTop()
-            revealFlutter("Tx fee")
-            awaitFlutter("${formatZat(expectedReview.getLong("fee_zat"))} $unit")
-            revealFlutter("Total leaving")
-            awaitFlutter("${formatZat(recipient.getLong("amount_zat") + expectedReview.getLong("fee_zat"))} $unit")
-            revealFlutter("Transaction details")
-            clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
-            revealFlutter("Zcash testnet")
-            revealFlutter("Hashes and memo bytes")
-            clickFlutterLabel("Hashes and memo bytes")
-            revealFlutter("Request digest")
-            revealFlutter(expectedRequestDigest)
-            revealFlutter("Effect hash")
-            revealFlutter(expectedEffectHash)
-            revealFlutter("Shielded signature hash")
-            revealFlutter(recipient.getString("memo"))
+            E2ECameraPaymentReview.verify(cameraFixture, fixtureAmountUnit(), object : E2ECameraPaymentUi {
+                override fun show(text: String) = revealFlutter(text)
+                override fun requireSend(amount: String) {
+                    check(currentSharedSigningAction().contains("send $amount"))
+                }
+                override fun openDetails() {
+                    scrollFlutterToTop()
+                    revealFlutter("Transaction details")
+                    clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
+                }
+                override fun backToReview() {
+                    clickFlutter(FlutterControlId.ACTION_BACK)
+                    awaitReviewAfterDetails("Review payment")
+                }
+            })
             check(flutterNode("Signed") == null)
             retainedBinding.requireFixture(expectedRequestDigest, expectedReviewHash, expectedEffectHash)
             check(activity.requestCaptures.snapshot().length() == 0)
@@ -5634,7 +5621,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("operationId", retainedBinding.operationId)
                 .put("manifestDigest", retainedBinding.manifestDigest)
                 .put("roundIndex", retainedBinding.roundIndex)
-                .put("reviewFixtureSha256", sha256(targetContext.assets.open("native-vault/native-review.json").use { it.readBytes() }))
+                .put("reviewFixtureSha256", cameraFixture.reviewSha256)
                 .put("frozenAfterLateFrames", true)
                 .put("discardedToLockedHome", true)
                 .put("reviewOwnerAbsent", true)
