@@ -130,6 +130,150 @@ enum PqReviewAdapterContract {
 }
 
 final class SharedSpendTests: XCTestCase {
+  func testReboundMessengerRejectsTheOldRoundReviewReply() throws {
+    let corpus = try OrdinarySendAdapterContract.load()
+    let valid = try XCTUnwrap(corpus.cases.first { $0["id"] as? String == "valid" })
+    let raw = try XCTUnwrap(valid["review"] as? [String: Any])
+    let parsed = try XCTUnwrap(parseRustSchemaTwoRound(raw, binding: corpus.binding))
+    onMain {
+      let id = String(repeating: "ab", count: 32)
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let original = roundReviewed(12)
+      var pending: ((Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void)?
+      var cancelledRounds: [VaultNativeToken] = []
+      let coordinator = IOSSigningRoundCoordinator(
+        workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, done in done(original) },
+        review: { _, _, _, done in pending = done },
+        finish: { _, _, _, _, _, _, _ in XCTFail("Rebinding must not approve") },
+        redisplay: { _, _, _, _, _ in XCTFail("Rebinding must not request metadata") },
+        frame: { _, _, _, _, _, _, _ in XCTFail("Rebinding must not request a frame") },
+        cancelIntake: { _ in XCTFail("Reviewed root must use its terminal token"); return 9 },
+        concealRequest: { _ in XCTFail("Terminal close must use its terminal token"); return 9 },
+        terminalCancel: { cancelledRounds.append($0); return 0 }, clearCamera: { _ in }, event: { _ in }
+      )
+      let old = NativeBridgeTestMessenger()
+      let bridge = VaultTests.signingBridgeFixture(coordinator, ownerID: id, storageGate: gate)
+      old.configure(bridge, presenter: nil); bridge.didBecomeActive()
+      let adopted = try! coordinator.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
+      _ = coordinator.acceptFrame(roundScan(10, state: 3, unique: 1, expected: 1), handle: adopted.handle)
+      XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, result: roundHidden(11), completeCamera: { true }))
+      var oldReply: Any?
+      var replies = 0
+      old.call("acknowledgeSigningScanHidden", arguments: ["version": 1, "id": id, "handle": adopted.handle]) {
+        replies += 1; oldReply = $0
+      }
+      XCTAssertNotNil(pending)
+      XCTAssertNil(oldReply)
+      let successor = NativeBridgeTestMessenger()
+      successor.configure(bridge, presenter: nil); bridge.didBecomeActive()
+      pending?(.success(parsed))
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual((oldReply as? FlutterError)?.code, "vault_inactive")
+      XCTAssertNil(oldReply as? [String: Any])
+      // Rebinding fences delivery; it is not claimed to terminate the process
+      // or retire the shared native owner. Cleanup uses the successor channel.
+      var closed: Any?
+      successor.call("terminateSigningOperation", arguments: ["version": 1, "id": id]) { closed = $0 }
+      XCTAssertEqual((closed as? [String: Any])?["status"] as? String, "closed")
+      XCTAssertEqual(cancelledRounds.count, 1)
+      XCTAssertTrue(cancelledRounds.first.map { IOSSharedSpendBytes.sameToken($0, original.terminal_cancel) } == true)
+      XCTAssertEqual(parsed.bindingHex, "")
+      XCTAssertFalse(coordinator.hasOwner)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+  }
+
+  func testInterruptedPublicFamilyReviewCannotResurrectAfterReplacement() throws {
+    let ordinary = try OrdinarySendAdapterContract.load()
+    let batch = try BatchReviewAdapterContract.load()
+    var families: [(name: String, cases: [[String: Any]], binding: [UInt8])] = [
+      ("ordinary-send", ordinary.cases, ordinary.binding),
+      ("batch", batch.cases, batch.binding),
+    ]
+    families += try VotingReviewAdapterContract.load().map { ("voting/\($0.name)", $0.cases, $0.binding) }
+    families += try PqReviewAdapterContract.load().map { ("pq/\($0.name)", $0.cases, $0.binding) }
+    for family in families {
+      let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
+      let raw = try XCTUnwrap(valid["review"] as? [String: Any])
+      let parsed = try XCTUnwrap(parseRustSchemaTwoRound(raw, binding: family.binding))
+      onMain {
+        let id = String(repeating: "ab", count: 32)
+        let nextId = String(repeating: "cd", count: 32)
+        let gate = IOSVaultStorageGate()
+        let owner = try! gate.reserveOwner()
+        let original = roundReviewed(12)
+        var pending: ((Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void)?
+        var cancelledScans: [VaultNativeToken] = []
+        var cancelledRounds: [VaultNativeToken] = []
+        var concealedRequests: [VaultNativeToken] = []
+        var replies = 0
+        func cancelOwnedRound(_ token: VaultNativeToken) -> UInt32 {
+          cancelledRounds.append(token)
+          return 0
+        }
+        let coordinator = IOSSigningRoundCoordinator(
+          workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+          now: { 100 }, foreground: { true },
+          acknowledge: { _, done in done(original) },
+          review: { token, _, storage, done in
+            XCTAssertTrue(IOSSharedSpendBytes.sameToken(token, original.review))
+            XCTAssertTrue(storage === owner)
+            pending = done
+          },
+          finish: { _, _, _, _, _, _, _ in XCTFail("Interrupted review reached protected signing") },
+          redisplay: { _, _, _, _, _ in XCTFail("Interrupted review published metadata") },
+          frame: { _, _, _, _, _, _, _ in XCTFail("Interrupted review published a frame") },
+          cancelIntake: { cancelledScans.append($0); return 0 },
+          concealRequest: { concealedRequests.append($0); return 0 },
+          terminalCancel: { cancelOwnedRound($0) },
+          clearCamera: { _ in }, event: { _ in }
+        )
+        let adopted = try! coordinator.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
+        _ = coordinator.acceptFrame(roundScan(10, state: 3, unique: 1, expected: 1), handle: adopted.handle)
+        XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, result: roundHidden(11), completeCamera: { true }))
+        var outcome: Result<[String: Any], IOSVaultFailure>?
+        coordinator.acknowledgeHidden(id: id, handle: adopted.handle) { replies += 1; outcome = $0 }
+        XCTAssertNotNil(pending)
+        coordinator.interrupt()
+        XCTAssertTrue(coordinator.hasOwner)
+        XCTAssertTrue(owner.isCurrent)
+        XCTAssertNil(outcome)
+        XCTAssertTrue(cancelledRounds.isEmpty)
+
+        let complete = pending!
+        let wipes = observedWipes { complete(.success(parsed)) }
+        XCTAssertEqual(outcome?.failure, .cancelled, family.name)
+        XCTAssertEqual(replies, 1)
+        XCTAssertEqual(parsed.bindingHex, "")
+        XCTAssertTrue(wipes.contains(32))
+        XCTAssertFalse(coordinator.hasOwner)
+        XCTAssertFalse(owner.isCurrent)
+        XCTAssertEqual(cancelledRounds.count, 1)
+        XCTAssertTrue(cancelledRounds.first.map { IOSSharedSpendBytes.sameToken($0, original.terminal_cancel) } == true)
+        XCTAssertTrue(cancelledScans.isEmpty)
+        XCTAssertTrue(concealedRequests.isEmpty)
+
+        let successorOwner = try! gate.reserveOwner()
+        let successorScan = roundScan(90)
+        let successor = try! coordinator.adopt(id: nextId, begin: successorScan, storageOwner: successorOwner).get()
+        complete(.success(parsed))
+        XCTAssertEqual(replies, 1)
+        XCTAssertTrue(coordinator.hasOwner)
+        XCTAssertTrue(successorOwner.isCurrent)
+        XCTAssertEqual(cancelledRounds.count, 1)
+        XCTAssertTrue(cancelledScans.isEmpty)
+        XCTAssertEqual(try! coordinator.cancelScan(id: nextId, handle: successor.handle).get()["status"] as? String, "revoked")
+        XCTAssertEqual(cancelledScans.count, 1)
+        XCTAssertTrue(cancelledScans.first.map { IOSSharedSpendBytes.sameToken($0, successorScan.scan) } == true)
+        XCTAssertFalse(coordinator.hasOwner)
+        XCTAssertFalse(coordinator.hasCleanupFault)
+      }
+    }
+  }
+
   func testPublicFamilyReviewsRejectForeignApprovalAuthorityBeforeProtectedWork() throws {
     let ordinary = try OrdinarySendAdapterContract.load()
     let batch = try BatchReviewAdapterContract.load()
