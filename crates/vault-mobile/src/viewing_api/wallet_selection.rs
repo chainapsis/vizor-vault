@@ -704,19 +704,99 @@ pub(crate) fn activity_is_current(
     Ok(())
 }
 /// Keep this short bounded operation under OWNER so Lock erases its key before returning.
-pub(crate) fn activity_cipher(
+/// Opens the stored log of the selected standard vault (empty for none), applies one
+/// event and returns the resealed bytes for the native file owner to replace.
+pub(crate) fn activity_append(
     expected: &[u8],
     wallet_id: &[u8],
-    bytes: &[u8],
-    seal: bool,
+    sealed: &[u8],
+    event: ActivityEvent,
 ) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     let wallet = activity_wallet(&owner, expected, wallet_id)?;
-    if seal {
-        wallet.seal_activity(bytes)
-    } else {
-        wallet.open_activity(bytes)
+    wallet.append_activity(
+        (!sealed.is_empty()).then_some(sealed),
+        event.kind,
+        event.day,
+        event.count,
+    )
+}
+
+/// Returns the plaintext rows of the selected standard vault's log visible on `day`.
+pub(crate) fn activity_read(
+    expected: &[u8],
+    wallet_id: &[u8],
+    sealed: &[u8],
+    day: u32,
+) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    let wallet = activity_wallet(&owner, expected, wallet_id)?;
+    wallet.read_activity((!sealed.is_empty()).then_some(sealed), day)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ActivityEvent {
+    pub(crate) kind: u8,
+    pub(crate) day: u32,
+    pub(crate) count: u8,
+}
+
+/// The open extra-word vault keeps its log only in this process, inside the active
+/// hidden context, so closing the context, Lock or process exit drops and erases it.
+/// Every command presents the context's viewing generation, which changes on each hidden
+/// open and close, so work queued for one context cannot reach a later one.
+fn hidden_activity<'a>(
+    owner: &'a mut ViewingOwner,
+    expected: &[u8],
+    generation: &[u8],
+) -> Result<&'a mut Option<Zeroizing<Vec<u8>>>, MultiWalletError> {
+    if expected != owner.wallet_epoch.to_le_bytes()
+        || generation != owner.generation.to_le_bytes()
+        || selection_mutation_pending(owner)
+        || owner.wallet.is_none()
+    {
+        return Err(MultiWalletError::StaleSelection);
     }
+    owner
+        .active_hidden
+        .as_mut()
+        .map(|hidden| &mut hidden.activity)
+        .ok_or(MultiWalletError::StaleSelection)
+}
+
+/// The generation a native ticket for the open extra-word vault's log must carry.
+pub(crate) fn hidden_activity_binding(expected: &[u8]) -> Result<[u8; 8], MultiWalletError> {
+    let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    let generation = owner.generation.to_le_bytes();
+    hidden_activity(&mut owner, expected, &generation)?;
+    Ok(generation)
+}
+
+pub(crate) fn hidden_activity_append(
+    expected: &[u8],
+    generation: &[u8],
+    event: ActivityEvent,
+) -> Result<(), MultiWalletError> {
+    let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    let log = hidden_activity(&mut owner, expected, generation)?;
+    let next = vault_store::multi_wallet::activity_append(
+        log.as_ref().map(|plain| plain.as_slice()),
+        event.kind,
+        event.day,
+        event.count,
+    )?;
+    *log = Some(next);
+    Ok(())
+}
+
+pub(crate) fn hidden_activity_read(
+    expected: &[u8],
+    generation: &[u8],
+    day: u32,
+) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
+    let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    let log = hidden_activity(&mut owner, expected, generation)?;
+    vault_store::multi_wallet::activity_visible(log.as_ref().map(|plain| plain.as_slice()), day)
 }
 
 pub(crate) fn credential_identity() -> Result<[u8; 17], MultiWalletError> {

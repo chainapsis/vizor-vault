@@ -82,7 +82,7 @@ class _RecordingSecurityLog implements SecurityLogClient {
   @override
   Future<List<SecurityLogEvent>> read(String session) async {
     reads++;
-    return [SecurityLogEvent(SecurityEventKind.created, DateTime.utc(2026))];
+    return [SecurityLogEvent(SecurityEventKind.created, 20000, 1)];
   }
 
   @override
@@ -581,7 +581,6 @@ void main() {
                     VaultSemanticIds.phraseEntry,
                     VaultSemanticIds.settingsUnlockMethod,
                     VaultSemanticIds.settingsSigning,
-                    VaultSemanticIds.settingsSecurityLog,
                     VaultSemanticIds.retirementEntry,
                     VaultSemanticIds.settingsTestnet,
                   ].contains(id)) {
@@ -610,7 +609,8 @@ void main() {
               await app.launchPhraseView();
               expect(await app.readVaultUnlockSettings(), vault.unlockSettings);
               expect(await app.readVaultSigningSettings(), isNull);
-              expect(app.securityLogSession, isNull);
+              // B reads its own in-memory log through the same session.
+              expect(app.securityLogSession, isNotNull);
               app.openRetirement();
               expect(app.stage, AppStage.shell);
               expect(

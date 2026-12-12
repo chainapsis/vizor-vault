@@ -106,6 +106,24 @@ internal fun WalletNativeClient.lockUntilSettled(
     }
 }
 
+/**
+ * Wrong PIN or password entries reported by successful checks and not yet written. The count
+ * lives in process memory only, outside any Activity, until the standard vault's log is
+ * reachable; later reports add to it, saturating at 255.
+ */
+internal object ClearedFailureReports {
+    @Volatile var listener: (() -> Unit)? = null
+    private var pending = 0
+    fun publish(count: Int) {
+        synchronized(this) { pending = minOf(255, pending + count) }
+        runCatching { listener?.invoke() }
+    }
+    @Synchronized fun pending(): Int = pending
+    @Synchronized fun take(): Int = pending.also { pending = 0 }
+    /** Puts back a taken count whose write did not happen, without asking for another write. */
+    @Synchronized fun restore(count: Int) { pending = minOf(255, pending + count) }
+}
+
 /** Root fetch stays per-operation and hardware-bound. Wallet PIN checks remain native. */
 internal class AndroidMultiWalletStore(
     private val context: Context,
@@ -119,6 +137,7 @@ internal class AndroidMultiWalletStore(
     private val retireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {
         AndroidVaultBiometrics.disable(context, it.walletId)
     },
+    private val clearedFailures: (Int) -> Unit = ClearedFailureReports::publish,
 ) : VaultProtectedStore {
     private fun acquireUse(): AndroidVaultStorageGate.Use =
         selectionAdmission.admit({ owner.acquireUse() }, { it.close() })
@@ -351,6 +370,13 @@ internal class AndroidMultiWalletStore(
                 ByteArray(0),
                 handle
             )
+            if (reply.outcome == 0 && reply.extra.size == 1) {
+                // A successful check reports how many wrong entries it cleared; the
+                // callers' reply checks stay unchanged once the byte is taken off.
+                clearedFailures(reply.extra[0].toInt() and 255)
+                reply.extra.fill(0)
+                return WalletReply(reply.outcome, reply.waitMs, reply.token, reply.counter, reply.document, ByteArray(0))
+            }
             if (reply.outcome != 7) return reply
             reply.close()
             Thread.sleep(10)

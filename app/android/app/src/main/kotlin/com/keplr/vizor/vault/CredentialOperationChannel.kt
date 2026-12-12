@@ -109,6 +109,7 @@ internal class CredentialOperationChannel(
                 // copies [0,position) synchronously before return; detach still reaches finally.
                 attempted = true
                 binary.reply(packet)
+                if (ready && reply is WordDisplayReply.Words) runCatching { reply.published() }
             } catch (_: Exception) {
                 // Cancellation may synchronously settle the parent. Release this reply first.
                 packet?.let(WordDisplayPacket::wipe)

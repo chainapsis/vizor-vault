@@ -5,7 +5,11 @@ import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal data class AndroidSecurityLogTicket(val walletId: ByteArray, val session: String)
+/**
+ * A standard-vault ticket names its wallet. An extra-word ticket has no file; its walletId
+ * holds the hidden context's 8-byte generation, which Rust checks on every command.
+ */
+internal data class AndroidSecurityLogTicket(val walletId: ByteArray, val session: String, val hidden: Boolean = false)
 
 /**
  * Observes successful native channel outcomes and records only the fixed
@@ -20,17 +24,6 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
         if (call.method !in SecurityLogSource.methods) return original
         val owner = activity.get() ?: return original
         val initial = owner.captureSecurityLogTicket()
-        val before = if (initial != null && call.method in setOf(
-                "vaultPresentationWrite", "vaultAvatarWrite")) {
-            runCatching { WalletPresentation.read() }.getOrNull()
-        } else null
-        val args = call.arguments as? Map<*, *>
-        val metadataChanged = when (call.method) {
-            "vaultPresentationWrite" -> before != null && ((before.name ?: "") != args?.get("name") ||
-                (args?.containsKey("avatar") == true && before.avatarId != args["avatar"]))
-            "vaultAvatarWrite" -> before != null && before.avatarId != args?.get("avatar")
-            else -> true
-        }
         val previous = if (call.method == "oneTimeAddressVerificationSet") {
             owner.securityLogOneTimeAddressVerification()
         } else null
@@ -43,20 +36,20 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
                 if (delivered.compareAndSet(false, true)) {
                     val currentOwner = activity.get()
                     val kind = SecurityLogSource.event(
-                        call.method, call.arguments, value, previous, metadataChanged,
+                        call.method, call.arguments, value, previous,
                         eligibleAtStart = initial != null,
                         previousDelaySeconds = previousDelay,
                     )
                     val current = if (kind == null || currentOwner == null) null
                     else if (call.method == "finishSharedSpend") {
-                        initial?.let { AndroidSecurityLogTicket(it.walletId.copyOf(), it.session) }
+                        initial?.let { AndroidSecurityLogTicket(it.walletId.copyOf(), it.session, it.hidden) }
                     } else {
                         SecurityLogSource.completionSession(call.method, initial?.session, value)
                             ?.let { currentOwner.captureSecurityLogTicket(it) }
                     }
-                    if (kind != null && current != null &&
-                        initial?.walletId?.contentEquals(current.walletId) == true) {
-                        log.record(current.walletId, kind, current.session) {
+                    if (kind != null && current != null && initial != null &&
+                        initial.hidden == current.hidden && initial.walletId.contentEquals(current.walletId)) {
+                        log.record(current, kind) {
                             activity.get()?.securityLogWorkerCurrent(current) == true
                         }
                     }
@@ -81,6 +74,9 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         if (call.method !in setOf("securityLogRead", "securityLogRecordSignal")) return false
+        // Any log request from Flutter is a moment the standard vault's log may be reachable again.
+        // Queue that write now, on this main-thread call, so a read queued next sees it.
+        activity.get()?.flushClearedFailuresNow()
         val request = SecurityLogSource.request(
             call.arguments, call.method == "securityLogRecordSignal")
         if (request == null) {
@@ -95,12 +91,12 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
         }
         val kind = request.second
         if (kind != null) {
-            log.record(ticket.walletId, kind, ticket.session) {
+            log.record(ticket, kind) {
                 activity.get()?.securityLogWorkerCurrent(ticket) == true
             }
             result.success(null)
         } else {
-            log.readAsync(ticket.walletId, ticket.session, {
+            log.readAsync(ticket, {
                 activity.get()?.securityLogWorkerCurrent(ticket) == true
             }) { events ->
                 val owner = activity.get()

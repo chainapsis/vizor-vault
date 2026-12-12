@@ -1009,7 +1009,8 @@ fn activity_cipher_is_fixed_size_authenticated_and_survives_credential_changes()
     })
     .into_parts()
     .0;
-    let events = [1, 1, 3, 0, 0, 0, 0, 1, 2, 3, 4];
+    // Format byte, one row: signed request on day 20000, count 1.
+    let events = [1, 1, 3, 0, 0, 0x4e, 0x20, 1];
     let encrypted = initial.seal_activity(&events).unwrap();
     assert_eq!(encrypted.len(), 211);
     assert_ne!(
@@ -1029,7 +1030,12 @@ fn activity_cipher_is_fixed_size_authenticated_and_survives_credential_changes()
         initial.seal_activity(&[1, 0]).unwrap().len(),
         encrypted.len()
     );
-    for invalid in [&[1, 21][..], &[1, 0, 1], &[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]] {
+    for invalid in [
+        &[1, 21][..],
+        &[1, 0, 1],
+        &[1, 1, 0, 0, 0, 0x4e, 0x20, 1],
+        &[1, 1, 3, 0, 0, 0, 0, 1, 2, 3, 4],
+    ] {
         assert!(initial.seal_activity(invalid).is_err());
     }
     let renamed = document
@@ -1084,6 +1090,47 @@ fn activity_cipher_is_fixed_size_authenticated_and_survives_credential_changes()
     reopened.zeroize();
     assert!(reopened.activity_key.iter().all(|b| *b == 0));
     assert!(reopened.open_activity(&encrypted).is_err());
+}
+
+#[test]
+fn appended_activity_is_sealed_per_wallet_and_read_with_expiry() {
+    let root = RootRecord::generate().unwrap();
+    let mut document = VaultDocument::empty(&root).unwrap();
+    let wallet = public_metadata_attempt(&root, AttemptKind::Duplicate, |attempt| {
+        document.add_opened(&pin(), plain(), attempt).unwrap()
+    })
+    .into_parts()
+    .0;
+    let day = 20_000;
+    assert_eq!(wallet.read_activity(None, day).unwrap().as_slice(), [1, 0]);
+    let first = wallet.append_activity(None, 1, day, 1).unwrap();
+    assert_eq!(first.len(), security_log::SEALED_BYTES);
+    let second = wallet.append_activity(Some(&first), 3, day, 1).unwrap();
+    let third = wallet.append_activity(Some(&second), 3, day, 1).unwrap();
+    assert_eq!(third.len(), security_log::SEALED_BYTES);
+    assert_eq!(
+        wallet.read_activity(Some(&third), day).unwrap().as_slice(),
+        [1, 2, 3, 0, 0, 0x4e, 0x20, 2, 1, 0, 0, 0x4e, 0x20, 1]
+    );
+    // 91 days later the rows are no longer shown, though the stored bytes are unchanged.
+    assert_eq!(
+        wallet
+            .read_activity(Some(&third), day + 91)
+            .unwrap()
+            .as_slice(),
+        [1, 0]
+    );
+    let mut tampered = third.clone();
+    tampered[20] ^= 1;
+    assert!(wallet.append_activity(Some(&tampered), 3, day, 1).is_err());
+    assert!(wallet.read_activity(Some(&tampered), day).is_err());
+    let other_pin = Passcode::from_digits(b"123456").unwrap();
+    let other = public_metadata_attempt(&root, AttemptKind::Duplicate, |attempt| {
+        document.add_opened(&other_pin, plain(), attempt).unwrap()
+    })
+    .into_parts()
+    .0;
+    assert!(other.read_activity(Some(&third), day).is_err());
 }
 
 #[test]

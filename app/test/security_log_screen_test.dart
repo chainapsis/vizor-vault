@@ -114,16 +114,14 @@ void main() {
       );
       expect(find.text('No events yet.'), findsOneWidget);
       expect(
-        find.text('Vizor Vault keeps the last 20 events.'),
+        find.text('Vizor Vault keeps the last 20 events for 90 days.'),
         findsOneWidget,
       );
       expect(
         find.text('Local events only. No amounts or addresses stored.'),
         findsOneWidget,
       );
-      log.events = [
-        SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026, 12, 1)),
-      ];
+      log.events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
       await mount(tester, SettingsScreen(controller: app));
       expect(find.text('1 event'), findsNothing);
       await tester.ensureVisible(find.text('Security log'));
@@ -132,7 +130,7 @@ void main() {
       expect(find.byType(SecurityLogEntry), findsOneWidget);
       expect(find.text('Signed request'), findsOneWidget);
       expect(
-        find.text('Vizor Vault keeps the last 20 events.'),
+        find.text('Vizor Vault keeps the last 20 events for 90 days.'),
         findsOneWidget,
       );
     },
@@ -144,8 +142,9 @@ void main() {
         ..events = List.generate(
           20,
           (i) => SecurityLogEvent(
-            i == 0 ? SecurityEventKind.wifi : SecurityEventKind.signed,
-            DateTime.fromMillisecondsSinceEpoch(100 + i, isUtc: true),
+            i == 0 ? SecurityEventKind.network : SecurityEventKind.signed,
+            20000 - i,
+            1,
           ),
         );
       final app = await opened(log: log);
@@ -168,7 +167,11 @@ void main() {
         lessThan(tester.getRect(find.byType(SecurityLogEntry).first).top),
       );
       expect(
-        tester.getRect(find.text('Vizor Vault keeps the last 20 events.')).top,
+        tester
+            .getRect(
+              find.text('Vizor Vault keeps the last 20 events for 90 days.'),
+            )
+            .top,
         greaterThan(tester.getRect(find.byType(SecurityLogEntry).last).bottom),
       );
       expect(
@@ -177,12 +180,189 @@ void main() {
             .first
             .event
             .kind,
-        SecurityEventKind.wifi,
+        SecurityEventKind.network,
       );
       expect(find.textContaining('ZEC'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'extra-word rows are hidden when its context closes without Lock',
+    (tester) async {
+      final log = RecordingSecurityLog()
+        ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
+      final signer = VaultController(CustodyObservationNative());
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final passphrase = PassphraseFake(sessions: vault.sessions)
+        ..selected = WalletContextKind.passphrase;
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        passphraseService: passphrase,
+        securityLogService: log,
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      app.selectSection(AppSection.settings);
+      expect(app.hasPassphraseWallet, isTrue);
+      final session = app.securityLogSession!;
+      final epoch = app.walletPresentationEpoch;
+      await mount(
+        tester,
+        SecurityLogScreen(
+          controller: app,
+          session: session,
+          epoch: epoch,
+          client: log,
+        ),
+      );
+      expect(find.byType(SecurityLogEntry), findsOneWidget);
+      // Background closes the extra-word context; the standard selection survives the
+      // auto-lock grace with the same session and presentation epoch.
+      passphrase.selected = WalletContextKind.base;
+      await tester.pumpAndSettle();
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(app.securityLogSession, session);
+      expect(app.walletPresentationEpoch, epoch);
+      expect(find.byType(SecurityLogEntry), findsNothing);
+      expect(find.text('Signed request'), findsNothing);
+      // Reopening the extra-word vault is a new context: the old rows never return.
+      passphrase.selected = WalletContextKind.passphrase;
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityLogEntry), findsNothing);
+    },
+  );
+  testWidgets(
+    'a log opened over Settings leaves when its vault context changes',
+    (tester) async {
+      final log = RecordingSecurityLog()
+        ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
+      final signer = VaultController(CustodyObservationNative());
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final passphrase = PassphraseFake(sessions: vault.sessions)
+        ..selected = WalletContextKind.passphrase;
+      final app = AppController(
+        signer,
+        vaultService: vault,
+        passphraseService: passphrase,
+        securityLogService: log,
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      app.selectSection(AppSection.settings);
+      await mount(tester, SettingsScreen(controller: app));
+      await tester.ensureVisible(find.text('Security log'));
+      await tester.tap(find.text('Security log'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityLogScreen), findsOneWidget);
+      passphrase.selected = WalletContextKind.base;
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityLogScreen), findsNothing);
+      expect(find.byType(SettingsScreen), findsOneWidget);
+    },
+  );
+  testWidgets('a brief inactive state keeps the rows of the same open vault', (
+    tester,
+  ) async {
+    final log = _ReadTrackingSecurityLog()
+      ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
+    final app = await opened(log: log);
+    await mount(
+      tester,
+      SecurityLogScreen(
+        controller: app,
+        session: app.securityLogSession!,
+        epoch: app.walletPresentationEpoch,
+        client: log,
+      ),
+    );
+    expect(find.byType(SecurityLogEntry), findsOneWidget);
+    // Control Center, a system dialog or the app-switch gesture.
+    app.setActive(false);
+    await tester.pump();
+    expect(find.byType(SecurityLogEntry), findsNothing);
+    app.setActive(true);
+    await tester.pumpAndSettle();
+    expect(find.byType(SecurityLogEntry), findsOneWidget);
+    expect(find.text('Signed request'), findsOneWidget);
+  });
+  for (final failed in [false, true]) {
+    testWidgets(
+      'an initial read completed while inactive retries on return (failed: $failed)',
+      (tester) async {
+        final pending = Completer<List<SecurityLogEvent>>();
+        final log = _ReadTrackingSecurityLog()..pendingRead = pending;
+        final app = await opened(log: log);
+        await mount(
+          tester,
+          SecurityLogScreen(
+            controller: app,
+            session: app.securityLogSession!,
+            epoch: app.walletPresentationEpoch,
+            client: log,
+          ),
+          pending: true,
+        );
+        expect(find.text('Loading events…'), findsOneWidget);
+        app.setActive(false);
+        await tester.pump();
+        log.pendingRead = null;
+        log.events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
+        if (failed) {
+          pending.completeError(const NativeFailure('vault_inactive'));
+        } else {
+          pending.complete(log.events);
+        }
+        await tester.pump();
+        app.setActive(true);
+        await tester.pumpAndSettle();
+        expect(log.reads, hasLength(2));
+        expect(find.text('Loading events…'), findsNothing);
+        expect(find.text('Signed request'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets(
+    'returning while the original read is pending does not overlap reads',
+    (tester) async {
+      final pending = Completer<List<SecurityLogEvent>>();
+      final log = _ReadTrackingSecurityLog()..pendingRead = pending;
+      final app = await opened(log: log);
+      await mount(
+        tester,
+        SecurityLogScreen(
+          controller: app,
+          session: app.securityLogSession!,
+          epoch: app.walletPresentationEpoch,
+          client: log,
+        ),
+        pending: true,
+      );
+      app.setActive(false);
+      await tester.pump();
+      app.setActive(true);
+      await tester.pump();
+      expect(log.reads, hasLength(1));
+      pending.complete([SecurityLogEvent(SecurityEventKind.signed, 20000, 1)]);
+      await tester.pumpAndSettle();
+      expect(find.text('Signed request'), findsOneWidget);
+      expect(log.reads, hasLength(1));
+    },
+  );
+
   testWidgets('lock hides a loaded log and rejects late reads', (tester) async {
     final log = RecordingSecurityLog()
       ..pendingRead = Completer<List<SecurityLogEvent>>();
@@ -200,64 +380,91 @@ void main() {
     app.onLifecycle(AppLifecycleState.paused);
     await tester.pump();
     log.pendingRead!.complete([
-      SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026)),
+      SecurityLogEvent(SecurityEventKind.signed, 20000, 1),
     ]);
     await tester.pumpAndSettle();
     expect(find.text('Signed request'), findsNothing);
     expect(find.text('Security log'), findsNothing);
   });
   testWidgets(
-    'extra-word Settings keeps an ordinary log row and neutral action without base events',
+    'extra-word Settings opens the same Security log screen with its own events',
     (tester) async {
       final log = _ReadTrackingSecurityLog()
-        ..events = [
-          SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026)),
-        ];
+        ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
       final app = await opened(log: log, hidden: true);
-      expect(app.securityLogSession, isNull);
+      expect(app.securityLogSession, isNotNull);
       await mount(tester, SettingsScreen(controller: app));
       final semantics = tester.ensureSemantics();
       try {
         final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
         await tester.ensureVisible(row);
         await tester.pumpAndSettle();
-        expect(find.text('Security log'), findsOneWidget);
         expect(
           tester.getSemantics(row).getSemanticsData().flagsCollection.isEnabled,
           Tristate.isTrue,
         );
-        expect(
-          find.descendant(
-            of: row,
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  (widget is Opacity && widget.opacity == .4) ||
-                  (widget is AnimatedOpacity && widget.opacity == .4),
-            ),
-          ),
-          findsNothing,
-        );
         expect(log.reads, isEmpty);
+        expect(tester.getSemantics(row).getSemanticsData().value, isEmpty);
         await tester.tap(row);
         await tester.pumpAndSettle();
-        expect(find.text('Not available in this vault'), findsOneWidget);
+        expect(find.text('Not available in this vault'), findsNothing);
+        expect(find.byType(SecurityLogScreen), findsOneWidget);
+        expect(log.reads, [app.securityLogSession]);
+        expect(find.text('Signed request'), findsOneWidget);
         expect(
-          find.text("This option can't be used in the current vault."),
+          find.text('Vizor Vault keeps the last 20 events for 90 days.'),
           findsOneWidget,
         );
-        expect(find.text('Done'), findsOneWidget);
-        expect(find.byType(SecurityLogScreen), findsNothing);
-        expect(app.section, AppSection.settings);
-        expect(app.securityLogSession, isNull);
-        expect(log.reads, isEmpty);
-        expect(find.text('1 event'), findsNothing);
-        expect(find.text('Signed request'), findsNothing);
-        expect(tester.getSemantics(row).getSemanticsData().value, isEmpty);
       } finally {
         semantics.dispose();
       }
     },
   );
+  testWidgets('rows show the date only, with a count from two', (tester) async {
+    final now = DateTime.now();
+    final today =
+        DateTime.utc(now.year, now.month, now.day).millisecondsSinceEpoch ~/
+        Duration.millisecondsPerDay;
+    final log = RecordingSecurityLog()
+      ..events = [
+        SecurityLogEvent(SecurityEventKind.failedUnlock, today, 255),
+        SecurityLogEvent(SecurityEventKind.network, today, 254),
+        SecurityLogEvent(SecurityEventKind.signed, today - 1, 2),
+        SecurityLogEvent(SecurityEventKind.phraseViewed, 20000, 1),
+      ];
+    final app = await opened(log: log);
+    await mount(
+      tester,
+      SecurityLogScreen(
+        controller: app,
+        session: app.securityLogSession!,
+        epoch: app.walletPresentationEpoch,
+        client: log,
+      ),
+    );
+    expect(find.text('Today · 255+ times'), findsOneWidget);
+    expect(find.text('Today · 254 times'), findsOneWidget);
+    expect(find.text('Yesterday · 2 times'), findsOneWidget);
+    expect(find.text('Oct 4'), findsOneWidget);
+    expect(find.text('Wrong PIN or password entered'), findsOneWidget);
+    expect(find.text('Recovery phrase viewed'), findsOneWidget);
+    expect(find.textContaining(':'), findsNothing);
+    final semantics = tester.ensureSemantics();
+    try {
+      expect(
+        find.bySemanticsLabel(
+          RegExp(r'Wrong PIN or password entered.*255\+ times', dotAll: true),
+        ),
+        findsOneWidget,
+      );
+    } finally {
+      semantics.dispose();
+    }
+    expect(SecurityLogEntry.countSuffix(1), '');
+    expect(SecurityLogEntry.countSuffix(2), ' · 2 times');
+    expect(SecurityLogEntry.countSuffix(254), ' · 254 times');
+    expect(SecurityLogEntry.countSuffix(255), ' · 255+ times');
+  });
   testWidgets(
     'credential rotation opens current-session events without a Settings count',
     (tester) async {
@@ -277,12 +484,7 @@ void main() {
           });
       final log = _ReadTrackingSecurityLog()
         ..expectedSession = session
-        ..events = [
-          SecurityLogEvent(
-            SecurityEventKind.created,
-            DateTime.utc(2026, 12, 1),
-          ),
-        ];
+        ..events = [SecurityLogEvent(SecurityEventKind.created, 20000, 1)];
       final vault = MemoryVaultService(
         state: VaultState.locked,
         profile: 'android-strongbox',
@@ -304,10 +506,7 @@ void main() {
         log.expectedSession = session;
         log.events = [
           ...log.events,
-          SecurityLogEvent(
-            SecurityEventKind.settings,
-            DateTime.utc(2026, 12, 1),
-          ),
+          SecurityLogEvent(SecurityEventKind.settings, 20000, 1),
         ];
         pending = Completer<Map<String, Object?>>();
         return PasscodeChangeOutcome.changed;

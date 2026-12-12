@@ -1877,9 +1877,10 @@ open class MainActivity : FlutterActivity() {
 
     private fun recordSetupCompletion(mode: AndroidRecoverySession.Mode) {
         val ticket = captureSecurityLogTicket() ?: return
-        WalletSecurityLog.forApp(this).record(ticket.walletId,
-            if (mode == AndroidRecoverySession.Mode.CREATE) SecurityEventKind.CREATED else SecurityEventKind.RESTORED,
-            ticket.session) { securityLogWorkerCurrent(ticket) }
+        if (!ticket.hidden) WalletSecurityLog.forApp(this).record(ticket,
+            if (mode == AndroidRecoverySession.Mode.CREATE) SecurityEventKind.CREATED else SecurityEventKind.RESTORED) {
+            securityLogWorkerCurrent(ticket)
+        }
     }
 
     private fun installSetupWordDisplay(snapshot: Map<String, Any>, scope: NativeScope,
@@ -2058,6 +2059,7 @@ open class MainActivity : FlutterActivity() {
         scope.credential = child
         scope.committed = true
         val request = WordDisplayRequest(id)
+        val securityLogTicket = captureSecurityLogTicket()
         var authorized = false
         lateinit var display: WordDisplayOwner
         display = WordDisplayOwner(privateWorkEffects, request, engine,
@@ -2075,7 +2077,14 @@ open class MainActivity : FlutterActivity() {
                 nativeVault.consumePhrase(id) { result ->
                     reply(result.mapCatching { packet ->
                         val words = AndroidPhraseWords(checkNotNull(packet))
-                        WordDisplayReply.Words(request, phraseDictionary, words::wordIndex, words::close)
+                        WordDisplayReply.Words(request, phraseDictionary, words::wordIndex, words::close,
+                            published = {
+                                securityLogTicket?.let { ticket ->
+                                    WalletSecurityLog.forApp(this).record(ticket, SecurityEventKind.PHRASE_VIEWED) {
+                                        securityLogWorkerCurrent(ticket)
+                                    }
+                                }
+                            })
                     })
                 }
             },
@@ -2139,6 +2148,8 @@ open class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         pendingSetupInterruption = lastNonConfigurationInstance as? RecoverySetupInterruption
+        val reporter = java.lang.ref.WeakReference(this)
+        ClearedFailureReports.listener = { reporter.get()?.flushClearedFailures() }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 31) {
             window.setHideOverlayWindows(true)
@@ -3079,6 +3090,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        flushClearedFailures()
         homePresentationEffects?.resume()
         autoLockOwner?.checkBeforeAdmission(AutoLockEvent.ACTIVE)
         if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
@@ -3694,21 +3706,58 @@ open class MainActivity : FlutterActivity() {
     }
 
     internal fun captureSecurityLogTicket(expected: String? = null): AndroidSecurityLogTicket? = runCatching {
-        if (!isForeground || custodyFault || nativeVault.passphraseContextKind() != AndroidPassphraseContextKind.BASE) return null
-        val session = WalletPresentation.read().session
+        if (!isForeground || custodyFault) return null
+        val context = nativeVault.passphraseContextKind()
+        if (context == AndroidPassphraseContextKind.UNAVAILABLE) return null
+        // The selection session answers in both vaults; the presentation read refuses
+        // while an extra-word vault is open.
+        fun session() = WalletPresentation.selectionSessionBytes().let { bytes ->
+            try { bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) } } finally { bytes.fill(0) }
+        }
+        val session = session()
         if (expected != null && expected != session) return null
+        // The extra-word vault's log lives only in Rust memory, bound to this hidden context.
+        if (context == AndroidPassphraseContextKind.PASSPHRASE) {
+            return AndroidSecurityLogTicket(WalletSecurityLog.hiddenBinding(session), session, hidden = true)
+        }
         readSelectedCredentialBinding().use { identity ->
-            if (WalletPresentation.read().session != session || !isForeground || custodyFault ||
+            if (session() != session || !isForeground || custodyFault ||
                 nativeVault.passphraseContextKind() != AndroidPassphraseContextKind.BASE) return null
             AndroidSecurityLogTicket(identity.walletId.copyOf(), session)
         }
     }.getOrNull()
     internal fun securityLogTicketIsCurrent(ticket: AndroidSecurityLogTicket): Boolean {
         val current = captureSecurityLogTicket(ticket.session) ?: return false
-        return try { current.walletId.contentEquals(ticket.walletId) } finally { current.walletId.fill(0) }
+        return try { current.hidden == ticket.hidden && current.walletId.contentEquals(ticket.walletId) } finally { current.walletId.fill(0) }
     }
     internal fun securityLogWorkerCurrent(ticket: AndroidSecurityLogTicket): Boolean =
-        isForeground && WalletSecurityLog.isCurrent(ticket.session, ticket.walletId)
+        // Commands 30/31 check the session and the active extra-word context in Rust.
+        isForeground && (ticket.hidden || WalletSecurityLog.isCurrent(ticket.session, ticket.walletId))
+    /** Records wrong PIN or password entries a successful check reported, in the standard vault only. */
+    internal fun recordClearedFailures(count: Int) = ClearedFailureReports.publish(count)
+    /**
+     * Writes waiting wrong-entry counts once the standard vault's log is reachable. An unlock can
+     * still be settling when its reply arrives, so this retries briefly; the count also waits
+     * across the extra-word vault and Activity recreation, and the next Security log request or
+     * foreground return writes it.
+     */
+    internal fun flushClearedFailures() {
+        accountHandler.post { flushClearedFailures(CLEARED_FAILURE_RETRIES) }
+    }
+    /** Main thread only: queues the waiting write now, so a log read queued next sees it. */
+    internal fun flushClearedFailuresNow() = flushClearedFailures(CLEARED_FAILURE_RETRIES)
+    private fun flushClearedFailures(retries: Int) {
+        if (ClearedFailureReports.pending() == 0) return
+        val ticket = captureSecurityLogTicket()
+        if (ticket == null || ticket.hidden) {
+            if (retries > 0) accountHandler.postDelayed({ flushClearedFailures(retries - 1) }, 250)
+            return
+        }
+        val count = ClearedFailureReports.take()
+        // The worker's currency check reads this ticket later, so it is not cleared here.
+        WalletSecurityLog.forApp(this).record(ticket, SecurityEventKind.FAILED_UNLOCK, count,
+            failed = { ClearedFailureReports.restore(count) }) { securityLogWorkerCurrent(ticket) }
+    }
     internal fun securityLogOneTimeAddressVerification(): Boolean? =
         runCatching { oneTimeVerification.read() }.getOrNull()
     internal fun securityLogAutoLockDelay(): Int? =
@@ -4207,6 +4256,7 @@ open class MainActivity : FlutterActivity() {
         .joinToString("") { "%02x".format(it) }
 
     private companion object {
+        const val CLEARED_FAILURE_RETRIES = 20
         val oneTimeVerificationProcessState = OneTimeAddressVerificationSettings.State()
         const val CHANNEL_NAME = "com.keplr.vizor.vault/native"
         const val CAMERA_CHANNEL_NAME = "com.keplr.vizor.vault/camera"

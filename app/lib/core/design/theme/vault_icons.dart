@@ -58,7 +58,6 @@ abstract final class VaultIcons {
   static const shield = IconData(0xf013, fontFamily: _symbols); // verified_user
 
   static const sign = IconData(0xe6d3, fontFamily: _symbols); // ink_pen
-  static const bluetooth = IconData(0xe1a7, fontFamily: _symbols);
   static const history = IconData(0xe889, fontFamily: _symbols);
   static const settings = IconData(0xe8b8, fontFamily: _symbols);
   static const lock = IconData(0xe897, fontFamily: _symbols);
