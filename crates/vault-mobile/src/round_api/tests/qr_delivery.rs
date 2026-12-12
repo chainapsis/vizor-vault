@@ -6,6 +6,9 @@ use vault_protocol::pq_transparent::PqTransparentRequest;
 #[path = "lifecycle.rs"]
 mod lifecycle;
 
+#[path = "prefix_replay.rs"]
+mod prefix_replay;
+
 #[derive(Clone, Copy)]
 enum PublicCase {
     Ordinary,
