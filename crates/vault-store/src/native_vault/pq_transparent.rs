@@ -13,7 +13,9 @@ use vault_protocol::{
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
 
-pub use vault_pq::{PqError, PqOutputKind, PqReview, PqReviewOutput, PqSpend};
+pub use vault_pq::{
+    PqAction, PqError, PqOutputKind, PqOutputRole, PqReview, PqReviewOutput, PqSpend,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum VaultPqError {

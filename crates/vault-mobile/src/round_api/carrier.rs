@@ -1,9 +1,8 @@
 //! The kinds of request one round owner can carry.
 //!
 //! A request is an ordinary signing round or one experimental post-quantum
-//! payment. The owner's scan, session, lease, lifetime, replay and cleanup are the
-//! same for both and never ask which one they hold. To native code a post-quantum
-//! request is a complete operation of one round with one member, a payment.
+//! request. They share scan, session, lease, lifetime, replay and cleanup.
+//! The post-quantum review has its own purpose in a single-round operation.
 
 use super::*;
 use crate::pq_transparent_api::{self, PqPrepared, PqSigned};

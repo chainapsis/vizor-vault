@@ -302,7 +302,7 @@ final class IOSSigningRoundReview {
           geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull,
           let purpose = review["purpose"] as? String,
           let content = review["content"] as? [String: Any],
-          Self.validContent(content, purpose: purpose, first: first, end: end)
+          Self.validContent(content, purpose: purpose, roundCount: roundCount, first: first, end: end)
     else { return nil }
     self.review = review
     self.binding = binding
@@ -350,7 +350,8 @@ final class IOSSigningRoundReview {
   /// it once; Dart receives no recipient, fee or amount arithmetic.
   var pinSigningDetail: [String: Any]? {
     if review["purpose"] as? String == "voting_delegation" { return ["kind": "vote"] }
-    guard review["purpose"] as? String == "payment",
+    guard let purpose = review["purpose"] as? String,
+          purpose == "payment" || purpose == "pq_transparent",
           let content = review["content"] as? [String: Any],
           let total = Self.uint(content["total_leaving_zat"], maximum: 2_100_000_000_000_000),
           let fee = Self.uint(content["fee_zat"], maximum: 2_100_000_000_000_000),
@@ -402,7 +403,16 @@ final class IOSSigningRoundReview {
     guard let value = integer(value), value >= 0, value <= maximum else { return nil }; return value
   }
 
-  private static func validContent(_ content: [String: Any], purpose: String, first: Int, end: Int) -> Bool {
+  private static func validContent(
+    _ content: [String: Any], purpose: String, roundCount: Int, first: Int, end: Int
+  ) -> Bool {
+    if purpose == "pq_transparent" {
+      return roundCount == 1 && first == 0 && end == 1 && Set(content.keys) == [
+        "network", "account_commitment", "expiry_height", "input_kind", "input_zat",
+        "action", "headline_zat", "recipient_count", "fee_zat", "fee_above_standard",
+        "change_index_unusual", "total_leaving_zat", "kept_zat", "outputs",
+      ] && uint(content["fee_zat"]) != nil && uint(content["total_leaving_zat"]) != nil
+    }
     let memberFields: Set<String> = purpose == "payment"
       ? ["global_ordinal", "change_index_unusual", "review"]
       : ["global_ordinal", "review"]

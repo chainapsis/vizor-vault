@@ -134,6 +134,24 @@ pub enum PqOutputKind {
     Shielded = 4,
 }
 
+/// What the user approves. Moving between two of our PQ keys also reads as MoveIn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PqAction {
+    Send,
+    MoveIn,
+    MoveOut,
+    Shielding,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PqOutputRole {
+    Recipient,
+    /// The host claims ownership. Only signing can prove it.
+    ClaimedChange,
+    /// Review proved ownership using the viewing identity.
+    VerifiedReturn,
+}
+
 /// One output, described only by what the transaction itself commits to.
 pub struct PqReviewOutput {
     kind: PqOutputKind,
@@ -163,13 +181,30 @@ impl PqReviewOutput {
         self.claimed_change
     }
 
-    /// Whether the account keeps the output: proven, or claimed as above.
+    pub const fn role(&self) -> PqOutputRole {
+        if self.claimed_change {
+            PqOutputRole::ClaimedChange
+        } else {
+            match self.kind {
+                PqOutputKind::TransparentChange | PqOutputKind::Shielded => {
+                    PqOutputRole::VerifiedReturn
+                }
+                PqOutputKind::Transparent | PqOutputKind::PqTransparent => PqOutputRole::Recipient,
+            }
+        }
+    }
+
     pub const fn stays_in_account(&self) -> bool {
-        self.claimed_change
-            || matches!(
-                self.kind,
-                PqOutputKind::TransparentChange | PqOutputKind::Shielded
-            )
+        !matches!(self.role(), PqOutputRole::Recipient)
+    }
+
+    /// Whether the headline counts this output and shows it first.
+    pub fn in_headline(&self, action: PqAction) -> bool {
+        match action {
+            PqAction::Send => self.role() == PqOutputRole::Recipient,
+            PqAction::MoveIn => self.role() == PqOutputRole::ClaimedChange,
+            PqAction::MoveOut | PqAction::Shielding => self.role() == PqOutputRole::VerifiedReturn,
+        }
     }
 }
 
@@ -208,6 +243,59 @@ impl PqReview {
     /// Every output in transaction order, change included.
     pub fn outputs(&self) -> &[PqReviewOutput] {
         &self.outputs
+    }
+
+    pub fn recipient_count(&self) -> usize {
+        self.outputs
+            .iter()
+            .filter(|output| !output.stays_in_account())
+            .count()
+    }
+
+    pub fn action(&self) -> PqAction {
+        if self.recipient_count() != 0 {
+            PqAction::Send
+        } else if matches!(self.spend, PqSpend::MoveIn { .. }) {
+            PqAction::MoveIn
+        } else if self
+            .outputs
+            .iter()
+            .any(|output| output.kind == PqOutputKind::TransparentChange)
+        {
+            PqAction::MoveOut
+        } else if self
+            .outputs
+            .iter()
+            .any(|output| output.kind == PqOutputKind::Shielded)
+        {
+            PqAction::Shielding
+        } else {
+            PqAction::MoveIn
+        }
+    }
+
+    // Review subtracts each output from the input with checked_sub before
+    // constructing PqReview. Every subset sum is bounded by input_value.
+    pub fn headline_value(&self) -> u64 {
+        let action = self.action();
+        self.outputs
+            .iter()
+            .filter(|output| output.in_headline(action))
+            .map(PqReviewOutput::value)
+            .sum()
+    }
+
+    pub fn kept_value(&self) -> u64 {
+        self.outputs
+            .iter()
+            .filter(|output| output.stays_in_account())
+            .map(PqReviewOutput::value)
+            .sum()
+    }
+
+    /// Fees and recipients leave the account, including when it pays only a fee.
+    pub fn total_leaving(&self) -> u64 {
+        self.input_value - self.kept_value()
     }
 
     /// The spent value less every output.
