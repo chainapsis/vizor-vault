@@ -3992,7 +3992,7 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
             SessionState::Idle
         ));
         assert_eq!(
-            conceal_request(&request_retire),
+            conceal_request(request_retire),
             Err(VaultNativeStatus::InvalidHandle)
         );
         terminal_cancel(first.terminal_cancel()).unwrap();

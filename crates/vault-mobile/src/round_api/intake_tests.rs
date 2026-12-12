@@ -352,14 +352,14 @@ fn later_request(rounds: &IndependentRounds) -> SigningRoundRequest {
 }
 
 pub(super) fn feed(scan: &RoundScanHandle, request: &SigningRoundRequest) {
-    let _ = feed_ready(&scan, request);
+    let _ = feed_ready(scan, request);
 }
 
 fn feed_ready(scan: &RoundScanHandle, request: &SigningRoundRequest) -> RoundScanFrameResult {
     let fragments = fragments(request);
     let mut ready = None;
     for (index, fragment) in fragments.iter().enumerate() {
-        let result = scan_frame(&scan, fragment).unwrap();
+        let result = scan_frame(scan, fragment).unwrap();
         if index + 1 == fragments.len() {
             assert!(matches!(
                 result.status,
@@ -1385,7 +1385,7 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
     assert_eq!(promoted.terminal_cancel(), terminal);
     assert_ne!(promoted.request_retire(), old_retire);
     assert_eq!(
-        conceal_request(&old_retire),
+        conceal_request(old_retire),
         Err(VaultNativeStatus::InvalidHandle)
     );
     assert!(redisplay(&old_response).is_err());
@@ -2217,7 +2217,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
     };
     assert_ne!(promoted.terminal_cancel(), old_terminal);
     assert_eq!(
-        conceal_request(&old_retire),
+        conceal_request(old_retire),
         Err(VaultNativeStatus::InvalidHandle)
     );
     assert!(redisplay(&old_response).is_err());
