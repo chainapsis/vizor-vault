@@ -68,6 +68,8 @@ void main() {
               'phase': 'response',
               'displayId': sharedSpendFixtureDisplayId,
               'frameCount': 1,
+              'coarserFrameCounts': <int>[],
+              'repairFrameCount': 0,
               'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'sharedSpendResponseFrame' => {
@@ -464,6 +466,8 @@ Future<Object?> _sharedReply(
       'phase': 'response',
       'displayId': sharedSpendFixtureDisplayId,
       'frameCount': 1,
+      'coarserFrameCounts': <int>[],
+      'repairFrameCount': 0,
       'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     },
     'sharedSpendResponseFrame' => {

@@ -265,7 +265,7 @@ final class SharedSpendTests: XCTestCase {
 
   private func roundFrameEnvelope(
     roundIndex: Int = 0, frameCount: Int = 1, maxSide: Int = 21,
-    canonicalBytes: Int = 1
+    canonicalBytes: Int = 1, coarserFrameCounts: [Int] = [], repairFrameCount: Int = 0
   ) -> [String: Any] {
     let digest = String(repeating: "ab", count: 32)
     return [
@@ -274,6 +274,7 @@ final class SharedSpendTests: XCTestCase {
       "aggregateReviewHash": String(repeating: "07", count: 32), "acceptedPrefixDigest": digest,
       "itemCount": 1, "canonicalBytes": canonicalBytes,
       "frameCount": frameCount, "maxSide": maxSide,
+      "coarserFrameCounts": coarserFrameCounts, "repairFrameCount": repairFrameCount,
     ]
   }
 
@@ -321,7 +322,7 @@ final class SharedSpendTests: XCTestCase {
 
   func testSigningRoundMetadataRejectsOldFramesAndEveryMalformedGeometryField() {
     let exact = roundFrameEnvelope()
-    XCTAssertEqual(exact.count, 12)
+    XCTAssertEqual(exact.count, 14)
     for key in exact.keys { var value = exact; value.removeValue(forKey: key); XCTAssertNil(parseRoundFrames(value), key) }
     for (key, bad): (String, Any) in [
       ("ok", 1), ("kind", "signingResponse"), ("protocolVersion", true),
@@ -414,10 +415,9 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testSigningRoundIndexedCFrameChecksASCIIShapeLifetimeAndDisposesOnce() {
-    var envelope=roundFrameEnvelope();envelope["frameCount"]=32;envelope["maxSide"]=117
-    envelope["canonicalBytes"] = 12_800
-    let metadata=parseRoundFrames(envelope)!.identity
-    XCTAssertEqual(metadata.coarserFrameCounts, [64, 128])
+    // A 12,800-byte round: 22 frames, cycles of 64 and 128, then 63 slots of repair tail.
+    let metadata=parseRoundFrames(roundFrameEnvelope(frameCount:22,maxSide:117,canonicalBytes:12_800,
+      coarserFrameCounts:[64,128],repairFrameCount:63))!.identity
     func check(
       _ index:Int, mutate:(inout VaultRoundFrameResult)->Void = {_ in},
       lifetime: IOSQrLifetime = .timed(deadline: 103), expect:IOSVaultFailure?=nil
@@ -425,7 +425,7 @@ final class SharedSpendTests: XCTestCase {
       let bytes=UnsafeMutablePointer<UInt8>.allocate(capacity:117*117)
       bytes.initialize(repeating:0x31,count:117*117)
       var native=VaultRoundFrameResult(status:0,modules:VaultMobileBuffer(data:bytes,len:117*117),
-        index:UInt32(index),frame_count:32,side:117,lifetime_kind:1,remaining_ms:5000)
+        index:UInt32(index),frame_count:22,side:117,lifetime_kind:1,remaining_ms:5000)
       mutate(&native)
       var frees=0
       let buffer=IOSSigningRoundFrameBuffer(native,free:{owned in
@@ -442,20 +442,19 @@ final class SharedSpendTests: XCTestCase {
       buffer.close();buffer.close();XCTAssertEqual(frees,1)
       XCTAssertEqual(buffer.copy(index:index,metadata:metadata,lifetime:.untimed,now:100).failure,.native)
     }
-    for index in [0,15,31] {check(index)}
-    check(32,expect:.native)
-    check(32,mutate:{$0.frame_count=64})
-    check(95,mutate:{$0.frame_count=64})
-    check(96,mutate:{$0.frame_count=128})
-    check(223,mutate:{$0.frame_count=128})
-    check(224,mutate:{$0.frame_count=128},expect:.native)
+    for index in [0,11,21] {check(index)}
+    check(22,expect:.native)
+    check(22,mutate:{$0.frame_count=64})
+    check(85,mutate:{$0.frame_count=64})
+    check(86,mutate:{$0.frame_count=128})
+    check(213,mutate:{$0.frame_count=128})
+    check(214,mutate:{$0.frame_count=128},expect:.native)
     // The primary playback's repair tail comes last.
-    XCTAssertEqual(metadata.repairFrameCount, 40)
-    check(224)
-    check(263)
-    check(264,expect:.native)
+    check(214)
+    check(276)
+    check(277,expect:.native)
     check(0,mutate:{$0.index=1},expect:.native)
-    check(0,mutate:{$0.frame_count=31},expect:.native)
+    check(0,mutate:{$0.frame_count=21},expect:.native)
     check(0,mutate:{$0.side=113},expect:.native)
     check(0,mutate:{$0.side=121},expect:.native)
     check(0,mutate:{$0.modules.len-=1},expect:.native)
@@ -471,35 +470,79 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  func testSigningRoundRepairTailFillsOneReceiversUniqueFragmentsLikeTheNativeDisplay() {
-    // Vectors shared with the Rust display: canonical bytes, frame count, coarser cycles,
-    // repair tail and the first slot past it.
-    for (bytes, count, coarser, repair) in [
-      (7_890, 14, [40, 79], 246), (12_800, 22, [64, 128], 63),
-      (15_707, 27, [79], 200), (23_524, 40, [118], 114), (24_000, 40, [120], 114),
-      (7_266, 13, [37, 73], 266), (600, 1, [3, 6], 0),
-    ] {
-      let shape = roundFrames(frameCount: count, maxSide: 117, canonicalBytes: bytes).identity
-      XCTAssertEqual(shape.coarserFrameCounts, coarser)
-      XCTAssertEqual(shape.repairFrameCount, repair)
-      let start = count + coarser.reduce(0, +)
-      if repair > 0 {
-        XCTAssertEqual(shape.countForSlot(start), count)
-        XCTAssertEqual(shape.countForSlot(start + repair - 1), count)
+  /// The schedules Rust's metadata gives (fixtures/mobile/response-schedules.json).
+  private func responseSchedules() throws -> [[String: Any]] {
+    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "response-schedules", withExtension: "json"))
+    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    return try XCTUnwrap(root["cases"] as? [[String: Any]])
+  }
+
+  func testSigningRoundSlotLookupsFollowTheScheduleRustSends() throws {
+    let cases = try responseSchedules()
+    XCTAssertFalse(cases.isEmpty)
+    for shape in cases {
+      let bytes = try XCTUnwrap(shape["canonicalBytes"] as? Int)
+      var envelope = roundFrameEnvelope(
+        frameCount: try XCTUnwrap(shape["frameCount"] as? Int), maxSide: 117, canonicalBytes: bytes)
+      envelope["coarserFrameCounts"] = shape["coarserFrameCounts"]
+      envelope["repairFrameCount"] = shape["repairFrameCount"]
+      let metadata = try XCTUnwrap(parseRoundFrames(envelope), "\(bytes) bytes").identity
+      let starts = try XCTUnwrap(shape["starts"] as? [[Any]])
+      let slots = try XCTUnwrap(shape["slotCount"] as? Int)
+      for (part, start) in starts.enumerated() {
+        let first = try XCTUnwrap(start[0] as? Int), count = try XCTUnwrap(start[1] as? Int)
+        let primary = try XCTUnwrap(start[2] as? Bool)
+        let end = part + 1 < starts.count ? try XCTUnwrap(starts[part + 1][0] as? Int) : slots
+        for index in [first, end - 1] {
+          XCTAssertEqual(metadata.countForSlot(index), count, "\(bytes) bytes, slot \(index)")
+          XCTAssertEqual(metadata.isPrimarySlot(index), primary, "\(bytes) bytes, slot \(index)")
+        }
       }
-      XCTAssertNil(shape.countForSlot(start + repair))
+      XCTAssertNil(metadata.countForSlot(slots))
+      XCTAssertNil(metadata.countForSlot(-1))
       // Flutter requests every slot of the schedule; the request parser admits each one.
-      let last = start + repair - 1
       let request: [String: Any] = [
         "version": 1, "id": String(repeating: "a", count: 64),
-        "displayId": String(repeating: "b", count: 64), "index": last,
+        "displayId": String(repeating: "b", count: 64), "index": slots - 1,
       ]
-      XCTAssertEqual(IOSSigningRoundRequest.frame(request)?.index, last, "\(bytes) bytes")
+      XCTAssertEqual(IOSSigningRoundRequest.frame(request)?.index, slots - 1, "\(bytes) bytes")
     }
   }
 
+  func testSigningRoundScheduleOutsideTheTransportLimitsIsRefused() {
+    // 12 frames with cycles of 20 and 40 leave 184 of a receiver's 256 unique fragments,
+    // and a repair tail shows at most two slots for each.
+    var limit = roundFrameEnvelope(frameCount: 12, maxSide: 117, canonicalBytes: 4000)
+    limit["coarserFrameCounts"] = [20, 40]
+    limit["repairFrameCount"] = 368
+    XCTAssertEqual(parseRoundFrames(limit)?.identity.repairFrameCount, 368)
+    for (key, bad) in [
+      ("coarserFrameCounts", [12] as Any), ("coarserFrameCounts", [40, 20]), ("coarserFrameCounts", [20, 129]),
+      ("coarserFrameCounts", [20, 40, 80]), ("coarserFrameCounts", [20, "40"] as [Any]),
+      // Cycles that leave no unique fragments, so no repair tail fits at all.
+      ("coarserFrameCounts", [127, 128]),
+      ("coarserFrameCounts", NSNull()), ("repairFrameCount", -1), ("repairFrameCount", 369),
+      ("repairFrameCount", NSNull()), ("repairFrameCount", 1.5),
+    ] {
+      var value = limit
+      value[key] = bad
+      XCTAssertNil(parseRoundFrames(value), "\(key): \(bad)")
+    }
+    // Each cycle passes on its own, but past 256 frames in all the cycles exceed what a
+    // receiver admits: refused, even with no repair tail. Exactly 256 leaves no tail.
+    func cycles(_ coarser: [Int]) -> IOSSigningRoundMetadata? {
+      parseRoundFrames(roundFrameEnvelope(frameCount: 40, maxSide: 117, canonicalBytes: 24_000,
+        coarserFrameCounts: coarser, repairFrameCount: 0))
+    }
+    XCTAssertNotNil(cycles([100, 116]))
+    XCTAssertNil(cycles([100, 117]))
+    XCTAssertNil(cycles([100, 128]))
+  }
+
   func testSigningRoundRepairFramesAreBoundedByThePrimarySide() {
-    let metadata = roundFrames(frameCount: 14, maxSide: 101, canonicalBytes: 7_890).identity
+    let metadata = parseRoundFrames(roundFrameEnvelope(frameCount: 14, maxSide: 101, canonicalBytes: 7_890,
+      coarserFrameCounts: [40, 79], repairFrameCount: 246))!.identity
     func copy(_ index: Int, count: Int, side: Int) -> IOSVaultFailure? {
       let length = side * side
       let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: length)

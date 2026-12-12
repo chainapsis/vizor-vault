@@ -235,6 +235,8 @@ enum IOSSigningRoundLimits {
   static let maximumSide = 117
   /// Unique fragments that one receiver admits, which every frame of a response display fits.
   static let responseUniqueFragments = 256
+  /// Frames of one cycle, the transport's fragment cap.
+  static let maximumCycleFrames = 128
 }
 
 /// Native lifecycle owner for one schema-2 transaction. Protected reads are
@@ -531,31 +533,10 @@ final class IOSSigningRoundMetadata {
     let canonicalBytes: Int
     let frameCount: Int
     let maxSide: Int
-
-    var coarserFrameCounts: [Int] {
-      var counts: [Int] = []
-      var previous = frameCount
-      for pieceSize in [200, 100] {
-        let count = (canonicalBytes + pieceSize - 1) / pieceSize
-        if count > 128 { break }
-        if count > previous {
-          counts.append(count)
-          previous = count
-        }
-      }
-      return counts
-    }
-
-    /// Slots after the cycles where the primary playback continues: one primary frame in every
-    /// max(2, round(frameCount / 7)), with repair frames between them, up to the unique
-    /// fragments that the cycles leave. The native display defines the same tail.
-    var repairFrameCount: Int {
-      let budget = IOSSigningRoundLimits.responseUniqueFragments - frameCount
-        - coarserFrameCounts.reduce(0, +)
-      guard frameCount > 1, budget > 0 else { return 0 }
-      let interval = max(2, (2 * frameCount + 7) / 14)
-      return budget / (interval - 1) * interval
-    }
+    /// Rust's schedule: the coarser cycles after the primary one, then the primary playback's
+    /// repair tail.
+    let coarserFrameCounts: [Int]
+    let repairFrameCount: Int
 
     func countForSlot(_ index: Int) -> Int? {
       guard index >= 0 else { return nil }
@@ -577,6 +558,7 @@ final class IOSSigningRoundMetadata {
   private static let fields: Set<String> = [
     "ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
     "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "canonicalBytes", "frameCount", "maxSide",
+    "coarserFrameCounts", "repairFrameCount",
   ]
   let identity: Identity
   private(set) var isClosed = false
@@ -600,12 +582,20 @@ final class IOSSigningRoundMetadata {
           (1...IOSSigningRoundLimits.maximumMembers).contains(items),
           let bytes = Self.integer(value["canonicalBytes"]), (1...70 * 1024).contains(bytes),
           let count = Self.integer(value["frameCount"]), (1...IOSSigningRoundLimits.maximumFrames).contains(count),
-          let side = Self.integer(value["maxSide"]), (21...IOSSigningRoundLimits.maximumSide).contains(side), side % 4 == 1
+          let side = Self.integer(value["maxSide"]), (21...IOSSigningRoundLimits.maximumSide).contains(side), side % 4 == 1,
+          let coarser = Self.schedule(value["coarserFrameCounts"], after: count),
+          let repair = Self.integer(value["repairFrameCount"]),
+          // A repair tail shows at most two slots for each unique fragment the cycles leave,
+          // and cycles that leave none are refused. No range is built from the sum, which
+          // would trap when it exceeds the budget.
+          case let budget = IOSSigningRoundLimits.responseUniqueFragments - count - coarser.reduce(0, +),
+          budget >= 0, repair >= 0, repair <= 2 * budget
     else { return nil }
     identity = Identity(operationId: value["operationId"] as! String, roundIndex: round,
       roundDigest: value["roundDigest"] as! String, aggregateReviewHash: value["aggregateReviewHash"] as! String,
       acceptedPrefixDigest: value["acceptedPrefixDigest"] as! String, itemCount: items,
-      canonicalBytes: bytes, frameCount: count, maxSide: side)
+      canonicalBytes: bytes, frameCount: count, maxSide: side,
+      coarserFrameCounts: coarser, repairFrameCount: repair)
   }
 
   func matches(_ review: IOSSigningRoundReview) -> Bool {
@@ -626,6 +616,21 @@ final class IOSSigningRoundMetadata {
     guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
       !["f", "d"].contains(String(cString: value.objCType)) else { return nil }
     return Int(value.stringValue)
+  }
+
+  /// Rust derives the schedule; this only bounds it. Each coarser cycle is longer than the one
+  /// before and within the fragment cap.
+  private static func schedule(_ value: Any?, after frameCount: Int) -> [Int]? {
+    guard let raw = value as? [Any], raw.count <= 2 else { return nil }
+    var previous = frameCount
+    var counts: [Int] = []
+    for item in raw {
+      guard let count = integer(item), count > previous,
+        count <= IOSSigningRoundLimits.maximumCycleFrames else { return nil }
+      counts.append(count)
+      previous = count
+    }
+    return counts
   }
 }
 
@@ -1843,7 +1848,8 @@ final class IOSSigningRoundCoordinator {
     var value: [String: Any] = [
       "version": 1, "id": current.id, "phase": "response",
       "displayId": displayId, "frameCount": metadata.frameCount,
-      "coarserFrameCounts": metadata.coarserFrameCounts, "lifetime": channelLifetime,
+      "coarserFrameCounts": metadata.coarserFrameCounts, "repairFrameCount": metadata.repairFrameCount,
+      "lifetime": channelLifetime,
     ]
     if let outcome { value["outcome"] = outcome }
     return value
