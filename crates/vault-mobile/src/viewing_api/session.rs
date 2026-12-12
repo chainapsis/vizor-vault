@@ -365,6 +365,10 @@ fn retire_failed_lock(id: Option<u64>) {
         }
         Err(_) => {
             // The poisoned Gate erased itself; finish the remaining owners.
+            // Native setup still needs its exact retirement and end receipt.
+            cleanup_lock()
+                .private_work
+                .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
             let _ = invalidate_viewing(None, true);
             crate::vault_api::reset_draft();
             None

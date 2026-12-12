@@ -37,14 +37,15 @@ void main() {
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
 
-  for (final (leave, lock, cancelFails) in [
-    (false, false, false),
-    (true, false, false),
-    (false, true, false),
-    (true, false, true),
+  for (final (leave, lock, cancelFails, transient) in [
+    (false, false, false, false),
+    (true, false, false, false),
+    (false, true, false, false),
+    (true, false, true, false),
+    (false, false, false, true),
   ]) {
     testWidgets(
-      'phrase authorization waits for cover release before borrowing; leave=$leave lock=$lock cancelFails=$cancelFails',
+      'phrase authorization waits for cover release before borrowing; leave=$leave lock=$lock cancelFails=$cancelFails transient=$transient',
       (tester) async {
         tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.resumed,
@@ -97,6 +98,21 @@ void main() {
         await tester.pump();
         expect(privacy.covered, isTrue);
         final readsWhileCovered = words.requests.length;
+        if (transient) {
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          privacy.setForeground(false);
+          await tester.pump();
+          expect(rig.phrase.cancellations, isEmpty);
+          expect(words.requests, isEmpty);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          privacy.setForeground(true);
+        }
         if (leave || lock) {
           if (leave) {
             await tester.pumpWidget(const SizedBox.shrink());
