@@ -315,11 +315,10 @@ trial-decrypt that scope's incoming Sapling notes and detect their spends.
 The account QR already discloses the full DFVK, so this is not an additional
 capability; the disclosure now occurs at every approved Sapling signing rather
 than only at pairing. A Sapling response QR needs the same viewing warning as
-the account QR. Its existing captured display-lifetime policy and concealment
-rules stay unchanged: untimed when automatic QR closing is OFF (the default),
-or the original 120-second request deadline when ON. Signing and protected
-access retain their separate finite budgets. This field introduces no timer
-extension or Sapling-specific lifetime override.
+the account QR. Like other response QRs, it stays open without a display
+timer until explicit exit, Lock, background, replacement or privacy revocation.
+The usual concealment and cleanup rules apply. Protected reads,
+authentication and signing keep their separate 120-second action cap.
 
 **Capacity.** With the native response's nine current fields, one entry adds
 exactly 70 canonical bytes; two add 138 (key 11, list and entry headers, scope
