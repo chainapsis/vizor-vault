@@ -3,6 +3,14 @@ package com.keplr.vizor.vault
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.ByteBuffer
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
+import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.IntInsnNode
+import org.objectweb.asm.tree.MethodInsnNode
+import org.objectweb.asm.tree.MethodNode
+import org.objectweb.asm.tree.VarInsnNode
 
 internal class RoundScheduler : VaultScheduler {
     private val mainThread = Thread.currentThread()
@@ -175,6 +183,96 @@ internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedS
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
 class SigningRoundAdapterTest {
+    // The fake sees JNI packets, not copies made after JNI returns. Check the
+    // compiled ownership/copy boundary too; inspecting only packets misses leaks.
+    private fun adapterClasses(): List<ClassNode> {
+        val prefix = AndroidSigningRoundAdapter::class.java.name.replace('.', '/')
+        val seen = mutableMapOf<String, ClassNode>()
+        fun read(name: String) {
+            if (name in seen) return
+            val stream = AndroidSigningRoundAdapter::class.java.getResourceAsStream("/$name.class")
+            checkNotNull(stream) { "Missing compiled round adapter class" }
+            val node = ClassNode()
+            stream.use { ClassReader(it).accept(node, 0) }
+            seen[name] = node
+            node.innerClasses.filter { it.name.startsWith("$prefix\$") }.forEach { read(it.name) }
+        }
+        read(prefix)
+        return seen.values.toList()
+    }
+
+    private fun MethodNode.calls() = instructions.toArray().filterIsInstance<MethodInsnNode>()
+
+    @Test fun approvalDoesNotCopyALeaseBeforeValidatingItsActionDeadline() {
+        val methods = adapterClasses().flatMap { it.methods }
+        val approval = methods.single { method -> method.calls().any { it.name.startsWith("protectedActionDeadline") } }
+        val instructions = approval.instructions.toArray().toList()
+        val deadline = instructions.indexOfFirst { it is MethodInsnNode && it.name.startsWith("protectedActionDeadline") }
+        val copies = instructions.withIndex().filter {
+            it.value is MethodInsnNode && (it.value as MethodInsnNode).name == "copyOfRange" &&
+                (it.value as MethodInsnNode).desc.startsWith("([B")
+        }
+        assertEquals("one lease copy after successful validation", 1, copies.size)
+        assertTrue("an invalid or expired approval must not allocate a lease copy", copies.single().index > deadline)
+    }
+
+    @Test fun pairValidationDoesNotAllocateTokenSlices() {
+        val validator = adapterClasses().flatMap { it.methods }.single { it.name == "requirePair" }
+        assertFalse("validation must borrow both pair halves", validator.calls().any {
+            it.name.startsWith("copyOf") && it.desc.startsWith("([B")
+        })
+        assertFalse("validation must not allocate a token buffer", validator.instructions.toArray().any {
+            it.opcode == Opcodes.NEWARRAY || it.opcode == Opcodes.ANEWARRAY
+        })
+    }
+
+    @Test fun replayHandlesHaveCleanupOnNormalAndExceptionalExits() {
+        val classes = adapterClasses()
+        val parser = classes.flatMap { it.methods }.single { method -> method.calls().any {
+            it.owner.endsWith("/SigningRoundNative") && it.name == "review"
+        } }
+        val cleanup = parser.calls().filter { it.name == "eraseUnclaimed" }
+        assertTrue("normal and exception exits must retire the pending owner", cleanup.size >= 2)
+        assertTrue("the pending owner must also run on a parser exception", parser.tryCatchBlocks.any { handler ->
+            handler.type == null && generateSequence(handler.handler.next) { it.next }
+                .takeWhile { it.opcode != Opcodes.ATHROW }
+                .any { it is MethodInsnNode && it.name == "eraseUnclaimed" }
+        })
+        val owner = classes.single { it.name == cleanup.first().owner }
+        val erase = owner.methods.single { it.name == "eraseUnclaimed" }
+        // The replay pair is always unclaimed, even when its comparison fails.
+        val pairField = erase.instructions.toArray().indexOfLast {
+            it is org.objectweb.asm.tree.FieldInsnNode && it.name == "pair"
+        }
+        assertTrue("cleanup must reach the actual replay pair", pairField >= 0)
+        assertTrue(erase.instructions.toArray().drop(pairField).any {
+            it is MethodInsnNode && it.name.startsWith("fill") && it.desc.startsWith("([B")
+        })
+    }
+
+    @Test fun rejectedResponsePairHasCleanupOnNormalAndExceptionalExits() {
+        val parser = adapterClasses().flatMap { it.methods }.single { method -> method.calls().any {
+            it.owner.endsWith("AndroidSigningRoundAdapter\$Response") && it.name == "<init>"
+        } }
+        val instructions = parser.instructions.toArray().filter { it.opcode >= 0 }
+        val pairAllocation = instructions.indices.singleOrNull { index ->
+            val prior = instructions.getOrNull(index - 1)
+            instructions[index].opcode == Opcodes.NEWARRAY && prior is IntInsnNode && prior.operand == 64
+        }
+        assertNotNull("the response parser needs an owned pair before validation", pairAllocation)
+        val stored = instructions[pairAllocation!! + 1] as VarInsnNode
+        assertEquals(Opcodes.ASTORE, stored.opcode)
+        val clears = instructions.indices.count { index ->
+            val call = instructions[index] as? MethodInsnNode
+            if (call == null || !call.name.startsWith("fill") || !call.desc.startsWith("([B")) false
+            else {
+                val argument = instructions.getOrNull(index - Type.getArgumentTypes(call.desc).size)
+                argument is VarInsnNode && argument.opcode == Opcodes.ALOAD && argument.`var` == stored.`var`
+            }
+        }
+        assertTrue("both finally paths must clear the extracted pair, not only the JNI packet", clears >= 2)
+    }
+
     @Test fun transientInactivityClosesFrameIntakeWithoutRetiringTheScanningStage() {
         val f = Fixture()
         f.native.frameState = 1
