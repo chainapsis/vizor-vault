@@ -108,6 +108,8 @@ internal object E2ECameraPaymentReview {
 internal data class E2ECameraTextNode(
     val label: String, val left: Int, val top: Int, val right: Int, val bottom: Int,
     val visible: Boolean = true,
+    val identity: Int = 0,
+    val parentIdentity: Int = 0,
 )
 
 internal enum class E2ECameraPaymentSection(val heading: String?) {
@@ -124,8 +126,8 @@ internal object E2ECameraPaymentSemantics {
         groups: List<List<E2ECameraTextNode>>, section: E2ECameraPaymentSection,
     ): List<E2ECameraTextNode>? {
         val headings = E2ECameraPaymentSection.entries.mapNotNull { it.heading }
-        // This non-lazy Flutter details page exposes its complete ordered child
-        // list, including offscreen headings. Missing/duplicate context fails closed.
+        // The traversal assembles this ordered list across overlapping Android
+        // observations. Missing or duplicate section context fails closed.
         if (headings.any { heading -> groups.sumOf { siblings -> siblings.count { it.label == heading } } != 1 }) return null
         val content = groups.singleOrNull { siblings -> headings.all { heading -> siblings.any { it.label == heading } } }
             ?: return null
@@ -156,15 +158,25 @@ internal object E2ECameraPaymentSemantics {
         return rows.count { it.label == expected } == 1 && rows.single { it.label == expected }.visible
     }
 
-    fun hasPoolFlow(groups: List<List<E2ECameraTextNode>>, from: String, to: String): Boolean {
+    fun hasCompleteSections(groups: List<List<E2ECameraTextNode>>): Boolean =
+        sectionNodes(groups, E2ECameraPaymentSection.IDENTITY) != null
+
+    fun poolGeometry(triple: List<E2ECameraTextNode>): Boolean {
+        val (input, arrow, output) = triple
+        return arrow.label == "To" && input.visible && arrow.visible && output.visible &&
+            input.left < input.right && arrow.left < arrow.right && output.left < output.right &&
+            input.right <= arrow.left && arrow.right <= output.left &&
+            maxOf(input.top, arrow.top, output.top) < minOf(input.bottom, arrow.bottom, output.bottom)
+    }
+
+    fun hasPoolFlow(
+        groups: List<List<E2ECameraTextNode>>, from: String, to: String,
+        observedTogether: (List<E2ECameraTextNode>) -> Boolean = ::poolGeometry,
+    ): Boolean {
         val pools = sectionNodes(groups, E2ECameraPaymentSection.POOLS) ?: return false
         if (groups.sumOf { siblings -> siblings.count { it.label == "To" } } != 1) return false
-        return pools.windowed(3).count { (input, arrow, output) ->
-            input.label == from && arrow.label == "To" && output.label == to &&
-                input.visible && arrow.visible && output.visible &&
-                input.left < input.right && arrow.left < arrow.right && output.left < output.right &&
-                input.right <= arrow.left && arrow.right <= output.left &&
-                maxOf(input.top, arrow.top, output.top) < minOf(input.bottom, arrow.bottom, output.bottom)
+        return pools.windowed(3).count { triple ->
+            triple[0].label == from && triple[1].label == "To" && triple[2].label == to && observedTogether(triple)
         } == 1
     }
 }

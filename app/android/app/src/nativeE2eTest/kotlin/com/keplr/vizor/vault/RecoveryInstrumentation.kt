@@ -5576,6 +5576,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!cameraXEvidence.getBoolean("previewBound"))
             check(!cameraXEvidence.getBoolean("analysisBound"))
             check(cameraXEvidence.getInt("hostChildCount") == 0)
+            var cameraDetails: E2ECameraPaymentPage? = null
             E2ECameraPaymentReview.verify(cameraFixture, fixtureAmountUnit(), cameraSigningIdentity, object : E2ECameraPaymentUi {
                 override fun show(text: String) = revealFlutter(text)
                 override fun requireSend(amount: String) {
@@ -5585,12 +5586,13 @@ class RecoveryInstrumentation : Instrumentation() {
                     scrollFlutterToTop()
                     revealFlutter("Transaction details")
                     clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
+                    cameraDetails = collectCameraPaymentDetails()
                 }
                 override fun requireDetailRow(section: E2ECameraPaymentSection, role: String, value: String, address: String?) {
-                    revealCameraFacts { groups -> E2ECameraPaymentSemantics.hasRow(groups, section, role, value, address) }
+                    check(checkNotNull(cameraDetails).hasRow(section, role, value, address))
                 }
                 override fun requirePoolFlow(from: String, to: String) {
-                    revealCameraFacts { groups -> E2ECameraPaymentSemantics.hasPoolFlow(groups, from, to) }
+                    check(checkNotNull(cameraDetails).hasPoolFlow(from, to))
                 }
                 override fun backToReview() {
                     clickFlutter(FlutterControlId.ACTION_BACK)
@@ -6444,38 +6446,86 @@ class RecoveryInstrumentation : Instrumentation() {
         return visit(root)
     }
 
-    // Keep sibling boundaries and complete labels. Never join a subtree into a
-    // bag of lines: that would accept values moved between separate detail rows.
-    // Retain offscreen labels so section context and competing roles cannot vanish
-    // while scrolling. The matcher separately requires its exact target to be visible.
-    private fun cameraTextGroups(): List<List<E2ECameraTextNode>> {
-        val root = uiAutomation.rootInActiveWindow ?: return emptyList()
+    private data class CameraPaymentObservation(
+        val groups: List<List<E2ECameraTextNode>>,
+        val forward: Set<Int>, val backward: Set<Int>,
+        val bounds: Map<Int, android.graphics.Rect>,
+    )
+
+    private fun cameraTextGroups(): List<List<E2ECameraTextNode>> =
+        cameraPaymentObservation(mutableMapOf()).groups
+
+    private fun cameraPaymentObservation(identities: MutableMap<AccessibilityNodeInfo, Int>): CameraPaymentObservation {
+        val root = uiAutomation.rootInActiveWindow ?: return CameraPaymentObservation(emptyList(), emptySet(), emptySet(), emptyMap())
         check(root.packageName?.toString() == targetContext.packageName)
+        // AccessibilityNodeInfo equality identifies the same window/virtual node,
+        // independent of text or changing bounds. Never deduplicate rows by label.
+        fun identity(node: AccessibilityNodeInfo): Int = identities.getOrPut(node) { identities.size + 1 }
         val groups = mutableListOf<List<E2ECameraTextNode>>()
+        val forward = mutableSetOf<Int>(); val backward = mutableSetOf<Int>()
+        val parentBounds = mutableMapOf<Int, android.graphics.Rect>()
         fun visit(parent: AccessibilityNodeInfo) {
+            val parentId = identity(parent)
+            parentBounds[parentId] = android.graphics.Rect().also(parent::getBoundsInScreen)
+            val actions = parent.actionList.map { it.id }.toSet()
+            if (AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions) forward += parentId
+            if (AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in actions) backward += parentId
             val children = (0 until parent.childCount).mapNotNull(parent::getChild)
             groups += children.map { node ->
-                val bounds = android.graphics.Rect()
-                node.getBoundsInScreen(bounds)
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                 E2ECameraTextNode(
                     node.contentDescription?.toString() ?: node.text?.toString().orEmpty(),
                     bounds.left, bounds.top, bounds.right, bounds.bottom, node.isVisibleToUser,
+                    identity(node), parentId,
                 )
             }
             children.forEach(::visit)
         }
         visit(root)
-        return groups
+        return CameraPaymentObservation(groups, forward, backward, parentBounds)
     }
 
-    private fun revealCameraFacts(matches: (List<List<E2ECameraTextNode>>) -> Boolean) {
-        stage = "Flutter camera payment detail facts"
-        repeat(40) {
-            if (matches(cameraTextGroups())) return
-            if (!scrollFlutterForward()) swipeFlutter(forward = true)
-            Thread.sleep(150)
+    private fun collectCameraPaymentDetails(): E2ECameraPaymentPage {
+        stage = "Flutter camera payment overlapping traversal"
+        scrollFlutterToTop()
+        Thread.sleep(300)
+        awaitFlutter("Signing with")
+        val identities = mutableMapOf<AccessibilityNodeInfo, Int>()
+        var observation = cameraPaymentObservation(identities)
+        val parentId = observation.groups.single { siblings ->
+            siblings.any { it.label.startsWith("Signing with\n") }
+        }.first().parentIdentity
+        val traversal = E2ECameraPaymentTraversal(parentId)
+        repeat(64) {
+            val atEnd = parentId !in observation.forward
+            traversal.observe(observation.groups, atStart = parentId !in observation.backward, atEnd = atEnd)
+            if (atEnd) return traversal.finish()
+            cameraPaymentScrollStep(checkNotNull(observation.bounds[parentId]))
+            Thread.sleep(250)
+            observation = cameraPaymentObservation(identities)
         }
-        error("Camera payment detail facts deadline exceeded")
+        error("Camera payment traversal did not reach the bottom")
+    }
+
+    private fun cameraPaymentScrollStep(bounds: android.graphics.Rect) {
+        check(!bounds.isEmpty)
+        val x = bounds.exactCenterX()
+        val start = bounds.top + bounds.height() * 0.58f
+        val end = bounds.top + bounds.height() * 0.50f
+        val downTime = SystemClock.uptimeMillis()
+        fun inject(action: Int, y: Float) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { check(uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+        }
+        inject(MotionEvent.ACTION_DOWN, start)
+        repeat(12) { step ->
+            Thread.sleep(25)
+            inject(MotionEvent.ACTION_MOVE, start + (end - start) * (step + 1) / 12f)
+        }
+        // Hold before release so a fling cannot skip the next overlap anchor.
+        Thread.sleep(200)
+        inject(MotionEvent.ACTION_UP, end)
     }
 
     private fun flutterSettingNode(label: String): AccessibilityNodeInfo? {

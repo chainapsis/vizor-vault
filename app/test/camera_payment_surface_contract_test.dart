@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -24,7 +28,13 @@ void main() {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       try {
-        final review = spendReviewFixture('ordinary');
+        final fields = spendReviewFields('ordinary');
+        final cameraFixture = jsonDecode(
+          File('../fixtures/native-vault/review.json').readAsStringSync(),
+        ) as Map<String, dynamic>;
+        // Keep the presentation fixture's expiry aligned with the actor's actual APK oracle.
+        fields['expiry_height'] = cameraFixture['expiry_height'];
+        final review = SpendReview.fromVerifiedFacts(fields);
         final recipient = review.outputs.singleWhere(
           (output) => output.role == SpendOutputRole.externalPayment,
         );
@@ -103,9 +113,118 @@ void main() {
           headings.map(entirePage.indexOf),
           orderedEquals(headings.map(entirePage.indexOf).toList()..sort()),
         );
+        // Mirror AccessibilityBridge's IS_HIDDEN skip before addChild, rather
+        // than treating Flutter's complete hidden-child list as an Android tree.
+        final identityRow = find.byWidgetPredicate(
+          (widget) => widget is DetailRow && widget.label == 'Signing with',
+        );
+        final content = tester.getSemantics(identityRow).parent!;
+        final scrollable = tester.state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(PaymentDetailsScreen),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        final position = scrollable.position;
+        final fullIds = <int>[];
+        content.visitChildren((node) {
+          if (node.label.isNotEmpty) fullIds.add(node.id + 1);
+          return true;
+        });
+        final projected = <Map<String, Object>>[];
+        final maxOffset = position.maxScrollExtent.ceil();
+        for (var offset = 0; offset <= maxOffset; offset++) {
+          position.jumpTo(offset.toDouble().clamp(0, position.maxScrollExtent));
+          await tester.pumpAndSettle();
+          expect(
+            content.getSemanticsData().hasAction(SemanticsAction.scrollDown),
+            position.pixels > position.minScrollExtent,
+          );
+          expect(
+            content.getSemanticsData().hasAction(SemanticsAction.scrollUp),
+            position.pixels < position.maxScrollExtent,
+          );
+          final nodes = <Map<String, Object>>[];
+          content.visitChildren((node) {
+            if (node.flagsCollection.isHidden || node.label.isEmpty) {
+              return true;
+            }
+            final rect = node.transform == null
+                ? node.rect
+                : MatrixUtils.transformRect(node.transform!, node.rect);
+            nodes.add({
+              'identity': node.id + 1,
+              'parentIdentity': content.id + 1,
+              'label': node.label,
+              'left': rect.left.round(),
+              'top': rect.top.round(),
+              'right': rect.right.round(),
+              'bottom': rect.bottom.round(),
+            });
+            return true;
+          });
+          projected.add({
+            'nodes': nodes,
+            'atStart': position.pixels == position.minScrollExtent,
+            'atEnd': position.pixels == position.maxScrollExtent,
+          });
+        }
+        expect(
+          projected.where((snapshot) {
+            final labels = (snapshot['nodes']! as List<Map<String, Object>>)
+                .map((node) => node['label']);
+            return headings.every(labels.contains);
+          }),
+          isEmpty,
+        );
+        final assembled = <int, String>{};
+        Set<int>? previousAnchors;
+        for (final snapshot in projected) {
+          final nodes = snapshot['nodes']! as List<Map<String, Object>>;
+          final anchors = nodes
+              .where(
+                (node) =>
+                    headings.contains(node['label']) ||
+                    (node['label']! as String).contains('\n'),
+              )
+              .map((node) => node['identity']! as int)
+              .toSet();
+          if (previousAnchors != null) {
+            expect(anchors.intersection(previousAnchors), isNotEmpty);
+          }
+          previousAnchors = anchors;
+          final order = nodes
+              .map((node) => fullIds.indexOf(node['identity']! as int))
+              .toList();
+          expect(order, orderedEquals(order.toList()..sort()));
+          for (final node in nodes) {
+            final id = node['identity']! as int;
+            final label = node['label']! as String;
+            if (assembled.containsKey(id)) expect(assembled[id], label);
+            assembled[id] = label;
+          }
+        }
+        expect(assembled.keys.toSet(), fullIds.toSet());
+        expect(fullIds.map((id) => assembled[id]), entirePage);
+        expect(projected.first['atStart'], isTrue);
+        expect(projected.last['atEnd'], isTrue);
+        final export = Platform.environment['VAULT_CAMERA_PROJECTION_PATH'];
+        if (export != null) {
+          File(export).writeAsStringSync(jsonEncode(projected));
+        }
+        // This log reports only counts from public synthetic widgets.
+        debugPrint(
+          'Android hidden-child projection: ${projected.length} observations, '
+          '${assembled.length} unique nodes, 0 complete single snapshots',
+        );
+        position.jumpTo(0);
+        await tester.pumpAndSettle();
+
         void expectInSection(String? section, String label) {
-          // Offscreen labels stay in this non-lazy details tree across scrolls.
-          // Android can retain section context without demanding a visible header.
+          // This full Flutter tree is only the layout reference. Android drops
+          // hidden children; its projected observations are exercised below.
           expect(detailLabels(), entirePage);
           final start = section == null ? 0 : entirePage.indexOf(section) + 1;
           final next = section == null ? 0 : headings.indexOf(section) + 1;

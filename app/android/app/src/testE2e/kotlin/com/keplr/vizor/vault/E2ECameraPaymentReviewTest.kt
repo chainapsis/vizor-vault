@@ -73,31 +73,51 @@ class E2ECameraPaymentReviewTest {
             add("Expiry"); add("Expires at block\n4,134,060")
             if (mutation in setOf("late-change", "missing-change", "duplicate-change")) add("Change\n0.0079 TAZ\n" + address(change))
             if (mutation == "conflicting-change-after") add("Change\n0.0079 TAZ\n" + address(recipient))
+            if (mutation == "distant-conflict") {
+                repeat(8) { add("Memo · Public fixture extra $it\nObserved") }
+                add("Change\n0.0079 TAZ\n" + address(recipient))
+            }
             if (mutation in setOf("late-pool", "duplicate-pool")) { add("Ironwood"); add("To"); add("Ironwood") }
         }
         private val summary = listOf(address(recipient), "Seal G1 synthetic external memo",
             "Tx fee", "0.0001 TAZ", "Total leaving", "0.0021 TAZ")
         var details = false
         var returned = false
+        private var page: E2ECameraPaymentPage? = null
         override fun show(text: String) {
             check((if (details) rows else summary).any { it == text || text in it.lines() })
         }
         override fun requireSend(amount: String) { check(amount == "0.002 TAZ") }
-        override fun openDetails() { details = true }
+        override fun openDetails() {
+            details = true
+            val traversal = E2ECameraPaymentTraversal(1)
+            val snapshots = androidProjectedSnapshots()
+            snapshots.forEachIndexed { index, groups -> traversal.observe(groups, index == 0, index == snapshots.lastIndex) }
+            page = traversal.finish()
+        }
         private fun groups(): List<List<E2ECameraTextNode>> = listOf(rows.mapIndexed { index, label ->
             // Real pool labels and arrow are adjacent siblings on one line.
             val arrow = rows.indices.firstOrNull { rows[it] == "To" && index in it - 1..it + 1 }
             val x = if (arrow == null) 0 else (index - arrow + 1) * 100
             val y = (arrow ?: index) * 100
-            E2ECameraTextNode(label, x, y, x + 80, y + 80)
+            E2ECameraTextNode(label, x, y, x + 80, y + 80, identity = index + 2, parentIdentity = 1)
         })
+        fun androidProjectedSnapshots(): List<List<List<E2ECameraTextNode>>> {
+            val nodes = groups().single()
+            val last = maxOf(0, nodes.size - 6)
+            val starts = (0..last step 2).toList().let { if (it.last() == last) it else it + last }
+            return starts.map { start ->
+                listOf(nodes.mapIndexed { index, node -> node.copy(visible = index in start until start + 6) }
+                    .filter { it.visible })
+            }
+        }
         override fun requireDetailRow(section: E2ECameraPaymentSection, role: String, value: String, address: String?) {
             check(details)
-            check(E2ECameraPaymentSemantics.hasRow(groups(), section, role, value, address))
+            check(checkNotNull(page).hasRow(section, role, value, address))
         }
         override fun requirePoolFlow(from: String, to: String) {
             check(details)
-            check(E2ECameraPaymentSemantics.hasPoolFlow(groups(), from, to))
+            check(checkNotNull(page).hasPoolFlow(from, to))
         }
         override fun backToReview() { returned = true; details = false }
     }
@@ -109,6 +129,9 @@ class E2ECameraPaymentReviewTest {
                 apk.getInputStream(checkNotNull(apk.getEntry("assets/$path")))
             }
             val ui = MutatedSurface(fixture, mutation)
+            if (mutation == "distant-conflict") assertTrue(ui.androidProjectedSnapshots().none { groups ->
+                groups.flatten().count { it.label.startsWith("Change\n") } > 1
+            })
             assertThrows(IllegalStateException::class.java) {
                 E2ECameraPaymentReview.verify(fixture, "TAZ", "Camera fixture vault\nVault ID A B C D", ui)
             }
@@ -124,6 +147,63 @@ class E2ECameraPaymentReviewTest {
             val ui = MutatedSurface(fixture, "none")
             E2ECameraPaymentReview.verify(fixture, "TAZ", "Camera fixture vault\nVault ID A B C D", ui)
             assertTrue(ui.returned)
+        }
+    }
+
+    @Test fun androidHiddenChildrenProjectionReachesSigningIdentityAcrossScrolls() {
+        ZipFile(checkNotNull(System.getProperty("vault.camera.targetApk"))).use { apk ->
+            val fixture = E2ECameraFixtures.read { path ->
+                apk.getInputStream(checkNotNull(apk.getEntry("assets/$path")))
+            }
+            val snapshots = MutatedSurface(fixture, "none").androidProjectedSnapshots()
+            assertTrue(snapshots.size > 1)
+            // AccessibilityBridge drops hidden children; no snapshot has all headings.
+            assertTrue(snapshots.none { groups -> listOf("Pools", "Inputs", "Outputs", "Expiry").all { heading ->
+                groups.flatten().any { it.label == heading }
+            } })
+            assertTrue(snapshots.none {
+                E2ECameraPaymentSemantics.hasRow(it, E2ECameraPaymentSection.IDENTITY,
+                    "Signing with", "Camera fixture vault\nVault ID A B C D")
+            })
+            fun checkTraversal(frames: List<Triple<List<List<E2ECameraTextNode>>, Boolean, Boolean>>) {
+                val traversal = E2ECameraPaymentTraversal(frames.first().first.single().first().parentIdentity)
+                frames.forEach { (groups, start, end) -> traversal.observe(groups, start, end) }
+                val page = traversal.finish()
+                assertEquals(frames.flatMap { it.first.flatten() }.map { it.identity }.distinct().size, page.contentNodeCount)
+                assertTrue(page.hasRow(E2ECameraPaymentSection.IDENTITY, "Signing with", "Camera fixture vault\nVault ID A B C D"))
+                assertTrue(page.hasRow(E2ECameraPaymentSection.IDENTITY, "Network", "Zcash testnet"))
+                assertTrue(page.hasPoolFlow("Ironwood", "Ironwood"))
+                assertTrue(page.hasRow(E2ECameraPaymentSection.INPUTS, "1 note · Ironwood", "0.01 TAZ"))
+                val outputs = fixture.review.getJSONArray("outputs")
+                val recipient = (0 until outputs.length()).map(outputs::getJSONObject)
+                    .single { it.getString("role") == "external_payment" }.getString("address")
+                val change = (0 until outputs.length()).map(outputs::getJSONObject)
+                    .single { it.getString("role") == "owned_internal" }.getString("address")
+                assertTrue(page.hasRow(E2ECameraPaymentSection.OUTPUTS, "To ${recipient.take(7)}…${recipient.takeLast(7)}", "0.002 TAZ", recipient))
+                assertTrue(page.hasRow(E2ECameraPaymentSection.OUTPUTS, "Change", "0.0079 TAZ", change))
+                assertTrue(page.hasRow(E2ECameraPaymentSection.OUTPUTS, "Fee", "0.0001 TAZ"))
+                assertTrue(page.hasRow(E2ECameraPaymentSection.EXPIRY, "Expires at block", "4,134,060"))
+            }
+            checkTraversal(snapshots.mapIndexed { index, groups -> Triple(groups, index == 0, index == snapshots.lastIndex) })
+            // The normal unit gate always exercises synthetic projected observations.
+            // A widget run can additionally supply its actual Android-visible trace.
+            System.getenv("VAULT_CAMERA_PROJECTION_PATH")?.let { path ->
+                val source = org.json.JSONArray(File(path).readText())
+                val actual = (0 until source.length()).map { index ->
+                    val frame = source.getJSONObject(index)
+                    val values = frame.getJSONArray("nodes")
+                    val nodes = (0 until values.length()).map { i ->
+                        val node = values.getJSONObject(i)
+                        E2ECameraTextNode(node.getString("label"), node.getInt("left"), node.getInt("top"),
+                            node.getInt("right"), node.getInt("bottom"), true, node.getInt("identity"), node.getInt("parentIdentity"))
+                    }
+                    Triple(listOf(nodes), frame.getBoolean("atStart"), frame.getBoolean("atEnd"))
+                }
+                println("Camera traversal real Flutter Android projection: ${actual.size} observations; sparse stride 64")
+                assertTrue(actual.none { E2ECameraPaymentSemantics.hasCompleteSections(it.first) })
+                checkTraversal(actual)
+                checkTraversal(actual.filterIndexed { index, _ -> index % 64 == 0 || index == actual.lastIndex })
+            }
         }
     }
 
@@ -151,7 +231,7 @@ class E2ECameraPaymentReviewTest {
             "Change", "0.0079 TAZ", "public"))
     }
 
-    @Test fun offscreenHeadingsRetainContextButTheMatchedRowMustBeVisible() {
+    @Test fun assembledSectionsDoNotRequireTheirHeadingsToBeVisibleTogether() {
         val label = E2ECameraPaymentSemantics.rowLabel("Change", "0.0079 TAZ", "public")
         assertTrue(E2ECameraPaymentSemantics.hasRow(page(outputs = listOf(node(label))),
             E2ECameraPaymentSection.OUTPUTS, "Change", "0.0079 TAZ", "public"))
@@ -168,6 +248,68 @@ class E2ECameraPaymentReviewTest {
         }
     }
 
+    private fun identified(groups: List<List<E2ECameraTextNode>>): List<List<E2ECameraTextNode>> =
+        listOf(groups.single().mapIndexed { index, node -> node.copy(visible = true, identity = index + 2, parentIdentity = 1) })
+
+    @Test fun traversalRequiresTopBottomAndConsecutiveAnchorOverlap() {
+        val full = identified(page(outputs = listOf(node("Change\n0.0079 TAZ")))).single()
+        assertThrows(IllegalStateException::class.java) {
+            E2ECameraPaymentTraversal(1).observe(listOf(full), false, true)
+        }
+        val incomplete = E2ECameraPaymentTraversal(1)
+        incomplete.observe(listOf(full), true, false)
+        assertThrows(IllegalStateException::class.java) { incomplete.finish() }
+        val gap = E2ECameraPaymentTraversal(1)
+        gap.observe(listOf(full.take(2)), true, false)
+        assertThrows(IllegalStateException::class.java) { gap.observe(listOf(full.takeLast(2)), false, true) }
+    }
+
+    @Test fun overlapMustContainAKnownRowOrHeadingRatherThanUnrelatedText() {
+        val first = identified(page()).single()
+        val unrelated = node("Unrelated paragraph\ntext").copy(identity = 100, parentIdentity = 1)
+        val traversal = E2ECameraPaymentTraversal(1)
+        traversal.observe(listOf(first + unrelated), true, false)
+        assertThrows(IllegalStateException::class.java) {
+            traversal.observe(listOf(listOf(unrelated, first.last().copy(identity = 101))), false, true)
+        }
+    }
+
+    @Test fun traversalRejectsChangedIdentityFactsAndContradictoryOrder() {
+        val full = identified(page(outputs = listOf(node("Change\n0.0079 TAZ")))).single()
+        val facts = E2ECameraPaymentTraversal(1)
+        facts.observe(listOf(full), true, false)
+        assertThrows(IllegalStateException::class.java) {
+            facts.observe(listOf(full.map { if (it.label.startsWith("Change")) it.copy(label = "Change\nwrong") else it }), false, true)
+        }
+        val order = E2ECameraPaymentTraversal(1)
+        order.observe(listOf(full), true, false)
+        assertThrows(IllegalStateException::class.java) { order.observe(listOf(full.reversed()), false, true) }
+    }
+
+    @Test fun traversalRejectsAmbiguousOrderAndReparentedIdentity() {
+        val full = identified(page()).single()
+        val ambiguous = E2ECameraPaymentTraversal(1)
+        ambiguous.observe(listOf(full), true, false)
+        ambiguous.observe(listOf(full.dropLast(1) + node("Fee\n0.0001 TAZ").copy(identity = 100, parentIdentity = 1) + full.last()), false, false)
+        ambiguous.observe(listOf(full.dropLast(1) + node("Change\n0.0079 TAZ").copy(identity = 101, parentIdentity = 1) + full.last()), false, true)
+        assertThrows(IllegalStateException::class.java) { ambiguous.finish() }
+        val parent = E2ECameraPaymentTraversal(1)
+        parent.observe(listOf(full), true, false)
+        assertThrows(IllegalStateException::class.java) {
+            parent.observe(listOf(full.map { it.copy(parentIdentity = 2) }), false, true)
+        }
+    }
+
+    @Test fun poolSidesMustHaveBeenObservedTogetherRatherThanAcrossDifferentFrames() {
+        val full = identified(page(listOf(node("Ironwood", 0), node("To", 30), node("Sapling", 60)))).single()
+        val input = full.single { it.label == "Ironwood" }
+        val output = full.single { it.label == "Sapling" }
+        val traversal = E2ECameraPaymentTraversal(1)
+        traversal.observe(listOf(full.filter { it.identity != output.identity }), true, false)
+        traversal.observe(listOf(full.filter { it.identity != input.identity }), false, true)
+        assertFalse(traversal.finish().hasPoolFlow("Ironwood", "Sapling"))
+    }
+
     @Test fun swappedDetailAmountsAreRejectedWithBothAmountsStillVisible() = rejectMutation("amounts")
     @Test fun swappedDetailAddressesAreRejectedWithBothAddressesStillVisible() = rejectMutation("addresses")
     @Test fun wrongSigningIdentityIsRejected() = rejectMutation("identity")
@@ -181,6 +323,8 @@ class E2ECameraPaymentReviewTest {
     @Test fun duplicateCorrectChangeAfterExpiryIsRejected() = rejectMutation("duplicate-change")
     @Test fun duplicateChangeInsideOutputsIsRejected() = rejectMutation("duplicate-in-section")
     @Test fun duplicateCorrectPoolFlowAfterExpiryIsRejected() = rejectMutation("duplicate-pool")
+
+    @Test fun aConflictingRoleInADistantNonoverlappingViewportStillRejects() = rejectMutation("distant-conflict")
 
     @Test fun everyActorAssetReadExistsInTheActualTargetApk() {
         ZipFile(checkNotNull(System.getProperty("vault.camera.targetApk"))).use { apk ->
