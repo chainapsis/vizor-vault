@@ -403,6 +403,32 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(h.replies.last?["code"] as? String, "cleanupUncertain")
   }
 
+  func testAdmittedCredentialPreservesOnlyExactCustodyFaults() throws {
+    for (native, expected) in [
+      ("vault_custody_missing", "custodyMissing"),
+      ("vault_custody_corrupt", "custodyCorrupt"),
+      ("vault_corrupt", "unavailable"),
+      ("vault_custody_corrupt_extra", "unavailable"),
+    ] {
+      let error = FlutterError(code: native, message: "Provider text", details: ["ignored": true])
+      let purpose: [String: Any] = [
+        "phase": "error", "result": ["code": String(native.dropFirst("vault_".count))],
+      ]
+      for value in [error, purpose] as [Any] {
+        let h = OperationHarness()
+        try h.start()
+        try h.call("verify", h.packet())
+        h.owner.complete(id: h.id, value: value)
+        let terminal = try XCTUnwrap(h.replies.last)
+        XCTAssertEqual(Set(terminal.keys), ["version", "operation", "next", "code"])
+        XCTAssertEqual(terminal["operation"] as? String, h.id)
+        XCTAssertEqual(terminal["next"] as? String, "failed")
+        XCTAssertEqual(terminal["code"] as? String, expected, native)
+        XCTAssertEqual(h.settled, 1)
+      }
+    }
+  }
+
   func testInactiveWorkerSuccessorWaitsForResumeWithoutRenewingNativeDelay() throws {
     let h = OperationHarness()
     try h.start()
