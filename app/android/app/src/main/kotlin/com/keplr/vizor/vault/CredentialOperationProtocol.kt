@@ -5,6 +5,7 @@ internal enum class CredentialOperationFailure(val wire: String) {
     INVALID_REQUEST("invalidRequest"), STALE_OPERATION("staleOperation"), DENIED("denied"),
     UNAVAILABLE("unavailable"), CLEANUP_UNCERTAIN("cleanupUncertain"), BUSY("busy"),
     INACTIVE("inactive"), EXPIRED("expired"),
+    CUSTODY_MISSING("custodyMissing"), CUSTODY_CORRUPT("custodyCorrupt"),
 }
 
 internal enum class AppPrivacyState(val wire: String) {

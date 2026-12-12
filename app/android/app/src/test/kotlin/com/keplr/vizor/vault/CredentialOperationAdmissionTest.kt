@@ -33,6 +33,27 @@ class CredentialOperationAdmissionTest {
         }
     }
 
+    @Test fun admittedCustodyFailuresReachTheChannelAsExactTerminalCodes() {
+        for ((native, wire) in listOf(
+            "vault_custody_missing" to "custodyMissing",
+            "vault_custody_corrupt" to "custodyCorrupt",
+            "vault_corrupt" to "unavailable",
+            "vault_custody_corrupt_extra" to "unavailable",
+        )) {
+            val reply = Reply()
+            val operations = registry()
+            val start = CredentialOperationAdmission(operation, operations, reply)
+            start.admit({ true }, {})
+            start.error(native, "Provider text", mapOf("ignored" to true))
+            val terminal = mapOf("version" to 1, "operation" to operation, "next" to "failed", "code" to wire)
+            assertEquals(native, terminal, reply.value)
+            assertNull(reply.code)
+            assertEquals(1, reply.calls)
+            assertFalse(operations.hasPrivateWork)
+            operations.receive(CredentialOperationCommand.Revoke(operation)) { assertEquals(terminal, it.fields()) }
+        }
+    }
+
     @Test fun nativeSettlementAfterAdmissionUsesOnlyTheClosedUnionAndIgnoresDuplicateCompletion() {
         val reply = Reply()
         val start = CredentialOperationAdmission(operation, registry(), reply)

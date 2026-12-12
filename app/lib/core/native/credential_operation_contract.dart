@@ -51,6 +51,8 @@ enum CredentialFailureCode {
   busy,
   inactive,
   expired,
+  custodyMissing,
+  custodyCorrupt,
   transport,
   invalidPayload,
   payloadConsumed,

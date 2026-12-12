@@ -211,9 +211,13 @@ touchIDUnavailable|biometricsUnavailable|biometricsLockedOut`; Face ID and Touch
 feedback is iOS-specific; unavailable and locked-out guidance applies to both
 platforms without retiring enrollment. Delay text
 is derived locally from the remaining delay. Native still enforces its clock.
-Failed codes: `invalidRequest|staleOperation|denied|unavailable|cleanupUncertain|
-busy|inactive|expired`. Failed is terminal; a retryable rejection returns a fresh
-needCredential/token instead. Ambiguous transport never automatically resubmits.
+The failure codes are `invalidRequest|staleOperation|denied|unavailable|cleanupUncertain|
+busy|inactive|expired|custodyMissing|custodyCorrupt`. Only the exact protected
+storage errors `vault_custody_missing` and `vault_custody_corrupt` produce
+`custodyMissing` and `custodyCorrupt`. Dart restores the corresponding typed
+custody fault without provider details. A `failed` step ends the operation.
+A retryable rejection returns a fresh `needCredential` step and token.
+Ambiguous transport never automatically resubmits.
 
 `result` has exactly four fields: `outcome:completed|cancelled|absent`,
 `selectionSession:null|<16-lowercase-hex>`, `biometricEnrollmentRetired:bool`,

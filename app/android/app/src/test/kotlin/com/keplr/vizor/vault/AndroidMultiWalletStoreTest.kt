@@ -1172,6 +1172,25 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun staleViewingAtRoundFinishIsUnavailableWithoutPublishing() {
+        fixture().use { fixture ->
+            fixture.installRootAndDocument()
+            fixture.native.signingStatus = 15
+            val lifetime = activeLifetime()
+            val ticket = lifetime.reserve()
+            fixture.store.prepareRoundSigning(ByteArray(32) { 0x42 }, ByteArray(32) { 0x52 }) {
+                fail("Stale signing must not publish a response")
+            }.use { prepared ->
+                expect(VaultFailureCode.UNAVAILABLE) {
+                    prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
+                }
+            }
+            lifetime.cancel(ticket)
+            assertEquals(1, fixture.native.roundFinishes)
+            assertTrue(fixture.native.roundPackets.single().all { it == 0.toByte() })
+        }
+    }
+
     @Test fun wrongWalletPasscodeIsChargedAndCannotAuthorizeRoundSigning() {
         val fixture = fixture()
         fixture.installRootAndDocument()

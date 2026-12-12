@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'credential_operation_client.dart';
 import 'credential_admission_failure.dart';
 import 'credential_operation_contract.dart';
+import 'custody_fault.dart';
 import 'native_client.dart';
 import 'privacy_event_client.dart';
 
@@ -51,14 +52,17 @@ Future<CredentialResult> runCredentialOperation(
       }
     });
   } on CredentialFailure catch (failure) {
-    throw NativeFailure(switch (failure.code) {
+    final code = switch (failure.code) {
+      CredentialFailureCode.custodyMissing => 'vault_custody_missing',
+      CredentialFailureCode.custodyCorrupt => 'vault_custody_corrupt',
       CredentialFailureCode.cleanupUncertain => 'vault_storage',
       CredentialFailureCode.inactive => 'vault_inactive',
       CredentialFailureCode.expired => 'vault_expired',
       CredentialFailureCode.busy => 'vault_busy',
       CredentialFailureCode.denied => 'vault_denied',
       _ => 'vault_unavailable',
-    });
+    };
+    throw CustodyFault.fromCode(code) ?? NativeFailure(code);
   }
 }
 
