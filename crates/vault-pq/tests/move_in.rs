@@ -112,7 +112,7 @@ fn every_signature_is_the_one_upstream_makes() {
 }
 
 #[test]
-fn a_move_in_is_reviewed_as_staying_in_the_account() {
+fn a_move_in_reviews_its_external_pq_output_as_an_own_address_payment() {
     let wallet = wallet();
     let mut payment = wallet.move_in(2).unwrap();
     payment.outputs.push(returning(0, 1));
@@ -127,11 +127,11 @@ fn a_move_in_is_reviewed_as_staying_in_the_account() {
     assert_eq!(change.kind(), PqOutputKind::TransparentChange);
     assert!(change.address().starts_with("tm"));
     assert_eq!(change.value(), SEND_VALUE);
-    assert!(!change.is_claimed_change() && change.stays_in_account());
+    assert!(!change.is_claimed_own_key() && change.stays_in_account());
     assert_eq!(moved.kind(), PqOutputKind::PqTransparent);
     assert!(moved.address().starts_with("tutest1"));
     assert_eq!(moved.value(), 2 * COIN_VALUE - SEND_VALUE - unsigned.fee);
-    assert!(moved.is_claimed_change() && moved.stays_in_account());
+    assert!(moved.is_claimed_own_key() && !moved.stays_in_account());
 
     // One more zatoshi of fee, out of the change.
     let of = |value| [varint(value), P2PKH.to_vec()].concat();
@@ -294,7 +294,7 @@ fn a_false_claim_is_shown_and_never_signed() {
             ..wallet.origin(0).unwrap()
         });
         let request = export(&payment);
-        assert!(accept(&request).outputs()[0].is_claimed_change());
+        assert!(accept(&request).outputs()[0].is_claimed_own_key());
         assert_eq!(signed(&request).unwrap_err(), PqError::NotOwned);
     }
     // Our origin for a key the output does not pay is refused at review.

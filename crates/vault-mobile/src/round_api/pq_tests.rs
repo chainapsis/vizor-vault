@@ -468,9 +468,9 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     assert_eq!(shown["projected_response_geometry"]["fragment_count"], 14);
     let content = &shown["content"];
     assert_eq!(content["fee_zat"], unsigned.fee);
-    assert_eq!(content["total_leaving_zat"], SEND_VALUE + unsigned.fee);
+    assert_eq!(content["total_leaving_zat"], COIN_VALUE);
     assert_eq!(content["action"], "send");
-    assert_eq!(content["headline_zat"], SEND_VALUE);
+    assert_eq!(content["headline_zat"], COIN_VALUE - unsigned.fee);
     assert_eq!(content["network"], "testnet");
     assert!(content.get("members").is_none());
     assert!(content.get("pools").is_none());
@@ -480,11 +480,11 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     assert_eq!(outputs[0]["kind"], "transparent");
     assert_eq!(outputs[0]["amount_zat"], SEND_VALUE);
     assert_eq!(outputs[0]["role"], "recipient");
-    assert_eq!(content["recipient_count"], 1);
+    assert_eq!(content["recipient_count"], 2);
     assert_eq!(outputs[0]["headline"], true);
-    assert_eq!(outputs[1]["headline"], false);
+    assert_eq!(outputs[1]["headline"], true);
     assert_eq!(outputs[1]["kind"], "pq_transparent");
-    assert_eq!(outputs[1]["role"], "claimed_change");
+    assert_eq!(outputs[1]["role"], "own_address_payment");
     assert!(outputs[1]["address"].as_str().unwrap().len() > 90);
 
     let erased = super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst);
@@ -537,15 +537,15 @@ fn a_scanned_move_in_is_reviewed_signed_and_shown() {
     assert_eq!(geometry["fragment_count"], 1);
     let content = &shown["content"];
     assert_eq!(content["fee_zat"], unsigned.fee);
-    // Only the fee leaves.
-    assert_eq!(content["total_leaving_zat"], unsigned.fee);
+    // The external PQ payment and fee leave; only the proven transparent return is kept.
+    assert_eq!(content["total_leaving_zat"], 2 * COIN_VALUE - SEND_VALUE);
     let kept = 2 * COIN_VALUE - unsigned.fee;
     assert_eq!(content["action"], "move_in");
     assert_eq!(content["input_kind"], "transparent");
     assert_eq!(content["input_zat"], 2 * COIN_VALUE);
-    assert_eq!(content["kept_zat"], kept);
+    assert_eq!(content["kept_zat"], SEND_VALUE);
     assert_eq!(content["headline_zat"], kept - SEND_VALUE);
-    assert_eq!(content["recipient_count"], 0);
+    assert_eq!(content["recipient_count"], 1);
     let outputs = content["outputs"].as_array().unwrap();
     assert_eq!(outputs.len(), 2);
     assert_eq!(outputs[0]["kind"], "transparent_change");
@@ -553,7 +553,7 @@ fn a_scanned_move_in_is_reviewed_signed_and_shown() {
     assert_eq!(outputs[0]["role"], "verified_return");
     assert_eq!(outputs[1]["kind"], "pq_transparent");
     assert_eq!(outputs[1]["amount_zat"], kept - SEND_VALUE);
-    assert_eq!(outputs[1]["role"], "claimed_change");
+    assert_eq!(outputs[1]["role"], "own_address_payment");
 
     let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
     let (metadata, response) = displayed_move_in(handle);
@@ -1010,7 +1010,7 @@ fn a_false_change_claim_is_shown_in_full_and_never_signed() {
     });
     let shown = refused_at_signing(&selection, &wallet.build(&forged).unwrap());
     let outputs = &shown["content"]["outputs"];
-    assert_eq!(outputs[1]["role"], "claimed_change");
+    assert_eq!(outputs[1]["role"], "own_address_payment");
 
     // The address shown is the stranger's, as a payment to it would show.
     let mut honest = forged;
@@ -1048,7 +1048,7 @@ fn a_move_in_to_a_key_falsely_called_ours_is_never_signed() {
     let shown = refused_at_signing(&selection, &wallet.build(&forged).unwrap());
     let content = &shown["content"];
     assert_eq!(content["action"], "move_in");
-    assert_eq!(content["outputs"][0]["role"], "claimed_change");
+    assert_eq!(content["outputs"][0]["role"], "own_address_payment");
 }
 
 #[test]
