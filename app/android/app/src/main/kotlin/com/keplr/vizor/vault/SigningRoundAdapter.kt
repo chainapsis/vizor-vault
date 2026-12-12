@@ -381,8 +381,9 @@ internal class AndroidSigningRoundAdapter(
                                 val reviewPacket = native.review(handle)
                                 val facts = try {
                                     if (reviewPacket.size !in 68..(ResponseLimits.maximumReviewBytes + 68)) fail(VaultFailureCode.NATIVE)
-                                    if (ByteBuffer.wrap(reviewPacket).int != 0 &&
-                                        (reviewPacket.size != 68 || (4 until reviewPacket.size).any { reviewPacket[it] != 0.toByte() })) fail(VaultFailureCode.NATIVE)
+                                    val reviewStatus = ByteBuffer.wrap(reviewPacket).int
+                                    if (reviewStatus != 0 &&
+                                        (reviewStatus != 33 || reviewPacket.size != 68 || (4 until reviewPacket.size).any { reviewPacket[it] != 0.toByte() })) fail(VaultFailureCode.NATIVE)
                                     requireStatus(reviewPacket)
                                     if (reviewPacket.size == 68) fail(VaultFailureCode.NATIVE)
                                     val r = ByteBuffer.wrap(reviewPacket); r.int

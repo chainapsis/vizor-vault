@@ -77,4 +77,15 @@ class OrdinarySendAdapterContractTest {
         packetMutation = { it + byteArrayOf(0) }, expectedFailure = VaultFailureCode.NATIVE)
     @Test fun successWithoutReviewIsMalformed() = runCase("valid", false,
         packetMutation = { it.copyOf(68) }, expectedFailure = VaultFailureCode.NATIVE)
+
+    private fun otherRefusalKeepsParentResult(status: Int) = runCase("status_33", false,
+        packetMutation = { it.also { bytes -> ByteBuffer.wrap(bytes).putInt(status) } },
+        expectedFailure = VaultFailureCode.NATIVE)
+
+    @Test fun status4KeepsParentNativeFailure() = otherRefusalKeepsParentResult(4)
+    @Test fun status5KeepsParentNativeFailure() = otherRefusalKeepsParentResult(5)
+    @Test fun status9KeepsParentNativeFailureWithoutCleanupFault() = otherRefusalKeepsParentResult(9)
+    @Test fun status11KeepsParentNativeFailure() = otherRefusalKeepsParentResult(11)
+    @Test fun status13KeepsParentNativeFailure() = otherRefusalKeepsParentResult(13)
+    @Test fun status32KeepsParentNativeFailure() = otherRefusalKeepsParentResult(32)
 }

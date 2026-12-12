@@ -72,39 +72,68 @@ void main() {
       }
     });
   }
-  test(
-    'ordinary-send Dart adapter: status_33 retains refusal without a review',
-    () async {
-      final value = cases.singleWhere((value) => value['id'] == 'status_33');
-      expect(value['status'], 33);
-      NativeSigningRoundReview.fromNative(
-        value['review'],
-        expectedBinding: proof['review_binding'] as String,
-      );
-      const channel = MethodChannel('com.keplr.vizor.vault/native');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final calls = <String>[];
-      mockCredentialMethods(messenger, channel, (call) async {
-        calls.add(call.method);
-        throw PlatformException(code: 'vault_pq_transparent_not_owned');
-      });
-      addTearDown(() => mockCredentialMethods(messenger, channel, null));
-      final client = PlatformSigningRoundClient(
-        selectedContext: fixtureWalletContext,
-        credentialOperations: const TerminalCredentialRunner(),
-      );
-      await expectLater(
-        client.acknowledgeRoundScanHidden('ab' * 32, 'cd' * 32),
-        throwsA(
-          isA<NativeFailure>().having(
-            (failure) => failure.code,
-            'code',
-            'pq_transparent_not_owned',
+  for (final platform in ['Android', 'iOS']) {
+    test(
+      'ordinary-send Dart adapter: $platform status_33 retains refusal without a review',
+      () async {
+        final value = cases.singleWhere((value) => value['id'] == 'status_33');
+        expect(value['status'], 33);
+        NativeSigningRoundReview.fromNative(
+          value['review'],
+          expectedBinding: proof['review_binding'] as String,
+        );
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final calls = <String>[];
+        final id = 'ab' * 32;
+        final handle = 'cd' * 32;
+        mockCredentialMethods(messenger, channel, (call) async {
+          calls.add(call.method);
+          if (call.method == 'startSigningScan') {
+            return {
+              'version': 1,
+              'id': id,
+              'handle': handle,
+              'phase': 'scanning',
+              'stagedFinalCandidate': false,
+              'signingRound': true,
+            };
+          }
+          expect(call.method, 'acknowledgeSigningScanHidden');
+          expect((call.arguments as Map)['id'], id);
+          expect((call.arguments as Map)['handle'], handle);
+          if (platform == 'Android') {
+            throw PlatformException(code: 'vault_pq_transparent_not_owned');
+          }
+          // NativeBridge.sharedSpendError returns this dictionary on iOS.
+          return {
+            'version': 1,
+            'kind': 'sharedSpend',
+            'id': id,
+            'phase': 'error',
+            'result': {'code': 'pq_transparent_not_owned'},
+          };
+        });
+        addTearDown(() => mockCredentialMethods(messenger, channel, null));
+        final client = PlatformSigningRoundClient(
+          selectedContext: fixtureWalletContext,
+          credentialOperations: const TerminalCredentialRunner(),
+        );
+        final session = await client.start(id);
+        expect(session.handle, handle);
+        await expectLater(
+          client.acknowledgeRoundScanHidden(session.id, session.handle),
+          throwsA(
+            isA<NativeFailure>().having(
+              (failure) => failure.code,
+              'code',
+              'pq_transparent_not_owned',
+            ),
           ),
-        ),
-      );
-      expect(calls, ['acknowledgeSigningScanHidden']);
-    },
-  );
+        );
+        expect(calls, ['startSigningScan', 'acknowledgeSigningScanHidden']);
+      },
+    );
+  }
 }
