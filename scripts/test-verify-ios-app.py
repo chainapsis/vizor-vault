@@ -45,6 +45,14 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
     def test_exact_current_flow_is_accepted(self):
         M["verify_basic_recovery_gate"](self.gate())
 
+    def test_zero_slot_observations_and_occupied_entry(self):
+        records = {r["step"]: (r["readDelta"], r["protectedReads"], r["attemptFailures"])
+                   for r in self.gate()["checkpoints"]}
+        for step, expected in {"coldPending": (0, 0, 0), "removed": (2, 13, 1),
+                               "emptyPending": (4, 4, 1), "restored": (7, 11, 2),
+                               "coldFaultPending": (0, 0, 2)}.items():
+            self.assertEqual(records[step], expected)
+
     def assert_rejected(self, mutate):
         gate = self.gate()
         mutate(gate)

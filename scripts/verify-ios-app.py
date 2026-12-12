@@ -92,7 +92,11 @@ BASIC_CHECKPOINTS = [
     ("coldPending", 0, 0), ("coldHome", 3, 0), ("accountHidden", 1, 0), ("addresses", 0, 0),
     ("phraseCancelled", 0, 0), ("phraseWrong", 1, 1), ("phraseDone", 2, 1), ("phraseClosed", 2, 1),
     ("phraseInterrupted", 2, 1), ("keep", 0, 1), ("removeBack", 0, 1), ("removeBackRetry", 0, 1),
-    ("removed", 1, 1), ("emptyPending", 0, 1), ("restored", 4, 2),
+    # Zero-slot observations also validate the unclaimed root. Removal adds
+    # cover settlement to deletion. Empty entry observes inventory, attach,
+    # readiness and release. Restore adds preflight, preparation and submission
+    # to authorization, commit and the two network reads.
+    ("removed", 2, 1), ("emptyPending", 4, 1), ("restored", 7, 2),
     ("faultInjected", 0, 2), ("faultPending", 0, 2), ("fault", 1, 2), ("guide", 0, 2),
     ("guideBackground", 0, 2), ("faultBack", 0, 2), ("faultBackground", 0, 2),
     ("coldFaultPending", 0, 2), ("coldFault", 1, 2),
@@ -109,6 +113,7 @@ def verify_basic_recovery_gate(gate):
             "phraseDisclosures", "faultCoverObservations", "faultOffset"}
     if not isinstance(checkpoints, list) or len(checkpoints) != len(BASIC_CHECKPOINTS):
         raise RuntimeError("Missing exact current-store checkpoints")
+    by_step = {}
     root = None
     fault_document = None
     fault_inode = None
@@ -117,6 +122,7 @@ def verify_basic_recovery_gate(gate):
     for record, (step, delta, failures) in zip(checkpoints, BASIC_CHECKPOINTS):
         if not isinstance(record, dict) or set(record) != keys or record["step"] != step:
             raise RuntimeError("Reordered or substituted current-store checkpoint")
+        by_step[step] = record
         if step in ("coldPending", "emptyPending", "coldFaultPending"):
             reads = 0
             disclosures = 0
@@ -144,7 +150,7 @@ def verify_basic_recovery_gate(gate):
         if step == "faultInjected":
             fault_document = record["documentSha256"]
             fault_inode = record["documentInode"]
-            if fault_document == checkpoints[BASIC_CHECKPOINTS.index(("restored", 4, 2))]["documentSha256"]:
+            if fault_document == by_step["restored"]["documentSha256"]:
                 raise RuntimeError("Document fault did not change the actual document")
         if fault_document is not None:
             if record["documentSha256"] != fault_document or record["documentInode"] != fault_inode or \
@@ -154,7 +160,6 @@ def verify_basic_recovery_gate(gate):
                 raise RuntimeError("A postfault native owner did not settle")
         elif record["faultOffset"] is not None:
             raise RuntimeError("Unexpected fault before healthy retirement and restore")
-    by_step = {record["step"]: record for record in checkpoints}
     for first, last in [("coldPending", "coldHome"), ("coldHome", "accountHidden"),
                         ("accountHidden", "addresses"), ("addresses", "phraseCancelled"),
                         ("phraseCancelled", "phraseWrong"), ("phraseWrong", "phraseDone"),
