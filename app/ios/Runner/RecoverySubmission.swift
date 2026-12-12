@@ -63,7 +63,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private let lifetime = Lifetime()
   private var use: IOSVaultStorageGate.Use?
   private var proof: IOSVaultAnswers?
-  private var token: VaultNativeToken?
+  private var token: IOSNativeHandle<VaultNativeToken>?
   private var consumed = false
   private var firstPIN: IOSWalletPIN?
   private var pinController: IOSCredentialPrompt?
@@ -236,14 +236,15 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     }
     started = true
     self.proof = proof
-    self.token = token
+    let draft = IOSNativeHandle(token)
+    self.token = draft
     terminal = completion
     running = true
     worker.async { [commitAuthorized] in
       let result: Result<Void, IOSVaultFailure>
       do {
         let value = try commitAuthorized(
-          authorization, proof, token, self.pendingBiometricEnrollment
+          authorization, proof, draft.value, self.pendingBiometricEnrollment
         ) {
           self.lifetime.isCurrent && self.use?.isCurrent == true &&
             IOSMonotonicClock.now() < deadline
@@ -487,8 +488,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     setupMethodBack = nil
     firstPIN?.erase(); firstPIN = nil
     proof?.erase()
-    var token = token
-    self.token = nil
+    let draft = token
+    token = nil
     let consumed = consumed
     let stagedBiometricIdentity = stagedBiometricIdentity
     self.stagedBiometricIdentity = nil
@@ -504,8 +505,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     pinController = nil
     worker.async { [self, cleanupLock, abortDraft] in
       var cleanupOK = true
-      if !consumed, let current = token {
-        let status = abortDraft(current)
+      if !consumed, let draft {
+        let status = abortDraft(draft.value)
         cleanupOK = [UInt32(0), 2, 15].contains(status)
       }
       if case .failure = result {
@@ -515,7 +516,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           catch { cleanupOK = false }
         }
       }
-      withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+      draft?.close()
       DispatchQueue.main.async {
         let storageFailed: Bool
         if case .failure(.storage) = result { storageFailed = true }
