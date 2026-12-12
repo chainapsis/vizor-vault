@@ -1112,12 +1112,19 @@ before admitting a fresh capability, so correction time does not consume the
 ### Experimental one-time address verification
 
 One-time address verification is an explicit Settings opt-in and defaults OFF.
-Its native non-secret preference grants no custody access. Missing, unreadable
-or unfinished state cannot enable the policy. Persist a pending marker before
-change and remove it only after native policy publication. After the marker is
-durable, interruption recovers to OFF. Failure before that point preserves the
-previous acknowledged value and reports an error. A final unlink with uncertain
-directory durability may conservatively recover OFF after power loss.
+Its native non-secret preference grants no custody access. A busy refusal
+before a change starts leaves the policy, stored preference and tickets
+unchanged. Once admitted, the change first sets the live policy to OFF.
+Persist a pending marker before writing the new value. Remove the marker
+only after verifying the write and publishing the requested native policy.
+
+If the change fails, report the setting as unavailable and immediately
+request OFF again. If native code cannot confirm OFF, retry on the next
+bootstrap. On restart, a pending marker or a missing or unreadable value
+keeps the policy OFF. Without a marker, use the last valid stored value.
+If marker creation failed, that value may still be ON even though the live
+policy switched OFF. A final unlink with uncertain directory durability
+may conservatively recover OFF after power loss.
 
 The account QR is independent and has no capability field; feature words do not
 alter account identity or paired contexts, and changing the preference needs no
