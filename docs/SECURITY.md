@@ -1056,7 +1056,11 @@ and revalidates every original PCZT and binding before signing once. Ordered
 batches are all-or-nothing and bind order and membership; independent batches
 and voting retain their explicit policy. One review and fresh approval applies
 to each scanned round. Vault never schedules, proves, finalizes or broadcasts.
-All owned secret material is cleared before response publication.
+Clear owned transient signing material before publishing the response.
+An approved Sapling response still carries scoped proving and viewing
+authority. Keep its keys and encoded bytes in zeroizing owners while the
+response is available for display or replay. Clear them when the response
+owner retires and its outstanding work drains.
 
 Preserve the public PCZT/CBOR/UR wire and protocol hash tags. Apply the bounds
 and ownership rules in [QR_TRANSPORT.md](QR_TRANSPORT.md#bounds) and
