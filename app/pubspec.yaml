@@ -9,8 +9,6 @@ environment:
 dependencies:
   # Unicode 16.0 extended grapheme counts, matching Rust unicode-segmentation 1.12.0.
   characters: 1.4.1
-  # Compare NFC without rewriting names, matching Rust unicode-normalization 0.1.26 (Unicode 18).
-  unorm_dart: 0.3.4
   # Official Material Design widgets for the Flutter app from flutter/packages.
   material_ui: 1.0.0
   # Official iOS button behavior for the native-matched PIN delete control.

@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
-import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import 'vault_name_policy.g.dart' as policy;
 
@@ -12,7 +11,7 @@ import 'vault_name_policy.g.dart' as policy;
 /// It is never an account identity, commitment, authorization input, export
 /// field, or host-provided label.
 final class AccountDisplayName {
-  /// Validate the complete TestFlight label before projecting a display prefix.
+  /// Check bounds and hidden characters before projecting a Rust-validated label.
   factory AccountDisplayName.fromStoredName(String input) {
     _validateContents(input);
     final prefix = input.characters
@@ -23,11 +22,12 @@ final class AccountDisplayName {
   }
 
   factory AccountDisplayName.fromLocalInput(String input) {
-    validate(input);
+    precheck(input);
     return input.isEmpty ? defaultAccount0 : AccountDisplayName._(input);
   }
 
-  static void validate(String input) {
+  /// Rust makes the final decision, including NFC, on the exact submitted text.
+  static void precheck(String input) {
     _validateContents(input);
     if (input.characters.length > maximumCharacters) {
       throw const FormatException(tooLongFormatError);
@@ -35,14 +35,11 @@ final class AccountDisplayName {
   }
 
   static void _validateContents(String input) {
-    // Bound normalization work and never rewrite a user's input to make it valid.
     if (input.length > maximumUtf8Bytes ||
         utf8.encode(input).length > maximumUtf8Bytes) {
       throw const FormatException(tooLongFormatError);
     }
-    if (input.trim() != input ||
-        policy.forbidden.hasMatch(input) ||
-        unorm.nfc(input) != input) {
+    if (input.trim() != input || policy.forbidden.hasMatch(input)) {
       throw const FormatException(invalidFormatError);
     }
   }

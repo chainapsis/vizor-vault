@@ -30,6 +30,7 @@ class _MetadataNative {
   int generation;
   String name = 'Original vault';
   String avatar = '06';
+  static const decomposedName = 'Cafe\u0301';
   final writes = <MethodCall>[];
 
   String get session => List.generate(
@@ -50,6 +51,10 @@ class _MetadataNative {
     final args = call.arguments! as Map<Object?, Object?>;
     if (args['session'] != session) {
       throw PlatformException(code: 'vault_cancelled');
+    }
+    if (call.method == 'vaultPresentationWrite' &&
+        args['name'] == decomposedName) {
+      throw PlatformException(code: 'vault_invalid_input');
     }
     if (call.method == 'vaultPresentationWrite') name = args['name']! as String;
     if (args.containsKey('avatar')) avatar = args['avatar']! as String;
@@ -250,8 +255,43 @@ void main() {
             expect(native.writes, isEmpty);
             expect(find.text('Choose a different vault name.'), findsOneWidget);
           }
+          if (mode == 'name only' || mode == 'combined') {
+            final originalSession = native.session;
+            final publishedName = app.accountNames.value;
+            await tester.enterText(input, _MetadataNative.decomposedName);
+            if (mode == 'name only') {
+              await tester.testTextInput.receiveAction(TextInputAction.done);
+            } else {
+              await tester.tap(saveControl);
+            }
+            await pumpFrames(tester);
+            expect(native.writes, hasLength(1));
+            final refused = native.writes.removeLast();
+            expect(refused.method, 'vaultPresentationWrite');
+            expect(refused.arguments, {
+              'version': 2,
+              'session': originalSession,
+              'name': _MetadataNative.decomposedName,
+              if (mode == 'combined') 'avatar': '02',
+            });
+            expect(native.session, originalSession);
+            expect(native.name, 'Original vault');
+            expect(native.avatar, '06');
+            expect(app.accountNames.value, publishedName);
+            expect(
+              tester.widget<TextField>(input).controller!.text,
+              _MetadataNative.decomposedName,
+            );
+            expect(find.text('Choose a different vault name.'), findsOneWidget);
+            expect(
+              find.text('Name or picture could not be saved.'),
+              findsNothing,
+            );
+          }
           if (mode != 'picture only') {
             await tester.enterText(input, 'Capture vault');
+            await pumpFrames(tester);
+            expect(find.text('Choose a different vault name.'), findsNothing);
           }
           tester.view.viewInsets = const FakeViewPadding(bottom: 300);
           await pumpFrames(tester);

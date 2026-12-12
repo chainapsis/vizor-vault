@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 
@@ -73,19 +72,11 @@ void main() {
         final input = vector['input'] as String;
         expect(input.characters.length, vector['graphemes']);
         expect(utf8.encode(input).length, vector['utf8_bytes']);
+        // Preflight must pass every name Rust accepts. Only Rust decides NFC.
         if (vector['rust_valid'] as bool) {
           final name = AccountDisplayName.fromLocalInput(input);
           expect(name.customLabel ?? '', input);
           expect(CredentialVaultLabel(input, 1).name, input);
-        } else {
-          expect(
-            () => AccountDisplayName.fromLocalInput(input),
-            throwsA(isA<FormatException>()),
-          );
-          expect(
-            () => CredentialVaultLabel(input, 1),
-            throwsA(isA<CredentialFailure>()),
-          );
         }
         final storedLabel = vector['stored_rust_label'] as String?;
         if (storedLabel != null) {
@@ -93,14 +84,35 @@ void main() {
             AccountDisplayName.fromStoredName(input).customLabel ?? '',
             storedLabel,
           );
-        } else {
-          expect(
-            () => AccountDisplayName.fromStoredName(input),
-            throwsFormatException,
-          );
         }
       });
     }
+
+    test(
+      'checks byte and character limits and hidden suffixes before display',
+      () {
+        expect(
+          () => AccountDisplayName.fromLocalInput('a' * 21),
+          throwsFormatException,
+        );
+        expect(
+          () => AccountDisplayName.fromLocalInput('q${'\u0301' * 64}'),
+          throwsFormatException,
+        );
+        for (final suffix in ['\u200c', '\u2028', '\ue000', '\u{10ffff}']) {
+          expect(
+            () => AccountDisplayName.fromStoredName('${'a' * 20}$suffix'),
+            throwsFormatException,
+          );
+        }
+      },
+    );
+
+    test('leaves NFC decisions to Rust and preserves the submitted text', () {
+      for (final input in ['e\u0301', 'Cafe\u0301', '\u1100\u1161']) {
+        expect(AccountDisplayName.fromLocalInput(input).customLabel, input);
+      }
+    });
 
     test('rejects controls and malformed UTF-16', () {
       for (final input in [

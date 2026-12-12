@@ -169,7 +169,7 @@ void main() {
     expect(find.text('Name or picture could not be saved.'), findsNothing);
   });
 
-  for (final invalid in ['a\u200cb', 'e\u0301', ' Padded ']) {
+  for (final invalid in ['a\u200cb', ' Padded ']) {
     testWidgets(
       'invalid name stays editable without a write: ${invalid.codeUnits}',
       (tester) async {

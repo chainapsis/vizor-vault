@@ -8,7 +8,7 @@ final class CredentialVaultLabel {
       throw const CredentialFailure(CredentialFailureCode.invalidRequest);
     }
     try {
-      AccountDisplayName.validate(name);
+      AccountDisplayName.precheck(name);
     } on FormatException {
       throw const CredentialFailure(CredentialFailureCode.invalidRequest);
     }
