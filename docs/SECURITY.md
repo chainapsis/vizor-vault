@@ -898,8 +898,14 @@ Seed generation and signing randomness come from the native OS CSPRNG.
 QR input and request IDs cannot select them. Deterministic seeds/RNGs are test
 only.
 
-A failed Lock keeps its admission fence and requires a deliberate retry before
-new custody work. Retirement still owed by that exact owner is paid when its
+A failed Lock requested by the user keeps its admission fence and requires a
+deliberate retry before new custody work. When only the app lifecycle requested
+Lock, one foreground return may wait behind an in-flight attempt and retry it
+once after expiry. Starting that retry consumes the request; expiry alone never
+schedules another attempt. When a user Lock request overlaps it, the user request
+takes precedence and a failed attempt requires another user request.
+
+Retirement still owed by that exact owner is paid when its
 accepted work and references drain; erasure does not turn the failed attempt
 into a successful Lock or issue its receipt. A faulted signing-work ledger
 causes terminal erasure of the process-owned session/viewing roots while its
