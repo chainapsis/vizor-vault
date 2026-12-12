@@ -1,0 +1,15 @@
+{
+  "builder": "vault_test_host::pq_wallet::PqWallet::public",
+  "builder_sha256": "9f1b64e58bf2726d19f8509bac7fda12e28d7ef0d1cc8a05a8c2d653750b23ae",
+  "families": [
+    "send",
+    "move_in",
+    "move_out",
+    "shielding"
+  ],
+  "network": "testnet",
+  "normalized_fields": [],
+  "passphrase": "",
+  "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "public_fixture": true
+}

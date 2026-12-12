@@ -155,8 +155,8 @@ A wallet must give out only key 0's Quantum-Safe receive address. It watches
 one key beyond the last paid index, so the two exported keys cover payments
 to key 0. Funding key 1 would require the wallet to watch key 2.
 
-Every post-quantum output of a move-in must pay key 0. For a payment, the
-highest post-quantum key index spent sets the upper bound for claimed change.
+Every post-quantum output of a move-in must pay key 0. A signed payment to an
+own PQ address can use a key index no higher than the highest one spent.
 Review treats a post-quantum output without an origin for this account as
 a recipient.
 
@@ -459,11 +459,21 @@ A move-in is also refused for:
 A key origin claims that the account owns the coin or output it is on. Signing
 also re-derives each claimed key and refuses if one does not own what it is on.
 Review omits only verified zero-value Ironwood padding. It shows every other
-output's address and amount and identifies
-[claimed or proven returns](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
-to the account. A post-quantum or shielded output is shown as the unified
-address of its one receiver.
-The fee is the spent value less every output.
+output with its address and amount. An output claiming this account's external
+(scope 0) post-quantum key is a payment to your own address, not change or a
+verified return. It counts as a recipient and in total leaving; proven transparent
+and shielded returns count as kept. Total leaving is spent value less those proven
+returns, including own-address post-quantum payments and the fee. The fee itself
+remains spent value less every output. Move-in remains its own action and shows
+the own-address payment in its headline.
+
+Vault currently admits only account 0 / scope 0 origins and re-derives only
+external post-quantum keys. A request can encode a scope-1 origin, but Vault
+refuses it for this account under ZIP 333; no scope-1 return is proven or
+supported. See [why](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+A post-quantum or shielded output is shown as the unified address of its one receiver.
+The version 2 review hash binds these derived roles, action and totals as well as
+the request, so an approval under the previous own-key accounting cannot be reused.
 
 ### Refused message types
 

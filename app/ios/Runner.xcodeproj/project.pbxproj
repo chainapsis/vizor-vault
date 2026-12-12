@@ -76,6 +76,7 @@
 		19BE12D04B7E0ABF35DBE301 /* ordinary-send-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */; };
 		19BE12D04B7E0ABF35DBE401 /* batch-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE402 /* batch-review.json */; };
 		19BE12D04B7E0ABF35DBE501 /* voting-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE502 /* voting-review.json */; };
+		19BE12D04B7E0ABF35DBE601 /* pq-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE602 /* pq-review.json */; };
 		7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D4F5449564B000200000001 /* one-time-mixed-round-review.json */; };
 		7D5345414C00000100000005 /* account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000005 /* account-export.cbor */; };
 		7D5345414C00000100000006 /* request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000006 /* request.cbor */; };
@@ -230,6 +231,7 @@
 		19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/adapter-contracts/ordinary-send-review.json"; sourceTree = SOURCE_ROOT; };
 		19BE12D04B7E0ABF35DBE402 /* batch-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/adapter-contracts/batch-review.json"; sourceTree = SOURCE_ROOT; };
 		19BE12D04B7E0ABF35DBE502 /* voting-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/adapter-contracts/voting-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE602 /* pq-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/adapter-contracts/pq-review.json"; sourceTree = SOURCE_ROOT; };
 		7D4F5449564B000200000001 /* one-time-mixed-round-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "one-time-mixed-round-review.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
 		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
@@ -317,6 +319,7 @@
 				19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */,
 				19BE12D04B7E0ABF35DBE402 /* batch-review.json */,
 				19BE12D04B7E0ABF35DBE502 /* voting-review.json */,
+				19BE12D04B7E0ABF35DBE602 /* pq-review.json */,
 				7D4F5449564B000200000001 /* one-time-mixed-round-review.json */,
 				7D5341504C00000200000001 /* sapling-self-only-native-review.json */,
 				7D5051523600000200000001 /* pq-transparent-reviews.json */,
@@ -617,6 +620,7 @@
 				19BE12D04B7E0ABF35DBE301 /* ordinary-send-review.json in Resources */,
 				19BE12D04B7E0ABF35DBE401 /* batch-review.json in Resources */,
 				19BE12D04B7E0ABF35DBE501 /* voting-review.json in Resources */,
+				19BE12D04B7E0ABF35DBE601 /* pq-review.json in Resources */,
 				7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */,
 				7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */,
 				7D5051523600000100000001 /* pq-transparent-reviews.json in Resources */,

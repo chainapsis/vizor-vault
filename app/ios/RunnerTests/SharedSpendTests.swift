@@ -98,7 +98,56 @@ enum VotingReviewAdapterContract {
   }
 }
 
+enum PqReviewAdapterContract {
+  static func load() throws -> [(name: String, cases: [[String: Any]], binding: [UInt8])] {
+    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(forResource: "pq-review", withExtension: "json"))
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    XCTAssertEqual(corpus["schema"] as? String, "vault.pq-review-adapter-contract.v1")
+    XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
+    XCTAssertEqual(corpus["normalized_fields"] as? [String], [])
+    let families = try XCTUnwrap(corpus["families"] as? [[String: Any]])
+    XCTAssertEqual(families.compactMap { $0["family"] as? String }, ["send", "move_in", "move_out", "shielding"])
+    return try families.map { family in
+      let name = try XCTUnwrap(family["family"] as? String)
+      let cases = try XCTUnwrap(family["cases"] as? [[String: Any]])
+      var ids = Set(["valid", "wrong_schema", "wrong_binding", "unknown_content_field", "round_interval",
+        "obsolete_role", "unknown_output_field", "total_leaving_conflict", "headline_conflict",
+        "wrong_fee_type", "oversized_outputs", "oversized_geometry", "status_32", "status_33"])
+      if ["send", "move_in"].contains(name) { ids.insert("own_role_conflict") }
+      XCTAssertEqual(cases.count, ids.count)
+      XCTAssertEqual(Set(cases.compactMap { $0["id"] as? String }), ids)
+      let proof = try XCTUnwrap(family["binding_proof"] as? [String: Any])
+      let hex = try XCTUnwrap(proof["review_binding"] as? String)
+      let binding = try stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
+        let start = hex.index(hex.startIndex, offsetBy: offset)
+        let end = hex.index(start, offsetBy: 2)
+        return try XCTUnwrap(UInt8(hex[start..<end], radix: 16))
+      }
+      XCTAssertEqual(binding.count, 32)
+      return (name, cases, binding)
+    }
+  }
+}
+
 final class SharedSpendTests: XCTestCase {
+  func testActualPqAdapterMutations() throws {
+    let accepted = Set(["valid", "obsolete_role", "unknown_output_field", "total_leaving_conflict",
+      "headline_conflict", "own_role_conflict", "oversized_outputs"])
+    for family in try PqReviewAdapterContract.load() {
+      for item in family.cases where item["status"] as? Int == 0 {
+        let id = try XCTUnwrap(item["id"] as? String)
+        let review = try XCTUnwrap(item["review"] as? [String: Any])
+        let parsed = parseRustSchemaTwoRound(review, binding: family.binding)
+        XCTAssertEqual(parsed != nil, accepted.contains(id), "\(family.name):\(id)")
+        if let parsed {
+          // Rust owns role and amount meaning; Swift forwards the bounded projection unchanged.
+          XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review))
+          XCTAssertEqual(parsed.binding, family.binding)
+        }
+      }
+    }
+  }
+
   func testActualSingleAndMultiVotingAdapterMutations() throws {
     for family in try VotingReviewAdapterContract.load() {
       for item in family.cases where item["status"] as? Int == 0 {
@@ -1215,7 +1264,7 @@ final class SharedSpendTests: XCTestCase {
     let cases = try XCTUnwrap(fixture["cases"] as? [String: [String: Any]])
     let binding = [UInt8](repeating: 0x54, count: 32)
     for (name, amount) in [
-      "payment": "0.00765", "move_in": "0.00015", "move_out": "0.00265", "shielding": "0.00275",
+      "payment": "0.015", "move_in": "0.025", "move_out": "0.00265", "shielding": "0.00275",
     ] {
       let review = try XCTUnwrap(cases[name])
       let content = try XCTUnwrap(review["content"] as? [String: Any])
