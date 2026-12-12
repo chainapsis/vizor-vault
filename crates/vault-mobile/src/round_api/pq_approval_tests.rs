@@ -42,11 +42,11 @@ fn pq_approval_rollback_keeps_the_review_and_rejects_old_authority() {
         let first = reviewed.approve().unwrap();
         let foreign = VaultNativeToken { bytes: [7; 32] }; // RED: foreign rollback
         assert_eq!(
-            crate::vault_round_rollback(foreign).status,
+            crate::vault_round_rollback(foreign),
             VaultNativeStatus::InvalidLease
         );
         assert_eq!(
-            crate::vault_round_rollback(first).status,
+            crate::vault_round_rollback(first.clone()),
             VaultNativeStatus::Ok
         );
         assert!(Arc::ptr_eq(&frozen, &review_arc()));
@@ -59,7 +59,11 @@ fn pq_approval_rollback_keeps_the_review_and_rejects_old_authority() {
             Some(VaultNativeStatus::InvalidLease)
         );
         assert_eq!(seed_derivations_on_this_thread(), before);
-        complete_response(index, &unsigned, finish_with(second, &selection).unwrap());
+        complete_response(
+            index,
+            &unsigned,
+            finish_with(second.clone(), &selection).unwrap(),
+        );
         let duplicate = second; // RED: consumed lease
         assert_eq!(
             finish_with(duplicate, &selection).err(),
@@ -146,7 +150,7 @@ fn assert_no_publication() {
 fn finish_and_check_drain(lease: VaultNativeToken, payload: &[u8]) -> Option<VaultNativeStatus> {
     WORKER_PAYLOAD_PROBES.with(|count| assert_eq!(count.get(), 0));
     WORKER_DRAIN_VIOLATIONS.with(|count| count.set(0));
-    let result = finish(RoundLease::from_bytes(lease.bytes), payload).err();
+    let result = finish(RoundLease::from_token(lease), payload).err();
     WORKER_PAYLOAD_PROBES.with(|count| assert_eq!(count.get(), 0));
     WORKER_DRAIN_VIOLATIONS.with(|count| assert_eq!(count.get(), 0));
     result
@@ -192,17 +196,18 @@ fn pq_approval_cancel_before_publication_blocks_all_four_actions() {
         let reviewed = review(&request(0x71, &unsigned)).unwrap();
         let lease = reviewed.approve().unwrap();
         let payload = selection.payload.to_vec();
+        let duplicate_lease = lease.clone();
         arm(&SIGNING_PAUSE);
         let worker = std::thread::spawn(move || finish_and_check_drain(lease, &payload));
         wait(&SIGNING_PAUSE);
         let cancel = true; // RED: publication cancellation
         if cancel {
             assert_eq!(
-                crate::vault_round_conceal_request(reviewed.request_retire),
+                crate::vault_round_conceal_request(reviewed.request_retire.clone()),
                 VaultNativeStatus::Pending
             );
         }
-        let duplicate = finish_with(lease, &selection).err();
+        let duplicate = finish_with(duplicate_lease, &selection).err();
         release(&SIGNING_PAUSE);
         let result = worker.join().unwrap();
         assert_eq!(duplicate, Some(VaultNativeStatus::InvalidLease));
