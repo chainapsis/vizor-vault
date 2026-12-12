@@ -690,6 +690,13 @@ final class IOSSigningRoundFrameBuffer {
   }
 }
 
+enum IOSSigningRoundFinishOutcome {
+  case success((VaultRoundResponseHandle, IOSQrLifetime))
+  case failure(IOSVaultFailure)
+  /// A successful, well-formed approval lease elapsed before protected admission.
+  case approvalLeaseExpired
+}
+
 /// Product owner for the canonical multi-round signing API. A logical id is
 /// stable across stages; every camera, review, and display id is an app-only
 /// alias. Rust tokens stay private to this object and the vault coordinator.
@@ -714,7 +721,7 @@ final class IOSSigningRoundCoordinator {
                       @escaping (Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
   typealias Finish = (VaultNativeToken, [UInt8], [String: Any]?, TimeInterval, IOSVaultStorageGate.Owner,
                       IOSPhraseDiagnosticTrace, @escaping () -> Void,
-                      @escaping (Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
+                      @escaping (IOSSigningRoundFinishOutcome) -> Void) -> Void
   typealias Redisplay = (VaultRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,
                          IOSPhraseDiagnosticTrace,
                          @escaping (Result<(IOSSigningRoundMetadata, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
@@ -1397,6 +1404,7 @@ final class IOSSigningRoundCoordinator {
 
   func finish(id: String, reviewId: String, binding: String,
               admitted: @escaping () -> Void = {},
+              refused: @escaping () -> Void = {},
               completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard let current = operation, current.id == id, let stage = current.stage,
@@ -1427,11 +1435,13 @@ final class IOSSigningRoundCoordinator {
     }) { result in
       guard self.operation === current, current.stage === stage,
             stage.phase == (protectedAdmitted ? .authorizing : .reviewing) else { return }
+      // Select the legacy terminal reply without granting a protected read.
+      if !protectedAdmitted, case .failure = result { refused() }
       if current.lifecycleTerminating {
         _ = self.terminateNow(current); completion(.failure(.cancelled)); return
       }
       if !protectedAdmitted {
-        if case .failure(.expired) = result {
+        if case .approvalLeaseExpired = result {
           // Keep the exact review owner for cancelSharedSpendReview. That
           // request concealment, rather than terminal cancel, preserves a
           // previously accepted round while Dart presents ordinary expiry.
@@ -1443,6 +1453,8 @@ final class IOSSigningRoundCoordinator {
         }
       }
       switch result {
+      case .approvalLeaseExpired:
+        completion(.failure(.native)); self.terminateCurrent(.native)
       case .failure(let failure):
         diagnostics.fail(failure.diagnosticReason)
         if failure == .cancelled {

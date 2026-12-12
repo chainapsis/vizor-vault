@@ -1911,7 +1911,7 @@ final class IOSVaultCoordinator {
   typealias PhraseCompletion = (Result<IOSPhraseWords, IOSVaultFailure>) -> Void
   typealias AddressCompletion = (Result<IOSAddressVerificationResult, IOSVaultFailure>) -> Void
   typealias SigningRoundReviewCompletion = (Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void
-  typealias SigningRoundFinishCompletion = (Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void
+  typealias SigningRoundFinishCompletion = (IOSSigningRoundFinishOutcome) -> Void
   typealias SigningRoundRedisplayCompletion = (Result<(IOSSigningRoundMetadata, IOSQrLifetime), IOSVaultFailure>) -> Void
   typealias AccountExportCompletion = (Result<(IOSVaultDisplayBuffer?, IOSQrLifetime), IOSVaultFailure>) -> Void
   private typealias NativeCompletion = (Result<IOSVaultReadResult, IOSVaultFailure>) -> Void
@@ -2709,6 +2709,7 @@ final class IOSVaultCoordinator {
     }
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
+    var approvalLeaseExpired = false
     let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
       diagnostics.mark("signing-round-approve")
       var begun = binding.withUnsafeBufferPointer { sessions.approveRound(review, $0) }
@@ -2740,6 +2741,7 @@ final class IOSVaultCoordinator {
       }
       guard let actionDeadline = qrLifetime.protectedActionDeadline(now: now()) else {
         diagnostics.fail("expired", nativeStatus: 0)
+        approvalLeaseExpired = true
         return .expired
       }
       guard let ticket = lifetime.reserve(deadline: actionDeadline) else {
@@ -2767,7 +2769,7 @@ final class IOSVaultCoordinator {
     }
     if let failure {
       diagnostics.fail(failure.diagnosticReason)
-      completion(.failure(failure))
+      completion(approvalLeaseExpired ? .approvalLeaseExpired : .failure(failure))
     }
   }
 

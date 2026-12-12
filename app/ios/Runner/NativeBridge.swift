@@ -4076,14 +4076,18 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.sharedSpendError(id: request.id, failure: .busy)); return
       }
       var protectedAdmitted = false
+      var approvalRefused = false
       signingRounds.finish(id: request.id, reviewId: request.reviewId, binding: request.binding,
         admitted: {
           protectedAdmitted = true
           self.credentialOperations.didAdmitSecurityOwner()
+        }, refused: {
+          approvalRefused = true
+          self.credentialOperations.requireTerminalStartReply()
         }) { completion in
         switch completion {
         case .failure(let failure):
-          if failure == .expired, !protectedAdmitted {
+          if failure == .expired, !protectedAdmitted, !approvalRefused {
             result(Self.flutterError(code: "vault_expired", message: "Review expired. Scan a new request."))
           } else {
             result(Self.sharedSpendError(id: request.id, failure: failure,

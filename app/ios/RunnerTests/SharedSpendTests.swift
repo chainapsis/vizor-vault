@@ -1112,7 +1112,7 @@ final class SharedSpendTests: XCTestCase {
       let aliases = ["1", "2", "3"].map { String(repeating: $0, count: 64) }
       var nextAlias = 0
       var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
-      var finishCompletion: ((Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void)?
+      var finishCompletion: ((IOSSigningRoundFinishOutcome) -> Void)?
       var events: [[String: Any]] = []
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
@@ -1682,7 +1682,7 @@ final class SharedSpendTests: XCTestCase {
       var nextAlias = 0
       var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var reviewCompletion: ((Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void)?
-      var finishCompletion: ((Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void)?
+      var finishCompletion: ((IOSSigningRoundFinishOutcome) -> Void)?
       var requestRetireCount = 0
       var terminalCount = 0
       let gate = IOSVaultStorageGate()
@@ -1767,14 +1767,31 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testExpiredApprovalBeforeAdmissionKeepsPriorRoundUntilReviewCancellation() {
-    checkSigningRoundFinishFailure(.expired, hasPrior: true)
+    checkSigningRoundFinishFailure(.expired, hasPrior: true, approvalStatus: 0)
   }
 
   func testExpiredApprovalBeforeAdmissionCancelsCleanlyWithoutAPriorRound() {
-    checkSigningRoundFinishFailure(.expired, hasPrior: false)
+    checkSigningRoundFinishFailure(.expired, hasPrior: false, approvalStatus: 0)
   }
 
-  private func checkSigningRoundFinishFailure(_ failure: IOSVaultFailure, hasPrior: Bool) {
+  func testNativeExpiredApprovalRefusalTerminatesPriorRound() {
+    checkSigningRoundFinishFailure(.expired, hasPrior: true, approvalStatus: 5)
+  }
+
+  func testNativeExpiredApprovalRefusalTerminatesWithoutPriorRound() {
+    checkSigningRoundFinishFailure(.expired, hasPrior: false, approvalStatus: 5)
+  }
+
+  func testNativeBusyApprovalPreservesCredentialTerminalReplyWithPriorRound() {
+    checkSigningRoundFinishFailure(.busy, hasPrior: true, approvalStatus: 4)
+  }
+
+  func testNativeBusyApprovalPreservesCredentialTerminalReplyWithoutPriorRound() {
+    checkSigningRoundFinishFailure(.busy, hasPrior: false, approvalStatus: 4)
+  }
+
+  private func checkSigningRoundFinishFailure(_ failure: IOSVaultFailure, hasPrior: Bool,
+                                            approvalStatus: UInt32? = nil) {
     onMain {
       let id = String(repeating: "a", count: 64)
       let operationId = String(repeating: "ab", count: 32)
@@ -1784,7 +1801,7 @@ final class SharedSpendTests: XCTestCase {
       var nextAlias = 0
       var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var reviewCompletion: ((Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void)?
-      var finishCompletion: ((Result<(VaultRoundResponseHandle, IOSQrLifetime), IOSVaultFailure>) -> Void)?
+      var finishCompletion: ((IOSSigningRoundFinishOutcome) -> Void)?
       var requestRetireCount = 0
       var terminalCount = 0
       var now: TimeInterval = 100
@@ -1794,10 +1811,17 @@ final class SharedSpendTests: XCTestCase {
       var redisplayRoundIndex = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
+      let approvalFixture = approvalStatus.map { VaultTests.signingApprovalFixture(status: $0) }
       let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { now }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in reviewCompletion = completion },
-        finish: { _, _, _, deadline, _, _, admit, completion in
+        finish: { token, binding, detail, deadline, _, diagnostics, admit, completion in
+          if let (vault, _) = approvalFixture, !(hasPrior && finishDeadlines.isEmpty) {
+            finishDeadlines.append(deadline)
+            vault.finishSigningRound(review: token, binding: binding, pinDisplayDetail: detail,
+              deadline: deadline, admitted: admit, diagnostics: diagnostics, completion: completion)
+            return
+          }
           if failure != .expired || hasPrior && finishDeadlines.isEmpty { admit() }
           finishDeadlines.append(deadline); finishCompletion = completion
         },
@@ -1857,6 +1881,43 @@ final class SharedSpendTests: XCTestCase {
       reviewCompletion?(.success((roundReview(operationId: operationId, roundIndex: hasPrior ? 1 : 0), roundLifetime(now: now))))
 
       XCTAssertEqual(reviewed?["ownerId"] as? String, id)
+      if let status = approvalStatus {
+        let bridge = VaultTests.signingBridgeFixture(coordinator, ownerID: id)
+        let peer = NativeBridgeTestMessenger()
+        peer.configure(bridge, presenter: nil); bridge.didBecomeActive()
+        var rawReply: Any?
+        peer.startReply = { rawReply = $0 }
+        var reply: Any?
+        peer.call("finishSharedSpend", arguments: ["version": 1, "id": id,
+          "reviewId": reviewed!["reviewId"]!, "binding": reviewed!["binding"]!]) { reply = $0 }
+        if status == 0 {
+          XCTAssertEqual((reply as? FlutterError)?.code, "vault_expired")
+          XCTAssertFalse(events.contains { ["error", "revoked"].contains($0["phase"] as? String ?? "") })
+        } else {
+          XCTAssertEqual((reply as? FlutterError)?.code, status == 4 ? "vault_busy" : "vault_expired")
+          let terminal = rawReply as? [String: Any] ?? [:]
+          XCTAssertEqual(terminal["version"] as? Int, 1)
+          XCTAssertNotNil(terminal["operation"] as? String)
+          XCTAssertEqual(terminal["next"] as? String, "failed")
+          XCTAssertEqual(terminal["code"] as? String, status == 4 ? "busy" : "expired")
+          XCTAssertNil(terminal["phase"], "A purpose error dictionary changes the Dart error code")
+          XCTAssertNil(terminal["result"])
+          XCTAssertTrue(events.contains { $0["phase"] as? String == "error" })
+        }
+        XCTAssertNil(peer.credentialChallenge)
+        var cancelReply: Any?
+        peer.call("cancelSharedSpendReview", arguments: ["version": 1, "id": id,
+          "reviewId": reviewed!["reviewId"]!]) { cancelReply = $0 }
+        let cancelled = cancelReply as? [String: Any] ?? [:]
+        XCTAssertEqual(cancelled["status"] as? String, status == 0 ? "cancelled" : "absent")
+        XCTAssertEqual(cancelled["retained"] as? Bool, status == 0 && hasPrior)
+        XCTAssertEqual(requestRetireCount, status == 0 ? 1 : 0)
+        XCTAssertEqual(terminalCount, status == 0 ? 0 : 1)
+        XCTAssertEqual(admissions, hasPrior ? 1 : 0)
+        XCTAssertTrue(coordinator.canStart(id: id))
+        approvalFixture?.1()
+        return
+      }
       var finishFailure: IOSVaultFailure?
       coordinator.finish(
         id: id,
