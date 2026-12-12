@@ -701,6 +701,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     builder: (context, _) {
       final c = context.colors;
       final profile = _currentProfile();
+      // A released privacy cover is independent of current profile readiness.
+      // Base and hidden contexts share this same pending surface; it carries
+      // no old, empty or substitute account title and admits no profile edit.
+      final profilePending =
+          controller.isActive &&
+          (controller.walletDisplayIdentity == null ||
+              (!controller.hasPassphraseWallet &&
+                  controller.accountNames.busy));
       final hiddenPresentation =
           controller.hasPassphraseWallet ||
           (controller.closingPassphrasePresentation &&
@@ -755,13 +763,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
             content: _entryContent([
               _ProfileCard(
+                loading: profilePending,
                 name: profile.name,
                 detail: profile.detail,
                 shortId: controller.walletDisplayIdentity?.shortId,
                 avatar: profile.avatar,
                 avatarSize: _avatarSize,
                 nameIsNotice: profile.nameIsNotice,
-                onPressed: hidden
+                onPressed: profilePending
+                    ? null
+                    : hidden
                     ? explainHidden
                     : controller.canManageWallet &&
                           controller.hasViewingContext &&
@@ -1334,6 +1345,7 @@ class _Section extends StatelessWidget {
 
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard({
+    required this.loading,
     required this.name,
     required this.detail,
     required this.shortId,
@@ -1342,6 +1354,7 @@ class _ProfileCard extends StatelessWidget {
     required this.nameIsNotice,
     required this.onPressed,
   });
+  final bool loading;
   final String name, detail;
   final String? shortId;
   final AccountAvatar? avatar;
@@ -1353,6 +1366,61 @@ class _ProfileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
+    if (loading) {
+      return Semantics(
+        identifier: VaultSemanticIds.settingsName,
+        label: ShellCopy.loading,
+        enabled: false,
+        container: true,
+        excludeSemantics: true,
+        child: Container(
+          padding: const EdgeInsets.all(18),
+          decoration: ShapeDecoration(
+            color: c.surface,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(VaultRadius.card),
+            ),
+            shadows: VaultShadows.raised(c),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: avatarSize,
+                height: avatarSize,
+                decoration: BoxDecoration(
+                  color: c.surfaceSunken,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FractionallySizedBox(
+                      widthFactor: .6,
+                      child: ColoredBox(
+                        color: c.surfaceSunken,
+                        child: const SizedBox(height: 20),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    FractionallySizedBox(
+                      widthFactor: .4,
+                      child: ColoredBox(
+                        color: c.surfaceSunken,
+                        child: const SizedBox(height: 14),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Pressable(
       identifier: VaultSemanticIds.settingsName,
       semanticLabel: [

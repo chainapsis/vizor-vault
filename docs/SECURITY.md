@@ -1358,8 +1358,8 @@ conditions.
   hidden vault retains that name in memory for the `Return to ...?` title,
   including a base-empty persona; it never captures the hidden persona and
   clears this return destination when the hidden context ends
-  ([app_controller.dart:3188](../app/lib/app/app_controller.dart#L3188),
-  [settings_screen.dart:337](../app/lib/features/settings/screens/settings_screen.dart#L337)).
+  ([app_controller.dart:3273](../app/lib/app/app_controller.dart#L3273),
+  [settings_screen.dart:363](../app/lib/features/settings/screens/settings_screen.dart#L363)).
 - Six Settings entries remain visible but open the same `Not available in
   this vault` sheet: profile, Show secret passphrase, Unlock method, Ask before
   signing, Remove this vault and Testnet. The hidden-context selector and sheet
@@ -1372,10 +1372,13 @@ conditions.
   name or picture. The same native persona labels its account QR and all live
   context titles; a base slot with an empty stored name follows this rule too.
   While a hidden projection is unavailable, name-bearing UI and reveal are
-  unavailable. Opening retries that exact projection once, with each read
-  bounded to five seconds inside the existing 15-second presentation deadline,
-  then closes/refuses the hidden context if it still fails; no alternate title
-  admits it.
+  unavailable. Manual opening retries that exact projection once, with each
+  read bounded to five seconds inside its existing 15-second presentation
+  deadline. Foreground reloading uses the same two bounded reads. Both close
+  or refuse the hidden context if the reads still fail; no alternate title
+  admits it. While foreground Settings waits for a current projection, base
+  and hidden contexts use the same title-free loading profile with no active
+  profile controls, independently of whether the privacy cover has released.
   Only the resulting string reaches Dart, in the exact live display context:
   no profile write, preference, cache file, retained-presentation store or log
   is added. The name retires with the context. Someone who remembers a

@@ -1,3 +1,13 @@
+import 'package:vizor_vault/core/copy/shell_copy.dart';
+
+import 'dart:ui' show SemanticsAction, Tristate;
+
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+
+import 'support/credential_operation_actor.dart';
+
 import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -58,8 +68,13 @@ class _Rig {
   late VaultController signer;
   Future<void>? operation;
   Completer<Object?>? networkAck;
+  Future<Object?> Function()? onDisplayRead;
 
-  Future<void> mount(WidgetTester t, {String name = 'Main'}) async {
+  Future<void> mount(
+    WidgetTester t, {
+    String name = 'Main',
+    PrivacyCoverController? privacy,
+  }) async {
     const channel = MethodChannel('com.keplr.vizor.vault/native');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -75,6 +90,7 @@ class _Rig {
         return {'version': 1, 'session': '0100000000000000'};
       }
       if (call.method == 'selectedWalletDisplayIdentity') {
+        if (onDisplayRead != null) return await onDisplayRead!();
         return {
           'version': 2,
           'shortId': 'ABCD EF01',
@@ -138,7 +154,16 @@ class _Rig {
           themeMode: ThemeMode.system,
           home: ListenableBuilder(
             listenable: app,
-            builder: (c, _) => ProductShell(controller: app),
+            builder: (c, _) {
+              final shell = ProductShell(controller: app);
+              return privacy == null
+                  ? shell
+                  : AppPrivacyHost(
+                      privacy: privacy,
+                      lockFailure: app.privacyLockFailure,
+                      child: shell,
+                    );
+            },
           ),
         ),
       ),
@@ -166,15 +191,15 @@ class _Rig {
     await t.pump();
   }
 
-  String? nameRow(WidgetTester t) => t
-      .widgetList<Text>(
-        find.descendant(
-          of: vaultControl(VaultSemanticIds.settingsName),
-          matching: find.byType(Text),
-        ),
-      )
-      .first
-      .data;
+  String? nameRow(WidgetTester t) {
+    final texts = t.widgetList<Text>(
+      find.descendant(
+        of: vaultControl(VaultSemanticIds.settingsName),
+        matching: find.byType(Text),
+      ),
+    );
+    return texts.isEmpty ? null : texts.first.data;
+  }
 
   Future<void> pause(WidgetTester t) async {
     operation = app.setOneTimeAddressVerification(false);
@@ -215,6 +240,133 @@ void _validateCaptureDestination(String directory, String source) {
 }
 
 void main() {
+  for (final (hidden, timeout) in [
+    (false, false),
+    (true, false),
+    (true, true),
+  ]) {
+    testWidgets(
+      'Settings waits for current name after background hidden=$hidden timeout=$timeout',
+      (t) async {
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        final native = CredentialOperationActor();
+        final privacy = PrivacyCoverController(native, clearInput: () {});
+        final semantics = t.ensureSemantics();
+        try {
+          addTearDown(() async {
+            await t.pumpWidget(const SizedBox.shrink());
+            privacy.dispose();
+            await native.dispose();
+          });
+          native.covers.add(const PrivacyCover(1, 1, PrivacyState.open));
+          final r = _Rig();
+          await r.mount(t, privacy: privacy);
+          if (hidden) await r.finish(t, r.app.openPassphraseWallet());
+          expect(r.nameRow(t), hidden ? 'Valiant Pioneer' : 'Main');
+          expect(privacy.covered, isFalse);
+          final delayed = Completer<Object?>();
+          var reads = 0;
+          r.onDisplayRead = () async {
+            if (hidden && !r.app.hasPassphraseWallet) {
+              return {
+                'version': 2,
+                'shortId': 'ABCD EF01',
+                'avatar': 2,
+                'name': 'Moonlit Envoy',
+              };
+            }
+            reads++;
+            return await delayed.future;
+          };
+          for (final state in [
+            AppLifecycleState.inactive,
+            AppLifecycleState.hidden,
+            AppLifecycleState.paused,
+            AppLifecycleState.hidden,
+            AppLifecycleState.inactive,
+          ]) {
+            t.binding.handleAppLifecycleStateChanged(state);
+            r.app.onLifecycle(state);
+            privacy.setForeground(false);
+            await t.pump(const Duration(milliseconds: 16));
+          }
+          const fresh = PrivacyCover(2, 1, PrivacyState.open);
+          native.covers.add(fresh);
+          r.app.onNativePrivacyCover(fresh);
+          t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          r.app.onLifecycle(AppLifecycleState.resumed);
+          privacy.setForeground(true);
+          for (var frame = 0; frame < 6; frame++) {
+            await t.pump(const Duration(milliseconds: 16));
+          }
+          expect(
+            privacy.covered,
+            isFalse,
+            reason: 'Inspect the real Settings card after the opaque-frame ACK released',
+          );
+          expect(native.readyCalls, contains(fresh));
+          Map<String, Object?> snapshot() {
+            final card = vaultControl(VaultSemanticIds.settingsName);
+            final data = t.getSemantics(card).getSemanticsData();
+            return {
+              'texts': t
+                  .widgetList<Text>(
+                    find.descendant(of: card, matching: find.byType(Text)),
+                  )
+                  .map((w) => w.data)
+                  .toList(),
+              'enabled': data.flagsCollection.isEnabled,
+              'tap': data.hasAction(SemanticsAction.tap),
+              'cover': privacy.covered,
+              'label': data.label,
+            };
+          }
+
+          await t.pump(const Duration(seconds: 1));
+          final first = snapshot();
+          await t.pump(const Duration(milliseconds: 4500));
+          final retry = snapshot();
+          if (timeout) {
+            await t.pump(const Duration(milliseconds: 4600));
+            await t.pump();
+            expect(r.passphrase.closures, hasLength(1));
+            expect(r.app.hasPassphraseWallet, isFalse);
+            delayed.complete({
+              'version': 2,
+              'shortId': 'ABCD EF01',
+              'avatar': 2,
+              'name': 'Valiant Pioneer',
+            });
+          } else {
+            delayed.complete({
+              'version': 2,
+              'shortId': 'ABCD EF01',
+              'avatar': 2,
+              'name': hidden ? 'Valiant Pioneer' : 'Moonlit Envoy',
+            });
+          }
+          await t.pumpAndSettle();
+          expect(r.nameRow(t), hidden && !timeout ? 'Valiant Pioneer' : 'Main');
+          expect(reads, hidden ? 2 : 1);
+          expect(privacy.covered, isFalse);
+          for (final observed in [first, retry]) {
+            expect(observed['cover'], isFalse);
+            expect(
+              observed['texts'],
+              isEmpty,
+              reason: 'Loading has no empty, old or fallback title in either account kind',
+            );
+            expect(observed['enabled'], Tristate.isFalse);
+            expect(observed['tap'], isFalse);
+            expect(observed['label'], ShellCopy.loading);
+          }
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  }
+
   WalletSelectionController.observe('0100000000000000');
   const capture = bool.fromEnvironment('NAME_DISPLAY_CAPTURE');
   const source = String.fromEnvironment('VAULT_CAPTURE_SOURCE_REVISION');
