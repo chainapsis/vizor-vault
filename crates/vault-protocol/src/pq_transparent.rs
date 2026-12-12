@@ -50,7 +50,7 @@ fn encode_exact(
     output.finish().map_err(|_| Error::CborEncode)
 }
 
-/// One request: an unsigned version 4 PCZT and the transactions that created the
+/// One request: an unsigned ZIP 374 version 3 PCZT and the transactions that created the
 /// post-quantum coins it spends, if it spends any. The bytes are immutable for the
 /// lifetime of the value.
 #[derive(Clone, PartialEq, Eq)]

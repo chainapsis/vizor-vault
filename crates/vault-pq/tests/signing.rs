@@ -3,38 +3,17 @@
 //! ownership claim passes review, which has no seed, and is refused at signing.
 
 use sha2::{Digest as _, Sha256};
-use vault_pq::{PqAccount, PqError, PqOutputKind, PqReview, review, sign};
+use vault_pq::{PqAccount, PqError, PqOutputKind, review, sign};
 use vault_protocol::{
     AccountCommitment, NetworkId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
 use vault_test_host::pq_wallet::{
-    COIN_VALUE, EXPIRY_HEIGHT, Origin, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
+    COIN_VALUE, EXPIRY_HEIGHT, Origin, Output, Payment, Receiver, SEND_VALUE, Unsigned,
 };
 
-const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
-/// Testnet NU8 activation: the earliest expiry a post-quantum request may carry.
-const TESTNET_NU8: u32 = 4_726_000;
-
-fn wallet() -> PqWallet {
-    PqWallet::public("").unwrap()
-}
-
-/// What viewing data says about the wallet's account.
-fn account() -> PqAccount {
-    PqAccount {
-        network: NetworkId::Testnet,
-        commitment: COMMITMENT,
-        seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
-        transparent_account: wallet().account_public_key().unwrap(),
-        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
-    }
-}
-
-/// The same public words with a passphrase: another seed.
-fn other_wallet() -> PqWallet {
-    PqWallet::public("other").unwrap()
-}
+mod common;
+use common::*;
 
 fn request(pczt: &[u8], funding: &[u8]) -> PqTransparentRequest {
     PqTransparentRequest::new(
@@ -49,10 +28,6 @@ fn request(pczt: &[u8], funding: &[u8]) -> PqTransparentRequest {
 
 fn export(unsigned: &Unsigned) -> PqTransparentRequest {
     request(&unsigned.pczt, &unsigned.funding[0])
-}
-
-fn accept(request: &PqTransparentRequest) -> PqReview {
-    review(account(), request).unwrap()
 }
 
 /// The refusal, which review and signing must agree on.
@@ -80,27 +55,6 @@ fn complete(unsigned: &Unsigned, response: &PqTransparentResponse) -> Result<Vec
         .map(|value| (value.input_index(), value.signature()))
         .collect();
     unsigned.complete(&signatures).map_err(|e| e.to_string())
-}
-
-fn varint(mut value: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    while value >= 0x80 {
-        bytes.push(value as u8 | 0x80);
-        value >>= 7;
-    }
-    bytes.push(value as u8);
-    bytes
-}
-
-fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    let mut at = bytes
-        .windows(from.len())
-        .enumerate()
-        .filter(|(_, window)| *window == from)
-        .map(|(position, _)| position);
-    let position = at.next().expect("pattern present");
-    assert_eq!(at.next(), None, "pattern is unique");
-    [&bytes[..position], to, &bytes[position + from.len()..]].concat()
 }
 
 #[test]
@@ -243,15 +197,15 @@ fn missing_and_foreign_input_origins_are_refused() {
         (None, PqError::KeyOrigin),
         (Some(other_wallet().origin(0).unwrap()), PqError::KeyOrigin),
         (Some(with(ours, |o| o.account = 1)), PqError::KeyOrigin),
-        (Some(with(ours, |o| o.profile = 1)), PqError::KeyOrigin),
+        // The high-volume mode, and the internal (change) scope this wallet never pays.
+        (Some(with(ours, |o| o.mode = 1)), PqError::KeyOrigin),
+        (Some(with(ours, |o| o.branch = 1)), PqError::KeyOrigin),
+        // A ZIP 48 threshold key, and another ZIP's key.
         (
-            Some(with(ours, |o| o.derivation_version = 2)),
+            Some(with(ours, |o| (o.zip_number, o.branch) = (48, 133_273))),
             PqError::KeyOrigin,
         ),
-        (
-            Some(with(ours, |o| o.key_index = 1 << 31)),
-            PqError::KeyOrigin,
-        ),
+        (Some(with(ours, |o| o.zip_number = 334)), PqError::KeyOrigin),
         (
             Some(with(ours, |o| o.key_index = (1 << 31) - 1)),
             PqError::KeyOrigin,
@@ -261,6 +215,20 @@ fn missing_and_foreign_input_origins_are_refused() {
         let mut payment = wallet.payment().unwrap();
         payment.inputs[0].origin = origin;
         assert_eq!(refusal(&payment), expected, "{origin:?}");
+    }
+    // Upstream's roles refuse an index of 2^31 and Mainnet's coin type in a Testnet
+    // PCZT. Its parser keeps the first as it is and refuses the second.
+    let mut payment = wallet.payment().unwrap();
+    payment.inputs[0].origin = Some(with(ours, |o| o.key_index = 7));
+    let unsigned = wallet.build(&payment).unwrap();
+    let named = |coin_type: u32, index: u32| {
+        let numbers = [varint(333u32), varint(coin_type), vec![0, 0], varint(index)];
+        [ours.seed_fingerprint.to_vec(), numbers.concat()].concat()
+    };
+    for patched in [named(1, 1 << 31), named(133, 7)] {
+        let pczt = replace_once(&unsigned.pczt, &named(1, 7), &patched);
+        let request = request(&pczt, &unsigned.funding[0]);
+        assert_eq!(refusal_for(account(), &request), PqError::KeyOrigin);
     }
     // Our coin under another of our keys.
     let mut payment = wallet.payment().unwrap();
@@ -294,16 +262,26 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
         payment
     };
     let foreign = other_wallet();
-    // Pays someone else and claims to be change.
-    let forged = to_change(foreign.commitment(0).unwrap(), wallet.origin(0).unwrap());
+    let theirs = foreign.origin(0).unwrap();
+    // Pays someone else's key and gives our origin for it.
+    let claimed = Origin {
+        public_key: theirs.public_key,
+        ..wallet.origin(0).unwrap()
+    };
+    let forged = to_change(foreign.commitment(0).unwrap(), claimed);
     let forged = export(&wallet.build(&forged).unwrap());
     // Shown with its address, as a claim.
     let shown = accept(&forged);
     assert!(shown.outputs()[1].is_claimed_change());
     assert!(shown.outputs()[1].address().starts_with("tutest1"));
     assert_eq!(refusal_after_approval(&forged), PqError::NotOwned);
-    let foreign = to_change(foreign.commitment(0).unwrap(), foreign.origin(0).unwrap());
-    assert_eq!(refusal(&foreign), PqError::KeyOrigin);
+    // Our origin for a key the output does not pay.
+    let misnamed = to_change(foreign.commitment(0).unwrap(), wallet.origin(0).unwrap());
+    assert_eq!(refusal(&misnamed), PqError::KeyOrigin);
+    // Another seed's origin: ZIP 374 has a signer ignore it, so this is a payment.
+    let theirs = to_change(foreign.commitment(0).unwrap(), theirs);
+    let shown = accept(&export(&wallet.build(&theirs).unwrap()));
+    assert!(!shown.outputs()[1].is_claimed_change());
     // Change goes no higher than a spent key, where a restored wallet finds it.
     for (index, accepted) in [(0, true), (1, true), (2, false), (10, false)] {
         let mut payment = to_change(
@@ -364,9 +342,10 @@ fn our_key_is_paid_only_by_its_zip_273_commitment() {
     let approved = accept(&accepted).hash();
     sign(wallet.seed(), account(), &accepted, approved).unwrap();
 
-    // Testnet coins made before zakura-core/common#862 commit with SHA-256.
+    // Testnet coins made before zakura-core/common#862 commit with SHA-256, which the
+    // origin's key does not produce.
     let change = export(&pay_change(former));
-    assert_eq!(refusal_after_approval(&change), PqError::NotOwned);
+    assert_eq!(refusal_for(account(), &change), PqError::KeyOrigin);
     let coin = request(&stale, &unsigned.funding[0]);
     assert_eq!(refusal_for(account(), &coin), PqError::Malformed);
 }
@@ -484,6 +463,29 @@ fn expiry_is_bounded() {
     for height in [TESTNET_NU8, 499_999_999] {
         assert_eq!(accept(&expiring(height)).expiry_height(), height);
     }
+    // Too large for the 32-bit field: upstream's parser cannot read it.
+    let oversized = replace_once(&unsigned.pczt, &varint(EXPIRY_HEIGHT), &varint(1u64 << 32));
+    assert_eq!(
+        refusal_for(account(), &request(&oversized, &unsigned.funding[0])),
+        PqError::Malformed
+    );
+    // With more than one field wrong, upstream's parser decides which is reported. It
+    // reads the transaction version before the expiry, so an unsupported version wins
+    // over an expiry past the node's maximum. Both are refused before review.
+    let mut both = replace_once(
+        &unsigned.pczt,
+        &varint(EXPIRY_HEIGHT),
+        &varint(500_000_000u32),
+    );
+    assert_eq!(
+        both[8], 7,
+        "the global starts with the v7 transaction version"
+    );
+    both[8] = 6;
+    assert_eq!(
+        refusal_for(account(), &request(&both, &unsigned.funding[0])),
+        PqError::Unsupported
+    );
 }
 
 #[test]
@@ -591,4 +593,61 @@ fn no_mutated_request_matches_the_original_approval() {
             assert_ne!(review.hash(), original, "{at}");
         }
     }
+}
+
+#[test]
+fn what_review_cannot_show_is_refused_in_a_wallet_built_request() {
+    let wallet = wallet();
+    let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
+    let pczt = &unsigned.pczt;
+    let refused = |pczt: Vec<u8>| refusal_for(account(), &request(&pczt, &unsigned.funding[0]));
+    let fee = varint(u32::try_from(unsigned.fee).unwrap());
+    // The global from the expiry on: the fee, then the burn, Testnet's coin type, the
+    // modifiable flags, no proprietary field, and the transparent bundle.
+    let global = |burn: u8, flags: u8| {
+        [
+            varint(EXPIRY_HEIGHT),
+            fee.clone(),
+            vec![burn, 1, flags, 0, 1],
+        ]
+        .concat()
+    };
+    for (burn, flags) in [(1, 0), (0, 1), (0, 2), (0, 0x80)] {
+        let changed = replace_once(pczt, &global(0, 0), &global(burn, flags));
+        assert_eq!(refused(changed), PqError::Unsupported, "{burn} {flags}");
+    }
+    // A lock time, in place of none or of zero.
+    let unlocked = [&[0][..], &global(0, 0)].concat();
+    let unlocked = if pczt.windows(unlocked.len()).any(|w| w == unlocked) {
+        unlocked
+    } else {
+        [&[1, 0][..], &global(0, 0)].concat()
+    };
+    let locked = [&[1, 5][..], &global(0, 0)].concat();
+    assert_eq!(
+        refused(replace_once(pczt, &unlocked, &locked)),
+        PqError::Unsupported
+    );
+    // The change output's origin ends the bundle. After it come its user address and
+    // proprietary field, then the Sapling, Orchard and Ironwood options.
+    let ours = wallet.origin(0).unwrap();
+    let origin = [
+        &ours.seed_fingerprint[..],
+        &varint(333u32),
+        &[1, 0, 0, 0, 1, 0],
+    ]
+    .concat();
+    let end = [&origin[..], &[0; 5]].concat();
+    let addressed = [&origin[..], &[1, 3], b"abc", &[0; 4]].concat();
+    assert_eq!(
+        refused(replace_once(pczt, &end, &addressed)),
+        PqError::Unsupported
+    );
+    for others in [[1, 0, 0], [0, 1, 0]] {
+        let bundled = [&pczt[..pczt.len() - 3], &others[..]].concat();
+        assert_eq!(refused(bundled), PqError::Unsupported, "{others:?}");
+    }
+    // The format before ZIP 374.
+    let v4 = [&b"PCZT\x04\0\0\0"[..], &pczt[8..]].concat();
+    assert_eq!(refused(v4), PqError::Unsupported);
 }

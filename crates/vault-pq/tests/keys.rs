@@ -3,29 +3,16 @@
 
 use vault_pq::{PqAccount, PqError, account_keys, receive_address, review, sign};
 use vault_protocol::{
-    AccountCommitment, NetworkId, RequestId, pq_keys::ACCOUNT_QR_PQ_KEYS,
-    pq_transparent::PqTransparentRequest,
+    NetworkId, RequestId, pq_keys::ACCOUNT_QR_PQ_KEYS, pq_transparent::PqTransparentRequest,
 };
 use vault_test_host::pq_wallet::{PqWallet, Receiver, Unsigned};
 use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
 use zcash_protocol::consensus::NetworkType;
 
-const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
+mod common;
+use common::*;
+
 const ID: RequestId = RequestId::new([9; 32]);
-
-fn wallet() -> PqWallet {
-    PqWallet::public("").unwrap()
-}
-
-fn account() -> PqAccount {
-    PqAccount {
-        network: NetworkId::Testnet,
-        commitment: COMMITMENT,
-        seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
-        transparent_account: wallet().account_public_key().unwrap(),
-        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
-    }
-}
 
 fn payment(unsigned: &Unsigned) -> PqTransparentRequest {
     PqTransparentRequest::new(
@@ -112,9 +99,9 @@ fn the_receive_address_is_the_first_key_and_a_coin_paid_to_it_can_be_spent() {
 }
 
 /// Key 0 of account 0 of the public seed 00..1f, from the wallet recovery vectors at
-/// zakura-core/wallet-libraries fcfa779f
+/// zakura-core/wallet-libraries 03ec5e85
 /// (`librustzcash/zcash_client_backend/src/pq_transparent/bonsai_recovery_vectors.txt`).
-/// Testnet and Regtest share the keys, so the Regtest encoding is the vector's address.
+/// Testnet and Regtest share the keys; the vectors give both addresses.
 #[test]
 fn the_receive_address_matches_the_wallet_recovery_vector() {
     let seed: Vec<u8> = (0..32).collect();
@@ -125,6 +112,10 @@ fn the_receive_address_matches_the_wallet_recovery_vector() {
         ..account()
     };
     let address = receive_address(&seed, &account).unwrap();
+    assert_eq!(
+        address,
+        "tutest1ux9j4cfx3agm4mttq5hrlphzctgqra5du9r560amh0cn6asxz9rnru9e9q0dzq93pva8x0smerkvq3qx7g7awj36"
+    );
     let shown = pq_lookup::parse(&address, NetworkType::Test).unwrap();
     let commitment: String = shown
         .commitment()

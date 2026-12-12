@@ -1113,8 +1113,11 @@ mid-request. The request still captures the native claim before review and
 rechecks it at approval, before the seed is used and before returning a
 response; these checks refuse with `32` only as defence in depth.
 
-All are limited to Testnet because upstream key derivation is provisional.
-Rust refuses Mainnet at scan, at review and when the seed is used. The round owner
+All are limited to Testnet by the Vault's own checks, not upstream's: Rust
+refuses Mainnet at scan, at review and when the seed is used. NU8 has no Mainnet
+activation height yet. A ZIP 374 version 3 PCZT has no network byte, and Regtest
+shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
+its coins are not Testnet coins. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
 cleanup and response rules are those of a signing round. Native code cannot tell a
 payment or move-in from one. Post-quantum types and dependencies stay inside
@@ -1130,7 +1133,10 @@ account data names a post-quantum key, so ownership needs the seed, and opening
 the seed before the review would mean authenticating twice. Instead:
 
 - Review runs every check that needs no seed. An output that carries a key
-  origin is the host's claim that the account owns it. Every output is shown
+  origin for this account's seed is the host's claim that the account owns it.
+  Review requires that origin's key to be the one the output pays, and ignores
+  origins of other seeds or derivation ZIPs, as ZIP 374 asks. An origin of any seed
+  whose coin type is not the PCZT's is still refused. Every output is shown
   with its full address and amount, claimed or not; none is hidden or summed
   into change. A claimed one is labeled as returning to the account, never as
   verified.
@@ -1148,7 +1154,8 @@ the seed before the review would mean authenticating twice. Instead:
 - Signing, after authentication, repeats every check, requires the same hash,
   and re-derives the key of every spent post-quantum coin and of every claimed
   output. One false claim refuses the request before any signature exists, with
-  `PqTransparentNotOwned` (`33`), so the screen can name the cause.
+  `PqTransparentNotOwned` (`33`), so the screen can name the cause. A claim whose
+  origin names a key the output does not pay is refused at review instead.
 
 So no signature exists for a review that showed a false label. A host can make the
 user approve a request that is then refused; it cannot make the vault sign one whose
