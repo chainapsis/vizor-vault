@@ -308,6 +308,7 @@ fn review_request(
     let geometry = review_geometry(
         projected_response_canonical_bytes,
         projected_response_fragment_count,
+        display::SIGNING_ROUND_RESPONSE_LIMIT,
     )?;
     let payload = prepared
         .encode_member_review_payload()
@@ -397,6 +398,7 @@ fn review_pq_request(
     let geometry = review_geometry(
         canonical_bytes,
         canonical_bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES),
+        display::PQ_TRANSPARENT_RESPONSE_LIMIT,
     )?;
     let (review_json, total_leaving_zat) = spend_api::encode_pq_transparent_review_json(
         prepared.request(),
@@ -428,12 +430,14 @@ fn review_pq_request(
     })
 }
 
-/// The response a request will produce, refused here if it could not be shown.
+/// The response a request will produce, refused here if it could not be shown under the
+/// limit of its kind of round.
 fn review_geometry(
     canonical_bytes: usize,
     fragment_count: usize,
+    limit: display::ResponseLimit,
 ) -> Result<RoundResponseGeometry, VaultNativeStatus> {
-    validate_projected_response_geometry(canonical_bytes, fragment_count)?;
+    validate_projected_response_geometry(canonical_bytes, fragment_count, limit)?;
     Ok(RoundResponseGeometry {
         canonical_bytes,
         fragment_count,
