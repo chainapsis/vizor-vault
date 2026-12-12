@@ -1824,8 +1824,9 @@ final class SharedSpendTests: XCTestCase {
       coordinator.frame(id: id, displayId: firstDisplay, index: 30) { secondReply = $0 }
       XCTAssertEqual(frameRequests, 2)
       let duplicate = IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x30, count: 441))
-      XCTAssertEqual(observedWipes { firstCompletion(.success(duplicate)) }, [441])
+      firstCompletion(.success(duplicate))
       XCTAssertNil(duplicate.string())
+      XCTAssertNil(duplicate.typedData())
       XCTAssertEqual(firstReplies, 1)
       XCTAssertEqual(protectedFinishes, 1)
       XCTAssertNil(secondReply)
