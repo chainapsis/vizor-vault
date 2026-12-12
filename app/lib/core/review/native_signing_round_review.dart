@@ -102,8 +102,20 @@ final class NativeVotingRoundMember {
   final String contextDigestHex;
 }
 
-final class NativeVotingRoundContent {
+sealed class NativeSigningRoundContent {
+  const NativeSigningRoundContent({
+    required this.network,
+    required this.accountCommitmentHex,
+  });
+
+  final SpendNetwork network;
+  final String accountCommitmentHex;
+}
+
+final class NativeVotingRoundContent extends NativeSigningRoundContent {
   const NativeVotingRoundContent._({
+    required super.network,
+    required super.accountCommitmentHex,
     required this.roundIdHex,
     required this.roundName,
     required this.snapshotHeight,
@@ -136,82 +148,60 @@ enum NativePqTransparentOutputKind {
   shielded,
 }
 
-/// One output of an experimental post-quantum payment.
+enum PqReviewAction { send, moveIn, moveOut, shielding }
+
+enum PqInputKind { transparent, quantumSafe }
+
+enum PqOutputRole { recipient, claimedChange, verifiedReturn }
+
 final class NativePqTransparentOutput {
   const NativePqTransparentOutput._({
     required this.kind,
     required this.address,
     required this.amountZat,
-    required this.claimedChange,
+    required this.role,
+    required this.headline,
   });
   final NativePqTransparentOutputKind kind;
   final String address;
   final int amountZat;
-
-  /// The wallet says that this account owns the output. Review cannot prove it;
-  /// signing refuses the whole request if it is false.
-  final bool claimedChange;
+  final PqOutputRole role;
+  final bool headline;
 
   bool get isQuantumSafe => kind == NativePqTransparentOutputKind.quantumSafe;
-
   bool get isShielded => kind == NativePqTransparentOutputKind.shielded;
-
-  /// Stays in this account: proven, or claimed as above.
-  bool get isOurs =>
-      claimedChange ||
-      isShielded ||
-      kind == NativePqTransparentOutputKind.transparentChange;
 }
 
-/// An experimental post-quantum payment. Native code sees an ordinary payment
-/// round of one member; only this member differs.
-final class NativePqTransparentContent {
+final class NativePqTransparentContent extends NativeSigningRoundContent {
   const NativePqTransparentContent._({
-    required this.isMoveIn,
+    required super.network,
+    required super.accountCommitmentHex,
+    required this.action,
+    required this.inputKind,
+    required this.inputZat,
+    required this.headlineZat,
+    required this.recipientCount,
     required this.feeZat,
     required this.feeAboveStandard,
     required this.changeIndexUnusual,
     required this.totalLeavingZat,
+    required this.keptZat,
     required this.expiryHeight,
     required this.outputs,
   });
 
-  /// Spends ordinary transparent coins, and every output stays in this account.
-  final bool isMoveIn;
+  final PqReviewAction action;
+  final PqInputKind inputKind;
+  final int inputZat;
+  final int headlineZat;
+  final int recipientCount;
   final int feeZat;
   final bool feeAboveStandard;
   final bool changeIndexUnusual;
   final int totalLeavingZat;
+  final int keptZat;
   final int expiryHeight;
-
-  /// Every output, change included.
   final List<NativePqTransparentOutput> outputs;
-
-  Iterable<NativePqTransparentOutput> get payments =>
-      outputs.where((output) => !output.isOurs);
-
-  /// Pays only this account.
-  bool get isMove => payments.isEmpty;
-
-  /// Spends a post-quantum coin, and some of it leaves post-quantum keys but not
-  /// this account.
-  bool get isMoveOut =>
-      !isMoveIn &&
-      outputs.any((output) => output.isOurs && !output.isQuantumSafe);
-
-  /// Pays only this account, and all that leaves post-quantum keys is shielded.
-  bool get isShielding =>
-      isMove &&
-      isMoveOut &&
-      outputs.every((output) => output.isQuantumSafe || output.isShielded);
-
-  /// What the request pays. When it pays nobody else, what it moves out of
-  /// post-quantum keys, or to them.
-  int get amountZat =>
-      (isMove
-              ? outputs.where((output) => output.isQuantumSafe != isMoveOut)
-              : payments)
-          .fold(0, (sum, output) => sum + output.amountZat);
 }
 
 final class NativeSigningRoundReview {
@@ -246,13 +236,6 @@ final class NativeSigningRoundReview {
         throw const FormatException();
       }
       final content = _object(map['content']);
-      final purpose = switch (map['purpose']) {
-        'payment' when _isPqTransparent(content) =>
-          NativeSigningRoundPurpose.pqTransparent,
-        'payment' => NativeSigningRoundPurpose.payment,
-        'voting_delegation' => NativeSigningRoundPurpose.votingDelegation,
-        _ => throw const FormatException(),
-      };
       final binding = _hex(map['review_binding'], 32);
       if (binding != expectedBinding) throw const FormatException();
       final operationId = _hex(map['operation_id'], 32);
@@ -298,25 +281,24 @@ final class NativeSigningRoundReview {
           geometry['qr_payload_bytes'] != null) {
         throw const FormatException();
       }
-      final parsed = switch (purpose) {
-        NativeSigningRoundPurpose.payment => _payment(
+      final parsed = switch (map['purpose']) {
+        'payment' => _payment(
           content,
           firstOrdinal: firstOrdinal,
           endOrdinal: endOrdinal,
         ),
-        NativeSigningRoundPurpose.votingDelegation => _voting(
+        'voting_delegation' => _voting(
           content,
           firstOrdinal: firstOrdinal,
           endOrdinal: endOrdinal,
         ),
-        NativeSigningRoundPurpose.pqTransparent
+        'pq_transparent'
             when roundCount == 1 && firstOrdinal == 0 && endOrdinal == 1 =>
           _pqTransparent(content),
-        NativeSigningRoundPurpose.pqTransparent =>
-          throw const FormatException(),
+        _ => throw const FormatException(),
       };
       return NativeSigningRoundReview._(
-        purpose: purpose,
+        content: parsed,
         operationId: operationId,
         manifestDigest: manifestDigest,
         roundIndex: roundIndex,
@@ -328,11 +310,6 @@ final class NativeSigningRoundReview {
         reviewBinding: binding,
         projectedResponseBytes: projectedBytes,
         projectedResponseFragments: projectedFragments,
-        payment: parsed.payment,
-        voting: parsed.voting,
-        pqTransparent: parsed.pqTransparent,
-        network: parsed.network,
-        accountCommitmentHex: parsed.accountCommitmentHex,
       );
     } catch (_) {
       throw const FormatException('Invalid native signing round review');
@@ -340,7 +317,7 @@ final class NativeSigningRoundReview {
   }
 
   const NativeSigningRoundReview._({
-    required this.purpose,
+    required this.content,
     required this.operationId,
     required this.manifestDigest,
     required this.roundIndex,
@@ -352,13 +329,9 @@ final class NativeSigningRoundReview {
     required this.reviewBinding,
     required this.projectedResponseBytes,
     required this.projectedResponseFragments,
-    required _PaymentContent? payment,
-    required this.voting,
-    required this.pqTransparent,
-    required this.network,
-    required this.accountCommitmentHex,
-  }) : _paymentContent = payment;
-  final NativeSigningRoundPurpose purpose;
+  });
+
+  final NativeSigningRoundContent content;
   final String operationId;
   final String manifestDigest;
   final int roundIndex;
@@ -370,23 +343,33 @@ final class NativeSigningRoundReview {
   final String reviewBinding;
   final int projectedResponseBytes;
   final int projectedResponseFragments;
-  final _PaymentContent? _paymentContent;
-  final NativeVotingRoundContent? voting;
-  final NativePqTransparentContent? pqTransparent;
-  final SpendNetwork network;
-  final String accountCommitmentHex;
+  NativeSigningRoundPurpose get purpose => switch (content) {
+    _PaymentContent() => NativeSigningRoundPurpose.payment,
+    NativeVotingRoundContent() => NativeSigningRoundPurpose.votingDelegation,
+    NativePqTransparentContent() => NativeSigningRoundPurpose.pqTransparent,
+  };
+  SpendNetwork get network => content.network;
+  String get accountCommitmentHex => content.accountCommitmentHex;
+  _PaymentContent get _paymentContent => content as _PaymentContent;
+  NativeVotingRoundContent? get voting => content is NativeVotingRoundContent
+      ? content as NativeVotingRoundContent
+      : null;
+  NativePqTransparentContent? get pqTransparent =>
+      content is NativePqTransparentContent
+      ? content as NativePqTransparentContent
+      : null;
 
   bool get isPayment => purpose == NativeSigningRoundPurpose.payment;
   bool get isVoting => purpose == NativeSigningRoundPurpose.votingDelegation;
-  int get feeZat => _paymentContent!.feeZat;
-  bool get feeAboveStandard => _paymentContent!.feeAboveStandard;
-  bool get changeIndexUnusual => _paymentContent!.changeIndexUnusual;
+  int get feeZat => _paymentContent.feeZat;
+  bool get feeAboveStandard => _paymentContent.feeAboveStandard;
+  bool get changeIndexUnusual => _paymentContent.changeIndexUnusual;
   int get totalLeavingZat =>
-      pqTransparent?.totalLeavingZat ?? _paymentContent!.totalLeavingZat;
-  List<NativeSigningRoundPool> get pools => _paymentContent!.pools;
-  List<NativeSigningRoundMember> get members => _paymentContent!.members;
+      pqTransparent?.totalLeavingZat ?? _paymentContent.totalLeavingZat;
+  List<NativeSigningRoundPool> get pools => _paymentContent.pools;
+  List<NativeSigningRoundMember> get members => _paymentContent.members;
   List<NativeSigningRoundIntermediate> get intermediates =>
-      _paymentContent!.intermediates;
+      _paymentContent.intermediates;
   int get externalOutgoingZat =>
       pools.fold(0, (sum, pool) => sum + pool.externalOutputZat);
 
@@ -503,8 +486,10 @@ final class NativeSigningRoundReview {
   );
 }
 
-final class _PaymentContent {
+final class _PaymentContent extends NativeSigningRoundContent {
   const _PaymentContent({
+    required super.network,
+    required super.accountCommitmentHex,
     required this.feeZat,
     required this.feeAboveStandard,
     required this.changeIndexUnusual,
@@ -522,22 +507,7 @@ final class _PaymentContent {
   final List<NativeSigningRoundIntermediate> intermediates;
 }
 
-final class _ParsedContent {
-  const _ParsedContent({
-    this.payment,
-    this.voting,
-    this.pqTransparent,
-    required this.network,
-    required this.accountCommitmentHex,
-  });
-  final _PaymentContent? payment;
-  final NativeVotingRoundContent? voting;
-  final NativePqTransparentContent? pqTransparent;
-  final SpendNetwork network;
-  final String accountCommitmentHex;
-}
-
-_ParsedContent _payment(
+_PaymentContent _payment(
   Map<String, dynamic> content, {
   required int firstOrdinal,
   required int endOrdinal,
@@ -677,22 +647,20 @@ _ParsedContent _payment(
       ),
     );
   }
-  return _ParsedContent(
-    payment: _PaymentContent(
-      feeZat: fee,
-      feeAboveStandard: feeAboveStandard,
-      changeIndexUnusual: changeIndexUnusual,
-      totalLeavingZat: leaving,
-      pools: List.unmodifiable(pools),
-      members: List.unmodifiable(members),
-      intermediates: List.unmodifiable(intermediates),
-    ),
+  return _PaymentContent(
+    feeZat: fee,
+    feeAboveStandard: feeAboveStandard,
+    changeIndexUnusual: changeIndexUnusual,
+    totalLeavingZat: leaving,
+    pools: List.unmodifiable(pools),
+    members: List.unmodifiable(members),
+    intermediates: List.unmodifiable(intermediates),
     network: network!,
     accountCommitmentHex: accountCommitment!,
   );
 }
 
-_ParsedContent _voting(
+NativeVotingRoundContent _voting(
   Map<String, dynamic> content, {
   required int firstOrdinal,
   required int endOrdinal,
@@ -831,146 +799,97 @@ _ParsedContent _voting(
   if (rawSum != raw || delegatedSum != delegated || ballotSum != ballots) {
     throw const FormatException();
   }
-  return _ParsedContent(
-    voting: NativeVotingRoundContent._(
-      roundIdHex: roundId,
-      roundName: roundName,
-      snapshotHeight: snapshot,
-      hotkeyAddress: address,
-      hotkeyReceiverHex: receiver,
-      rawAmountZat: raw,
-      delegatedAmountZat: delegated,
-      ballotCount: ballots,
-      members: List.unmodifiable(members),
-    ),
+  return NativeVotingRoundContent._(
+    roundIdHex: roundId,
+    roundName: roundName,
+    snapshotHeight: snapshot,
+    hotkeyAddress: address,
+    hotkeyReceiverHex: receiver,
+    rawAmountZat: raw,
+    delegatedAmountZat: delegated,
+    ballotCount: ballots,
+    members: List.unmodifiable(members),
     network: network!,
     accountCommitmentHex: account!,
   );
 }
 
-/// Only a post-quantum member names its kind, and only its parser accepts one.
-bool _isPqTransparent(Map<String, dynamic> content) {
-  final members = content['members'];
-  if (members is! List || members.length != 1) return false;
-  final envelope = members.single;
-  final member = envelope is Map ? envelope['review'] : null;
-  return member is Map &&
-      (member['kind'] == 'pq_transparent' || member['kind'] == 'pq_move_in');
-}
-
-_ParsedContent _pqTransparent(Map<String, dynamic> content) {
+/// Rust admits requests and projects every amount, output role and warning.
+/// Decode the closed presentation here without reclassifying the transaction.
+NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
   _keys(content, const {
+    'network',
+    'account_commitment',
+    'expiry_height',
+    'input_kind',
+    'input_zat',
+    'action',
+    'headline_zat',
+    'recipient_count',
     'fee_zat',
     'fee_above_standard',
     'change_index_unusual',
     'total_leaving_zat',
-    'pools',
-    'verified_intermediates',
-    'members',
-  });
-  final envelope = _object(_list(content['members'], 1).single);
-  _keys(envelope, const {'global_ordinal', 'change_index_unusual', 'review'});
-  final member = _object(envelope['review']);
-  _keys(member, const {
-    'schema_version',
-    'kind',
-    'network',
-    'account_commitment',
-    'expiry_height',
-    'input_zat',
-    'fee_zat',
-    'fee_above_standard',
-    'change_index_unusual',
-    'inputs',
-    'opaque_zero_outputs',
+    'kept_zat',
     'outputs',
   });
-  final isMoveIn = member['kind'] == 'pq_move_in';
-  final outputs = <NativePqTransparentOutput>[];
-  for (final value in _list(member['outputs'], _maximumPqOutputs)) {
-    final output = _object(value);
-    _keys(output, const {'kind', 'address', 'amount_zat', 'claimed_change'});
-    final address = _boundedText(output['address'], _maximumAddressBytes);
-    final claimed = output['claimed_change'];
-    if (address.codeUnits.any((unit) => unit < 0x21 || unit > 0x7e) ||
-        claimed is! bool) {
-      throw const FormatException();
-    }
-    // Only a post-quantum output can carry the claim that signing enforces. Native
-    // code proved every other output of ours. A move-in pays nobody else.
-    final kind = switch (output['kind']) {
-      'pq_transparent' when claimed || !isMoveIn =>
-        NativePqTransparentOutputKind.quantumSafe,
-      'transparent' when !claimed && !isMoveIn =>
-        NativePqTransparentOutputKind.transparent,
-      'transparent_change' when !claimed =>
-        NativePqTransparentOutputKind.transparentChange,
-      'shielded' when !claimed && !isMoveIn =>
-        NativePqTransparentOutputKind.shielded,
-      _ => throw const FormatException(),
-    };
-    outputs.add(
-      NativePqTransparentOutput._(
-        kind: kind,
-        address: address,
-        amountZat: _positiveMoney(output['amount_zat']),
-        claimedChange: claimed,
-      ),
-    );
-  }
-  final fee = _uint(content['fee_zat'], _maximumMoney);
-  final feeAboveStandard = content['fee_above_standard'];
-  final changeIndexUnusual = content['change_index_unusual'];
-  final expiry = _positiveUint(member['expiry_height'], 0xffffffff);
-  final input = _positiveMoney(member['input_zat']);
-  final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
-  final pool = _object(_list(content['pools'], 1).single);
-  _keys(pool, const {
-    'pool',
-    'input_zat',
-    'owned_output_zat',
-    'external_output_zat',
-    'net_zat',
-  });
-  int sum(bool ours) => outputs
-      .where((output) => output.isOurs == ours)
-      .fold(0, (total, output) => total + output.amountZat);
-  if (member['schema_version'] != 3 ||
-      _network(member['network']) != SpendNetwork.testnet ||
-      envelope['global_ordinal'] != 0 ||
-      changeIndexUnusual is! bool ||
-      envelope['change_index_unusual'] != changeIndexUnusual ||
-      member['change_index_unusual'] != changeIndexUnusual ||
-      (changeIndexUnusual && isMoveIn) ||
-      _list(content['verified_intermediates'], 0).isNotEmpty ||
-      _list(member['inputs'], 0).isNotEmpty ||
-      _list(member['opaque_zero_outputs'], 0).isNotEmpty ||
-      outputs.isEmpty ||
-      (isMoveIn && !outputs.any((output) => output.isQuantumSafe)) ||
-      feeAboveStandard is! bool ||
-      member['fee_above_standard'] != feeAboveStandard ||
-      member['fee_zat'] != fee ||
-      sum(false) + fee != leaving ||
-      sum(true) + leaving != input ||
-      _pool(pool['pool']) != SpendPool.transparent ||
-      pool['input_zat'] != input ||
-      pool['owned_output_zat'] != sum(true) ||
-      pool['external_output_zat'] != sum(false) ||
-      _signedDecimal(pool['net_zat']) != leaving) {
+  final network = _network(content['network']);
+  final outputs = _list(content['outputs'], _maximumPqOutputs);
+  if (network != SpendNetwork.testnet || outputs.isEmpty) {
     throw const FormatException();
   }
-  return _ParsedContent(
-    pqTransparent: NativePqTransparentContent._(
-      isMoveIn: isMoveIn,
-      feeZat: fee,
-      feeAboveStandard: feeAboveStandard,
-      changeIndexUnusual: changeIndexUnusual,
-      totalLeavingZat: leaving,
-      expiryHeight: expiry,
-      outputs: List.unmodifiable(outputs),
-    ),
-    network: SpendNetwork.testnet,
-    accountCommitmentHex: _hex(member['account_commitment'], 32),
+  return NativePqTransparentContent._(
+    network: network,
+    accountCommitmentHex: _hex(content['account_commitment'], 32),
+    expiryHeight: _positiveUint(content['expiry_height'], 0xffffffff),
+    inputKind: switch (content['input_kind']) {
+      'transparent' => PqInputKind.transparent,
+      'pq_transparent' => PqInputKind.quantumSafe,
+      _ => throw const FormatException(),
+    },
+    inputZat: _positiveMoney(content['input_zat']),
+    action: switch (content['action']) {
+      'send' => PqReviewAction.send,
+      'move_in' => PqReviewAction.moveIn,
+      'move_out' => PqReviewAction.moveOut,
+      'shielding' => PqReviewAction.shielding,
+      _ => throw const FormatException(),
+    },
+    headlineZat: _positiveMoney(content['headline_zat']),
+    recipientCount: _uint(content['recipient_count'], _maximumPqOutputs),
+    feeZat: _uint(content['fee_zat'], _maximumMoney),
+    feeAboveStandard: content['fee_above_standard'] as bool,
+    changeIndexUnusual: content['change_index_unusual'] as bool,
+    totalLeavingZat: _uint(content['total_leaving_zat'], _maximumMoney),
+    keptZat: _uint(content['kept_zat'], _maximumMoney),
+    outputs: List.unmodifiable(outputs.map(_pqOutput)),
+  );
+}
+
+NativePqTransparentOutput _pqOutput(Object? value) {
+  final output = _object(value);
+  _keys(output, const {'kind', 'address', 'amount_zat', 'role', 'headline'});
+  final address = _boundedText(output['address'], _maximumAddressBytes);
+  if (address.codeUnits.any((unit) => unit < 0x21 || unit > 0x7e)) {
+    throw const FormatException();
+  }
+  return NativePqTransparentOutput._(
+    kind: switch (output['kind']) {
+      'pq_transparent' => NativePqTransparentOutputKind.quantumSafe,
+      'transparent' => NativePqTransparentOutputKind.transparent,
+      'transparent_change' => NativePqTransparentOutputKind.transparentChange,
+      'shielded' => NativePqTransparentOutputKind.shielded,
+      _ => throw const FormatException(),
+    },
+    address: address,
+    amountZat: _positiveMoney(output['amount_zat']),
+    role: switch (output['role']) {
+      'recipient' => PqOutputRole.recipient,
+      'claimed_change' => PqOutputRole.claimedChange,
+      'verified_return' => PqOutputRole.verifiedReturn,
+      _ => throw const FormatException(),
+    },
+    headline: output['headline'] as bool,
   );
 }
 

@@ -27,6 +27,7 @@
 		F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000002 /* HomePresentationEffectsTests.swift */; };
 		F20261201000000100000001 /* HomePresentationEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000001 /* HomePresentationEffects.swift */; };
 		7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5341504C00000200000001 /* sapling-self-only-native-review.json */; };
+		7D5051523600000100000001 /* pq-transparent-reviews.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5051523600000200000001 /* pq-transparent-reviews.json */; };
 		C02120000000000100000001 /* ConnectionPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000001 /* ConnectionPathMonitor.swift */; };
 		C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000002 /* ConnectionPathMonitorTests.swift */; };
 		7D4D57414C00000100000001 /* MultiWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000001 /* MultiWallet.swift */; };
@@ -158,6 +159,7 @@
 		F20261201000000200000002 /* HomePresentationEffectsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffectsTests.swift; sourceTree = "<group>"; };
 		F20261201000000200000001 /* HomePresentationEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffects.swift; sourceTree = "<group>"; };
 		7D5341504C00000200000001 /* sapling-self-only-native-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "sapling-self-only-native-review.json"; path = "../../../fixtures/app/sapling-self-only-native-review.json"; sourceTree = "<group>"; };
+		7D5051523600000200000001 /* pq-transparent-reviews.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "pq-transparent-reviews.json"; path = "../../../fixtures/app/pq-transparent-reviews.json"; sourceTree = "<group>"; };
 		C02120000000000200000001 /* ConnectionPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitor.swift; sourceTree = "<group>"; };
 		C02120000000000200000002 /* ConnectionPathMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitorTests.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000001 /* MultiWallet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWallet.swift; sourceTree = "<group>"; };
@@ -286,6 +288,7 @@
 				7D5345414C00000200000093 /* round-review-schema2.json */,
 				7D4F5449564B000200000001 /* one-time-mixed-round-review.json */,
 				7D5341504C00000200000001 /* sapling-self-only-native-review.json */,
+				7D5051523600000200000001 /* pq-transparent-reviews.json */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
 				F202612030000000200000002 /* SetupFlowTests.swift */,
@@ -577,6 +580,7 @@
 				7D5345414C00000100000093 /* round-review-schema2.json in Resources */,
 				7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */,
 				7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */,
+				7D5051523600000100000001 /* pq-transparent-reviews.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -25,20 +25,17 @@ class PqTransparentDetailsScreen extends StatelessWidget {
   final bool isPassphraseWallet;
   final VoidCallback onBack;
 
-  /// A move-in puts coins into Quantum storage; nothing comes back to it.
-  String _label(NativePqTransparentOutput output) => !output.isOurs
-      ? ScreenCopy.toRecipient
-      : output.isQuantumSafe
-      ? review.isMoveIn
-            ? 'To ${ScreenCopy.quantumStorage}'
-            : ScreenCopy.backToQuantumStorage
-      : ScreenCopy.backToYou;
+  String _label(NativePqTransparentOutput output) => switch (output.role) {
+    PqOutputRole.recipient => ScreenCopy.toRecipient,
+    PqOutputRole.claimedChange =>
+      review.inputKind == PqInputKind.transparent
+          ? 'To ${ScreenCopy.quantumStorage}'
+          : ScreenCopy.backToQuantumStorage,
+    PqOutputRole.verifiedReturn => ScreenCopy.backToYou,
+  };
 
   @override
   Widget build(BuildContext context) {
-    final inputZat =
-        review.outputs.fold(0, (sum, output) => sum + output.amountZat) +
-        review.feeZat;
     return StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,
@@ -63,10 +60,10 @@ class PqTransparentDetailsScreen extends StatelessWidget {
           label: ScreenCopy.inputs,
           children: [
             DetailRow(
-              label: review.isMoveIn
+              label: review.inputKind == PqInputKind.transparent
                   ? 'Inputs · ${ScreenCopy.transparent}'
                   : 'Inputs · ${ScreenCopy.quantumStorage}',
-              value: formatZat(inputZat),
+              value: formatZat(review.inputZat),
             ),
           ],
         ),

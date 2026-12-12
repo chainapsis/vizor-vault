@@ -1079,9 +1079,15 @@ activation height yet. A ZIP 374 version 3 PCZT has no network byte, and Regtest
 shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
 its coins are not Testnet coins. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
-cleanup and response rules are those of a signing round. Native code cannot tell a
-payment or move-in from one. Post-quantum types and dependencies stay inside
-`vault-pq`, `vault-store` and the post-quantum modules of `vault-mobile`.
+cleanup and response rules are those of a signing round. The schema 2 review
+uses the `pq_transparent` purpose for one round with ordinals [0, 1). Its
+[closed content](../fixtures/app/pq-transparent-reviews.json) carries the
+input kind, amounts, warnings and outputs directly. Native code checks the
+round envelope and content keys. iOS also checks the fee and total leaving
+for the PIN prompt. Flutter decodes the bounded fields and maps the action
+and output roles to screen copy. Rust alone admits the transaction.
+Post-quantum signing types and dependencies stay inside `vault-pq`,
+`vault-store` and the post-quantum modules of `vault-mobile`.
 
 The account QR with Quantum storage keys spends nothing; only public keys 0 and 1
 leave. They let the wallet make the account's Quantum storage addresses and see
@@ -1110,7 +1116,12 @@ the seed before the review would mean authenticating twice. Instead:
   Quantum storage. The review does not name the scope or key an output pays. It
   shows the full address, as for any output, and warns when a returning transparent
   output's index is unusually high.
-- The approved review hash commits to the whole request and to each label.
+- The approved review hash commits to the whole request, spend kind, input
+  value, fee, expiry and each output's kind, ownership claim, value and
+  address. From those facts `vault-pq` derives each role, the action (send,
+  move in, move out or shield), the outputs and amount in the headline,
+  recipient count, value kept and total leaving. None of these labels or
+  totals can be supplied independently by the host.
 - Signing, after authentication, repeats every check, requires the same hash,
   and re-derives the key of every spent post-quantum coin and of every claimed
   output. One false claim refuses the request before any signature exists, with
