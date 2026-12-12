@@ -27,6 +27,38 @@ internal class UnifiedScheduler(private val queuedMain: Boolean = false) : Vault
 }
 
 class UnifiedScanCoordinatorTest {
+    @Test fun addressHandoffBindsTheAdoptedAliasInsteadOfTheNativeLease() {
+        val f = Fixture(); f.validAddress = true
+        assertEquals(3, setOf(f.alias, f.selectedAlias, "44".repeat(32)).size)
+        f.start(); f.frame("u".repeat(100)); f.stopped()
+        val reply = f.adoptNow()
+        assertEquals("address", reply["selection"])
+        assertEquals(f.selectedAlias, (reply["session"] as Map<*, *>)["handle"])
+        assertTrue(f.ack("address").isSuccess)
+        assertTrue(f.targetOwned)
+        assertEquals(0, f.targetCancelled)
+    }
+
+    @Test fun addressFailureAfterAdoptionCancelsTheClaimedAliasBeforeHiddenCleanup() {
+        val f = Fixture(); f.validAddress = true
+        assertEquals(3, setOf(f.alias, f.selectedAlias, "44".repeat(32)).size)
+        f.addressAdoptionFailure = VaultFailureCode.UNAVAILABLE
+        f.start(); f.frame("u".repeat(100)); f.stopped()
+        var reply: Result<Map<String, Any?>>? = null
+        f.adopt { reply = it }
+        assertEquals(VaultFailureCode.UNAVAILABLE, (reply!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(listOf(f.selectedAlias), f.targetCancelHandles)
+        assertFalse(f.targetOwned)
+        var hidden: Result<Map<String, Any?>>? = null
+        f.hidden { hidden = it }
+        assertEquals("closed", hidden!!.getOrThrow()["status"])
+        assertFalse(f.coordinator.hasOwner)
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertFalse(f.cameras.hasOwner)
+        f.root = f.gate.reserveOwner()
+        assertTrue(f.start().containsKey("handle"))
+    }
+
     @Test fun selectedAddressCancellationKeepsTheExplicitUserOriginThroughDrain() {
         for (user in listOf(true, false)) {
             val f = Fixture(); f.validAddress = true; f.start(); f.frame("u".repeat(100))
@@ -125,6 +157,8 @@ class UnifiedScanCoordinatorTest {
         val registrationElapsed: Long = 0, queuedMain: Boolean = false, val rootGeneration: Long = 1) {
         val revocations = mutableListOf<Boolean>()
         val targetCancelOrigins = mutableListOf<Boolean>()
+        val targetCancelHandles = mutableListOf<String?>()
+        var addressAdoptionFailure: VaultFailureCode? = null
         var protections = 0
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
         val scheduler = UnifiedScheduler(queuedMain)
@@ -162,7 +196,7 @@ class UnifiedScanCoordinatorTest {
                 else addressClassification(category = if (validAddress) 1 else 4)
             override fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray? {
                 adopted++; input = address; observedInput = address.copyOf(); afterNativeAdopt?.invoke()
-                return if (nullAdoption) null else lease(0x33)
+                return if (nullAdoption) null else lease(0x44)
             }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? {
                 adopted++; input = fragment; observedInput = fragment.copyOf(); afterNativeAdopt?.invoke()
@@ -196,6 +230,7 @@ class UnifiedScanCoordinatorTest {
             override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
                 stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = runCatching {
                 stop.claim(selectedAlias); targetOwned = true
+                addressAdoptionFailure?.let { throw VaultFailure(it) }
                 mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "lifetime" to lease.lifetime.channelValue(scheduler.now()))
             }
             override fun cameraStopped(id: String, handle: String): Boolean {
@@ -205,12 +240,14 @@ class UnifiedScanCoordinatorTest {
             override fun current(id: String, selection: String, handle: String) = targetOwned && handle == selectedAlias
             override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean, completion: (Result<Unit>) -> Unit) {
                 targetCancelOrigins.add(userCancelled)
-                if (handle == null) { completion(Result.success(Unit)); return }
+                targetCancelHandles.add(handle)
+                if (handle != selectedAlias) { completion(Result.success(Unit)); return }
                 targetCancelled++; targetOwned = false
                 if (deferTargetCancel) pendingTargetCancel = completion else completion(Result.success(Unit))
             }
             override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
                 targetHidden++
+                if (targetOwned) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
                 if (deferTargetHidden) pendingTargetHidden = completion else completion(Result.success(Unit))
             }
         }

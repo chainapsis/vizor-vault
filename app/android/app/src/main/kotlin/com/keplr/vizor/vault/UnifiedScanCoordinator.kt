@@ -243,14 +243,14 @@ internal class AndroidUnifiedScanCoordinator(
                 } else consumeUnifiedLease(native.adoptAddress(active.token, bytes), scheduler.now()).use { lease ->
                     if (lease.lease.contentEquals(active.token) || !capture.closedAndDrained) fail(VaultFailureCode.STORAGE)
                     active.selection = selection
-                    active.selectedHandle = lease.lease.joinToString("") { "%02x".format(it) }
                     selectedLifetime = tighten(active.lifetime, lease.lifetime)
                     val stopped = UnifiedCaptureStop(active.key.handle, capture.source.admission).transfer(capture.source.admission)
-                    target.address(active.key.id, AndroidQrLifetimeLease(lease.lease, selectedLifetime), bytes, stopped, active.network).getOrThrow()
+                    try { target.address(active.key.id, AndroidQrLifetimeLease(lease.lease, selectedLifetime), bytes, stopped, active.network).getOrThrow() }
+                    finally { active.selectedHandle = stopped.selectedHandle }
                 }
             } finally { bytes.fill(0); active.frame = null }
             val handle = unifiedIdentity(session["handle"])?.takeIf { it != active.key.handle } ?: fail(VaultFailureCode.STORAGE)
-            if (active.selectedHandle != null && active.selectedHandle != handle) fail(VaultFailureCode.STORAGE)
+            if (active.selectedHandle != handle) fail(VaultFailureCode.STORAGE)
             active.selectedHandle = handle
             validateSession(active, session, selection, observedAt)
             if (selection == "request") {
