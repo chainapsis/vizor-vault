@@ -5456,6 +5456,19 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.lastInventoryState == VaultInventoryState.LOCKED)
         }
 
+        // Capture the selected public identity before entering the camera route.
+        // Detail rows must retain both this Home name and its displayed Vault ID.
+        scrollFlutterToTop()
+        val cameraWalletName = checkNotNull(currentBaseWalletName)
+        revealFlutter(cameraWalletName)
+        var cameraWalletId: String? = null
+        await {
+            cameraWalletId = cameraTextGroups().flatten().map { it.label }
+                .filter { it.startsWith("Vault ID ") }.distinct().singleOrNull()
+            cameraWalletId != null
+        }
+        val cameraSigningIdentity = "$cameraWalletName\n${checkNotNull(cameraWalletId)}"
+
         stage = "production camera request start"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
@@ -5563,7 +5576,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!cameraXEvidence.getBoolean("previewBound"))
             check(!cameraXEvidence.getBoolean("analysisBound"))
             check(cameraXEvidence.getInt("hostChildCount") == 0)
-            E2ECameraPaymentReview.verify(cameraFixture, fixtureAmountUnit(), object : E2ECameraPaymentUi {
+            E2ECameraPaymentReview.verify(cameraFixture, fixtureAmountUnit(), cameraSigningIdentity, object : E2ECameraPaymentUi {
                 override fun show(text: String) = revealFlutter(text)
                 override fun requireSend(amount: String) {
                     check(currentSharedSigningAction().contains("send $amount"))
@@ -5572,6 +5585,12 @@ class RecoveryInstrumentation : Instrumentation() {
                     scrollFlutterToTop()
                     revealFlutter("Transaction details")
                     clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
+                }
+                override fun requireDetailRow(role: String, value: String, address: String?) {
+                    revealCameraFacts { groups -> E2ECameraPaymentSemantics.hasRow(groups, role, value, address) }
+                }
+                override fun requirePoolFlow(from: String, to: String) {
+                    revealCameraFacts { groups -> E2ECameraPaymentSemantics.hasPoolFlow(groups, from, to) }
                 }
                 override fun backToReview() {
                     clickFlutter(FlutterControlId.ACTION_BACK)
@@ -6423,6 +6442,39 @@ class RecoveryInstrumentation : Instrumentation() {
             return null
         }
         return visit(root)
+    }
+
+    // Keep sibling boundaries and complete labels. Never join a subtree into a
+    // bag of lines: that would accept values moved between separate detail rows.
+    private fun cameraTextGroups(): List<List<E2ECameraTextNode>> {
+        val root = uiAutomation.rootInActiveWindow ?: return emptyList()
+        check(root.packageName?.toString() == targetContext.packageName)
+        val groups = mutableListOf<List<E2ECameraTextNode>>()
+        fun visit(parent: AccessibilityNodeInfo) {
+            val children = (0 until parent.childCount).mapNotNull(parent::getChild)
+            groups += children.map { node ->
+                val bounds = android.graphics.Rect()
+                node.getBoundsInScreen(bounds)
+                E2ECameraTextNode(
+                    if (node.isVisibleToUser) node.contentDescription?.toString()
+                        ?: node.text?.toString().orEmpty() else "",
+                    bounds.left, bounds.top, bounds.right, bounds.bottom,
+                )
+            }
+            children.forEach(::visit)
+        }
+        visit(root)
+        return groups
+    }
+
+    private fun revealCameraFacts(matches: (List<List<E2ECameraTextNode>>) -> Boolean) {
+        stage = "Flutter camera payment detail facts"
+        repeat(40) {
+            if (matches(cameraTextGroups())) return
+            if (!scrollFlutterForward()) swipeFlutter(forward = true)
+            Thread.sleep(150)
+        }
+        error("Camera payment detail facts deadline exceeded")
     }
 
     private fun flutterSettingNode(label: String): AccessibilityNodeInfo? {
