@@ -56,6 +56,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-capture-preflight.py
   python3 scripts/test-native-build-rustc.py
   python3 scripts/test-verify-android-creation-mode.py
+  python3 scripts/test-verify-android-recovery.py
   python3 scripts/test-verify-android-last-wallet-removal.py
   python3 scripts/test-verify-ios-last-wallet-removal.py
   python3 scripts/test-verify-ios-app.py
