@@ -202,8 +202,10 @@ Keep viewing data out of diagnostics.
 | QR side / typed presentation | 117 modules / 96 KiB |
 
 Use Orchard + Sapling + P2PKH UFVK, EC M, black square modules, white background
-and four-module quiet zone. No proof-generation key is in account disclosure;
-receive generation stays Orchard-only. New disclosure starts at original density;
+and four-module quiet zone. Account disclosure includes no proof-generation
+key. Ordinary receive addresses use only Orchard. The Testnet Quantum-Safe
+address has its own authorized reveal and QR.
+New disclosure starts at original density;
 **Scan not working?** begins the coarser cycle at frame 1 within the same lease.
 Playback is 500 ms with pause/play and next controls. Expiry, privacy, hidden ACK
 and owned-buffer cleanup apply at every density. Hiding cannot revoke a copy.

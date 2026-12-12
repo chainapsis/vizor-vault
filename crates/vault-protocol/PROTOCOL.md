@@ -108,9 +108,9 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 
 The current Vault export profile includes the complete 128-byte Sapling DFVK.
 Its inclusion changes the account ID because the canonical UFVK is in that
-preimage. This is viewing authority only: receive generation remains
-Orchard-only, no proof-generation key is disclosed, and Sapling spends follow
-the [pool policy](#pool-policy) and the
+preimage. The DFVK grants viewing authority only. Ordinary receive addresses
+use only Orchard. Account disclosure includes no proof-generation key.
+Sapling spends follow the [pool policy](#pool-policy) and the
 [current-contract policy](../../docs/SECURITY.md#current-contract).
 
 Key 22 was a wallet-start height. The Vault no longer sends it, and an importer
@@ -698,7 +698,8 @@ authorizations.
 Orchard, Ironwood or Sapling input contributes value, a TEX output is refused
 as `InvalidInput` (`1`); there is no direct shielded-to-TEX payment.
 
-Receive address generation remains Orchard-only. All note commitments, values,
+Ordinary receive addresses use only Orchard. The experimental Testnet
+Quantum-Safe address uses post-quantum key 0. All note commitments, values,
 nullifiers, randomized keys, required signature coordinates and the existing
 resource/fee/binding checks remain mandatory.
 

@@ -625,9 +625,10 @@ releases the seed once to derive the selected account's Testnet post-quantum
 public keys 0 and 1
 ([key 23](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys)) and
 returns only the account QR of the selected viewing export that carries them,
-which is neither stored nor logged. Account-disclosure authorization permits only
-the selected viewing export; it grants no protected read or signing authority.
-Lock, cancellation, expiry or selection change revokes it. One explicit signing
+which is neither stored nor logged. Ordinary account-disclosure authorization
+permits only the selected viewing export and grants no protected read or
+signing authority. Lock, cancellation, expiry or selection change revokes it.
+One explicit signing
 approval asks once for all members it covers. Closing the prompt before
 submission returns to the same review and original deadline without a
 signature. Network-switch and hidden-passphrase tokens permit only their narrow
@@ -997,7 +998,8 @@ compares the complete identity. Current policy permits verified owned Sapling
 spends, zero-value padding, and owned or external Ironwood/ordinary transparent
 destinations with exact receiver/script binding. Refuse external Sapling
 recipients, new Sapling funding and net Orchard inflow for every canonical
-payment child. Receive-address generation remains Orchard-only.
+payment child. Ordinary receive addresses use only Orchard. The separate
+Quantum-Safe address is available only on Testnet with its setting enabled.
 
 The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
 only its individually verified, unrecoverable zero Orchard counterparts to
@@ -1016,19 +1018,26 @@ factor. This reveal-only authorization uses the shared attempt budget and binds
 the selected account, network, generations, activation, owner and original
 deadline. Cancellation or failure shows no QR.
 
-QR generation still uses only the selected viewing identity and reads no seed.
-Credential verification releases nothing, derives nothing from slot plaintext
-and issues no protected-read grant. It may authenticate/decrypt a slot inside
+Generating the ordinary account QR uses only the selected viewing identity
+and reads no seed. For this QR, credential verification releases nothing,
+derives nothing from slot plaintext and issues no protected-read grant.
+It may authenticate/decrypt a slot inside
 Rust solely to verify the credential, immediately zeroizing every owned
 plaintext buffer on every exit. It derives no seed or key from that plaintext
 and reports success or failure to the reveal flow. When a successful check
 clears at least three wrong entries, Rust appends one count byte (capped at
 255) to the native receipt for the security log. Native consumes that byte
-before returning the credential result to Flutter. The reveal authorization
-cannot release a protected record, be reused for signing or phrase viewing, or borrow
-hidden-vault spending authority. No UFVK or raw account payload reaches Dart or
-storage; only bounded QR matrices do. Account QR presentation is private wallet
-data and uses the same revocation, hidden-frame ACK and cleanup barriers.
+before returning the credential result to Flutter. Ordinary reveal
+authorization cannot release a protected record, be reused for signing or
+phrase viewing, or borrow hidden-vault spending authority.
+
+On Testnet, showing the Quantum-Safe address and showing the account QR
+with Quantum storage keys each require an explicit reveal action and fresh
+authorization for their own protected read (purpose 5 and 6 respectively).
+Selecting the address type alone does not reveal it. Both account QR
+variants expose only bounded QR matrices to Dart. Keep UFVKs and raw account
+payloads out of Dart and storage. Both variants use the same revocation,
+hidden-frame ACK and cleanup barriers for private wallet data.
 
 Creation and restore store the local `YYYY-MM` of setup. No screen shows it, and no
 date or start height leaves the Vault: an offline clock and a fixed table cannot be
@@ -1329,7 +1338,9 @@ Native code owns one bounded NFKD-normalized passphrase and viewing identity.
 Opening performs one protected read under the passphrase-context token without
 a vault credential or OS prompt, discards the base seed and caches no spending
 key. Each signing uses its own fresh selected-vault authorization and protected
-read. Account disclosure uses only viewing identity. Persist no verifier,
+read. Ordinary account disclosure uses only the hidden viewing identity.
+The two Quantum-Safe reveals use the active hidden passphrase with the
+authorized read for that purpose. Persist no verifier,
 registry, passphrase, derived key or last-selected marker. Actual background or
 Lock begins retirement of the hidden session. Cancellation and close retain the
 exact native token until all pending workers and claims drain; an expired open
