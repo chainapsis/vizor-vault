@@ -54,7 +54,8 @@ def source_identity():
     files += [ROOT / name for name in ("app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
               "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
               "scripts/verify-ios-app.py", "scripts/prepare-ios-app-e2e.py", "scripts/verify-android-recovery.py",
-              "scripts/verify-ios-native-vault.py", "scripts/decode-qr-raster.swift", "scripts/receive-address-qr.swift")]
+              "scripts/verify-ios-native-vault.py", "scripts/decode-qr-raster.swift", "scripts/receive-address-qr.swift",
+              "scripts/verify-ios-public-word-grid.swift")]
     return {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(set(files))}
 
 
@@ -356,6 +357,10 @@ def main():
     if not phrase_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
         raise RuntimeError("Native phrase app capture is not PNG")
     (current / "phrase-view.png").write_bytes(phrase_pixels)
+    cells = export_attachment(result, REQUIRED_TEST, "*app-phrase-cells_*.json", 4096)
+    (current / "phrase-cells.json").write_bytes(cells)
+    run(["swift", ROOT / "scripts/verify-ios-public-word-grid.swift",
+         current / "phrase-view.png", current / "phrase-cells.json"], timeout=120)
     phrase_cases = export_attachment(result, REQUIRED_TEST, "*app-phrase-cases*", 4096)
     verify_phrase_cases(json.loads(phrase_cases))
     (current / "phrase-cases.json").write_bytes(phrase_cases)
@@ -388,7 +393,7 @@ def main():
                            "actual Flutter external, internal-change and not-owned results with no address authentication",
                            "full canonical address and fixed profile displayed before hidden ACK and locked Home"]
     report["verified"] += ["deliberate protected phrase request and actual credential Back with zero protected reads",
-                           "24 Flutter word positions with no word-bearing accessibility values or text input",
+                           "24 rendered public fixture words in order with position-only accessibility and no text input",
                            "Done, hide and actual Simulator Home/background/return conceal words before closure"]
     report["phraseCaptureSha256"] = hashlib.sha256(phrase_pixels).hexdigest()
     report["phraseCases"] = str((current / "phrase-cases.json").relative_to(ROOT))

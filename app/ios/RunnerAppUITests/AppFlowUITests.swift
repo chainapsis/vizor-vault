@@ -5405,6 +5405,15 @@ final class AppFlowUITests: XCTestCase {
       NSPredicate(format: "identifier BEGINSWITH %@", "vault.wordDisplay.position."))
     XCTAssertEqual(positions.count, 24)
     pageCounts.append(positions.count)
+    let bounds = app.frame
+    let cells = (1...24).map { index -> [CGFloat] in
+      let cell = element(identifier: "vault.wordDisplay.position.\(index)").frame
+      XCTAssertTrue(bounds.contains(cell) && !cell.isEmpty)
+      return [(cell.minX - bounds.minX) / bounds.width, (cell.minY - bounds.minY) / bounds.height,
+              cell.width / bounds.width, cell.height / bounds.height]
+    }
+    let grid = XCTAttachment(data: try JSONEncoder().encode(cells), uniformTypeIdentifier: "public.json")
+    grid.name = "app-phrase-cells.json"; grid.lifetime = .keepAlways; add(grid)
     XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.name = "app-phrase-view.png"; screenshot.lifetime = .keepAlways; add(screenshot)
