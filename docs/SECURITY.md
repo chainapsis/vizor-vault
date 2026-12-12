@@ -1308,9 +1308,11 @@ ticket capped at 300 seconds; Rust's confirming clock is also at most 300
 seconds and cannot extend the platform ticket. Confirmation checks all 24
 word positions in order, with five choices per position and three shared mistakes across the whole quiz. Wrong-answer feedback
 shows only the current position and remaining mistakes, without retaining the
-wrong option or an earlier answer. The third mistake ends this quiz attempt.
-**Show my words** returns to the same draft. A verified creation draft may
-transfer once; stale,
+wrong option or an earlier answer. The third mistake ends only this quiz
+attempt; it does not discard or retire the draft or invalidate its 24 recovery
+words. **Show my words** displays those same words, after which the user can
+restart the quiz from word 1 with a fresh three-mistake budget. A verified
+creation draft may transfer once; stale,
 changed or unchecked answers cannot publish custody. Background, lock/capture,
 reset and exact cancellation erase the draft; late results cannot replace a
 newer one.
