@@ -1357,6 +1357,26 @@ final class UnifiedScanTests: XCTestCase {
     wait(for: [joined], timeout: 1)
   }
 
+  func testNeutralAliasHidesLeaseAndStaysBoundUntilHiddenCleanup() throws {
+    let rig = Rig(begin: begin(seed: 2))
+    let response = try rig.coordinator.start(id: id, purpose: .any).get()
+    let alias = response["handle"] as! String
+    let leaseHex = String(repeating: "02", count: 32)
+    XCTAssertNotEqual(alias, leaseHex)
+    XCTAssertTrue(IOSSharedSpendBytes.isDigest(alias))
+    XCTAssertFalse(rig.coordinator.ownsHandle(leaseHex))
+    rig.coordinator.cancelHandle(leaseHex)
+    XCTAssertTrue(rig.coordinator.allowsCamera(alias))
+    _ = rig.coordinator.cancel(startedCommand(response, method: "cancelUnifiedScan"))
+    XCTAssertTrue(rig.coordinator.ownsHandle(alias))
+    rig.coordinator.acknowledgeCancelledHidden(
+      startedCommand(response, method: "acknowledgeUnifiedScanCancelledHidden")) { result in
+        XCTAssertNil(result.failure)
+      }
+    XCTAssertFalse(rig.coordinator.ownsHandle(alias))
+    XCTAssertFalse(rig.coordinator.allowsCamera(alias))
+  }
+
   func testFailedUnpublishedStartDoesNotLeaveAnOwner() {
     let rig = Rig(begin: begin())
     rig.cameraRegistered = false

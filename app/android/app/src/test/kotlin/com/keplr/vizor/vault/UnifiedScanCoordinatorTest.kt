@@ -258,6 +258,26 @@ class UnifiedScanCoordinatorTest {
         fun hidden(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.cancelledHidden(command("acknowledgeUnifiedScanCancelledHidden"), done)
     }
 
+    @Test fun neutralAliasHidesLeaseAndRejectsUnknownOrRetiredIdentity() {
+        val f = Fixture()
+        val started = f.start()
+        val alias = started["handle"] as String
+        val leaseHex = "01".repeat(32)
+        assertNotEquals(leaseHex, alias)
+        assertTrue(f.coordinator.allowsCamera(alias))
+        assertFalse(f.coordinator.allowsCamera(leaseHex))
+        f.coordinator.cancel(f.command("cancelUnifiedScan").copy(handle = leaseHex)) {
+            assertEquals("absent", it.getOrThrow()["status"])
+        }
+        assertTrue(f.coordinator.allowsCamera(alias))
+        f.cancel {}
+        assertTrue(f.coordinator.hasOwner)
+        assertFalse(f.coordinator.allowsCamera(alias))
+        f.stopped(); f.hidden {}
+        assertFalse(f.coordinator.hasOwner)
+        assertFalse(f.coordinator.allowsCamera(alias))
+    }
+
     @Test fun scannerStaysAwakeBeforeClassificationBeyondTwoMinutesAndReleasesOnCancel() {
         val f = Fixture()
         f.scheduler.advance(121_000)
