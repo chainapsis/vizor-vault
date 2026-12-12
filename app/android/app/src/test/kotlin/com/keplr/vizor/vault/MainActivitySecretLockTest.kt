@@ -2,6 +2,7 @@ package com.keplr.vizor.vault
 
 import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 import android.content.BroadcastReceiver
 import android.content.Intent
@@ -900,6 +901,62 @@ class MainActivitySecretLockTest {
         assertFalse(AndroidAutoLock.deviceSafe(f.activity))
         keyguard.setIsDeviceLocked(false); power.setIsInteractive(false)
         assertFalse(AndroidAutoLock.deviceSafe(f.activity))
+    }
+
+    @Test fun rejectedExplicitLockRetiresTheRegisteredSetupGrantBeforeReportingFailure() {
+        val f = Fixture()
+        val id = "a".repeat(64)
+        val scope = f.reserveScope("RECOVERY", id)
+        val registration = MainActivity::class.java.getDeclaredMethod("bindScopeWork",
+            scope.javaClass, Int::class.javaPrimitiveType).apply { isAccessible = true }
+            .invoke(f.activity, scope, RustPrivateWork.SETUP) as PrivateWorkRegistration
+        var ended = 0
+        registration.whenEnded { if (it) ended++ }
+        CheckedRecoverySetup().use { checked ->
+            var interrupted: VaultFailureCode? = null
+            val overlay = AndroidRecoveryOwner(f.work.effects, f.activity,
+                { AndroidRecoverySession(SyntheticRecoveryNative(), { 100L }, AndroidRecoverySession.Mode.RESTORE) },
+                AndroidVaultProfile.TEE, checked.coordinator, mode = AndroidRecoverySession.Mode.RESTORE,
+                safe = { true }, publicPhase = {}) { outcome ->
+                interrupted = (outcome.exceptionOrNull() as? VaultFailure)?.code
+                f.finishScope(scope)
+            }
+            try {
+                val parent = SetupFlowOwner(registration, id, "Biometrics",
+                    AndroidVaultBiometrics.Availability.NO_HARDWARE, { _, _ -> }, overlay::cancelSetup)
+                set(f.activity, "setupScope", scope)
+                set(f.activity, "setupFlow", parent)
+                f.showRecovery(overlay, checked)
+                assertEquals(0, checked.releases)
+                assertTrue(registration.live)
+                val driver = f.activity.sessionSelection.driver
+                f.activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+                    if (command == SessionCommand.LOCK_CLAIM) {
+                        f.work.retire(PrivateWorkRetirement.LOCK)
+                        SessionTransitionResult.unavailable()
+                    } else driver.call(command, now, ticket)
+                })
+                val errors = mutableListOf<String>()
+                val reply = object : MethodChannel.Result {
+                    override fun success(result: Any?) = fail("A rejected claim cannot succeed")
+                    override fun notImplemented() = fail("Expected a storage failure")
+                    override fun error(code: String, message: String?, details: Any?) {
+                        errors.add(code)
+                        assertEquals(1, checked.releases)
+                    }
+                }
+                MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly", MethodChannel.Result::class.java,
+                    Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(f.activity, reply, false)
+                assertEquals(listOf("vault_storage"), errors)
+                assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, interrupted)
+                assertEquals(1, ended)
+                f.work.effects.applyRetirements()
+                assertEquals(1, checked.releases)
+            } finally {
+                overlay.close()
+                f.finishScope(scope)
+            }
+        }
     }
 
     @Test fun screenOffRevokesCredentialThenClearsRecoveryWithoutActivityPause() {
