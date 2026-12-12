@@ -7,7 +7,9 @@ import ImageIO
 let root = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "artifacts/qr-fixture")
 let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("frames.json"))) as! [String: Any]
 let expected = manifest["frames"] as! [String]
-let accountCaptures = CommandLine.arguments.dropFirst(2).first == "--account-captures"
+let mode = CommandLine.arguments.dropFirst(2).first
+let indexedAccount = mode == "--indexed-account"
+let accountCaptures = mode == "--account-captures" || indexedAccount
 // The native account renderer uses uppercase pixels for the encoder's UR text.
 let expectedCaptures = expected.map { $0.uppercased() }
 let rasters: [URL]
@@ -74,6 +76,9 @@ for (index, png) in rasters.enumerated() {
 }
 if accountCaptures {
   guard Set(decoded) == Set(expectedCaptures) else { fatalError("Account captures omit an expected UR fragment") }
+  if indexedAccount && decoded != expectedCaptures {
+    fatalError("Creation account QR pixels do not match their frame indices")
+  }
   // Every sample matched an exact fragment, including its sequence/total.
   // Supply one ordered cycle to the unchanged canonical-CBOR verifier.
   let samples = decoded

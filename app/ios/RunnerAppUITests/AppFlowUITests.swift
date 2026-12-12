@@ -6307,13 +6307,13 @@ final class AppFlowUITests: XCTestCase {
   ) -> Int {
     tap(identifier: "vault.home.connect_wallet")
     tapAccountExportButton(credential: credential)
-    let frames = captureAccountQrFrames(attachmentPrefix: "creation-\(stage)-account")
+    let frames = captureAccountQrFrames(attachmentPrefix: "creation-\(stage)-account", indexed: true)
     tap(identifier: "vault.account_export.hide"); waitForLockedHome()
     return frames
   }
 
   @discardableResult
-  private func captureAccountQrFrames(attachmentPrefix: String) -> Int {
+  private func captureAccountQrFrames(attachmentPrefix: String, indexed: Bool = false) -> Int {
     waitForQrFrame(identifierPrefix: "vault.qr.account.frame.")
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(
@@ -6339,6 +6339,31 @@ final class AppFlowUITests: XCTestCase {
     let window = Double(count) * 0.5 * 2 + 2
     let deadline = Date().addingTimeInterval(window)
     var samples = 0
+    if indexed {
+      // Creation compares one raster per index across independent launches.
+      // Accept a sample only while the same label brackets the screenshot.
+      var captured = Set<Int>()
+      while captured.count < count && Date() < deadline && samples < 80 {
+        samples += 1
+        guard let (index, total) = position(), total == count, (1...count).contains(index) else {
+          XCTFail("Invalid creation account QR position")
+          return 0
+        }
+        if captured.contains(index) {
+          RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+          continue
+        }
+        let screenshot = app.screenshot()
+        guard let after = position(), after.0 == index, after.1 == count else { continue }
+        let capture = XCTAttachment(screenshot: screenshot)
+        capture.name = "\(attachmentPrefix)-sample-\(index).png"
+        capture.lifetime = .keepAlways
+        add(capture)
+        captured.insert(index)
+      }
+      XCTAssertEqual(captured, Set(1...count))
+      return count
+    }
     repeat {
       let capture = XCTAttachment(screenshot: app.screenshot())
       samples += 1
