@@ -957,6 +957,16 @@ pub(crate) fn skip_next_prepare_future_parent_guard_for_test() {
     SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD.with(|skip| skip.set(true));
 }
 
+/// Adds two amounts that a round review shows. Each must stay within MAX_MONEY, as the
+/// voting totals do and every platform requires of what it displays; this bounds the
+/// display, it is no consensus rule.
+fn add_money(total: u64, value: u64) -> Result<u64, SigningRoundPrepareError> {
+    total
+        .checked_add(value)
+        .filter(|sum| *sum <= crate::governance::MAX_MONEY)
+        .ok_or(SigningRoundPrepareError::Arithmetic)
+}
+
 pub(crate) fn aggregate_review(
     request: &SigningRoundRequest,
     manifest: &LogicalSigningManifest,
@@ -985,34 +995,24 @@ pub(crate) fn aggregate_review(
     });
     for member in members {
         let mut member_change_index_unusual = false;
-        fee = fee
-            .checked_add(member.validated.review().fee_zat)
-            .ok_or(SigningRoundPrepareError::Arithmetic)?;
+        fee = add_money(fee, member.validated.review().fee_zat)?;
         let facts = member.validated.verified_facts();
         for input in facts.shielded_inputs() {
             let index = pool_index(pool_from_review(input.pool())?)?;
-            inputs[index] = inputs[index]
-                .checked_add(input.value_zat())
-                .ok_or(SigningRoundPrepareError::Arithmetic)?;
+            inputs[index] = add_money(inputs[index], input.value_zat())?;
         }
         for input in facts.transparent_inputs() {
             let index = pool_index(PoolId::Transparent)?;
-            inputs[index] = inputs[index]
-                .checked_add(input.value_zat)
-                .ok_or(SigningRoundPrepareError::Arithmetic)?;
+            inputs[index] = add_money(inputs[index], input.value_zat)?;
         }
         for output in facts.shielded_outputs() {
             let index = pool_index(pool_from_review(output.pool())?)?;
             match output.role() {
                 Some(OutputRole::ExternalPayment) => {
-                    external[index] = external[index]
-                        .checked_add(output.value_zat())
-                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                    external[index] = add_money(external[index], output.value_zat())?
                 }
                 Some(OutputRole::OwnedExternalPayment | OutputRole::OwnedInternal) => {
-                    owned[index] = owned[index]
-                        .checked_add(output.value_zat())
-                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                    owned[index] = add_money(owned[index], output.value_zat())?
                 }
                 None => {}
             }
@@ -1026,20 +1026,14 @@ pub(crate) fn aggregate_review(
             });
             match output.classification {
                 TransparentOutputClassification::External if consumed => {
-                    owned[index] = owned[index]
-                        .checked_add(output.value_zat)
-                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                    owned[index] = add_money(owned[index], output.value_zat)?
                 }
                 TransparentOutputClassification::External => {
-                    external[index] = external[index]
-                        .checked_add(output.value_zat)
-                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                    external[index] = add_money(external[index], output.value_zat)?
                 }
                 TransparentOutputClassification::OwnedExternal { .. }
                 | TransparentOutputClassification::VerifiedChange { .. } => {
-                    owned[index] = owned[index]
-                        .checked_add(output.value_zat)
-                        .ok_or(SigningRoundPrepareError::Arithmetic)?
+                    owned[index] = add_money(owned[index], output.value_zat)?
                 }
             }
             let consumed_anywhere = manifest.edges().iter().any(|edge| {
@@ -1080,9 +1074,7 @@ pub(crate) fn aggregate_review(
         signed_sum = signed_sum
             .checked_add(net)
             .ok_or(SigningRoundPrepareError::Arithmetic)?;
-        external_sum = external_sum
-            .checked_add(external[index])
-            .ok_or(SigningRoundPrepareError::Arithmetic)?;
+        external_sum = add_money(external_sum, external[index])?;
         pools.push(SigningRoundPoolReview {
             pool,
             input_zat: inputs[index],
@@ -1091,9 +1083,7 @@ pub(crate) fn aggregate_review(
             net_zat: net,
         });
     }
-    let total_leaving = external_sum
-        .checked_add(fee)
-        .ok_or(SigningRoundPrepareError::Arithmetic)?;
+    let total_leaving = add_money(external_sum, fee)?;
     if signed_sum != i128::from(total_leaving) {
         return Err(SigningRoundPrepareError::Conservation);
     }
