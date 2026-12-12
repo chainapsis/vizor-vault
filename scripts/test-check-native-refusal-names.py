@@ -64,7 +64,9 @@ expect("Android's finish event skips the table",
        "the finish event does not read vaultRequestRefusals")
 expect("Android's round finish maps refusals to native",
        run(refusal_names.KOTLIN_STORE,
-           "                status?.let(vaultRequestRefusals::get)?.let { throw VaultFailure(it) }\n"),
+           "                status?.let(vaultRequestRefusals::get)?.let {\n"
+           "                    throw VaultFailure(it, invalidatesViewing = status == 3)\n"
+           "                }\n"),
        "prepareRoundSigning does not read vaultRequestRefusals")
 expect("Flutter refuses a refusal's name",
        run(refusal_names.DART_ROUND, "  'mixed_purpose',\n"),
