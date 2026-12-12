@@ -4,7 +4,7 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let (response, claim, lifetime) = {
+    let (response, claim) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .round
@@ -42,7 +42,6 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
         if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation
             || value.response.geometry.canonical_bytes
                 != value.response.response.canonical_response().len()
@@ -51,7 +50,7 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
         }
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
-        (response, claim, value.lifetime)
+        (response, claim)
     };
     let worker = RedisplayWorker::new(response, claim);
     let mut bytes = Zeroizing::new(Vec::new());
@@ -61,7 +60,7 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
     bytes.extend_from_slice(&worker.response().metadata);
     #[cfg(test)]
     pause_before_redisplay_fence_for_test();
-    let remaining_ms = {
+    {
         let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .round
@@ -90,22 +89,17 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
             return Err(VaultNativeStatus::ViewingStale);
         }
         let current = &responded.value;
-        not_expired_lifetime(current.lifetime)?;
         if current.handle != handle.handle
             || current.acknowledgement != handle.acknowledgement
             || !Arc::ptr_eq(&current.response, worker.response())
-            || current.lifetime != lifetime
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        current.lifetime.remaining_ms()
     };
     let claim = worker.into_claim();
     Ok(RoundResponseSnapshot {
         data: Some(bytes),
         claim: Some(claim),
-        lifetime_kind: lifetime.kind(),
-        remaining_ms,
     })
 }
 
@@ -116,7 +110,7 @@ pub fn response_frame(
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let (response, claim, lifetime, frame_count) = {
+    let (response, claim, frame_count) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .round
@@ -154,7 +148,6 @@ pub fn response_frame(
         if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation
             || value.response.geometry.canonical_bytes
                 != value.response.response.canonical_response().len()
@@ -166,7 +159,7 @@ pub fn response_frame(
                 .ok_or(VaultNativeStatus::InvalidInput)?;
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
-        (response, claim, value.lifetime, frame_count)
+        (response, claim, frame_count)
     };
     let worker = RedisplayWorker::new(response, claim);
     let expected = display::SigningRoundResponseGeometry {
@@ -190,7 +183,7 @@ pub fn response_frame(
         .map_err(|_| VaultNativeStatus::ResponseLimit)?;
     #[cfg(test)]
     pause_before_redisplay_fence_for_test();
-    let remaining_ms = {
+    {
         let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .round
@@ -218,16 +211,13 @@ pub fn response_frame(
             return Err(VaultNativeStatus::ViewingStale);
         }
         let current = &responded.value;
-        not_expired_lifetime(current.lifetime)?;
         if current.handle != handle.handle
             || current.acknowledgement != handle.acknowledgement
             || !Arc::ptr_eq(&current.response, worker.response())
-            || current.lifetime != lifetime
             || current.response.geometry != worker.response().geometry
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        current.lifetime.remaining_ms()
     };
     let claim = worker.into_claim();
     Ok(RoundResponseFrameSnapshot {
@@ -235,8 +225,6 @@ pub fn response_frame(
         claim: Some(claim),
         index,
         frame_count,
-        lifetime_kind: lifetime.kind(),
-        remaining_ms,
     })
 }
 

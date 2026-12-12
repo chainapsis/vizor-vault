@@ -11,9 +11,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
-Token, QrLifetimeLeaseResult = (
-    TYPES[name] for name in ("Token", "QrLifetimeLeaseResult"))
-Buffer, FinishResult, LeaseResult = (TYPES[name] for name in ("Buffer", "FinishResult", "LeaseResult"))
+Token, Buffer, FinishResult, LeaseResult = (
+    TYPES[name] for name in ("Token", "Buffer", "FinishResult", "LeaseResult"))
 ViewingInstallResult = TYPES["ViewingInstallResult"]
 NetworkStateResult = TYPES["NetworkStateResult"]
 NetworkSwitchResult = TYPES["NetworkSwitchResult"]
@@ -54,9 +53,9 @@ def main():
     functions = {
         "vault_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
         "vault_mobile_free": ([Buffer], None),
-        "vault_address_scan_begin": ([], QrLifetimeLeaseResult),
-        "vault_unified_scan_begin": ([], QrLifetimeLeaseResult),
-        "vault_unified_scan_adopt_address": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
+        "vault_address_scan_begin": ([], LeaseResult),
+        "vault_unified_scan_begin": ([], LeaseResult),
+        "vault_unified_scan_adopt_address": ([Token, pointer, ctypes.c_size_t], LeaseResult),
         "vault_address_classify_candidate": ([pointer, ctypes.c_size_t], AddressClassification),
         "vault_custody_verify_address": ([Token, pointer, ctypes.c_size_t], AddressResult),
         "vault_viewing_install_begin": ([], ViewingInstallResult),
@@ -71,7 +70,7 @@ def main():
         "vault_network_switch_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_network_switch_commit": ([Token], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], TYPES["RoundLeaseResult"]),
         "vault_signer_network": ([], ctypes.c_uint32),
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
@@ -83,7 +82,7 @@ def main():
         function.argtypes, function.restype = arguments, result
     assert ctypes.sizeof(AddressClassification) == 20
     assert ctypes.sizeof(AddressResult) == 560 and AddressResult.original_address.offset == 48
-    assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
+    assert ctypes.sizeof(LeaseResult) == 36
 
     def bytes_array(data):
         return (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
@@ -109,7 +108,6 @@ def main():
     def begin():
         result = library.vault_address_scan_begin()
         assert result.status == 0 and any(result.lease.bytes)
-        assert result.lifetime_kind == 2 and result.remaining_ms == 0
         return result.lease
 
     def verify(handle, address):

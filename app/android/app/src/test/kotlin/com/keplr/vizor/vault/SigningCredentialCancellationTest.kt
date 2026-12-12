@@ -128,7 +128,7 @@ class SigningCredentialCancellationTest {
         assertEquals(1, f.releases)
         f.scheduler.advance(1_000)
         // Rust reports the original native deadline's remaining budget on retry.
-        f.round.remaining -= 1_000
+        f.round.actionRemaining -= 1_000
         f.retry()
         assertEquals(2, f.round.approvals)
         assertEquals(f.deadlines.first(), f.deadlines.last())

@@ -1,5 +1,3 @@
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
-
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -93,15 +91,12 @@ class _Presentation implements QrPresentationClient {
 
 class _Rig {
   _Rig() {
-    account.onReveal = () async =>
-        AccountDisplay.fromNative(fixture(), lifetime: lifetime);
+    account.onReveal = () async => AccountDisplay.fromNative(fixture());
     app = AppController(
       signer,
       passphraseService: passphrase..sessions = vault.sessions,
       vaultService: vault,
-
       accountService: account,
-      accountNow: () => now,
     );
   }
 
@@ -115,7 +110,6 @@ class _Rig {
   final presentation = _Presentation();
   late final walletSelections = vault.sessions;
   Duration now = Duration.zero;
-  QrLifetime lifetime = const UntimedQrLifetime();
   late final AppController app;
 
   Future<void> open() async {
@@ -330,91 +324,76 @@ void main() {
     },
   );
 
-  for (final (size, timed) in [
-    (const Size(375, 812), false),
-    (const Size(412, 915), false),
-    (const Size(375, 812), true),
-    (const Size(412, 915), true),
-  ]) {
-    testWidgets(
-      'account help keeps plate and guidance fixed at $size timed=$timed',
-      (tester) async {
-        tester.view
-          ..devicePixelRatio = 1
-          ..physicalSize = size
-          ..padding = const FakeViewPadding(top: 47, bottom: 34)
-          ..viewPadding = const FakeViewPadding(top: 47, bottom: 34);
-        addTearDown(tester.view.reset);
-        final rig = _Rig();
-        addTearDown(rig.dispose);
-        rig.lifetime = timed
-            ? const TimedQrLifetime(Duration(seconds: 120))
-            : const UntimedQrLifetime();
-        await rig.open();
-        await rig.reveal();
-        await tester.pumpWidget(_host(rig));
-        await _pump(tester);
-        final plate = find.byKey(const ValueKey('qr-plate-square'));
-        final metadata = find.byKey(const ValueKey('account-share-metadata'));
-        final slot = find.byKey(const ValueKey('account-qr-controls-slot'));
-        final plateRect = tester.getRect(plate),
-            metadataRect = tester.getRect(metadata),
-            slotRect = tester.getRect(slot);
-        expect(slotRect.top - plateRect.bottom, 8);
-        if (!timed) expect(metadataRect.top - slotRect.bottom, 8);
-        final helpButton = find.ancestor(
-          of: find.text(ScreenCopy.scanNotWorking),
-          matching: find.byType(Pressable),
+  for (final size in [const Size(375, 812), const Size(412, 915)]) {
+    testWidgets('account help keeps plate and guidance fixed at $size', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = size
+        ..padding = const FakeViewPadding(top: 47, bottom: 34)
+        ..viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.reset);
+      final rig = _Rig();
+      addTearDown(rig.dispose);
+
+      await rig.open();
+      await rig.reveal();
+      await tester.pumpWidget(_host(rig));
+      await _pump(tester);
+      final plate = find.byKey(const ValueKey('qr-plate-square'));
+      final metadata = find.byKey(const ValueKey('account-share-metadata'));
+      final slot = find.byKey(const ValueKey('account-qr-controls-slot'));
+      final plateRect = tester.getRect(plate),
+          metadataRect = tester.getRect(metadata),
+          slotRect = tester.getRect(slot);
+      expect(slotRect.top - plateRect.bottom, 8);
+
+      expect(plateRect.width, inInclusiveRange(272, 327));
+      expect(
+        tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position
+            .maxScrollExtent,
+        0,
+      );
+
+      expect(find.byType(ResponseQrPresentation), findsNothing);
+      expect(find.text('Part 1 of 2'), findsNothing);
+      await tester.tap(find.text(ScreenCopy.scanNotWorking));
+      await _pump(tester);
+      for (final action in [
+        'qr-frame-previous',
+        'qr-frame-play-pause',
+        'qr-frame-next',
+      ]) {
+        expect(
+          tester.getSize(find.byKey(ValueKey(action))).shortestSide,
+          greaterThanOrEqualTo(48),
         );
-        expect(tester.getRect(helpButton).height, greaterThanOrEqualTo(44));
-        expect(plateRect.width, inInclusiveRange(272, 327));
-        if (!timed) {
-          expect(plateRect.width, inInclusiveRange(272, 327));
-          expect(
-            tester
-                .state<ScrollableState>(find.byType(Scrollable))
-                .position
-                .maxScrollExtent,
-            0,
-          );
-        }
-        expect(find.byType(ResponseQrPresentation), findsNothing);
-        expect(find.text('Part 1 of 2'), findsNothing);
-        await tester.tap(find.text(ScreenCopy.scanNotWorking));
-        await _pump(tester);
-        for (final action in [
-          'qr-frame-previous',
-          'qr-frame-play-pause',
-          'qr-frame-next',
-        ]) {
-          expect(
-            tester.getSize(find.byKey(ValueKey(action))).shortestSide,
-            greaterThanOrEqualTo(48),
-          );
-        }
-        expect(tester.getRect(plate), plateRect);
-        expect(tester.getRect(metadata), metadataRect);
-        expect(tester.getRect(slot), slotRect);
-        for (final key in ['previous', 'play-pause', 'next']) {
-          final control = tester.getRect(find.byKey(ValueKey('qr-frame-$key')));
-          expect(control.top - plateRect.bottom, 8);
-          if (!timed) expect(metadataRect.top - control.bottom, 8);
-        }
-        expect(find.text('Part 1 of 4'), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('qr-frame-next')));
-        await _pump(tester);
-        expect(find.text('Part 2 of 4'), findsOneWidget);
-        expect(find.bySemanticsLabel(ScreenCopy.playQr), findsOneWidget);
-        expect(tester.getRect(metadata), metadataRect);
-        final warning = find.text(ScreenCopy.accountQrAccessCaution);
-        await tester.ensureVisible(warning);
-        await _pump(tester);
-        expect(warning.hitTestable(), findsOneWidget);
-        expect(rig.presentation.begins, hasLength(1));
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-      },
-    );
+      }
+      expect(tester.getRect(plate), plateRect);
+      expect(tester.getRect(metadata), metadataRect);
+      expect(tester.getRect(slot), slotRect);
+      for (final key in ['previous', 'play-pause', 'next']) {
+        final control = tester.getRect(find.byKey(ValueKey('qr-frame-$key')));
+        expect(control.top - plateRect.bottom, 8);
+        expect(metadataRect.top - control.bottom, 8);
+      }
+      expect(find.text('Part 1 of 4'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('qr-frame-next')));
+      await _pump(tester);
+      expect(find.text('Part 2 of 4'), findsOneWidget);
+      expect(find.bySemanticsLabel(ScreenCopy.playQr), findsOneWidget);
+      expect(tester.getRect(metadata), metadataRect);
+      final warning = find.text(ScreenCopy.accountQrAccessCaution);
+      await tester.ensureVisible(warning);
+      await _pump(tester);
+      expect(warning.hitTestable(), findsOneWidget);
+      expect(rig.presentation.begins, hasLength(1));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   }
 
   for (final imported in [false, true]) {
@@ -436,7 +415,7 @@ void main() {
             textScale: viewport.scale,
             brightness: Brightness.light,
           ), safeArea: true);
-          final rig = _Rig()..lifetime = const UntimedQrLifetime();
+          final rig = _Rig();
           addTearDown(rig.dispose);
           await rig.open();
           await rig.reveal();
@@ -566,37 +545,7 @@ void main() {
       },
     );
   }
-  testWidgets('timed account QR places time-left directly after its plate', (
-    tester,
-  ) async {
-    rig.lifetime = const TimedQrLifetime(Duration(seconds: 120));
-    configureCaptureViewport(tester, (
-      name: '375-105-light',
-      size: const Size(375, 812),
-      textScale: 1.05,
-      brightness: Brightness.light,
-    ), safeArea: true);
-    await rig.reveal();
-    await tester.pumpWidget(_host(rig));
-    await tester.pump(const Duration(milliseconds: 300));
-    final plate = tester.getRect(find.byType(QrFramePlayer).last);
-    final time = tester.getRect(find.byType(QrTimeLeftPill));
-    final qrCard = tester.getRect(find.byType(QrPresentationSurface));
-    // The help control's tap area is the gap on a screen this short.
-    expect(time.top, closeTo(qrCard.bottom, .01));
-    expect(time.top, greaterThanOrEqualTo(plate.bottom));
-    expect(
-      time.bottom,
-      lessThanOrEqualTo(
-        tester
-            .getRect(find.byKey(const ValueKey('account-primary-action-dock')))
-            .top,
-      ),
-    );
-    expect(tester.takeException(), isNull);
-    await rig.app.closeAccountReveal();
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+
   testWidgets('Connect offers one labelled account disclosure action', (
     tester,
   ) async {
@@ -764,8 +713,8 @@ void main() {
           expect(matrix.height, matrix.width);
           expect(matrix.left - plate.left, 16);
           final heading = tester.getRect(find.text(ScreenCopy.vaultQrCode));
-          expect(rig.app.hasTimedAccountDisplay, isFalse);
-          // Timed and untimed exports use the same navigation heading.
+
+          // Every account export uses the same navigation heading.
           expect(plate.top - heading.bottom, closeTo(23, .1));
           final viewportRect = tester.getRect(find.byType(Scrollable).first);
           expect(viewportRect.contains(plate.topLeft), isTrue);
@@ -781,21 +730,16 @@ void main() {
   }
 
   // The rows make room for themselves, not at the QR's expense.
-  for (final (kind, timed, side) in [
-    ('created', false, 327.0),
-    ('created', true, 327.0),
-    ('restored', false, 327.0),
-    ('restored', true, 327.0),
-    ('hidden', false, 327.0),
-    ('hidden', true, 327.0),
+  for (final (kind, side) in [
+    ('created', 327.0),
+    ('restored', 327.0),
+    ('hidden', 327.0),
   ]) {
     for (final (nativeNetwork, label) in [
       (1, ScreenCopy.zcashMainnet),
       (2, ScreenCopy.zcashTestnet),
     ]) {
-      testWidgets('a 375x812 QR keeps its size: $kind timed=$timed $label', (
-        tester,
-      ) async {
+      testWidgets('a 375x812 QR keeps its size: $kind $label', (tester) async {
         final previousNetwork = signerNetworkState.network;
         await _observeNetwork(nativeNetwork);
         addTearDown(() => _observeNetwork(previousNetwork));
@@ -807,9 +751,7 @@ void main() {
         ), safeArea: true);
         final rig = _Rig();
         addTearDown(rig.dispose);
-        rig.lifetime = timed
-            ? const TimedQrLifetime(Duration(seconds: 120))
-            : const UntimedQrLifetime();
+
         if (kind == 'hidden') {
           rig.passphrase.selected = WalletContextKind.passphrase;
         }
@@ -858,12 +800,7 @@ void main() {
       expect(rig.account.reveals, hasLength(1));
       expect(rig.presentation.begins, isEmpty);
 
-      reveal.complete(
-        AccountDisplay.fromNative(
-          fixture(),
-          lifetime: const UntimedQrLifetime(),
-        ),
-      );
+      reveal.complete(AccountDisplay.fromNative(fixture()));
       await _pump(tester);
       final id = rig.account.reveals.single;
       expect(rig.app.accountDisplayId, id);
@@ -1007,47 +944,6 @@ void main() {
     },
   );
 
-  testWidgets(
-    'timed account QR shows the captured deadline and clamps overdue copy without announcements',
-    (tester) async {
-      rig.lifetime = const TimedQrLifetime(Duration(seconds: 120));
-      final semantics = tester.ensureSemantics();
-      await tester.pumpWidget(_host(rig));
-      await rig.reveal();
-      await _pump(tester);
-
-      final scope = find.byKey(const ValueKey('account-share-metadata'));
-      final pill = find.byKey(const ValueKey('qr-time-left'));
-      expect(scope, findsOneWidget);
-      expect(find.text('Closes in 2:00'), findsOneWidget);
-      expect(tester.getRect(pill).top, lessThan(tester.getRect(scope).top));
-      var data = tester.getSemantics(pill).getSemanticsData();
-      expect(data.value, 'Closes in 2:00');
-      expect(data.flagsCollection.isLiveRegion, isFalse);
-
-      rig.now = const Duration(seconds: 61);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Closes in 0:59'), findsOneWidget);
-      expect(rig.app.accountDisplayRemaining, const Duration(seconds: 59));
-
-      rig.now = const Duration(milliseconds: 119500);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Closes in 0:01'), findsOneWidget);
-
-      rig.now = const Duration(seconds: 121);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Closes in 0:00'), findsOneWidget);
-      expect(rig.app.accountDisplayRemaining, Duration.zero);
-      await tester.pump(const Duration(seconds: 1));
-      data = tester.getSemantics(pill).getSemanticsData();
-      expect(data.value, 'Closes in 0:00');
-      expect(data.flagsCollection.isLiveRegion, isFalse);
-      await tester.runAsync(rig.app.closeAccountReveal);
-      await tester.pumpWidget(const SizedBox());
-      semantics.dispose();
-    },
-  );
-
   for (final viewport in remainingScreenViewports.where(
     (item) => !item.name.startsWith('375'),
   )) {
@@ -1071,7 +967,7 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await rig.dispose();
-      rig = _Rig()..lifetime = const UntimedQrLifetime();
+      rig = _Rig();
       await rig.open();
       final boundary = GlobalKey();
       await tester.pumpWidget(_host(rig, boundaryKey: boundary));
@@ -1117,142 +1013,125 @@ void main() {
   }
 
   testWidgets('untimed account QR shows no time-left pill', (tester) async {
-    rig.lifetime = const UntimedQrLifetime();
     await tester.pumpWidget(_host(rig));
     await rig.reveal();
     await _pump(tester);
 
-    expect(rig.app.hasTimedAccountDisplay, isFalse);
     expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
     expect(find.textContaining('Closes in'), findsNothing);
     await tester.runAsync(rig.app.closeAccountReveal);
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final timed in [false, true]) {
-    testWidgets(
-      'account metadata follows its QR controls with design room $timed',
-      (tester) async {
-        configureCaptureViewport(tester, (
-          name: '375-light',
-          size: const Size(375, 812),
-          textScale: 1,
-          brightness: Brightness.light,
-        ), safeArea: true);
-        rig.lifetime = timed
-            ? const TimedQrLifetime(Duration(seconds: 120))
-            : const UntimedQrLifetime();
-        try {
-          await rig.reveal();
-          await tester.pumpWidget(_host(rig));
-          await _pump(tester);
-          final controls = find.widgetWithText(
-            Pressable,
-            ScreenCopy.scanNotWorking,
-          );
-          final metadata = find.byKey(const ValueKey('account-share-metadata'));
-          expect(controls, findsOneWidget);
-          expect(metadata, findsOneWidget);
-          final heading = find.text(ScreenCopy.vaultQrCode);
-          expect(heading, findsOneWidget);
-          expect(
-            find.ancestor(of: heading, matching: find.byType(Scrollable)),
-            findsNothing,
-          );
-          final headingStyle = tester.widget<Text>(heading).style!;
-          expect(headingStyle.fontSize, 17);
-          expect(headingStyle.height, 22 / 17);
-          final player = tester.widget<QrFramePlayer>(
-            find.byType(QrFramePlayer).last,
-          );
-          expect(player.maxSide, 327);
-          expect(
-            tester.getSize(find.byKey(const ValueKey('qr-plate-square'))).width,
-            inInclusiveRange(272, 327),
-          );
-          final rows = find.descendant(
-            of: metadata,
-            matching: find.byType(DetailRow),
-          );
-          expect(rows, findsWidgets);
-          _expectNoDate();
-          for (final row in rows.evaluate()) {
-            for (final text in tester.widgetList<Text>(
-              find.descendant(
-                of: find.byWidget(row.widget),
-                matching: find.byType(Text),
-              ),
-            )) {
-              expect(text.style!.fontSize, 16);
-              expect(text.style!.height, 22 / 16);
-            }
-          }
-          final warning = find.byWidgetPredicate(
-            (widget) =>
-                widget is BadgeNote &&
-                widget.text == ScreenCopy.accountQrAccessCaution,
-          );
-          final note = tester.widget<BadgeNote>(warning);
-          expect(note.mark, isA<WarnMark>());
-          expect(note.balanceText, isTrue);
-          // Two rows fit as they are; with the timer they tighten.
-          expect(
-            tester.getTopLeft(warning).dy - tester.getBottomLeft(metadata).dy,
-            timed ? 6 : 12,
-          );
-          final mark = find.descendant(
-            of: warning,
-            matching: find.byType(WarnMark),
-          );
-          expect(
-            find.descendant(
-              of: mark,
-              matching: find.byIcon(VaultIcons.warnFill),
-            ),
-            findsOneWidget,
-          );
-          final filledMark = tester.widget<Icon>(
-            find.descendant(
-              of: mark,
-              matching: find.byIcon(VaultIcons.warnFill),
-            ),
-          );
-          final markColors = Theme.of(tester.element(mark))
-              .extension<VaultTheme>()!
-              .colors;
-          expect(filledMark.color, markColors.warn);
-          final inkDisc = tester.widget<Container>(
-            find.descendant(of: mark, matching: find.byType(Container)),
-          );
-          expect(
-            (inkDisc.decoration! as BoxDecoration).color,
-            markColors.onWarn,
-          );
-          expect(
-            find.descendant(
-              of: warning,
-              matching: find.byWidgetPredicate(
-                (widget) =>
-                    widget is CustomPaint &&
-                    widget.painter is DashedOutlinePainter,
-              ),
-            ),
-            findsOneWidget,
-          );
-          expect(
-            tester.getRect(metadata).top - tester.getRect(controls).bottom,
-            greaterThanOrEqualTo(8),
-          );
-          expect(rig.presentation.begins, hasLength(1));
-          expect(rig.presentation.ends, isEmpty);
-          expect(tester.takeException(), isNull);
-        } finally {
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.runAsync(rig.app.closeAccountReveal);
+  testWidgets('account metadata follows its QR controls with design room', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, (
+      name: '375-light',
+      size: const Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.light,
+    ), safeArea: true);
+
+    try {
+      await rig.reveal();
+      await tester.pumpWidget(_host(rig));
+      await _pump(tester);
+      final controls = find.widgetWithText(
+        Pressable,
+        ScreenCopy.scanNotWorking,
+      );
+      final metadata = find.byKey(const ValueKey('account-share-metadata'));
+      expect(controls, findsOneWidget);
+      expect(metadata, findsOneWidget);
+      final heading = find.text(ScreenCopy.vaultQrCode);
+      expect(heading, findsOneWidget);
+      expect(
+        find.ancestor(of: heading, matching: find.byType(Scrollable)),
+        findsNothing,
+      );
+      final headingStyle = tester.widget<Text>(heading).style!;
+      expect(headingStyle.fontSize, 17);
+      expect(headingStyle.height, 22 / 17);
+      final player = tester.widget<QrFramePlayer>(
+        find.byType(QrFramePlayer).last,
+      );
+      expect(player.maxSide, 327);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('qr-plate-square'))).width,
+        inInclusiveRange(272, 327),
+      );
+      final rows = find.descendant(
+        of: metadata,
+        matching: find.byType(DetailRow),
+      );
+      expect(rows, findsWidgets);
+      _expectNoDate();
+      for (final row in rows.evaluate()) {
+        for (final text in tester.widgetList<Text>(
+          find.descendant(
+            of: find.byWidget(row.widget),
+            matching: find.byType(Text),
+          ),
+        )) {
+          expect(text.style!.fontSize, 16);
+          expect(text.style!.height, 22 / 16);
         }
-      },
-    );
-  }
+      }
+      final warning = find.byWidgetPredicate(
+        (widget) =>
+            widget is BadgeNote &&
+            widget.text == ScreenCopy.accountQrAccessCaution,
+      );
+      final note = tester.widget<BadgeNote>(warning);
+      expect(note.mark, isA<WarnMark>());
+      expect(note.balanceText, isTrue);
+      // Two rows fit as they are; with the timer they tighten.
+      expect(
+        tester.getTopLeft(warning).dy - tester.getBottomLeft(metadata).dy,
+        12,
+      );
+      final mark = find.descendant(
+        of: warning,
+        matching: find.byType(WarnMark),
+      );
+      expect(
+        find.descendant(of: mark, matching: find.byIcon(VaultIcons.warnFill)),
+        findsOneWidget,
+      );
+      final filledMark = tester.widget<Icon>(
+        find.descendant(of: mark, matching: find.byIcon(VaultIcons.warnFill)),
+      );
+      final markColors = Theme.of(tester.element(mark))
+          .extension<VaultTheme>()!
+          .colors;
+      expect(filledMark.color, markColors.warn);
+      final inkDisc = tester.widget<Container>(
+        find.descendant(of: mark, matching: find.byType(Container)),
+      );
+      expect((inkDisc.decoration! as BoxDecoration).color, markColors.onWarn);
+      expect(
+        find.descendant(
+          of: warning,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint && widget.painter is DashedOutlinePainter,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.getRect(metadata).top - tester.getRect(controls).bottom,
+        greaterThanOrEqualTo(8),
+      );
+      expect(rig.presentation.begins, hasLength(1));
+      expect(rig.presentation.ends, isEmpty);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(rig.app.closeAccountReveal);
+    }
+  });
 
   for (final viewport in captureViewports.where(
     (value) =>
@@ -1287,10 +1166,7 @@ void main() {
         scenario: 'account-qr-untimed',
         viewport: viewport,
         primaryControls: const ['Done'],
-        evidence: const {
-          'publicSyntheticAccountQr': true,
-          'qrLifetime': 'untimed; matches production',
-        },
+        evidence: const {'publicSyntheticAccountQr': true},
       );
       await tester.runAsync(rig.app.closeAccountReveal);
       await tester.pumpWidget(const SizedBox());

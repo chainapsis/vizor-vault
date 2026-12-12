@@ -1065,7 +1065,8 @@ Image ownership and capture/hidden acknowledgements follow the
 QR presentation does not expire with elapsed time and has no auto-close
 preference. Explicit exit, background, replacement and privacy revocation still
 retire the exact owner through cleanup and hidden-frame acknowledgement.
-Untimed review/display retains no seed or spending key. Protected reads,
+Review/display retains no seed or spending key and carries no QR deadline or
+remaining-time metadata. Protected reads,
 authentication and signing keep a 120-second action cap.
 Recovery/passphrase input, authentication-retry-ready state and successful
 phrase display have no app timer, but their protected actions and cleanup
@@ -1221,7 +1222,7 @@ proving and viewing authority: it permits deriving `nk`/incoming IVK, decrypting
 incoming notes and detecting spends. It never reveals `ask` or independently
 authorizes a spend. The full DFVK was disclosed at pairing, but a Sapling round
 repeats its scoped viewing/proving disclosure on every signing response. Repeat
-the account-QR viewing warning and preserve ordinary response lifetime and
+the account-QR viewing warning and preserve ordinary response ownership and
 concealment. Scope restriction does not make the disclosed key revocable or
 single-use.
 

@@ -21,7 +21,6 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   RecordingSharedSpendService({
     Map<String, dynamic>? review,
     this.canonicalRound = false,
-    this.autoClose = true,
     this.roundOwnerId,
     this.roundReviewBuilder,
     this.replayAfterFirstReview = false,
@@ -48,17 +47,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 
   final Map<String, dynamic> _review;
   final bool canonicalRound;
-  final bool autoClose;
-  Map<String, Object>? lifetimeOverride;
-  Map<String, Object> _lifetime(int milliseconds) =>
-      lifetimeOverride ??
-      (autoClose
-          ? {'kind': 'timed', 'remainingMs': milliseconds}
-          : {'kind': 'untimed'});
   Object? Function(String method, Object? reply)? transformReply;
   Map<String, dynamic>? roundReviewOverride;
   final _reviewSignals = <String, Completer<SharedRoundScanOutcome>>{};
-  final _reviewLifetimes = <String, int>{};
   final String? roundOwnerId;
   final Map<String, dynamic> Function(String id)? roundReviewBuilder;
   final bool replayAfterFirstReview;
@@ -223,7 +214,6 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     'reviewId': sharedSpendFixtureHandle,
     'binding': sharedSpendFixtureHandle,
     'review': _roundReview(id),
-    'lifetime': _lifetime(_reviewLifetimes[id] ?? 120000),
   };
 
   Future<SharedRoundBinding> binding(String id) async {
@@ -244,24 +234,15 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     String id, {
     int uniqueFragments = 1,
     int expectedFragments = 2,
-    int remainingMs = 900,
   }) => _emit(id, 'scanProgress', {
     'uniqueFragments': uniqueFragments,
     'expectedFragments': expectedFragments,
-    'lifetime': _lifetime(remainingMs),
   });
 
-  void emitScanReady(
-    String id, {
-    int remainingMs = 2000,
-    String handle = sharedSpendFixtureHandle,
-  }) => _emit(id, 'scanReady', {
-    'handle': handle,
-    'lifetime': _lifetime(remainingMs),
-  });
+  void emitScanReady(String id, {String handle = sharedSpendFixtureHandle}) =>
+      _emit(id, 'scanReady', {'handle': handle});
 
-  Future<void> emitReview(String id, {int remainingMs = 1500}) async {
-    _reviewLifetimes[id] = remainingMs;
+  Future<void> emitReview(String id) async {
     final signal = _reviewSignals.putIfAbsent(
       id,
       Completer<SharedRoundScanOutcome>.new,
@@ -283,12 +264,6 @@ final class RecordingSharedSpendService implements SigningRoundClient {
       _emit(id, 'error', <String, dynamic>{'code': code});
 
   void _emit(String id, String phase, Map<String, dynamic> result) {
-    if (!autoClose && result.containsKey('lifetime')) {
-      result = {
-        ...result,
-        'lifetime': {'kind': 'untimed'},
-      };
-    }
     _events.add(
       SharedSpendEvent.fromNative({
         'version': 1,
@@ -312,7 +287,6 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'phase': 'scanning',
         'stagedFinalCandidate': false,
         'signingRound': true,
-        'lifetime': _lifetime(120000),
       },
       'acknowledgeSigningScanHidden' =>
         replayAfterFirstReview && roundScanAcknowledgements.length > 1
@@ -326,7 +300,6 @@ final class RecordingSharedSpendService implements SigningRoundClient {
                 'frameCount': 2,
                 'coarserFrameCounts': <int>[],
                 'repairFrameCount': 0,
-                'lifetime': _lifetime(120000),
               }
             : adoptedReviewReply(id),
       'finishSharedSpend' => {
@@ -337,7 +310,6 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'frameCount': 2,
         'coarserFrameCounts': <int>[],
         'repairFrameCount': 0,
-        'lifetime': _lifetime(120000),
       },
       'sharedSpendResponseFrame' => {
         'version': 1,
@@ -368,7 +340,6 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'frameCount': 2,
         'coarserFrameCounts': <int>[],
         'repairFrameCount': 0,
-        'lifetime': _lifetime(120000),
       },
       'cancelSharedSpendReview' => {
         'version': 1,

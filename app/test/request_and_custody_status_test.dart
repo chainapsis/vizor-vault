@@ -175,7 +175,6 @@ Future<Widget> _remainingRequestsFrame(
   service = RecordingSharedSpendService(
     review: _mainnetMemberReview(),
     canonicalRound: true,
-    autoClose: false,
     roundReviewBuilder: (id) => {
       ...service.defaultRoundReview(id),
       'roundCount': 2,
@@ -321,7 +320,7 @@ void main() {
     tester,
   ) async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    final service = RecordingSharedSpendService(autoClose: false)
+    final service = RecordingSharedSpendService()
       ..onStart = (_) async => throw const NativeFailure('cancelled');
     service.installChannel();
     final controller = SharedRequestController(

@@ -511,7 +511,7 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     completes(&unsigned, &response, &wallet());
 
     assert_eq!(
-        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
         VaultNativeStatus::Ok
     );
     assert_ne!(
@@ -563,7 +563,7 @@ fn a_scanned_move_in_is_reviewed_signed_and_shown() {
     response.verify_binding(&request).unwrap();
     completes_move_in(&unsigned, &response, &wallet());
     assert_eq!(
-        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
         VaultNativeStatus::Ok
     );
     assert_retired();
@@ -601,7 +601,7 @@ fn a_scanned_move_out_is_reviewed_signed_and_shown() {
     response.verify_binding(&good).unwrap();
     completes(&unsigned, &response, &wallet);
     assert_eq!(
-        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
         VaultNativeStatus::Ok
     );
     assert_retired();
@@ -656,7 +656,7 @@ fn a_scanned_shielding_is_reviewed_signed_and_shown() {
     response.verify_binding(&request).unwrap();
     completes_shielding(&unsigned, &response, &wallet);
     assert_eq!(
-        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
         VaultNativeStatus::Ok
     );
     assert_retired();
@@ -714,7 +714,7 @@ fn the_setting_off_refuses_the_first_frame() {
         enable(true);
         let reviewed = review(&request).unwrap();
         assert_eq!(
-            crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+            crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
             VaultNativeStatus::Ok
         );
         enable(false);
@@ -967,7 +967,7 @@ fn two_and_three_coins_are_reviewed_signed_and_shown() {
                 completes(&unsigned, &response, &wallet);
             }
             assert_eq!(
-                crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+                crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
                 VaultNativeStatus::Ok
             );
             assert_retired();
@@ -1026,7 +1026,7 @@ fn a_false_change_claim_is_shown_in_full_and_never_signed() {
     );
     assert_eq!(paid["address"], outputs[1]["address"]);
     assert_eq!(
-        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
         VaultNativeStatus::Ok
     );
 }
@@ -1117,7 +1117,7 @@ fn cancelling_at_each_step_leaves_nothing_behind() {
     let reviewed = review(&request).unwrap();
     let cancelled = reviewed.approve().unwrap();
     assert_eq!(
-        crate::vault_round_rollback(cancelled.clone()).status,
+        crate::vault_round_rollback(cancelled.clone()),
         VaultNativeStatus::Ok
     );
     let lease = reviewed.approve().unwrap();
@@ -1127,28 +1127,20 @@ fn cancelling_at_each_step_leaves_nothing_behind() {
 }
 
 #[test]
-fn an_expired_review_is_retired() {
+fn a_cancelled_pq_review_is_retired() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
     enable(true);
     let reviewed = review(&request(0x51, &unsigned())).unwrap();
     let (_, binding) = reviewed.shown().unwrap();
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("round owner")
-        };
-        let RoundSession::Active(active) = round.as_mut() else {
-            panic!("active round")
-        };
-        let ActiveRoundPhase::Reviewing(value) = &mut active.phase else {
-            panic!("review")
-        };
-        value.lifetime.set_deadline_for_test(Instant::now());
-    }
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
+        VaultNativeStatus::Ok
+    );
+
     assert_eq!(
         reviewed.approve_observed(&binding).err(),
-        Some(VaultNativeStatus::Expired)
+        Some(VaultNativeStatus::InvalidHandle)
     );
     assert!(reviewed.shown().is_err());
 }
@@ -1272,7 +1264,7 @@ fn the_review_fixture_is_what_rust_shows() {
         let reviewed = review(&request(id, &unsigned)).unwrap();
         let (mut shown, _) = reviewed.shown().unwrap();
         assert_eq!(
-            crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+            crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
             VaultNativeStatus::Ok
         );
         for (field, byte) in VOLATILE_REVIEW_FIELDS.into_iter().zip([0x52u8, 0x53, 0x54]) {

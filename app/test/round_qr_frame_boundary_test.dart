@@ -363,11 +363,7 @@ void main() {
                 'kind': 'sharedSpend',
                 'id': owner,
                 'phase': 'scanProgress',
-                'result': {
-                  'uniqueFragments': 512,
-                  'expectedFragments': 180,
-                  'lifetime': {'kind': 'timed', 'remainingMs': 1000},
-                },
+                'result': {'uniqueFragments': 512, 'expectedFragments': 180},
               }),
             ),
             (_) {},
@@ -390,11 +386,7 @@ void main() {
       'kind': 'sharedSpend',
       'id': id,
       'phase': 'scanProgress',
-      'result': {
-        'uniqueFragments': unique,
-        'expectedFragments': expected,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
-      },
+      'result': {'uniqueFragments': unique, 'expectedFragments': expected},
     };
     const unique = 512;
     const expected = 180;

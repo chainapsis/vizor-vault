@@ -168,23 +168,8 @@ pub(crate) fn abi_begin_nonfinal_fragments_and_record() -> (RoundScanBegin, Vec<
     (begun, fragments(&request), selection.payload.to_vec())
 }
 
-pub(crate) fn abi_expire_collecting(scan: RoundScanHandle) {
-    let mut owner = OWNER.get().unwrap().lock().unwrap();
-    let SessionState::Round(round) = &mut owner.state else {
-        panic!("round owner must be live")
-    };
-    let RoundSession::Intake(intake) = round.as_mut() else {
-        panic!("intake owner must be live")
-    };
-    let RoundIntakePhase::Collecting(collecting) = &mut intake.phase else {
-        panic!("intake must be collecting")
-    };
-    assert_eq!(collecting.context.scan, scan.0);
-    collecting.context.deadline = Instant::now();
-    collecting
-        .context
-        .lifetime
-        .set_deadline_for_test(Instant::now());
+pub(crate) fn abi_cancel_collecting(scan: RoundScanHandle) {
+    cancel_intake(&scan).unwrap();
 }
 
 pub(crate) fn abi_arm_receive_pause() {
@@ -367,14 +352,14 @@ fn later_request(rounds: &IndependentRounds) -> SigningRoundRequest {
 }
 
 pub(super) fn feed(scan: &RoundScanHandle, request: &SigningRoundRequest) {
-    let _ = feed_ready(scan, request);
+    let _ = feed_ready(&scan, request);
 }
 
 fn feed_ready(scan: &RoundScanHandle, request: &SigningRoundRequest) -> RoundScanFrameResult {
     let fragments = fragments(request);
     let mut ready = None;
     for (index, fragment) in fragments.iter().enumerate() {
-        let result = scan_frame(scan, fragment).unwrap();
+        let result = scan_frame(&scan, fragment).unwrap();
         if index + 1 == fragments.len() {
             assert!(matches!(
                 result.status,
@@ -564,8 +549,7 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
     );
 
     let hidden = camera_stopped(&begun.scan).unwrap();
-    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    assert_eq!(hidden.remaining_ms, 0);
+
     let hidden_status = scan_status(&begun.scan).unwrap();
     assert_eq!(
         hidden_status.phase,
@@ -996,33 +980,18 @@ fn generic_reset_cannot_cross_the_intake_owner() {
 }
 
 #[test]
-fn status_expires_the_exact_intake_without_renewal() {
+fn status_rejects_the_exact_cancelled_intake() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, _request, begun) = begin_base();
     assert_eq!(
         scan_status(&begun.scan).unwrap().phase,
         RoundScanPhase::Collecting
     );
-    {
-        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("round intake is active")
-        };
-        let RoundSession::Intake(intake) = round.as_mut() else {
-            panic!("intake owns the session")
-        };
-        let RoundIntakePhase::Collecting(collecting) = &mut intake.phase else {
-            panic!("new intake is collecting")
-        };
-        collecting.context.deadline = Instant::now();
-        collecting
-            .context
-            .lifetime
-            .set_deadline_for_test(Instant::now());
-    }
+    cancel_intake(&begun.scan).unwrap();
+
     assert!(matches!(
         scan_status(&begun.scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     assert!(matches!(
         scan_status(&begun.scan),
@@ -1031,7 +1000,7 @@ fn status_expires_the_exact_intake_without_renewal() {
 }
 
 #[test]
-fn frame_entry_expiry_retires_partial_transport_and_allows_a_fresh_scan() {
+fn frame_entry_cancellation_retires_partial_transport_and_allows_a_fresh_scan() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, begun) = begin_base();
     let first = fragments(&request).into_iter().next().unwrap();
@@ -1039,26 +1008,11 @@ fn frame_entry_expiry_retires_partial_transport_and_allows_a_fresh_scan() {
         scan_frame(&begun.scan, &first).unwrap().status,
         RoundScanFrameStatus::Incomplete { .. }
     ));
-    {
-        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("round intake is active")
-        };
-        let RoundSession::Intake(intake) = round.as_mut() else {
-            panic!("intake owns the session")
-        };
-        let RoundIntakePhase::Collecting(collecting) = &mut intake.phase else {
-            panic!("incomplete intake returned to collecting")
-        };
-        collecting.context.deadline = Instant::now();
-        collecting
-            .context
-            .lifetime
-            .set_deadline_for_test(Instant::now());
-    }
+    cancel_intake(&begun.scan).unwrap();
+
     assert!(matches!(
         scan_frame(&begun.scan, &first),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     assert!(matches!(
         scan_status(&begun.scan),
@@ -1073,27 +1027,15 @@ fn frame_entry_expiry_retires_partial_transport_and_allows_a_fresh_scan() {
 }
 
 #[test]
-fn expiry_retires_decoded_and_counted_preparing_boundaries() {
+fn cancellation_retires_decoded_and_counted_preparing_boundaries() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, decoded) = begin_base();
     feed(&decoded.scan, &request);
-    {
-        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("decoded intake is active")
-        };
-        let RoundSession::Intake(intake) = round.as_mut() else {
-            panic!("intake owns the session")
-        };
-        let RoundIntakePhase::AwaitingCameraStop(value) = &mut intake.phase else {
-            panic!("request awaits camera stop")
-        };
-        value.context.deadline = Instant::now();
-        value.context.lifetime.set_deadline_for_test(Instant::now());
-    }
+    cancel_intake(&decoded.scan).unwrap();
+
     assert!(matches!(
         scan_status(&decoded.scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     let next = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -1113,23 +1055,14 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
         RoundScanPhase::Preparing
     );
     assert_reset_pending();
-    {
-        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("preparing intake is active")
-        };
-        let RoundSession::Active(active) = round.as_mut() else {
-            panic!("preparing intake is active")
-        };
-        let ActiveRoundPhase::Preparing(value) = &mut active.phase else {
-            panic!("intake is preparing")
-        };
-        value.deadline = Instant::now();
-        value.lifetime.set_deadline_for_test(Instant::now());
-    }
+    assert_eq!(
+        cancel_intake(&preparing.scan),
+        Err(VaultNativeStatus::Pending)
+    );
+
     assert!(matches!(
         scan_status(&preparing.scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);
     assert!(matches!(
@@ -1146,7 +1079,7 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
 }
 
 #[test]
-fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
+fn cancellation_retires_receiving_and_hidden_acknowledgement_boundaries() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, receiving) = begin_base();
     let fragment = fragments(&request).into_iter().next().unwrap();
@@ -1161,23 +1094,11 @@ fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
     wait_for_pause(&INTAKE_RECEIVE_PAUSE);
     assert_eq!(scan_status(&scan).unwrap().phase, RoundScanPhase::Receiving);
     assert_reset_pending();
-    {
-        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("receiving intake is active")
-        };
-        let RoundSession::Intake(intake) = round.as_mut() else {
-            panic!("intake owns the session")
-        };
-        let RoundIntakePhase::Receiving(value) = &mut intake.phase else {
-            panic!("intake is receiving")
-        };
-        value.deadline = Instant::now();
-        value.lifetime.set_deadline_for_test(Instant::now());
-    }
+    assert_eq!(cancel_intake(&scan), Err(VaultNativeStatus::Pending));
+
     assert!(matches!(
         scan_status(&scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     release_pause(&INTAKE_RECEIVE_PAUSE);
     let (result, violations) = worker.join().unwrap();
@@ -1194,23 +1115,11 @@ fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
     let (_selection, request, awaiting_hidden_ack) = begin_base();
     feed(&awaiting_hidden_ack.scan, &request);
     camera_stopped(&awaiting_hidden_ack.scan).unwrap();
-    {
-        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("hidden acknowledgement intake is active")
-        };
-        let RoundSession::Intake(intake) = round.as_mut() else {
-            panic!("intake owns the session")
-        };
-        let RoundIntakePhase::AwaitingHiddenAcknowledgement(value) = &mut intake.phase else {
-            panic!("intake awaits hidden acknowledgement")
-        };
-        value.context.deadline = Instant::now();
-        value.context.lifetime.set_deadline_for_test(Instant::now());
-    }
+    cancel_intake(&awaiting_hidden_ack.scan).unwrap();
+
     assert!(matches!(
         scan_status(&awaiting_hidden_ack.scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     let replacement = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -1457,14 +1366,11 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
         )
     };
     let next = later_request(&rounds);
-
-    qr_lifetime::finite_captures_for_test(true);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
-    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
     assert!(redisplay(&old_response).is_ok());
     feed(&staged.scan, &next);
     assert!(redisplay(&old_response).is_ok());
@@ -1476,11 +1382,10 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
         .is_err()
     );
     let promoted = reviewed(acknowledge_hidden(&hidden).unwrap());
-    assert_eq!(promoted.lifetime_kind(), qr_lifetime::QR_LIFETIME_UNTIMED);
     assert_eq!(promoted.terminal_cancel(), terminal);
     assert_ne!(promoted.request_retire(), old_retire);
     assert_eq!(
-        conceal_request(old_retire),
+        conceal_request(&old_retire),
         Err(VaultNativeStatus::InvalidHandle)
     );
     assert!(redisplay(&old_response).is_err());
@@ -1512,50 +1417,25 @@ fn next_request_exact_replay_returns_same_pair_without_resigning() {
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(&first, &selection);
-
-    qr_lifetime::finite_captures_for_test(true);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
-    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        let RoundStagePhase::Intake(phase) = &mut staging.phase else {
-            panic!()
-        };
-        let RoundIntakePhase::Collecting(collecting) = phase.as_mut() else {
-            panic!()
-        };
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_secs(2))
-            .unwrap();
 
-        collecting.context.deadline = deadline;
-
-        collecting.context.lifetime.set_deadline_for_test(deadline);
-    }
     feed(&staged.scan, &rounds.first);
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
     let RoundHiddenOutcome::Replay(replay) = acknowledge_hidden(&hidden).unwrap() else {
         panic!("exact predecessor request must replay")
     };
     assert_eq!(replay.response, response);
-    assert_eq!(replay.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    assert_eq!(replay.remaining_ms, 0);
+
     assert!(redisplay(&response).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
 #[test]
-fn next_request_replay_expiry_retires_the_composite_before_detach() {
+fn next_request_replay_cancellation_retires_the_composite_before_detach() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -1577,25 +1457,12 @@ fn next_request_replay_expiry_retires_the_composite_before_detach() {
     arm_pause(&REPLAY_FINAL_FENCE_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
     wait_for_pause(&REPLAY_FINAL_FENCE_PAUSE);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        staging.predecessor.value.deadline = Instant::now();
-        staging
-            .predecessor
-            .value
-            .lifetime
-            .set_deadline_for_test(Instant::now());
-    }
+    terminal_cancel(terminal).unwrap();
+
     release_pause(&REPLAY_FINAL_FENCE_PAUSE);
     assert!(matches!(
         worker.join().unwrap(),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     assert!(redisplay(&response).is_err());
     assert_eq!(
@@ -1610,144 +1477,6 @@ fn next_request_replay_expiry_retires_the_composite_before_detach() {
             .accepted
             .is_none()
     );
-}
-
-#[test]
-fn next_request_replay_budget_fence_retires_after_the_outer_expiry_check() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_base_selection();
-    let rounds = independent_rounds();
-    let first_scan = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    let first = complete_intake(first_scan.scan, &rounds.first);
-    let terminal = first.terminal_cancel();
-    let response = sign_response(&first, &selection);
-    let staged = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    feed(&staged.scan, &rounds.first);
-    let hidden = camera_stopped(&staged.scan).unwrap().hidden;
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_millis(100))
-            .unwrap();
-
-        staging.predecessor.value.deadline = deadline;
-
-        staging
-            .predecessor
-            .value
-            .lifetime
-            .set_deadline_for_test(deadline);
-    }
-    arm_pause(&REPLAY_BUDGET_FENCE_PAUSE);
-    let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
-    wait_for_pause(&REPLAY_BUDGET_FENCE_PAUSE);
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    release_pause(&REPLAY_BUDGET_FENCE_PAUSE);
-    assert!(matches!(
-        worker.join().unwrap(),
-        Err(VaultNativeStatus::Expired)
-    ));
-    assert!(redisplay(&response).is_err());
-    assert_eq!(
-        terminal_cancel(terminal),
-        Err(VaultNativeStatus::InvalidHandle)
-    );
-    assert!(
-        viewing_api::owner()
-            .lock()
-            .unwrap()
-            .round
-            .accepted
-            .is_none()
-    );
-}
-
-#[test]
-fn next_request_replay_budget_fence_restores_predecessor_after_stage_only_expiry() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_base_selection();
-    let rounds = independent_rounds();
-    let first_scan = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    let first = complete_intake(first_scan.scan, &rounds.first);
-    let terminal = first.terminal_cancel();
-    let response = sign_response(&first, &selection);
-    let original_deadline = {
-        let owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &owner.state else {
-            panic!()
-        };
-        let RoundSession::Responded(responded) = round.as_ref() else {
-            panic!()
-        };
-        responded.value.deadline
-    };
-    let staged = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    feed(&staged.scan, &rounds.first);
-    let hidden = camera_stopped(&staged.scan).unwrap().hidden;
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        let RoundStagePhase::Intake(phase) = &mut staging.phase else {
-            panic!()
-        };
-        let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = phase.as_mut() else {
-            panic!()
-        };
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_millis(100))
-            .unwrap();
-
-        decoded.context.deadline = deadline;
-
-        decoded.context.lifetime.set_deadline_for_test(deadline);
-    }
-    arm_pause(&REPLAY_BUDGET_FENCE_PAUSE);
-    let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
-    wait_for_pause(&REPLAY_BUDGET_FENCE_PAUSE);
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    release_pause(&REPLAY_BUDGET_FENCE_PAUSE);
-    assert!(matches!(
-        worker.join().unwrap(),
-        Err(VaultNativeStatus::Expired)
-    ));
-    let owner = OWNER.get().unwrap().lock().unwrap();
-    let SessionState::Round(round) = &owner.state else {
-        panic!()
-    };
-    let RoundSession::Responded(responded) = round.as_ref() else {
-        panic!()
-    };
-    assert_eq!(responded.value.deadline, original_deadline);
-    drop(owner);
-    assert!(redisplay(&response).is_ok());
-    assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
 #[test]
@@ -1764,14 +1493,14 @@ fn next_request_cancel_restores_exact_predecessor() {
     let terminal = first.terminal_cancel();
     let request_retire = first.request_retire();
     let response = sign_response(&first, &selection);
-    let (published, selected_identity, generation, origin, deadline) = {
+    let (published, selected_identity, generation, origin) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         let session = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &session.state else {
             panic!()
         };
-        let RoundSession::Responded(responded) = round.as_ref() else {
+        let RoundSession::Responded(_) = round.as_ref() else {
             panic!()
         };
         (
@@ -1779,7 +1508,6 @@ fn next_request_cancel_restores_exact_predecessor() {
             Arc::clone(accepted.selected_identity.as_ref().unwrap()),
             accepted.generation,
             accepted.origin,
-            responded.value.deadline,
         )
     };
 
@@ -1817,7 +1545,6 @@ fn next_request_cancel_restores_exact_predecessor() {
         ));
         assert_eq!(accepted.generation, generation);
         assert_eq!(accepted.origin, origin);
-        assert_eq!(responded.value.deadline, deadline);
         assert_eq!(responded.value.request_retire, request_retire.0);
         assert_eq!(responded.value.terminal_cancel, terminal.0);
     }
@@ -2103,64 +1830,7 @@ fn next_request_cancel_after_frame_publication_finalizes_closing_on_normal_worke
 }
 
 #[test]
-fn next_request_frame_reply_fence_retires_predecessor_expiry_without_positive_budget() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_base_selection();
-    let rounds = independent_rounds();
-    let first_scan = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    let first = complete_intake(first_scan.scan, &rounds.first);
-    let response = sign_response(&first, &selection);
-    let staged = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    let fragment = fragments(&later_request(&rounds)).remove(0);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_millis(100))
-            .unwrap();
-
-        staging.predecessor.value.deadline = deadline;
-
-        staging
-            .predecessor
-            .value
-            .lifetime
-            .set_deadline_for_test(deadline);
-    }
-    arm_pause(&INTAKE_FRAME_REPLY_PAUSE);
-    let scan = staged.scan;
-    let worker = std::thread::spawn(move || scan_frame(&scan, &fragment));
-    wait_for_pause(&INTAKE_FRAME_REPLY_PAUSE);
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    release_pause(&INTAKE_FRAME_REPLY_PAUSE);
-    assert!(matches!(
-        worker.join().unwrap(),
-        Err(VaultNativeStatus::Expired)
-    ));
-    assert!(redisplay(&response).is_err());
-    let fresh = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    cancel_intake(&fresh.scan).unwrap();
-}
-
-#[test]
-fn next_request_frame_reply_stage_expiry_restores_the_exact_live_predecessor() {
+fn next_request_frame_reply_fence_rejects_terminal_retirement() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -2172,62 +1842,72 @@ fn next_request_frame_reply_stage_expiry_restores_the_exact_live_predecessor() {
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(&first, &selection);
-    let original_deadline = {
-        let owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &owner.state else {
-            panic!()
-        };
-        let RoundSession::Responded(responded) = round.as_ref() else {
-            panic!()
-        };
-        responded.value.deadline
-    };
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     let fragment = fragments(&later_request(&rounds)).remove(0);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        let RoundStagePhase::Intake(phase) = &mut staging.phase else {
-            panic!()
-        };
-        let RoundIntakePhase::Collecting(collecting) = phase.as_mut() else {
-            panic!()
-        };
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_millis(100))
-            .unwrap();
 
-        collecting.context.deadline = deadline;
-
-        collecting.context.lifetime.set_deadline_for_test(deadline);
-    }
-    arm_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
+    arm_pause(&INTAKE_FRAME_REPLY_PAUSE);
     let scan = staged.scan;
     let worker = std::thread::spawn(move || scan_frame(&scan, &fragment));
+    wait_for_pause(&INTAKE_FRAME_REPLY_PAUSE);
+    assert_eq!(terminal_cancel(terminal), Err(VaultNativeStatus::Pending));
+    release_pause(&INTAKE_FRAME_REPLY_PAUSE);
+    assert!(matches!(
+        worker.join().unwrap(),
+        Err(VaultNativeStatus::ViewingStale)
+    ));
+    assert!(redisplay(&response).is_err());
+    terminal_cancel(terminal).unwrap();
+    let fresh = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    cancel_intake(&fresh.scan).unwrap();
+}
+
+#[test]
+fn next_request_frame_reply_stage_cancel_restores_the_exact_predecessor() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let rounds = independent_rounds();
+    let first_scan = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(first_scan.scan, &rounds.first);
+    let terminal = first.terminal_cancel();
+    let response = sign_response(&first, &selection);
+
+    let staged = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let fragment = fragments(&later_request(&rounds)).remove(0);
+
+    arm_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
+    let scan = staged.scan;
+    let worker_scan = scan.clone();
+    let worker = std::thread::spawn(move || scan_frame(&worker_scan, &fragment));
     wait_for_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    cancel_intake(&scan).unwrap();
     release_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
     assert!(matches!(
         worker.join().unwrap(),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::ViewingStale)
     ));
     let owner = OWNER.get().unwrap().lock().unwrap();
     let SessionState::Round(round) = &owner.state else {
         panic!()
     };
-    let RoundSession::Responded(responded) = round.as_ref() else {
+    let RoundSession::Responded(_) = round.as_ref() else {
         panic!()
     };
-    assert_eq!(responded.value.deadline, original_deadline);
     drop(owner);
     assert!(redisplay(&response).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
@@ -2252,28 +1932,7 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
     )
     .unwrap();
     let fragment = fragments(&later_request(&rounds)).remove(0);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        let RoundStagePhase::Intake(phase) = &mut staging.phase else {
-            panic!()
-        };
-        let RoundIntakePhase::Collecting(collecting) = phase.as_mut() else {
-            panic!()
-        };
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_millis(100))
-            .unwrap();
 
-        collecting.context.deadline = deadline;
-
-        collecting.context.lifetime.set_deadline_for_test(deadline);
-    }
     arm_pause(&INTAKE_FRAME_REPLY_PAUSE);
     arm_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
     let scan = staged.scan;
@@ -2288,7 +1947,6 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
         limits(),
     )
     .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(150));
     release_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
     assert!(matches!(
         worker.join().unwrap(),
@@ -2304,7 +1962,7 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
 }
 
 #[test]
-fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
+fn next_request_terminal_cancellation_escalates_a_live_closing_composite() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -2326,24 +1984,11 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
     let scan = staged.scan.clone();
     let cancel = std::thread::spawn(move || cancel_intake(&scan));
     wait_for_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        staging.predecessor.value.deadline = Instant::now();
-        staging
-            .predecessor
-            .value
-            .lifetime
-            .set_deadline_for_test(Instant::now());
-    }
+
+    assert_eq!(terminal_cancel(terminal), Err(VaultNativeStatus::Pending));
     assert!(matches!(
         scan_status(&staged.scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     assert!(matches!(
         scan_begin(
@@ -2356,7 +2001,10 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
     assert_eq!(cancel.join().unwrap(), Err(VaultNativeStatus::Pending));
     assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
     assert!(redisplay(&response).is_err());
-    assert_eq!(terminal_cancel(terminal), Ok(()));
+    assert_eq!(
+        terminal_cancel(terminal),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
     let fresh = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2366,7 +2014,7 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
 }
 
 #[test]
-fn next_request_stage_expiry_restores_live_predecessor_with_original_deadline() {
+fn next_request_stage_cancel_restores_the_exact_predecessor() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -2378,57 +2026,32 @@ fn next_request_stage_expiry_restores_live_predecessor_with_original_deadline() 
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(&first, &selection);
-    let original_deadline = {
-        let owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &owner.state else {
-            panic!()
-        };
-        let RoundSession::Responded(value) = round.as_ref() else {
-            panic!()
-        };
-        value.value.deadline
-    };
+
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(value) = round.as_mut() else {
-            panic!()
-        };
-        let RoundStagePhase::Intake(phase) = &mut value.phase else {
-            panic!()
-        };
-        let RoundIntakePhase::Collecting(value) = phase.as_mut() else {
-            panic!()
-        };
-        value.context.deadline = Instant::now();
-        value.context.lifetime.set_deadline_for_test(Instant::now());
-    }
+
+    cancel_intake(&staged.scan).unwrap();
     assert!(matches!(
         scan_status(&staged.scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     let owner = OWNER.get().unwrap().lock().unwrap();
     let SessionState::Round(round) = &owner.state else {
         panic!()
     };
-    let RoundSession::Responded(value) = round.as_ref() else {
+    let RoundSession::Responded(_) = round.as_ref() else {
         panic!()
     };
-    assert_eq!(value.value.deadline, original_deadline);
     drop(owner);
     assert!(redisplay(&response).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
 #[test]
-fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
+fn next_request_preparing_cancel_restores_only_the_exact_predecessor() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -2440,20 +2063,19 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
     let first = complete_intake(first_scan.scan, &rounds.first);
     let terminal = first.terminal_cancel();
     let response = sign_response(&first, &selection);
-    let (prefix, identity, deadline) = {
+    let (prefix, identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
         };
-        let RoundSession::Responded(responded) = round.as_ref() else {
+        let RoundSession::Responded(_) = round.as_ref() else {
             panic!()
         };
         (
             Arc::clone(&accepted.accepted),
             Arc::clone(accepted.selected_identity.as_ref().unwrap()),
-            responded.value.deadline,
         )
     };
     let staged = scan_begin(
@@ -2463,36 +2085,15 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
     .unwrap();
     feed(&staged.scan, &later_request(&rounds));
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        let RoundStagePhase::Intake(phase) = &mut staging.phase else {
-            panic!()
-        };
-        let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = phase.as_mut() else {
-            panic!()
-        };
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_millis(200))
-            .unwrap();
 
-        decoded.context.deadline = deadline;
-
-        decoded.context.lifetime.set_deadline_for_test(deadline);
-    }
     arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
     wait_for_pause(&PREPARE_FINAL_FENCE_PAUSE);
-    std::thread::sleep(std::time::Duration::from_millis(250));
+    assert_eq!(cancel_intake(&staged.scan), Err(VaultNativeStatus::Pending));
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);
     assert!(matches!(
         worker.join().unwrap(),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::ViewingStale)
     ));
     {
         let viewing = viewing_api::owner().lock().unwrap();
@@ -2501,7 +2102,7 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
         let SessionState::Round(round) = &owner.state else {
             panic!()
         };
-        let RoundSession::Responded(responded) = round.as_ref() else {
+        let RoundSession::Responded(_) = round.as_ref() else {
             panic!()
         };
         assert!(Arc::ptr_eq(&accepted.accepted, &prefix));
@@ -2509,14 +2110,13 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
             accepted.selected_identity.as_ref().unwrap(),
             &identity
         ));
-        assert_eq!(responded.value.deadline, deadline);
     }
     assert!(redisplay(&response).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
 #[test]
-fn next_request_predecessor_expiry_drains_stage_and_response_once() {
+fn next_request_terminal_cancellation_drains_stage_and_response_once() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -2533,39 +2133,21 @@ fn next_request_predecessor_expiry_drains_stage_and_response_once() {
         limits(),
     )
     .unwrap();
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(value) = round.as_mut() else {
-            panic!()
-        };
-        value.predecessor.value.deadline = Instant::now();
-        value
-            .predecessor
-            .value
-            .lifetime
-            .set_deadline_for_test(Instant::now());
-        let RoundStagePhase::Intake(phase) = &mut value.phase else {
-            panic!()
-        };
-        let RoundIntakePhase::Collecting(stage) = phase.as_mut() else {
-            panic!()
-        };
-        stage.context.deadline = Instant::now();
-        stage.context.lifetime.set_deadline_for_test(Instant::now());
-    }
+
+    terminal_cancel(terminal).unwrap();
     assert!(matches!(
         scan_status(&staged.scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     assert!(redisplay(&response).is_err());
-    assert_eq!(terminal_cancel(terminal), Ok(()));
+    assert_eq!(
+        terminal_cancel(terminal),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
 }
 
 #[test]
-fn next_request_precommit_fences_prefer_predecessor_expiry() {
+fn next_request_precommit_fences_reject_terminal_retirement() {
     let _guard = crate::lock_process_owner_for_test();
     for boundary in 0..3 {
         let selection = install_base_selection();
@@ -2586,31 +2168,20 @@ fn next_request_precommit_fences_prefer_predecessor_expiry() {
         if boundary == 2 {
             feed(&staged.scan, &later_request(&rounds));
         }
-        {
-            let mut owner = OWNER.get().unwrap().lock().unwrap();
-            let SessionState::Round(round) = &mut owner.state else {
-                panic!()
-            };
-            let RoundSession::Staging(staging) = round.as_mut() else {
-                panic!()
-            };
-            staging.predecessor.value.deadline = Instant::now();
-            staging
-                .predecessor
-                .value
-                .lifetime
-                .set_deadline_for_test(Instant::now());
-            assert!(!stage_phase_lifetime(&staging.phase).is_expired());
-        }
+        let next_fragment = fragments(&later_request(&rounds)).remove(0);
+        terminal_cancel(terminal).unwrap();
         let result = match boundary {
             0 => scan_status(&staged.scan).map(|_| ()),
-            1 => scan_frame(&staged.scan, &fragments(&later_request(&rounds))[0]).map(|_| ()),
+            1 => scan_frame(&staged.scan, &next_fragment).map(|_| ()),
             2 => camera_stopped(&staged.scan).map(|_| ()),
             _ => unreachable!(),
         };
-        assert_eq!(result, Err(VaultNativeStatus::Expired));
+        assert_eq!(result, Err(VaultNativeStatus::InvalidHandle));
         assert!(redisplay(&response).is_err());
-        assert_eq!(terminal_cancel(terminal), Ok(()));
+        assert_eq!(
+            terminal_cancel(terminal),
+            Err(VaultNativeStatus::InvalidHandle)
+        );
         drop(selection);
     }
 }
@@ -2636,7 +2207,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
     )
     .unwrap();
     assert!(staged.staged_final_candidate);
-    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+
     feed(&staged.scan, &replacement);
     assert!(redisplay(&old_response).is_ok());
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
@@ -2646,7 +2217,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
     };
     assert_ne!(promoted.terminal_cancel(), old_terminal);
     assert_eq!(
-        conceal_request(old_retire),
+        conceal_request(&old_retire),
         Err(VaultNativeStatus::InvalidHandle)
     );
     assert!(redisplay(&old_response).is_err());
@@ -2739,12 +2310,10 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
         limits(),
     )
     .unwrap();
-    let ready = feed_ready(&staged.scan, &replacement);
-    assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    assert_eq!(ready.remaining_ms, 0);
+    feed_ready(&staged.scan, &replacement);
+
     let hidden = camera_stopped(&staged.scan).unwrap();
-    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    assert_eq!(hidden.remaining_ms, 0);
+
     let hidden = hidden.hidden;
     arm_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
@@ -2765,10 +2334,9 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
 }
 
 #[test]
-fn final_replacement_promotes_untimed_policy_captured_at_scan_admission() {
+fn final_replacement_promotes_only_after_hidden_ack() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
-    qr_lifetime::finite_captures_for_test(true);
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -2776,126 +2344,31 @@ fn final_replacement_promotes_untimed_policy_captured_at_scan_admission() {
     )
     .unwrap();
     let first = complete_intake(first_scan.scan, &first_request);
-    assert_eq!(first.lifetime_kind(), qr_lifetime::QR_LIFETIME_TIMED);
-    let _response = sign_response(&first, &selection);
 
-    qr_lifetime::finite_captures_for_test(false);
+    let _response = sign_response(&first, &selection);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
-    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+
     assert!(staged.staged_final_candidate);
-    qr_lifetime::finite_captures_for_test(true);
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
-    let ready = feed_ready(&staged.scan, &replacement);
-    assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    assert_eq!(ready.remaining_ms, 0);
+    feed_ready(&staged.scan, &replacement);
+
     let hidden = camera_stopped(&staged.scan).unwrap();
-    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    assert_eq!(hidden.remaining_ms, 0);
+
     let hidden = hidden.hidden;
     let RoundHiddenOutcome::ReviewedReplacement(replacement) = acknowledge_hidden(&hidden).unwrap()
     else {
         panic!("distinct final replacement must be classified explicitly")
     };
-    assert_eq!(
-        replacement.lifetime_kind(),
-        qr_lifetime::QR_LIFETIME_UNTIMED
-    );
-    assert_eq!(replacement.remaining_ms(), 0);
+
     assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
 }
 
 #[test]
-fn final_replacement_promotes_timed_policy_captured_at_scan_admission() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_base_selection();
-    let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let first_scan = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    let first = complete_intake(first_scan.scan, &first_request);
-    assert_eq!(first.lifetime_kind(), qr_lifetime::QR_LIFETIME_UNTIMED);
-    let _response = sign_response(&first, &selection);
-
-    qr_lifetime::finite_captures_for_test(true);
-    let staged = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    assert!(staged.staged_final_candidate);
-    qr_lifetime::finite_captures_for_test(false);
-    let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
-    let ready = feed_ready(&staged.scan, &replacement);
-    assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
-    assert!(ready.remaining_ms > 0);
-    let hidden = camera_stopped(&staged.scan).unwrap();
-    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
-    assert!(hidden.remaining_ms > 0);
-    let hidden = hidden.hidden;
-    let RoundHiddenOutcome::ReviewedReplacement(replacement) = acknowledge_hidden(&hidden).unwrap()
-    else {
-        panic!("distinct final replacement must be classified explicitly")
-    };
-    assert_eq!(replacement.lifetime_kind(), qr_lifetime::QR_LIFETIME_TIMED);
-    assert!(replacement.remaining_ms() > 0);
-    assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
-}
-
-#[test]
-fn final_candidate_both_timed_uses_the_later_admission_and_fresh_replacement() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_base_selection();
-    qr_lifetime::finite_captures_for_test(true);
-    let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let first_scan = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    let first = complete_intake(first_scan.scan, &first_request);
-    let _response = sign_response(&first, &selection);
-    let staged = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    assert!(staged.staged_final_candidate);
-    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
-    {
-        let owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_ref() else {
-            panic!()
-        };
-        assert_eq!(staging_lifetime(staging), staging.fresh_lifetime);
-        assert!(
-            staging.fresh_lifetime.deadline().unwrap()
-                >= staging.predecessor.value.lifetime.deadline().unwrap()
-        );
-    }
-    let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
-    feed(&staged.scan, &replacement);
-    let hidden = camera_stopped(&staged.scan).unwrap().hidden;
-    let RoundHiddenOutcome::ReviewedReplacement(replacement) = acknowledge_hidden(&hidden).unwrap()
-    else {
-        panic!("both-timed final candidate must publish a replacement")
-    };
-    assert_eq!(replacement.lifetime_kind(), qr_lifetime::QR_LIFETIME_TIMED);
-    assert!(replacement.remaining_ms() > 0);
-    assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
-}
-
-#[test]
-fn final_candidate_replay_survives_expired_fresh_timed_policy() {
+fn final_candidate_replay_preserves_the_exact_response() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
@@ -2907,76 +2380,25 @@ fn final_candidate_replay_survives_expired_fresh_timed_policy() {
     let first = complete_intake(first_scan.scan, &request);
     let terminal = first.terminal_cancel();
     let response = sign_response(&first, &selection);
-    qr_lifetime::finite_captures_for_test(true);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     assert!(staged.staged_final_candidate);
-    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        staging.fresh_lifetime.set_deadline_for_test(Instant::now());
-    }
+
     feed(&staged.scan, &request);
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
     let RoundHiddenOutcome::Replay(replay) = acknowledge_hidden(&hidden).unwrap() else {
-        panic!("fresh expiry must not close an eligible predecessor replay")
+        panic!("exact final request must retain the same eligible response")
     };
     assert_eq!(replay.response, response);
-    assert_eq!(replay.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    assert_eq!(replay.remaining_ms, 0);
+
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
 #[test]
-fn final_candidate_replay_reports_the_predecessor_lifetime_after_classification() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_base_selection();
-    qr_lifetime::finite_captures_for_test(true);
-    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let first_scan = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    let first = complete_intake(first_scan.scan, &request);
-    let terminal = first.terminal_cancel();
-    let response = sign_response(&first, &selection);
-
-    qr_lifetime::finite_captures_for_test(false);
-    let staged = scan_begin(
-        SpendPolicy::provisional(crate::selected_network()),
-        limits(),
-    )
-    .unwrap();
-    assert!(staged.staged_final_candidate);
-    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-
-    let ready = feed_ready(&staged.scan, &request);
-    assert_eq!(ready.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
-    assert!(ready.remaining_ms > 0);
-    let hidden = camera_stopped(&staged.scan).unwrap();
-    assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
-    assert!(hidden.remaining_ms > 0);
-    let RoundHiddenOutcome::Replay(replay) = acknowledge_hidden(&hidden.hidden).unwrap() else {
-        panic!("exact final request must replay")
-    };
-    assert_eq!(replay.response, response);
-    assert_eq!(replay.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
-    assert!(replay.remaining_ms > 0);
-    assert_eq!(terminal_cancel(terminal), Ok(()));
-}
-
-#[test]
-fn expired_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
+fn cancelled_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
@@ -2988,7 +2410,6 @@ fn expired_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
     let first = complete_intake(first_scan.scan, &first_request);
     let terminal = first.terminal_cancel();
     let response = sign_response(&first, &selection);
-    qr_lifetime::finite_captures_for_test(true);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2996,29 +2417,20 @@ fn expired_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
     .unwrap();
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
     feed(&staged.scan, &replacement);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        staging.fresh_lifetime.set_deadline_for_test(Instant::now());
-    }
+
+    cancel_intake(&staged.scan).unwrap();
     assert!(matches!(
         camera_stopped(&staged.scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     assert!(redisplay(&response).is_ok());
     assert_eq!(terminal_cancel(terminal), Ok(()));
 }
 
 #[test]
-fn final_replacement_can_handoff_after_predecessor_expires_during_preparation() {
+fn final_replacement_handoff_retires_the_predecessor_after_preparation() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
-    qr_lifetime::finite_captures_for_test(true);
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -3027,8 +2439,6 @@ fn final_replacement_can_handoff_after_predecessor_expires_during_preparation() 
     .unwrap();
     let first = complete_intake(first_scan.scan, &first_request);
     let old_response = sign_response(&first, &selection);
-
-    qr_lifetime::finite_captures_for_test(false);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -3037,53 +2447,24 @@ fn final_replacement_can_handoff_after_predecessor_expires_during_preparation() 
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
     feed(&staged.scan, &replacement);
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
-    {
-        let deadline = Instant::now()
-            .checked_add(std::time::Duration::from_millis(200))
-            .unwrap();
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        staging
-            .predecessor
-            .value
-            .lifetime
-            .set_deadline_for_test(deadline);
-        let RoundStagePhase::Intake(phase) = &mut staging.phase else {
-            panic!()
-        };
-        let RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) = phase.as_mut() else {
-            panic!()
-        };
-        decoded.context.deadline = deadline;
-        decoded.context.lifetime.set_deadline_for_test(deadline);
-    }
+
     arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
     wait_for_pause(&PREPARE_FINAL_FENCE_PAUSE);
-    std::thread::sleep(std::time::Duration::from_millis(250));
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);
     let RoundHiddenOutcome::ReviewedReplacement(replacement) = worker.join().unwrap().unwrap()
     else {
-        panic!("replacement must retain its fresh lifetime through predecessor expiry")
+        panic!("replacement must publish after preparation")
     };
-    assert_eq!(
-        replacement.lifetime_kind(),
-        qr_lifetime::QR_LIFETIME_UNTIMED
-    );
+
     assert!(redisplay(&old_response).is_err());
     assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
 }
 
 #[test]
-fn final_replacement_scan_survives_expired_timed_predecessor_with_untimed_admission() {
+fn final_replacement_scan_survives_elapsed_presentation_time() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
-    qr_lifetime::finite_captures_for_test(true);
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -3092,50 +2473,43 @@ fn final_replacement_scan_survives_expired_timed_predecessor_with_untimed_admiss
     .unwrap();
     let first = complete_intake(first_scan.scan, &first_request);
     let old_response = sign_response(&first, &selection);
-
-    qr_lifetime::finite_captures_for_test(false);
     let staged = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     assert!(staged.staged_final_candidate);
-    assert_eq!(staged.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        staging
-            .predecessor
-            .value
-            .lifetime
-            .set_deadline_for_test(Instant::now());
-    }
-    assert_eq!(
-        scan_status(&staged.scan).unwrap().lifetime_kind,
-        qr_lifetime::QR_LIFETIME_UNTIMED
-    );
+
+    let mut owner = OWNER.get().unwrap().lock().unwrap();
+    let SessionState::Round(round) = &mut owner.state else {
+        panic!()
+    };
+    let RoundSession::Staging(staging) = round.as_mut() else {
+        panic!()
+    };
+    let RoundStagePhase::Intake(phase) = &mut staging.phase else {
+        panic!()
+    };
+    let RoundIntakePhase::Collecting(collecting) = phase.as_mut() else {
+        panic!()
+    };
+    collecting.context.opened_at = Instant::now().checked_sub(SESSION_TIMEOUT * 2).unwrap();
+    drop(owner);
+
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
     feed(&staged.scan, &replacement);
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
     let RoundHiddenOutcome::ReviewedReplacement(replacement) = acknowledge_hidden(&hidden).unwrap()
     else {
-        panic!("expired predecessor must not close a viable replacement scan")
+        panic!("elapsed presentation time must not close a viable replacement scan")
     };
-    assert_eq!(
-        replacement.lifetime_kind(),
-        qr_lifetime::QR_LIFETIME_UNTIMED
-    );
+
     assert!(redisplay(&old_response).is_err());
     assert_eq!(terminal_cancel(replacement.terminal_cancel()), Ok(()));
 }
 
 #[test]
-fn next_request_predecessor_expiry_at_promotion_fence_publishes_nothing() {
+fn next_request_terminal_cancellation_at_promotion_fence_publishes_nothing() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -3158,25 +2532,12 @@ fn next_request_predecessor_expiry_at_promotion_fence_publishes_nothing() {
     arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
     wait_for_pause(&PREPARE_FINAL_FENCE_PAUSE);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!()
-        };
-        let RoundSession::Staging(staging) = round.as_mut() else {
-            panic!()
-        };
-        staging.predecessor.value.deadline = Instant::now();
-        staging
-            .predecessor
-            .value
-            .lifetime
-            .set_deadline_for_test(Instant::now());
-    }
+
+    assert_eq!(terminal_cancel(terminal), Err(VaultNativeStatus::Pending));
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);
     assert!(matches!(
         worker.join().unwrap(),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::ViewingStale)
     ));
     assert!(
         review(&RoundReviewHandle(VaultNativeToken {
@@ -3502,14 +2863,14 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     let terminal = first.terminal_cancel();
     let retire = first.request_retire();
     let response = sign_response(&first, &selection);
-    let (published, selected_identity, generation, origin, deadline) = {
+    let (published, selected_identity, generation, origin) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
         };
-        let RoundSession::Responded(responded) = round.as_ref() else {
+        let RoundSession::Responded(_) = round.as_ref() else {
             panic!()
         };
         (
@@ -3517,7 +2878,6 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
             Arc::clone(accepted.selected_identity.as_ref().unwrap()),
             accepted.generation,
             accepted.origin,
-            responded.value.deadline,
         )
     };
     let staged = scan_begin(
@@ -3551,7 +2911,6 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
         ));
         assert_eq!(accepted.generation, generation);
         assert_eq!(accepted.origin, origin);
-        assert_eq!(responded.value.deadline, deadline);
         assert_eq!(responded.value.request_retire, retire.0);
         assert_eq!(responded.value.terminal_cancel, terminal.0);
         assert!(viewing.round.closing.is_none());
@@ -4075,14 +3434,14 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     let terminal = first.terminal_cancel();
     let retire = first.request_retire();
     let response = sign_response(&first, &selection);
-    let (published, selected_identity, generation, origin, deadline) = {
+    let (published, selected_identity, generation, origin) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
         };
-        let RoundSession::Responded(responded) = round.as_ref() else {
+        let RoundSession::Responded(_) = round.as_ref() else {
             panic!()
         };
         (
@@ -4090,7 +3449,6 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
             Arc::clone(accepted.selected_identity.as_ref().unwrap()),
             accepted.generation,
             accepted.origin,
-            responded.value.deadline,
         )
     };
     let staged = scan_begin(
@@ -4126,7 +3484,6 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
         ));
         assert_eq!(accepted.generation, generation);
         assert_eq!(accepted.origin, origin);
-        assert_eq!(responded.value.deadline, deadline);
         assert_eq!(responded.value.request_retire, retire.0);
         assert_eq!(responded.value.terminal_cancel, terminal.0);
         assert!(viewing.round.closing.is_none());
@@ -4169,7 +3526,7 @@ fn projection_worker_cannot_publish_after_exact_cancel() {
 }
 
 #[test]
-fn projection_worker_cannot_publish_after_deadline_retirement() {
+fn projection_worker_cannot_publish_after_cancellation() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
@@ -4184,23 +3541,11 @@ fn projection_worker_cannot_publish_after_deadline_retirement() {
     arm_pause(&ROUND_PROJECTION_PAUSE);
     let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
     wait_for_pause(&ROUND_PROJECTION_PAUSE);
-    {
-        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("round owner expected")
-        };
-        let RoundSession::Active(active) = round.as_mut() else {
-            panic!("active round expected")
-        };
-        let ActiveRoundPhase::Preparing(preparing) = &mut active.phase else {
-            panic!("preparing phase expected")
-        };
-        preparing.deadline = Instant::now();
-        preparing.lifetime.set_deadline_for_test(Instant::now());
-    }
+
+    assert_eq!(cancel_intake(&begun.scan), Err(VaultNativeStatus::Pending));
     assert!(matches!(
         scan_status(&begun.scan),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     release_pause(&ROUND_PROJECTION_PAUSE);
     assert!(matches!(
@@ -4223,14 +3568,17 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
     let (selection, request, scan) = begin_base();
     let begun = complete_intake(scan.scan, &request);
     let response = sign_response(&begun, &selection);
-    let (lifetime, prefix) = {
+    let (response_owner, prefix) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let session = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &session.state else {
             panic!()
         };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!()
+        };
         (
-            round.lifetime(),
+            Arc::clone(&responded.value.response),
             viewing
                 .round
                 .accepted
@@ -4269,7 +3617,10 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
     let SessionState::Round(round) = &session.state else {
         panic!()
     };
-    assert_eq!(round.lifetime(), lifetime);
+    let RoundSession::Responded(responded) = round.as_ref() else {
+        panic!()
+    };
+    assert!(Arc::ptr_eq(&responded.value.response, &response_owner));
     assert_eq!(
         viewing
             .round

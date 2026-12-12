@@ -1,4 +1,3 @@
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
@@ -34,8 +33,7 @@ Future<_ProductRig> _productRig(String scenario) async {
   final signer = VaultController(native);
   final accounts = RecordingAccountService();
   final addresses = RecordingAddressService();
-  accounts.onReveal = () async =>
-      AccountDisplay.fromNative(fixture(), lifetime: const UntimedQrLifetime());
+  accounts.onReveal = () async => AccountDisplay.fromNative(fixture());
   final empty = const {'protection', 'create', 'restore'}.contains(scenario);
   final vault = MemoryVaultService(
     state: scenario == 'storage-fault'

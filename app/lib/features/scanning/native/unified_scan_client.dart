@@ -6,7 +6,6 @@ import '../../address_check/native/address_check_client.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/native/privacy_event_client.dart';
-import '../../../core/qr/qr_lifetime.dart';
 import '../../signing/native/signing_round_client.dart';
 
 enum UnifiedScanPurpose { any, address }
@@ -48,13 +47,11 @@ final class UnifiedScanSession {
     required this.id,
     required this.handle,
     required this.generation,
-    required this.lifetime,
   });
 
   final String id;
   final String handle;
   final int generation;
-  final QrLifetime lifetime;
 
   factory UnifiedScanSession.fromReply(Object? value, String id) {
     final map = _exactMap(value, const {
@@ -63,7 +60,6 @@ final class UnifiedScanSession {
       'handle',
       'generation',
       'phase',
-      'lifetime',
     });
     if (!isPrivateOperationId(id) ||
         map['version'] is! int ||
@@ -82,7 +78,6 @@ final class UnifiedScanSession {
       id: id,
       handle: map['handle'] as String,
       generation: map['generation'] as int,
-      lifetime: _lifetime(map['lifetime']),
     );
   }
 }
@@ -200,13 +195,8 @@ sealed class UnifiedScanEvent {
     String handle,
     int generation,
   ) {
-    final result = _exactMap(value, const {'lifetime'});
-    return UnifiedScanCandidate._(
-      id,
-      handle,
-      generation,
-      _lifetime(result['lifetime']),
-    );
+    _exactMap(value, const <String>{});
+    return UnifiedScanCandidate._(id, handle, generation);
   }
 
   static UnifiedScanError _error(
@@ -248,14 +238,7 @@ final class UnifiedScanUnsupported extends UnifiedScanEvent {
 }
 
 final class UnifiedScanCandidate extends UnifiedScanEvent {
-  const UnifiedScanCandidate._(
-    super.id,
-    super.handle,
-    super.generation,
-    this.lifetime,
-  );
-
-  final QrLifetime lifetime;
+  const UnifiedScanCandidate._(super.id, super.handle, super.generation);
 }
 
 final class UnifiedScanError extends UnifiedScanEvent {
@@ -282,7 +265,6 @@ sealed class UnifiedScanSelection {
   factory UnifiedScanSelection.fromReply(
     Object? value,
     UnifiedScanSession session,
-    QrLifetime maximumLifetime,
   ) {
     final map = _exactMap(
       value,
@@ -339,11 +321,7 @@ sealed class UnifiedScanSelection {
         throw const NativeFailure('invalid_unified_scan_selection');
     }
     if (selection.selectedHandle == '0' * 64 ||
-        selection.selectedHandle == session.handle ||
-        !_lifetimeDoesNotExtend(
-          maximumLifetime,
-          _selectionLifetime(selection),
-        )) {
+        selection.selectedHandle == session.handle) {
       throw const NativeFailure('invalid_unified_scan_selection');
     }
     return selection;
@@ -448,7 +426,6 @@ sealed class SelectedScanState {
                 'phase',
                 'consumed',
                 'progress',
-                'lifetime',
               }
             : const {
                 'version',
@@ -471,10 +448,6 @@ sealed class SelectedScanState {
         throw const FormatException();
       }
       if (hasProgress) {
-        final lifetime = _lifetime(map['lifetime']);
-        if (!_lifetimeDoesNotExtend(selection.session.lifetime, lifetime)) {
-          throw const FormatException();
-        }
         return SelectedScanSnapshot._(
           selection.session.id,
           selection.selectedHandle,
@@ -486,7 +459,6 @@ sealed class SelectedScanState {
             maximumUniqueFragments: 512,
             maximumExpectedFragments: 180,
           ),
-          lifetime: lifetime,
         );
       }
       final code = map['code'];
@@ -519,7 +491,6 @@ final class SelectedScanSnapshot extends SelectedScanState {
     this.phase,
     this.consumed, {
     this.progress,
-    this.lifetime,
     this.code,
   });
 
@@ -527,7 +498,6 @@ final class SelectedScanSnapshot extends SelectedScanState {
   final SelectedScanPhase phase;
   final bool consumed;
   final UnifiedScanProgress? progress;
-  final QrLifetime? lifetime;
   final String? code;
 }
 
@@ -581,10 +551,7 @@ abstract interface class UnifiedScanClient {
     String id, {
     required UnifiedScanPurpose purpose,
   });
-  Future<UnifiedScanSelection> adopt(
-    UnifiedScanSession session,
-    QrLifetime maximumLifetime,
-  );
+  Future<UnifiedScanSelection> adopt(UnifiedScanSession session);
   Future<void> acknowledgeSelection(
     UnifiedScanSession session,
     UnifiedScanSelection selection,
@@ -643,14 +610,10 @@ final class PlatformUnifiedScanClient implements UnifiedScanClient {
   }
 
   @override
-  Future<UnifiedScanSelection> adopt(
-    UnifiedScanSession session,
-    QrLifetime maximumLifetime,
-  ) async {
+  Future<UnifiedScanSelection> adopt(UnifiedScanSession session) async {
     return UnifiedScanSelection.fromReply(
       await _invoke('adoptUnifiedScan', _identity(session)),
       session,
-      maximumLifetime,
     );
   }
 
@@ -855,27 +818,6 @@ void _requireSelectedIdentity(
       value['handle'] != selection.selectedHandle) {
     throw const NativeFailure('invalid_selected_scan_state');
   }
-}
-
-QrLifetime _lifetime(Object? value) {
-  try {
-    return QrLifetime.fromNative(value);
-  } catch (_) {
-    throw const NativeFailure('invalid_unified_scan_reply');
-  }
-}
-
-QrLifetime _selectionLifetime(UnifiedScanSelection selection) =>
-    switch (selection) {
-      UnifiedRequestSelection(:final session) => session.lifetime,
-      UnifiedAddressSelection(:final session) => session.lifetime,
-    };
-
-bool _lifetimeDoesNotExtend(QrLifetime maximum, QrLifetime selected) {
-  if (maximum is UntimedQrLifetime) return selected is UntimedQrLifetime;
-  return maximum is TimedQrLifetime &&
-      selected is TimedQrLifetime &&
-      selected.remaining <= maximum.remaining;
 }
 
 ({String id, String handle, int generation})? _eventIdentity(Object? value) {

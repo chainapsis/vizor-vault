@@ -1,7 +1,6 @@
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:vizor_vault/core/copy/model_copy.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -97,17 +96,11 @@ void main() {
     // Structural presentation checks only; actual QR account bytes are verified
     // independently in the native original-PCZT lane.
     final source = currentAccountDisplayFixture();
-    final account = AccountDisplay.fromNative(
-      source,
-      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-    );
+    final account = AccountDisplay.fromNative(source);
     account.close();
     source['network'] = foreignNetwork;
     expect(
-      () => AccountDisplay.fromNative(
-        source,
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      () => AccountDisplay.fromNative(source),
       throwsA(isA<NativeFailure>()),
     );
   });

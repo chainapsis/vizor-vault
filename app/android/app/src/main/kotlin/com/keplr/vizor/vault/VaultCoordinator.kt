@@ -244,41 +244,28 @@ internal fun consumeNativeBeginPacket(packet: ByteArray): ByteArray {
     } finally { packet.fill(0) }
 }
 
-internal fun consumeQrLifetimeLeasePacket(packet: ByteArray, now: Long): AndroidQrLifetimeLease {
-    try {
-        if (packet.size != 44) throw VaultFailure(VaultFailureCode.NATIVE)
-        val fields = ByteBuffer.wrap(packet)
-        val status = fields.int
-        val lease = ByteArray(32).also(fields::get)
-        val kind = fields.int
-        val remainingMs = fields.int
-        val nonzero = lease.any { it != 0.toByte() }
-        if (status != 0) {
-            lease.fill(0)
-            if (nonzero || kind != 0 || remainingMs != 0) throw VaultFailure(VaultFailureCode.NATIVE)
-            if (status == 9) throw VaultFailure(VaultFailureCode.STORAGE)
-            throw VaultBeginRejection(status)
-        }
-        val lifetime = AndroidQrLifetime.capture(kind, remainingMs, now)
-        if (!nonzero || lifetime == null) {
-            lease.fill(0)
-            throw VaultFailure(VaultFailureCode.NATIVE)
-        }
-        return AndroidQrLifetimeLease(lease, lifetime)
-    } finally { packet.fill(0) }
+internal data class NativeLease(val lease: ByteArray) : AutoCloseable {
+    override fun close() = lease.fill(0)
 }
 
-/** Account renderer metadata is unbound; the export owner retains its captured lifetime. */
+internal fun consumeNativeLeasePacket(packet: ByteArray): NativeLease =
+    NativeLease(consumeNativeBeginPacket(packet))
+
+/** An action budget is independent of the retained QR presentation owner. */
+internal const val PROTECTED_ACTION_MILLIS = 120_000L
+internal fun protectedActionDeadline(now: Long, budgetMs: Long = PROTECTED_ACTION_MILLIS): Long? =
+    if (now < 0 || budgetMs !in 1..PROTECTED_ACTION_MILLIS || now > Long.MAX_VALUE - budgetMs) null
+    else now + budgetMs
+
+
+/** Account renderer metadata is unbound; exact export ownership is retained by its caller. */
 internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
     try {
-        if (packet.size !in 12..(12 + 96 * 1024)) throw VaultFailure(VaultFailureCode.NATIVE)
+        if (packet.size !in 4..(4 + 96 * 1024)) throw VaultFailure(VaultFailureCode.NATIVE)
         val fields = ByteBuffer.wrap(packet)
         val status = fields.int
-        val kind = fields.int
-        val remainingMs = fields.int
-        if (kind != 0 || remainingMs != 0) throw VaultFailure(VaultFailureCode.NATIVE)
         if (status != 0) {
-            if (packet.size != 12) throw VaultFailure(VaultFailureCode.NATIVE)
+            if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
             throw VaultFailure(when (status) {
                 11 -> VaultFailureCode.NETWORK_MISMATCH
                 13 -> VaultFailureCode.RESOURCE_LIMIT
@@ -299,7 +286,7 @@ internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
                 else -> VaultFailureCode.NATIVE
             })
         }
-        return AccountReveal.validateOwnedDisplay(packet.copyOfRange(12, packet.size))
+        return AccountReveal.validateOwnedDisplay(packet.copyOfRange(4, packet.size))
     } finally { packet.fill(0) }
 }
 
@@ -979,14 +966,13 @@ internal class AndroidVaultCoordinator(
     fun exportAccount(
         id: String,
         kind: AndroidAccountExportKind = AndroidAccountExportKind.ACCOUNT,
-        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+        completion: (Result<ByteArray?>) -> Unit,
     ) {
         beginAccountExport(id, kind, { result ->
             val failure = result.exceptionOrNull()
             if (failure != null) completion(Result.failure(failure))
             else {
-                val lifetime = result.getOrThrow().second
-                renderAccount { rendered -> completion(rendered.map { it to lifetime }) }
+                renderAccount(completion)
             }
         })
     }
@@ -994,7 +980,7 @@ internal class AndroidVaultCoordinator(
     private fun beginAccountExport(
         id: String,
         kind: AndroidAccountExportKind,
-        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+        completion: (Result<ByteArray?>) -> Unit,
     ) {
         scheduler.requireMain()
         val failure = when {
@@ -1011,15 +997,13 @@ internal class AndroidVaultCoordinator(
         var reservation: Reservation? = null
         var beginAttempted = false
         var begunLeaseReleased = false
-        var capturedLifetime: AndroidQrLifetime? = null
         val intent = try {
             admission.transition {
                 beginAttempted = true
-                val begun = consumeQrLifetimeLeasePacket(
-                    sessions.beginAccountExport(kind.nativeValue, intentBytes), scheduler.now(),
+                val begun = consumeNativeLeasePacket(
+                    sessions.beginAccountExport(kind.nativeValue, intentBytes),
                 )
-                capturedLifetime = begun.lifetime
-                val actionDeadline = begun.lifetime.protectedActionDeadline(scheduler.now())
+                val actionDeadline = protectedActionDeadline(scheduler.now())
                     ?: throw VaultFailure(VaultFailureCode.EXPIRED)
                 val currentReservation = try {
                     reserve(actionDeadline)
@@ -1051,37 +1035,32 @@ internal class AndroidVaultCoordinator(
             }))
             return
         } finally { intentBytes.fill(0) }
-        val qrLifetime = capturedLifetime ?: run {
-            cleanupFault = true
-            completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
-            return
-        }
-        start(intent, { result -> completion(result.map { it to qrLifetime }) }, reservation)
+        start(intent, completion, reservation)
     }
 
     /**
-     * The Quantum-Safe receive address: the account reveal's owner, id and lifetime, but a
+     * The Quantum-Safe receive address: the account reveal's owner and id, with a
      * fresh purpose-5 protected read under the signing credential policy. Nothing is stored.
      */
     fun revealPqReceiveAddress(
         id: String,
-        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+        completion: (Result<ByteArray?>) -> Unit,
     ) = revealPq(AndroidPqReveal.ADDRESS, id, completion)
 
     /**
-     * The account QR with Quantum storage keys: the account reveal's owner, id, lifetime and
+     * The account QR with Quantum storage keys: the account reveal's owner, id and
      * credential policy, but a fresh purpose-6 protected read instead of the verification-only
      * account export. Nothing is stored.
      */
     fun revealPqAccountQr(
         id: String,
-        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+        completion: (Result<ByteArray?>) -> Unit,
     ) = revealPq(AndroidPqReveal.ACCOUNT_QR, id, completion)
 
     private fun revealPq(
         kind: AndroidPqReveal,
         id: String,
-        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
+        completion: (Result<ByteArray?>) -> Unit,
     ) {
         scheduler.requireMain()
         val failure = when {
@@ -1100,18 +1079,14 @@ internal class AndroidVaultCoordinator(
             return
         }
         var reservation: Reservation? = null
-        var capturedLifetime: AndroidQrLifetime? = null
         val intent = try {
             admission.transition {
-                // Like the account QR, this display has no native lifetime policy.
-                val begun: AndroidQrLifetime = AndroidQrLifetime.Untimed
-                val actionDeadline = begun.protectedActionDeadline(scheduler.now())
+                val actionDeadline = protectedActionDeadline(scheduler.now())
                     ?: throw VaultFailure(VaultFailureCode.EXPIRED)
                 val currentReservation = reserve(actionDeadline)
                 reservation = currentReservation
                 onCustodyAdmission()
                 lifetime.requireActive(currentReservation.ticket)
-                capturedLifetime = begun
                 Intent.PqReveal(kind, operationBytes.copyOf(), admission.ticket())
             }
         } catch (error: Exception) {
@@ -1119,8 +1094,7 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(stableFailure(error)))
             return
         } finally { operationBytes.fill(0) }
-        val qrLifetime = checkNotNull(capturedLifetime)
-        start(intent, { result -> completion(result.map { it to qrLifetime }) }, reservation)
+        start(intent, completion, reservation)
     }
 
     fun revealPhrase(id: String, deadline: Long, conceal: (VaultFailure) -> Unit,
@@ -1593,7 +1567,7 @@ internal class AndroidVaultCoordinator(
 
     private fun beginKeylessReviewScan(
         begin: () -> ByteArray,
-        completion: (Result<AndroidQrLifetimeLease?>) -> Unit,
+        completion: (Result<NativeLease?>) -> Unit,
     ) {
         if (hasCleanupFault || isBusy) {
             completion(Result.failure(VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.BUSY)))
@@ -1602,7 +1576,7 @@ internal class AndroidVaultCoordinator(
         val result = runCatching {
             admission.transition {
                 onCustodyAdmission()
-                consumeQrLifetimeLeasePacket(begin(), scheduler.now())
+                consumeNativeLeasePacket(begin())
             }
         }
         val begun = result.getOrNull()
@@ -1650,8 +1624,12 @@ internal class AndroidVaultCoordinator(
                 }
                 keylessWork = false
                 try {
-                    completion(if (result.isSuccess) Result.success(result.getOrThrow())
-                        else Result.failure(keylessFailure(result.exceptionOrNull()!!)))
+                    completion(if (result.isFailure) {
+                        Result.failure(keylessFailure(result.exceptionOrNull()!!))
+                    } else if (scheduler.now() >= deadline) {
+                        result.getOrNull()?.fill(0)
+                        Result.failure(VaultFailure(VaultFailureCode.EXPIRED))
+                    } else Result.success(result.getOrThrow()))
                 } finally { notifyCleanupWaiters() }
             }
         } } catch (_: Exception) {
