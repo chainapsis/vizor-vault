@@ -55,6 +55,15 @@ fn capture_voting(index: usize) -> Value {
 }
 
 fn capture_voting_with_mismatch(index: usize, mismatch: Option<ReviewMismatch>) -> Value {
+    capture_voting_with_authority_faults(index, mismatch, false)
+}
+
+fn capture_voting_with_authority_faults(
+    index: usize,
+    mismatch: Option<ReviewMismatch>,
+    authority_faults: bool,
+) -> Value {
+    let foreign_review = authority_faults.then(fixture_tests::retired_review_capability);
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let source = &recoverable::FIXTURES[index];
@@ -210,7 +219,15 @@ fn capture_voting_with_mismatch(index: usize, mismatch: Option<ReviewMismatch>) 
             "projected_prefix_digest": hex::encode(reviewing.binding.prefix.as_bytes()),
             "round_index": 0, "members": commitments})
     };
+    let binding = *snapshot.review_binding().as_bytes();
     drop(snapshot);
+    if let Some(foreign_review) = foreign_review {
+        fixture_tests::assert_review_authority_faults(
+            outcome.review.clone(),
+            foreign_review,
+            &binding,
+        );
+    }
     assert_eq!(
         crate::vault_round_terminal_cancel(outcome.terminal_cancel),
         VaultNativeStatus::Ok
@@ -238,6 +255,13 @@ fn actual_app_voting_intake_captures_single_and_multi() {
         members[0]["review"]["request_digest"],
         members[1]["review"]["request_digest"]
     );
+}
+
+#[test]
+fn voting_reviews_reject_foreign_owner_context_and_binding_without_consumption() {
+    for index in [0, 2] {
+        capture_voting_with_authority_faults(index, None, true);
+    }
 }
 
 #[test]

@@ -54,10 +54,12 @@ internal class RoundNativeFake : SigningRoundNative {
     var nativeId = "11".repeat(32)
     var roundIndex = 0
     var cancellations = 0
+    val cancelledScans = mutableListOf<ByteArray>()
     var cancellationCheck: () -> Unit = {}
     var cancellationStatus = 0
     var conceals = 0
     var terminals = 0
+    val cancelledRounds = mutableListOf<ByteArray>()
     var terminalStatus = 0
     var approvals = 0
     var rollbacks = 0
@@ -137,9 +139,15 @@ internal class RoundNativeFake : SigningRoundNative {
             ByteArray(responseSide * responseSide) { if (it == 0) 0x31 else 0x30 })
             .also { lastPacket = it }
     }
-    override fun cancel(scan: ByteArray): Int { cancellationCheck(); cancellations++; return cancellationStatus }
+    override fun cancel(scan: ByteArray): Int {
+        cancelledScans.add(scan.copyOf())
+        cancellationCheck(); cancellations++; return cancellationStatus
+    }
     override fun conceal(request: ByteArray): Int { conceals++; return 0 }
-    override fun terminate(terminal: ByteArray): Int { terminals++; return terminalStatus }
+    override fun terminate(terminal: ByteArray): Int {
+        cancelledRounds.add(terminal.copyOf())
+        terminals++; return terminalStatus
+    }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
         "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "payment", "review_binding" to binding.hex(),
         "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex, "roundCount" to roundIndex + 2,

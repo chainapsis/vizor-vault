@@ -219,6 +219,14 @@ struct CapturedRoundReview {
 fn capture_actual_schema2_round_review(
     request_override: Option<SigningRoundRequest>,
 ) -> CapturedRoundReview {
+    capture_schema2_review_with_authority_faults(request_override, false)
+}
+
+fn capture_schema2_review_with_authority_faults(
+    request_override: Option<SigningRoundRequest>,
+    authority_faults: bool,
+) -> CapturedRoundReview {
+    let foreign_review = authority_faults.then(fixture_tests::retired_review_capability);
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = request_override
@@ -321,7 +329,15 @@ fn capture_actual_schema2_round_review(
             "projected_prefix_digest": hex::encode(reviewing.binding.prefix.as_bytes()), "members": commitments})
     };
     let bytes = review.review_json().to_vec();
+    let binding = *review.review_binding().as_bytes();
     drop(review);
+    if let Some(foreign_review) = foreign_review {
+        fixture_tests::assert_review_authority_faults(
+            begun.review().clone().into_token(),
+            foreign_review,
+            &binding,
+        );
+    }
     terminal_cancel(begun.terminal_cancel()).unwrap();
     CapturedRoundReview {
         review: bytes,
@@ -429,6 +445,11 @@ fn ordinary_send_adapter_contract_matches_the_live_rust_owner() {
     let expected: serde_json::Value =
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(ordinary_send_adapter_contract(), expected);
+}
+
+#[test]
+fn ordinary_review_rejects_foreign_owner_context_and_binding_without_consumption() {
+    capture_schema2_review_with_authority_faults(None, true);
 }
 
 #[test]
