@@ -172,13 +172,22 @@ void main() {
     );
     expect(valid.quantumSafe, isTrue);
     expect(valid.receiveAddress, _quantumSafe('p'));
+    valid.close();
+    // Rust encodes the address. Keep the presentation bounds independent of its alphabet.
+    for (final address in ['b' * 8, 'b' * 128]) {
+      final display = AccountDisplay.fromQuantumSafeAddress({
+        ..._quantumSafeReceipt('p'),
+        'address': address,
+      }, lifetime: const UntimedQrLifetime());
+      expect(display.receiveAddress, address);
+      display.close();
+    }
     for (final mutation in <Map<String, Object>>[
       {'kind': 'receiveAddress'},
       {'network': 'mainnet'},
-      {'address': _shielded('p')},
-      {'address': 'tu1${'p' * 88}'},
-      {'address': 'zcash:${_quantumSafe('p')}'},
-      {'address': 'tutest1${'b' * 88}'},
+      {'address': 1},
+      {'address': 'b' * 7},
+      {'address': 'b' * 129},
       {'height': 1},
     ]) {
       expect(

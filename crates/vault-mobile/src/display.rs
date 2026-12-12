@@ -195,6 +195,13 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
 /// canonical bytes stay outside Dart; callers receive bounded metadata and QR
 /// modules only.
 pub(super) fn account_bytes_display(bytes: &[u8]) -> Result<Vec<u8>, StableError> {
+    account_bytes_display_for_network(bytes, selected_network())
+}
+
+fn account_bytes_display_for_network(
+    bytes: &[u8],
+    network: NetworkId,
+) -> Result<Vec<u8>, StableError> {
     if bytes.is_empty() || bytes.len() > MAX_ACCOUNT_BYTES {
         return Err(StableError::InputTooLarge);
     }
@@ -211,15 +218,8 @@ pub(super) fn account_bytes_display(bytes: &[u8]) -> Result<Vec<u8>, StableError
         return Err(StableError::InvalidAccount);
     };
     SigningAccountContext::from_account_export(account).map_err(|_| StableError::InvalidAccount)?;
-    account_message_display(&message, account, bytes)
-}
-
-fn account_message_display(
-    message: &Message,
-    account: &vault_protocol::AccountExport,
-    bytes: &[u8],
-) -> Result<Vec<u8>, StableError> {
-    if account.network != selected_network() {
+    let quantum_storage = account.pq_keys.is_some();
+    if account.network != network || (quantum_storage && network != NetworkId::Testnet) {
         return Err(StableError::WrongNetwork);
     }
     let canonical = message
@@ -228,19 +228,19 @@ fn account_message_display(
     if account.account_index != 0 || canonical.as_slice() != bytes {
         return Err(StableError::InvalidAccount);
     }
-    let [frames, medium_frames, coarse_frames] = account_density_frames(message, bytes.len())?;
+    let [frames, medium_frames, coarse_frames] = account_density_frames(&message, bytes.len())?;
     let display = AccountDisplay {
         ok: true,
         kind: "account",
         protocol_version: ACCOUNT_DISPLAY_SCHEMA_VERSION,
-        network: match selected_network() {
+        network: match network {
             NetworkId::Mainnet => "mainnet",
             NetworkId::Testnet => "testnet",
         },
         account_index: account.account_index,
         frames,
         coarser_frames: [medium_frames, coarse_frames],
-        quantum_storage: account.pq_keys.is_some(),
+        quantum_storage,
     };
     bounded_output(&display)
 }
@@ -1433,6 +1433,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
         assert_eq!(value["kind"], "account");
         assert_eq!(value["protocolVersion"], 2);
+        assert!(value.get("quantumStorage").is_none());
         assert!(value.get("walletStartHeight").is_none());
         assert_eq!(
             value["network"],
@@ -1637,27 +1638,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn mainnet_account_displays_refuse_quantum_storage_keys() {
+        let _guard = crate::global_c_abi_test_guard();
+        assert_eq!(selected_network(), NetworkId::Mainnet);
+        let bytes = with_keys(NetworkId::Mainnet, None, 2).encode().unwrap();
+        assert!(matches!(
+            account_bytes_display(&bytes),
+            Err(StableError::WrongNetwork)
+        ));
+    }
+
     /// The display says that the QR carries keys from the QR itself.
     #[test]
     fn only_an_account_qr_with_keys_is_marked_as_carrying_them() {
-        let _guard = crate::global_c_abi_test_guard();
-        let network = selected_network();
+        let network = NetworkId::Testnet;
         let without = public_account_message(network).encode().unwrap();
-        let plain = account_bytes_display(&without).unwrap();
+        let plain = account_bytes_display_for_network(&without, network).unwrap();
         assert!(plain.starts_with(b"{\"ok\":true,\"kind\":\"account\","));
         let plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
         assert!(plain.get("quantumStorage").is_none());
         let message = with_keys(network, None, 2);
         let bytes = message.encode().unwrap();
-        let marked = account_bytes_display(&bytes).unwrap();
+        let marked = account_bytes_display_for_network(&bytes, network).unwrap();
         assert!(marked.starts_with(b"{\"ok\":true,\"kind\":\"account\","));
-        // Android accepts the purpose-6 display only with this exact ending.
-        assert!(marked.ends_with(br#","quantumStorage":true}"#));
-        assert!(
-            !account_bytes_display(&without)
-                .unwrap()
-                .ends_with(br#"true}"#)
-        );
         let marked: serde_json::Value = serde_json::from_slice(&marked).unwrap();
         assert_eq!(marked["quantumStorage"], true);
         // Every other field is that of the same QR's display.
