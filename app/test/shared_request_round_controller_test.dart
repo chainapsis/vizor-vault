@@ -818,8 +818,17 @@ void main() {
   );
 
   test('terminal close upgrades an in-flight successor cancellation', () async {
+    const firstHandle = sharedSpendFixtureHandle;
+    final successorHandle = 'c2' * 32;
+    final returnedHandles = <String>[];
     final service = RecordingSharedSpendService(canonicalRound: true)
-      ..installChannel();
+      ..installChannel()
+      ..transformReply = (method, reply) {
+        if (method != 'startSigningScan') return reply;
+        final handle = returnedHandles.isEmpty ? firstHandle : successorHandle;
+        returnedHandles.add(handle);
+        return {...reply as Map, 'handle': handle};
+      };
     final controller = SharedRequestController(
       service,
       waitForHiddenFrame: () async {},
@@ -833,6 +842,7 @@ void main() {
 
     await _startRetainedSuccessor(controller, service);
     final id = controller.operationId!;
+    expect(returnedHandles, [firstHandle, successorHandle]);
     final cancelStarted = Completer<void>();
     final releaseCancel = Completer<void>();
     service.onCancel = (_) async {
@@ -844,14 +854,19 @@ void main() {
     await cancelStarted.future;
     final terminal = controller.close(terminal: true);
     final repeatedTerminal = controller.close(terminal: true);
-    expect(controller.phase, RequestPhase.closing);
-    expect(controller.hasOwner, isTrue);
-    expect(service.cancellations, [id]);
-    expect(service.terminated, isEmpty);
-    releaseCancel.complete();
-    await Future.wait([cancelling, terminal, repeatedTerminal]);
+    try {
+      expect(controller.phase, RequestPhase.closing);
+      expect(controller.hasOwner, isTrue);
+      expect(service.cancellations, [id]);
+      expect(service.cancelCalls, [(id: id, handle: successorHandle)]);
+      expect(service.terminated, isEmpty);
+    } finally {
+      releaseCancel.complete();
+      await Future.wait([cancelling, terminal, repeatedTerminal]);
+    }
 
     expect(service.cancellations, [id]);
+    expect(service.cancelCalls, [(id: id, handle: successorHandle)]);
     expect(service.terminated, [id]);
     expect(controller.hasOwner, isFalse);
     final terminalCall = service.channelCalls.singleWhere(
