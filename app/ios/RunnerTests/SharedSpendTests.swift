@@ -148,17 +148,24 @@ final class SharedSpendTests: XCTestCase {
         let gate = IOSVaultStorageGate()
         let owner = try! gate.reserveOwner()
         var protectedCalls = 0
+        let originalScan = roundScan(10)
+        let originalReview = roundReviewed(12)
+        var cancelledScans: [VaultNativeToken] = []
+        var concealedRequests: [VaultNativeToken] = []
+        var cancelledRounds: [VaultNativeToken] = []
         let coordinator = IOSSigningRoundCoordinator(
           workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
-          foreground: { true }, acknowledge: { _, done in done(self.roundReviewed(12)) },
+          foreground: { true }, acknowledge: { _, done in done(originalReview) },
           review: { _, _, _, done in done(.success(parsed)) },
           finish: { _, _, _, _, _, _, _ in protectedCalls += 1; XCTFail("Foreign authority reached protected work") },
           redisplay: { _, _, _, _, done in done(.failure(.unavailable)) },
           frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
-          cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          cancelIntake: { cancelledScans.append($0); return 0 },
+          concealRequest: { concealedRequests.append($0); return 0 },
+          terminalCancel: { cancelledRounds.append($0); return 0 },
           clearCamera: { _ in }, event: { _ in }
         )
-        let adopted = try! coordinator.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
+        let adopted = try! coordinator.adopt(id: id, begin: originalScan, storageOwner: owner).get()
         _ = coordinator.acceptFrame(roundScan(10, state: 3, unique: 1, expected: 1), handle: adopted.handle)
         XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, result: roundHidden(11), completeCamera: { true }))
         var ready: [String: Any]?
@@ -178,10 +185,19 @@ final class SharedSpendTests: XCTestCase {
           XCTAssertEqual(failure, .native, family.name)
           XCTAssertEqual(protectedCalls, 0, family.name)
           XCTAssertTrue(coordinator.hasOwner, family.name)
+          XCTAssertTrue(cancelledScans.isEmpty, family.name)
+          XCTAssertTrue(concealedRequests.isEmpty, family.name)
+          XCTAssertTrue(cancelledRounds.isEmpty, family.name)
         }
         var closed = false
         coordinator.terminate(id: id) { closed = (try? $0.get()) != nil }
         XCTAssertTrue(closed, family.name)
+        XCTAssertTrue(cancelledScans.isEmpty, family.name)
+        XCTAssertTrue(concealedRequests.isEmpty, family.name)
+        XCTAssertEqual(cancelledRounds.count, 1, family.name)
+        XCTAssertTrue(cancelledRounds.first.map {
+          IOSSharedSpendBytes.sameToken($0, originalReview.terminal_cancel)
+        } == true, "\(family.name) cleanup round")
         XCTAssertFalse(coordinator.hasOwner, family.name)
         XCTAssertFalse(coordinator.hasCleanupFault, family.name)
       }

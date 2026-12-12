@@ -63,6 +63,8 @@ class SigningRoundAuthorityContractTest {
             assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
             assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
             assertEquals(1, native.cancellations)
+            assertArrayEquals("${family.name}:$fault cleanup scan", native.scan, native.cancelledScans.single())
+            assertTrue(native.cancelledRounds.isEmpty())
             assertFalse(adapter.hasOwner)
             assertFalse(adapter.hasCleanupFault)
         }
@@ -99,11 +101,15 @@ class SigningRoundAuthorityContractTest {
                 assertEquals(family.name, VaultFailureCode.CANCELLED, (rejected!!.exceptionOrNull() as VaultFailure).code)
                 assertTrue(adapter.hasOwner)
                 assertEquals(0, native.approvals + protected.reads + native.displays)
+                assertTrue(native.cancelledScans.isEmpty())
+                assertTrue(native.cancelledRounds.isEmpty())
             }
             var closed = false
             adapter.terminate(id) { closed = it.isSuccess }
             scheduler.drain()
             assertTrue(closed)
+            assertTrue(native.cancelledScans.isEmpty())
+            assertArrayEquals("${family.name} cleanup round", native.terminal, native.cancelledRounds.single())
             assertFalse(adapter.hasOwner)
             assertFalse(adapter.hasCleanupFault)
         }
