@@ -248,16 +248,19 @@ to regenerate all four files. The test fails on drift without the flag.
 
 Frame slots run through the primary cycle of N frames, the coarser cycles, and
 then a repair tail that continues the primary playback; frame count stays N.
-Primary playback shows the N primary frames, then the tail: every m-th frame,
-starting with the first, is the next primary frame in cycle order, with
-m = max(2, round(N / 7)), and repair frames come between them. Repair frames
+For N = 1 there is no tail. Otherwise the tail consists of complete groups of
+m = max(2, round(N / 7)) slots. Each group repeats the next primary frame in
+cycle order, starting with frame 1, then shows m − 1 repair frames. Repair frames
 are taken from sequences N+1 to 1024 that mix 3 to 5 primary frames, each time
 the one whose primary frames the repair frames before it mixed least per
 primary frame (lowest sequence on a tie), then the rest in sequence order.
 The order depends only on N and the payload CRC32, using upstream's fragment
-choice. The tail ends, and playback starts again, after as many repair frames
-as fit the receiver's 256 unique fragments beside every frame of the cycles,
-so that a density change cannot exhaust that limit. Finish also renders the
+choice. Subtract the frames in all density cycles from the receiver's 256
+unique fragments. The repair budget is the smaller of that remainder and
+1024 − N. Use ⌊budget / (m − 1)⌋ groups, then restart playback. The
+`repairFrameCount` includes primary repeats. For example, the 40- and
+120-frame cycles leave a budget of 96. With m = 6, the 19 complete groups
+use 95 repairs and 19 repeats for 114 slots. Finish also renders the
 widest tail frame, the one with the largest sequence number, into the maximum
 side. **Scan not working?** cycles stay pure. Rust sends the schedule in the
 response metadata, as `coarserFrameCounts` and `repairFrameCount`, and Kotlin,
