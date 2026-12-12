@@ -644,7 +644,13 @@ open class MainActivity : FlutterActivity() {
                 sharedSpends.ownsUnifiedRound(id, handle) && sharedSpends.cameraStopped(handle)
             }
             override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean, completion: (Result<Unit>) -> Unit) {
-                if (handle == null || !current(id, selection, handle)) { completion(Result.success(Unit)); return }
+                // Address adoption can already have started retirement; its
+                // exact alias must still join the outstanding native cleanup.
+                val owned = handle != null && when (selection) {
+                    "address" -> addressScans.ownsHandle(handle)
+                    else -> current(id, selection, handle)
+                }
+                if (!owned) { completion(Result.success(Unit)); return }
                 if (selection == "request") {
                     sharedSpends.terminateRound(id) { completion(it.map { Unit }) }
                 } else addressScans.cancelAndDrain(id, userCancelled, completion)

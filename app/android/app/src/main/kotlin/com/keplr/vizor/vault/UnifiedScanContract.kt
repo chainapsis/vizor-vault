@@ -189,9 +189,10 @@ internal class UnifiedCaptureStop internal constructor(val handle: String, val a
 }
 
 internal class UnifiedStoppedTransfer internal constructor(private val capture: CameraAdmission) {
-    private var claimed = false
+    var selectedHandle: String? = null
+        private set
     fun claim(selected: String) {
-        if (claimed || unifiedIdentity(selected) == null || selected == capture.handle) throw VaultFailure(VaultFailureCode.STORAGE)
-        claimed = true
+        if (selectedHandle != null || unifiedIdentity(selected) == null || selected == capture.handle) throw VaultFailure(VaultFailureCode.STORAGE)
+        selectedHandle = selected
     }
 }
