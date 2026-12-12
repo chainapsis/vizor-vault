@@ -1523,10 +1523,13 @@ rows are not carried over. Native admission and delivery recheck exact
 selection, context and foreground.
 Flutter may submit only the network-detected and ignored kinds with its
 session; native code originates critical-action events. Unknown observations
-are never inferred. A network that appears while an extra-word vault is open,
-including one that goes away and comes back, is recorded once in the standard
-vault's log at its next Home observation after return. Lock or process exit
-before then drops it.
+are never inferred. Network detection uses only observations made while the
+app is active on Home with an open viewing session. While an extra-word
+vault is open, one or more new detections for the standard vault trigger
+one deferred log request at the next eligible observation on the standard
+vault's Home in the same session. Lock, a new session or process exit
+discards the pending request. Connections between observations can go
+unseen. An empty log cannot establish that the device stayed offline.
 
 Recovery-phrase viewing is recorded only after the protected word read succeeds
 and its word packet is published through the native display channel. A read
