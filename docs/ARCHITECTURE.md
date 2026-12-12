@@ -159,20 +159,22 @@ display ticket, native modal or extra channel.
 
 #### Exact operation wire
 
-All messages use integer `version:1`. Existing purpose operation start/advance
-APIs return one of the following exact envelopes. They must register their
-terminal observer when admitting the operation; no presentation push starts an
-authentication flow. The Dart parser and synthetic interoperability fixtures are
+Credential step envelopes use integer `version:1`. The purpose request has its
+own version, listed below. Register the terminal observer when admitting the
+operation. A presentation push cannot start authentication.
+The Dart parser and synthetic interoperability fixtures are
 `app/lib/core/native/credential_operation_contract.dart` and
 `fixtures/app/credential_operation_v1.json`.
 
-Every credential-capable start/advance supplies a fresh child `operation` in
-addition to the existing arguments below. Parent IDs and immutable intent bindings
-retain their existing lifetime; read/cancel/await APIs retain their typed replies.
+Every credential-capable start/advance includes a fresh child `operation`
+alongside the purpose arguments. Native validates and removes `operation`
+before checking those arguments. Parent IDs and immutable intent bindings
+retain their existing lifetime. Read/cancel/await APIs retain their typed replies.
 
-| Start/advance | Existing arguments retained |
+| Start/advance | Purpose arguments in addition to `operation` |
 | --- | --- |
 | `vaultInspect` | `version:2` |
+| `networkSwitch` | `version:2,session,target` |
 | `configureVaultBiometrics` | `version:1` |
 | `configureVaultSigningSettings` | `version:1,policy` |
 | `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `revealQuantumSafeAddress`, `revealQuantumSafeAccount`, `launchVaultRetirement` | `version:1,id` |
