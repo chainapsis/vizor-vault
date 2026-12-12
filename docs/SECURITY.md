@@ -1074,10 +1074,13 @@ dummy identity and signature; it is not a real account spend.
 
 After approval, native code consumes the exact lease, performs one freshly
 authorized protected read, compares the full fresh identity and generations,
-and revalidates every original PCZT and binding before signing once. Ordered
-batches are all-or-nothing and bind order and membership; independent batches
-and voting retain their explicit policy. One review and fresh approval applies
-to each scanned round. Vault never schedules, proves, finalizes or broadcasts.
+and revalidates every original PCZT and binding before signing once. Each
+scanned round requires its own review and fresh approval. For ordered
+batches, bind order and membership and release only a complete response for
+that round. Refusing a round during preparation produces no signatures or
+response QR for it. Refusal cannot revoke earlier rounds' signatures.
+Independent batches and voting retain their explicit policy. Vault never
+schedules, proves, finalizes or broadcasts.
 Clear owned transient signing material before publishing the response.
 An approved Sapling response still carries scoped proving and viewing
 authority. Keep its keys and encoded bytes in zeroizing owners while the

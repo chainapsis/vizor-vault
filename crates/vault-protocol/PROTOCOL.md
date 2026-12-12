@@ -282,9 +282,10 @@ without inserting `nsk` into a Vault-local signing PCZT as an API workaround.
 verified scopes and fixed-width nonsecret placeholders, never a seed read or
 derived `nsk`. After approval, revalidate every member and the fresh full O/S/T
 identity before deriving exactly the required keys once from the authorized
-slot seed. Failure, refusal, cancellation, expiry or identity change yields
-neither signatures nor proof keys. Never export `ask`, seeds, expanded/extended
-spending keys or unused scopes; no spending-key cache spans operations.
+slot seed. Failure, refusal, cancellation, expiry or identity change releases
+neither signatures nor proof keys for that round. Never export `ask`, seeds,
+expanded or extended spending keys or unused scopes. No spending-key cache
+spans operations.
 
 Owned serialized keys have fixed-size zeroizing allocations. Moving/growing
 their container must not strand scalar bytes in superseded allocations.
@@ -571,8 +572,10 @@ There is no fallback to an older namespace or decoder.
 
 Network and account binding, ownership, proprietary metadata and policy must all
 pass before review or authentication, except that post-quantum ownership is
-[proven at signing](#vv-pq-request-and-vv-pq-response). Refusal signs zero times and emits no
-response QR. Other existing local refusals remain `InvalidInput`,
+[proven at signing](#vv-pq-request-and-vv-pq-response). If preparation
+refuses a round, Vault signs zero times and emits no response QR for that
+round. The refusal cannot revoke signatures or responses from earlier
+rounds of the same request. Other existing local refusals remain `InvalidInput`,
 `ResourceLimit`, `BindingMismatch`, `NetworkMismatch`,
 `OneTimeAddressVerificationDisabled` (`21`), `ConsensusBranchExpiry`,
 `ExpiryOutOfRange` (`31`) and the [pool policy](#pool-policy) refusals.
