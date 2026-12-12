@@ -21,6 +21,7 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
 import 'support/current_account_display_fixture.dart';
+import 'support/account_display_native_fake.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart' show precacheVisibleImages;
 import 'support/passphrase_fakes.dart';
@@ -83,6 +84,7 @@ Future<void> _selectNetwork(int network) async {
   await verifyNativeSignerNetwork();
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(_channel, null);
+  installDefaultAccountDisplayNativeFake();
 }
 
 typedef _Harness = ({

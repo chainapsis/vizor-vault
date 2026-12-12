@@ -1,4 +1,5 @@
 import 'wallet_context_fixture.dart';
+import 'account_display_native_fake.dart';
 import 'credential_terminal_fixture.dart';
 
 import 'dart:async';
@@ -301,6 +302,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   }
 
   Future<Object?> _handleChannelCall(MethodCall call) async {
+    final display = accountDisplayNativeReply(call);
+    if (display != null) return display;
     channelCalls.add(call);
     final arguments = Map<String, dynamic>.from(call.arguments as Map);
     final id = arguments['id'] as String;
