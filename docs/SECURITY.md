@@ -909,12 +909,17 @@ they are never empty storage or a credential mismatch. Inventory does not read
 the attempt checkpoint, so an unusable one never makes storage `corrupt`; it
 follows the attempt-budget rule after authentication.
 
-`vaultInspect` accepts only `{version: 2}` and returns exactly `opened` after
-confirming the selected slot key and live viewing identity, `observed` for a
-non-locked inventory, or a drained deliberate `cancelled`. Only `opened`
-authorizes Home. Initial loading may inspect once; cancellation requires an
-explicit retry. Resume or host recreation does not automatically read protected
-storage again. Dart stores no inventory-authentication cache.
+`vaultInspect` requires `{version: 2, operation}`. Native validates and removes
+the fresh child `operation` before checking the purpose arguments. Version 1
+credential envelopes carry any `needCredential` steps and the terminal
+`done` or `failed` step. The version 2 inspection payload in `done.result.value`
+reports `opened` after confirming the selected slot key and live viewing
+identity, `observed` for a non-locked inventory, or `cancelled` after deliberate
+cancellation and drain. Dart also accepts a cancelled credential outcome
+with a null value as cancellation. Only `opened` authorizes Home. Initial loading may
+inspect once. Cancellation requires an explicit retry. Resume or host
+recreation does not automatically read protected storage again. Dart stores
+no inventory-authentication cache.
 
 Observe public inventory at cold entry, after protected-storage operations, on
 actual foreground return and explicit retry. Temporary busy/inactive results
@@ -1016,8 +1021,11 @@ Credential verification releases nothing, derives nothing from slot plaintext
 and issues no protected-read grant. It may authenticate/decrypt a slot inside
 Rust solely to verify the credential, immediately zeroizing every owned
 plaintext buffer on every exit. It derives no seed or key from that plaintext
-and returns only success or failure. The reveal authorization cannot release a
-protected record, be reused for signing or phrase viewing, or borrow
+and reports success or failure to the reveal flow. When a successful check
+clears at least three wrong entries, Rust appends one count byte (capped at
+255) to the native receipt for the security log. Native consumes that byte
+before returning the credential result to Flutter. The reveal authorization
+cannot release a protected record, be reused for signing or phrase viewing, or borrow
 hidden-vault spending authority. No UFVK or raw account payload reaches Dart or
 storage; only bounded QR matrices do. Account QR presentation is private wallet
 data and uses the same revocation, hidden-frame ACK and cleanup barriers.
@@ -1126,8 +1134,10 @@ input kind, amounts, warnings and outputs directly. Native code checks the
 round envelope and content keys. iOS also checks the fee and total leaving
 for the PIN prompt. Flutter decodes the bounded fields and maps the action
 and output roles to screen copy. Rust alone admits the transaction.
-Post-quantum signing types and dependencies stay inside `vault-pq`,
-`vault-store` and the post-quantum modules of `vault-mobile`.
+`vault-protocol` defines the public post-quantum request, response and
+account-key formats. `vault-pq` keeps its upstream cryptographic types
+private. `vault-store` and `vault-mobile` use the vault crates' own types
+for custody and signing.
 
 The account QR with Quantum storage keys spends nothing; only public keys 0 and 1
 leave. They let the wallet make the account's Quantum storage addresses and see
@@ -1142,13 +1152,16 @@ the seed before the review would mean authenticating twice. Instead:
   origin for this account's seed is the host's claim that the account owns it.
   Review requires that origin's key to be the one the output pays, and ignores
   origins of other seeds or derivation ZIPs, as ZIP 374 asks. An origin of any seed
-  whose coin type is not the PCZT's is still refused. Every output is shown
-  with its full address and amount, claimed or not; none is hidden or summed
-  into change. A claimed one is labeled as returning to the account, never as
-  verified.
-- A transparent output needs no claim. If it carries the path of its key, review
-  proves it from the account's public key, or refuses the request. It may then be
-  labeled as verified. Without a path it is a recipient.
+  whose coin type is not the PCZT's is still refused. Apart from verified
+  zero-value Ironwood padding, review shows every output separately with its
+  full address and amount. A claimed return is never labeled as verified.
+- In a payment, review treats a transparent output without a path as a
+  recipient. If a path is present, review must prove ownership from the
+  account's public key before labeling the return as verified. A failed
+  proof refuses the payment.
+- A move-in forbids paths on transparent outputs. Each transparent output
+  must match a verified input script. Review labels the match as a verified
+  return and refuses the move-in on any mismatch.
 - An output that returns to the account says so and no more. A proven transparent
   output is shown as the account's own ("Transparent · yours", "Back to you") whether
   its path is an external receiving address or a change address. A post-quantum
@@ -1258,8 +1271,15 @@ the third erases and retires the draft. Compare all answers with fixed work and
 no per-position result. A verified creation draft may transfer once; stale,
 changed or unchecked answers cannot publish custody. Background, lock/capture,
 reset and exact cancellation erase the draft; late results cannot replace a
-newer one. Native statuses 24 and 25 mean retry and exhausted respectively;
-neither is cancellation. Native phrase-entry and completed-entry surfaces may
+newer one.
+
+The native quiz choose call reports retry and exhaustion in a successful
+22-byte snapshot. The outcome at byte offset 1 is `2` for retry or `3` for
+exhaustion. Top-level statuses 24 and 25 are reserved. For both outcomes
+Flutter receives an `answered` reply with `feedback:wrong`. A positive
+`triesLeft` means retry and zero means exhaustion. Neither means cancellation.
+
+Native phrase-entry and completed-entry surfaces may
 keep the device awake only while active and must release that request on every
 terminal path.
 Repeated matched answers are idempotent and never replenish attempts; different
@@ -1292,9 +1312,10 @@ An enabled service may still query/invoke exposed nodes. API 34 filtering admits
 services declared as accessibility tools; screen observation and spoken output
 remain residual risks.
 
-iOS shows a black shield until active safe presentation, rechecks scene/window
-capture before disclosure, hides words/accessibility content before dismissal
-and terminates on unknown/captured state, screenshot notification without a
+iOS shows an opaque shield in the current theme until safe, active
+presentation. It rechecks scene/window capture before disclosure, hides
+words and accessibility content before dismissal and terminates on
+unknown/captured state, screenshot notification without a
 confirmed [screenshot shield](#ios-screenshot-shield), inactivity or
 disappearance. Screenshot notification is post-capture. Trusted VoiceOver
 services may read individual words.
@@ -1417,8 +1438,9 @@ at most 20 rows, newest first. A row is a fixed kind, the device's local
 calendar day (days since 1970-01-01) and a count from 1 to 255. Kinds are vault
 created, vault restored, signed request, network detected, online warning
 ignored, security settings changed (unlock method, biometrics, signing policy,
-auto-lock, one-time address signing; not name or picture), recovery phrase
-viewed, and wrong PIN or password entered. No time of day, amounts, addresses,
+auto-lock, one-time address signing or Quantum-Safe signing), recovery phrase
+viewed, and wrong PIN or password entered. Name and picture changes do not
+count as security settings changes. No time of day, amounts, addresses,
 request/review IDs, payloads, vault names, output counts, network interface
 types or credential values are allowed. This is best-effort local activity, not
 a complete, append-only, rollback-resistant or tamper-proof audit log.
