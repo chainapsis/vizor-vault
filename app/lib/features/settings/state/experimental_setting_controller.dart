@@ -10,6 +10,7 @@ final class ExperimentalSettingController extends ChangeNotifier {
   final ExperimentalSettingClient _service;
   ExperimentalPreference? _preference;
   ControllerMessage? message;
+  bool _needsRepair = false;
   bool _busy = false;
   bool _changing = false;
   bool _disposed = false;
@@ -17,6 +18,7 @@ final class ExperimentalSettingController extends ChangeNotifier {
 
   bool get enabled => _preference?.enabled ?? false;
   bool get available => _preference != null;
+  bool get needsRepair => _needsRepair;
   bool get busy => _busy;
   bool get changing => _changing;
 
@@ -27,6 +29,7 @@ final class ExperimentalSettingController extends ChangeNotifier {
   Future<void> load() async {
     if (_disposed || _busy) return;
     final generation = ++_generation;
+    _needsRepair = false;
     _busy = true;
     _notify();
     try {
@@ -34,9 +37,10 @@ final class ExperimentalSettingController extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       _preference = observed;
       message = null;
-    } catch (_) {
+    } catch (error) {
       if (_disposed || generation != _generation) return;
       _preference = null;
+      _needsRepair = error is ExperimentalSettingNeedsRepair;
       message = const ControllerMessage(
         ControllerMessageCode.experimentalSettingUnchecked,
       );
@@ -54,6 +58,7 @@ final class ExperimentalSettingController extends ChangeNotifier {
       return;
     }
     final generation = ++_generation;
+    _needsRepair = false;
     _busy = true;
     _changing = true;
     message = null;
@@ -70,9 +75,10 @@ final class ExperimentalSettingController extends ChangeNotifier {
         final observed = await _service.read();
         if (_disposed || generation != _generation) return;
         _preference = observed;
-      } catch (_) {
+      } catch (error) {
         if (_disposed || generation != _generation) return;
         _preference = null;
+        _needsRepair = error is ExperimentalSettingNeedsRepair;
       }
       if (!_disposed && generation == _generation) {
         message = const ControllerMessage(

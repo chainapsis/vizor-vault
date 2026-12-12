@@ -649,7 +649,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: _Row(
           icon: VaultIcons.rotate,
           title: ShellCopy.checkSettingAgain,
-          onPressed: controller.busy ? null : () => unawaited(setting.load()),
+          // A latched native fault requires an explicit OFF write. Enabling
+          // still takes a separate toggle after native confirmation.
+          onPressed: controller.busy
+              ? null
+              : () => unawaited(
+                  setting.needsRepair ? onChanged(false) : setting.load(),
+                ),
         ),
       ),
   ];
