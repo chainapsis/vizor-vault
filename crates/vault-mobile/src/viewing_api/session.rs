@@ -25,6 +25,16 @@ pub const SESSION_CLEANUP_FAULT: u32 = 32;
 const DRAIN_BUDGET_MS: u64 = 120_000;
 const MAX_ADMISSIONS: usize = 16;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RetirementDebt {
+    executor: u64,
+    // Before invalidation, install expiry can advance generation without
+    // replacing this wallet. Pin it only once retirement has actually begun.
+    generation: Option<u64>,
+    wallet_epoch: u64,
+    draining: bool,
+}
+
 #[repr(C)]
 pub struct VaultSessionTransitionResult {
     pub status: VaultNativeStatus,
@@ -89,9 +99,24 @@ pub(super) struct SessionControl {
     close_receipt: Option<CloseReceipt>,
     cleanup_faults: u32,
     admissions: Vec<u64>,
+    retirement_owed: Option<RetirementDebt>,
 }
 
 impl SessionControl {
+    /// Invalidating the same wallet advances its epoch without replacing the
+    /// closing owner. Never carry stale debt across a selection switch.
+    pub(super) fn advance_retirement_epoch(&mut self, previous: u64, current: u64) {
+        if let Some(debt) = &mut self.retirement_owed
+            && debt.wallet_epoch == previous
+        {
+            debt.wallet_epoch = current;
+        }
+    }
+
+    pub(super) fn discard_retirement_debt(&mut self) {
+        self.retirement_owed = None;
+    }
+
     #[cfg(any(test, feature = "native-test-isolation"))]
     pub(super) fn reset_drained_native_test(&mut self) -> bool {
         if self.executor.is_some() || self.close.is_some() || !self.admissions.is_empty() {
@@ -354,7 +379,18 @@ fn retire_failed_lock(id: Option<u64>) {
                     }
                     if let Some(id) = id {
                         owner.session_control.release_executor(id, true);
+                    } else {
+                        owner.session_control.lock_failed = true;
                     }
+                    owner.session_control.retirement_owed = Some(RetirementDebt {
+                        executor: id.unwrap_or(0),
+                        generation: owner
+                            .session_control
+                            .lock_bumped_epoch
+                            .then_some(owner.generation),
+                        wallet_epoch: owner.wallet_epoch,
+                        draining: false,
+                    });
                     gate.invalidate_for_lock()
                 }
                 // A poisoned custody owner permits erasure, never admission.
@@ -375,7 +411,138 @@ fn retire_failed_lock(id: Option<u64>) {
         }
     };
     drop(retired);
-    cleanup_if_poisoned();
+    if !cleanup_if_poisoned() {
+        pay_retirement_owed();
+    }
+}
+
+/// Erases only the failed owner. Debt settlement never publishes a Lock receipt
+/// or removes the failed admission fence. Call only after releasing owner guards.
+pub(crate) fn pay_retirement_owed() {
+    let ready = healthy_lock().is_ok_and(|owner| owner.session_control.retirement_owed.is_some());
+    if !ready {
+        return;
+    }
+    let attempt: Result<_, VaultNativeStatus> = (|| {
+        let mut gate = crate::wallet_api::transition_gate()?;
+        let mut owner = healthy_lock()?;
+        let Some(mut debt) = owner.session_control.retirement_owed else {
+            return Ok(None);
+        };
+        if debt
+            .generation
+            .is_some_and(|generation| generation != owner.generation)
+            || debt.wallet_epoch != owner.wallet_epoch
+            || !owner.session_control.lock_pending
+        {
+            owner.session_control.retirement_owed = None;
+            return Ok(None);
+        }
+        if debt.draining || owner.session_control.executor.is_some() {
+            return Ok(None);
+        }
+        if owner.round.worker_faulted() {
+            owner.session_control.retirement_owed = None;
+            owner.session_control.report_cleanup_fault();
+            return Ok(Some((debt, gate.invalidate_for_lock(), None)));
+        }
+        if !owner.session_control.admissions.is_empty() {
+            return Ok(None);
+        }
+        let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+        let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
+        let retired_gate = gate.invalidate_for_lock();
+        debt.draining = true;
+        owner.session_control.retirement_owed = Some(debt);
+        let bump = !owner.session_control.lock_bumped_epoch;
+        let retirement = begin_invalidation(&mut owner, &mut session, None, true, bump);
+        debt.wallet_epoch = owner.wallet_epoch;
+        if retirement.is_ok() {
+            debt.generation = Some(owner.generation);
+            owner.session_control.lock_bumped_epoch = true;
+        } else {
+            debt.draining = false;
+        }
+        owner.session_control.retirement_owed = Some(debt);
+        Ok(Some((debt, retired_gate, Some(retirement))))
+    })();
+    let (debt, retired_gate, retirement) = match attempt {
+        Ok(Some(attempt)) => attempt,
+        Ok(None) => return,
+        Err(_) => {
+            cleanup_if_poisoned();
+            return;
+        }
+    };
+    drop(retired_gate);
+    #[cfg(test)]
+    tests::pause_after_retired_gate_drop();
+    let retirement = match retirement {
+        None => {
+            erase_terminal_owned_state();
+            return;
+        }
+        Some(Ok(retirement)) => retirement.release(),
+        Some(Err(_)) => {
+            cleanup_if_poisoned();
+            return;
+        }
+    };
+    #[cfg(test)]
+    tests::pause_retirement_final_fence();
+    let retired_hidden: Result<_, VaultNativeStatus> = (|| {
+        let _gate = crate::wallet_api::transition_gate()?;
+        let mut owner = healthy_lock()?;
+        // A concurrent invalidation may have advanced this exact debt while
+        // payloads dropped. Only the stored debt can attest the new epoch.
+        let debt = RetirementDebt {
+            wallet_epoch: owner.wallet_epoch,
+            ..debt
+        };
+        if owner.session_control.retirement_owed != Some(debt)
+            || debt.generation != Some(owner.generation)
+            || !owner.session_control.lock_pending
+        {
+            return Ok(None);
+        }
+        if owner.session_control.executor.is_some() {
+            // A fresh executor can temporarily own the final fence. Preserve
+            // the same owner's debt for its eventual abandon/release hook.
+            owner.session_control.retirement_owed = Some(RetirementDebt {
+                draining: false,
+                ..debt
+            });
+            return Ok(None);
+        }
+        let finished = finish_invalidation_inner(&mut owner, retirement, None, false);
+        match finished {
+            Ok(VaultNativeStatus::Ok) => {
+                owner.session_control.retirement_owed = None;
+                Ok(owner.closing_hidden.take())
+            }
+            Ok(VaultNativeStatus::Pending) => {
+                owner.session_control.retirement_owed = Some(RetirementDebt {
+                    draining: false,
+                    ..debt
+                });
+                Ok(None)
+            }
+            Ok(_) => unreachable!("invalidation returns only completed or pending"),
+            Err(status) => {
+                owner.session_control.retirement_owed = Some(RetirementDebt {
+                    draining: false,
+                    ..debt
+                });
+                Err(status)
+            }
+        }
+    })();
+    match retired_hidden {
+        Ok(retired) => drop(retired),
+        Err(_) => {
+            cleanup_if_poisoned();
+        }
+    }
 }
 
 fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
@@ -454,6 +621,7 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
         }
         let status = finish_invalidation(&mut owner, receipt, None)?;
         if status == VaultNativeStatus::Ok {
+            owner.session_control.retirement_owed = None;
             owner.session_control.executor = None;
             owner.session_control.lock_pending = false;
             owner.session_control.lock_failed = false;
@@ -685,7 +853,16 @@ pub(super) fn lock_once() -> VaultNativeStatus {
     };
     if !managed {
         let status = invalidate_viewing(None, true);
-        crate::vault_api::reset_draft();
+        if status == VaultNativeStatus::Internal
+            && let Ok(mut owner) = healthy_lock()
+            && owner.round.worker_faulted()
+        {
+            owner.session_control.report_cleanup_fault();
+            drop(owner);
+            erase_terminal_owned_state();
+        } else {
+            crate::vault_api::reset_draft();
+        }
         return status;
     }
     let claim = (|| {
@@ -706,14 +883,24 @@ pub(super) fn lock_once() -> VaultNativeStatus {
         }
     };
     let status = lock_step(id, None);
+    #[cfg(test)]
+    if claimed && status == VaultNativeStatus::Pending {
+        tests::pause_before_executor_release();
+    }
     if claimed
         && status != VaultNativeStatus::Ok
-        && let Ok(_gate) = crate::wallet_api::transition_gate()
+        && let Ok(gate) = crate::wallet_api::transition_gate()
         && let Ok(mut owner) = healthy_lock()
     {
-        owner
+        let released = owner
             .session_control
             .release_executor(id, status != VaultNativeStatus::Pending);
+        drop(owner);
+        drop(gate);
+        // The last worker may have returned while our executor blocked payment.
+        if released {
+            pay_retirement_owed();
+        }
     }
     status
 }
@@ -792,6 +979,7 @@ pub extern "C" fn vault_session_transition(
                 let mut owner = healthy_lock()?;
                 let switching = owner.wallet_transition;
                 let generation = owner.generation;
+                let wallet_epoch = owner.wallet_epoch;
                 if matches!(event, SESSION_LOCK_FENCE | SESSION_LOCK_CLAIM) {
                     owner
                         .private_work
@@ -830,6 +1018,14 @@ pub extern "C" fn vault_session_transition(
                     }
                     SESSION_LOCK_ABANDON | SESSION_LOCK_FAILED => {
                         if control.release_executor(ticket, event == SESSION_LOCK_FAILED) {
+                            if event == SESSION_LOCK_FAILED {
+                                control.retirement_owed = Some(RetirementDebt {
+                                    executor: ticket,
+                                    generation: control.lock_bumped_epoch.then_some(generation),
+                                    wallet_epoch,
+                                    draining: false,
+                                });
+                            }
                             Ok((0, false))
                         } else {
                             Err(VaultNativeStatus::ViewingStale)
@@ -845,6 +1041,13 @@ pub extern "C" fn vault_session_transition(
             })(),
             _ => return VaultSessionTransitionResult::failure(VaultNativeStatus::InvalidInput),
         };
+        if matches!(
+            event,
+            SESSION_ADMISSION_END | SESSION_LOCK_FAILED | SESSION_LOCK_ABANDON
+        ) && action.is_ok()
+        {
+            pay_retirement_owed();
+        }
         match action {
             Ok((ticket, changed)) => snapshot(VaultNativeStatus::Ok, ticket, changed),
             Err(status) => {

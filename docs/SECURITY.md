@@ -844,6 +844,20 @@ secrets. Seed generation and signing randomness come from the native OS CSPRNG;
 QR input and request IDs cannot select them. Deterministic seeds/RNGs are test
 only.
 
+A failed Lock keeps its admission fence and requires a deliberate retry before
+new custody work. Retirement still owed by that exact owner is paid when its
+accepted work and references drain; erasure does not turn the failed attempt
+into a successful Lock or issue its receipt. A faulted signing-work ledger
+causes terminal erasure of the process-owned session/viewing roots while its
+fault and exact outstanding work accounting remain latched.
+
+An in-flight native/library call can retain its own secret references until it
+returns. If it never returns, those references and any cleanup waiting on that
+call can remain in process memory until process termination. Vault does not
+forcibly end that call or terminate the process to enforce an erasure deadline.
+This is a residual memory-lifetime risk, not successful cleanup; the admission
+fence/fault continues to block replacement custody work.
+
 ## Bootstrap inventory and custody faults
 
 `vaultInventory` returns only `empty`, `locked`, `missing`, `inconsistent`,

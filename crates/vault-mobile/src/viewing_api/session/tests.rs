@@ -1,6 +1,10 @@
 use super::*;
 use vault_store::native_vault::{VaultDraft, WORD_COUNT};
 
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[path = "residue_tests.rs"]
+mod residue;
+
 #[derive(Default)]
 struct Pause {
     armed: bool,
@@ -8,9 +12,28 @@ struct Pause {
     released: bool,
 }
 static FINAL_FENCE: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
+static RETIREMENT_FINAL_FENCE: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
+static RETIRED_GATE_DROPPED: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
+static BEFORE_EXECUTOR_RELEASE: OnceLock<(Mutex<Pause>, std::sync::Condvar)> = OnceLock::new();
 
 pub(super) fn pause_final_fence() {
-    let (state, wake) = FINAL_FENCE.get_or_init(Default::default);
+    pause_fence(&FINAL_FENCE);
+}
+
+pub(super) fn pause_retirement_final_fence() {
+    pause_fence(&RETIREMENT_FINAL_FENCE);
+}
+
+pub(super) fn pause_after_retired_gate_drop() {
+    pause_fence(&RETIRED_GATE_DROPPED);
+}
+
+pub(super) fn pause_before_executor_release() {
+    pause_fence(&BEFORE_EXECUTOR_RELEASE);
+}
+
+fn pause_fence(fence: &OnceLock<(Mutex<Pause>, std::sync::Condvar)>) {
+    let (state, wake) = fence.get_or_init(Default::default);
     let mut state = state.lock().unwrap();
     if !state.armed {
         return;
