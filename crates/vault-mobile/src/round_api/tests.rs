@@ -2703,6 +2703,34 @@ fn public_cleanup_waits_for_detached_payload_and_cannot_clear_replacement_marker
 }
 
 #[test]
+fn finish_reports_viewing_stale_when_invalidation_retires_the_selected_authorization() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
+    let begun = prepare_round_zero(
+        fixture.request,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    let lease = approve(begun.review(), binding).unwrap().lease;
+    let payload = selection.payload;
+    arm_cleanup_pause(&FINISH_AUTHORIZATION_PAUSE);
+    let worker = std::thread::spawn(move || finish(lease, &payload));
+    wait_for_cleanup_pause(&FINISH_AUTHORIZATION_PAUSE);
+    let invalidation = crate::vault_viewing_invalidate();
+    release_cleanup_pause(&FINISH_AUTHORIZATION_PAUSE);
+    let result = worker.join().unwrap();
+
+    assert_eq!(invalidation, VaultNativeStatus::Pending);
+    assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+    assert_eq!(result.err(), Some(VaultNativeStatus::ViewingStale));
+}
+
+#[test]
 fn failed_finish_drops_operation_before_worker_claim_and_allows_retry() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
