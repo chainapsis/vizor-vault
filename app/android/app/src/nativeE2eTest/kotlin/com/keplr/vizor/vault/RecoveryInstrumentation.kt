@@ -5463,7 +5463,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter(cameraWalletName)
         var cameraWalletId: String? = null
         await {
-            cameraWalletId = cameraTextGroups().flatten().map { it.label }
+            cameraWalletId = cameraTextGroups().flatten().filter { it.visible }.map { it.label }
                 .filter { it.startsWith("Vault ID ") }.distinct().singleOrNull()
             cameraWalletId != null
         }
@@ -5586,8 +5586,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     revealFlutter("Transaction details")
                     clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
                 }
-                override fun requireDetailRow(role: String, value: String, address: String?) {
-                    revealCameraFacts { groups -> E2ECameraPaymentSemantics.hasRow(groups, role, value, address) }
+                override fun requireDetailRow(section: E2ECameraPaymentSection, role: String, value: String, address: String?) {
+                    revealCameraFacts { groups -> E2ECameraPaymentSemantics.hasRow(groups, section, role, value, address) }
                 }
                 override fun requirePoolFlow(from: String, to: String) {
                     revealCameraFacts { groups -> E2ECameraPaymentSemantics.hasPoolFlow(groups, from, to) }
@@ -6446,6 +6446,8 @@ class RecoveryInstrumentation : Instrumentation() {
 
     // Keep sibling boundaries and complete labels. Never join a subtree into a
     // bag of lines: that would accept values moved between separate detail rows.
+    // Retain offscreen labels so section context and competing roles cannot vanish
+    // while scrolling. The matcher separately requires its exact target to be visible.
     private fun cameraTextGroups(): List<List<E2ECameraTextNode>> {
         val root = uiAutomation.rootInActiveWindow ?: return emptyList()
         check(root.packageName?.toString() == targetContext.packageName)
@@ -6456,9 +6458,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 val bounds = android.graphics.Rect()
                 node.getBoundsInScreen(bounds)
                 E2ECameraTextNode(
-                    if (node.isVisibleToUser) node.contentDescription?.toString()
-                        ?: node.text?.toString().orEmpty() else "",
-                    bounds.left, bounds.top, bounds.right, bounds.bottom,
+                    node.contentDescription?.toString() ?: node.text?.toString().orEmpty(),
+                    bounds.left, bounds.top, bounds.right, bounds.bottom, node.isVisibleToUser,
                 )
             }
             children.forEach(::visit)

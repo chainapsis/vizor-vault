@@ -31,7 +31,7 @@ internal interface E2ECameraPaymentUi {
     fun show(text: String)
     fun requireSend(amount: String)
     fun openDetails()
-    fun requireDetailRow(role: String, value: String, address: String? = null)
+    fun requireDetailRow(section: E2ECameraPaymentSection, role: String, value: String, address: String? = null)
     fun requirePoolFlow(from: String, to: String)
     fun backToReview()
     fun showAddress(address: String) = show("Full address, ${address.chunked(4).joinToString(" ")}")
@@ -54,8 +54,8 @@ internal object E2ECameraPaymentReview {
         ui.show("Total leaving")
         ui.show(amount(recipient.getLong("amount_zat") + review.getLong("fee_zat")))
         ui.openDetails()
-        ui.requireDetailRow("Signing with", signingIdentity)
-        ui.requireDetailRow("Network",
+        ui.requireDetailRow(E2ECameraPaymentSection.IDENTITY, "Signing with", signingIdentity)
+        ui.requireDetailRow(E2ECameraPaymentSection.IDENTITY, "Network",
             if (review.getString("network") == "testnet") "Zcash testnet" else "Zcash mainnet")
         val inputs = review.getJSONArray("inputs").let { values ->
             (0 until values.length()).map(values::getJSONObject)
@@ -70,17 +70,17 @@ internal object E2ECameraPaymentReview {
                 val name = pool.getString("pool").replaceFirstChar(Char::uppercase)
                 val count = inputs.count { it.getString("pool") == pool.getString("pool") &&
                     it.getString("authorization") == "required" }
-                ui.requireDetailRow(if (name == "Transparent") "Inputs · $name" else
+                ui.requireDetailRow(E2ECameraPaymentSection.INPUTS, if (name == "Transparent") "Inputs · $name" else
                     "$count ${if (count == 1) "note" else "notes"} · $name",
                     amount(pool.getLong("input_zat")))
             }
         }
         val address = recipient.getString("address")
-        ui.requireDetailRow("To ${address.take(7)}…${address.takeLast(7)}",
+        ui.requireDetailRow(E2ECameraPaymentSection.OUTPUTS, "To ${address.take(7)}…${address.takeLast(7)}",
             amount(recipient.getLong("amount_zat")), address)
-        ui.requireDetailRow("Change", amount(change.getLong("amount_zat")), change.getString("address"))
-        ui.requireDetailRow("Fee", amount(review.getLong("fee_zat")))
-        ui.requireDetailRow("Expires at block",
+        ui.requireDetailRow(E2ECameraPaymentSection.OUTPUTS, "Change", amount(change.getLong("amount_zat")), change.getString("address"))
+        ui.requireDetailRow(E2ECameraPaymentSection.OUTPUTS, "Fee", amount(review.getLong("fee_zat")))
+        ui.requireDetailRow(E2ECameraPaymentSection.EXPIRY, "Expires at block",
             review.getLong("expiry_height").toString().replace(Regex("\\B(?=(\\d{3})+(?!\\d))"), ","))
         ui.backToReview()
     }
@@ -107,23 +107,64 @@ internal object E2ECameraPaymentReview {
 /** Exact merged rows and directional siblings exposed by the current Flutter surface. */
 internal data class E2ECameraTextNode(
     val label: String, val left: Int, val top: Int, val right: Int, val bottom: Int,
+    val visible: Boolean = true,
 )
+
+internal enum class E2ECameraPaymentSection(val heading: String?) {
+    // The current identity card is untitled and precedes the first heading.
+    IDENTITY(null), POOLS("Pools"), INPUTS("Inputs"), OUTPUTS("Outputs"), EXPIRY("Expiry"),
+}
 
 internal object E2ECameraPaymentSemantics {
     fun rowLabel(role: String, value: String, address: String? = null): String =
         listOfNotNull(role, value, address?.let { "Full address, ${it.chunked(4).joinToString(" ")}" })
             .joinToString("\n")
 
-    fun hasRow(groups: List<List<E2ECameraTextNode>>, role: String, value: String, address: String? = null): Boolean {
-        val expected = rowLabel(role, value, address)
-        return groups.any { siblings -> siblings.any { it.label == expected } }
+    private fun sectionNodes(
+        groups: List<List<E2ECameraTextNode>>, section: E2ECameraPaymentSection,
+    ): List<E2ECameraTextNode>? {
+        val headings = E2ECameraPaymentSection.entries.mapNotNull { it.heading }
+        // This non-lazy Flutter details page exposes its complete ordered child
+        // list, including offscreen headings. Missing/duplicate context fails closed.
+        if (headings.any { heading -> groups.sumOf { siblings -> siblings.count { it.label == heading } } != 1 }) return null
+        val content = groups.singleOrNull { siblings -> headings.all { heading -> siblings.any { it.label == heading } } }
+            ?: return null
+        val indices = headings.map { heading -> content.indexOfFirst { it.label == heading } }
+        if (indices != indices.sorted()) return null
+        val sectionIndex = E2ECameraPaymentSection.entries.indexOf(section)
+        val start = if (sectionIndex == 0) 0 else indices[sectionIndex - 1] + 1
+        val end = indices.getOrNull(sectionIndex) ?: content.size
+        return content.subList(start, end)
     }
 
-    fun hasPoolFlow(groups: List<List<E2ECameraTextNode>>, from: String, to: String): Boolean =
-        groups.any { siblings -> siblings.windowed(3).any { (input, arrow, output) ->
+    private fun roleKey(label: String): String {
+        val role = label.lineSequence().first()
+        if (role.startsWith("To ")) return "To recipient"
+        val input = Regex("^\\d+ notes? · (.+)$").matchEntire(role)
+        return input?.let { "Input pool ${it.groupValues[1]}" } ?: role
+    }
+
+    fun hasRow(
+        groups: List<List<E2ECameraTextNode>>, section: E2ECameraPaymentSection,
+        role: String, value: String, address: String? = null,
+    ): Boolean {
+        val expected = rowLabel(role, value, address)
+        val rows = sectionNodes(groups, section) ?: return false
+        // A conflicting or duplicate role elsewhere must not be masked by one
+        // correct copy in the intended section (even if that copy is visible).
+        if (groups.sumOf { siblings -> siblings.count { roleKey(it.label) == roleKey(role) } } != 1) return false
+        return rows.count { it.label == expected } == 1 && rows.single { it.label == expected }.visible
+    }
+
+    fun hasPoolFlow(groups: List<List<E2ECameraTextNode>>, from: String, to: String): Boolean {
+        val pools = sectionNodes(groups, E2ECameraPaymentSection.POOLS) ?: return false
+        if (groups.sumOf { siblings -> siblings.count { it.label == "To" } } != 1) return false
+        return pools.windowed(3).count { (input, arrow, output) ->
             input.label == from && arrow.label == "To" && output.label == to &&
+                input.visible && arrow.visible && output.visible &&
                 input.left < input.right && arrow.left < arrow.right && output.left < output.right &&
                 input.right <= arrow.left && arrow.right <= output.left &&
                 maxOf(input.top, arrow.top, output.top) < minOf(input.bottom, arrow.bottom, output.bottom)
-        } }
+        } == 1
+    }
 }

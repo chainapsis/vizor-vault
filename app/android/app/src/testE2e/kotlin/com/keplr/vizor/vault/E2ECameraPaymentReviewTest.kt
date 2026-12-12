@@ -34,7 +34,7 @@ class E2ECameraPaymentReviewTest {
         }
         override fun requireSend(amount: String) { send = amount }
         override fun openDetails() { details = true }
-        override fun requireDetailRow(role: String, value: String, address: String?) {
+        override fun requireDetailRow(section: E2ECameraPaymentSection, role: String, value: String, address: String?) {
             check(details)
             show(role); show(value)
             if (address != null) showAddress(address)
@@ -55,18 +55,26 @@ class E2ECameraPaymentReviewTest {
         private val change = (0 until outputs.length()).map(outputs::getJSONObject)
             .single { it.getString("role") == "owned_internal" }.getString("address")
         private fun address(value: String) = "Full address, ${value.chunked(4).joinToString(" ") }"
-        private val rows = listOf(
-            "Signing with\n${if (mutation == "identity") "Another public vault" else "Camera fixture vault"}\nVault ID A B C D",
-            "Network\nZcash testnet", "Ironwood", "To",
-            if (mutation == "pool") "Sapling" else "Ironwood",
-            "1 note · Ironwood\n0.01 TAZ",
-            "To ${recipient.take(7)}…${recipient.takeLast(7)}\n" +
+        private val rows = buildList {
+            add("Signing with\n${if (mutation == "identity") "Another public vault" else "Camera fixture vault"}\nVault ID A B C D")
+            add("Network\nZcash testnet")
+            add("Pools"); add("Ironwood"); add("To")
+            add(if (mutation == "pool") "Sapling" else if (mutation == "late-pool") "Orchard" else "Ironwood")
+            add("Inputs"); add("1 note · Ironwood\n0.01 TAZ")
+            add("Outputs")
+            add("To ${recipient.take(7)}…${recipient.takeLast(7)}\n" +
                 "${if (mutation == "amounts") "0.0079" else "0.002"} TAZ\n" +
-                address(if (mutation == "addresses") change else recipient),
-            "Change\n${if (mutation == "amounts") "0.002" else "0.0079"} TAZ\n" +
-                address(if (mutation == "addresses") recipient else change),
-            "Fee\n0.0001 TAZ", "Expires at block\n4,134,060",
-        )
+                address(if (mutation == "addresses") change else recipient))
+            if (mutation != "missing-change") add(
+                "Change\n${if (mutation == "amounts") "0.002" else "0.0079"} TAZ\n" +
+                    address(if (mutation in setOf("addresses", "late-change")) recipient else change))
+            add("Fee\n0.0001 TAZ")
+            if (mutation == "duplicate-in-section") add("Change\n0.0079 TAZ\n" + address(change))
+            add("Expiry"); add("Expires at block\n4,134,060")
+            if (mutation in setOf("late-change", "missing-change", "duplicate-change")) add("Change\n0.0079 TAZ\n" + address(change))
+            if (mutation == "conflicting-change-after") add("Change\n0.0079 TAZ\n" + address(recipient))
+            if (mutation in setOf("late-pool", "duplicate-pool")) { add("Ironwood"); add("To"); add("Ironwood") }
+        }
         private val summary = listOf(address(recipient), "Seal G1 synthetic external memo",
             "Tx fee", "0.0001 TAZ", "Total leaving", "0.0021 TAZ")
         var details = false
@@ -78,13 +86,14 @@ class E2ECameraPaymentReviewTest {
         override fun openDetails() { details = true }
         private fun groups(): List<List<E2ECameraTextNode>> = listOf(rows.mapIndexed { index, label ->
             // Real pool labels and arrow are adjacent siblings on one line.
-            val x = when (index) { 2 -> 0; 3 -> 100; 4 -> 200; else -> 0 }
-            E2ECameraTextNode(label, x, if (index in 2..4) 100 else index * 100,
-                x + 80, if (index in 2..4) 120 else index * 100 + 80)
+            val arrow = rows.indices.firstOrNull { rows[it] == "To" && index in it - 1..it + 1 }
+            val x = if (arrow == null) 0 else (index - arrow + 1) * 100
+            val y = (arrow ?: index) * 100
+            E2ECameraTextNode(label, x, y, x + 80, y + 80)
         })
-        override fun requireDetailRow(role: String, value: String, address: String?) {
+        override fun requireDetailRow(section: E2ECameraPaymentSection, role: String, value: String, address: String?) {
             check(details)
-            check(E2ECameraPaymentSemantics.hasRow(groups(), role, value, address))
+            check(E2ECameraPaymentSemantics.hasRow(groups(), section, role, value, address))
         }
         override fun requirePoolFlow(from: String, to: String) {
             check(details)
@@ -118,29 +127,60 @@ class E2ECameraPaymentReviewTest {
         }
     }
 
+    private fun node(label: String, left: Int = 0, top: Int = 0, visible: Boolean = true) =
+        E2ECameraTextNode(label, left, top, left + 20, top + 20, visible)
+
+    private fun page(pools: List<E2ECameraTextNode> = emptyList(), outputs: List<E2ECameraTextNode> = emptyList()) =
+        listOf(listOf(node("Pools", visible = false)) + pools + listOf(node("Inputs", visible = false),
+            node("Outputs", visible = false)) + outputs + listOf(node("Expiry", visible = false)))
+
     @Test fun poolSidesMustBeAdjacentDirectionalSiblingsOnTheSameLine() {
-        fun node(label: String, left: Int, top: Int = 0) = E2ECameraTextNode(label, left, top, left + 20, top + 20)
         val input = node("Ironwood", 0)
         val arrow = node("To", 30)
         val output = node("Sapling", 60)
-        assertTrue(E2ECameraPaymentSemantics.hasPoolFlow(listOf(listOf(input, arrow, output)), "Ironwood", "Sapling"))
-        assertFalse(E2ECameraPaymentSemantics.hasPoolFlow(listOf(listOf(input, arrow, output)), "Sapling", "Ironwood"))
-        assertFalse(E2ECameraPaymentSemantics.hasPoolFlow(listOf(listOf(input, arrow), listOf(output)), "Ironwood", "Sapling"))
-        assertFalse(E2ECameraPaymentSemantics.hasPoolFlow(listOf(listOf(input, arrow, node("Sapling", 60, 30))), "Ironwood", "Sapling"))
-        assertFalse(E2ECameraPaymentSemantics.hasPoolFlow(listOf(listOf(input, node("Unrelated", 25), arrow, output)), "Ironwood", "Sapling"))
+        assertTrue(E2ECameraPaymentSemantics.hasPoolFlow(page(listOf(input, arrow, output)), "Ironwood", "Sapling"))
+        assertFalse(E2ECameraPaymentSemantics.hasPoolFlow(page(listOf(input, arrow, output)), "Sapling", "Ironwood"))
+        assertFalse(E2ECameraPaymentSemantics.hasPoolFlow(page(listOf(input, arrow)) + listOf(listOf(output)), "Ironwood", "Sapling"))
+        assertFalse(E2ECameraPaymentSemantics.hasPoolFlow(page(listOf(input, arrow, node("Sapling", 60, 30))), "Ironwood", "Sapling"))
+        assertFalse(E2ECameraPaymentSemantics.hasPoolFlow(page(listOf(input, node("Unrelated", 25), arrow, output)), "Ironwood", "Sapling"))
     }
 
     @Test fun aBagOfSeparateFactsCannotStandInForOneMergedOutputRow() {
-        val facts = listOf("Change", "0.0079 TAZ", "Full address, publ ic").map {
-            E2ECameraTextNode(it, 0, 0, 20, 20)
+        val facts = listOf("Change", "0.0079 TAZ", "Full address, publ ic").map { node(it) }
+        assertFalse(E2ECameraPaymentSemantics.hasRow(page(outputs = facts), E2ECameraPaymentSection.OUTPUTS,
+            "Change", "0.0079 TAZ", "public"))
+    }
+
+    @Test fun offscreenHeadingsRetainContextButTheMatchedRowMustBeVisible() {
+        val label = E2ECameraPaymentSemantics.rowLabel("Change", "0.0079 TAZ", "public")
+        assertTrue(E2ECameraPaymentSemantics.hasRow(page(outputs = listOf(node(label))),
+            E2ECameraPaymentSection.OUTPUTS, "Change", "0.0079 TAZ", "public"))
+        assertFalse(E2ECameraPaymentSemantics.hasRow(page(outputs = listOf(node(label, visible = false))),
+            E2ECameraPaymentSection.OUTPUTS, "Change", "0.0079 TAZ", "public"))
+    }
+
+    @Test fun incompleteDuplicatedOrReorderedSectionContextFailsClosed() {
+        val label = E2ECameraPaymentSemantics.rowLabel("Change", "0.0079 TAZ", "public")
+        val valid = page(outputs = listOf(node(label))).single()
+        for (broken in listOf(valid.filter { it.label != "Inputs" }, valid + node("Outputs"), valid.reversed())) {
+            assertFalse(E2ECameraPaymentSemantics.hasRow(listOf(broken), E2ECameraPaymentSection.OUTPUTS,
+                "Change", "0.0079 TAZ", "public"))
         }
-        assertFalse(E2ECameraPaymentSemantics.hasRow(listOf(facts), "Change", "0.0079 TAZ", "public"))
     }
 
     @Test fun swappedDetailAmountsAreRejectedWithBothAmountsStillVisible() = rejectMutation("amounts")
     @Test fun swappedDetailAddressesAreRejectedWithBothAddressesStillVisible() = rejectMutation("addresses")
     @Test fun wrongSigningIdentityIsRejected() = rejectMutation("identity")
     @Test fun wrongOutputPoolIsRejectedWithCorrectInputPoolStillVisible() = rejectMutation("pool")
+
+    @Test fun wrongChangeInOutputsCannotBeMaskedByCorrectCopyAfterExpiry() = rejectMutation("late-change")
+    @Test fun missingChangeInOutputsCannotBeSatisfiedAfterExpiry() = rejectMutation("missing-change")
+    @Test fun wrongPoolsOutputCannotBeMaskedByUnrelatedCorrectTripleAfterExpiry() = rejectMutation("late-pool")
+
+    @Test fun correctChangeCannotMaskConflictingRoleAfterExpiry() = rejectMutation("conflicting-change-after")
+    @Test fun duplicateCorrectChangeAfterExpiryIsRejected() = rejectMutation("duplicate-change")
+    @Test fun duplicateChangeInsideOutputsIsRejected() = rejectMutation("duplicate-in-section")
+    @Test fun duplicateCorrectPoolFlowAfterExpiryIsRejected() = rejectMutation("duplicate-pool")
 
     @Test fun everyActorAssetReadExistsInTheActualTargetApk() {
         ZipFile(checkNotNull(System.getProperty("vault.camera.targetApk"))).use { apk ->

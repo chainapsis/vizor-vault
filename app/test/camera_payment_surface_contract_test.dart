@@ -82,7 +82,50 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(PaymentDetailsScreen), findsOneWidget);
         expect(find.text('Hashes and memo bytes'), findsNothing);
+        List<String> detailLabels() {
+          final identity = find.byWidgetPredicate(
+            (widget) => widget is DetailRow && widget.label == 'Signing with',
+          );
+          final labels = <String>[];
+          tester.getSemantics(identity).parent!.visitChildren((node) {
+            if (node.label.isNotEmpty) labels.add(node.label);
+            return true;
+          });
+          return labels;
+        }
+
+        const headings = ['Pools', 'Inputs', 'Outputs', 'Expiry'];
+        final entirePage = detailLabels();
+        for (final heading in headings) {
+          expect(entirePage.where((label) => label == heading), hasLength(1));
+        }
+        expect(
+          headings.map(entirePage.indexOf),
+          orderedEquals(headings.map(entirePage.indexOf).toList()..sort()),
+        );
+        void expectInSection(String? section, String label) {
+          // Offscreen labels stay in this non-lazy details tree across scrolls.
+          // Android can retain section context without demanding a visible header.
+          expect(detailLabels(), entirePage);
+          final start = section == null ? 0 : entirePage.indexOf(section) + 1;
+          final next = section == null ? 0 : headings.indexOf(section) + 1;
+          final end = next == headings.length
+              ? entirePage.length
+              : entirePage.indexOf(headings[next]);
+          expect(
+            entirePage.sublist(start, end).where((value) => value == label),
+            hasLength(1),
+          );
+          expect(
+            entirePage.where(
+              (value) => value.split('\n').first == label.split('\n').first,
+            ),
+            hasLength(1),
+          );
+        }
+
         Future<void> expectRow(
+          String? section,
           String role,
           String value, [
           String? address,
@@ -102,13 +145,15 @@ void main() {
           );
           // Android receives this entire merged row, not independent facts.
           expect(node.childrenCount, 0);
+          expectInSection(section, node.label);
         }
 
         await expectRow(
+          null,
           'Signing with',
           'Camera fixture vault\nVault ID A B C D',
         );
-        await expectRow('Network', 'Zcash testnet');
+        await expectRow(null, 'Network', 'Zcash testnet');
         await tester.ensureVisible(find.byType(ReviewPoolFlow));
         final poolNodes = find.bySemanticsLabel('Ironwood');
         expect(poolNodes, findsNWidgets(2));
@@ -124,6 +169,13 @@ void main() {
           siblings.add(node.id);
           return true;
         });
+        expectInSection('Pools', 'To');
+        final poolStart = entirePage.indexOf('Pools');
+        final poolEnd = entirePage.indexOf('Inputs');
+        expect(
+          entirePage.sublist(poolStart + 1, poolEnd),
+          containsAllInOrder(['Ironwood', 'To', 'Ironwood']),
+        );
         final index = siblings.indexOf(arrow.id);
         expect(siblings.sublist(index - 1, index + 2), [
           from.id,
@@ -157,15 +209,22 @@ void main() {
           ),
           isTrue,
         );
-        await expectRow('1 note · Ironwood', formatZat(1000000));
+        await expectRow('Inputs', '1 note · Ironwood', formatZat(1000000));
         await expectRow(
+          'Outputs',
           'To ${compactReviewAddress(recipient.address)}',
           formatZat(recipient.amountZat),
           recipient.address,
         );
-        await expectRow('Change', formatZat(change.amountZat), change.address);
-        await expectRow('Fee', formatZat(review.feeZat));
         await expectRow(
+          'Outputs',
+          'Change',
+          formatZat(change.amountZat),
+          change.address,
+        );
+        await expectRow('Outputs', 'Fee', formatZat(review.feeZat));
+        await expectRow(
+          'Expiry',
           'Expires at block',
           formatBlockHeight(review.expiryHeight),
         );
