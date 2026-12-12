@@ -30,8 +30,10 @@ impl RoundRetirementTransaction {
         })
     }
 
-    pub(crate) fn identity(&self) -> Option<ClosingRoundIdentity> {
+    pub(crate) fn identity(&self) -> Option<Box<ClosingRoundIdentity>> {
         self.expected
+            .as_ref()
+            .map(|identity| Box::new(identity.clone()))
     }
 
     pub(crate) fn has_detached_payload(&self) -> bool {
@@ -49,12 +51,12 @@ impl RoundRetirementTransaction {
 }
 
 impl RoundRetirementReceipt {
-    pub(crate) fn had_detached_payload(self) -> bool {
+    pub(crate) fn had_detached_payload(&self) -> bool {
         self.detached_payload
     }
 
     pub(crate) fn finish_lifecycle(self, viewing: &mut viewing_api::ViewingOwner) -> bool {
-        viewing.round.finish_lifecycle(self.expected)
+        viewing.round.finish_lifecycle(self.expected.as_ref())
     }
 
     pub(super) fn finish_exact(
@@ -63,7 +65,7 @@ impl RoundRetirementReceipt {
     ) -> Result<bool, VaultNativeStatus> {
         viewing
             .round
-            .finish_exact(self.expected.ok_or(VaultNativeStatus::Internal)?)
+            .finish_exact(self.expected.as_ref().ok_or(VaultNativeStatus::Internal)?)
     }
 }
 
@@ -75,7 +77,7 @@ impl RoundRetirement {
     pub(super) fn new_preflighted(
         runtime: &mut RoundRuntime,
         session: Option<SessionState>,
-        accepted: Option<AcceptedPrefixOwner>,
+        accepted: Option<Box<AcceptedPrefixOwner>>,
         selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
     ) -> Self {
         Self {
@@ -197,15 +199,18 @@ impl RoundRuntime {
         RoundRetirement::preflight(self)?;
         let (request_retire, terminal_cancel, owner) = match &session.state {
             SessionState::Round(round) => (
-                round.request_retire(),
-                round.terminal_cancel().ok_or(VaultNativeStatus::Internal)?,
+                round.request_retire().clone(),
+                round
+                    .terminal_cancel()
+                    .ok_or(VaultNativeStatus::Internal)?
+                    .clone(),
                 round.owner_key(),
             ),
             _ => {
                 let accepted = self.accepted.as_ref().ok_or(VaultNativeStatus::Internal)?;
                 (
-                    accepted.request_retire,
-                    accepted.terminal_cancel,
+                    accepted.request_retire.clone(),
+                    accepted.terminal_cancel.clone(),
                     ClosingRoundOwner::Operation(accepted.accepted.binding.request.operation_id),
                 )
             }
@@ -242,7 +247,7 @@ impl RoundRuntime {
         self.closing.as_ref().map(ClosingRoundIdentity::from)
     }
 
-    pub(super) fn finish_lifecycle(&mut self, expected: Option<ClosingRoundIdentity>) -> bool {
+    pub(crate) fn finish_lifecycle(&mut self, expected: Option<&ClosingRoundIdentity>) -> bool {
         if !self.workers_drained() {
             return false;
         }
@@ -254,15 +259,14 @@ impl RoundRuntime {
 
     pub(super) fn finish_exact(
         &mut self,
-        expected: ClosingRoundIdentity,
+        expected: &ClosingRoundIdentity,
     ) -> Result<bool, VaultNativeStatus> {
         if self.worker_faulted() {
             return Err(VaultNativeStatus::Internal);
         }
-        let Some(current) = self.closing.as_ref() else {
+        let Some(actual) = self.closing.as_ref() else {
             return Err(VaultNativeStatus::InvalidHandle);
         };
-        let actual = ClosingRoundIdentity::from(current);
         if actual.request_retire != expected.request_retire
             || actual.terminal_cancel != expected.terminal_cancel
             || actual.generation != expected.generation
@@ -270,13 +274,19 @@ impl RoundRuntime {
         {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        if actual.intent != expected.intent || self.workers_pending() {
+        if actual.intent != expected.intent {
             return Ok(false);
         }
-        let mut current = self.closing.take().expect("checked exact marker");
-        current.request_retire.zeroize();
-        current.terminal_cancel.zeroize();
-        Ok(true)
+        Ok(self.clear_matched_marker_if_drained())
+    }
+
+    // The caller checked the live marker and worker fault under the same viewing lock.
+    pub(super) fn clear_matched_marker_if_drained(&mut self) -> bool {
+        if self.workers_pending() {
+            return false;
+        }
+        self.closing = None;
+        true
     }
 }
 
@@ -307,16 +317,9 @@ pub(crate) fn closing_identity(
     viewing.round.closing_identity()
 }
 
-pub(crate) fn finish_lifecycle_retirement(
-    viewing: &mut viewing_api::ViewingOwner,
-    expected: Option<ClosingRoundIdentity>,
-) -> bool {
-    viewing.round.finish_lifecycle(expected)
-}
-
 pub(super) fn finish_exact_retirement(
     viewing: &mut viewing_api::ViewingOwner,
     expected: ClosingRoundIdentity,
 ) -> Result<bool, VaultNativeStatus> {
-    viewing.round.finish_exact(expected)
+    viewing.round.finish_exact(&expected)
 }

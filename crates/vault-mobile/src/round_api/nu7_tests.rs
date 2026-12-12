@@ -38,7 +38,7 @@ fn product_begin() -> RoundScanHandle {
     // The public product ABI, including its supported-era admission capture.
     let result = crate::vault_custody_round_scan_begin();
     assert_eq!(result.status, VaultNativeStatus::Ok);
-    RoundScanHandle(result.scan.bytes)
+    RoundScanHandle(result.scan)
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn sign_and_verify(
         .iter()
         .map(|s| s.pool)
         .collect();
-    assert_ne!(finished.response.handle, [0; HANDLE_BYTES]);
+    assert_ne!(finished.response.handle.bytes, [0; HANDLE_BYTES]);
     terminal_cancel(terminal).unwrap();
     pools
 }
@@ -153,19 +153,19 @@ fn nu7_impossible_expiry_is_a_distinct_terminal_error_before_review() {
         changed_global(fresh_pczt(), "expiry_height", activation - 1),
     ));
     let scan = product_begin();
-    intake_tests::feed(scan, &request);
-    let hidden = camera_stopped(scan).unwrap().hidden;
+    intake_tests::feed(&scan, &request);
+    let hidden = camera_stopped(&scan).unwrap().hidden;
     assert!(matches!(
-        acknowledge_hidden(hidden),
+        acknowledge_hidden(&hidden),
         Err(VaultNativeStatus::ConsensusBranchExpiry)
     ));
     assert!(matches!(
-        scan_status(scan),
+        scan_status(&scan),
         Err(VaultNativeStatus::InvalidHandle)
     ));
     // Failure grants no lease and drains enough to admit a fresh exchange.
     let again = product_begin();
-    cancel_intake(again).unwrap();
+    cancel_intake(&again).unwrap();
 }
 
 #[test]
