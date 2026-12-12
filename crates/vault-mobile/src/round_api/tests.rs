@@ -203,18 +203,20 @@ fn cancelled_unified_camera_and_hidden_barriers_reject_the_selected_owner() {
     }
 }
 
-#[test]
-#[ignore = "writes an explicit public schema-2 review artifact"]
-fn export_actual_schema2_round_review_artifact() {
-    let output = std::env::var_os("VAULT_ROUND_REVIEW_EXPORT_PATH")
-        .map(std::path::PathBuf::from)
-        .expect("VAULT_ROUND_REVIEW_EXPORT_PATH");
+struct CapturedRoundReview {
+    review: Vec<u8>,
+    proof: serde_json::Value,
+    account: Vec<u8>,
+    request: Vec<u8>,
+}
+
+fn capture_actual_schema2_round_review(
+    request_override: Option<SigningRoundRequest>,
+) -> CapturedRoundReview {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
-    let request = match std::env::var_os("VAULT_ROUND_REVIEW_REQUEST_PATH") {
-        Some(path) => SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap(),
-        None => retained_round_fixture(RetainedRoundCase::Ordinary).request,
-    };
+    let request = request_override
+        .unwrap_or_else(|| retained_round_fixture(RetainedRoundCase::Ordinary).request);
     let account = crate::viewing_api::snapshot()
         .unwrap()
         .identity
@@ -224,6 +226,18 @@ fn export_actual_schema2_round_review_artifact() {
         .encode()
         .unwrap();
     let request_bytes = request.encode().unwrap();
+    let request_identity = RoundRequestIdentity::from_request(&request).unwrap();
+    let expected_members: Vec<_> = request
+        .children()
+        .iter()
+        .map(|child| {
+            (
+                child.global_ordinal(),
+                child.request().request_id,
+                child.request().request_digest,
+            )
+        })
+        .collect();
     let begun = prepare_round_zero(
         request,
         SpendPolicy::provisional(crate::selected_network()),
@@ -238,14 +252,177 @@ fn export_actual_schema2_round_review_artifact() {
     assert_eq!(parsed["round_index"].as_u64(), Some(0));
     assert_eq!(parsed["roundCount"].as_u64(), Some(1));
     assert_eq!(parsed["final_round"].as_bool(), Some(true));
+    // Assert the live owner, original request and validator-owned member hashes
+    // before exporting any values. No volatile field is substituted here.
+    let proof = {
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!("round owner")
+        };
+        let RoundSession::Active(active) = round.as_ref() else {
+            panic!("active round")
+        };
+        let ActiveRoundPhase::Reviewing(reviewing) = &active.phase else {
+            panic!("reviewing round")
+        };
+        let RoundPrepared::Round(prepared) = &reviewing.prepared else {
+            panic!("ordinary round")
+        };
+        assert_eq!(reviewing.binding.request, request_identity);
+        assert_eq!(
+            review.review_binding().as_bytes(),
+            reviewing.binding.review.as_bytes()
+        );
+        assert_eq!(
+            parsed["review_binding"],
+            hex::encode(review.review_binding().as_bytes())
+        );
+        assert_eq!(
+            parsed["operation_id"],
+            hex::encode(request_identity.operation_id.as_bytes())
+        );
+        assert_eq!(
+            parsed["manifest_digest"],
+            hex::encode(request_identity.manifest_digest.as_bytes())
+        );
+        assert_eq!(parsed["round_index"], request_identity.round_index);
+        assert_eq!(
+            parsed["projected_prefix_digest"],
+            hex::encode(reviewing.binding.prefix.as_bytes())
+        );
+        let members = parsed["content"]["members"].as_array().unwrap();
+        assert_eq!(members.len(), expected_members.len());
+        let commitments: Vec<_> = prepared.member_reviews_with_hashes().zip(&expected_members).zip(members).map(
+            |(((ordinal, facts, review_hash), (expected_ordinal, request_id, request_digest)), projected)| {
+                assert_eq!(ordinal, *expected_ordinal);
+                assert_eq!(projected["global_ordinal"], ordinal);
+                let payment = facts.payment().unwrap();
+                assert_eq!(payment.request_id, *request_id.as_bytes());
+                assert_eq!(payment.request_digest, *request_digest.as_bytes());
+                assert_eq!(projected["review"]["request_id"], hex::encode(request_id.as_bytes()));
+                assert_eq!(projected["review"]["request_digest"], hex::encode(request_digest.as_bytes()));
+                assert_eq!(projected["review"]["review_hash"], hex::encode(review_hash.as_bytes()));
+                assert_eq!(projected["review"]["account_commitment"], hex::encode(request_identity.account_commitment.as_bytes()));
+                serde_json::json!({"global_ordinal": ordinal, "request_id": hex::encode(request_id.as_bytes()),
+                    "request_digest": hex::encode(request_digest.as_bytes()), "review_hash": hex::encode(review_hash.as_bytes())})
+            }
+        ).collect();
+        serde_json::json!({"review_binding": hex::encode(review.review_binding().as_bytes()),
+            "operation_id": hex::encode(request_identity.operation_id.as_bytes()),
+            "manifest_digest": hex::encode(request_identity.manifest_digest.as_bytes()),
+            "round_index": request_identity.round_index,
+            "account_commitment": hex::encode(request_identity.account_commitment.as_bytes()),
+            "projected_prefix_digest": hex::encode(reviewing.binding.prefix.as_bytes()), "members": commitments})
+    };
+    let bytes = review.review_json().to_vec();
+    drop(review);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    CapturedRoundReview {
+        review: bytes,
+        proof,
+        account: account_bytes,
+        request: request_bytes,
+    }
+}
+
+#[test]
+#[ignore = "writes an explicit public schema-2 review artifact"]
+fn export_actual_schema2_round_review_artifact() {
+    let output = std::env::var_os("VAULT_ROUND_REVIEW_EXPORT_PATH")
+        .map(std::path::PathBuf::from)
+        .expect("VAULT_ROUND_REVIEW_EXPORT_PATH");
+    let request = std::env::var_os("VAULT_ROUND_REVIEW_REQUEST_PATH")
+        .map(|path| SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap());
+    let captured = capture_actual_schema2_round_review(request);
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).unwrap();
     }
-    std::fs::write(&output, review.review_json()).unwrap();
-    std::fs::write(output.with_extension("account.cbor"), account_bytes).unwrap();
-    std::fs::write(output.with_extension("request.cbor"), request_bytes).unwrap();
-    drop(review);
-    terminal_cancel(begun.terminal_cancel()).unwrap();
+    std::fs::write(&output, captured.review).unwrap();
+    std::fs::write(
+        output.with_extension("binding-proof.json"),
+        serde_json::to_vec_pretty(&captured.proof).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(output.with_extension("account.cbor"), captured.account).unwrap();
+    std::fs::write(output.with_extension("request.cbor"), captured.request).unwrap();
+}
+
+fn ordinary_send_adapter_contract() -> serde_json::Value {
+    use serde_json::json;
+    let captured = capture_actual_schema2_round_review(None);
+    let original: serde_json::Value = serde_json::from_slice(&captured.review).unwrap();
+    let mut schema = original.clone();
+    schema["content"]["members"][0]["review"]["schema_version"] = json!(99);
+    let mut binding = original.clone();
+    let wrong = if captured.proof["review_binding"]
+        .as_str()
+        .unwrap()
+        .starts_with('0')
+    {
+        "1"
+    } else {
+        "0"
+    };
+    binding["review_binding"] = json!(format!(
+        "{wrong}{}",
+        &captured.proof["review_binding"].as_str().unwrap()[1..]
+    ));
+    let mut claim = original.clone();
+    let outputs = claim["content"]["members"][0]["review"]["outputs"]
+        .as_array_mut()
+        .unwrap();
+    let change = outputs
+        .iter_mut()
+        .find(|output| output["role"] == "owned_internal")
+        .expect("ordinary fixture contains a wallet-owned change output");
+    assert!(change.as_object_mut().unwrap().remove("role").is_some());
+    let mut fee = original.clone();
+    fee["content"]["fee_above_standard"] =
+        json!(!original["content"]["fee_above_standard"].as_bool().unwrap());
+    let mut geometry = original.clone();
+    let limits: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../fixtures/mobile/response-limits.json"
+    ))
+    .unwrap();
+    geometry["projected_response_geometry"]["fragment_count"] =
+        json!(limits["platform"]["maximumFrames"].as_u64().unwrap() + 1);
+    json!({"schema": "vault.ordinary-send-adapter-contract.v1", "public_fixture": true,
+    "producer": "vault_mobile::round_api::prepare_round_zero/review", "normalized_fields": [],
+    "binding_proof": captured.proof, "cases": [
+        {"id": "valid", "status": 0, "review": original},
+        {"id": "wrong_member_schema", "status": 0, "review": schema},
+        {"id": "wrong_binding", "status": 0, "review": binding},
+        {"id": "missing_ownership_claim", "status": 0, "review": claim},
+        {"id": "conflicting_fee_flag", "status": 0, "review": fee},
+        {"id": "oversized_geometry", "status": 0, "review": geometry},
+        {"id": "status_33", "status": VaultNativeStatus::PqTransparentNotOwned as u32,
+            "review": serde_json::from_slice::<serde_json::Value>(&captured.review).unwrap()}
+    ]})
+}
+
+#[test]
+#[ignore = "writes the public ordinary-send adapter contract corpus"]
+fn export_ordinary_send_adapter_contract() {
+    let output = std::env::var_os("VAULT_ORDINARY_SEND_CONTRACT_EXPORT_PATH")
+        .map(std::path::PathBuf::from)
+        .expect("VAULT_ORDINARY_SEND_CONTRACT_EXPORT_PATH");
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(
+        output,
+        serde_json::to_vec_pretty(&ordinary_send_adapter_contract()).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn ordinary_send_adapter_contract_matches_the_live_rust_owner() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/adapter-contracts/ordinary-send-review.json");
+    let expected: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(ordinary_send_adapter_contract(), expected);
 }
 
 #[test]
