@@ -174,11 +174,12 @@ their separate possible-handoff meaning.
 
 ### Wallet request send profiles
 
-The online Wallet chooses the request profile from the rendered QR square,
-including its quiet zone. Mobile uses 300-byte pieces; Desktop and MobileWide
-use 600-byte pieces. A mobile square at least 320 logical pixels wide selects
-MobileWide. The Wallet shows the first frame immediately, then advances every
-200 ms while the request is visible. These product settings are separate from
+On mobile, the online Wallet measures the QR square, including its quiet zone,
+before sending. It selects MobileWide at 320 logical pixels or more and Mobile
+below that. Desktop always uses the Desktop profile. Mobile uses 300-byte
+pieces; Desktop and MobileWide use 600-byte pieces. The Wallet shows the first
+frame as soon as it is ready and schedules the next every 200 ms while the
+request is visible. These product settings are separate from
 the SDK's 800-byte default and the 200-byte calculation example above.
 
 | Request family | Mobile | Desktop / MobileWide | Source-part cap |
@@ -249,8 +250,8 @@ and 40 frames. Rust applies each kind's limit before review. Kotlin, Swift and
 Dart bound any round response at 40 frames, and Kotlin and Swift show only the
 response whose geometry was reviewed. The 40-primary-frame evidence at 167 ms
 is one iPhone 12 mini sender / Galaxy A53 receiver pair running separate bench
-apps with a synthetic three-input response. Its 12 runs completed reassembly
-and all recorded `first_pos = 0`. This does not establish arbitrary
+apps with a synthetic three-input response. All 12 measured runs (8 normal
+and 4 hard) completed reassembly and recorded `first_pos = 0`. This does not establish arbitrary
 entry, Wallet-to-Vault sending, signature verification or coarser-cycle scan
 capacity. Post-quantum responses above 12,800 bytes have no 100-byte
 cycle, which would exceed the fragment cap, and their 200-byte cycle has 65 to
