@@ -8582,7 +8582,8 @@ final class VaultTests: XCTestCase {
       return receipt
     }
     let started = expectation(description: "background executor admitted")
-    let finished = expectation(description: "expired executor returned")
+    let finished = expectation(description: "initial and queued foreground executors expired")
+    finished.expectedFulfillmentCount = 2
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
     onMain {
@@ -8596,16 +8597,17 @@ final class VaultTests: XCTestCase {
     wait(for: [started], timeout: 3)
     onMain {
       bridge.testMultiWalletBackgroundLock = {}
+      // A foreground request received during the first attempt queues one retry.
       bridge.didBecomeActive()
     }
     release.signal()
     wait(for: [finished], timeout: 3)
-    let noRetry = expectation(description: "no immediate recursive retry")
+    let noRetry = expectation(description: "the second expiry cannot request another retry")
     noRetry.isInverted = true
     onMain { bridge.testMultiWalletBackgroundLockDidFinish = { noRetry.fulfill() } }
     wait(for: [noRetry], timeout: 0.2)
     mutex.lock(); let attempts = claims; forceExpiry = false; mutex.unlock()
-    XCTAssertEqual(attempts, 1)
+    XCTAssertEqual(attempts, 2)
     onMain {
       XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
       XCTAssertTrue(bridge.walletLockFailureRequiresGuidance)
@@ -8617,6 +8619,8 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [retried], timeout: 3)
     onMain { XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending) }
+    mutex.lock(); let finalClaims = claims; mutex.unlock()
+    XCTAssertEqual(finalClaims, 3)
   }
 
   func testGlobalFaultGuidanceCanReleaseVisualCoverWithoutClearingNativeFence() throws {
