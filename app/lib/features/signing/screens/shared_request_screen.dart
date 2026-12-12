@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 
 import '../../wallet/state/account_display_name_controller.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/qr/response_limits.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/native/presentation_preferences_client.dart';
 import '../native/signing_round_client.dart';
@@ -1048,7 +1049,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                     ScreenCopy.signedResponseQr,
                                                 maximumFrameCount:
                                                     response.isSigningRound
-                                                    ? 128
+                                                    ? ResponseLimits
+                                                          .maximumCycleFrames
                                                     : 12,
                                                 frameInterval: Duration(
                                                   milliseconds:
@@ -1084,7 +1086,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                     ScreenCopy.signedResponseQr,
                                                 maximumFrameCount:
                                                     response.isSigningRound
-                                                    ? 128
+                                                    ? ResponseLimits
+                                                          .maximumCycleFrames
                                                     : 12,
                                                 frameInterval: Duration(
                                                   milliseconds:

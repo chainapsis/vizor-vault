@@ -478,6 +478,20 @@ final class SharedSpendTests: XCTestCase {
     return try XCTUnwrap(root["cases"] as? [[String: Any]])
   }
 
+  func testSigningRoundMetadataAcceptsExactlyTheRustByteLimit() throws {
+    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "response-limits", withExtension: "json"))
+    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let limits = try XCTUnwrap(root["platform"] as? [String: Int])
+    let maximum = try XCTUnwrap(limits["maximumMetadataBytes"])
+    var bytes = Array(try JSONSerialization.data(withJSONObject: roundFrameEnvelope()))
+    XCTAssertLessThan(bytes.count, maximum)
+    bytes += Array(repeating: 0x20, count: maximum - bytes.count)
+    XCTAssertNotNil(bytes.withUnsafeBufferPointer { IOSSigningRoundMetadata(bytes: $0) })
+    bytes.append(0x20)
+    XCTAssertNil(bytes.withUnsafeBufferPointer { IOSSigningRoundMetadata(bytes: $0) })
+  }
+
   func testSigningRoundSlotLookupsFollowTheScheduleRustSends() throws {
     let cases = try responseSchedules()
     XCTAssertFalse(cases.isEmpty)
@@ -529,13 +543,14 @@ final class SharedSpendTests: XCTestCase {
       value[key] = bad
       XCTAssertNil(parseRoundFrames(value), "\(key): \(bad)")
     }
-    // Each cycle passes on its own, but past 256 frames in all the cycles exceed what a
-    // receiver admits: refused, even with no repair tail. Exactly 256 leaves no tail.
+    // Only a pair has the tighter first-cycle limit. Large responses use one cycle.
     func cycles(_ coarser: [Int]) -> IOSSigningRoundMetadata? {
       parseRoundFrames(roundFrameEnvelope(frameCount: 40, maxSide: 117, canonicalBytes: 24_000,
         coarserFrameCounts: coarser, repairFrameCount: 0))
     }
-    XCTAssertNotNil(cycles([100, 116]))
+    XCTAssertNotNil(cycles([120]))
+    XCTAssertNotNil(cycles([64, 128]))
+    XCTAssertNil(cycles([65, 128]))
     XCTAssertNil(cycles([100, 117]))
     XCTAssertNil(cycles([100, 128]))
   }

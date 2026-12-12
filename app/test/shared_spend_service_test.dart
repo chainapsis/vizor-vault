@@ -385,12 +385,10 @@ void main() {
         reason: '$key: $bad',
       );
     }
-    // Cycles past the 256 frames a receiver admits, which Swift and Kotlin
-    // refuse, fail here first on the bound that the first of two cycles is at
-    // most 64. The widest pair that bound admits, 64 and 128 after 40, still
-    // leaves 24 unique fragments.
+    // Only a pair has the tighter first-cycle limit.
     for (final coarser in [
-      [100, 128],
+      [120],
+      [65, 128],
       [64, 128],
     ]) {
       mockCredentialMethods(
@@ -405,7 +403,7 @@ void main() {
       );
       await expectLater(
         service.finish(_id, binding),
-        coarser.first > 64
+        coarser.length == 2 && coarser.first > 64
             ? _failure('invalid_shared_spend_response')
             : completion(isA<SharedSpendResponse>()),
         reason: '$coarser',

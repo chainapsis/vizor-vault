@@ -1,15 +1,9 @@
 import 'dart:convert';
 
+import '../qr/response_limits.dart';
 import 'native_spend_review.dart';
 import 'spend_review.dart';
 
-const _maximumRoundReviewBytes = 256 * 1024;
-const _maximumResponseEnvelopeBytes = 70 * 1024;
-
-/// Frames of a signed round response at its primary density. Native code holds
-/// the same bound.
-const maximumSigningRoundResponseFrames = 40;
-const _maximumMembers = 64;
 const _maximumMoney = 2100000000000000;
 const _maximumRoundNameBytes = 384;
 const _maximumAddressBytes = 128;
@@ -240,7 +234,7 @@ final class NativeSigningRoundReview {
       });
       final encoded = utf8.encode(jsonEncode(map));
       if (encoded.isEmpty ||
-          encoded.length > _maximumRoundReviewBytes ||
+          encoded.length > ResponseLimits.maximumReviewBytes ||
           map['schema_version'] != 2 ||
           map['profile'] != 'signing_round_v1') {
         throw const FormatException();
@@ -286,11 +280,11 @@ final class NativeSigningRoundReview {
       });
       final projectedBytes = _uint(
         geometry['canonical_bytes'],
-        _maximumResponseEnvelopeBytes,
+        ResponseLimits.maximumEnvelopeBytes,
       );
       final projectedFragments = _uint(
         geometry['fragment_count'],
-        maximumSigningRoundResponseFrames,
+        ResponseLimits.maximumFrames,
       );
       if (projectedBytes == 0 ||
           projectedFragments == 0 ||
@@ -574,7 +568,7 @@ _ParsedContent _payment(
       pools.any((pool) => pool.inputZat - pool.ownedOutputZat != pool.netZat)) {
     throw const FormatException();
   }
-  final rawMembers = _list(content['members'], _maximumMembers);
+  final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
   if (rawMembers.isEmpty || endOrdinal - firstOrdinal != rawMembers.length) {
     throw const FormatException();
   }
@@ -719,7 +713,7 @@ _ParsedContent _voting(
   if (delegated != ballots * _votingUnitZat || raw < delegated) {
     throw const FormatException();
   }
-  final rawMembers = _list(content['members'], _maximumMembers);
+  final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
   if (rawMembers.isEmpty || endOrdinal - firstOrdinal != rawMembers.length) {
     throw const FormatException();
   }

@@ -40,7 +40,9 @@ pub(crate) const PQ_TRANSPARENT_RESPONSE_LIMIT: ResponseLimit = ResponseLimit {
     frames: 40,
     bytes: 24_000,
 };
-const MAX_SIDE: usize = 117;
+pub(super) const MAX_SIDE: usize = 117;
+pub(super) const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
+const COARSER_PIECE_BYTES: [usize; 2] = [200, 100];
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 
 #[derive(Serialize)]
@@ -413,7 +415,7 @@ pub(crate) fn signing_round_response_display(
         coarser_frame_counts: schedule.coarser_frame_counts().collect(),
         repair_frame_count: schedule.repair_frame_count(),
     };
-    let bytes = bounded_output_with_limit(&display, MAX_DISPLAY_BYTES)?;
+    let bytes = bounded_output_with_limit(&display, MAX_RESPONSE_METADATA_BYTES)?;
     Ok(Zeroizing::new(bytes))
 }
 
@@ -442,7 +444,7 @@ pub(crate) fn pq_response_display(
         coarser_frame_counts: schedule.coarser_frame_counts().collect(),
         repair_frame_count: schedule.repair_frame_count(),
     };
-    let bytes = bounded_output_with_limit(&display, MAX_DISPLAY_BYTES)?;
+    let bytes = bounded_output_with_limit(&display, MAX_RESPONSE_METADATA_BYTES)?;
     Ok(Zeroizing::new(bytes))
 }
 
@@ -454,7 +456,7 @@ pub(crate) fn pq_response_display(
 pub(crate) struct ResponseSchedule {
     primary: usize,
     /// Piece size and frame count of each coarser cycle, in display order.
-    coarser: [(usize, usize); 2],
+    coarser: [(usize, usize); COARSER_PIECE_BYTES.len()],
     coarser_len: usize,
     repair_budget: usize,
     repair_frames: usize,
@@ -466,8 +468,9 @@ impl ResponseSchedule {
     /// all of a response's frames fit one scan, even across a density change.
     pub(crate) fn new(canonical_bytes: usize) -> Self {
         let primary = canonical_bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
-        let (mut coarser, mut coarser_len, mut previous) = ([(0, 0); 2], 0, primary);
-        for piece_size in [200, 100] {
+        let (mut coarser, mut coarser_len, mut previous) =
+            ([(0, 0); COARSER_PIECE_BYTES.len()], 0, primary);
+        for piece_size in COARSER_PIECE_BYTES {
             let count = canonical_bytes.div_ceil(piece_size);
             if count > vault_protocol::MAX_FRAGMENT_COUNT as usize {
                 break;
@@ -675,6 +678,9 @@ fn bounded_output_with_limit(
     }
     Ok(std::mem::take(&mut *writer.bytes))
 }
+
+#[cfg(test)]
+mod limits_tests;
 
 #[cfg(test)]
 mod tests {

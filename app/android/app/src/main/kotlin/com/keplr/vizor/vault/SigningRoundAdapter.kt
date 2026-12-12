@@ -384,7 +384,7 @@ internal class AndroidSigningRoundAdapter(
                                 if (pair.any { it != 0.toByte() }) fail(VaultFailureCode.NATIVE)
                                 val reviewPacket = native.review(handle)
                                 val facts = try {
-                                    if (reviewPacket.size !in 77..(256 * 1024 + 76)) fail(VaultFailureCode.NATIVE)
+                                    if (reviewPacket.size !in 77..(ResponseLimits.maximumReviewBytes + 76)) fail(VaultFailureCode.NATIVE)
                                     requireStatus(reviewPacket)
                                     val r = ByteBuffer.wrap(reviewPacket); r.int
                                     val returned = ByteArray(32).also(r::get)
@@ -804,7 +804,7 @@ internal class AndroidSigningRoundAdapter(
         val packet = try { native.redisplay(displayToken, acknowledgement) }
             finally { displayToken.fill(0); acknowledgement.fill(0) }
         try {
-            if (packet.size !in 13..(192 * 1024 + 12)) fail(VaultFailureCode.NATIVE)
+            if (packet.size !in 13..(ResponseLimits.maximumMetadataBytes + 12)) fail(VaultFailureCode.NATIVE)
             requireStatus(packet)
             val value = ByteBuffer.wrap(packet); value.position(4)
             response.lifetime = tighten(response.lifetime, lifetime(value.int, value.int))
@@ -990,13 +990,14 @@ internal fun validSigningRoundReview(
     if (roundCount == 0L || round >= roundCount || root["final_round"] != (round + 1L == roundCount)) return false
     val first = uint(root["first_ordinal"], 0xffff_ffffL) ?: return false
     val end = uint(root["end_ordinal"], 0xffff_ffffL) ?: return false
-    if (end - first !in 1..MAX_SIGNING_ROUND_MEMBERS.toLong() || if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"])) return false
+    if (end - first !in 1..ResponseLimits.maximumMembers.toLong() || if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"])) return false
     val geometry = obj(root["projected_response_geometry"]) ?: return false
     if (geometry.keys != setOf("canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes") ||
-        uint(geometry["canonical_bytes"], 70 * 1024L) !in 1..70 * 1024L || uint(geometry["fragment_count"], MAX_SIGNING_ROUND_RESPONSE_FRAMES.toLong()) !in 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES.toLong() ||
+        uint(geometry["canonical_bytes"], ResponseLimits.maximumEnvelopeBytes.toLong()) !in 1..ResponseLimits.maximumEnvelopeBytes.toLong() ||
+        uint(geometry["fragment_count"], ResponseLimits.maximumFrames.toLong()) !in 1..ResponseLimits.maximumFrames.toLong() ||
         geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return false
     val content = obj(root["content"]) ?: return false
-    val members = objects(content["members"], MAX_SIGNING_ROUND_MEMBERS) ?: return false
+    val members = objects(content["members"], ResponseLimits.maximumMembers) ?: return false
     val memberFields = if (root["purpose"] == "payment") setOf("global_ordinal", "review", "change_index_unusual")
         else setOf("global_ordinal", "review")
     if (members.size.toLong() != end - first || members.withIndex().any { (i, member) ->

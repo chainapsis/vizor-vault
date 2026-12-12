@@ -229,16 +229,6 @@ final class IOSSharedSpendFrame {
   }
 }
 
-enum IOSSigningRoundLimits {
-  static let maximumFrames = 40
-  static let maximumMembers = 40
-  static let maximumSide = 117
-  /// Unique fragments that one receiver admits, which every frame of a response display fits.
-  static let responseUniqueFragments = 256
-  /// Frames of one cycle, the transport's fragment cap.
-  static let maximumCycleFrames = 128
-}
-
 /// Native lifecycle owner for one schema-2 transaction. Protected reads are
 /// injected by IOSVaultCoordinator so this type cannot become a plaintext
 /// custody getter.
@@ -273,7 +263,6 @@ final class IOSSigningRoundReviewBuffer {
 /// Strict public review and the exact 32-byte approval binding returned by the
 /// canonical signing-round ABI.
 final class IOSSigningRoundReview {
-  private static let maximumCanonicalResponseBytes = 70 * 1024
   private static let fields: Set<String> = [
     "schema_version", "profile", "purpose", "operation_id", "manifest_digest",
     "round_index", "roundCount", "first_ordinal", "end_ordinal", "expected_prefix_digest",
@@ -288,7 +277,7 @@ final class IOSSigningRoundReview {
   let roundIndex: Int
 
   init?(bytes: UnsafeBufferPointer<UInt8>, binding: [UInt8]) {
-    guard binding.count == 32, !bytes.isEmpty, bytes.count <= 256 * 1024,
+    guard binding.count == 32, !bytes.isEmpty, bytes.count <= IOSSigningRoundLimits.maximumReviewBytes,
           Self.hasOnlyIntegerNumberTokens(bytes),
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
           let review = object as? [String: Any], Set(review.keys) == Self.fields,
@@ -307,7 +296,7 @@ final class IOSSigningRoundReview {
           Self.boolean(review["final_round"]) == (round + 1 == roundCount),
           let geometry = review["projected_response_geometry"] as? [String: Any],
           Set(geometry.keys) == ["canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes"],
-          Self.uint(geometry["canonical_bytes"], maximum: Self.maximumCanonicalResponseBytes)
+          Self.uint(geometry["canonical_bytes"], maximum: IOSSigningRoundLimits.maximumEnvelopeBytes)
             .map({ $0 > 0 }) == true,
           Self.integer(geometry["fragment_count"]).map({ $0 > 0 && $0 <= IOSSigningRoundLimits.maximumFrames }) == true,
           geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull,
@@ -567,7 +556,7 @@ final class IOSSigningRoundMetadata {
   var count: Int { identity.frameCount }
 
   init?(bytes: UnsafeBufferPointer<UInt8>) {
-    guard !bytes.isEmpty, bytes.count <= 4 * 1024,
+    guard !bytes.isEmpty, bytes.count <= IOSSigningRoundLimits.maximumMetadataBytes,
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
           let value = object as? [String: Any], Set(value.keys) == Self.fields,
           let ok = value["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
@@ -580,16 +569,14 @@ final class IOSSigningRoundMetadata {
           let round = Self.integer(value["roundIndex"]), (0...Int(UInt32.max)).contains(round),
           let items = Self.integer(value["itemCount"]),
           (1...IOSSigningRoundLimits.maximumMembers).contains(items),
-          let bytes = Self.integer(value["canonicalBytes"]), (1...70 * 1024).contains(bytes),
+          let bytes = Self.integer(value["canonicalBytes"]), (1...IOSSigningRoundLimits.maximumEnvelopeBytes).contains(bytes),
           let count = Self.integer(value["frameCount"]), (1...IOSSigningRoundLimits.maximumFrames).contains(count),
           let side = Self.integer(value["maxSide"]), (21...IOSSigningRoundLimits.maximumSide).contains(side), side % 4 == 1,
           let coarser = Self.schedule(value["coarserFrameCounts"], after: count),
           let repair = Self.integer(value["repairFrameCount"]),
-          // A repair tail shows at most two slots for each unique fragment the cycles leave,
-          // and cycles that leave none are refused. No range is built from the sum, which
-          // would trap when it exceeds the budget.
+          // Bound the repair tail by the unique fragments left after all cycles.
           case let budget = IOSSigningRoundLimits.responseUniqueFragments - count - coarser.reduce(0, +),
-          budget >= 0, repair >= 0, repair <= 2 * budget
+          budget >= 0, repair >= 0, repair <= IOSSigningRoundLimits.repairSlotsPerFragment * budget
     else { return nil }
     identity = Identity(operationId: value["operationId"] as! String, roundIndex: round,
       roundDigest: value["roundDigest"] as! String, aggregateReviewHash: value["aggregateReviewHash"] as! String,
@@ -621,7 +608,7 @@ final class IOSSigningRoundMetadata {
   /// Rust derives the schedule; this only bounds it. Each coarser cycle is longer than the one
   /// before and within the fragment cap.
   private static func schedule(_ value: Any?, after frameCount: Int) -> [Int]? {
-    guard let raw = value as? [Any], raw.count <= 2 else { return nil }
+    guard let raw = value as? [Any], raw.count <= IOSSigningRoundLimits.maximumCoarserCycles else { return nil }
     var previous = frameCount
     var counts: [Int] = []
     for item in raw {
@@ -630,6 +617,7 @@ final class IOSSigningRoundMetadata {
       counts.append(count)
       previous = count
     }
+    if counts.count == 2 && counts[0] > IOSSigningRoundLimits.maximumFirstOfPair { return nil }
     return counts
   }
 }
