@@ -38,6 +38,12 @@ fn output_role(role: PqOutputRole) -> &'static str {
 }
 
 fn capture_pq(family: &str) -> Value {
+    capture_pq_with_authority_faults(family, false)
+}
+
+fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Value {
+    let foreign_review =
+        authority_faults.then(super::super::fixture_tests::retired_review_capability);
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
     enable(true);
@@ -161,13 +167,28 @@ fn capture_pq(family: &str) -> Value {
             "headline_zat": facts.headline_value(), "recipient_count": facts.recipient_count(),
             "kept_zat": facts.kept_value(), "total_leaving_zat": facts.total_leaving()})
     };
+    let binding = *snapshot.review_binding().as_bytes();
     drop(snapshot);
+    if let Some(foreign_review) = foreign_review {
+        super::super::fixture_tests::assert_review_authority_faults(
+            reviewed.review.clone(),
+            foreign_review,
+            &binding,
+        );
+    }
     assert_eq!(
         crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
         VaultNativeStatus::Ok
     );
     json!({"family": family, "review": projected, "binding_proof": proof,
         "request_cbor_sha256": hex::encode(Sha256::digest(&raw))})
+}
+
+#[test]
+fn pq_reviews_reject_foreign_owner_context_and_binding_without_consumption() {
+    for family in FAMILIES {
+        capture_pq_with_authority_faults(family, true);
+    }
 }
 
 #[test]

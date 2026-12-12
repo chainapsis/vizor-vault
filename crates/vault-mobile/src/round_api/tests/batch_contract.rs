@@ -8,6 +8,11 @@ fn batch_input_root() -> std::path::PathBuf {
 }
 
 fn capture_batch_continuation() -> Value {
+    capture_batch_with_authority_faults(false)
+}
+
+fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
+    let foreign_review = authority_faults.then(fixture_tests::retired_review_capability);
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let requests: Vec<_> = (0..3)
@@ -227,7 +232,15 @@ fn capture_batch_continuation() -> Value {
             "projected_prefix_digest": hex::encode(reviewing.binding.prefix.as_bytes()),
             "members": commitments})
     };
+    let binding = *snapshot.review_binding().as_bytes();
     drop(snapshot);
+    if let Some(foreign_review) = foreign_review {
+        fixture_tests::assert_review_authority_faults(
+            begun.review().clone().into_token(),
+            foreign_review,
+            &binding,
+        );
+    }
     terminal_cancel(begun.terminal_cancel()).unwrap();
     json!({"schema": "vault.batch-review-adapter-contract.v1", "public_fixture": true,
         "normalized_fields": [], "binding_proof": proof, "predecessor_review": predecessor,
@@ -247,6 +260,11 @@ fn actual_batch_continuation_has_two_distinct_members() {
         members[0]["review"]["request_digest"],
         members[1]["review"]["request_digest"]
     );
+}
+
+#[test]
+fn batch_review_rejects_foreign_owner_context_and_binding_without_consumption() {
+    capture_batch_with_authority_faults(true);
 }
 
 #[test]

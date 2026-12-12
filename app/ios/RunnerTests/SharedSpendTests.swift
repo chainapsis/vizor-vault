@@ -130,6 +130,64 @@ enum PqReviewAdapterContract {
 }
 
 final class SharedSpendTests: XCTestCase {
+  func testPublicFamilyReviewsRejectForeignApprovalAuthorityBeforeProtectedWork() throws {
+    let ordinary = try OrdinarySendAdapterContract.load()
+    let batch = try BatchReviewAdapterContract.load()
+    var families: [(name: String, cases: [[String: Any]], binding: [UInt8])] = [
+      ("ordinary-send", ordinary.cases, ordinary.binding),
+      ("batch", batch.cases, batch.binding),
+    ]
+    families += try VotingReviewAdapterContract.load().map { ("voting/\($0.name)", $0.cases, $0.binding) }
+    families += try PqReviewAdapterContract.load().map { ("pq/\($0.name)", $0.cases, $0.binding) }
+    for family in families {
+      let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
+      let raw = try XCTUnwrap(valid["review"] as? [String: Any])
+      let parsed = try XCTUnwrap(parseRustSchemaTwoRound(raw, binding: family.binding))
+      onMain {
+        let id = String(repeating: "ab", count: 32)
+        let gate = IOSVaultStorageGate()
+        let owner = try! gate.reserveOwner()
+        var protectedCalls = 0
+        let coordinator = IOSSigningRoundCoordinator(
+          workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+          foreground: { true }, acknowledge: { _, done in done(self.roundReviewed(12)) },
+          review: { _, _, _, done in done(.success(parsed)) },
+          finish: { _, _, _, _, _, _, _ in protectedCalls += 1; XCTFail("Foreign authority reached protected work") },
+          redisplay: { _, _, _, _, done in done(.failure(.unavailable)) },
+          frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+          cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          clearCamera: { _ in }, event: { _ in }
+        )
+        let adopted = try! coordinator.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
+        _ = coordinator.acceptFrame(roundScan(10, state: 3, unique: 1, expected: 1), handle: adopted.handle)
+        XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, result: roundHidden(11), completeCamera: { true }))
+        var ready: [String: Any]?
+        coordinator.acknowledgeHidden(id: id, handle: adopted.handle) { ready = try? $0.get() }
+        XCTAssertEqual(ready?["phase"] as? String, "reviewing", family.name)
+        XCTAssertEqual(NSDictionary(dictionary: ready!["review"] as! [String: Any]), NSDictionary(dictionary: raw))
+        let reviewId = ready!["reviewId"] as! String
+        let binding = ready!["binding"] as! String
+        let wrongBinding = (binding.first == "0" ? "1" : "0") + String(binding.dropFirst())
+        for (operation, review, observed) in [
+          (String(repeating: "12", count: 32), reviewId, binding),
+          (id, String(repeating: "34", count: 32), binding),
+          (id, reviewId, wrongBinding),
+        ] {
+          var failure: IOSVaultFailure?
+          coordinator.finish(id: operation, reviewId: review, binding: observed) { failure = $0.failure }
+          XCTAssertEqual(failure, .native, family.name)
+          XCTAssertEqual(protectedCalls, 0, family.name)
+          XCTAssertTrue(coordinator.hasOwner, family.name)
+        }
+        var closed = false
+        coordinator.terminate(id: id) { closed = (try? $0.get()) != nil }
+        XCTAssertTrue(closed, family.name)
+        XCTAssertFalse(coordinator.hasOwner, family.name)
+        XCTAssertFalse(coordinator.hasCleanupFault, family.name)
+      }
+    }
+  }
+
   func testActualPqAdapterMutations() throws {
     let accepted = Set(["valid", "obsolete_role", "unknown_output_field", "total_leaving_conflict",
       "headline_conflict", "own_role_conflict", "oversized_outputs"])
