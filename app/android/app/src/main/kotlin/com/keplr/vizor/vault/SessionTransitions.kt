@@ -60,6 +60,15 @@ internal class SessionSelection(
     private val beforeAdmission: () -> Boolean = AndroidAutoLock::checkBeforeAdmission,
 ) {
     data class Lease(val id: Long)
+    // Process-lived request policy survives Activity recreation. This never
+    // grants admission or attests a drain; those remain Rust facts.
+    private var explicitLockRetryRequired = false
+    @Synchronized fun requireExplicitLockRetry() { explicitLockRetryRequired = true }
+    @Synchronized fun requiresExplicitLockRetry(): Boolean {
+        if (!explicitLockRetryRequired) return false
+        if (!isDraining()) explicitLockRetryRequired = false
+        return explicitLockRetryRequired
+    }
     fun now() = clock()
     fun command(command: Int, ticket: Long = 0): SessionTransitionResult =
         runCatching { driver.call(command, now(), ticket) }.getOrDefault(SessionTransitionResult.unavailable())

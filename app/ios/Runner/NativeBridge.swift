@@ -437,6 +437,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   // One foreground request may wait behind an already running Rust executor.
   // Consumed when a new attempt starts; expiry alone never schedules a loop.
   private var sessionLockForegroundRetryPending = false
+  // Request policy only: Rust still owns the admission fence and exact drain.
+  private var sessionLockNeedsExplicitRetry = false
+  private func userLockRetryIsRequired() -> Bool {
+    if !sessionLockNeedsExplicitRetry { return false }
+    if !sessionLockPending { sessionLockNeedsExplicitRetry = false }
+    return sessionLockNeedsExplicitRetry
+  }
   private var multiWalletCleanupFault = false
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
   private lazy var nativeReset = IOSNativeResetWork(gate: storageGate)
@@ -1943,6 +1950,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func lockMultiWalletAfterBackground() {
     precondition(Thread.isMainThread)
     let wasPending = sessionLockPending
+    if !wasPending { sessionLockNeedsExplicitRetry = false }
     guard sessionTransitions.call(.fence).status == 0 else {
       privacyCover.require(republish: true)
       return
@@ -1973,6 +1981,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     guard lifecycleGate.foregroundActive else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
+    sessionLockNeedsExplicitRetry = true
+    sessionLockForegroundRetryPending = false
     let root = storageGate.currentOwner
     let registeredRoot = root.map(privateWorkEffects.ownsRoot) ?? false
     // The existing Rust Lock fence is joinable/retryable; unrelated native
@@ -2109,7 +2119,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// Foreground readiness may schedule a fresh exact executor to retry it.
   private func startMultiWalletBackgroundLockAttemptIfIdle() {
     precondition(Thread.isMainThread)
-    guard sessionLockPending else { return }
+    guard sessionLockPending, !userLockRetryIsRequired() else { return }
     let lease: UInt64
     do {
       guard let claimed = try sessionTransitions.claim() else { return }
@@ -3107,7 +3117,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     credentialOperations.resume()
     recoveryPresenter?.resume()
     multiWalletForegroundResumePending = true
-    sessionLockForegroundRetryPending = sessionLockPending
+    sessionLockForegroundRetryPending = sessionLockPending && !userLockRetryIsRequired()
     startMultiWalletBackgroundLockAttemptIfIdle()
     resumeCustodyIfReady()
   }

@@ -400,7 +400,20 @@ class MainActivityLaunchTest {
         checkQueuedForegroundLockRetry(secondExpires = false, inactiveBeforeExpiry = true)
     }
 
-    private fun checkQueuedForegroundLockRetry(secondExpires: Boolean, inactiveBeforeExpiry: Boolean = false) {
+    @Test fun expiredUserLockNeedsAnotherUserRequestAcrossForegroundReturns() {
+        checkQueuedForegroundLockRetry(secondExpires = false, explicit = true)
+    }
+
+    @Test fun userLockOverridesAnAlreadyQueuedLifecycleRetry() {
+        checkQueuedForegroundLockRetry(secondExpires = false, userOverridesLifecycle = true)
+    }
+
+    @Test fun recreatedActivityCannotAutomaticallyRetryAnExpiredUserLock() {
+        checkQueuedForegroundLockRetry(secondExpires = false, explicit = true, recreateBeforeRetry = true)
+    }
+
+    private fun checkQueuedForegroundLockRetry(secondExpires: Boolean, inactiveBeforeExpiry: Boolean = false,
+        explicit: Boolean = false, userOverridesLifecycle: Boolean = false, recreateBeforeRetry: Boolean = false) {
         assertFalse(TestSessionEnvironment.process.isDraining())
         val activity = launchController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
@@ -431,10 +444,20 @@ class MainActivityLaunchTest {
         val lock = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
         val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground").apply { isAccessible = true }
         val shutdown = MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner").apply { isAccessible = true }
+        val userLock = MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly",
+            io.flutter.plugin.common.MethodChannel.Result::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        val replies = mutableListOf<String>()
+        val reply = object : io.flutter.plugin.common.MethodChannel.Result {
+            override fun success(result: Any?) { replies += "locked" }
+            override fun error(code: String, message: String?, details: Any?) { replies += code }
+            override fun notImplemented() = fail("Expected Lock")
+        }
+        var recreated: MainActivity? = null
         try {
-            lock.invoke(activity)
+            if (explicit) userLock.invoke(activity, reply, false) else lock.invoke(activity)
             assertTrue(paused.await(1, java.util.concurrent.TimeUnit.SECONDS))
             retry.invoke(activity)
+            if (userOverridesLifecycle) userLock.invoke(activity, reply, false)
             assertEquals("Foreground cannot replace a running Rust executor", 1, claims.get())
             if (inactiveBeforeExpiry) {
                 MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }.invoke(activity)
@@ -444,6 +467,34 @@ class MainActivityLaunchTest {
             release.countDown()
             executor.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (explicit || userOverridesLifecycle) {
+                assertEquals("A user request suppresses the queued automatic retry", 1, claims.get())
+                assertEquals(listOf("vault_busy"), replies)
+                assertTrue(TestSessionEnvironment.process.isDraining())
+                val target = if (recreateBeforeRetry) {
+                    shutdown.invoke(activity)
+                    launchController().get().also {
+                        recreated = it
+                        it.setContentView(android.widget.FrameLayout(it))
+                        it.sessionSelection = activity.sessionSelection
+                        ReflectionHelpers.setField(it, "isForeground", true)
+                    }
+                } else activity
+                retry.invoke(target)
+                lock.invoke(target)
+                assertEquals("Neither foreground nor background can retry a failed user Lock", 1, claims.get())
+                assertTrue(TestSessionEnvironment.process.isDraining())
+                userLock.invoke(target, reply, false)
+                val targetExecutor = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(target, "probeExecutor")
+                targetExecutor.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals(listOf("vault_busy", "locked"), replies)
+                assertEquals(2, claims.get())
+                assertFalse(TestSessionEnvironment.process.isDraining())
+                lock.invoke(target)
+                assertEquals("A settled user Lock cannot suppress a later lifecycle Lock", 3, claims.get())
+                return
+            }
             if (inactiveBeforeExpiry) {
                 assertEquals("Inactive ownership discards the queued request", 1, claims.get())
                 assertTrue(TestSessionEnvironment.process.isDraining())
@@ -467,6 +518,7 @@ class MainActivityLaunchTest {
         } finally {
             release.countDown()
             shutdown.invoke(activity)
+            recreated?.let { shutdown.invoke(it) }
             TestSessionEnvironment.process.begin()?.let { TestSessionEnvironment.process.complete(it, true) }
         }
     }
