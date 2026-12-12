@@ -7733,7 +7733,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(on, off, "The shielded account QR display is byte-identical")
     XCTAssertEqual(sessions.renderedPairings.count, 2)
     XCTAssertEqual(sessions.renderedPairings[0], sessions.renderedPairings[1])
-    XCTAssertEqual(sessions.renderedPairings[1].first, 0xa5, "Five keys: no key 23")
+    let plainAccount = try TestAccountExport(sessions.renderedPairings[1])
+    XCTAssertEqual(sessions.renderedPairings[1].first, 0xa6, "Six keys: 2–6 and 21; no 22/23")
+    XCTAssertEqual(plainAccount.displayName, try store.selectedPresentation().name)
+    XCTAssertEqual(plainAccount.fieldCount, 6)
     let display = try XCTUnwrap(JSONSerialization.jsonObject(with: on) as? [String: Any])
     XCTAssertNil(display["quantumStorage"])
     XCTAssertEqual(protectedReads, 0, "No protected read is requested")
@@ -7748,7 +7751,7 @@ final class VaultTests: XCTestCase {
   func testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead() throws {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let (coordinator, _, directory) = try actualMultiWalletCoordinator(
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions, testLegacyKeychain: keychain)
     defer { try? FileManager.default.removeItem(at: directory) }
     onMain { coordinator.didBecomeActive() }
@@ -7768,18 +7771,31 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(account.seedFingerprint.count, 32)
     XCTAssertEqual(account.accountCommitment.count, 32)
 
-    XCTAssertEqual(pairingBytes.first, 0xa5)
-    var removedVersion = Data([0xa6, 1, 1])
+    XCTAssertEqual(pairingBytes.first, 0xa6)
+    XCTAssertEqual(account.fieldCount, 6)
+    XCTAssertEqual(account.displayName, try store.selectedPresentation().name)
+    // Preserve a separate five-key receiver fixture. Every mutation declares
+    // its actual entry count and keeps canonical key order except the duplicate.
+    XCTAssertNoThrow(try TestAccountExport(account.identityBytes))
+    let nameField = pairingBytes.dropFirst(account.identityBytes.count)
+    var removedVersion = Data([0xa7, 1, 1])
     removedVersion.append(pairingBytes.dropFirst())
     XCTAssertThrowsError(try TestAccountExport(removedVersion))
-    var removedSoftware = Data([0xa6])
-    removedSoftware.append(pairingBytes.dropFirst())
+    var removedSoftware = Data([0xa7])
+    removedSoftware.append(account.identityBytes.dropFirst())
     removedSoftware.append(contentsOf: [20, 0x83, 1, 0, 0])
+    removedSoftware.append(nameField)
     XCTAssertThrowsError(try TestAccountExport(removedSoftware))
-    var namedAccount = Data([0xa6])
-    namedAccount.append(pairingBytes.dropFirst())
-    namedAccount.append(contentsOf: [21, 0x61, 0x61])
-    XCTAssertNoThrow(try TestAccountExport(namedAccount))
+    var duplicateName = Data([0xa7])
+    duplicateName.append(pairingBytes.dropFirst())
+    duplicateName.append(nameField)
+    XCTAssertThrowsError(try TestAccountExport(duplicateName))
+    for field in [UInt8(22), UInt8(23)] {
+      var forbiddenCapability = Data([0xa7])
+      forbiddenCapability.append(pairingBytes.dropFirst())
+      forbiddenCapability.append(contentsOf: [field, 0])
+      XCTAssertThrowsError(try TestAccountExport(forbiddenCapability))
+    }
 
     let display = try XCTUnwrap(
       JSONSerialization.jsonObject(with: displayBytes) as? [String: Any]
@@ -13950,6 +13966,9 @@ private struct TestCborReader {
 }
 
 private struct TestAccountExport {
+  let fieldCount: Int
+  let displayName: String?
+  let identityBytes: Data
   let network: Int
   let seedFingerprint: Data
   let accountCommitment: Data
@@ -13957,7 +13976,8 @@ private struct TestAccountExport {
   init(_ bytes: Data) throws {
     var reader = TestCborReader(bytes)
     let fields = try reader.map()
-    guard (5...6).contains(fields),
+    fieldCount = fields
+    guard (5...8).contains(fields),
           try reader.unsigned() == 2 else { throw TestPairingDecodeError.invalid }
     network = try reader.unsigned()
     guard [1, 2].contains(network),
@@ -13969,6 +13989,8 @@ private struct TestAccountExport {
     guard !ufvk.isEmpty, ufvk.utf8.count <= 1024,
           try reader.unsigned() == 6 else { throw TestPairingDecodeError.invalid }
     accountCommitment = try reader.data()
+    identityBytes = Data([0xa5]) + bytes.dropFirst().prefix(reader.offset - 1)
+    var name: String?
     var lastKey = 6
     for _ in 5..<fields {
       let key = try reader.unsigned()
@@ -13976,10 +13998,13 @@ private struct TestAccountExport {
       lastKey = key
       switch key {
       case 21:
-        guard try reader.string().utf8.count <= 64 else { throw TestPairingDecodeError.invalid }
+        let value = try reader.string()
+        guard !value.isEmpty, value.utf8.count <= 64 else { throw TestPairingDecodeError.invalid }
+        name = value
       default: throw TestPairingDecodeError.invalid
       }
     }
+    displayName = name
     try reader.finish()
     guard seedFingerprint.count == 32, accountCommitment.count == 32 else {
       throw TestPairingDecodeError.invalid

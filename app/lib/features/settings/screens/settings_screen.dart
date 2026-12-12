@@ -362,7 +362,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _confirmReturn() async {
     final token = controller.walletDisplayContextToken;
-    final baseName = controller.returnVaultName ?? 'Vault';
+    final name = controller.returnVaultName;
+    final baseName = name == null || name.isEmpty ? 'Vault' : name;
     final confirmed = await _showBoundSheet<bool>(
       title: 'Return to $baseName?',
       content: (sheetContext) => Column(

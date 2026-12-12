@@ -270,13 +270,10 @@ fn open_hidden(payload: &[u8], first: &[u8], second: &[u8]) -> VaultNativeToken 
     begun.context
 }
 
-#[test]
-fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
+fn install_public_selected_slot(payload: &[u8]) -> [u8; 16] {
     use vault_store::multi_wallet::*;
-    let _serial = crate::global_c_abi_test_guard();
     reset_for_test();
-    let payload = payload();
-    crate::install_viewing_for_test(&payload);
+    crate::install_viewing_for_test(payload);
     let root = RootRecord::generate().unwrap();
     let mut document = VaultDocument::empty(&root).unwrap();
     let now = Clock {
@@ -310,6 +307,14 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     budget.complete(attempt, now).unwrap();
     let id = selected.selection().wallet_id();
     healthy_lock().unwrap().wallet = Some(Arc::new(selected));
+    id
+}
+
+#[test]
+fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
+    let _serial = crate::global_c_abi_test_guard();
+    let payload = payload();
+    let id = install_public_selected_slot(&payload);
     let session = wallet_selection::session().unwrap();
     let base_generation = healthy_lock().unwrap().generation.to_le_bytes();
     let base_display =
@@ -338,10 +343,29 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     assert_eq!(binding, extra_generation);
     let extra_display =
         wallet_selection::selected_display_identity(&session, &extra_generation).unwrap();
-    assert_ne!(base_display, extra_display);
-    assert_eq!(extra_display.len(), base_display.len());
-    assert_eq!(extra_display[4], b' ');
-    assert!((1..=15).contains(&extra_display[9]));
+    assert_ne!(&base_display[..10], &extra_display[..10]);
+    for prefix in [&base_display[..10], &extra_display[..10]] {
+        assert_eq!(prefix[4], b' ');
+        assert!(
+            prefix[..4]
+                .iter()
+                .chain(&prefix[5..9])
+                .all(u8::is_ascii_hexdigit)
+        );
+        assert!((1..=15).contains(&prefix[9]));
+    }
+    assert_eq!(&base_display[10..], b"public fixture");
+    let expected_hidden_name = {
+        let viewing = healthy_lock().unwrap();
+        let identity = &viewing.active_hidden.as_ref().unwrap().identity;
+        account_name_for_origin(
+            identity,
+            SelectedOrigin::Passphrase,
+            viewing.wallet.as_deref(),
+        )
+        .unwrap()
+    };
+    assert_eq!(&extra_display[10..], expected_hidden_name.as_bytes());
     // While the extra-word vault is open, the standard log can be neither written nor read.
     assert!(wallet_selection::activity_is_current(&session, &id).is_err());
     assert!(wallet_selection::activity_append(&session, &id, &base, signed).is_err());
@@ -509,7 +533,7 @@ fn late_base_prepare_cannot_clear_or_stage_a_replacement_install() {
 fn account_disclosure_does_not_borrow_hidden_spending_authorization() {
     let _guard = crate::global_c_abi_test_guard();
     let payload = payload();
-    crate::install_viewing_for_test(&payload);
+    install_public_selected_slot(&payload);
     open_hidden(&payload, b"hidden", b"hidden");
     let owners = || {
         let viewing = owner().lock().unwrap();
@@ -523,6 +547,30 @@ fn account_disclosure_does_not_borrow_hidden_spending_authorization() {
     crate::export_api::authorize_account_for_test(begun.lease);
     let result = crate::vault_custody_export_finish(begun.lease);
     assert_eq!(result.status, VaultNativeStatus::Ok);
+    unsafe { crate::vault_mobile_free(result.response) };
+    assert_eq!(owners(), 1);
+}
+
+#[test]
+fn bare_hidden_identity_cannot_disclose_without_a_selected_slot() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload, b"hidden", b"hidden");
+    let owners = || {
+        let viewing = owner().lock().unwrap();
+        Arc::strong_count(&viewing.active_hidden.as_ref().unwrap().authorization)
+    };
+    assert_eq!(owners(), 1);
+    let intent = [0x79; 32];
+    // SAFETY: The public intent remains readable for this call.
+    let begun = unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    crate::export_api::authorize_account_for_test(begun.lease);
+    let result = crate::vault_custody_export_finish(begun.lease);
+    assert_eq!(result.status, VaultNativeStatus::ViewingUnavailable);
+    assert_eq!(result.response.len, 0);
+    // SAFETY: The ABI owns this result buffer and it is released exactly once.
     unsafe { crate::vault_mobile_free(result.response) };
     assert_eq!(owners(), 1);
 }

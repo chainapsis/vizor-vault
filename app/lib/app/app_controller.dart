@@ -1520,7 +1520,9 @@ class AppController extends ChangeNotifier {
       _walletContext == WalletContextKind.passphrase;
   Object get walletDisplayContextToken =>
       (walletPresentationEpoch, _walletIdentity);
-  bool get hasViewingContext => _walletContext != WalletContextKind.unavailable;
+  bool get hasViewingContext =>
+      _walletContext != WalletContextKind.unavailable &&
+      (!hasPassphraseWallet || walletDisplayIdentity != null);
   bool get canManagePassphraseWallet =>
       !busy &&
       !extraWords.cleanupUncertain &&
@@ -1542,7 +1544,7 @@ class AppController extends ChangeNotifier {
     final display = _displayIdentity;
     return !_disposed &&
             _active &&
-            hasViewingContext &&
+            _walletContext != WalletContextKind.unavailable &&
             hasLockedVault &&
             display?.epoch == walletPresentationEpoch &&
             display?.context == _walletIdentity
@@ -1558,7 +1560,7 @@ class AppController extends ChangeNotifier {
           stage == AppStage.shell &&
           hasLockedVault &&
           homeShowsPassphraseBadge
-      ? _returnVaultName
+      ? (_returnVaultName?.isNotEmpty == true ? _returnVaultName : null)
       : null;
   bool get canEditAccountAvatar =>
       !busy &&
@@ -1648,14 +1650,15 @@ class AppController extends ChangeNotifier {
                 : accountNames.value)
             .homeLabel
       : null;
-  String get homeWalletName =>
-      homeShowsPassphraseBadge ||
-          (hasHomePresentation && accountNames.value.isDefault)
-      ? walletDisplayIdentity?.name ?? ''
-      : switch (homeAccountLabel) {
-          final String value when value != ModelCopy.account0 => value,
-          _ => '',
-        };
+  String get homeWalletName {
+    if (!hasHomePresentation) return '';
+    final name = _hasRetainedHomePresentation
+        ? _homePresentationName!
+        : accountNames.value;
+    return homeShowsPassphraseBadge || name.isDefault
+        ? walletDisplayIdentity?.name ?? ''
+        : name.customLabel!;
+  }
 
   bool get homeAvatarReady =>
       hasPassphraseWallet || accountAvatars.presentationReady;
@@ -3065,8 +3068,33 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> _loadPresentationForVerifiedVault() async {
-    unawaited(_refreshWalletSummary());
     if (hasPassphraseWallet) {
+      final context = _walletIdentity;
+      if (walletDisplayIdentity == null &&
+          !await _refreshWalletDisplayIdentity(attempts: 2)) {
+        if (!_disposed && _active && context == _walletIdentity) {
+          final lease = _beginOperation(PrivateOperationKind.passphrase);
+          if (lease != null) {
+            try {
+              await _closeUnnamedHiddenContext(context);
+            } catch (_) {
+              // Failed native cleanup blocks custody below; never paint it.
+            } finally {
+              _settleOperation(lease, PrivateCloseOutcome.released);
+              _blockAfterCleanup();
+            }
+          }
+        }
+        if (!_disposed &&
+            _active &&
+            hasLockedVault &&
+            _walletContext == WalletContextKind.base) {
+          return _loadPresentationForVerifiedVault();
+        }
+        return false;
+      }
+      if (_disposed || !_active || context != _walletIdentity) return false;
+      unawaited(_refreshWalletSummary(refreshDisplay: false));
       // This account has its own native derived identity and name. Never read
       // the base profile store from this viewing session.
       _settingsNamePresentation = null;
@@ -3074,6 +3102,7 @@ class AppController extends ChangeNotifier {
       _homePresentationSettled = true;
       return true;
     }
+    unawaited(_refreshWalletSummary());
     _settingsNamePresentation = null;
     final epoch = ++_accountNameEpoch;
     _presentationRefreshEpoch = epoch;
@@ -3296,6 +3325,19 @@ class AppController extends ChangeNotifier {
           (!close && !opened && selected != WalletContextKind.base) ||
           (close && selected != WalletContextKind.base)) {
         throw const NativeFailure('invalid_passphrase_result');
+      }
+      if (selected == WalletContextKind.passphrase &&
+          walletDisplayIdentity == null &&
+          !await _refreshWalletDisplayIdentity(attempts: 2)) {
+        if (_disposed ||
+            !_active ||
+            epoch != _passphraseEpoch ||
+            identity != _walletIdentity ||
+            !_operationIsCurrent(lease)) {
+          return;
+        }
+        await _closeUnnamedHiddenContext(identity);
+        throw const NativeFailure('vault_unavailable');
       }
       if (selected != WalletContextKind.passphrase) _returnVaultName = null;
     } on NativeFailure catch (failure) {
@@ -5130,30 +5172,71 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _refreshWalletSummary() async {
+  Future<void> _closeUnnamedHiddenContext(WalletContextIdentity context) async {
+    if (_disposed || !_active || context != _walletIdentity) return;
+    try {
+      await _passphrase.close(newPrivateOperationId());
+      if (!_disposed && _active && hasPassphraseWallet) {
+        throw const NativeFailure('vault_storage');
+      }
+      _returnVaultName = null;
+      passphraseMessage = AppMessage.passphraseUnavailable;
+    } catch (_) {
+      _setupCleanupFault = true;
+      rethrow;
+    }
+  }
+
+  Future<bool> _refreshWalletDisplayIdentity({int attempts = 1}) async {
+    final epoch = walletPresentationEpoch;
+    final context = _walletIdentity;
+    bool current() =>
+        !_disposed &&
+        _active &&
+        hasLockedVault &&
+        epoch == walletPresentationEpoch &&
+        context == _walletIdentity &&
+        context.kind != WalletContextKind.unavailable;
+    Future<({String session, WalletDisplayIdentity display})> read() async {
+      final session = await WalletSelectionController.capture();
+      if (!current()) throw const NativeFailure('vault_inactive');
+      final display = await WalletDisplayIdentity.read(
+        session,
+        viewingGeneration: context.generation,
+      );
+      return (session: session, display: display);
+    }
+
+    for (var attempt = 0; attempt < attempts && current(); attempt++) {
+      try {
+        // Two bounded reads leave time for native close inside the existing
+        // 15-second public presentation deadline. Late replies cannot publish.
+        final pending = read();
+        final (:session, :display) = attempts > 1
+            ? await pending.timeout(const Duration(seconds: 5))
+            : await pending;
+        if (!current() || session != WalletSelectionController.latest) {
+          return false;
+        }
+        _displayIdentity = (epoch: epoch, context: context, value: display);
+        notifyListeners();
+        return true;
+      } catch (_) {
+        // Retry only this exact live context; no alternate title admits it.
+      }
+    }
+    return false;
+  }
+
+  Future<void> _refreshWalletSummary({bool refreshDisplay = true}) async {
     final epoch = walletPresentationEpoch;
     final context = _walletIdentity;
     final previousSession = WalletSelectionController.latest;
-    if (!hasViewingContext) return;
+    if (context.kind == WalletContextKind.unavailable) return;
+    if (refreshDisplay) await _refreshWalletDisplayIdentity();
+    if (_disposed || !_active || context != _walletIdentity) return;
     try {
       final session = await WalletSelectionController.capture();
-      try {
-        final display = await WalletDisplayIdentity.read(
-          session,
-          viewingGeneration: context.generation,
-        );
-        if (!_disposed &&
-            _active &&
-            hasLockedVault &&
-            epoch == walletPresentationEpoch &&
-            context == _walletIdentity &&
-            session == WalletSelectionController.latest) {
-          _displayIdentity = (epoch: epoch, context: context, value: display);
-          notifyListeners();
-        }
-      } catch (_) {
-        // An unavailable projection never substitutes a different account.
-      }
       final summary = await WalletSelectionController.readSummary(session);
       if (!_disposed &&
           _active &&

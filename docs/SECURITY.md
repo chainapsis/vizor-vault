@@ -1011,12 +1011,17 @@ factor. This reveal-only authorization uses the shared attempt budget and binds
 the selected account, network, generations, activation, owner and original
 deadline. Cancellation or failure shows no QR.
 The stored name is included in either account QR as informational key 21 (at
-most 64 UTF-8 bytes at a grapheme boundary); hidden contexts use a stable,
-device-secret-derived persona name with the same distribution as generated base names.
+most 64 UTF-8 bytes at a valid original grapheme boundary); if no nonempty
+prefix fits, including a first grapheme over 64 bytes, the native persona is used.
+Hidden contexts use a stable, device-secret-derived persona name with the same
+distribution as generated base names.
 Empty stored base names use their own derived persona. Neither account identity nor
 key 23 includes this label. No birthday or start height is added.
 
-QR generation still uses only the selected viewing identity and reads no seed.
+Plain account QR generation needs both the selected viewing identity and its
+selected slot's name/derivation metadata, and reads no seed. The PQ account QR
+path separately requires its existing authorized protected read to derive the
+public Quantum storage keys; this is not authority held by plain reveal.
 Credential verification releases nothing, derives nothing from slot plaintext
 and issues no protected-read grant. It may authenticate/decrypt a slot inside
 Rust solely to verify the credential, immediately zeroizing every owned
@@ -1350,7 +1355,9 @@ It does not promise that an open hidden vault is indistinguishable in those
 conditions.
 
 - The return confirmation can show the base vault's actual name. Opening a
-  hidden vault retains that name for the `Return to ...?` title
+  hidden vault retains that name in memory for the `Return to ...?` title,
+  including a base-empty persona; it never captures the hidden persona and
+  clears this return destination when the hidden context ends
   ([app_controller.dart:3188](../app/lib/app/app_controller.dart#L3188),
   [settings_screen.dart:337](../app/lib/features/settings/screens/settings_screen.dart#L337)).
 - Six Settings entries remain visible but open the same `Not available in
@@ -1364,6 +1371,11 @@ conditions.
   persona and an account-derived avatar, rather than the base vault's saved
   name or picture. The same native persona labels its account QR and all live
   context titles; a base slot with an empty stored name follows this rule too.
+  While a hidden projection is unavailable, name-bearing UI and reveal are
+  unavailable. Opening retries that exact projection once, with each read
+  bounded to five seconds inside the existing 15-second presentation deadline,
+  then closes/refuses the hidden context if it still fails; no alternate title
+  admits it.
   Only the resulting string reaches Dart, in the exact live display context:
   no profile write, preference, cache file, retained-presentation store or log
   is added. The name retires with the context. Someone who remembers a

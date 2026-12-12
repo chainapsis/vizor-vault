@@ -47,6 +47,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-crate-boundaries.py
   python3 scripts/test-verify-ios-native-vault.py
   python3 scripts/test-mobile-abi-harness.py
+  python3 scripts/test-account-export-evidence.py
   python3 scripts/test-check-native-status-table.py
   python3 scripts/check-native-status-table.py
   python3 scripts/test-check-native-refusal-names.py

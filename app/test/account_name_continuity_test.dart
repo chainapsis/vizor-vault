@@ -74,6 +74,19 @@ class _Rig {
       if (call.method == 'walletSelectionSession') {
         return {'version': 1, 'session': '0100000000000000'};
       }
+      if (call.method == 'selectedWalletDisplayIdentity') {
+        return {
+          'version': 2,
+          'shortId': 'ABCD EF01',
+          'avatar': 2,
+          'name': passphrase.selected == WalletContextKind.passphrase
+              ? 'Valiant Pioneer'
+              : 'Moonlit Envoy',
+        };
+      }
+      if (call.method == 'selectedWalletSummary') {
+        return {'version': 2, 'number': 1, 'count': 1};
+      }
       if (call.method == 'networkSwitch') {
         networkAck = Completer<Object?>();
         return networkAck!.future;
@@ -346,7 +359,8 @@ void main() {
       await r.pause(t);
       await r.resume(t);
       expect(r.nameRow(t), r.app.homeWalletName);
-      expect(r.app.signingAccountLabel, 'Account 0');
+      expect(r.app.accountNames.value.isDefault, isTrue);
+      expect(r.app.signingAccountLabel, 'Moonlit Envoy');
       expect(r.app.settingsAccountNamePresentation, isNull);
       expect(r.app.accountNameAvailable, isTrue);
       expect(r.names.loads, 1);

@@ -1,3 +1,4 @@
+import 'support/account_display_native_fake.dart';
 import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -36,6 +37,11 @@ void main() {
     avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
     passphrase = PassphraseFake();
     signer = VaultController(CustodyObservationNative());
+    installAccountDisplayNativeFake(
+      name: () => passphrase.selected == WalletContextKind.passphrase
+          ? 'Valiant Pioneer'
+          : 'Moonlit Envoy',
+    );
     app = AppController(
       signer,
       vaultService: MemoryVaultService(
@@ -66,13 +72,13 @@ void main() {
     },
   );
   test(
-    'hidden context uses default and never reads base avatar store',
+    'hidden context uses native avatar and never reads base avatar store',
     () async {
       passphrase.selected = WalletContextKind.passphrase;
       await app.refreshInventory();
       await Future<void>.delayed(Duration.zero);
       expect(avatars.loads, 0);
-      expect(app.accountAvatar, isNull);
+      expect(app.accountAvatar, AccountAvatar.profile02);
       expect(app.canEditAccountAvatar, isFalse);
     },
   );

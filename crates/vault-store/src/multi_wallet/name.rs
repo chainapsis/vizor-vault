@@ -118,13 +118,12 @@ pub(super) fn stored_wallet_name(name: &str) -> Option<&str> {
 /// The informational account QR field has a separate 64-byte wire bound.
 /// Retain an NFC prefix of complete graphemes only; never split UTF-8/ZWJ.
 pub(super) fn account_qr_name(name: &str) -> Option<&str> {
-    let end = name
-        .grapheme_indices(true)
-        .take_while(|(at, grapheme)| at + grapheme.len() <= 64)
+    name.grapheme_indices(true)
+        .map(|(at, grapheme)| at + grapheme.len())
+        .take_while(|&end| end <= 64)
+        .map(|end| &name[..end])
+        .filter(|prefix| !prefix.is_empty() && valid_contents(prefix))
         .last()
-        .map_or(0, |(at, grapheme)| at + grapheme.len());
-    let name = name[..end].trim();
-    (!name.is_empty()).then_some(name)
 }
 
 const NAME_KEY_DOMAIN: &[u8] = b"vizor-vault/hidden-account-qr-name/v1/key";
@@ -246,6 +245,22 @@ mod tests {
         assert!(is_valid_wallet_name(&long_grapheme));
         assert_eq!(long_grapheme.graphemes(true).count(), 1);
         assert_eq!(account_qr_name(&long_grapheme), None);
+    }
+
+    #[test]
+    fn account_qr_cut_never_scalar_trims_inside_an_original_grapheme() {
+        let input = "😀".repeat(15) + "\u{0D4E} x";
+        assert!(is_valid_wallet_name(&input));
+        assert_eq!(input.len(), 65);
+        assert_eq!(input.graphemes(true).count(), 17);
+        let cut = account_qr_name(&input).unwrap();
+        assert_eq!(cut, "😀".repeat(15));
+        assert!(
+            input
+                .grapheme_indices(true)
+                .any(|(index, _)| index == cut.len())
+        );
+        assert!(is_valid_wallet_name(cut));
     }
 
     #[test]
