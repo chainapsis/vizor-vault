@@ -1180,10 +1180,21 @@ account-key formats. `vault-pq` keeps its upstream cryptographic types
 private. `vault-store` and `vault-mobile` use the vault crates' own types
 for custody and signing.
 
-The account QR with Quantum storage keys spends nothing; only public keys 0 and 1
-leave. They let the wallet make the account's Quantum storage addresses and see
-every payment to them, so the Vault shows them only when the user chooses it on
-Connect Vizor Wallet, which says that Quantum storage payments are public on chain.
+The account QR with Quantum storage keys spends nothing. It carries the selected
+account export's network, account index 0, ZIP 32 seed fingerprint, canonical
+Orchard + Sapling + P2PKH UFVK and account ID, plus public keys 0 and 1 in
+information key 23 ([account encoder](../crates/vault-protocol/src/map_codec.rs#L116)).
+The keys let the wallet construct and watch addresses for those two keys;
+the UFVK still discloses the account's viewing authority. A hidden account uses
+its native session's extra word for both the account export and these public
+keys; the extra word itself is not included in the QR
+([account producer](../crates/vault-mobile/src/pq_transparent_api.rs#L280)).
+
+The Vault shows this QR only when the user chooses it on Connect Vizor Wallet,
+which says that Quantum storage payments are public on chain. The account QR
+screen already warns: "Anyone who scans this can see this vault's activity."
+([existing copy](../app/lib/core/copy/screen_copy.dart#L77),
+[account display](../app/lib/features/account/screens/account_screen.dart#L218)).
 
 An ordinary review shows only ownership it has verified. A post-quantum one cannot: no
 account data names a post-quantum key, so ownership needs the seed, and opening
@@ -1274,10 +1285,12 @@ A canonical Sapling round discloses only the required external/internal
 proving and viewing authority: it permits deriving `nk`/incoming IVK, decrypting
 incoming notes and detecting spends. It never reveals `ask` or independently
 authorizes a spend. The full DFVK was disclosed at pairing, but a Sapling round
-repeats its scoped viewing/proving disclosure on every signing response. Repeat
-the account-QR viewing warning and preserve ordinary response lifetime and
-concealment. Scope restriction does not make the disclosed key revocable or
-single-use.
+repeats its scoped viewing/proving disclosure on every signing response. The
+existing response warning is "Anyone who scans this can see this vault's Sapling
+activity." ([copy](../app/lib/core/copy/screen_copy.dart#L657),
+[response display](../app/lib/features/signing/screens/shared_request_screen.dart#L1136)).
+Preserve ordinary response lifetime and concealment. Scope restriction does not
+make the disclosed key revocable or single-use.
 
 Keep expanded keys and response fields in fixed-size zeroizing owners. Response
 models cannot clone raw key bytes or bulk-encode them. CBOR/UR buffers use
@@ -1308,9 +1321,11 @@ ticket capped at 300 seconds; Rust's confirming clock is also at most 300
 seconds and cannot extend the platform ticket. Confirmation checks all 24
 word positions in order, with five choices per position and three shared mistakes across the whole quiz. Wrong-answer feedback
 shows only the current position and remaining mistakes, without retaining the
-wrong option or an earlier answer. The third mistake ends this quiz attempt.
-**Show my words** returns to the same draft. A verified creation draft may
-transfer once; stale,
+wrong option or an earlier answer. The third mistake ends only this quiz
+attempt; it does not discard or retire the draft or invalidate its 24 recovery
+words. **Show my words** displays those same words, after which the user can
+restart the quiz from word 1 with a fresh three-mistake budget. A verified
+creation draft may transfer once; stale,
 changed or unchecked answers cannot publish custody. Background, lock/capture,
 reset and exact cancellation erase the draft; late results cannot replace a
 newer one.
