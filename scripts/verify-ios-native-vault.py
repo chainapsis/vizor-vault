@@ -120,7 +120,7 @@ SELECTED_PIN_TESTS = [
 
 SIGNING_TESTS = [
     "VaultTests/testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume()",
-    "SharedSpendTests/testPaymentRoundAcceptsAPostQuantumMemberWithoutReadingItsOutputs()",
+    "SharedSpendTests/testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN()",
     "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",
     "SharedSpendTests/testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference()",

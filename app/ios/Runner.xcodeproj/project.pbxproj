@@ -95,7 +95,7 @@
 		B5E8A0D95F5A4D1D8D602A3D /* IOSCurrentSharedPairingE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */; };
 		3119BCDBB3BD3C60EBF7D6DE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 296FE114B6694136E308B737 /* Foundation.framework */; };
 		88BD74AF2A7A04B158B9E05E /* AppFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */; };
-		F20261212000000100000005 /* ResponseLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000004 /* ResponseLimits.swift */; };
+		D28F19B95C1C4B0D9012D005 /* ResponseLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000004 /* ResponseLimits.swift */; };
 		F822E40A280C87C415E05493 /* review.json in Resources */ = {isa = PBXBuildFile; fileRef = 01FFDF511171A56F4325DDBC /* review.json */; };
 		7D5345414C00000100000022 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
 		7D5345414C00000100000023 /* VaultPhrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000023 /* VaultPhrase.swift */; };
@@ -794,7 +794,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				88BD74AF2A7A04B158B9E05E /* AppFlowUITests.swift in Sources */,
-				F20261212000000100000005 /* ResponseLimits.swift in Sources */,
+				D28F19B95C1C4B0D9012D005 /* ResponseLimits.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
