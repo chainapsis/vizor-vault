@@ -36,24 +36,12 @@ void main() {
       'Profile image could not be saved. Try again.',
     );
     expect(
-      ScreenCopy.profileImagesUnavailable,
-      'Profile images are unavailable in this vault. Close this sheet to continue.',
-    );
-    expect(
       ScreenCopy.profileImageReadFailed,
       'Your profile image could not be loaded. Try again, or close this sheet to continue.',
     );
-    expect(ScreenCopy.loadingProfileImage, 'Loading profile image');
-    expect(ShellCopy.defaultProfileImage, 'Default');
     expect(
       ShellCopy.imageUnavailableTapToRetry,
       'Image unavailable. Tap for options.',
     );
-    expect(ShellCopy.changingQRSetting, 'Changing QR setting');
-  });
-
-  test('R5 name counter keeps both visible and accessibility text', () {
-    expect(ScreenCopy.accountNameCounter(5, 20), '5/20');
-    expect(ScreenCopy.accountNameCounterSemantics(5, 20), '5 of 20 characters');
   });
 }

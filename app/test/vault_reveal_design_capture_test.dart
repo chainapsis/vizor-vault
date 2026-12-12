@@ -173,7 +173,7 @@ void main() {
             boundaryKey: boundary,
             scenario: 'reveal-$scene-guidance',
             viewport: viewport,
-            primaryControls: [ScreenCopy.readyShowMyQr],
+            primaryControls: ["I'm ready, show my QR code"],
           );
         }
         if (presentation.pending case final pending?) pending.complete();

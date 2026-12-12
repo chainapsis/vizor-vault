@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -75,14 +76,18 @@ void main() {
               openDetails: () {},
               connectionWarning: warning,
             ),
-            _ => SigningIntentReview(
-              amountZat: round.paymentOutputZat,
-              action: ScreenCopy.youSend,
-              accountName: AccountDisplayName.defaultAccount0,
-              roundReview: round,
-              detailsContent: const Text('Public details'),
-              onOpenDetails: (_) {},
-              connectionWarning: warning,
+            _ => VaultIdentityScope(
+              name: 'Vault 1',
+              shortId: null,
+              child: SigningIntentReview(
+                amountZat: round.paymentOutputZat,
+                action: ScreenCopy.youSend,
+                accountName: AccountDisplayName.defaultAccount0,
+                roundReview: round,
+                detailsContent: const Text('Public details'),
+                onOpenDetails: (_) {},
+                connectionWarning: warning,
+              ),
             ),
           };
           await tester.pumpWidget(

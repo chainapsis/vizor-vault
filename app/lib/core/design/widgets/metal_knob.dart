@@ -32,10 +32,6 @@ class MetalKnob extends StatelessWidget {
   /// The width of the ring.
   static const double stroke = 4;
 
-  /// The diameter the ring's texture was baked for: its ring is [stroke]
-  /// wide at this size.
-  static const double bakedFor = 64;
-
   /// The ring's shape, ready for the shader (red: distance from the edge,
   /// green: the shape). Baked by `tool/liquid_metal/bake_test.dart`.
   static const String ringTexture = 'assets/brand/knob_ring_metal.png';

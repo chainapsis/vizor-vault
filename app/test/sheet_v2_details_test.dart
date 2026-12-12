@@ -272,7 +272,7 @@ void main() {
         expect(find.text(voting.roundName), findsOneWidget);
         expect(find.text('${voting.snapshotHeight}'), findsOneWidget);
         expect(find.text(ScreenCopy.snapshotFromWallet), findsOneWidget);
-        expect(find.text(ScreenCopy.fromWalletApp), findsNothing);
+        expect(find.text('From Vizor Wallet'), findsNothing);
         expect(find.text(ScreenCopy.delegationDetails), findsNothing);
         expect(address(voting.hotkeyAddress), findsOneWidget);
         if (count > 1) {

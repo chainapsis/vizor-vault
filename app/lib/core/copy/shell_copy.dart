@@ -10,9 +10,7 @@ abstract final class ShellCopy {
       ? "Biometrics aren't available on this phone right now."
       : "$name isn't available for Vizor Vault right now.";
 
-  static const changingQRSetting = 'Changing QR setting';
   static const profileImage = 'Profile image';
-  static const defaultProfileImage = 'Default';
   static const imageUnavailableTapToRetry =
       'Image unavailable. Tap for options.';
 
@@ -36,7 +34,6 @@ abstract final class ShellCopy {
   static const screenshotBlockedBody =
       'Vizor Vault hides this screen from screenshots.';
   static const back = 'Back';
-  static const viewRecoveryWords = 'View secret passphrase';
   static const reviewRecoverySteps = 'Review recovery steps';
   static const changePasscode = 'Change PIN or password';
   static const walletRemoved = 'Vault removed';
@@ -46,7 +43,6 @@ abstract final class ShellCopy {
       'This phone holds up to 5 vaults. Remove one first.';
   static const checkAgain = 'Check again';
   static const details = 'Details';
-  static const createWallet = 'Create wallet';
   static const checkThisWallet = 'Check this vault';
   static const checkThisWalletBeforeContinuing =
       'Check this vault before continuing.';
@@ -62,9 +58,6 @@ abstract final class ShellCopy {
   static const cellular = 'Cellular';
   static const turnOnAirplaneModeBeforeSigning =
       'Turn on Airplane Mode before signing.';
-  static const turnOffWiFiBeforeSigning = 'Turn off Wi-Fi before signing.';
-  static const turnOffBluetoothBeforeSigning =
-      'Turn off Bluetooth before signing.';
 
   static const account = 'Account';
   static const name = 'Name';
@@ -73,10 +66,7 @@ abstract final class ShellCopy {
   static const protection = 'Protection';
   static const checkSettingAgain = 'Check setting again';
   static const closePassphraseWallet = 'Open with extra word';
-  static const openAPassphraseWallet = 'Open with extra word';
   static const unavailable = 'Unavailable';
-  static const physicallyChecked = 'Physically checked';
-  static const checkedByTheApp = 'Checked by the app';
   static String supportCode(String code) => 'Code: $code';
   static String diagnostic(String phase, String reason) =>
       'Diagnostic: $phase / $reason';
