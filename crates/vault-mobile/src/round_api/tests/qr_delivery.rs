@@ -369,6 +369,24 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
             assert_eq!(metadata.status, VaultNativeStatus::Ok);
             let value: Value = serde_json::from_slice(json.bytes()).unwrap();
             assert_eq!(value["operationId"], projected["operation_id"]);
+            assert_eq!(value["roundIndex"], expected.round_index);
+            assert_eq!(
+                value["roundDigest"],
+                hex::encode(expected.round_digest.as_bytes())
+            );
+            assert_eq!(value["aggregateReviewHash"], projected["review_binding"]);
+            assert_eq!(
+                value["acceptedPrefixDigest"],
+                projected["projected_prefix_digest"]
+            );
+            assert_eq!(
+                value["canonicalBytes"],
+                projected["projected_response_geometry"]["canonical_bytes"]
+            );
+            assert_eq!(
+                value["frameCount"],
+                projected["projected_response_geometry"]["fragment_count"]
+            );
             let count = value["frameCount"].as_u64().unwrap() as u32;
             let coarse = value["coarserFrameCounts"].as_array().unwrap();
             let repair = value["repairFrameCount"].as_u64().unwrap() as u32;
@@ -397,6 +415,11 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                 assert_eq!(result.status, VaultNativeStatus::Ok);
                 assert_eq!(result.index, index);
                 assert_eq!(result.frame_count, expected_count);
+                assert!((21..=crate::display::MAX_SIDE as u32).contains(&result.side));
+                assert_eq!(result.side % 4, 1);
+                if index < count || (repair > 0 && index == total - 1) {
+                    assert!(u64::from(result.side) <= value["maxSide"].as_u64().unwrap());
+                }
                 assert_eq!(
                     modules.bytes().len(),
                     result.side as usize * result.side as usize
