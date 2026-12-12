@@ -399,7 +399,10 @@ proof, cleanup and lifecycle protection. No correct slot before answering,
 dictionary index, root, native token or read grant reaches Dart.
 
 Keep one route-local disposable choice owner and selected ordinal, clear them
-before advance/cancel/hide, and dispose late replies. No history, restoration,
+before advance/cancel/hide, and dispose late replies. On a wrong answer,
+immediately dispose the choices and clear the selected ordinal. Feedback shows
+only the current position and remaining mistakes; it retains no wrong option
+or earlier answer. No history, restoration,
 word-derived identifiers, clipboard or diagnostic words/hashes. Dropping Dart,
 layout, semantics or transport references is not erasure. Android options have
 ordinal-only accessibility; iOS keeps the native word-title label without an
@@ -1300,11 +1303,10 @@ on every load; never persist it plaintext.
 Creation, restoration and backup confirmation keep one opaque native draft with
 no input countdown. Final Protect/restore creates an authoritative platform
 ticket capped at 300 seconds; Rust's confirming clock is also at most 300
-seconds and cannot extend the platform ticket. Confirmation checks three
-distinct random word positions. Rust allows three attempts: failures one and
-two replace positions with a set disjoint from the immediately previous set;
-the third erases and retires the draft. Compare all answers with fixed work and
-no per-position result. A verified creation draft may transfer once; stale,
+seconds and cannot extend the platform ticket. Confirmation checks all 24 word positions in order, with five choices per
+position and three shared mistakes across the whole quiz. Wrong-answer feedback
+shows only the current position and remaining mistakes, without retaining the
+wrong option or an earlier answer. The third mistake erases and retires the draft. A verified creation draft may transfer once; stale,
 changed or unchecked answers cannot publish custody. Background, lock/capture,
 reset and exact cancellation erase the draft; late results cannot replace a
 newer one.
