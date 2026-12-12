@@ -3,9 +3,7 @@ import LocalAuthentication
 import Security
 import UIKit
 import Vision
-#if VAULT_NATIVE_POLISH_CAPTURE
 import Flutter
-#endif
 @testable import Runner
 
 private final class PINStatusBarTestPresenter: UIViewController {
@@ -3515,6 +3513,92 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(ended, [UIBackgroundTaskIdentifier(rawValue: 42)],
       "A late drain must not end the expired task again")
     bridge.didBecomeActive()
+  }
+
+  func testExpiredUserLockRequiresAnExplicitRetryAfterForegroundAndBackground() {
+    checkUserLockRetryPolicy(lifecycleFirst: false)
+  }
+
+  func testUserLockOverridesAnAlreadyQueuedLifecycleRetry() {
+    checkUserLockRetryPolicy(lifecycleFirst: true)
+  }
+
+  private func checkUserLockRetryPolicy(lifecycleFirst: Bool) {
+    let admission = IOSRustAdmission()
+    let state = NSLock()
+    var now: TimeInterval = 100
+    let coordinator = IOSVaultCoordinator(admission: admission, now: {
+      state.lock(); defer { state.unlock() }; return now
+    })
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain {
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    let blocked = expectation(description: "executor queue held before its real Rust step")
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    onMain { bridge.testEnqueueRustWork {
+      blocked.fulfill()
+      _ = release.wait(timeout: .now() + 3)
+    } }
+    wait(for: [blocked], timeout: 1)
+    var backgroundAttempts = 0
+    bridge.testMultiWalletBackgroundLock = { backgroundAttempts += 1 }
+    let failed = expectation(description: "user Lock reports its exact expired receipt")
+    var first: Any?
+    onMain {
+      if lifecycleFirst {
+        bridge.resetSensitiveState()
+        bridge.didBecomeActive()
+      }
+      messenger.call("lockVaultWallet", arguments: ["version": 1]) { first = $0; failed.fulfill() }
+      if !lifecycleFirst { bridge.didBecomeActive() }
+      state.lock(); now = 221; state.unlock()
+    }
+    release.signal()
+    wait(for: [failed], timeout: 2)
+    func drain() {
+      let drained = expectation(description: "all previously queued Rust work replied")
+      onMain { bridge.testEnqueueRustWork { DispatchQueue.main.async { drained.fulfill() } } }
+      wait(for: [drained], timeout: 2)
+    }
+    drain()
+    onMain {
+      XCTAssertEqual((first as? FlutterError)?.code, "vault_busy")
+      XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
+      bridge.didBecomeActive()
+      bridge.resetSensitiveState()
+    }
+    drain()
+    onMain {
+      XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending,
+        "Foreground and background cannot retry the failed user request")
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault)
+      XCTAssertEqual(backgroundAttempts, lifecycleFirst ? 1 : 0,
+        "A user request takes precedence over the queued lifecycle request")
+    }
+    let retried = expectation(description: "a fresh user request completes Lock")
+    var second: Any?
+    onMain {
+      bridge.didBecomeActive()
+      messenger.call("lockVaultWallet", arguments: ["version": 1]) { second = $0; retried.fulfill() }
+    }
+    wait(for: [retried], timeout: 2)
+    onMain {
+      XCTAssertEqual((second as? [String: Any])?["status"] as? String, "locked")
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+      bridge.resetSensitiveState()
+    }
+    drain()
+    onMain {
+      XCTAssertEqual(backgroundAttempts, lifecycleFirst ? 2 : 1,
+        "A completed user Lock cannot suppress a later lifecycle Lock")
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+    }
   }
 
   func testForegroundCannotAdmitMultiWalletWorkUntilBackgroundLockDrains() {

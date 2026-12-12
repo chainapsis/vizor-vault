@@ -97,4 +97,21 @@ class MainActivityFaultedLockRoutingTest {
         assertEquals(0, steps)
         assertTrue(vault.hasCleanupFault)
     }
+
+    @Test fun aBusyUserLockWithoutAPendingAttemptCannotSuppressTheNextAutoLock() {
+        // Use a fresh scripted Rust owner; the installed real channel still
+        // resolves this field through its session boundary.
+        driver = TestSessionDriver().also { it.lockStep = { steps++; true } }
+        activity.sessionSelection = driver.selection()
+        assertFalse(vault.hasCleanupFault)
+        val unregistered = AndroidVaultStorageGate.process.reserveOwner()
+        try {
+            assertEquals(listOf("vault_busy"), lock())
+            assertEquals(0, steps)
+            assertFalse(activity.sessionSelection.isDraining())
+        } finally { unregistered.close() }
+        exerciseProductionAutoLockDelivery(activity)
+        assertEquals(1, steps)
+        activity.sessionSelection.requireAdmission()
+    }
 }
