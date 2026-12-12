@@ -101,6 +101,23 @@ fn identity(f: &fixtures::Fixture) -> VaultProcessViewingIdentity {
 }
 
 #[test]
+fn member_review_payload_keeps_its_initial_allocation_for_multiple_members() {
+    let f = &recoverable::FIXTURES[3];
+    let identity = identity(f);
+    let request = request(f);
+    let prepared = identity
+        .prepare_signing_round_zero(
+            SpendPolicy::provisional(request.network()),
+            request,
+            limits(),
+        )
+        .unwrap();
+    assert_eq!(prepared.member_reviews().len(), 2);
+    let payload = prepared.encode_member_review_payload().unwrap();
+    assert_eq!(&payload[..9], b"SRVW\x02\x00\x00\x00\x02");
+}
+
+#[test]
 fn voting_round_prepares_original_raw_sdk_pczt_mapping() {
     for f in &fixtures::FIXTURES {
         let identity = identity(f);

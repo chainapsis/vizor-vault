@@ -682,9 +682,9 @@ impl VaultDraft {
     }
 
     fn quiz_random_sample() -> Result<u16, VaultError> {
-        let mut bytes = [0; 2];
-        getrandom::fill(&mut bytes).map_err(|_| VaultError::EntropyUnavailable)?;
-        Ok(u16::from_be_bytes(bytes))
+        let mut bytes = Zeroizing::new([0; 2]);
+        getrandom::fill(&mut *bytes).map_err(|_| VaultError::EntropyUnavailable)?;
+        Ok(u16::from_be_bytes(*bytes))
     }
 
     pub fn prepare_restored_storage(&self) -> Result<VaultMaterial, VaultError> {
