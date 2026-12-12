@@ -55,13 +55,18 @@ class PqTransparentReview extends StatelessWidget {
   /// Opens Transaction details, which names the vault and the network.
   final VoidCallback? onOpenDetails;
 
-  String _kind(NativePqTransparentOutput output) => switch (output.kind) {
-    NativePqTransparentOutputKind.quantumSafe => ScreenCopy.quantumStorage,
-    NativePqTransparentOutputKind.transparent => ScreenCopy.transparentAddress,
-    NativePqTransparentOutputKind.shielded => ScreenCopy.shieldedYours,
-    NativePqTransparentOutputKind.transparentChange =>
-      ScreenCopy.transparentYours,
-  };
+  String _kind(NativePqTransparentOutput output) =>
+      output.role == PqOutputRole.ownAddressPayment
+      ? ScreenCopy.paymentToOwnAddress
+      : switch (output.kind) {
+          NativePqTransparentOutputKind.quantumSafe =>
+            ScreenCopy.quantumStorage,
+          NativePqTransparentOutputKind.transparent =>
+            ScreenCopy.transparentAddress,
+          NativePqTransparentOutputKind.shielded => ScreenCopy.shieldedYours,
+          NativePqTransparentOutputKind.transparentChange =>
+            ScreenCopy.transparentYours,
+        };
 
   String get _note => switch (review.action) {
     PqReviewAction.send => ScreenCopy.quantumStoragePaymentNote,
@@ -111,8 +116,8 @@ class PqTransparentReview extends StatelessWidget {
                   : DetailRow(
                       label: switch (output.role) {
                         PqOutputRole.recipient => ScreenCopy.toRecipient,
-                        PqOutputRole.claimedChange =>
-                          ScreenCopy.backToQuantumStorage,
+                        PqOutputRole.ownAddressPayment =>
+                          ScreenCopy.toOwnAddress,
                         PqOutputRole.verifiedReturn => ScreenCopy.backToYou,
                       },
                       value: formatZat(output.amountZat),
@@ -147,14 +152,10 @@ class PqTransparentReview extends StatelessWidget {
         // Signing proves only the Quantum storage outputs claimed as this
         // vault's; an external Quantum storage recipient is not checked.
         if (review.outputs.any(
-          (output) => output.role == PqOutputRole.claimedChange,
+          (output) => output.role == PqOutputRole.ownAddressPayment,
         )) ...[
           sectionGap,
-          Note(
-            review.action != PqReviewAction.send
-                ? ScreenCopy.quantumStorageCheckedAtSigning
-                : ScreenCopy.quantumStorageChangeCheckedAtSigning,
-          ),
+          const Note(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
         ],
       ],
       details: onOpenDetails == null

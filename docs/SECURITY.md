@@ -1144,24 +1144,28 @@ the seed before the review would mean authenticating twice. Instead:
   origins of other seeds or derivation ZIPs, as ZIP 374 asks. An origin of any seed
   whose coin type is not the PCZT's is still refused. Every output is shown
   with its full address and amount, claimed or not; none is hidden or summed
-  into change. A claimed one is labeled as returning to the account, never as
-  verified.
+  into change. An output claiming this account's external (scope 0) key is
+  labeled "Payment to your own address" and counts in the total leaving, even
+  after signing proves the key. Ownership alone does not prove an internal
+  return. Vault currently admits and re-derives only scope 0; it cannot prove a
+  scope-1 origin and does not treat any post-quantum output as a verified return.
 - A transparent output needs no claim. If it carries the path of its key, review
   proves it from the account's public key, or refuses the request. It may then be
   labeled as verified. Without a path it is a recipient.
-- An output that returns to the account says so and no more. A proven transparent
-  output is shown as the account's own ("Transparent · yours", "Back to you") whether
-  its path is an external receiving address or a change address. A post-quantum
-  output that claims one of the account's keys is shown as going back to its
-  Quantum storage. The review does not name the scope or key an output pays. It
-  shows the full address, as for any output, and warns when a returning transparent
-  output's index is unusually high.
-- The approved review hash commits to the whole request, spend kind, input
-  value, fee, expiry and each output's kind, ownership claim, value and
-  address. From those facts `vault-pq` derives each role, the action (send,
-  move in, move out or shield), the outputs and amount in the headline,
-  recipient count, value kept and total leaving. None of these labels or
-  totals can be supplied independently by the host.
+- A proven transparent output is shown as the account's own ("Transparent ·
+  yours", "Back to you") whether its path is an external receiving address or
+  a change address. Proven transparent and shielded returns count as kept.
+  An own-address post-quantum payment counts as a recipient and in the payment
+  headline; a move-in remains a move-in and includes that payment in its
+  headline. The full address is shown for every output. Review warns when a
+  returning transparent output's index is unusually high.
+- The version 2 approved review hash commits to the whole request, spend kind,
+  input value, fee, expiry, each output's kind, role, value and address, and the
+  derived action, headline amount, recipient count, value kept and total
+  leaving. `vault-pq` derives these facts; the host cannot supply them
+  independently. Total leaving is the input value less proven returns, so
+  own-address post-quantum payments and the fee both count. A review approved
+  under the previous own-key accounting policy cannot authorize signing.
 - Signing, after authentication, repeats every check, requires the same hash,
   and re-derives the key of every spent post-quantum coin and of every claimed
   output. One false claim refuses the request before any signature exists, with

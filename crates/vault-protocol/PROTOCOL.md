@@ -433,11 +433,21 @@ A move-in is also refused for:
 
 A key origin claims that the account owns the coin or output it is on. Signing
 also re-derives each claimed key and refuses if one does not own what it is on.
-Every output is reviewed with its address and amount, and a claimed or proven one
-as staying in the account; see
-[why](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing). A
-post-quantum or shielded output is shown as the unified address of its one receiver.
-The fee is the spent value less every output.
+Every output is reviewed with its address and amount. An output claiming this
+account's external (scope 0) post-quantum key is a payment to your own address,
+not change or a verified return. It counts as a recipient and in total leaving;
+proven transparent and shielded returns count as kept. Total leaving is spent
+value less those proven returns, including own-address post-quantum payments and
+the fee. The fee itself remains spent value less every output. Move-in remains
+its own action and shows the own-address payment in its headline.
+
+Vault currently admits only account 0 / scope 0 origins and re-derives only
+external post-quantum keys. A request can encode a scope-1 origin, but Vault
+refuses it for this account under ZIP 333; no scope-1 return is proven or
+supported. See [why](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+A post-quantum or shielded output is shown as the unified address of its one receiver.
+The version 2 review hash binds these derived roles, action and totals as well as
+the request, so an approval under the previous own-key accounting cannot be reused.
 
 ### Refused message types
 
