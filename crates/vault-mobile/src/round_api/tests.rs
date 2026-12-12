@@ -25,6 +25,9 @@ mod batch_contract;
 #[path = "tests/voting_contract.rs"]
 mod voting_contract;
 
+#[path = "tests/qr_delivery.rs"]
+mod qr_delivery;
+
 fn limits() -> SigningRoundLimits {
     SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
 }
