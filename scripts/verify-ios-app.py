@@ -104,9 +104,21 @@ BASIC_CHECKPOINTS = [
 
 
 def verify_basic_recovery_gate(gate):
-    if not isinstance(gate, dict) or set(gate) != {"schema", "checkpoints", "addresses", "authenticationEvents"} or \
+    if not isinstance(gate, dict) or set(gate) != {"schema", "checkpoints", "addresses", "authenticationEvents", "processes"} or \
             gate["schema"] != "vault.ios-basic-recovery-gate.v1" or gate["authenticationEvents"] != []:
         raise RuntimeError("Invalid current-store BasicRecovery evidence or legacy authentication ledger")
+    processes = gate["processes"]
+    endings = ("initialRestore", "removed", "faultBackground", "coldFault")
+    if not isinstance(processes, list) or len(processes) != len(endings):
+        raise RuntimeError("Missing BasicRecovery process evidence")
+    for record, step in zip(processes, endings):
+        counts = {"captures": 0, "sharedSpendEvents": 0, "sharedSpendCameraStops": 0,
+                  "sharedSpendRenderEvents": 0, "authenticationEvents": 0,
+                  "nativeAdditions": int(step == "initialRestore")}
+        if not isinstance(record, dict) or set(record) != set(counts) | {"step", "signedResponse"} or \
+                record["step"] != step or record["signedResponse"] is not False or \
+                any(type(record[k]) is not int or record[k] != v for k, v in counts.items()):
+            raise RuntimeError(f"Unexpected signing, authentication or creation evidence at {step}")
     checkpoints = gate["checkpoints"]
     keys = {"step", "protectedReads", "readDelta", "attemptFailures", "rootSha256",
             "documentSha256", "documentBytes", "documentInode", "nativeIdle",

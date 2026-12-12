@@ -40,7 +40,31 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
                                          2 if step == "faultBackground" else 0,
             })
         return {"schema": "vault.ios-basic-recovery-gate.v1", "checkpoints": checkpoints,
-                "addresses": addresses, "authenticationEvents": []}
+                "addresses": addresses, "authenticationEvents": [],
+                "processes": [{"step": step, "nativeAdditions": int(step == "initialRestore"),
+                               "captures": 0, "sharedSpendEvents": 0, "sharedSpendCameraStops": 0,
+                               "sharedSpendRenderEvents": 0, "authenticationEvents": 0,
+                               "signedResponse": False}
+                              for step in ("initialRestore", "removed", "faultBackground", "coldFault")]}
+
+    def test_clean_final_process_cannot_erase_earlier_signing_or_creation(self):
+        evidence = {"schema": "vault.ios-app-review.v1", "captures": [], "addressCaptures": [],
+                    "sharedSpendEvents": [], "sharedSpendCameraStops": [], "sharedSpendRenderEvents": [],
+                    "authenticationEvents": [], "nativeCreations": 1, "protectedReads": 1,
+                    "corruptFixtureReads": 0, "postFaultCustody": {}, "cameraAuthorization": 3,
+                    "retirementReceipts": [], "retirementEmptyObservations": []}
+        M["verify_native_evidence"](evidence, self.gate())
+        for index in range(4):
+            self.assert_rejected(lambda gate: gate["processes"].pop(index))
+            for key in ("captures", "sharedSpendEvents", "sharedSpendCameraStops",
+                        "sharedSpendRenderEvents", "authenticationEvents", "nativeAdditions", "signedResponse"):
+                gate = self.gate()
+                gate["processes"][index][key] = True if key == "signedResponse" else 1 + gate["processes"][index][key]
+                with self.subTest(index=index, key=key), self.assertRaises(RuntimeError):
+                    M["verify_native_evidence"](evidence, gate)
+        self.assert_rejected(lambda gate: gate["processes"][0].update(nativeAdditions=0))
+        self.assert_rejected(lambda gate: gate["processes"][1].update(captures=False))
+        self.assert_rejected(lambda gate: gate["processes"].reverse())
 
     def test_exact_current_flow_is_accepted(self):
         M["verify_basic_recovery_gate"](self.gate())

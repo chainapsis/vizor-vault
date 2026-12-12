@@ -969,6 +969,9 @@ final class AppFlowUITests: XCTestCase {
       app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_RUN_ID"] = runId
       app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"] = nonce
     }
+    if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") {
+      app.launchArguments.append("--vault-basic-recovery-e2e")
+    }
     if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") ||
        name.contains("testAccountRevealCancelBeforeCredentialKeepsQrHiddenUntilFreshApproval") ||
        name.contains("testAccountNameAndQrPresentationLifetime") ||
@@ -5276,6 +5279,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("vault-welcome.png")
     restoreFixture(captureDesign: true)
     if !includeExpandedSigning {
+      basicRecoveryCheckpoint("initialRestore")
       app.terminate()
       app.launchArguments = [
         "--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-basic-recovery-e2e",

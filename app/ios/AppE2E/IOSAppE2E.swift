@@ -30,6 +30,7 @@ private enum IOSBasicRecoveryGate {
     .appendingPathComponent("vault-basic-recovery-gate.json")
   private static var checkpoints: [[String: Any]] = []
   private static var addresses: [[String: Any]] = []
+  private static var processes: [[String: Any]] = []
   private static var readBaseline = 0
   private static var runtime: (() -> IOSAppE2ERuntimeSnapshot)?
   private static var addressSnapshot: (() -> [[String: Any]])?
@@ -48,19 +49,21 @@ private enum IOSBasicRecoveryGate {
     precondition(IOSAppE2E.welcomeFlow && iosPresentationE2EEnabled)
     self.keychain = keychain; self.runtime = runtime
     addressSnapshot = addresses; authenticationSnapshot = authentication
-    if iosPresentationE2EResuming, FileManager.default.fileExists(atPath: location.path) {
+    if iosPresentationE2EResuming {
       let bytes = try! Data(contentsOf: location)
       precondition(bytes.count <= 64 * 1024)
       let saved = try! JSONSerialization.jsonObject(with: bytes) as! [String: Any]
-      precondition(Set(saved.keys) == ["schema", "checkpoints", "addresses", "authenticationEvents"])
+      precondition(Set(saved.keys) == ["schema", "checkpoints", "addresses", "authenticationEvents", "processes"])
       precondition(saved["schema"] as? String == "vault.ios-basic-recovery-gate.v1")
+      processes = saved["processes"] as! [[String: Any]]
+      precondition(!processes.isEmpty)
       checkpoints = saved["checkpoints"] as! [[String: Any]]
       self.addresses = saved["addresses"] as! [[String: Any]]
       precondition((saved["authenticationEvents"] as! [[String: Any]]).isEmpty)
     } else {
       precondition(!FileManager.default.fileExists(atPath: location.path))
     }
-    for step in steps {
+    for step in ["initialRestore"] + steps {
       CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
         iosBasicRecoveryGateCallback, (prefix + step) as CFString, nil, .deliverImmediately)
     }
@@ -154,7 +157,12 @@ private enum IOSBasicRecoveryGate {
   static func receive(_ request: String) {
     precondition(enabled && Thread.isMainThread && checkpoints.count < steps.count)
     let step = String(request.dropFirst(prefix.count))
-    precondition(step == steps[checkpoints.count])
+    if step == "initialRestore" {
+      precondition(iosPresentationE2EFresh && processes.isEmpty && checkpoints.isEmpty)
+      save(request, step: step)
+      return
+    }
+    precondition(iosPresentationE2EResuming && step == steps[checkpoints.count])
     guard let keychain, var root = keychain.fixtureSnapshot() else { preconditionFailure("Missing synthetic Root64") }
     defer { root.resetBytes(in: 0..<root.count) }
     precondition(root.count == 64 && authenticationSnapshot?().isEmpty == true)
@@ -170,8 +178,16 @@ private enum IOSBasicRecoveryGate {
       "faultCoverObservations": faultCoverObservations,
       "faultOffset": checkpoints.contains(where: { $0["step"] as? String == "faultInjected" }) || step == "faultInjected" ? 12 : NSNull()])
     readBaseline = currentReads
+    save(request, step: step)
+  }
+
+  private static func save(_ request: String, step: String) {
+    if ["initialRestore", "removed", "faultBackground", "coldFault"].contains(step) {
+      processes.append(IOSAppE2E.basicProcessEvidence(endingAt: step))
+    }
     let object: [String: Any] = ["schema": "vault.ios-basic-recovery-gate.v1",
-      "checkpoints": checkpoints, "addresses": addresses, "authenticationEvents": authenticationSnapshot!()]
+      "checkpoints": checkpoints, "addresses": addresses, "processes": processes,
+      "authenticationEvents": authenticationSnapshot!()]
     let bytes = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     precondition(bytes.count <= 64 * 1024)
     try! bytes.write(to: location, options: .atomic)
@@ -3892,6 +3908,15 @@ enum IOSAppE2E {
   static let keychain = IOSAppE2EKeychain()
   private static var captures: [[String: Any]] = []
   private static var addressCaptures: [[String: Any]] = []
+  fileprivate static func basicProcessEvidence(endingAt step: String) -> [String: Any] {
+    precondition(IOSBasicRecoveryGate.enabled && Thread.isMainThread)
+    return ["step": step, "captures": captures.count, "sharedSpendEvents": sharedSpendEvents.count,
+      "sharedSpendCameraStops": sharedSpendCameraStops.count,
+      "sharedSpendRenderEvents": sharedSpendRenderEvents.count,
+      "authenticationEvents": authenticationEvents.count, "nativeAdditions": keychain.processAdditions,
+      "signedResponse": FileManager.default.fileExists(atPath: signedResponse.path)]
+  }
+
   private static var sharedSpendEvents: [[String: Any]] = []
   private static var sharedSpendCameraStops: [[String: Any]] = []
   private static var sharedSpendRenderEvents: [[String: Any]] = []
@@ -5419,6 +5444,8 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     set { attributesByAccount[selectedAccount] = newValue }
   }
   private var creationCount = 0
+  private var resumedCreations = 0
+  var processAdditions: Int { creations - resumedCreations }
   private var readCount = 0
   private var corruptReadCount = 0
   private var removalCount = 0
@@ -5450,6 +5477,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     }
     installPersistedPublicRecord(bytes)
     creationCount = 1
+    resumedCreations = creationCount
   }
 
   private func installPersistedPublicRecord(_ bytes: Data) {
