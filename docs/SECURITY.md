@@ -1542,8 +1542,9 @@ rows are not carried over. Native admission and delivery recheck exact
 selection, context and foreground.
 Flutter may submit only the network-detected and ignored kinds with its
 session; native code originates critical-action events. Unknown observations
-are never inferred. Network detection uses only observations made while the
-app is active on Home with an open viewing session. While an extra-word
+are never inferred. While the app is active on Home with an open viewing
+session, the log evaluates the latest available connection observation. That
+observation may have been collected on another screen. While an extra-word
 vault is open, one or more new detections for the standard vault trigger
 one deferred log request at the next eligible observation on the standard
 vault's Home in the same session. Lock, a new session or process exit
