@@ -1774,22 +1774,43 @@ final class SharedSpendTests: XCTestCase {
         var reviewRoundIndex = 0
         var deliverReview: (() -> Void)?
         var clock: TimeInterval = 100
+        var protectedCalls = 0
+        var acknowledgedTokens: [VaultNativeToken] = []
+        var reviewedTokens: [VaultNativeToken] = []
+        var cancelledRounds: [VaultNativeToken] = []
+        func cancelReplacementRound(_ token: VaultNativeToken) -> UInt32 {
+          cancelledRounds.append(token)
+          return 0
+        }
         let gate = IOSVaultStorageGate()
         let owner = try! gate.reserveOwner()
         let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           now: { clock }, foreground: { true },
-          acknowledge: { _, completion in acknowledgement = completion },
-          review: { _, _, _, completion in
+          acknowledge: { token, completion in acknowledgedTokens.append(token); acknowledgement = completion },
+          review: { token, _, storage, completion in
+            reviewedTokens.append(token)
+            XCTAssertTrue(storage === owner)
             let review = self.roundReview(operationId: reviewOperationId, roundIndex: reviewRoundIndex)
             deliverReview = { completion(.success(review)) }
           },
-          finish: { _, _, _, _, _, admit, completion in admit();
+          finish: { token, binding, _, storage, _, admit, completion in
+            XCTAssertTrue(IOSSharedSpendBytes.sameToken(token, self.roundReviewed(12).review))
+            XCTAssertEqual(IOSSharedSpendBytes.hex(binding), self.roundReview(
+              operationId: String(repeating: "ab", count: 32), roundIndex: 0).bindingHex)
+            XCTAssertTrue(storage === owner)
+            protectedCalls += 1; admit();
             completion(.success(self.roundReplay(12).response))
           },
-          redisplay: { _, _, _, _, completion in
+          redisplay: { response, _, storage, _, completion in
+            XCTAssertTrue(IOSSharedSpendBytes.sameToken(response.display, self.roundReplay(12).response.display))
+            XCTAssertTrue(IOSSharedSpendBytes.sameToken(response.acknowledgement, self.roundReplay(12).response.acknowledgement))
+            XCTAssertTrue(storage === owner)
             completion(.success(self.roundFrames(roundIndex: 0)))
           },
-          frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          frame: { _, _, _, _, _, _, done in XCTFail("A stale owner reached native frame work"); done(.failure(.unavailable)) },
+          cancelIntake: { _ in XCTFail("A reviewed replacement must use terminal cleanup"); return 9 },
+          concealRequest: { _ in XCTFail("Terminal cleanup must use the replacement token"); return 9 },
+          terminalCancel: { cancelReplacementRound($0) },
           clearCamera: { _ in },
           makeAlias: {
             defer { alias += 1 }
@@ -1863,6 +1884,41 @@ final class SharedSpendTests: XCTestCase {
           ((replacement?["review"] as? [String: Any])?["round_index"] as? NSNumber)?.intValue,
           0
         )
+        XCTAssertEqual(acknowledgedTokens.count, 2)
+        for (token, expected) in zip(acknowledgedTokens, [roundHidden(11).hidden, roundHidden(21).hidden]) {
+          XCTAssertTrue(IOSSharedSpendBytes.sameToken(token, expected))
+        }
+        XCTAssertEqual(reviewedTokens.count, 2)
+        for (token, expected) in zip(reviewedTokens, [roundReviewed(12).review, roundReviewed(22).review]) {
+          XCTAssertTrue(IOSSharedSpendBytes.sameToken(token, expected))
+        }
+        let replacementId = replacement!["ownerId"] as! String
+        var staleClose: [String: Any]?
+        coordinator.terminate(id: id) { staleClose = try? $0.get() }
+        XCTAssertEqual(staleClose?["id"] as? String, id)
+        XCTAssertEqual(staleClose?["status"] as? String, "absent")
+        XCTAssertTrue(cancelledRounds.isEmpty)
+        XCTAssertTrue(owner.isCurrent)
+        var staleFrame: IOSVaultFailure?
+        coordinator.frame(id: id, displayId: signed!["displayId"] as! String, index: 0) {
+          staleFrame = $0.failure
+        }
+        XCTAssertEqual(staleFrame, .native)
+        XCTAssertEqual(protectedCalls, 1)
+        var closed: [String: Any]?
+        coordinator.terminate(id: replacementId) { closed = try? $0.get() }
+        XCTAssertEqual(closed?["id"] as? String, replacementId)
+        XCTAssertEqual(closed?["status"] as? String, "closed")
+        XCTAssertEqual(cancelledRounds.count, 1)
+        XCTAssertTrue(cancelledRounds.first.map {
+          IOSSharedSpendBytes.sameToken($0, roundReviewed(22, outcome: 3).terminal_cancel)
+        } == true)
+        XCTAssertFalse(cancelledRounds.first.map {
+          IOSSharedSpendBytes.sameToken($0, roundReviewed(12).terminal_cancel)
+        } == true)
+        XCTAssertFalse(coordinator.hasOwner)
+        XCTAssertFalse(owner.isCurrent)
+        XCTAssertFalse(coordinator.hasCleanupFault)
       }
     }
   }
