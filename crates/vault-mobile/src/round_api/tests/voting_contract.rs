@@ -3,9 +3,28 @@ use crate::test_governance::{fixtures, recoverable};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+thread_local! {
+    static REVIEW_BUFFER_COUNTS: std::cell::Cell<(usize, usize)> = const {
+        std::cell::Cell::new((0, 0))
+    };
+}
+
+fn observed_custody_review(token: VaultNativeToken) -> crate::VaultRoundReviewResult {
+    let result = crate::vault_custody_round_review(token);
+    // Count returned allocations independently of guard adoption, with no assertion here.
+    if !result.review_json.data.is_null() && result.review_json.len > 0 {
+        REVIEW_BUFFER_COUNTS.with(|counts| {
+            let (allocations, frees) = counts.get();
+            counts.set((allocations + 1, frees));
+        });
+    }
+    result
+}
+
 struct PublicReviewBuffer(crate::VaultMobileBuffer);
 impl Drop for PublicReviewBuffer {
     fn drop(&mut self) {
+        let allocated = !self.0.data.is_null() && self.0.len > 0;
         // SAFETY: This guard owns the unmodified allocation returned by the ABI.
         unsafe {
             crate::vault_mobile_free(std::mem::replace(
@@ -16,10 +35,26 @@ impl Drop for PublicReviewBuffer {
                 },
             ));
         }
+        if allocated {
+            REVIEW_BUFFER_COUNTS.with(|counts| {
+                let (allocations, frees) = counts.get();
+                counts.set((allocations, frees + 1));
+            });
+        }
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ReviewMismatch {
+    Handle,
+    Binding,
+}
+
 fn capture_voting(index: usize) -> Value {
+    capture_voting_with_mismatch(index, None)
+}
+
+fn capture_voting_with_mismatch(index: usize, mismatch: Option<ReviewMismatch>) -> Value {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let source = &recoverable::FIXTURES[index];
@@ -78,14 +113,19 @@ fn capture_voting(index: usize) -> Value {
     assert_eq!(outcome.status, VaultNativeStatus::Ok);
     assert_eq!(outcome.outcome, 1);
     let snapshot = review(&RoundReviewHandle::from_token(outcome.review.clone())).unwrap();
-    let native = crate::vault_custody_round_review(outcome.review.clone());
+    let mut native = observed_custody_review(outcome.review.clone());
+    let buffer = PublicReviewBuffer(native.review_json);
+    match mismatch {
+        Some(ReviewMismatch::Handle) => native.review.bytes[0] ^= 1,
+        Some(ReviewMismatch::Binding) => native.review_binding[0] ^= 1,
+        None => {}
+    }
     assert_eq!(native.status, VaultNativeStatus::Ok);
     assert_eq!(native.review.bytes, outcome.review.bytes);
     assert_eq!(
         native.review_binding.as_slice(),
         snapshot.review_binding().as_bytes()
     );
-    let buffer = PublicReviewBuffer(native.review_json);
     assert!(!buffer.0.data.is_null());
     assert!(buffer.0.len > 0);
     // SAFETY: A successful Rust ABI result owns this allocation; buffer frees it after parsing.
@@ -198,6 +238,31 @@ fn actual_app_voting_intake_captures_single_and_multi() {
         members[0]["review"]["request_digest"],
         members[1]["review"]["request_digest"]
     );
+}
+
+#[test]
+fn review_buffer_is_freed_when_identity_assertions_panic() {
+    REVIEW_BUFFER_COUNTS.with(|counts| counts.set((0, 0)));
+    capture_voting(0);
+    capture_voting(2);
+    let normal = REVIEW_BUFFER_COUNTS.with(std::cell::Cell::get);
+    eprintln!("normal capture allocations/frees: {normal:?}");
+    assert_eq!(normal, (2, 2));
+    for mismatch in [ReviewMismatch::Handle, ReviewMismatch::Binding] {
+        REVIEW_BUFFER_COUNTS.with(|counts| counts.set((0, 0)));
+        let result = std::panic::catch_unwind(|| capture_voting_with_mismatch(0, Some(mismatch)));
+        assert!(
+            result.is_err(),
+            "the forced mismatch must reach its assertion"
+        );
+        let counts = REVIEW_BUFFER_COUNTS.with(std::cell::Cell::get);
+        eprintln!("forced {mismatch:?} mismatch allocations/frees: {counts:?}");
+        assert_eq!(
+            counts,
+            (1, 1),
+            "the returned allocation must be freed on unwind"
+        );
+    }
 }
 
 fn different_hex(value: &Value) -> Value {
