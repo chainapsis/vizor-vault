@@ -1913,7 +1913,7 @@ final class IOSVaultCoordinator {
   typealias PhraseCompletion = (Result<IOSPhraseWords, IOSVaultFailure>) -> Void
   typealias AddressCompletion = (Result<IOSAddressVerificationResult, IOSVaultFailure>) -> Void
   typealias SigningRoundReviewCompletion = (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void
-  typealias SigningRoundFinishCompletion = (Result<VaultRoundResponseHandle, IOSVaultFailure>) -> Void
+  typealias SigningRoundFinishCompletion = (IOSSigningRoundFinishOutcome) -> Void
   typealias SigningRoundRedisplayCompletion = (Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void
   typealias AccountExportCompletion = Completion
   private typealias NativeCompletion = (Result<IOSVaultReadResult, IOSVaultFailure>) -> Void
@@ -2676,8 +2676,10 @@ final class IOSVaultCoordinator {
     if !accepted { completion(.failure(.inactive)) }
   }
 
-  /// Approval is admitted on main before the one and only protected read.
+  /// Validate the returned approval lease before credential admission and the
+  /// one and only protected read, all on main.
   func finishSigningRound(review: VaultNativeToken, binding: [UInt8], pinDisplayDetail: [String: Any]?,
+                          admitted: () -> Void,
                           diagnostics: IOSPhraseDiagnosticTrace,
                           completion: @escaping SigningRoundFinishCompletion) {
     precondition(Thread.isMainThread)
@@ -2701,6 +2703,7 @@ final class IOSVaultCoordinator {
     }
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
+    var approvalLeaseExpired = false
     let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
       diagnostics.mark("signing-round-approve")
       var begun = binding.withUnsafeBufferPointer { sessions.approveRound(review, $0) }
@@ -2730,6 +2733,11 @@ final class IOSVaultCoordinator {
         diagnostics.fail("storage", nativeStatus: 0)
         latchCleanupFault(custody); return .storage
       }
+      guard now() < actionDeadline else {
+        diagnostics.fail("expired", nativeStatus: 0)
+        approvalLeaseExpired = true
+        return .expired
+      }
       guard let ticket = lifetime.reserve(deadline: actionDeadline) else {
         // The terminal owner retained by IOSSigningRoundCoordinator performs
         // exact cleanup; this lease is never exposed or reused here.
@@ -2737,6 +2745,7 @@ final class IOSVaultCoordinator {
         diagnostics.fail("inactive", nativeStatus: 0)
         return .inactive
       }
+      admitted()
       let owner = IOSSigningRoundLeaseOwner(taking: &begun.lease, pinDisplayDetail: pinDisplayDetail)
       read(ticket: ticket, intent: .signingRoundFinish(owner), custody: custody,
            admissionTicket: admissionTicket,
@@ -2755,7 +2764,7 @@ final class IOSVaultCoordinator {
     }
     if let failure {
       diagnostics.fail(failure.diagnosticReason)
-      completion(.failure(failure))
+      completion(approvalLeaseExpired ? .approvalLeaseExpired : .failure(failure))
     }
   }
 

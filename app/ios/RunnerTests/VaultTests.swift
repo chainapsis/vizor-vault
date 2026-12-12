@@ -521,6 +521,10 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var cancellations = 0
   var cancellationResults: [UInt32] = []
   var roundReviews = 0
+  var roundApprovalOverride: ((VaultNativeToken, UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult)?
+  func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult {
+    roundApprovalOverride?(review, binding) ?? vault_round_approve(review, binding.baseAddress, binding.count)
+  }
   var roundReviewOverride: ((VaultNativeToken) -> VaultRoundReviewResult)?
   var phraseBeginOverride: (() -> VaultPhraseBeginResult)?
   var phraseWriteOverride: ((UnsafeMutableBufferPointer<UInt8>) -> UInt32)?
@@ -718,6 +722,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   private var connections: [Int64: String] = [:]
   private var nextConnection: Int64 = 1
   var outbound: ((FlutterMethodCall) -> Void)?
+  var startReply: ((Any?) -> Void)?
   var outboundReply: ((FlutterMethodCall, @escaping (Any?) -> Void) -> Void)?
   var automaticPrivacyReady = true
   private(set) var privacyTuple: [String: Any]?
@@ -913,6 +918,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     guard let handler = handlers[NativeBridge.channelName] else { XCTFail("Native channel was not configured"); return }
     handler(codec.encode(FlutterMethodCall(methodName: method, arguments: arguments))) { [weak self] reply in
       let value = reply.flatMap { codec.decodeEnvelope($0) }
+      self?.startReply?(value)
       if let step = value as? [String: Any], step["next"] != nil { self?.receiveStep(step) }
       else {
         if let operation { self?.pending[operation] = nil }
@@ -953,6 +959,52 @@ func testSetupPrivateWork() -> IOSPrivateWorkRegistration {
 }
 
 final class VaultTests: XCTestCase {
+  func testApprovalExpiringBeforeProtectedAdmissionDoesNotFaultCustody() {
+    checkApprovalLifetimeBoundary(budgetMs: 1, expected: .expired, faulted: false)
+  }
+
+  func testMalformedSuccessfulApprovalStillFaultsBeforeProtectedRead() {
+    checkApprovalLifetimeBoundary(budgetMs: 0, expected: .storage, faulted: true)
+  }
+
+  private func checkApprovalLifetimeBoundary(budgetMs: UInt32, expected: IOSVaultFailure, faulted: Bool) {
+    onMain {
+      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+      var approvalReturned = false, clockReads = 0
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+        testExpectations: SyntheticVaultExpectations(), now: {
+          guard approvalReturned else { return 100 }
+          clockReads += 1
+          return clockReads == 1 ? 100 : 101
+        }, sessions: sessions)
+      sessions.roundApprovalOverride = { _, binding in
+        XCTAssertEqual(binding.count, 32)
+        var result = VaultRoundLeaseResult()
+        result.status = 0
+        result.action_remaining_ms = budgetMs
+        withUnsafeMutableBytes(of: &result.lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x34) }
+        approvalReturned = true
+        return result
+      }
+      coordinator.didBecomeActive()
+      var review = VaultNativeToken()
+      withUnsafeMutableBytes(of: &review) { $0.initializeMemory(as: UInt8.self, repeating: 0x23) }
+      var failure: IOSVaultFailure?
+      var admissions = 0
+      coordinator.finishSigningRound(review: review, binding: [UInt8](repeating: 7, count: 32),
+        pinDisplayDetail: nil, admitted: { admissions += 1 },
+        diagnostics: IOSPhraseDiagnosticTrace(signing: true)) {
+          if case .failure(let value) = $0 { failure = value }
+          else if case .approvalLeaseExpired = $0 { failure = .expired }
+          else { XCTFail("An expired or malformed approval cannot sign") }
+        }
+      XCTAssertEqual(failure, expected)
+      XCTAssertEqual(admissions, 0)
+      XCTAssertEqual(coordinator.hasCleanupFault, faulted)
+      XCTAssertEqual(sessions.viewingInvalidations, faulted ? 1 : 0)
+      XCTAssertTrue(keychain.readPolicies.isEmpty, "No protected Keychain read or prompt may start")
+    }
+  }
   static func syntheticSessionSnapshot() -> IOSSessionSnapshot {
     var revision: UInt64 = 0
     var faulted = false
@@ -984,6 +1036,33 @@ final class VaultTests: XCTestCase {
     return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission,
       testPresentationSafe: { true }, testSigningRounds: rounds,
       testSessionSnapshot: syntheticSessionSnapshot())
+  }
+
+  /// Runs the real approval/deadline mapping while keeping custody synthetic.
+  static func signingApprovalFixture(status: UInt32) -> (IOSVaultCoordinator, () -> Void) {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    var returned = false, clockReads = 0
+    let vault = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(), now: {
+        guard returned else { return 100 }
+        clockReads += 1
+        return clockReads == 1 ? 100 : 101
+      }, sessions: sessions)
+    sessions.roundApprovalOverride = { _, _ in
+      var result = VaultRoundLeaseResult()
+      result.status = status
+      if status == 0 {
+        result.action_remaining_ms = 1
+        withUnsafeMutableBytes(of: &result.lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x34) }
+      }
+      returned = true
+      return result
+    }
+    vault.didBecomeActive()
+    return (vault, {
+      XCTAssertFalse(vault.hasCleanupFault)
+      XCTAssertTrue(keychain.readPolicies.isEmpty, "Approval refusal/elapsed lease cannot read custody")
+    })
   }
 
   func testSessionProjectionPrecedesMainChannelReply() {
