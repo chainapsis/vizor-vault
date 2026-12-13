@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
 
 import 'dart:async';
@@ -48,14 +50,13 @@ void main() {
               'session': '0100000000000000',
             },
             'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-            'selectedWalletDisplayIdentity' => {
-              'version': 2,
-              'shortId': 'ABCD EF01',
-              'avatar': 3,
-              'name': passphrase.selected == WalletContextKind.passphrase
+            'selectedWalletDisplayIdentity' => DisplayProjectionFixture(
+              shortId: 'ABCD EF01',
+              avatar: 3,
+              name: passphrase.selected == WalletContextKind.passphrase
                   ? 'Valiant Pioneer'
                   : 'Moonlit Envoy',
-            },
+            ).wire,
             _ => throw MissingPluginException(call.method),
           },
         );

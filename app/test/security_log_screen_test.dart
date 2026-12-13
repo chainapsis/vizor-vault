@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:flutter/services.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
@@ -49,12 +51,11 @@ void main() {
             final hidden =
                 displayVault!.sessions.current?.context.kind ==
                 WalletContextKind.passphrase;
-            return {
-              'version': 2,
-              'shortId': 'ABCD EF01',
-              'avatar': 2,
-              'name': hidden ? 'Valiant Pioneer' : 'Moonlit Envoy',
-            };
+            return DisplayProjectionFixture(
+              shortId: 'ABCD EF01',
+              avatar: 2,
+              name: hidden ? 'Valiant Pioneer' : 'Moonlit Envoy',
+            ).wire;
           }
           throw MissingPluginException(call.method);
         });

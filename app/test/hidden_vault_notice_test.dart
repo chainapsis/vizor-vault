@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,14 +63,13 @@ mountSettings(
           'session': WalletSelectionController.latest ?? '0100000000000000',
         },
         'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-        'selectedWalletDisplayIdentity' => {
-          'version': 2,
-          'shortId': 'ABCD EF01',
-          'avatar': 3,
-          'name': passphrase.selected == WalletContextKind.passphrase
+        'selectedWalletDisplayIdentity' => DisplayProjectionFixture(
+          shortId: 'ABCD EF01',
+          avatar: 3,
+          name: passphrase.selected == WalletContextKind.passphrase
               ? 'Valiant Pioneer'
               : profileName ?? 'Moonlit Envoy',
-        },
+        ).wire,
         _ => throw MissingPluginException(call.method),
       };
     },

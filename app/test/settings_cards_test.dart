@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'dart:ui' show Tristate;
@@ -61,12 +63,11 @@ Object _settingsNativeReply(MethodCall call) {
     final hidden =
         _displayVault?.sessions.current?.context.kind ==
         WalletContextKind.passphrase;
-    return {
-      'version': 2,
-      'shortId': 'ABCD EF01',
-      'avatar': 2,
-      'name': hidden ? 'Valiant Pioneer' : 'Main',
-    };
+    return DisplayProjectionFixture(
+      shortId: 'ABCD EF01',
+      avatar: 2,
+      name: hidden ? 'Valiant Pioneer' : 'Main',
+    ).wire;
   }
   if (call.method == 'appVersion') {
     return {

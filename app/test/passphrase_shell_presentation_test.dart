@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 
 import 'dart:async';
@@ -101,13 +103,7 @@ void main() {
             return {'version': 2, 'number': 1, 'count': 1};
           }
           if (call.method == 'selectedWalletDisplayIdentity') {
-            final hidden = passphrase.selected == WalletContextKind.passphrase;
-            return {
-              'version': 2,
-              'shortId': hidden ? 'ABCD EF01' : 'A3B6 9B12',
-              'avatar': hidden ? 2 : 6,
-              'name': hidden ? 'Valiant Pioneer' : 'Daily spending',
-            };
+            throw StateError('Display lookup must use its injected fixture');
           }
           throw MissingPluginException(call.method);
         });
@@ -132,6 +128,19 @@ void main() {
       requestCameraService: camera,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
+      displayLookupClient:
+          WalletDisplayLookupFake.withNativeSelection(
+              reply: const DisplayProjectionFixture.defaultReply(),
+            )
+            ..onRead = (_) async {
+              final hidden =
+                  passphrase.selected == WalletContextKind.passphrase;
+              return DisplayProjectionFixture(
+                shortId: hidden ? 'ABCD EF01' : 'A3B6 9B12',
+                avatar: hidden ? 2 : 6,
+                name: hidden ? 'Valiant Pioneer' : 'Daily spending',
+              ).identity;
+            },
     );
     final projected = Completer<void>();
     void onProjection() {
