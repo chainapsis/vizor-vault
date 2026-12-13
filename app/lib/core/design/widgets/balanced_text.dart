@@ -206,7 +206,9 @@ class _BalancedState extends State<_Balanced> {
     // Balancing may shorten a line, but must not turn a fitting word into
     // character fragments at a larger system text size.
     var widestWord = 0.0;
-    for (final word in bound.split(RegExp(r'\s+'))) {
+    // Nonbreaking spaces bind a fitting product name (or separating dot).
+    // Measure that whole group as one unit when finding the minimum width.
+    for (final word in bound.split(RegExp(r'[^\S\u00A0\u202F]+'))) {
       widestWord = math.max(widestWord, _measure(word, double.infinity).width);
     }
     var low = math.max(
