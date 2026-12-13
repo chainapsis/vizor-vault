@@ -17,7 +17,9 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/native/native_client.dart' show NativeFailure;
 import '../native/account_avatar_client.dart';
+import '../state/account_display_name_controller.dart';
 import 'account_avatar_picker.dart';
 
 /// Names the already committed wallet in the current native selection.
@@ -48,10 +50,11 @@ class _WalletNamePageState extends State<WalletNamePage> {
       ? widget.controller.accountAvatars.beginEdit()
       : null;
   bool _saving = false;
+  String? _nameError;
   String? _error;
   bool _pictureChosen = false;
   bool get _valid => _name.text.trim().isNotEmpty;
-  bool get _nameChanged => _name.text.trim() != _initialName;
+  bool get _nameChanged => _name.text != _initialName;
   bool get _pictureChanged =>
       _pictureChosen &&
       (_avatar != _initialAvatar ||
@@ -95,11 +98,12 @@ class _WalletNamePageState extends State<WalletNamePage> {
     if (!_current || _saving || !_valid || controller.busy) return;
     setState(() {
       _saving = true;
+      _nameError = null;
       _error = null;
     });
     var writingPicture = false;
     try {
-      final input = _name.text.trim();
+      final input = _name.text;
       final nameChanged = _nameChanged;
       final pictureChanged = _pictureChanged;
       final avatar = _avatar;
@@ -135,13 +139,26 @@ class _WalletNamePageState extends State<WalletNamePage> {
       if (!mounted || !_current) return;
       _focus.unfocus();
       Navigator.of(context).pop();
-    } catch (_) {
+    } catch (error) {
       if (_current) {
-        setState(
-          () => _error = writingPicture
-              ? ScreenCopy.profileImageSaveFailed
-              : 'Name or picture could not be saved.',
-        );
+        setState(() {
+          if (writingPicture) {
+            _error = ScreenCopy.profileImageSaveFailed;
+            return;
+          }
+          _nameError = switch (error) {
+            FormatException(message: AccountDisplayName.tooLongFormatError) =>
+              'This name is too long. Try a shorter name.',
+            FormatException(message: AccountDisplayName.invalidFormatError) ||
+            NativeFailure(
+              code: 'invalid_account_display_name',
+            ) => 'Choose a different vault name.',
+            _ => null,
+          };
+          if (_nameError == null) {
+            _error = 'Name or picture could not be saved.';
+          }
+        });
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -218,7 +235,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
                         textAlign: TextAlign.center,
                         textInputAction: TextInputAction.done,
                         textCapitalization: TextCapitalization.words,
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => setState(() => _nameError = null),
                         onSubmitted: (_) => unawaited(_save()),
                         style: nameStyle,
                         cursorColor: c.onDarkCard,
@@ -243,13 +260,16 @@ class _WalletNamePageState extends State<WalletNamePage> {
           ),
         ),
         const SizedBox(height: 12),
-        Center(
-          child: BalancedText(
-            'Shown only on this phone.',
-            textAlign: TextAlign.center,
-            style: t.callout.copyWith(color: c.inkSecondary),
+        if (_nameError case final message?)
+          Note(message, tone: NoteTone.warn)
+        else
+          Center(
+            child: BalancedText(
+              'Shown only on this phone.',
+              textAlign: TextAlign.center,
+              style: t.callout.copyWith(color: c.inkSecondary),
+            ),
           ),
-        ),
         const SizedBox(height: 32),
         const SectionLabel('Picture'),
         if (avatars.replacementRequired)
