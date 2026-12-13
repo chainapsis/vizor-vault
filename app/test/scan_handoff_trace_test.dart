@@ -196,6 +196,124 @@ void main() {
     rigs.clear();
   });
 
+  for (final failed in [false, true]) {
+    testWidgets(
+      'public neutral ${failed ? 'failed' : 'waiting'} close preserves destination',
+      (tester) async {
+        final rig = _Rig(selectionKind: 'request');
+        rigs.add(rig);
+        tester.view.physicalSize = const Size(430, 932);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await rig.ready();
+        final key = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: RepaintBoundary(
+              key: key,
+              child: ProductShell(
+                controller: rig.app,
+                cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        );
+        final opening = rig.app.openUnifiedScan();
+        await tester.pump();
+        await opening;
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump();
+        if (failed) {
+          rig.unified.cancelFailure = const NativeFailure('vault_storage');
+        }
+        final exit = Completer<void>();
+        var exits = 0;
+        final closing = rig.app.closeUnifiedScan(
+          afterHidden: () {
+            exits++;
+            return exit.future;
+          },
+        );
+        await tester.pump();
+        await tester.pump();
+        try {
+          expect(
+            rig.app.stage,
+            failed ? AppStage.storageBlocked : AppStage.unifiedScan,
+          );
+          expect(exits, failed ? 0 : 1);
+          expect(rig.app.unified.hasOwner, isFalse);
+          await _capture(
+            tester,
+            key,
+            failed ? 'neutral-close-failed' : 'neutral-close-waiting',
+          );
+        } finally {
+          exit.complete();
+          await closing;
+        }
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(
+          rig.app.stage,
+          failed ? AppStage.storageBlocked : AppStage.shell,
+        );
+        await _capture(
+          tester,
+          key,
+          failed ? 'neutral-close-failed-result' : 'neutral-close-result',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('public background retirement rejects the stale scan exit', (
+    tester,
+  ) async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await rig.ready();
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: RepaintBoundary(
+          key: key,
+          child: ProductShell(
+            controller: rig.app,
+            cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+          ),
+        ),
+      ),
+    );
+    final opening = rig.app.openUnifiedScan();
+    await tester.pump();
+    await opening;
+    final exit = Completer<void>();
+    final closing = rig.app.closeUnifiedScan(afterHidden: () => exit.future);
+    await tester.pump();
+    await tester.pump();
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    rig.walletSelections.retire(1);
+    await tester.pump();
+    await tester.pump();
+    exit.complete();
+    await closing;
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(rig.app.hasViewingContext, isFalse);
+    expect(rig.app.stage, isNot(AppStage.shell));
+    await _capture(tester, key, 'background-stale-exit');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final kind in ['partial', 'ready', 'address']) {
     testWidgets('public $kind scan handoff preserves camera and frame gates', (
       tester,
