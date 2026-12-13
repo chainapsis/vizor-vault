@@ -7,7 +7,8 @@ import android.security.keystore.KeyProperties
 internal object WalletRootKeyAdmission {
     fun accepts(profile: AndroidVaultProfile, key: VaultKeyObservation): Boolean {
         if (AndroidVaultPolicy.accepts(profile, key)) return true
-        check(key.securityLevel == KeyProperties.SECURITY_LEVEL_SOFTWARE)
+        // Pending setup probes StrongBox before TEE for the same key.
+        if (key.securityLevel != KeyProperties.SECURITY_LEVEL_SOFTWARE) return false
         return key.apiLevel >= 31 && key.keySize == 256 &&
             key.purposes == AndroidVaultPolicy.PURPOSES &&
             key.blockModes == setOf(KeyProperties.BLOCK_MODE_GCM) &&
