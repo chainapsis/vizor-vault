@@ -1498,15 +1498,24 @@ fn response_frames_are_indexed_deterministic_and_not_retained_as_a_list() {
     assert_eq!(last.frame_count(), count);
     assert!(last.side() <= max_side);
     drop(last);
-    let bytes = value["canonicalBytes"].as_u64().unwrap() as usize;
+    // Every slot of the schedule Rust sends: the coarser cycles, then the primary
+    // cycle's repair tail. The slot after it is refused.
+    let coarser: Vec<usize> = value["coarserFrameCounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|count| count.as_u64().unwrap() as usize)
+        .collect();
+    let repair = value["repairFrameCount"].as_u64().unwrap() as usize;
+    let cycles = coarser
+        .iter()
+        .flat_map(|&cycle| std::iter::repeat_n(cycle, cycle));
     let mut index = count;
-    while let Some((_, cycle_count, position)) = display::signing_round_response_slot(bytes, index)
-    {
-        let coarse = response_frame(response, index).unwrap();
-        assert_eq!(coarse.index(), index);
-        assert_eq!(coarse.frame_count(), cycle_count);
-        assert_eq!(position, 0);
-        index += cycle_count;
+    for cycle_count in cycles.chain(std::iter::repeat_n(count, repair)) {
+        let shown = response_frame(response, index).unwrap();
+        assert_eq!(shown.index(), index);
+        assert_eq!(shown.frame_count(), cycle_count);
+        index += 1;
     }
     assert!(index > count);
     assert!(matches!(

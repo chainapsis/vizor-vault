@@ -109,6 +109,10 @@ struct SigningRoundResponseDisplay {
     canonical_bytes: usize,
     frame_count: usize,
     max_side: usize,
+    /// The schedule of the slots after the primary cycle. Native code and Dart only look
+    /// slots up in it; Rust alone derives it.
+    coarser_frame_counts: Vec<usize>,
+    repair_frame_count: usize,
 }
 
 pub(crate) struct SigningRoundQrFrame {
@@ -364,7 +368,7 @@ fn response_geometry(
     // A repair frame's text grows only with its sequence number, so the one with the largest
     // is the widest that playback shows.
     let widest = encoder
-        .repair_tail(primary_repair_budget(canonical_bytes))
+        .repair_tail(ResponseSchedule::new(canonical_bytes).repair_budget())
         .map_err(|_| StableError::TransportLimit)?
         .into_iter()
         .max()
@@ -392,6 +396,7 @@ pub(crate) fn signing_round_response_display(
     response: &SigningRoundResponse,
     geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
+    let schedule = ResponseSchedule::new(geometry.canonical_bytes);
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
@@ -405,6 +410,8 @@ pub(crate) fn signing_round_response_display(
         canonical_bytes: geometry.canonical_bytes,
         frame_count: geometry.fragment_count,
         max_side: geometry.max_side,
+        coarser_frame_counts: schedule.coarser_frame_counts().collect(),
+        repair_frame_count: schedule.repair_frame_count(),
     };
     let bytes = bounded_output_with_limit(&display, MAX_DISPLAY_BYTES)?;
     Ok(Zeroizing::new(bytes))
@@ -418,6 +425,7 @@ pub(crate) fn pq_response_display(
     geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
     let request_digest = hex::encode(request_digest.as_bytes());
+    let schedule = ResponseSchedule::new(geometry.canonical_bytes);
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
@@ -431,53 +439,104 @@ pub(crate) fn pq_response_display(
         canonical_bytes: geometry.canonical_bytes,
         frame_count: geometry.fragment_count,
         max_side: geometry.max_side,
+        coarser_frame_counts: schedule.coarser_frame_counts().collect(),
+        repair_frame_count: schedule.repair_frame_count(),
     };
     let bytes = bounded_output_with_limit(&display, MAX_DISPLAY_BYTES)?;
     Ok(Zeroizing::new(bytes))
 }
 
-/// The density cycles of a response in display order, as piece size and frame count. Equal-sized
-/// cycles are omitted, and so is any beyond the fragment cap.
-fn response_cycles(canonical_bytes: usize) -> impl Iterator<Item = (usize, usize)> {
-    let mut previous_count = 0;
-    [SPEND_RESPONSE_FRAGMENT_BYTES, 200, 100]
-        .into_iter()
-        .map(move |piece_size| (piece_size, canonical_bytes.div_ceil(piece_size)))
-        .take_while(|(_, count)| *count <= vault_protocol::MAX_FRAGMENT_COUNT as usize)
-        .filter(move |(_, count)| {
-            let larger = *count > previous_count;
-            previous_count = previous_count.max(*count);
-            larger
-        })
+/// Which frame each display slot of a response shows: the primary cycle, the coarser
+/// cycles, then the primary playback's repair tail. It follows from the canonical size
+/// alone. Rust derives it here once; the metadata carries the coarser cycle lengths and the
+/// tail length, so native code and Dart only look slots up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ResponseSchedule {
+    primary: usize,
+    /// Piece size and frame count of each coarser cycle, in display order.
+    coarser: [(usize, usize); 2],
+    coarser_len: usize,
+    repair_budget: usize,
+    repair_frames: usize,
 }
 
-/// The unique repair frames that the primary playback may show: the fragments that one receiver
-/// admits, less every frame of the cycles. All of a response's frames then fit one scan, even
-/// across a density change.
-fn primary_repair_budget(canonical_bytes: usize) -> usize {
-    let cycles: usize = response_cycles(canonical_bytes)
-        .map(|(_, count)| count)
-        .sum();
-    vault_protocol::MAX_UNIQUE_FRAGMENTS.saturating_sub(cycles)
+impl ResponseSchedule {
+    /// Equal-sized cycles are omitted, and so is any beyond the fragment cap. The repair
+    /// budget is the fragments that one receiver admits less every frame of the cycles, so
+    /// all of a response's frames fit one scan, even across a density change.
+    pub(crate) fn new(canonical_bytes: usize) -> Self {
+        let primary = canonical_bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
+        let (mut coarser, mut coarser_len, mut previous) = ([(0, 0); 2], 0, primary);
+        for piece_size in [200, 100] {
+            let count = canonical_bytes.div_ceil(piece_size);
+            if count > vault_protocol::MAX_FRAGMENT_COUNT as usize {
+                break;
+            }
+            if count > previous {
+                coarser[coarser_len] = (piece_size, count);
+                coarser_len += 1;
+                previous = count;
+            }
+        }
+        // A primary cycle past the fragment cap is not shown, so it takes no budget.
+        let shown = if primary <= vault_protocol::MAX_FRAGMENT_COUNT as usize {
+            primary
+        } else {
+            0
+        };
+        let cycles = shown + coarser[..coarser_len].iter().map(|(_, n)| n).sum::<usize>();
+        let repair_budget = vault_protocol::MAX_UNIQUE_FRAGMENTS.saturating_sub(cycles);
+        Self {
+            primary,
+            coarser,
+            coarser_len,
+            repair_budget,
+            repair_frames: vault_protocol::repair_tail_len(primary, repair_budget),
+        }
+    }
+
+    pub(crate) fn coarser_frame_counts(&self) -> impl Iterator<Item = usize> + '_ {
+        self.coarser[..self.coarser_len]
+            .iter()
+            .map(|(_, count)| *count)
+    }
+
+    pub(crate) const fn repair_frame_count(&self) -> usize {
+        self.repair_frames
+    }
+
+    /// The unique repair frames that the primary playback may show.
+    const fn repair_budget(&self) -> usize {
+        self.repair_budget
+    }
+
+    /// Maps an indexed display slot to its piece size, its cycle's length and the frame's
+    /// position in that cycle's playback, without changing the primary cycle's indices or the
+    /// response handle. The primary playback continues after the cycles with the encoder's
+    /// repair tail, at positions from the primary frame count; the coarser cycles have none.
+    pub(crate) fn slot(&self, mut index: usize) -> Option<(usize, usize, usize)> {
+        let cycles = std::iter::once((SPEND_RESPONSE_FRAGMENT_BYTES, self.primary))
+            .filter(|(_, count)| *count <= vault_protocol::MAX_FRAGMENT_COUNT as usize)
+            .chain(self.coarser[..self.coarser_len].iter().copied());
+        for (piece_size, count) in cycles {
+            if index < count {
+                return Some((piece_size, count, index));
+            }
+            index -= count;
+        }
+        (index < self.repair_frames).then_some((
+            SPEND_RESPONSE_FRAGMENT_BYTES,
+            self.primary,
+            self.primary + index,
+        ))
+    }
 }
 
-/// Maps an indexed display slot to its piece size, its cycle's length and the frame's position
-/// in that cycle's playback, without changing the primary cycle's indices or the response handle.
-/// The primary playback continues after the cycles with the encoder's repair tail, at positions
-/// from the primary frame count; the coarser cycles have none.
 pub(crate) fn signing_round_response_slot(
     canonical_bytes: usize,
-    mut index: usize,
+    index: usize,
 ) -> Option<(usize, usize, usize)> {
-    for (piece_size, count) in response_cycles(canonical_bytes) {
-        if index < count {
-            return Some((piece_size, count, index));
-        }
-        index -= count;
-    }
-    let primary = canonical_bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
-    let tail = vault_protocol::repair_tail_len(primary, primary_repair_budget(canonical_bytes));
-    (index < tail).then_some((SPEND_RESPONSE_FRAGMENT_BYTES, primary, primary + index))
+    ResponseSchedule::new(canonical_bytes).slot(index)
 }
 
 pub(crate) fn signing_round_response_frame(
@@ -505,9 +564,8 @@ fn response_frame(
     index: usize,
     encoder: ResponseEncoder<'_>,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    let (piece_size, count, position) =
-        signing_round_response_slot(expected.canonical_bytes, index)
-            .ok_or(StableError::InvalidInput)?;
+    let schedule = ResponseSchedule::new(expected.canonical_bytes);
+    let (piece_size, count, position) = schedule.slot(index).ok_or(StableError::InvalidInput)?;
     let encoder = encoder(piece_size).map_err(|_| StableError::TransportLimit)?;
     if encoder.fragment_count() != count {
         return Err(StableError::TransportLimit);
@@ -515,7 +573,7 @@ fn response_frame(
     let sequence = match position.checked_sub(count) {
         None => u32::try_from(position + 1).map_err(|_| StableError::TransportLimit)?,
         Some(repair) => *encoder
-            .repair_tail(primary_repair_budget(expected.canonical_bytes))
+            .repair_tail(schedule.repair_budget())
             .map_err(|_| StableError::TransportLimit)?
             .get(repair)
             .ok_or(StableError::TransportLimit)?,
@@ -786,7 +844,7 @@ mod tests {
         }
         // Then the primary playback continues: one primary frame in every three, with 42
         // repair frames between them.
-        assert_eq!(primary_repair_budget(bytes), 42);
+        assert_eq!(ResponseSchedule::new(bytes).repair_budget(), 42);
         for index in 0..63 {
             assert_eq!(
                 signing_round_response_slot(bytes, 214 + index),
@@ -807,7 +865,7 @@ mod tests {
                 Some((size, count, count - 1))
             );
         }
-        assert_eq!(primary_repair_budget(bytes), 96);
+        assert_eq!(ResponseSchedule::new(bytes).repair_budget(), 96);
         assert_eq!(signing_round_response_slot(bytes, 160), Some((600, 40, 40)));
         assert_eq!(
             signing_round_response_slot(bytes, 273),
@@ -817,8 +875,9 @@ mod tests {
         // A receiver admits every unique frame of any response in one scan.
         for bytes in 1..=PQ_TRANSPARENT_RESPONSE_LIMIT.bytes {
             let primary = bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
-            let cycles: usize = response_cycles(bytes).map(|(_, count)| count).sum();
-            let tail = vault_protocol::repair_tail_len(primary, primary_repair_budget(bytes));
+            let schedule = ResponseSchedule::new(bytes);
+            let cycles: usize = primary + schedule.coarser_frame_counts().sum::<usize>();
+            let tail = schedule.repair_frame_count();
             let repairs = tail - tail / vault_protocol::repair_interval(primary);
             assert!(cycles + repairs <= vault_protocol::MAX_UNIQUE_FRAGMENTS);
         }
@@ -841,6 +900,102 @@ mod tests {
                 },
             )
             .unwrap()
+    }
+
+    /// The schedule a response's metadata gives, against the slots that Rust serves: the
+    /// coarser cycles after the primary one, then the primary playback's repair tail.
+    fn assert_metadata_schedule(metadata: &[u8], canonical_bytes: usize) {
+        let metadata: serde_json::Value = serde_json::from_slice(metadata).unwrap();
+        let frames = metadata["frameCount"].as_u64().unwrap() as usize;
+        let (mut coarser, mut index) = (Vec::new(), frames);
+        while let Some((size, count, position)) =
+            signing_round_response_slot(canonical_bytes, index)
+        {
+            if size == SPEND_RESPONSE_FRAGMENT_BYTES {
+                assert_eq!(position, frames);
+                break;
+            }
+            coarser.push(count);
+            index += count;
+        }
+        let repair = (index..)
+            .take_while(|slot| signing_round_response_slot(canonical_bytes, *slot).is_some())
+            .count();
+        assert_eq!(metadata["coarserFrameCounts"], serde_json::json!(coarser));
+        assert_eq!(metadata["repairFrameCount"], serde_json::json!(repair));
+    }
+
+    #[test]
+    fn response_metadata_carries_the_slot_schedule() {
+        for shape in [
+            SigningRoundCapacityShape::LowIndices,
+            SigningRoundCapacityShape::WiderIndices,
+        ] {
+            let fixture = signing_round_capacity_fixture(shape);
+            let geometry = signing_round_response_geometry(&fixture.response).unwrap();
+            let metadata = signing_round_response_display(&fixture.response, geometry).unwrap();
+            assert_metadata_schedule(&metadata, geometry.canonical_bytes);
+        }
+        let response = one_signature_response();
+        let geometry = pq_transparent_response_geometry(&response).unwrap();
+        let metadata = pq_response_display(
+            response.request_id(),
+            response.request_digest(),
+            ReviewHash::new([0x42; 32]),
+            geometry,
+        )
+        .unwrap();
+        assert_metadata_schedule(&metadata, geometry.canonical_bytes);
+    }
+
+    /// The schedules that native code and Dart test their slot lookups against. Each shape is a
+    /// response Rust shows: one frame; an ordinary round of 13 frames with both coarser cycles
+    /// and of 22 frames, its byte limit; and post-quantum responses of one, two and three
+    /// signatures. A slot not listed shows the count of the listed slot before it.
+    #[test]
+    fn the_schedule_fixture_is_what_rust_shows() {
+        let shapes = [600, 7_266, 12_800, 7_890, 15_707, 23_524];
+        let cases: Vec<_> = shapes
+            .into_iter()
+            .map(|bytes| {
+                let schedule = ResponseSchedule::new(bytes);
+                let slots = (0..)
+                    .take_while(|index| schedule.slot(*index).is_some())
+                    .count();
+                // Where each cycle and the tail start, and the last slot.
+                let mut starts = Vec::new();
+                let mut previous = None;
+                for index in 0..slots {
+                    let (size, count, position) = schedule.slot(index).unwrap();
+                    let part = (size, count, position >= count);
+                    if previous != Some(part) {
+                        starts.push(serde_json::json!([index, count, size == 600]));
+                        previous = Some(part);
+                    }
+                }
+                serde_json::json!({
+                    "canonicalBytes": bytes,
+                    "frameCount": bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES),
+                    "coarserFrameCounts": schedule.coarser_frame_counts().collect::<Vec<_>>(),
+                    "repairFrameCount": schedule.repair_frame_count(),
+                    "slotCount": slots,
+                    "starts": starts,
+                })
+            })
+            .collect();
+        let fixture = serde_json::json!({
+            "schema": "response slot schedules; each start is [slot, frame count, primary density]",
+            "cases": cases,
+        });
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/mobile/response-schedules.json"
+        );
+        let text = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+        if std::env::var_os("VAULT_WRITE_RESPONSE_SCHEDULE_FIXTURE").is_some() {
+            std::fs::write(path, &text).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     }
 
     fn one_signature_response() -> PqTransparentResponse {

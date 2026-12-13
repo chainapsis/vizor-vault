@@ -1703,6 +1703,7 @@ mod tests {
                 "acceptedPrefixDigest",
                 "aggregateReviewHash",
                 "canonicalBytes",
+                "coarserFrameCounts",
                 "frameCount",
                 "itemCount",
                 "kind",
@@ -1710,6 +1711,7 @@ mod tests {
                 "ok",
                 "operationId",
                 "protocolVersion",
+                "repairFrameCount",
                 "roundDigest",
                 "roundIndex",
             ]
@@ -1722,28 +1724,29 @@ mod tests {
         assert!((1..=12).contains(&frame_count));
         assert!(metadata["maxSide"].as_u64().is_some_and(|side| side <= 117));
 
-        let canonical_bytes = metadata["canonicalBytes"].as_u64().unwrap() as u32;
+        // Every slot of the schedule Rust sends: the coarser cycles, then the primary
+        // cycle's repair tail. The slot after it is refused.
+        let count_of = |value: &serde_json::Value| u32::try_from(value.as_u64().unwrap()).unwrap();
+        let coarser: Vec<u32> = metadata["coarserFrameCounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(count_of)
+            .collect();
+        let repair = count_of(&metadata["repairFrameCount"]);
+        let cycles = coarser
+            .iter()
+            .flat_map(|&cycle| std::iter::repeat_n(cycle, cycle as usize));
         let mut slot = frame_count;
-        let mut previous_count = frame_count;
-        for piece_size in [200, 100] {
-            let count = canonical_bytes.div_ceil(piece_size);
-            if count > 128 {
-                break;
-            }
-            if count <= previous_count {
-                continue;
-            }
-            for index in slot..slot + count {
-                let frame = vault_round_response_frame(finished.response, index);
-                assert_eq!(frame.status, VaultNativeStatus::Ok, "slot {index}");
-                assert_eq!(frame.index, index);
-                assert_eq!(frame.frame_count, count);
-                assert_eq!(frame.side as usize * frame.side as usize, frame.modules.len);
-                // SAFETY: This result owns the exact Rust allocation.
-                unsafe { crate::vault_mobile_free(frame.modules) };
-            }
-            slot += count;
-            previous_count = count;
+        for count in cycles.chain(std::iter::repeat_n(frame_count, repair as usize)) {
+            let frame = vault_round_response_frame(finished.response, slot);
+            assert_eq!(frame.status, VaultNativeStatus::Ok, "slot {slot}");
+            assert_eq!(frame.index, slot);
+            assert_eq!(frame.frame_count, count);
+            assert_eq!(frame.side as usize * frame.side as usize, frame.modules.len);
+            // SAFETY: This result owns the exact Rust allocation.
+            unsafe { crate::vault_mobile_free(frame.modules) };
+            slot += 1;
         }
         assert!(slot > frame_count);
 

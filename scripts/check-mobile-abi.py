@@ -937,26 +937,24 @@ def main():
             assert "frames" not in metadata
         finally:
             library.vault_mobile_free(displayed.display)
-        cycle_counts = [count]
-        for piece_size in (200, 100):
-            coarse = (metadata["canonicalBytes"] + piece_size - 1) // piece_size
-            if coarse > 128:
-                break
-            if coarse > cycle_counts[-1]:
-                cycle_counts.append(coarse)
-        assert len(cycle_counts) == 3
-        index = 0
-        for count in cycle_counts:
-            for _ in range(count):
-                frame = library.vault_round_response_frame(finished.response, index)
-                try:
-                    assert frame.status == 0 and frame.index == index and frame.frame_count == count
-                    assert 21 <= frame.side <= 117 and frame.side % 4 == 1
-                    assert frame.modules.data and frame.modules.len == frame.side ** 2
-                    assert set(ctypes.string_at(frame.modules.data, frame.modules.len)) <= {48, 49}
-                finally:
-                    library.vault_mobile_free(frame.modules)
-                index += 1
+        # Rust sends the schedule. Walk every slot it names: the primary cycle, the
+        # coarser cycles, then the primary cycle's repair tail.
+        coarser = metadata["coarserFrameCounts"]
+        repair = metadata["repairFrameCount"]
+        assert isinstance(coarser, list) and len(coarser) == 2
+        assert all(type(cycle) is int for cycle in coarser) and count < coarser[0] < coarser[1] <= 128
+        assert type(repair) is int and 0 <= repair <= 2 * (256 - count - sum(coarser))
+        slots = [count] * count + [cycle for cycle in coarser for _ in range(cycle)] + [count] * repair
+        for index, count_at in enumerate(slots):
+            frame = library.vault_round_response_frame(finished.response, index)
+            try:
+                assert frame.status == 0 and frame.index == index and frame.frame_count == count_at
+                assert 21 <= frame.side <= 117 and frame.side % 4 == 1
+                assert frame.modules.data and frame.modules.len == frame.side ** 2
+                assert set(ctypes.string_at(frame.modules.data, frame.modules.len)) <= {48, 49}
+            finally:
+                library.vault_mobile_free(frame.modules)
+        index = len(slots)
         rejected = library.vault_round_response_frame(finished.response, index)
         assert rejected.status == 1 and not rejected.modules.data and rejected.modules.len == 0
     finally:

@@ -324,6 +324,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
                 'ownerId': roundOwnerId ?? id,
                 'displayId': sharedSpendFixtureDisplayId,
                 'frameCount': 2,
+                'coarserFrameCounts': <int>[],
+                'repairFrameCount': 0,
                 'lifetime': _lifetime(120000),
               }
             : adoptedReviewReply(id),
@@ -333,6 +335,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
         'frameCount': 2,
+        'coarserFrameCounts': <int>[],
+        'repairFrameCount': 0,
         'lifetime': _lifetime(120000),
       },
       'sharedSpendResponseFrame' => {
@@ -362,6 +366,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
         'frameCount': 2,
+        'coarserFrameCounts': <int>[],
+        'repairFrameCount': 0,
         'lifetime': _lifetime(120000),
       },
       'cancelSharedSpendReview' => {
