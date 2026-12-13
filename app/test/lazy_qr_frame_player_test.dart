@@ -931,8 +931,6 @@ void main() {
             'phase': 'response',
             'displayId': displayId,
             'frameCount': 3,
-            'coarserFrameCounts': <int>[],
-            'repairFrameCount': 0,
             'lifetime': {'kind': 'timed', 'remainingMs': 120000},
           };
         }

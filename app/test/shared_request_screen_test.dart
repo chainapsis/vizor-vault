@@ -501,8 +501,6 @@ final class _ScreenRig {
           'phase': 'response',
           'displayId': _display,
           'frameCount': captureFrames?.length ?? 1,
-          'coarserFrameCounts': <int>[],
-          'repairFrameCount': 0,
           'lifetime': untimedLifetime
               ? {'kind': 'untimed'}
               : {'kind': 'timed', 'remainingMs': responseLifetimeMs ?? 300000},
@@ -2947,8 +2945,6 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
         'lifetime': {'kind': 'untimed'},
       });
       await signing;
@@ -4139,8 +4135,6 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
         'lifetime': {'kind': 'untimed'},
       });
       await value.flush();
@@ -4183,8 +4177,6 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
         'lifetime': {'kind': 'untimed'},
       });
       await signing;
@@ -4216,8 +4208,6 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 1,
-      'coarserFrameCounts': <int>[],
-      'repairFrameCount': 0,
       'lifetime': {'kind': 'untimed'},
     });
     await signing;
@@ -5274,8 +5264,6 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 1,
-      'coarserFrameCounts': <int>[],
-      'repairFrameCount': 0,
       'lifetime': {'kind': 'untimed'},
     });
     await value.flush();

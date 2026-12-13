@@ -818,7 +818,6 @@ internal class AndroidSigningRoundAdapter(
 
             return mapOf("version" to 1, "id" to current.id, "phase" to "response", "displayId" to response.displayId,
                 "frameCount" to metadata.frameCount, "coarserFrameCounts" to metadata.coarserFrameCounts,
-                "repairFrameCount" to metadata.repairFrameCount,
                 "lifetime" to channel(response.lifetime))
         } finally { packet.fill(0) }
     }

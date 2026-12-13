@@ -417,10 +417,7 @@ void main() {
     () async {
       service.transformReply = (method, reply) {
         final value = Map<Object?, Object?>.from(reply as Map);
-        if (method == 'finishSharedSpend') {
-          value['frameCount'] = 32;
-          value['repairFrameCount'] = 280;
-        }
+        if (method == 'finishSharedSpend') value['frameCount'] = 32;
         if (method == 'sharedSpendResponseFrame') value['count'] = 32;
         return value;
       };
@@ -429,8 +426,8 @@ void main() {
         service: service,
         response: descriptor,
       );
-      // The primary playback continues with the 280 repair frames that Rust
-      // gives these cycle-less 32 frames.
+      // The primary playback continues with 280 repair frames, which these
+      // cycle-less 32 frames leave of one receiver's 256 unique fragments.
       expect(source.repairFrameCount, 280);
       for (final position in [0, 16, 31, 32, 311]) {
         (await source.load(position)).close();

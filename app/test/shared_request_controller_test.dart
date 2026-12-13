@@ -129,8 +129,6 @@ final class _Rig {
               'phase': 'response',
               'displayId': _display,
               'frameCount': 2,
-              'coarserFrameCounts': <int>[],
-              'repairFrameCount': 0,
               'lifetime': {'kind': 'timed', 'remainingMs': 1200},
             },
       'cancelSigningScan' =>
@@ -2154,8 +2152,6 @@ void main() {
             'phase': 'response',
             'displayId': _display,
             'frameCount': 2,
-            'coarserFrameCounts': <int>[],
-            'repairFrameCount': 0,
             'lifetime': {'kind': 'timed', 'remainingMs': 1200},
           });
         }
@@ -2332,8 +2328,6 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
         'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       });
       await value.flush();
@@ -2392,8 +2386,6 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
         'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       });
       await value.flush();
@@ -2776,8 +2768,6 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
         'lifetime': {'kind': 'timed', 'remainingMs': replyRemainingMs},
       });
       await value.flush();

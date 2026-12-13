@@ -3,6 +3,8 @@ import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/credential_operation_start.dart';
 
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 
 import '../../../core/native/custody_fault.dart';
@@ -145,7 +147,6 @@ final class SharedSpendResponse {
     required this.displayId,
     required this.frameCount,
     required this.coarserFrameCounts,
-    required this.repairFrameCount,
     required this.lifetime,
     required this.isSigningRound,
   });
@@ -153,16 +154,23 @@ final class SharedSpendResponse {
   final String displayId;
   final bool isSigningRound;
   final int frameCount;
-
-  /// Rust's schedule, which native code passes on: the coarser cycles after
-  /// the first one, then the slots where the first cycle's playback continues.
   final List<int> coarserFrameCounts;
-  final int repairFrameCount;
   final QrLifetime lifetime;
 
   /// The first cycle's playback continues after every cycle.
   int get repairSlot =>
       coarserFrameCounts.fold(frameCount, (slot, count) => slot + count);
+
+  /// Slots from [repairSlot] where the first cycle's playback continues: one
+  /// of its frames in every max(2, round([frameCount] / 7)), with repair
+  /// frames between them, up to the unique fragments that the cycles leave a
+  /// receiver. Native defines the same tail.
+  int get repairFrameCount {
+    final budget = _responseUniqueFragments - repairSlot;
+    if (frameCount < 2 || budget <= 0) return 0;
+    final interval = math.max(2, (2 * frameCount + 7) ~/ 14);
+    return budget ~/ (interval - 1) * interval;
+  }
 
   int? countForSlot(int index) {
     if (index < 0) return null;
@@ -177,8 +185,7 @@ final class SharedSpendResponse {
 }
 
 /// Unique fragments that one receiver admits, which every frame of a response
-/// display fits. A repair tail shows at most two slots for each that the
-/// cycles leave.
+/// display fits.
 const _responseUniqueFragments = 256;
 
 final class SharedSpendResponseFrame {
@@ -461,18 +468,21 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
           replaced: value['outcome'] == 'replaced',
         );
       case 'replay':
-        final fields = _reply(value, const {
-          'version',
-          'id',
-          'outcome',
-          'phase',
-          'ownerId',
-          'displayId',
-          'frameCount',
-          'coarserFrameCounts',
-          'repairFrameCount',
-          'lifetime',
-        }, 'shared_spend_cleanup');
+        final fields = _reply(
+          value,
+          const {
+            'version',
+            'id',
+            'outcome',
+            'phase',
+            'ownerId',
+            'displayId',
+            'frameCount',
+            'lifetime',
+          },
+          'shared_spend_cleanup',
+          optional: const {'coarserFrameCounts'},
+        );
         if (fields['phase'] != 'response') {
           throw const NativeFailure('shared_spend_cleanup');
         }
@@ -817,19 +827,13 @@ SharedSpendResponse _response(
   Object? value, {
   required bool signingRound,
 }) {
-  final reply = _exactMap(value, const {
-    'version',
-    'id',
-    'phase',
-    'displayId',
-    'frameCount',
-    'coarserFrameCounts',
-    'repairFrameCount',
-    'lifetime',
-  });
+  final reply = _exactMap(
+    value,
+    const {'version', 'id', 'phase', 'displayId', 'frameCount', 'lifetime'},
+    optional: const {'coarserFrameCounts'},
+  );
   final frameCount = reply['frameCount'];
   final rawCoarser = reply['coarserFrameCounts'];
-  final repair = reply['repairFrameCount'];
   if (reply['version'] is! int ||
       reply['version'] != 1 ||
       reply['id'] != id ||
@@ -840,26 +844,22 @@ SharedSpendResponse _response(
       frameCount > maximumSigningRoundResponseFrames) {
     throw const FormatException();
   }
-  // Rust derives the schedule; this only bounds it.
   final coarser = <int>[];
-  if (rawCoarser is! List || rawCoarser.length > 2) {
-    throw const FormatException();
-  }
-  var previous = frameCount;
-  for (final count in rawCoarser) {
-    if (count is! int || count <= previous || count > 128) {
+  if (reply.containsKey('coarserFrameCounts')) {
+    if (rawCoarser is! List || rawCoarser.length > 2) {
       throw const FormatException();
     }
-    coarser.add(count);
-    previous = count;
-  }
-  if (coarser.length == 2 && coarser.first > 64) {
-    throw const FormatException();
-  }
-  final budget =
-      _responseUniqueFragments - coarser.fold(frameCount, (a, b) => a + b);
-  if (repair is! int || repair < 0 || repair > 2 * budget) {
-    throw const FormatException();
+    var previous = frameCount;
+    for (final count in rawCoarser) {
+      if (count is! int || count <= previous || count > 128) {
+        throw const FormatException();
+      }
+      coarser.add(count);
+      previous = count;
+    }
+    if (coarser.length == 2 && coarser.first > 64) {
+      throw const FormatException();
+    }
   }
   return SharedSpendResponse._(
     id: id,
@@ -867,7 +867,6 @@ SharedSpendResponse _response(
     displayId: _hex64(reply['displayId']),
     frameCount: frameCount,
     coarserFrameCounts: List.unmodifiable(coarser),
-    repairFrameCount: repair,
     lifetime: _lifetime(reply['lifetime']),
   );
 }
