@@ -266,35 +266,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   _ProfileSummary _currentProfile() {
     if (_retainingNetworkProfile) return _networkProfile!.profile;
-    final unavailable =
-        controller.hasViewingContext && !controller.hasPassphraseWallet;
-    return (
-      name: controller.hasPassphraseWallet
-          ? controller.homeWalletName
-          : controller.accountNames.busy
-          ? ShellCopy.loading
-          : controller.accountNameAvailable
-          ? controller.homeWalletName
-          : controller.settingsAccountNamePresentation?.customLabel ??
-                (unavailable
-                    ? ShellCopy.couldnTLoadTapToRetry
-                    : controller.homeWalletName),
-      detail:
-          unavailable &&
-              controller.accountAvatars.allowed &&
-              !controller.accountAvatars.available &&
-              !controller.accountAvatars.loading
-          ? ShellCopy.imageUnavailableTapToRetry
-          : 'Name and picture',
-      avatar: controller.hasPassphraseWallet
-          ? controller.homeAvatar
-          : controller.accountAvatar,
-      nameIsNotice:
-          unavailable &&
-          !controller.accountNames.busy &&
-          !controller.accountNameAvailable &&
-          controller.settingsAccountNamePresentation?.customLabel == null,
-    );
+    return controller.displayOwner.settingsProfile;
   }
 
   Future<T?> _showBoundSheet<T>({
@@ -704,17 +676,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       // Only a required native persona waits for this projection. A confirmed
       // saved base alias remains usable if its optional ID/avatar read fails.
       final personaFailed = controller.basePersonaNameFailed;
-      final needsPersona =
-          controller.hasPassphraseWallet ||
-          controller.accountNames.value.isDefault;
-      final profilePending =
-          controller.isActive &&
-          ((!controller.hasViewingContext && !personaFailed) ||
-              (needsPersona &&
-                  controller.walletDisplayIdentity == null &&
-                  !personaFailed) ||
-              (!controller.hasPassphraseWallet &&
-                  controller.accountNames.busy));
+      final profilePending = controller.displayOwner.profilePending;
       final hiddenPresentation =
           controller.hasPassphraseWallet ||
           (controller.closingPassphrasePresentation &&
