@@ -12,7 +12,8 @@ import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../native/security_log_client.dart';
 
-/// Only the exact, still-open base vault can render these private local events.
+/// Only the exact, still-open vault can render these private local events. The
+/// extra-word vault shows its in-memory log on the same screen as the standard vault.
 class SecurityLogScreen extends StatefulWidget {
   const SecurityLogScreen({
     super.key,
@@ -32,17 +33,61 @@ class SecurityLogScreen extends StatefulWidget {
 class _SecurityLogScreenState extends State<SecurityLogScreen> {
   List<SecurityLogEvent>? _events;
   bool _failed = false;
+  bool _reading = false;
+  late bool _wasCurrent;
+
+  /// The vault context (standard or extra-word, with its generation) these rows
+  /// belong to. Closing an extra-word vault keeps the session and epoch, so rows
+  /// are bound to this too.
+  late final Object _context = widget.controller.walletDisplayContextToken;
+  bool _retiring = false;
+
+  /// Lock or a context change: these rows can never belong to the open vault again.
+  bool get _stale =>
+      widget.controller.walletPresentationEpoch != widget.epoch ||
+      widget.controller.walletDisplayContextToken != _context;
+
+  /// A brief inactive state also clears the session; rows are only hidden then.
   bool get _current =>
-      widget.controller.securityLogSession == widget.session &&
-      widget.controller.walletPresentationEpoch == widget.epoch;
+      widget.controller.securityLogSession == widget.session && !_stale;
   @override
   void initState() {
     super.initState();
+    _wasCurrent = _current;
+    widget.controller.addListener(_controllerChanged);
     _read();
   }
 
+  @override
+  void dispose() {
+    widget.controller.removeListener(_controllerChanged);
+    super.dispose();
+  }
+
+  /// Drops the rows and leaves, rather than keeping a blank page over another vault.
+  void _controllerChanged() {
+    final current = _current;
+    final returned = current && !_wasCurrent;
+    _wasCurrent = current;
+    if (!_stale) {
+      if (returned && _events == null) _read();
+      return;
+    }
+    if (_events != null) setState(() => _events = null);
+    if (_retiring) return;
+    _retiring = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final route = ModalRoute.of(context);
+      if (route != null && route.isActive && !route.isFirst) {
+        Navigator.of(context).removeRoute(route);
+      }
+    });
+  }
+
   Future<void> _read() async {
-    if (!_current) return;
+    if (!_current || _reading) return;
+    _reading = true;
     try {
       final events = await widget.client.read(widget.session);
       if (mounted && _current) {
@@ -55,6 +100,8 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
       if (mounted && _current) {
         setState(() => _failed = true);
       }
+    } finally {
+      _reading = false;
     }
   }
 
@@ -98,7 +145,7 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
             ],
             const SizedBox(height: 24),
             Text(
-              'Vizor Vault keeps the last 20 events.',
+              'Vizor Vault keeps the last 20 events for 90 days.',
               style: context.type.footnote.copyWith(
                 color: context.colors.inkSecondary,
               ),
@@ -150,16 +197,24 @@ class SecurityLogEntry extends StatelessWidget {
   static const circle = 32.0;
   IconData get icon => switch (event.kind) {
     SecurityEventKind.signed => VaultIcons.sign,
-    SecurityEventKind.wifi || SecurityEventKind.network => VaultIcons.wifi,
-    SecurityEventKind.bluetooth => VaultIcons.bluetooth,
-    SecurityEventKind.cellular => VaultIcons.network,
+    SecurityEventKind.network => VaultIcons.wifi,
     SecurityEventKind.ignored => VaultIcons.alert,
     SecurityEventKind.settings => VaultIcons.settings,
+    SecurityEventKind.phraseViewed => VaultIcons.key,
+    SecurityEventKind.failedUnlock => VaultIcons.password,
     SecurityEventKind.created ||
     SecurityEventKind.restored => VaultIcons.wallet,
   };
-  String _time() {
-    final local = event.timestamp.toLocal(), now = DateTime.now();
+
+  /// Count suffix: none for one, "· N times" up to 254, "· 255+ times" once saturated.
+  static String countSuffix(int count) => count <= 1
+      ? ''
+      : count >= 255
+      ? ' · 255+ times'
+      : ' · $count times';
+
+  String _when() {
+    final local = event.date, now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(local.year, local.month, local.day);
     const months = [
@@ -181,7 +236,7 @@ class SecurityLogEntry extends StatelessWidget {
         : day == today.subtract(const Duration(days: 1))
         ? 'Yesterday'
         : '${months[local.month - 1]} ${local.day}';
-    return '$prefix · ${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+    return '$prefix${countSuffix(event.count)}';
   }
 
   @override
@@ -239,7 +294,7 @@ class SecurityLogEntry extends StatelessWidget {
                   children: [
                     Text(event.kind.label, style: title),
                     const SizedBox(height: 2),
-                    Text(_time(), style: time),
+                    Text(_when(), style: time),
                   ],
                 ),
               ),

@@ -121,12 +121,13 @@ void main() {
       },
     );
 
-    for (final kind in [SecurityEventKind.wifi, SecurityEventKind.signed]) {
+    for (final kind in [SecurityEventKind.network, SecurityEventKind.signed]) {
       for (final last in [false, true]) {
         testWidgets(
           'security timeline geometry and terminal rail $brightness/$kind last=$last',
           (tester) async {
-            final event = SecurityLogEvent(kind, DateTime.utc(2026, 12, 1));
+            // Count two so the date line carries its ' · ' count suffix.
+            final event = SecurityLogEvent(kind, 20000, 2);
             await tester.pumpWidget(
               MaterialApp(
                 theme: buildAppTheme(brightness),

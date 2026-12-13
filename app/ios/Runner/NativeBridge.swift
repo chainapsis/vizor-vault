@@ -953,6 +953,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   #endif
   private var channel: FlutterMethodChannel?
   private lazy var securityLogObserver = IOSWalletSecurityLogObserver(bridge: self)
+  private var securityLogForegroundObserver: NSObjectProtocol?
   private lazy var connectionPath = IOSConnectionPathMonitor { [unowned self] snapshot in
     self.channel?.invokeMethod("connectionPathChanged", arguments: snapshot)
   }
@@ -2637,6 +2638,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     let effects = IOSSceneQrPresentationEffects(window: window, idle: idlePreferences)
     #endif
     qrPresentation = IOSQrPresentationController(effects: effects)
+    IOSClearedFailureReports.install { [weak self] in
+      DispatchQueue.main.async { self?.securityLogObserver.flushClearedFailures() }
+    }
+    if let previous = securityLogForegroundObserver { NotificationCenter.default.removeObserver(previous) }
+    securityLogForegroundObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.securityLogObserver.flushClearedFailures() }
     let channel = FlutterMethodChannel(
       name: Self.channelName,
       binaryMessenger: messenger
@@ -4251,7 +4259,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       var authenticated = false
       var presented: IOSPhraseDisplayOwner!
-      let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root) { [weak self] completion in
+      let securityLogTicket = captureSecurityLogTicket()
+      let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root, published: { [weak self] in
+        guard let self, let ticket = securityLogTicket else { return }
+        IOSWalletSecurityLog.shared.record(ticket, kind: .phraseViewed) { [weak self] in
+          self?.securityLogWorkerCurrent(ticket) == true
+        }
+      }) { [weak self] completion in
         guard let self else { return }
         if self.phrasePresenter === presented { self.phrasePresenter = nil; self.phraseAuthorizationReady = nil }
         self.phraseAdmission.finish(completion)
@@ -4920,11 +4934,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func captureSecurityLogTicket(session expected: String? = nil) -> IOSSecurityLogTicket? {
-    guard lifecycleGate.ticketIfActive() != nil, !vault.hasCleanupFault,
-          vault.passphraseContextKind() == .base else { return nil }
+    guard lifecycleGate.ticketIfActive() != nil, !vault.hasCleanupFault else { return nil }
+    let context = vault.passphraseContextKind()
+    guard context != .unavailable else { return nil }
     do {
       let session = try multiWallet.selectionSession().wire
       guard expected == nil || expected == session else { return nil }
+      // The extra-word vault's log lives only in Rust memory for this session.
+      if context == .passphrase {
+        return IOSSecurityLogTicket(
+          walletID: try IOSWalletSecurityLog.hiddenBinding(session: session), session: session, hidden: true)
+      }
       let identity = try multiWallet.selectedCredentialIdentity()
       guard try multiWallet.selectionSession().wire == session,
             vault.passphraseContextKind() == .base, lifecycleGate.ticketIfActive() != nil else { return nil }
@@ -4932,13 +4952,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     } catch { return nil }
   }
   func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool {
-    captureSecurityLogTicket(session: ticket.session)?.walletID == ticket.walletID
+    guard let current = captureSecurityLogTicket(session: ticket.session) else { return false }
+    return current.hidden == ticket.hidden && current.walletID == ticket.walletID
   }
   func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool {
-    lifecycleGate.ticketIfActive() != nil && IOSWalletSecurityLog.isCurrent(session: ticket.session, walletID: ticket.walletID)
-  }
-  func securityLogSelectedPresentation() -> IOSWalletPresentation? {
-    try? multiWallet.selectedPresentation()
+    guard lifecycleGate.ticketIfActive() != nil else { return false }
+    // Commands 30/31 check the session and the active extra-word context in Rust.
+    if ticket.hidden { return true }
+    return IOSWalletSecurityLog.isCurrent(session: ticket.session, walletID: ticket.walletID)
   }
 
   func securityLogOneTimeAddressVerification() -> Bool? {
@@ -5391,3 +5412,5 @@ enum IOSCapabilityProbe {
     #endif
   }
 }
+
+extension NativeBridge: IOSSecurityLogHost {}

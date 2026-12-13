@@ -11,6 +11,15 @@ pub use attempts::{
     Attempt, AttemptBudget, AttemptKind, AttemptReservation, Clock, DELAYS_MS, FAILURE_DECAY_MS,
 };
 pub use name::{WALLET_NAME_MAX_BYTES, WALLET_NAME_MAX_CHARS, is_valid_wallet_name};
+pub use security_log::{
+    ACTIVITY_KINDS, ACTIVITY_MAX_DAY, ACTIVITY_RETENTION_DAYS, ACTIVITY_ROWS, activity_append,
+    activity_visible,
+};
+
+/// Size of every sealed security log file.
+pub const fn security_log_sealed_bytes() -> usize {
+    security_log::SEALED_BYTES
+}
 
 use argon2::{Algorithm, Argon2, AssociatedData, Block, ParamsBuilder, Version};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, Tag, aead::AeadInOut};

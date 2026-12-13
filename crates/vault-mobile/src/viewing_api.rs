@@ -138,6 +138,8 @@ struct ActiveHiddenContext {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     identity: Arc<VaultProcessViewingIdentity>,
     authorization: Arc<HiddenAuthorization>,
+    /// Security log plaintext of the extra-word vault; never written to storage.
+    activity: Option<Zeroizing<Vec<u8>>>,
 }
 
 struct ClosingHiddenContext {
