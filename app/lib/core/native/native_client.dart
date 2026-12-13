@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import 'generated/vault_native_status.dart';
 import 'native_support_diagnostic.dart';
 import 'retirement_diagnostic.dart';
 
@@ -29,8 +30,40 @@ class PlatformApplicationSettingsClient implements ApplicationSettingsClient {
 }
 
 class NativeFailure implements Exception {
-  const NativeFailure(this.code, {this.diagnostic, this.retirementDiagnostic});
+  const NativeFailure(
+    this.code, {
+    this.diagnostic,
+    this.retirementDiagnostic,
+    this.nativeStatus,
+  });
+  factory NativeFailure.fromNativeStatus(
+    Object? value, {
+    NativeSupportDiagnostic? diagnostic,
+  }) {
+    final status = VaultNativeStatus.fromWire(value);
+    if (status == VaultNativeStatus.ok)
+      throw const FormatException('Success is not a native failure');
+    return NativeFailure(
+      status.refusalName ?? 'native',
+      diagnostic: diagnostic,
+      nativeStatus: status,
+    );
+  }
+  factory NativeFailure.fromNativeStatusReply(Object? value) {
+    if (value is! Map ||
+        !value.containsKey('nativeStatus') ||
+        value.keys.any((key) => key != 'nativeStatus' && key != 'diagnostic')) {
+      throw const FormatException('Invalid native status reply');
+    }
+    return NativeFailure.fromNativeStatus(
+      value['nativeStatus'],
+      diagnostic: value.containsKey('diagnostic')
+          ? NativeSupportDiagnostic.fromNative(value['diagnostic'])
+          : null,
+    );
+  }
   final String code;
+  final VaultNativeStatus? nativeStatus;
   final NativeSupportDiagnostic? diagnostic;
   final RetirementDiagnostic? retirementDiagnostic;
 }

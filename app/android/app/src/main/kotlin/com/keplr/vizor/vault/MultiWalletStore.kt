@@ -1145,8 +1145,8 @@ internal class AndroidMultiWalletStore(
                 // A request refusal keeps its cause, which the round reports to Flutter.
                 // At finish, 3 can also mean that the record no longer derives the
                 // authorized identity, so it ends viewing as well, as it does on iOS.
-                status?.let(vaultRequestRefusals::get)?.let {
-                    throw VaultFailure(it, invalidatesViewing = status == 3)
+                if (status in vaultRequestRefusalStatuses) {
+                    throw nativeStatusFailure(checkNotNull(status), invalidatesViewing = status == 3)
                 }
             } catch (failure: Exception) {
                 packet.fill(0)

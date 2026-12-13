@@ -4,11 +4,36 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 
-// Derive one-field mutations from the immutable stage-2 public captures. Their
+// Derive one-field mutations from the immutable public captures. Their
 // parent case ids stay explicit: these are not replacement golden captures.
 typedef Mutation = (String, List<Object>, Object?);
 
 void main() {
+  final exported = <Map<String, Object?>>[];
+  final exportPath = Platform.environment['VAULT_SEMANTIC_MUTATION_OUTPUT'];
+  void record(String id, Map<String, dynamic> review, String binding) {
+    if (exportPath == null) return;
+    var rejected = false;
+    try {
+      NativeSigningRoundReview.fromNative(review, expectedBinding: binding);
+    } on FormatException {
+      rejected = true;
+    }
+    exported.add({
+      'id': id,
+      'review': review,
+      'binding': binding,
+      'dartRejected': rejected,
+    });
+  }
+
+  tearDownAll(() {
+    if (exportPath != null) {
+      File(exportPath).writeAsStringSync(
+        jsonEncode({'publicFixture': true, 'cases': exported}),
+      );
+    }
+  });
   Map<String, dynamic> corpus(String name) => jsonDecode(
     File('../fixtures/adapter-contracts/$name-review.json').readAsStringSync(),
   ) as Map<String, dynamic>;
@@ -17,6 +42,23 @@ void main() {
             (value) => value['id'] == 'valid',
           )['review']
           as Map<String, dynamic>;
+  for (final name in ['ordinary-send', 'batch', 'voting', 'pq']) {
+    final root = corpus(name);
+    if (root['public_fixture'] != true || (root['normalized_fields'] as List).isNotEmpty) {
+      throw StateError('Expected the immutable public corpus');
+    }
+    for (final family
+        in (root['families'] as List? ?? [root]).cast<Map<String, dynamic>>()) {
+      for (final entry
+          in (family['cases'] as List).cast<Map<String, dynamic>>()) {
+        record(
+          '$name/${family['family'] ?? 'single'}/${entry['id']}',
+          entry['review'] as Map<String, dynamic>,
+          (family['binding_proof'] as Map)['review_binding'] as String,
+        );
+      }
+    }
+  }
   final ordinary = valid(corpus('ordinary-send'));
   final batch = valid(corpus('batch'));
   final voting = valid(
@@ -256,6 +298,11 @@ void main() {
           target = target[key];
         }
         target[path.last] = value;
+        record(
+          '$parent/derived:$name',
+          copy,
+          review['review_binding'] as String,
+        );
         expect(
           () => NativeSigningRoundReview.fromNative(
             copy,

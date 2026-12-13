@@ -4,6 +4,7 @@ import LocalAuthentication
 import Security
 
 enum IOSVaultFailure: Error, Equatable {
+  case rustStatus(UInt32)
   case inactive, busy, cancelled, expired, denied, unavailable
   case biometricPolicyChangedFaceID, biometricPolicyChangedTouchID
   case biometricPolicyChangedOpticID, biometricPolicyChangedBiometrics
@@ -30,6 +31,7 @@ enum IOSVaultFailure: Error, Equatable {
   }
   var channelCode: String {
     switch self {
+    case .rustStatus: return "vault_native_status"
     case .custodyMissing: return "vault_custody_missing"
     case .biometricPolicyChangedFaceID: return "vault_biometric_policy_changed_face_id"
     case .biometricPolicyChangedTouchID: return "vault_biometric_policy_changed_touch_id"
@@ -70,26 +72,21 @@ enum IOSVaultFailure: Error, Equatable {
   /// Typed request refusals only; custody and cleanup status policies stay at their call sites.
   static func requestRefusal(_ status: UInt32) -> Self? {
     switch status {
-    case 1: return .invalidInput
-    case 3: return .bindingMismatch
-    case 8: return .signingFailed
-    case 11: return .networkMismatch
-    case 13: return .resourceLimit
-    case 19: return .unsupportedAddress
-    case 27: return .externalSaplingRecipient
-    case 28: return .orchardInflow
-    case 29: return .saplingNewFunds
-    case 30: return .mixedPurpose
-    case 20: return .consensusBranchExpiry
-    case 31: return .expiryOutOfRange
-    case 21: return .oneTimeAddressVerificationDisabled
-    case 32: return .pqTransparentSigningDisabled
-    case 33: return .pqTransparentNotOwned
-    case 22: return .unsupportedRequest
-    case 23: return .unsupportedVersion
-    case 26: return .roundContinuationUnavailable
+    case 1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33:
+      return .rustStatus(status)
     default: return nil
     }
+  }
+
+  var nativeStatus: UInt32? {
+    if case .rustStatus(let status) = self { return status }
+    return nil
+  }
+
+  var signingErrorResult: [String: Any] {
+    if let status = nativeStatus { return ["nativeStatus": status] }
+    let code = channelCode
+    return ["code": code.hasPrefix("vault_") ? String(code.dropFirst(6)) : code]
   }
 
   /// Internal session faults are process-custody failures, never a retryable request refusal.
@@ -1358,11 +1355,6 @@ private final class IOSVaultStore {
       case 2: return .failure(.cancelled)
       case 5: return .failure(.expired)
       case 7, 14, 15: return .failure(.unavailable)
-      case 11: return .failure(.networkMismatch)
-      case 13: return .failure(.resourceLimit)
-      case 21: return .failure(.oneTimeAddressVerificationDisabled)
-      case 22: return .failure(.unsupportedRequest)
-      case 23: return .failure(.unsupportedVersion)
       default: return .failure(IOSVaultFailure.ownerFailure(native.status) ?? .native)
       }
     }
@@ -2852,13 +2844,7 @@ final class IOSVaultCoordinator {
         let failure: IOSVaultFailure
         switch native.status {
         case 5: failure = .expired
-        case 11: failure = .networkMismatch
         case 9: self.latchCleanupFault(); failure = .storage
-        case 13: failure = .resourceLimit
-        case 20: failure = .consensusBranchExpiry
-        case 21: failure = .oneTimeAddressVerificationDisabled
-        case 22: failure = .unsupportedRequest
-        case 23: failure = .unsupportedVersion
         default: failure = IOSVaultFailure.ownerFailure(native.status) ?? .native
         }
         diagnostics.fail(failure.diagnosticReason, nativeStatus: native.status)

@@ -297,6 +297,10 @@ open class MainActivity : FlutterActivity() {
         "version" to 1, "kind" to "sharedSpend", "id" to id,
         "phase" to "error", "result" to mapOf("code" to code),
     )
+    private fun sharedSpendError(id: String, failure: VaultFailure) = mapOf(
+        "version" to 1, "kind" to "sharedSpend", "id" to id,
+        "phase" to "error", "result" to failure.signingErrorResult(),
+    )
     private val probeExecutor = Executors.newSingleThreadExecutor()
     internal var sessionSelection: SessionSelection = AndroidSessionSelection.process
     internal var privacyTransitionDriver: PrivacyTransitionDriver = RustPrivacyTransitionDriver
@@ -1094,8 +1098,7 @@ open class MainActivity : FlutterActivity() {
             )) },
             { failure ->
                 val deliver = {
-                    val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                    result.success(sharedSpendError(id, code.name.lowercase(java.util.Locale.ROOT)))
+                    result.success(sharedSpendError(id, (failure as? VaultFailure) ?: VaultFailure(VaultFailureCode.NATIVE)))
                 }
                 if (sharedSpends.hasOwner) deliver() else finishScope(scope, !sharedSpends.hasCleanupFault, deliver)
             },
@@ -1131,7 +1134,14 @@ open class MainActivity : FlutterActivity() {
         if (!selected) return false
         fun invalid() = result.error("invalid_argument", "Invalid signing request.", null)
         fun failed(error: Throwable) {
-            val code = (error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+            val failure = error as? VaultFailure
+            val code = failure?.code ?: VaultFailureCode.NATIVE
+            if (failure?.nativeStatus != null) {
+                val fields = mutableMapOf<String, Any?>("nativeStatus" to failure.nativeStatus)
+                failure.diagnostic?.let { fields["diagnostic"] = it.wire() }
+                result.error("vault_native_status", "The signing request did not complete.", fields)
+                return
+            }
             result.error(vaultChannelCode(code), vaultChannelMessage(code, "The signing request did not complete."),
                 (error as? VaultFailure)?.diagnostic?.wire())
         }

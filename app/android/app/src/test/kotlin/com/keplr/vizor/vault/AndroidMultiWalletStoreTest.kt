@@ -1224,7 +1224,7 @@ class AndroidMultiWalletStoreTest {
 
     @Test fun everyRequestRefusalKeepsItsCauseAtSigning() {
         // The round reports the cause to Flutter only if the finish keeps it.
-        for ((status, code) in vaultRequestRefusals) {
+        for (status in vaultRequestRefusalStatuses) {
             val fixture = fixture()
             fixture.installRootAndDocument()
             fixture.native.signingStatus = status
@@ -1233,9 +1233,10 @@ class AndroidMultiWalletStoreTest {
             val ticket = lifetime.reserve()
             try {
                 prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
-                fail("Expected $code for status $status")
+                fail("Expected native refusal for status $status")
             } catch (failure: VaultFailure) {
-                assertEquals("status $status", code, failure.code)
+                assertEquals("status $status", status.toLong(), failure.nativeStatus)
+                assertEquals("status $status", VaultFailureCode.NATIVE, failure.code)
                 // At finish, 3 can mean the record no longer derives the authorized
                 // identity, so it also ends viewing, as on iOS.
                 assertEquals("status $status", status == 3, failure.invalidatesViewing)
