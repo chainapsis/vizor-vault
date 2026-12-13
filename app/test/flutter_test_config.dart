@@ -33,6 +33,18 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   });
   await verifyNativeSignerNetwork();
   binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+  // App startup now waits for this public installation preference as well as
+  // native presentation readiness. Unrelated host fixtures use the OS default;
+  // appearance-specific tests replace this channel or inject their own client.
+  binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    const MethodChannel('com.keplr.vizor.vault/app_appearance'),
+    (call) async {
+      if (call.method == 'appAppearanceRead') {
+        return {'version': 1, 'theme': 'system'};
+      }
+      throw MissingPluginException(call.method);
+    },
+  );
   // Host widget tests have no UIKit keyboard toolbar. Focus-specific tests
   // replace this no-op bridge and assert the actual public control messages.
   binding.defaultBinaryMessenger.setMockMethodCallHandler(

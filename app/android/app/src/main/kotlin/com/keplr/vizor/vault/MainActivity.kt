@@ -2204,6 +2204,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private var homePresentationEffects: HomePresentationEffects? = null
+    private var appAppearanceChannel: AppAppearanceChannel? = null
     private var keyboardFrame: KeyboardFrame? = null
     private var credentialFlutterEngine: FlutterEngine? = null
     private var credentialOperations: CredentialOperationRegistry? = null
@@ -2301,6 +2302,11 @@ open class MainActivity : FlutterActivity() {
         }
         homePresentationEffects?.dispose()
         homePresentationEffects = HomePresentationEffects(this, flutterEngine.dartExecutor.binaryMessenger)
+        appAppearanceChannel?.dispose()
+        appAppearanceChannel = AppAppearanceChannel(this, flutterEngine.dartExecutor.binaryMessenger) {
+            AppAppearance.applyWindowBackground(this)
+            findViewById<ViewGroup>(android.R.id.content)?.let(::refreshNativeAppearanceTree)
+        }
         keyboardFrame?.dispose()
         keyboardFrame = KeyboardFrame(this, flutterEngine.dartExecutor.binaryMessenger)
         oneTimeVerification.bootstrap()
@@ -2914,6 +2920,8 @@ open class MainActivity : FlutterActivity() {
 
     private fun retireCredentialEngine(flutterEngine: FlutterEngine) {
         if (credentialFlutterEngine === flutterEngine) {
+            appAppearanceChannel?.dispose()
+            appAppearanceChannel = null
             keyboardFrame?.dispose()
             keyboardFrame = null
             appPrivacyCover.protectForOsTransition()
@@ -3189,6 +3197,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        appAppearanceChannel?.dispose()
+        appAppearanceChannel = null
         launchDrawHold?.close()
         launchDrawHold = null
         keyboardFrame?.dispose()

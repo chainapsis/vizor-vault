@@ -1,0 +1,132 @@
+import CoreFoundation
+import Flutter
+import UIKit
+
+enum AppTheme: String, CaseIterable {
+  case system, light, dark
+
+  var storedValue: UInt8 {
+    switch self {
+    case .system: return 0
+    case .light: return 1
+    case .dark: return 2
+    }
+  }
+
+  init?(storedValue: UInt8) {
+    switch storedValue {
+    case 0: self = .system
+    case 1: self = .light
+    case 2: self = .dark
+    default: return nil
+    }
+  }
+
+  var interfaceStyle: UIUserInterfaceStyle {
+    switch self {
+    case .system: return .unspecified
+    case .light: return .light
+    case .dark: return .dark
+    }
+  }
+}
+
+/// Public installation preferences; no wallet, session, log or Rust dependency.
+final class AppThemePreferences {
+  static let shared = AppThemePreferences()
+  private let storage = DispatchQueue(label: "com.keplr.vizor.vault.app-appearance")
+  private let makeStore: () -> IOSVaultPresentationStore
+  private let windows = NSHashTable<UIWindow>.weakObjects()
+  private var snapshot = AppTheme.system
+  private var channel: FlutterMethodChannel?
+  private var request = 0
+
+  init(makeStore: @escaping () -> IOSVaultPresentationStore = IOSVaultPresentationStore.forApp) {
+    self.makeStore = makeStore
+  }
+
+  func register(_ window: UIWindow) {
+    precondition(Thread.isMainThread)
+    windows.add(window)
+    window.overrideUserInterfaceStyle = snapshot.interfaceStyle
+  }
+
+  func unregister(_ window: UIWindow) {
+    precondition(Thread.isMainThread)
+    windows.remove(window)
+  }
+
+  private static func unavailable() -> FlutterError {
+    FlutterError(code: "app_appearance_unavailable", message: "Theme is unavailable.", details: nil)
+  }
+
+  private static func access(_ store: IOSVaultPresentationStore, writing theme: AppTheme?)
+    -> (observed: AppTheme?, succeeded: Bool) {
+    do {
+      guard let theme else { return (try store.readAppTheme(), true) }
+      // writeAppTheme verifies the bytes by reading them back.
+      try store.writeAppTheme(theme)
+      return (theme, true)
+    } catch {
+      // A rename may have committed even though sync or readback failed.
+      return (theme == nil ? nil : try? store.readAppTheme(), false)
+    }
+  }
+
+  func bind(messenger: FlutterBinaryMessenger) {
+    precondition(Thread.isMainThread)
+    channel?.setMethodCallHandler(nil)
+    let methods = FlutterMethodChannel(
+      name: "com.keplr.vizor.vault/app_appearance", binaryMessenger: messenger)
+    channel = methods
+    methods.setMethodCallHandler { [weak self, weak methods] call, result in
+      guard let self, let methods, self.channel === methods else {
+        result(AppThemePreferences.unavailable()); return
+      }
+      guard call.method == "appAppearanceRead" || call.method == "appAppearanceWrite" else {
+        result(FlutterMethodNotImplemented); return
+      }
+      let write = call.method == "appAppearanceWrite"
+      guard let map = call.arguments as? [String: Any],
+            Set(map.keys) == (write ? ["version", "theme"] : ["version"]),
+            let version = map["version"] as? NSNumber,
+            CFGetTypeID(version) != CFBooleanGetTypeID(),
+            !CFNumberIsFloatType(version), version.intValue == 1 else {
+        result(FlutterError(code: "invalid_argument", message: "Invalid theme request.", details: nil)); return
+      }
+      let theme = (map["theme"] as? String).flatMap(AppTheme.init(rawValue:))
+      guard !write || theme != nil else {
+        result(FlutterError(code: "invalid_argument", message: "Invalid theme request.", details: nil)); return
+      }
+      self.perform(theme, channel: methods, result: result)
+    }
+  }
+
+  private func perform(_ theme: AppTheme?, channel methods: FlutterMethodChannel,
+                       result: @escaping FlutterResult) {
+    request += 1
+    let ticket = request
+    let deadline = DispatchTime.now() + .milliseconds(1500)
+    storage.async { [weak self, weak methods, makeStore] in
+      let outcome = DispatchTime.now() < deadline
+        ? AppThemePreferences.access(makeStore(), writing: theme)
+        : (observed: nil, succeeded: false)
+      DispatchQueue.main.async { [weak self, weak methods] in
+        guard let self, let methods, self.channel === methods, self.request == ticket,
+              DispatchTime.now() < deadline, let observed = outcome.observed else {
+          result(AppThemePreferences.unavailable())
+          return
+        }
+        self.snapshot = observed
+        for window in self.windows.allObjects {
+          window.overrideUserInterfaceStyle = observed.interfaceStyle
+        }
+        if outcome.succeeded {
+          result(["version": 1, "theme": observed.rawValue])
+        } else {
+          result(AppThemePreferences.unavailable())
+        }
+      }
+    }
+  }
+}
