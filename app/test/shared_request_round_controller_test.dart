@@ -194,6 +194,7 @@ void main() {
           if (method == 'finishSharedSpend') {
             value['frameCount'] = primaryCount;
             value['coarserFrameCounts'] = coarseCounts;
+            value['repairFrameCount'] = repairFrames;
           }
           if (method == 'sharedSpendResponseFrame') {
             final index = value['index'] as int;
@@ -317,6 +318,7 @@ void main() {
       if (method == 'finishSharedSpend') {
         value['frameCount'] = 1;
         value['coarserFrameCounts'] = [2, 3];
+        value['repairFrameCount'] = 0;
       }
       if (method == 'sharedSpendResponseFrame') {
         final index = value['index'] as int;
@@ -1002,6 +1004,8 @@ void main() {
                     'phase': 'response',
                     'displayId': sharedSpendFixtureDisplayId,
                     'frameCount': 2,
+                    'coarserFrameCounts': <int>[],
+                    'repairFrameCount': 0,
                     'lifetime': service.lifetimeOverride,
                   };
                 }
