@@ -1260,6 +1260,7 @@ mod tests {
                 token: Zeroizing::new([7; HANDLE_BYTES]),
                 identity,
                 authorization: Arc::new(HiddenAuthorization { passphrase }),
+                activity: None,
             });
         };
         let staged = begin(NetworkId::Testnet, &[1; 32]);

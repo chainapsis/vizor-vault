@@ -2,31 +2,17 @@
 //! transaction, and every refusal that one coin cannot show. Each refusal is asserted for
 //! review and, separately, for signing.
 
-use vault_pq::{PqAccount, PqError, PqReview, PqSpend, review, sign};
+use vault_pq::{PqAction, PqError, PqOutputRole, PqSpend, review, sign};
 use vault_protocol::{
-    AccountCommitment, NetworkId, RequestId, ReviewHash,
+    NetworkId, RequestId, ReviewHash,
     pq_transparent::{MAX_PQ_PCZT_BYTES, PqTransparentRequest, PqTransparentResponse},
 };
 use vault_test_host::pq_wallet::{
     COIN_VALUE, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned, without_signatures,
 };
 
-const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
-
-fn wallet() -> PqWallet {
-    PqWallet::public("").unwrap()
-}
-
-/// What viewing data says about the wallet's account.
-fn account() -> PqAccount {
-    PqAccount {
-        network: NetworkId::Testnet,
-        commitment: COMMITMENT,
-        seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
-        transparent_account: wallet().account_public_key().unwrap(),
-        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
-    }
-}
+mod common;
+use common::*;
 
 fn request(pczt: &[u8], funding: &[Vec<u8>]) -> PqTransparentRequest {
     let funding: Vec<&[u8]> = funding.iter().map(Vec::as_slice).collect();
@@ -42,10 +28,6 @@ fn request(pczt: &[u8], funding: &[Vec<u8>]) -> PqTransparentRequest {
 
 fn export(unsigned: &Unsigned) -> PqTransparentRequest {
     request(&unsigned.pczt, &unsigned.funding)
-}
-
-fn accept(request: &PqTransparentRequest) -> PqReview {
-    review(account(), request).unwrap()
 }
 
 /// The refusal, which review and signing must agree on.
@@ -83,27 +65,6 @@ fn complete(unsigned: &Unsigned, response: &[u8]) -> Vec<u8> {
         .map(|value| (value.input_index(), value.signature()))
         .collect();
     unsigned.complete(&signatures).unwrap()
-}
-
-fn varint(mut value: u64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    while value >= 0x80 {
-        bytes.push(value as u8 | 0x80);
-        value >>= 7;
-    }
-    bytes.push(value as u8);
-    bytes
-}
-
-fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    let mut at = bytes
-        .windows(from.len())
-        .enumerate()
-        .filter(|(_, window)| *window == from)
-        .map(|(position, _)| position);
-    let position = at.next().expect("pattern present");
-    assert_eq!(at.next(), None, "pattern is unique");
-    [&bytes[..position], to, &bytes[position + from.len()..]].concat()
 }
 
 #[test]
@@ -160,6 +121,7 @@ fn the_fee_warning_starts_above_what_the_wallet_pays() {
         let unsigned = wallet.build(&payment).unwrap();
         let change = COIN_VALUE * count as u64 - SEND_VALUE - unsigned.fee;
         let pczt = replace_once(&unsigned.pczt, &varint(change), &varint(change - 1));
+        let pczt = with_fee_plus_one(&pczt, unsigned.fee);
         let dearer = accept(&request(&pczt, &unsigned.funding));
         assert_eq!(dearer.fee(), unsigned.fee + 1);
         assert!(dearer.fee_above_standard(), "{count}");
@@ -288,6 +250,36 @@ fn change_goes_no_higher_than_the_highest_spent_key() {
     }
 }
 
+#[test]
+fn moving_within_quantum_storage_keeps_the_pq_source() {
+    let wallet = wallet();
+    let mut payment = wallet.payment().unwrap();
+    payment.outputs.remove(0);
+    let review = accept(&export(&wallet.build(&payment).unwrap()));
+    assert!(matches!(review.spend(), PqSpend::PqCoins { .. }));
+    assert_eq!(review.action(), PqAction::MoveIn);
+    assert_eq!(review.outputs()[0].role(), PqOutputRole::ClaimedChange);
+    assert_eq!(review.headline_value(), COIN_VALUE - review.fee());
+    assert_eq!(review.kept_value(), review.headline_value());
+    assert_eq!(review.total_leaving(), review.fee());
+}
+
+#[test]
+fn a_recipient_takes_priority_over_a_shielded_return() {
+    let wallet = wallet();
+    let mut payment = wallet.shield().unwrap();
+    payment
+        .outputs
+        .insert(0, wallet.payment().unwrap().outputs.remove(0));
+    let review = accept(&export(&wallet.build(&payment).unwrap()));
+    assert_eq!(review.action(), PqAction::Send);
+    assert_eq!(review.headline_value(), SEND_VALUE);
+    assert_eq!(review.total_leaving(), SEND_VALUE + review.fee());
+    assert_eq!(review.kept_value(), COIN_VALUE - review.total_leaving());
+    assert_eq!(review.outputs()[1].role(), PqOutputRole::VerifiedReturn);
+    assert!(!review.outputs()[1].in_headline(review.action()));
+}
+
 /// The most that a request can hold fits in it.
 #[test]
 fn the_largest_payment_fits() {
@@ -311,5 +303,8 @@ fn the_largest_payment_fits() {
         "{}",
         unsigned.pczt.len()
     );
-    accept(&export(&unsigned));
+    let review = accept(&export(&unsigned));
+    assert_eq!(review.action(), PqAction::MoveOut);
+    assert_eq!(review.headline_value(), review.kept_value());
+    assert_eq!(review.total_leaving(), review.fee());
 }

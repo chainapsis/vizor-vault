@@ -1,7 +1,6 @@
 import XCTest
-import Flutter
-import CoreText
 import CryptoKit
+import Flutter
 import UIKit
 import LocalAuthentication
 @testable import Runner
@@ -101,24 +100,6 @@ enum NativePolishCapture {
     }, object: nil)
     return XCTWaiter.wait(for: [ready], timeout: 4) == .completed
   }
-  static func publicTextMetrics(_ controller: UIViewController) -> [[String: Any]] {
-    NativeRecoveryTestUI.descendants(controller.view).compactMap { view in
-      guard let label = view as? IOSNativeTextLabel else { return nil }
-      var ancestor: UIView? = label
-      while let current = ancestor {
-        if current.isHidden || current.alpha == 0 { return nil }
-        ancestor = current.superview
-      }
-      let paragraph = label.attributedText.flatMap { value -> NSParagraphStyle? in
-        guard value.length > 0 else { return nil }
-        return value.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-      }
-      return ["font_name": label.font.fontName, "point_size": label.font.pointSize,
-        "line_height": paragraph?.maximumLineHeight ?? label.font.lineHeight,
-        "identifier": label.accessibilityIdentifier ?? ""]
-    }
-  }
-
   static func keyboardCheckpoint(_ name: String, test: XCTestCase, metadata: [String: Any] = [:]) throws {
     let run = ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? ""
     guard !run.isEmpty else { throw NSError(domain: "MissingPolishCaptureRun", code: 1) }
@@ -303,6 +284,19 @@ final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testBundledFlutterYoungSerifFontKeepsItsExpectedBytes() throws {
+    let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
+    let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))
+    let url = try XCTUnwrap(bundle.url(
+      forResource: "YoungSerif-Medium", withExtension: "ttf",
+      subdirectory: "flutter_assets/assets/fonts"))
+    let data = try Data(contentsOf: url)
+    XCTAssertEqual(data.count, 280128)
+    XCTAssertEqual(
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+      "f9e187cffb65be6295fd52653890f83b1983a47196df8e4c2ffaddefed8aec29")
+  }
+
   private func finishPublicQuiz(_ session: IOSRecoverySession) throws {
     while session.phase == .confirming {
       try session.chooseQuiz(generation: session.quizGeneration, position: 0)
@@ -512,228 +506,11 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(words.status, 0)
   }
 
-  func testNativeScrollEdgesFollowOverflowAndKeyboardInsets() throws {
-    try onMain {
-      let scroll = IOSNativeOverflowScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
-      scroll.contentInsetAdjustmentBehavior = .never
-      scroll.contentSize = CGSize(width: 320, height: 900)
-      func edges() -> [UIView] {
-        scroll.setNeedsLayout(); scroll.layoutIfNeeded()
-        return scroll.subviews.filter { $0.layer is CAGradientLayer }.sorted { $0.frame.minY < $1.frame.minY }
-      }
-      var paint = edges(); XCTAssertEqual(paint.count, 2)
-      XCTAssertTrue(paint[0].isHidden); XCTAssertFalse(paint[1].isHidden)
-      XCTAssertEqual(paint[0].frame.height, 24); XCTAssertEqual(paint[1].frame.height, 32)
-      scroll.contentOffset.y = 200; paint = edges()
-      XCTAssertFalse(paint[0].isHidden); XCTAssertFalse(paint[1].isHidden)
-      XCTAssertEqual(paint[0].frame.minY, scroll.bounds.minY)
-      XCTAssertEqual(paint[1].frame.maxY, scroll.bounds.maxY)
-      scroll.contentOffset.y = 600; paint = edges()
-      XCTAssertFalse(paint[0].isHidden); XCTAssertTrue(paint[1].isHidden)
-      scroll.contentOffset = .zero; scroll.contentInset.bottom = 100; paint = edges()
-      XCTAssertEqual(paint[1].frame.maxY, scroll.bounds.maxY - 100,
-        "The bottom edge stays above the keyboard-covered inset")
-      scroll.contentInset = .zero; scroll.contentSize.height = 300; paint = edges()
-      XCTAssertTrue(paint.allSatisfy(\.isHidden))
-    }
-  }
-
-  func testNativeScrollEdgeDoesNotCoverFocusedInputOrMoveFocus() throws {
-    try onMain {
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive })
-      let previous = scene.windows.first { $0.isKeyWindow }, window = UIWindow(windowScene: scene)
-      let controller = UIViewController(); window.rootViewController = controller; window.makeKeyAndVisible()
-      defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-      let scroll = IOSNativeOverflowScrollView(frame: CGRect(x: 0, y: 80, width: 320, height: 300))
-      scroll.contentInsetAdjustmentBehavior = .never; scroll.contentSize = CGSize(width: 320, height: 900)
-      controller.view.addSubview(scroll)
-      let input = UITextField(frame: CGRect(x: 16, y: 260, width: 288, height: 40))
-      input.isSecureTextEntry = true; scroll.addSubview(input)
-      XCTAssertTrue(input.becomeFirstResponder())
-      scroll.setNeedsLayout(); scroll.layoutIfNeeded()
-      let edges = scroll.subviews.filter { $0.layer is CAGradientLayer }.sorted { $0.frame.minY < $1.frame.minY }
-      XCTAssertEqual(edges.count, 2); XCTAssertTrue(edges[1].isHidden)
-      XCTAssertTrue(input.isFirstResponder, "Painting must not move or retire input focus")
-      input.resignFirstResponder(); scroll.setNeedsLayout(); scroll.layoutIfNeeded()
-      XCTAssertFalse(edges[1].isHidden)
-    }
-  }
-
-  func testNativeScrollEdgesArePassiveThemePaintWithoutContentCopies() throws {
-    try onMain {
-      let scroll = IOSNativeOverflowScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
-      scroll.contentInsetAdjustmentBehavior = .never
-      scroll.contentSize = CGSize(width: 320, height: 900); scroll.contentOffset.y = 150
-      XCTAssertFalse(scroll.showsVerticalScrollIndicator); XCTAssertFalse(scroll.showsHorizontalScrollIndicator)
-      for style in [UIUserInterfaceStyle.light, .dark] {
-        scroll.overrideUserInterfaceStyle = style; scroll.setNeedsLayout(); scroll.layoutIfNeeded()
-        let edges = scroll.subviews.filter { $0.layer is CAGradientLayer }.sorted { $0.frame.minY < $1.frame.minY }
-        for edge in edges {
-          XCTAssertFalse(edge.isUserInteractionEnabled); XCTAssertFalse(edge.isAccessibilityElement)
-          XCTAssertTrue(edge.accessibilityElementsHidden); XCTAssertFalse(edge.layer.shouldRasterize)
-          XCTAssertNil(edge.layer.contents); XCTAssertNil(edge.layer.mask)
-        }
-        let top = edges[0].layer as! CAGradientLayer
-        let colors = try XCTUnwrap(top.colors as? [CGColor])
-        XCTAssertEqual(UIColor(cgColor: colors[0]), IOSRecoveryStyle.ground.resolvedColor(with: scroll.traitCollection))
-        XCTAssertEqual(colors[1].alpha, 0)
-        XCTAssertNil(scroll.delegate)
-      }
-    }
-  }
-
-  func testNativeVaultIconsLoadApprovedTemplateAssets() {
-    XCTAssertEqual(IOSVaultIcon.allCases.map(\.rawValue),
-      ["close", "chevron_right"])
-    for icon in IOSVaultIcon.allCases {
-      XCTAssertFalse(icon.image.isSymbolImage, "\(icon.rawValue) must not fall back to an SF Symbol")
-      XCTAssertEqual(icon.image.renderingMode, .alwaysTemplate)
-      XCTAssertEqual(icon.image.size, CGSize(width: 24, height: 24))
-    }
-  }
-
-  func testNativeHeaderCloseUsesApprovedAssetAndPreservesAction() throws {
-    try onMain {
-      let button = UIButton(type: .custom); button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
-      var callbacks = 0
-      button.addAction(UIAction { _ in callbacks += 1 }, for: .touchUpInside)
-      IOSRecoveryStyle.configureCloseButton(button); button.layoutIfNeeded()
-      let image = try XCTUnwrap(button.image(for: .normal))
-      XCTAssertEqual(image.size, CGSize(width: 24, height: 24))
-      XCTAssertFalse(image.isSymbolImage); XCTAssertEqual(image.renderingMode, .alwaysTemplate)
-      XCTAssertEqual(button.backgroundColor, .clear)
-      XCTAssertEqual(button.bounds.size, CGSize(width: 44, height: 44))
-      XCTAssertEqual(button.imageView?.bounds.size, CGSize(width: 24, height: 24))
-      XCTAssertEqual(button.imageView?.contentMode, .scaleAspectFit)
-      for style in [UIUserInterfaceStyle.light, .dark] {
-        button.overrideUserInterfaceStyle = style
-        XCTAssertEqual(button.tintColor.resolvedColor(with: button.traitCollection),
-          IOSRecoveryStyle.buttonFill.resolvedColor(with: button.traitCollection))
-      }
-      button.sendActions(for: .touchUpInside); XCTAssertEqual(callbacks, 1)
-    }
-  }
-
-  // Native presentation tests still exercise the bundled font fixtures; the
-  // Flutter-owned product screens no longer register fonts through UIKit.
-  private func registerFixtureFonts() throws {
-    for name in ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "GeistMono-Regular",
-                 IOSRecoveryStyle.serifPostScriptName] {
-      if UIFont(name: name, size: 16) != nil { continue }
-      let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
-      let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))
-      let url = try XCTUnwrap(bundle.url(
-        forResource: name, withExtension: "ttf", subdirectory: "flutter_assets/assets/fonts"))
-      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-      _ = try XCTUnwrap(UIFont(name: name, size: 16))
-    }
-  }
-
-  func testOnlyYoungSerifMediumRegistersBundledFontWithLiningFigures() throws {
-    try registerFixtureFonts()
-    let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
-    let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))
-    let url = try XCTUnwrap(bundle.url(
-      forResource: "YoungSerif-Medium", withExtension: "ttf",
-      subdirectory: "flutter_assets/assets/fonts"))
-    let data = try Data(contentsOf: url)
-    XCTAssertEqual(data.count, 280128)
-    XCTAssertEqual(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-      "f9e187cffb65be6295fd52653890f83b1983a47196df8e4c2ffaddefed8aec29")
-
-    let uiFont = IOSRecoveryStyle.serif(24)
-    XCTAssertEqual(uiFont.fontName, "YoungSerif-Medium")
-    let font = CTFontCreateWithName(uiFont.fontName as CFString, uiFont.pointSize, nil)
-    XCTAssertEqual(CTFontCopyPostScriptName(font) as String, "YoungSerif-Medium")
-    XCTAssertTrue((CTFontCopyName(font, kCTFontVersionNameKey) as String?)?.contains("6.002") == true)
-    let registeredUrl = try XCTUnwrap(CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL)
-    XCTAssertEqual(try Data(contentsOf: registeredUrl), data,
-      "The actual native lookup must use the pinned bundled Medium font, not a fallback")
-
-    let settings = try XCTUnwrap(
-      uiFont.fontDescriptor.fontAttributes[.featureSettings]
-        as? [[UIFontDescriptor.FeatureKey: Any]])
-    XCTAssertTrue(settings.contains { setting in
-      (setting[.type] as? NSNumber)?.intValue == kNumberCaseType
-        && (setting[.selector] as? NSNumber)?.intValue == kUpperCaseNumbersSelector
-    })
-
-    func glyphs(_ value: String, font: UIFont) -> [CGGlyph] {
-      let line = CTLineCreateWithAttributedString(
-        NSAttributedString(string: value, attributes: [.font: font]))
-      return (CTLineGetGlyphRuns(line) as! [CTRun]).flatMap { run in
-        let count = CTRunGetGlyphCount(run)
-        var result = [CGGlyph](repeating: 0, count: count)
-        CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &result)
-        return result
-      }
-    }
-    let defaultMedium = try XCTUnwrap(UIFont(name: "YoungSerif-Medium", size: 28))
-    XCTAssertNotEqual(glyphs("0", font: uiFont), glyphs("0", font: defaultMedium),
-      "The selected number-case feature must resolve the font's distinct lining zero")
-    XCTAssertNotEqual(glyphs("0", font: uiFont), glyphs("o", font: uiFont),
-      "The lining zero must stay distinct from lowercase o")
-  }
-
   #if VAULT_NATIVE_POLISH_CAPTURE
 
   #endif
 
-  func testDisabledConfirmBackupButtonUsesDedicatedSurfaceWithoutOpacityFade() throws {
-    try registerFixtureFonts()
-    onMain {
-      let button = IOSRecoveryButton(title: "Confirm backup", filled: true)
-      button.isEnabled = false
-      // Exercise the handler UIKit installs for a state change; invoking the
-      // subclass override point directly does not call this handler.
-      button.configurationUpdateHandler?(button)
-      XCTAssertEqual(button.alpha, 1)
-      XCTAssertEqual(button.configuration?.baseForegroundColor?.resolvedColor(with: button.traitCollection),
-                     IOSRecoveryStyle.secondary.resolvedColor(with: button.traitCollection))
-      XCTAssertEqual(button.configuration?.background.backgroundColor?.resolvedColor(with: button.traitCollection),
-                     IOSRecoveryStyle.disabledFill.resolvedColor(with: button.traitCollection))
-    }
-  }
-
-  func testSeedPhraseContinueUsesExactHeldFillAndLegibleInkInBothAppearances() throws {
-    try registerFixtureFonts()
-    try onMain {
-      for style in [UIUserInterfaceStyle.light, .dark] {
-        let button = IOSRecoveryButton(title: IOSNativeCopy.wroteAllRecoveryWords, filled: true)
-        button.overrideUserInterfaceStyle = style
-        button.isHighlighted = true
-        button.configurationUpdateHandler?(button)
-        let traits = button.traitCollection
-        XCTAssertEqual(
-          button.configuration?.background.backgroundColor?.resolvedColor(with: traits),
-          UIColor(red: 0x86 / 255, green: 0x2D / 255, blue: 0x4E / 255, alpha: 1))
-        XCTAssertEqual(
-          button.configuration?.baseForegroundColor?.resolvedColor(with: traits),
-          UIColor.white)
-      }
-    }
-  }
-
   #if VAULT_NATIVE_POLISH_CAPTURE
-
-  func testNativePublicCopyKeepsScaledFixedLineHeights() throws {
-    try onMain {
-      try self.registerFixtureFonts()
-      for (size, line) in [(CGFloat(15), CGFloat(22)), (14, 21), (14, 20)] {
-        let label = IOSNativeTextLabel(size: size, lineHeight: line)
-        label.text = "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault."
-        for category in [UIContentSizeCategory.large, .accessibilityLarge] {
-          let traits = UITraitCollection(preferredContentSizeCategory: category)
-          label.font = IOSRecoveryStyle.font(size, "Regular", compatibleWith: traits)
-          _ = label.sizeThatFits(CGSize(width: 288, height: 2000))
-          let paragraph = label.attributedText?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-          XCTAssertEqual(paragraph?.maximumLineHeight ?? 0, label.font.pointSize * line / size, accuracy: 0.01)
-          XCTAssertEqual(label.attributedText?.string, "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault.")
-        }
-      }
-    }
-  }
 
   func testPolishRoundOneCredentialAvailability() throws {
     var observations: [[String: Any]] = []
@@ -757,75 +534,6 @@ final class RecoveryTests: XCTestCase {
     attachment.name = "polish-ios-credential-availability.json"; attachment.lifetime = .keepAlways; add(attachment)
   }
   #endif
-
-  func testRecoveryButtonRecalculatesConfigurationTypographyAndHeightForDynamicType() throws {
-    try registerFixtureFonts()
-    let scene = try waitForForegroundScene()
-    struct Measurement { let font: CGFloat; let height: CGFloat }
-    for (style, suffix) in [(UIUserInterfaceStyle.light, "light"), (.dark, "dark")] {
-      let (large, accessibility): (Measurement, Measurement) = try onMain {
-        let previousKeyWindow = scene.windows.first { $0.isKeyWindow }
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
-        let host = UIViewController()
-        let content = UIViewController()
-        window.rootViewController = host
-        host.addChild(content)
-        host.view.addSubview(content.view)
-        content.view.frame = window.bounds
-        content.didMove(toParent: host)
-        window.makeKeyAndVisible()
-        defer {
-          content.willMove(toParent: nil)
-          content.view.removeFromSuperview()
-          content.removeFromParent()
-          window.isHidden = true
-          previousKeyWindow?.makeKey()
-        }
-
-        let surface = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 104))
-        surface.backgroundColor = IOSRecoveryStyle.ground
-        content.view.addSubview(surface)
-        let button = IOSRecoveryButton(title: "I've written all 24 recovery words", filled: true)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        surface.addSubview(button)
-        NSLayoutConstraint.activate([
-          button.topAnchor.constraint(equalTo: surface.topAnchor, constant: 24),
-          button.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 24),
-          button.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -24),
-          button.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
-        ])
-
-        func apply(_ category: UIContentSizeCategory, name: String) -> Measurement {
-          host.setOverrideTraitCollection(UITraitCollection(traitsFrom: [
-            UITraitCollection(preferredContentSizeCategory: category),
-            UITraitCollection(userInterfaceStyle: style),
-          ]), forChild: content)
-          host.view.setNeedsLayout(); host.view.layoutIfNeeded()
-          button.setNeedsLayout(); button.layoutIfNeeded()
-          let size = button.systemLayoutSizeFitting(
-            CGSize(width: 272, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-          surface.frame.size.height = max(104, ceil(size.height) + 48)
-          host.view.setNeedsLayout(); host.view.layoutIfNeeded()
-          let image = UIGraphicsImageRenderer(bounds: surface.bounds).image { _ in
-            surface.drawHierarchy(in: surface.bounds, afterScreenUpdates: true)
-          }
-          let attachment = XCTAttachment(image: image)
-          attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
-          return Measurement(font: button.titleLabel!.font.pointSize, height: button.bounds.height)
-        }
-
-        let large = apply(.large, name: "native-button-large-\(suffix)-320.png")
-        let accessibility = apply(.accessibilityExtraExtraExtraLarge,
-          name: "native-button-accessibility-xxxl-\(suffix)-320.png")
-        return (large, accessibility)
-      }
-      XCTAssertGreaterThan(accessibility.font, large.font)
-      XCTAssertGreaterThan(accessibility.height, large.height)
-      XCTAssertGreaterThanOrEqual(large.height, 56)
-    }
-  }
 
   func testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion() throws {
     let request: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64),
@@ -1177,18 +885,6 @@ final class RecoveryTests: XCTestCase {
   private func restoreWords(_ session: IOSRecoverySession) throws {
     for _ in 0..<23 { try enterWord(session, "abandon") }
     try enterWord(session, "art")
-  }
-  private func waitForForegroundScene() throws -> UIWindowScene {
-    var scene: UIWindowScene?
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.onMain {
-        scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-          .first { $0.activationState == .foregroundActive }
-      }
-      return scene != nil
-    }, object: nil)
-    wait(for: [ready], timeout: 8)
-    return try XCTUnwrap(scene)
   }
   private func onMain<T>(_ action: () throws -> T) rethrows -> T {
     if Thread.isMainThread { return try action() }

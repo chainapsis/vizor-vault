@@ -23,15 +23,12 @@ abstract final class ScreenCopy {
   static const shieldedAddressKind = 'Shielded';
   static const quantumSafeAddressKind = 'Quantum-Safe';
   static const showQuantumSafeAddress = 'Show Quantum-Safe address';
-  static String receiveWalletExplanation(String wallet) =>
-      'Every address shown here goes to $wallet.';
   static const quantumStoragePublic =
       'Quantum storage payments are public on chain.';
   static const showQrWithQuantumStorage = 'Show QR with Quantum storage';
   static const shieldedOnlyInstead = 'Shielded only instead';
   static const carriesShielded = 'Shielded';
   static const carriesQuantumStorage = 'Quantum storage';
-  static const welcomeToVault = 'Welcome to the Vizor Vault';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const pqTransparentSigningSetting = 'Quantum-Safe signing';
@@ -57,30 +54,21 @@ abstract final class ScreenCopy {
   static const shieldedYours = 'Shielded · yours';
   static const transparentYours = 'Transparent · yours';
   static const settingOff = 'Off';
-  static const checkThisPhone = 'Check this phone';
-  static const setPhoneOffline = 'Set this phone offline';
   static const openControlCenterAdvice =
       'Open Control Center and turn on Airplane Mode.';
   static const bluetooth = 'Bluetooth';
   static const wifi = 'Wi-Fi';
   static const airplaneMode = 'Airplane Mode';
-  static const thisPhoneNow = 'This phone now';
   static const homeTurnOnAirplaneMode = 'Turn on Airplane Mode';
   static const homeTurnOffLocationServices = 'Turn off Location Services';
   static const homeCheckingConnection = 'Checking…';
-  static const homeConnectionSettingsAdvice =
-      'Airplane Mode, Wi-Fi & Bluetooth: system connection settings.';
-  static const homeLocationSettingsAdvice =
-      'Location Services: system location settings.';
   static const networkConnection = 'Network connection';
   static const connectedToNetwork = 'Connected to a network';
   static const online = 'Online';
   static const ignoredUntilYouLock = 'Ignored until you lock';
   static const connectedUntilVaultLocks = '$online · $ignoredUntilYouLock';
-  static const openLocationSettings = 'Open location settings';
   static const locationSettingsAdvice =
       'Location Services is in Settings › Privacy & Security.';
-  static const turnOffLocationServices = 'Turn off Location Services.';
   static const ignoreAndProceed = 'Ignore until Vizor Vault locks';
   static const locationServices = 'Location Services';
   static const checkAgain = 'Check again';
@@ -89,13 +77,11 @@ abstract final class ScreenCopy {
   static const accountQrAccessCaution =
       "Anyone who scans this can see this vault's activity.";
   static const later = 'Later';
-  static const readyShowMyQr = "I'm ready, show my QR code";
   static const vizorShowsAndSends = 'Vizor Wallet shows and sends';
   static const thisPhoneHoldsKeys = 'Vizor Vault holds the keys';
   static const linkedByQrOnly = 'Linked by QR codes only';
   static const turnOffWifi = 'Turn off Wi-Fi';
   static const turnOffBluetooth = 'Turn off Bluetooth';
-  static const offlineAcknowledgement = 'My phone is offline';
   static String get amountUnit => reviewAmountUnit;
   static String amountWithUnit(String amount) => '$amount $amountUnit';
   static String approvingAmount(String action, String amount) =>
@@ -142,8 +128,6 @@ abstract final class ScreenCopy {
       detail: 'Turn Airplane Mode back on. Turn Wi-Fi, Bluetooth and Location Services off before signing.',
     ),
   ];
-  static const recoveryWordsConsent =
-      'Your secret passphrase gives full access to your funds. View it in private, and never share or record it.';
   static const delegationRecipientLabel = 'Delegation recipient';
   static const accountLabel = 'Account';
   // Approved shared signing presentation.
@@ -198,16 +182,11 @@ abstract final class ScreenCopy {
       'Your profile image could not be loaded. Choose a new image and save, or close and try again later.';
   static const profileImageReadFailed =
       'Your profile image could not be loaded. Try again, or close this sheet to continue.';
-  static const loadingProfileImage = 'Loading profile image';
   // Theme and local profile presentation.
   static const accountNameTitle = 'Account name';
   static const profileImage = 'Profile image';
   static const profileImageSaveFailed =
       'Profile image could not be saved. Try again.';
-  static const profileImagesUnavailable =
-      'Profile images are unavailable in this vault. Close this sheet to continue.';
-  static String accountNameCounterSemantics(int count, int maximum) =>
-      '$count of $maximum characters';
 
   // Common actions and labels.
   static const back = 'Back';
@@ -221,7 +200,6 @@ abstract final class ScreenCopy {
   static const experimentalFeatureIsOff = 'Experimental feature is off';
 
   // Account naming.
-  static String accountNameCounter(int count, int maximum) => '$count/$maximum';
   static String accountNumberNonBreaking(String number) =>
       'Account\u00a0$number';
 
@@ -292,22 +270,13 @@ abstract final class ScreenCopy {
 
   // Recovery-word viewing and recovery guidance.
   static const recoveryWords = 'Secret passphrase';
-  static const recoveryBackup = 'Secret passphrase';
-  static const slideToViewWords = 'Slide to view secret passphrase';
-  static const slideToView = 'Slide to view';
   static const viewWords = 'View secret passphrase';
-  static const closePhraseViewing = 'Close secret passphrase viewing';
-  static const phraseViewingDetails =
-      'Enter your secret passphrase only in the offline signer’s recovery screen. Never enter it in Vizor Wallet or send it through a QR. Screen capture protection depends on your operating system. Keep cameras and other people away. A vault opened with an extra word also needs that exact extra word. The secret passphrase does not include it.';
   static const viewingStopped = 'Viewing stopped';
   static const securityLogCouldNotBeLoaded = 'Security log couldn’t be loaded';
   static const retryWhileAppActive = 'Try again while this app is active.';
-  static const finishPhraseViewing =
-      'Finish viewing on this phone before continuing.';
   static const recovery = 'Recovery';
   static const reopenBeforeProtectedAction =
       'Close and reopen this app before another protected action.';
-  static const finishingOnThisPhone = 'Finishing on this phone…';
   static const closeCheckFailed = 'This step could not be closed safely';
   static const retryCloseCheck =
       'Try again. If it still fails,\nclose and reopen the app.';
@@ -401,7 +370,6 @@ abstract final class ScreenCopy {
   static const productName = 'Vizor Vault';
   static const productNameFirst = 'Vizor';
   static const productNameSecond = ' Vault';
-  static const fromWalletApp = 'From Vizor Wallet';
 
   // Approval controls.
   static const slideToSign = 'Slide to sign';
@@ -423,8 +391,6 @@ abstract final class ScreenCopy {
   static const signingWith = 'Signing with';
   static const zcashMainnet = 'Zcash mainnet';
   static const zcashTestnet = 'Zcash testnet';
-  static String backToAccountVerified(String account) =>
-      'Back to $account · verified by this phone';
   static const spendingFrom = 'Spending from';
   static const shield = 'Shield';
   static const send = 'Send';
@@ -555,8 +521,6 @@ abstract final class ScreenCopy {
   static const mixedAddresses = 'Mixed addresses';
   static const poolNetDetail =
       'Pool net is inputs minus outputs. The sum of pool nets equals the verified network fee.';
-  static String staysInAccountVerified(String account) =>
-      'Stays in $account · verified by this phone';
   static const keep = 'Keep';
   static String inputCount(int count) =>
       '$count ${count == 1 ? 'input' : 'inputs'}';
@@ -593,7 +557,6 @@ abstract final class ScreenCopy {
   static const reviewTransfer = 'Review transfer';
   static const reviewInternalMove = 'Review internal move';
   static const reviewPayment = 'Review payment';
-  static const reviewOneTimePayment = 'Review one-time payment';
   static const reviewMigration = 'Review migration';
   static const signedResponseQr = 'Signed response QR';
   static const signed = 'Signed';

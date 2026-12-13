@@ -440,11 +440,19 @@ internal class AndroidVaultCoordinator(
             val draft: ByteArray,
             val answers: ByteArray,
             val restored: Boolean,
-            val viewing: AndroidViewingInstallOwner,
+            viewing: AndroidViewingInstallOwner,
             val passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
             val setupAuthorization: ByteArray?,
             val setupBiometric: AndroidVaultBiometrics.PendingEnrollment?,
-        ) : Intent
+        ) : Intent {
+            private var pendingViewing: AndroidViewingInstallOwner? = viewing
+
+            fun copyViewingToken() = checkNotNull(pendingViewing).copyToken()
+            fun cancelViewing() = pendingViewing?.cancel() ?: true
+
+            // Successful setup erases the inputs before publishing the viewing context.
+            fun takeViewingForCommit() = checkNotNull(pendingViewing).also { pendingViewing = null }
+        }
         class Presentation(val name:ByteArray,val avatar:Int,val session:ByteArray):Intent
         class Wallet(
             val kind: Int,
@@ -481,7 +489,11 @@ internal class AndroidVaultCoordinator(
             when (this) {
                 is Create -> {
                     passcode.fill(0); draft.fill(0); answers.fill(0); setupAuthorization?.fill(0)
-                    setupBiometric?.close()
+                    try {
+                        setupBiometric?.close()
+                    } finally {
+                        check(cancelViewing())
+                    }
                 }
                 is Wallet -> {passcode.fill(0);authorization.fill(0);biometricRemoval?.close()}
                 is Presentation -> { name.fill(0); session.fill(0) }
@@ -623,55 +635,45 @@ internal class AndroidVaultCoordinator(
     private fun driveContextClose(work: CloseWork) {
         if (closeWork !== work || work.scheduled) return
         work.scheduled = true
-        fun finish(result: Result<Boolean>) {
+        fun finish(terminal: SessionTransitionResult) {
             if (closeWork !== work) return
+            // Recheck a successful receipt after the queue hop. A stale caller
+            // must never invalidate the successor's viewing context.
+            val receipt = if (terminal.status == 0) sessionCommand(SessionCommand.CLOSE_STEP, work.ticket) else terminal
+            val result = when (receipt.status) {
+                0 -> Result.success(receipt.changed)
+                15 -> Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
+                else -> {
+                    // A standalone close has no later Lock to retire the hidden owner.
+                    cleanupFault = true
+                    sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
+                    runCatching { admission.transition { nativeAccess.viewingInvalidate() } }
+                    val code = if (terminal.status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE
+                    Result.failure(VaultFailure(code))
+                }
+            }
             closeWork = null
             try { work.callbacks.forEach { callback -> runCatching { callback(result) } } }
             finally { notifyCleanupWaiters() }
         }
         if (hasCleanupFault) {
-            sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
-            finish(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            finish(SessionTransitionResult.unavailable())
             return
         }
         try {
             scheduler.worker {
-                val result = runCatching {
-                    var terminal: SessionTransitionResult
+                val terminal = runCatching {
+                    var step: SessionTransitionResult
                     do {
-                        val step = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
-                        when (step.status) {
-                            0 -> Unit
-                            4 -> Thread.sleep(10)
-                            5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
-                            15 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                            else -> throw VaultFailure(VaultFailureCode.STORAGE)
-                        }
-                        terminal = step
-                    } while (terminal.status == 4)
-                    terminal.changed
-                }
-                if (result.exceptionOrNull()?.let { it !is VaultFailure } == true) {
-                    sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
-                }
-                scheduler.main {
-                    val delivered = if (result.isSuccess) {
-                        val receipt = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
-                        when (receipt.status) {
-                            0 -> Result.success(receipt.changed)
-                            15 -> Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
-                            else -> {
-                                sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
-                                Result.failure(VaultFailure(VaultFailureCode.STORAGE))
-                            }
-                        }
-                    } else result
-                    finish(delivered)
-                }
+                        step = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
+                        if (step.status == 4) Thread.sleep(10)
+                    } while (step.status == 4)
+                    step
+                }.getOrElse { SessionTransitionResult.unavailable() }
+                scheduler.main { finish(terminal) }
             }
         } catch (_: Exception) {
-            sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
-            finish(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            finish(SessionTransitionResult.unavailable())
         }
     }
 
@@ -2054,9 +2056,9 @@ internal class AndroidVaultCoordinator(
                     is VaultProtectedCreation -> {
                         val intent = current.intent as Intent.Create
                         if (intent.restored) prepared.completeRestoreAndPersist(cipher, intent.draft,
-                            lifetime, current.ticket, if(prepared.commitsViewing)null else intent.viewing.copyToken())
+                            lifetime, current.ticket, if(prepared.commitsViewing)null else intent.copyViewingToken())
                         else prepared.confirmAndPersist(cipher, intent.draft, intent.answers,
-                            lifetime, current.ticket, if(prepared.commitsViewing)null else intent.viewing.copyToken())
+                            lifetime, current.ticket, if(prepared.commitsViewing)null else intent.copyViewingToken())
                     }
                     is VaultSelectedRead -> throw VaultFailure(VaultFailureCode.INVALID_INPUT)
                     is VaultProtectedRead -> prepared.finish(cipher, lifetime, current.ticket)
@@ -2206,7 +2208,7 @@ internal class AndroidVaultCoordinator(
                 // request handle remains owned by AndroidSharedSpendCoordinator.
                 if(current.intent is Intent.Create && ownedPrepared is VaultProtectedCreation && ownedPrepared.commitsViewing){
                     result.getOrNull()?.fill(0)
-                    if(!current.intent.viewing.cancel() || nativeAccess.viewingStatus()!=0){
+                    if(!current.intent.cancelViewing() || nativeAccess.viewingStatus()!=0){
                         nativeAccess.viewingInvalidate();retire(current,VaultFailure(VaultFailureCode.STORAGE));return
                     }
                     complete(current,Result.success(null));return
@@ -2320,7 +2322,7 @@ internal class AndroidVaultCoordinator(
         val prepared = current.prepared.getAndSet(null)
         val callback = current.completion
         current.completion = null
-        val viewing = (current.intent as? Intent.Create)?.viewing
+        val viewing = (current.intent as? Intent.Create)?.takeViewingForCommit()
             ?: error("Viewing completion requires a viewing owner")
         cleanupsPending++
         try {
@@ -2533,7 +2535,7 @@ internal class AndroidVaultCoordinator(
                 is Intent.PhraseReveal -> error("Phrase viewing uses exact cleanup")
                 is Intent.Create -> {
                     val draft = sessions.abortDraft(intent.draft)
-                    if (!intent.viewing.cancel()) return@transition false
+                    if (!intent.cancelViewing()) return@transition false
                     draft
                 }
                 is Intent.Wallet, is Intent.Presentation -> 0

@@ -65,7 +65,8 @@ const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
 /// This is not an address admission limit. The highest non-hardened index
 /// remains valid and signable; values strictly greater than this boundary are
 /// surfaced to the user because an ordinary restore may not scan that far.
-pub const TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD: u32 = 1_000;
+pub const TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD: u32 =
+    vault_protocol::TRANSPARENT_INDEX_WARNING_THRESHOLD;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpendPolicy {

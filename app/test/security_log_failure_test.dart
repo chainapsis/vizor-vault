@@ -130,7 +130,7 @@ void main() {
     await tapLog(tester);
     await tester.pumpAndSettle();
     expect(find.text('Security log couldn’t be loaded'), findsOneWidget);
-    expect(find.text('Vizor Vault keeps the last 20 events.'), findsNothing);
+    expect(find.text('Recent events for this vault.'), findsNothing);
     expect(
       find.text('Local events only. No amounts or addresses stored.'),
       findsOneWidget,
@@ -147,7 +147,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Security log couldn’t be loaded'), findsNothing);
     expect(find.text('No events yet.'), findsOneWidget);
-    expect(find.text('Vizor Vault keeps the last 20 events.'), findsOneWidget);
+    expect(find.text('Recent events for this vault.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

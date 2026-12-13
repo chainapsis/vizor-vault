@@ -115,8 +115,8 @@ void main() {
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
-          expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
-          expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
+          expect(find.text('Set this phone offline'), findsNothing);
+          expect(find.text('This phone now'), findsNothing);
           expect(
             find.text('This phone is connected to a network'),
             findsOneWidget,
@@ -274,7 +274,7 @@ void main() {
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
     expect(tester.element(find.byType(BottomSheet)), same(modalOwner));
-    expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
+    expect(find.text('Set this phone offline'), findsNothing);
     expect(rig.app.homeConnectionBlocked, isTrue);
     service.result = const ConnectionObservation(
       support: ConnectionSupport.observed,

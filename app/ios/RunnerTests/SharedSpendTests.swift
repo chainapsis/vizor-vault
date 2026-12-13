@@ -1070,51 +1070,40 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseRustSchemaTwoRound(review, binding: fixture.binding))
   }
 
-  func testPaymentRoundAcceptsAPostQuantumMemberWithoutReadingItsOutputs() {
-    let fixture = rustSchemaTwoRoundFixture()
-    let digest = String(repeating: "ab", count: 32)
-    func parse(_ outputs: [[String: Any]]) -> IOSSigningRoundReview? {
-      let member: [String: Any] = [
-        "schema_version": 3, "kind": "pq_transparent", "network": "testnet",
-        "account_commitment": digest, "expiry_height": 5_000_100,
-        "input_zat": 1_500_000, "fee_zat": 265_000, "fee_above_standard": false,
-        "change_index_unusual": false, "inputs": [Any](),
-        "opaque_zero_outputs": [Any](), "outputs": outputs,
-      ]
-      let content: [String: Any] = [
-        "fee_zat": 265_000, "fee_above_standard": false, "change_index_unusual": false,
-        "total_leaving_zat": 765_000,
-        "pools": [[
-          "pool": "transparent", "input_zat": 1_500_000, "owned_output_zat": 735_000,
-          "external_output_zat": 500_000, "net_zat": "765000",
-        ] as [String: Any]],
-        "verified_intermediates": [Any](),
-        "members": [[
-          "global_ordinal": 0, "change_index_unusual": false, "review": member,
-        ] as [String: Any]],
-      ]
-      let review: [String: Any] = [
-        "schema_version": 2, "profile": "signing_round_v1", "purpose": "payment",
-        "operation_id": digest, "manifest_digest": digest, "round_index": 0,
-        "roundCount": 1, "first_ordinal": 0, "end_ordinal": 1,
-        "expected_prefix_digest": NSNull(), "projected_prefix_digest": digest,
-        "final_round": true, "review_binding": IOSSharedSpendBytes.hex(fixture.binding),
-        // The geometry Rust projects for a one-coin payment, as pinned in
-        // fixtures/mobile/pq-transparent-reviews.json.
-        "projected_response_geometry": [
-          "canonical_bytes": 7_890, "fragment_count": 14,
-          "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
-        ] as [String: Any],
-        "content": content,
-      ]
-      return parseRustSchemaTwoRound(review, binding: fixture.binding)
+  func testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN() throws {
+    let url = try XCTUnwrap(Bundle(for: Self.self).url(
+      forResource: "pq-transparent-reviews", withExtension: "json"
+    ))
+    let fixture = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+    )
+    let cases = try XCTUnwrap(fixture["cases"] as? [String: [String: Any]])
+    let binding = [UInt8](repeating: 0x54, count: 32)
+    for (name, amount) in [
+      "payment": "0.00765", "move_in": "0.00015", "move_out": "0.00265", "shielding": "0.00275",
+    ] {
+      let review = try XCTUnwrap(cases[name])
+      let content = try XCTUnwrap(review["content"] as? [String: Any])
+      XCTAssertEqual(review["purpose"] as? String, "pq_transparent")
+      let parsed = try XCTUnwrap(parseRustSchemaTwoRound(review, binding: binding))
+      XCTAssertEqual(parsed.pinSigningDetail?["display"] as? String, amount + " ZEC")
+      func changed(_ key: String, _ value: Any) -> IOSSigningRoundReview? {
+        var copy = review
+        copy[key] = value
+        return parseRustSchemaTwoRound(copy, binding: binding)
+      }
+      XCTAssertNil(changed("purpose", "payment"))
+      XCTAssertNil(changed("end_ordinal", 2))
+      XCTAssertNil(changed("review_binding", String(repeating: "00", count: 32)))
+      for (key, value) in [
+        ("action", nil), ("members", [Any]()), ("fee_zat", true),
+        ("total_leaving_zat", 2_100_000_000_000_001),
+      ] as [(String, Any?)] {
+        var copy = content
+        copy[key] = value
+        XCTAssertNil(changed("content", copy))
+      }
     }
-    let review = parse([
-      ["kind": "transparent", "address": "tm", "amount_zat": 500_000, "claimed_change": false],
-      ["kind": "pq_transparent", "address": "tutest1", "amount_zat": 735_000, "claimed_change": true],
-    ])
-    XCTAssertEqual(review?.operationId, digest)
-    XCTAssertEqual(review?.finalRound, true)
   }
 
   func testAQuantumStorageKeyTheSeedDoesNotOwnEndsTheRoundWithItsCause() {

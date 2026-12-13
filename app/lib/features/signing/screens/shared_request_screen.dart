@@ -718,11 +718,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
       final roundShielding = roundReview?.allMembersShielding ?? false;
-      final shielding = roundShielding || (pqTransparent?.isShielding ?? false);
+      final shielding =
+          roundShielding || pqTransparent?.action == PqReviewAction.shielding;
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
-      final internalMove =
-          pqTransparent?.isMove ?? roundReview?.allMembersInternalMove ?? false;
+      final internalMove = pqTransparent != null
+          ? pqTransparent.action != PqReviewAction.send
+          : roundReview?.allMembersInternalMove ?? false;
       final linkedInternalMove =
           roundReview?.isPayment == true &&
           roundReview!.intermediates.isNotEmpty &&
@@ -741,7 +743,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
-          pqTransparent?.amountZat ??
+          pqTransparent?.headlineZat ??
           (roundReview?.isPayment == true
               ? roundShielding
                     ? roundReview!.shieldedValueIncreaseZat
@@ -789,7 +791,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       (sum, member) =>
                           sum + member.review.review.paymentDestinations.length,
                     )
-                  : pqTransparent?.payments.length ??
+                  : pqTransparent?.recipientCount ??
                         presentationReview?.paymentDestinations.length ??
                         1),
             );
@@ -822,11 +824,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? specialReview != null
                 ? specialReview.title
                 : pqTransparent != null
-                ? (!pqTransparent.isMove
-                      ? ScreenCopy.sendFromQuantumStorage
-                      : pqTransparent.isMoveOut
-                      ? ScreenCopy.withdrawFromQuantumStorage
-                      : ScreenCopy.moveToQuantumStorage)
+                ? switch (pqTransparent.action) {
+                    PqReviewAction.send => ScreenCopy.sendFromQuantumStorage,
+                    PqReviewAction.moveIn => ScreenCopy.moveToQuantumStorage,
+                    PqReviewAction.moveOut || PqReviewAction.shielding =>
+                      ScreenCopy.withdrawFromQuantumStorage,
+                  }
                 : collection != null
                 ? collection.title(roundReview!)
                 : votingRound != null

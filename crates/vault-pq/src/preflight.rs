@@ -1,4 +1,4 @@
-//! Allocation-free structural pass before the upstream PCZT version 4 parser.
+//! Allocation-free structural pass before the upstream ZIP 374 PCZT version 3 parser.
 //!
 //! A short `postcard` input can claim very long collections. Upstream's wire
 //! types are private, so this reader walks the same fields in the same order
@@ -21,17 +21,19 @@ const PQ_INPUTS: u64 = MAX_PQ_INPUTS as u64;
 const MAX_SCRIPT_BYTES: usize = 25;
 const P2PKH_SCRIPT_BYTES: usize = 25;
 const PUBLIC_KEY_BYTES: usize = 33;
+const PQ_PUBLIC_KEY_BYTES: usize = 40;
+// A paid key's origin, and room for those of a few other signers' keys.
+const MAX_OUTPUT_KEY_ORIGINS: usize = 4;
 // m / purpose' / coin type' / account' / scope / child.
 const BIP44_PATH_STEPS: u64 = 5;
 const MAX_USER_ADDRESS_BYTES: usize = 64;
 // A one-byte push, a 40-byte Bonsai key and OP_CHECKPQSIG.
 const SINGLE_KEY_BODY_BYTES: usize = 42;
-const WIRE_TESTNET: u8 = 1;
 const TESTNET_COIN_TYPE: u64 = 1;
-// Version 3 had no key scope, so its bytes can name a different key.
-const PCZT_VERSION: u32 = 4;
-// The only key scope upstream derives.
-const EXTERNAL_SCOPE: u8 = 0;
+// ZIP 374. Version 4 was the format before it.
+const PCZT_VERSION: u32 = 3;
+// A key origin's numbers: ZIP, coin type, account, branch and index.
+const KEY_ORIGIN_NUMBERS: usize = 5;
 const ORCHARD_ADDRESS_BYTES: usize = 43;
 const ORCHARD_VIEWING_KEY_BYTES: usize = 96;
 // A Merkle path of 32 hashes.
@@ -59,22 +61,31 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight<'_>, PqError> {
         return Err(PqError::Unsupported);
     }
 
-    // Global.
+    // Global. The review shows no lock time and no burn, so neither may be set.
     r.varint()?; // tx_version
     r.varint()?; // version_group_id
     r.varint()?; // consensus_branch_id
-    if r.option()? {
-        r.varint()?; // fallback_lock_time
+    if r.option()? && r.varint()? != 0 {
+        return Err(PqError::Unsupported); // fallback_lock_time
     }
     let expiry_height = r.varint()?;
-    let coin_type = r.varint()?;
-    r.byte()?; // tx_modifiable
-    r.absent_collection()?; // proprietary
-    if r.byte()? != WIRE_TESTNET || coin_type != TESTNET_COIN_TYPE {
+    r.varint()?; // fee
+    if r.varint()? != 0 {
+        return Err(PqError::Unsupported); // zip233_amount
+    }
+    if r.varint()? != TESTNET_COIN_TYPE {
         return Err(PqError::WrongNetwork);
     }
+    // Nothing may change the reviewed inputs or outputs.
+    if r.byte()? != 0 {
+        return Err(PqError::Unsupported); // tx_modifiable
+    }
+    r.absent_collection()?; // proprietary
 
-    // Transparent bundle.
+    // Transparent bundle, which holds both kinds of coin.
+    if !r.option()? {
+        return Err(PqError::InputCount);
+    }
     let transparent_inputs = r.count(MAX_PQ_TRANSPARENT_INPUTS)?;
     for _ in 0..transparent_inputs {
         r.transparent_input()?;
@@ -111,15 +122,24 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight<'_>, PqError> {
         r.varint()?; // value
         r.take(2)?; // format, scheme
         r.take(32)?; // commitment
-        if r.option()? {
+        if r.option()? && r.blob(SINGLE_KEY_BODY_BYTES)? != SINGLE_KEY_BODY_BYTES {
+            return Err(PqError::Unsupported); // body
+        }
+        for _ in 0..r.count(MAX_OUTPUT_KEY_ORIGINS)? {
+            r.take(PQ_PUBLIC_KEY_BYTES)?;
             r.key_origin()?;
         }
+        // Upstream checks a user address only when it signs, which a move-in never does.
+        r.absent_option()?; // user_address
         r.absent_collection()?; // proprietary
     }
     // Ordinary coins move to post-quantum keys, so at least one output pays one.
     if transparent_inputs > 0 && pq_outputs == 0 {
         return Err(PqError::Unsupported);
     }
+
+    r.absent_option()?; // sapling
+    r.absent_option()?; // orchard
 
     // Ironwood bundle. A move-in shields nothing.
     let outputs = transparent_outputs + pq_outputs;
@@ -276,23 +296,27 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// Skips one unsigned post-quantum coin.
+    /// Skips one unsigned post-quantum coin and the origin of its one key.
     fn pq_input(&mut self) -> Result<(), PqError> {
         self.take(32)?; // prevout_txid
         self.varint()?; // prevout_index
         self.final_sequence()?;
+        self.absent_option()?; // required_time_lock_time
+        self.absent_option()?; // required_height_lock_time
+        self.absent_option()?; // input_script
         self.varint()?; // value
         self.take(2)?; // format, scheme
         self.take(32)?; // commitment
+        self.required()?; // body
         if self.blob(SINGLE_KEY_BODY_BYTES)? != SINGLE_KEY_BODY_BYTES {
             return Err(PqError::Unsupported);
         }
-        if !self.option()? {
+        self.absent_collection()?; // partial_signatures
+        if self.varint()? != 1 {
             return Err(PqError::KeyOrigin);
         }
+        self.take(PQ_PUBLIC_KEY_BYTES)?;
         self.key_origin()?;
-        self.absent_option()?; // signature
-        self.absent_option()?; // script_sig
         self.absent_collection() // proprietary
     }
 
@@ -367,14 +391,13 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// Skips a key origin. Whether the account can derive the key is decided later.
     fn key_origin(&mut self) -> Result<(), PqError> {
         self.take(32)?; // seed_fingerprint
-        self.varint()?; // account
-        if self.byte()? != EXTERNAL_SCOPE {
-            return Err(PqError::KeyOrigin);
+        for _ in 0..KEY_ORIGIN_NUMBERS {
+            self.varint()?;
         }
-        self.varint()?; // key_index
-        self.take(2)?; // profile, derivation_version
+        self.take(2)?; // scheme, mode
         Ok(())
     }
 }
@@ -384,13 +407,242 @@ mod tests {
     use super::*;
 
     const HUGE: [u8; 5] = [0xff, 0xff, 0xff, 0xff, 0x0f];
+    const HEADER: &[u8] = b"PCZT\x03\0\0\0";
 
-    /// A Testnet global with no lock time, then the rest of a PCZT.
-    fn testnet(tail: &[u8]) -> Vec<u8> {
-        let mut bytes = b"PCZT\x04\0\0\0".to_vec();
-        bytes.extend([7, 1, 1, 0, 9, 1, 0, 0, WIRE_TESTNET]);
-        bytes.extend(tail);
-        bytes
+    fn bytes_of(fields: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        fields.iter().flat_map(|(_, bytes)| bytes.clone()).collect()
+    }
+
+    /// Replaces one named field.
+    fn with(
+        mut fields: Vec<(&'static str, Vec<u8>)>,
+        name: &str,
+        bytes: &[u8],
+    ) -> Vec<(&'static str, Vec<u8>)> {
+        let at = fields.iter().position(|(field, _)| *field == name).unwrap();
+        fields[at].1 = bytes.to_vec();
+        fields
+    }
+
+    /// The fields up to one, then a claim in its place and nothing after it.
+    fn until(fields: &[(&str, Vec<u8>)], name: &str, claim: &[u8]) -> Vec<u8> {
+        let at = fields.iter().position(|(field, _)| *field == name).unwrap();
+        [bytes_of(&fields[..at]), claim.to_vec()].concat()
+    }
+
+    /// The fields of a Testnet global, in wire order.
+    fn global() -> Vec<(&'static str, Vec<u8>)> {
+        vec![
+            ("version", vec![7]),
+            ("version group", vec![1]),
+            ("branch", vec![1]),
+            ("lock time", vec![0]),
+            ("expiry", vec![9]),
+            ("fee", vec![2]),
+            ("burn", vec![0]),
+            ("coin type", vec![1]),
+            ("modifiable", vec![0]),
+            ("proprietary", vec![0]),
+        ]
+    }
+
+    /// A Testnet PCZT whose transparent bundle starts with `bundle`.
+    fn testnet(bundle: &[u8]) -> Vec<u8> {
+        [HEADER, &bytes_of(&global()), &[1], bundle].concat()
+    }
+
+    /// No Sapling bundle, no Orchard bundle, and the Ironwood option.
+    const NO_OTHER_BUNDLE: [u8; 2] = [0, 0];
+
+    /// A ZIP 374 key origin: seed, ZIP 333, Testnet, account 0, external branch, key 0,
+    /// Bonsai, single key.
+    fn origin(seed: u8) -> Vec<u8> {
+        [&[seed; 32][..], &[0xcd, 0x02, 1, 0, 0, 0, 1, 0]].concat()
+    }
+
+    /// The fields of one unsigned post-quantum input, in wire order.
+    fn pq_input() -> Vec<(&'static str, Vec<u8>)> {
+        let absent = |name| (name, vec![0]);
+        vec![
+            ("outpoint", [&[7; 32][..], &[1]].concat()),
+            absent("sequence"),
+            absent("time lock"),
+            absent("height lock"),
+            absent("input script"),
+            ("value", vec![9]),
+            ("format and scheme", vec![0, 1]),
+            ("commitment", vec![7; 32]),
+            ("body", [vec![1, 42], vec![7; 42]].concat()),
+            absent("signatures"),
+            ("origins", vec![1]),
+            ("origin key", vec![7; 40]),
+            ("origin", origin(7)),
+            absent("proprietary"),
+        ]
+    }
+
+    /// The fields of one post-quantum output with the origin of its key, in wire order.
+    fn pq_output() -> Vec<(&'static str, Vec<u8>)> {
+        let absent = |name| (name, vec![0]);
+        vec![
+            ("value", vec![5]),
+            ("format and scheme", vec![0, 1]),
+            ("commitment", vec![8; 32]),
+            absent("body"),
+            ("origins", vec![1]),
+            ("origin key", vec![8; 40]),
+            ("origin", origin(7)),
+            absent("user address"),
+            absent("proprietary"),
+        ]
+    }
+
+    /// No ordinary coin: these post-quantum inputs and outputs, then no other bundle.
+    fn payment(input: &[(&str, Vec<u8>)], output: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let bundle = [&[0, 0, 1][..], &bytes_of(input), &[1], &bytes_of(output)].concat();
+        testnet(&[&bundle[..], &NO_OTHER_BUNDLE, &[0]].concat())
+    }
+
+    fn expiry(bytes: &[u8]) -> Result<u64, PqError> {
+        pczt(bytes).map(|preflight| preflight.expiry_height)
+    }
+
+    #[test]
+    fn a_version_3_payment_is_read() {
+        assert_eq!(expiry(&payment(&pq_input(), &pq_output())), Ok(9));
+        // An output may carry its key's body, no origin, or the origins of a few keys.
+        let body = [vec![1, 42], vec![8; 42]].concat();
+        let none = with(with(pq_output(), "origins", &[0]), "origin key", &[]);
+        let others = [vec![9; 40], origin(9)].concat().repeat(3);
+        let four = with(pq_output(), "origins", &[4]);
+        let four = with(four.clone(), "origin", &[origin(7), others].concat());
+        for output in [
+            with(pq_output(), "body", &body),
+            with(none, "origin", &[]),
+            four,
+        ] {
+            assert_eq!(expiry(&payment(&pq_input(), &output)), Ok(9));
+        }
+        let longer = [payment(&pq_input(), &pq_output()), vec![0]].concat();
+        assert_eq!(pczt(&longer), Err(PqError::Malformed));
+    }
+
+    #[test]
+    fn the_global_admits_no_lock_time_burn_or_modifiable_flag() {
+        let read = |name: &str, claim: &[u8]| {
+            let bundle = [
+                &[0, 0, 1][..],
+                &bytes_of(&pq_input()),
+                &[1],
+                &bytes_of(&pq_output()),
+            ]
+            .concat();
+            let bytes = [
+                HEADER,
+                &bytes_of(&with(global(), name, claim)),
+                &[1],
+                &bundle,
+                &NO_OTHER_BUNDLE,
+                &[0],
+            ]
+            .concat();
+            expiry(&bytes)
+        };
+        assert_eq!(read("lock time", &[1, 0]), Ok(9));
+        for (name, claim, expected) in [
+            ("lock time", vec![1, 5], PqError::Unsupported),
+            (
+                "lock time",
+                [vec![1], HUGE.to_vec()].concat(),
+                PqError::Unsupported,
+            ),
+            ("burn", vec![1], PqError::Unsupported),
+            ("burn", HUGE.to_vec(), PqError::Unsupported),
+            ("modifiable", vec![1], PqError::Unsupported),
+            ("modifiable", vec![2], PqError::Unsupported),
+            ("modifiable", vec![0x80], PqError::Unsupported),
+            ("coin type", vec![0], PqError::WrongNetwork),
+            ("coin type", vec![0x85, 0x01], PqError::WrongNetwork),
+            ("proprietary", HUGE.to_vec(), PqError::Unsupported),
+        ] {
+            assert_eq!(read(name, &claim), Err(expected), "{name}");
+        }
+        // No transparent bundle has no coin to spend.
+        let bytes = [HEADER, &bytes_of(&global()), &[0], &NO_OTHER_BUNDLE, &[0]].concat();
+        assert_eq!(expiry(&bytes), Err(PqError::InputCount));
+    }
+
+    #[test]
+    fn sapling_and_orchard_bundles_are_refused() {
+        let bundle = [
+            &[0, 0, 1][..],
+            &bytes_of(&pq_input()),
+            &[1],
+            &bytes_of(&pq_output()),
+        ]
+        .concat();
+        for others in [vec![1], vec![0, 1]] {
+            let bytes = testnet(&[&bundle[..], &others].concat());
+            assert_eq!(expiry(&bytes), Err(PqError::Unsupported), "{others:?}");
+        }
+    }
+
+    #[test]
+    fn a_post_quantum_input_is_walked_field_by_field() {
+        let read = |name: &str, claim: &[u8]| {
+            let bytes = testnet(&[&[0, 0, 1][..], &until(&pq_input(), name, claim)].concat());
+            expiry(&bytes)
+        };
+        let body = |length: u8| [vec![1, length], vec![7; length.into()]].concat();
+        let unsupported = PqError::Unsupported;
+        for (name, claim, expected) in [
+            ("sequence", vec![1, 0], unsupported),
+            ("time lock", vec![1], unsupported),
+            ("height lock", vec![1], unsupported),
+            ("input script", vec![1], unsupported),
+            ("body", vec![0], unsupported),
+            ("body", body(41), unsupported),
+            (
+                "body",
+                [vec![1], HUGE.to_vec()].concat(),
+                PqError::ResourceLimit,
+            ),
+            ("signatures", vec![1], unsupported),
+            ("signatures", HUGE.to_vec(), unsupported),
+            ("origins", vec![0], PqError::KeyOrigin),
+            ("origins", vec![2], PqError::KeyOrigin),
+            ("origins", HUGE.to_vec(), PqError::KeyOrigin),
+            ("proprietary", HUGE.to_vec(), unsupported),
+        ] {
+            assert_eq!(read(name, &claim), Err(expected), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_post_quantum_output_is_walked_field_by_field() {
+        let read = |name: &str, claim: &[u8]| {
+            let head = [&[0, 0, 1][..], &bytes_of(&pq_input()), &[1]].concat();
+            expiry(&testnet(&[head, until(&pq_output(), name, claim)].concat()))
+        };
+        for (name, claim, expected) in [
+            (
+                "body",
+                [vec![1], HUGE.to_vec()].concat(),
+                PqError::ResourceLimit,
+            ),
+            (
+                "body",
+                [vec![1, 41], vec![8; 41]].concat(),
+                PqError::Unsupported,
+            ),
+            ("origins", vec![5], PqError::ResourceLimit),
+            ("origins", HUGE.to_vec(), PqError::ResourceLimit),
+            // Upstream checks a user address only when it signs, which a move-in never does.
+            ("user address", vec![1], PqError::Unsupported),
+            ("proprietary", HUGE.to_vec(), PqError::Unsupported),
+        ] {
+            assert_eq!(read(name, &claim), Err(expected), "{name}");
+        }
     }
 
     #[test]
@@ -434,19 +686,20 @@ mod tests {
         ]
     }
 
-    fn bytes_of(fields: &[(&str, Vec<u8>)]) -> Vec<u8> {
-        fields.iter().flat_map(|(_, bytes)| bytes.clone()).collect()
-    }
-
     #[test]
     fn ordinary_inputs_are_walked_field_by_field() {
         let one = bytes_of(&transparent_input());
-        // No transparent output, no PQ input, one unclaimed PQ output, no Ironwood.
-        let rest = [&[0, 0, 1, 5][..], &[0; 34], &[0, 0, 0]].concat();
+        // No transparent output, no PQ input, one unclaimed PQ output, no other bundle.
+        let output = with(
+            with(with(pq_output(), "origins", &[0]), "origin key", &[]),
+            "origin",
+            &[],
+        );
+        let rest = [&[0, 0, 1][..], &bytes_of(&output), &NO_OTHER_BUNDLE, &[0]].concat();
         let with = |count: usize| {
             let inputs = one.repeat(count);
             let bytes = testnet(&[&[count as u8][..], &inputs, &rest].concat());
-            pczt(&bytes).map(|preflight| preflight.expiry_height)
+            expiry(&bytes)
         };
         for count in [1, 20] {
             assert_eq!(with(count), Ok(9));
@@ -478,11 +731,7 @@ mod tests {
             ("hash256", HUGE.to_vec(), unsupported),
             ("proprietary", HUGE.to_vec(), unsupported),
         ] {
-            let mut fields = transparent_input();
-            let at = fields.iter().position(|(field, _)| *field == name).unwrap();
-            fields.truncate(at);
-            fields.push((name, claim));
-            let bytes = [&[1][..], &bytes_of(&fields)].concat();
+            let bytes = [&[1][..], &until(&transparent_input(), name, &claim)].concat();
             assert_eq!(pczt(&testnet(&bytes)), Err(expected), "{name}");
         }
     }
@@ -519,24 +768,13 @@ mod tests {
             assert_eq!(pczt(&testnet(&bytes)), Err(PqError::InputCount));
         }
         // An ordinary input and no PQ output.
-        let bytes = [&[1][..], &one, &[0, 0, 0, 0]].concat();
+        let bytes = [&[1][..], &one, &[0, 0, 0]].concat();
         assert_eq!(pczt(&testnet(&bytes)), Err(PqError::Unsupported));
     }
 
     /// No transparent part, some post-quantum inputs and no such output.
     fn pq_inputs(count: u8) -> Vec<u8> {
-        let one = [
-            &[7; 32][..],     // prevout_txid
-            &[1, 0, 9, 0, 0], // prevout_index, sequence, value, format, scheme
-            &[7; 32],         // commitment
-            &[42],            // body length
-            &[7; 42],         // body
-            &[1],             // key origin
-            &[7; 32],         // seed_fingerprint
-            &[0, 0, 0, 0, 1], // account, scope, key_index, profile, version
-            &[0, 0, 0],       // signature, script_sig, proprietary
-        ]
-        .concat();
+        let one = bytes_of(&pq_input());
         [&[0, 0, count][..], &one.repeat(count.into()), &[0]].concat()
     }
 
@@ -544,13 +782,13 @@ mod tests {
     fn post_quantum_inputs_are_counted() {
         // Inputs alone pay nothing, which is refused only once they are read.
         for count in 1..=3 {
-            let bytes = testnet(&[pq_inputs(count), vec![0]].concat());
+            let bytes = testnet(&[pq_inputs(count), NO_OTHER_BUNDLE.to_vec(), vec![0]].concat());
             assert_eq!(pczt(&bytes), Err(PqError::Amounts), "{count}");
             let short = &bytes[..bytes.len() - 2];
             assert_eq!(pczt(short), Err(PqError::Malformed), "{count}");
         }
         for count in [0, 4] {
-            let bytes = testnet(&[pq_inputs(count), vec![0]].concat());
+            let bytes = testnet(&[pq_inputs(count), NO_OTHER_BUNDLE.to_vec(), vec![0]].concat());
             assert_eq!(pczt(&bytes), Err(PqError::InputCount), "{count}");
         }
     }
@@ -592,7 +830,7 @@ mod tests {
     #[test]
     fn an_ironwood_bundle_is_walked_field_by_field() {
         let first = bytes_of(&ironwood_action());
-        let head = [&pq_inputs(1)[..], &[1, 2], &first].concat();
+        let head = [&pq_inputs(1)[..], &NO_OTHER_BUNDLE, &[1, 2], &first].concat();
         let mut fields = ironwood_action();
         fields.extend([
             ("flags", vec![7]),
@@ -613,7 +851,7 @@ mod tests {
 
         // Any other number of actions, none of which follow.
         for count in [vec![0], vec![1], vec![3], HUGE.to_vec()] {
-            let bytes = [&pq_inputs(1)[..], &[1], &count].concat();
+            let bytes = [&pq_inputs(1)[..], &NO_OTHER_BUNDLE, &[1], &count].concat();
             assert_eq!(pczt(&testnet(&bytes)), Err(PqError::ResourceLimit));
         }
         // Each field up to one that claims something else, and nothing after it.
@@ -649,25 +887,31 @@ mod tests {
     #[test]
     fn headers_and_overlong_integers_are_refused() {
         assert_eq!(pczt(b""), Err(PqError::Malformed));
-        assert_eq!(pczt(b"PCZX\x04\0\0\0"), Err(PqError::Malformed));
-        for version in [1u8, 2, 3, 5] {
+        assert_eq!(pczt(b"PCZX\x03\0\0\0"), Err(PqError::Malformed));
+        // Version 4 was the format before ZIP 374.
+        for version in [1u8, 2, 4, 5] {
             let bytes = [b"PCZT", &[version, 0, 0, 0][..]].concat();
             assert_eq!(pczt(&bytes), Err(PqError::Unsupported));
         }
-        let overlong = [&b"PCZT\x04\0\0\0"[..], &[0xff; 10]].concat();
+        let overlong = [HEADER, &[0xff; 10]].concat();
         assert_eq!(pczt(&overlong), Err(PqError::Malformed));
     }
 
     #[test]
-    fn only_the_external_key_scope_is_read() {
-        let origin = |scope| [&[7; 32][..], &[0, scope, 9, 0, 1]].concat();
+    fn a_key_origin_is_read_whatever_it_names() {
+        // The account decides which origins it can derive from.
         let read = |bytes: &[u8]| {
             let mut reader = Reader { bytes };
             reader.key_origin().map(|()| reader.bytes.len())
         };
-        assert_eq!(read(&origin(EXTERNAL_SCOPE)), Ok(0));
-        for scope in [1, 2, 0x80, 0xff] {
-            assert_eq!(read(&origin(scope)), Err(PqError::KeyOrigin), "{scope}");
-        }
+        assert_eq!(read(&origin(7)), Ok(0));
+        let other = [
+            &[7; 32][..],
+            &[0xcd, 0x02, 0x85, 0x01, 5, 1, 0x80, 0x01, 2, 1],
+        ]
+        .concat();
+        assert_eq!(read(&other), Ok(0));
+        let short = origin(7);
+        assert_eq!(read(&short[..short.len() - 1]), Err(PqError::Malformed));
     }
 }

@@ -481,6 +481,41 @@ final class WordDisplayTests: XCTestCase {
     decoded.removeAll()
   }
 
+  func testLastTransportReleaseErasesTheBridgedWordAndQuizBytes() throws {
+    let quiz = IOSWordDisplayRequest(id: request.id, generation: 7, revision: 10, round: 1)
+    var dictionary = Array(repeating: "fixture", count: 2048)
+    for (index, word) in ["fixture", "sample", "canary", "public", "marker"].enumerated() {
+      dictionary[index] = word
+    }
+    for frame in [request, quiz] {
+      let packet = try IOSWordDisplayPacket(request: frame, dictionary: dictionary,
+        triesLeft: frame.round == nil ? nil : 3, index: { $0 })
+      let count = packet.count
+      var address: UInt?
+      var erasures = 0
+      packet.afterTransportErase = { bytes in
+        XCTAssertTrue(UInt(bitPattern: bytes.baseAddress) == address)
+        XCTAssertEqual(bytes.count, count)
+        XCTAssertTrue(bytes.allSatisfy { $0 == 0 })
+        erasures += 1
+      }
+      try autoreleasepool {
+        var data = packet.transportCopy()
+        let retained = try XCTUnwrap(data) as NSData
+        address = UInt(bitPattern: retained.bytes)
+        data = nil
+        packet.close()
+        XCTAssertEqual(retained.length, count)
+        XCTAssertEqual(erasures, 0)
+        withExtendedLifetime(retained) {
+          let bytes = UnsafeRawBufferPointer(start: retained.bytes, count: retained.length)
+          XCTAssertTrue(bytes.contains { $0 != 0 })
+        }
+      }
+      XCTAssertEqual(erasures, 1)
+    }
+  }
+
   func testPartialEncodeFailureWipesAll4096Bytes() throws {
     var checks = 0
     IOSWordDisplayPacket.testAfterErase = { bytes in
@@ -505,10 +540,13 @@ final class WordDisplayTests: XCTestCase {
       }
       if detach { channel.detach() }
       let packet = try IOSWordDisplayPacket(request: request, dictionary: dictionary, index: { _ in 0 })
+      var publications = 0
+      packet.didPublish = { publications += 1 }
       var wiped = false
       packet.afterErase = { wiped = $0.count == 4096 && $0.allSatisfy { $0 == 0 } }
       finish?(packet); finish = nil
       XCTAssertTrue(wiped); XCTAssertTrue(replied)
+      XCTAssertEqual(publications, detach ? 0 : 1)
       if detach { XCTAssertNil(transport) }
       else {
         var value = try XCTUnwrap(codec.decodeEnvelope(try XCTUnwrap(transport)) as? [String: Any])
@@ -532,6 +570,7 @@ final class WordDisplayTests: XCTestCase {
     }
     let packet = try IOSWordDisplayPacket(request: request,
       dictionary: IOSRecoveryDictionary.load(), index: { _ in 0 })
+    packet.didPublish = { XCTFail("A refused word packet was not published") }
     packet.afterErase = { wiped = $0.allSatisfy { $0 == 0 } }
     finish?(packet)
     XCTAssertTrue(wiped)
@@ -539,6 +578,39 @@ final class WordDisplayTests: XCTestCase {
     XCTAssertEqual(received?["code"] as? String, "cleanupUncertain")
     XCTAssertNil(received?["words"])
     channel.detach()
+  }
+
+  func testFailedOrCancelledPhraseReadNeverPublishesWords() throws {
+    for cancelled in [false, true] {
+      var finish: ((Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void)?
+      let borrow = try XCTUnwrap(IOSWordDisplayBorrow(
+        workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, request: request, safe: { nil },
+        read: { finish = $0 }, cleanup: { _, done in done(true) }, settled: { _ in }))
+      let messenger = WordDisplayTestMessenger()
+      let channel = IOSCredentialChannel(messenger: messenger, publishSessionState: { true },
+        handler: { method, _, _, reply in
+          if method.hasSuffix(".consume") { borrow.consume(reply) } else { borrow.observe(reply) }
+        }, didDetach: {})
+      defer { borrow.cancel(); channel.detach() }
+      messenger.handler?(codec.encode(FlutterMethodCall(
+        methodName: "wordDisplay.phrase.awaitTerminal", arguments: request.fields))) { _ in }
+      var response: [String: Any]?
+      messenger.handler?(codec.encode(FlutterMethodCall(
+        methodName: "wordDisplay.phrase.consume", arguments: request.fields))) {
+        response = $0.flatMap { self.codec.decodeEnvelope($0) as? [String: Any] }
+      }
+      XCTAssertNil(response)
+      if cancelled {
+        borrow.cancel()
+        let packet = try IOSWordDisplayPacket(request: request,
+          dictionary: IOSRecoveryDictionary.load(), index: { _ in 0 })
+        packet.didPublish = { XCTFail("A cancelled read cannot record a phrase view") }
+        finish?(.success(packet))
+        XCTAssertNil(packet.transportCopy())
+      } else { finish?(.failure(.unavailable)) }
+      XCTAssertEqual(response?["status"] as? String, "failed")
+      XCTAssertNil(response?["words"])
+    }
   }
 
   func testObserverDoesNotReadOrBlockChannelAndConsumeIsOneUse() throws {

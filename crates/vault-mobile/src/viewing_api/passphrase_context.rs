@@ -153,6 +153,7 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
         if payload.is_null() || len != PAYLOAD_BYTES {
             return VaultNativeStatus::InvalidInput;
         }
+        let _retirement = RetirementOnDrop;
         let (authorization, retained_base, target_generation) = {
             let owner = match healthy_lock() {
                 Ok(value) => value,
@@ -285,6 +286,7 @@ pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> 
             token: pending.token,
             identity: pending.staged.ok_or(VaultNativeStatus::Pending)?,
             authorization: pending.authorization.ok_or(VaultNativeStatus::Pending)?,
+            activity: None,
         });
         Ok(VaultNativeStatus::Ok)
     })

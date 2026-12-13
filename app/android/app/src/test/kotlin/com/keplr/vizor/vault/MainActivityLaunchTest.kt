@@ -309,6 +309,8 @@ class MainActivityLaunchTest {
         try {
             lock.invoke(old)
             assertTrue(paused.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            ReflectionHelpers.setField(old, "isForeground", true)
+            retry.invoke(old)
             shutdown.invoke(old)
             retry.invoke(next)
             assertFalse(TestSessionEnvironment.process.isDraining())
@@ -383,6 +385,89 @@ class MainActivityLaunchTest {
             shutdown.invoke(activity)
             val cleanup = checkNotNull(TestSessionEnvironment.process.begin())
             TestSessionEnvironment.process.complete(cleanup, true)
+        }
+    }
+
+    @Test fun foregroundReturnDuringAnInFlightLockRetriesAfterItsExpiry() {
+        checkQueuedForegroundLockRetry(secondExpires = false)
+    }
+
+    @Test fun queuedForegroundRetryDoesNotLoopWhenTheSecondAttemptExpires() {
+        checkQueuedForegroundLockRetry(secondExpires = true)
+    }
+
+    @Test fun inactivityDiscardsAQueuedForegroundLockRequestUntilTheNextReturn() {
+        checkQueuedForegroundLockRetry(secondExpires = false, inactiveBeforeExpiry = true)
+    }
+
+    private fun checkQueuedForegroundLockRetry(secondExpires: Boolean, inactiveBeforeExpiry: Boolean = false) {
+        assertFalse(TestSessionEnvironment.process.isDraining())
+        val activity = launchController().get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        val scripted = activity.sessionSelection.driver as TestSessionDriver
+        val clock = java.util.concurrent.atomic.AtomicLong()
+        val claims = java.util.concurrent.atomic.AtomicInteger()
+        val paused = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        scripted.lockStep = { false }
+        activity.sessionSelection = SessionSelection(
+            driver = SessionTransitionDriver { command, now, ticket ->
+                val result = scripted.call(command, now, ticket)
+                if (command == SessionCommand.LOCK_CLAIM && result.status == 0) {
+                    val count = claims.incrementAndGet()
+                    if (count == 2 && secondExpires) clock.set(240_000)
+                }
+                result
+            },
+            clock = clock::get,
+            pause = {
+                paused.countDown()
+                check(release.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            },
+            beforeAdmission = { true },
+        )
+        val executor = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(activity, "probeExecutor")
+        val lock = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
+        val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground").apply { isAccessible = true }
+        val shutdown = MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner").apply { isAccessible = true }
+        try {
+            lock.invoke(activity)
+            assertTrue(paused.await(1, java.util.concurrent.TimeUnit.SECONDS))
+            retry.invoke(activity)
+            assertEquals("Foreground cannot replace a running Rust executor", 1, claims.get())
+            if (inactiveBeforeExpiry) {
+                MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }.invoke(activity)
+            }
+            clock.set(120_000)
+            scripted.lockStep = { true }
+            release.countDown()
+            executor.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (inactiveBeforeExpiry) {
+                assertEquals("Inactive ownership discards the queued request", 1, claims.get())
+                assertTrue(TestSessionEnvironment.process.isDraining())
+                ReflectionHelpers.setField(activity, "isForeground", true)
+                retry.invoke(activity)
+                assertEquals(2, claims.get())
+            } else {
+                assertEquals("The queued foreground request is consumed once", 2, claims.get())
+            }
+            if (secondExpires) {
+                executor.submit {}.get(1, java.util.concurrent.TimeUnit.SECONDS)
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals("Expiry alone cannot schedule another attempt", 2, claims.get())
+                assertTrue(TestSessionEnvironment.process.isDraining())
+                retry.invoke(activity)
+                assertEquals(3, claims.get())
+            }
+            assertFalse(TestSessionEnvironment.process.isDraining())
+            assertEquals(0, TestSessionEnvironment.process.state().flags and SessionCommand.LOCK_FAILURE)
+            activity.sessionSelection.requireAdmission()
+        } finally {
+            release.countDown()
+            shutdown.invoke(activity)
+            TestSessionEnvironment.process.begin()?.let { TestSessionEnvironment.process.complete(it, true) }
         }
     }
 

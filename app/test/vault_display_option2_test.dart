@@ -381,12 +381,12 @@ void main() {
       expect(rig.app.homeAvatar?.id, '02');
       final semantics = tester.ensureSemantics();
       try {
+        // Security log is not restricted: B opens its own in-memory log.
         for (final id in [
           VaultSemanticIds.settingsName,
           VaultSemanticIds.phraseEntry,
           VaultSemanticIds.settingsUnlockMethod,
           VaultSemanticIds.settingsSigning,
-          VaultSemanticIds.settingsSecurityLog,
           VaultSemanticIds.settingsTestnet,
           VaultSemanticIds.retirementEntry,
         ]) {

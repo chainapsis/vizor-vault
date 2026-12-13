@@ -55,6 +55,7 @@ class _PhraseScreenState extends State<PhraseScreen>
   AppController get controller => widget.controller;
   bool get _admitted =>
       mounted &&
+      controller.isActive &&
       _privacy?.covered != true &&
       (WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
@@ -133,7 +134,7 @@ class _PhraseScreenState extends State<PhraseScreen>
     if (!mounted || client == null || !isCurrent()) {
       throw const NativeFailure('phrase_unavailable');
     }
-    if (!_admitted) {
+    while (!_admitted) {
       final ready = _readReady = Completer<bool>();
       _readIsCurrent = isCurrent;
       final admitted = await ready.future;
@@ -154,7 +155,7 @@ class _PhraseScreenState extends State<PhraseScreen>
       client,
       WordDisplayRequest.phrase(id),
       cancelNative: cancel,
-      isCurrent: () => mounted && isCurrent(),
+      isCurrent: () => mounted && controller.isActive && isCurrent(),
       onPublished: () => controller.phraseWordsPublished(id),
     );
     setState(() => _words = words);

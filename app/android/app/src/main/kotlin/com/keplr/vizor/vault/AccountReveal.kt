@@ -15,49 +15,25 @@ internal object AccountReveal {
         throw failure
     }
 
-    /** Status-prefixed Quantum-Safe address packet; always erases [packet]. */
-    fun consumePqReceiveAddress(packet: ByteArray): ByteArray = try {
-        if (packet.size < 4) throw VaultFailure(VaultFailureCode.NATIVE)
+    fun consumePqReceiveAddress(packet: ByteArray): ByteArray = consumePqDisplay(packet, "pqReceiveAddress")
+    fun consumePqAccountQr(packet: ByteArray): ByteArray = consumePqDisplay(packet, "account")
+
+    /** Rust builds the requested display. Check the status and bounded envelope before transfer. */
+    private fun consumePqDisplay(packet: ByteArray, kind: String): ByteArray = try {
+        if (packet.size !in 4..(4 + MAX_DISPLAY_BYTES)) throw VaultFailure(VaultFailureCode.NATIVE)
         val status = java.nio.ByteBuffer.wrap(packet).int
         if (status != 0) {
             if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
-            throw VaultFailure(pqReceiveAddressFailure(status))
+            throw VaultFailure(pqDisplayFailure(status))
         }
-        validateOwnedDisplay(packet.copyOfRange(4, packet.size), "pqReceiveAddress")
+        validateOwnedDisplay(packet.copyOfRange(4, packet.size), kind)
     } finally { packet.fill(0) }
 
-    /**
-     * Status-prefixed packet of the account QR with Quantum storage keys; always erases
-     * [packet]. Only an account display that says it carries the keys is accepted.
-     */
-    fun consumePqAccountQr(packet: ByteArray): ByteArray = try {
-        if (packet.size < 4) throw VaultFailure(VaultFailureCode.NATIVE)
-        val status = java.nio.ByteBuffer.wrap(packet).int
-        if (status != 0) {
-            if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
-            throw VaultFailure(pqReceiveAddressFailure(status))
-        }
-        val display = packet.copyOfRange(4, packet.size)
-        try {
-            validateDisplay(display, "account")
-            val suffix = QUANTUM_STORAGE_SUFFIX.encodeToByteArray()
-            if (display.size < suffix.size ||
-                !display.copyOfRange(display.size - suffix.size, display.size).contentEquals(suffix)) {
-                throw VaultFailure(VaultFailureCode.NATIVE)
-            }
-            display
-        } catch (failure: Throwable) {
-            display.fill(0)
-            throw failure
-        }
-    } finally { packet.fill(0) }
-
-    /** Rust serializes this flag last, and only when the QR carries the keys. */
-    private const val QUANTUM_STORAGE_SUFFIX = ",\"quantumStorage\":true}"
+    private const val MAX_DISPLAY_BYTES = 96 * 1024
 
     // Signing's refusals for the same statuses, with 7/14/15 as the receive-address export
     // reports them. 10 (display limit) has no neighbour mapping.
-    fun pqReceiveAddressFailure(status: Int): VaultFailureCode = when (status) {
+    private fun pqDisplayFailure(status: Int): VaultFailureCode = when (status) {
         1 -> VaultFailureCode.INVALID_INPUT
         3 -> VaultFailureCode.BINDING_MISMATCH
         4 -> VaultFailureCode.BUSY
@@ -74,7 +50,7 @@ internal object AccountReveal {
         // fields. Keeping this check byte-exact avoids reparsing a native-owned
         // QR frame array on the platform boundary and rejects error envelopes.
         val prefix = "{\"ok\":true,\"kind\":\"$kind\",".encodeToByteArray()
-        if (display.size !in (prefix.size + 1)..(96 * 1024) ||
+        if (display.size !in (prefix.size + 1)..MAX_DISPLAY_BYTES ||
             !display.copyOfRange(0, prefix.size).contentEquals(prefix) ||
             display.last() != '}'.code.toByte()) {
             throw VaultFailure(VaultFailureCode.NATIVE)

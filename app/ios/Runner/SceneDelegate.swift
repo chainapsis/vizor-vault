@@ -34,6 +34,7 @@ class SceneDelegate: FlutterSceneDelegate {
   override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                       options connectionOptions: UIScene.ConnectionOptions) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
+    if let window { AppThemePreferences.shared.register(window) }
     window?.backgroundColor = IOSRecoveryStyle.ground
     // App-wide from launch, like Android FLAG_SECURE. Until the window is
     // hosted this reports pending and activation retries it. The simulator
@@ -42,6 +43,11 @@ class SceneDelegate: FlutterSceneDelegate {
     #if !(DEBUG && VAULT_APP_E2E && targetEnvironment(simulator))
     screenshotShield.setEnabled(true)
     #endif
+  }
+
+  override func sceneDidDisconnect(_ scene: UIScene) {
+    if let window { AppThemePreferences.shared.unregister(window) }
+    super.sceneDidDisconnect(scene)
   }
 
   override func sceneWillResignActive(_ scene: UIScene) {

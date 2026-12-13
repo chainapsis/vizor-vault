@@ -20,6 +20,7 @@ import UIKit
     }
     let registrar = engineBridge.applicationRegistrar
     let messenger = registrar.messenger()
+    AppThemePreferences.shared.bind(messenger: messenger)
     let presentationRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "VaultNativeRecovery")
     keyboardToolbarHandler = VaultKeyboardToolbarHandler(
       messenger: messenger, hostViewProvider: { [weak presentationRegistrar] in
