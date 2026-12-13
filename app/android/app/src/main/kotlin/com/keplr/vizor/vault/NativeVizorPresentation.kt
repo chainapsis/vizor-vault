@@ -1,24 +1,17 @@
 package com.keplr.vizor.vault
 
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.TextView
-import android.util.TypedValue
 
 /** Public presentation only. Secret ownership and concealment stay with each native modal. */
 internal class NativeVizorStyle(private val context: Context) {
@@ -36,7 +29,6 @@ internal class NativeVizorStyle(private val context: Context) {
     val plum get() = Color.parseColor(if (dark) "#C48AD4" else "#772E89")
     val onPlum get() = if (dark) ground else Color.parseColor("#F7F7F7")
     val warning get() = Color.parseColor(if (dark) "#EFC66E" else "#845B15")
-    val error get() = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
     val phraseCard = Color.parseColor("#2E3232")
     val controlOutline = Color.rgb(133, 134, 134)
     val crimson get() = Color.parseColor(if (dark) "#C4476F" else "#A83861")
@@ -55,276 +47,11 @@ internal interface NativeAppearanceSurface {
     fun refreshNativeAppearance()
 }
 
-internal class NativeAppearanceBindings {
-    private val updates = mutableListOf<() -> Unit>()
-
-    fun bind(update: () -> Unit) {
-        updates += update
-        update()
-    }
-
-    fun refresh() = updates.forEach { it() }
-
-    fun clear() = updates.clear()
-}
-
 internal fun refreshNativeAppearanceTree(view: View) {
     (view as? NativeAppearanceSurface)?.refreshNativeAppearance()
     if (view is ViewGroup) {
         for (index in 0 until view.childCount) refreshNativeAppearanceTree(view.getChildAt(index))
     }
-}
-
-internal enum class NativeVizorGlyph { SHIELD }
-
-/** Approved public fill geometry; no secret text, image acquisition or retained snapshots. */
-internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int, circled: Boolean = false): ImageView {
-    val density = context.resources.displayMetrics.density
-    fun dp(value: Int) = (value * density).toInt()
-    val resource = when (kind) {
-        NativeVizorGlyph.SHIELD -> R.drawable.vault_icon_shield
-    }
-    return ImageView(context).apply {
-        isSaveEnabled = false
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        setImageResource(resource)
-        imageTintList = ColorStateList.valueOf(ink)
-        if (circled) {
-            val style = NativeVizorStyle(context)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(style.base); setStroke(dp(1), style.raised)
-            }
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-        }
-    }
-}
-
-/** Symmetric title space keeps the heading centered independently of the trailing close target. */
-internal class NativeVizorHeader(context: Context, title: View?, close: View, leading: Boolean = false) : FrameLayout(context) {
-    init {
-        fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-        isSaveEnabled = false
-        minimumHeight = dp(if (title == null) 56 else (56 * resources.configuration.fontScale.coerceAtLeast(1f)).toInt())
-        title?.let {
-            addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER).apply { marginStart = dp(44); marginEnd = dp(44) })
-        }
-        val edge = if (leading) Gravity.START else Gravity.END
-        val target = if (leading) 48 else 44
-        addView(close, LayoutParams(dp(target), dp(target), edge or Gravity.CENTER_VERTICAL))
-    }
-}
-
-
-
-internal class NativeDashedNotice(
-    context: Context,
-    text: Int = R.string.native_recovery_setup_phrase_notice,
-    icon: NativeVizorGlyph = NativeVizorGlyph.SHIELD,
-    ink: Int? = null,
-    identifier: Int = R.id.vault_native_setup_phrase_notice,
-    trackingScalesWithText: Boolean = true,
-) : FrameLayout(context), NativeAppearanceSurface {
-    private val fixedInk = ink
-    private val label = NativeVizorText(context, VaultFoundationTokens.callout,
-        trackingScalesWithText = trackingScalesWithText)
-    private val glyph = nativeVizorGlyph(context, icon, fixedInk ?: NativeVizorStyle(context).crimson)
-    private val badge = FrameLayout(context)
-
-    init {
-        val density = resources.displayMetrics.density
-        fun dp(value: Int) = kotlin.math.round(value * density).toInt()
-        id = identifier
-        isSaveEnabled = false
-        addView(label.apply {
-            setText(text)
-            typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-            gravity = Gravity.CENTER
-            setPadding(dp(22), dp(22), dp(22), dp(16))
-        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(14)
-        })
-        addView(badge.apply {
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            addView(glyph, LayoutParams(dp(28), dp(28), Gravity.CENTER))
-        }, LayoutParams(dp(44), dp(28), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        refreshNativeAppearance()
-    }
-
-    override fun refreshNativeAppearance() {
-        val density = resources.displayMetrics.density
-        fun dp(value: Int) = kotlin.math.round(value * density).toInt()
-        val style = NativeVizorStyle(context)
-        val dark = AppAppearance.isDark(context)
-        val outline = if (dark) VaultFoundationTokens.Dark.surfacePressed else VaultFoundationTokens.Light.surfacePressed
-        val accent = if (dark) VaultFoundationTokens.Dark.accent else VaultFoundationTokens.Light.accent
-        label.setTextColor(style.secondary)
-        label.background = GradientDrawable().apply {
-            cornerRadius = dp(24).toFloat()
-            setColor(Color.TRANSPARENT)
-            setStroke(dp(2), outline, 5 * density, 7 * density)
-        }
-        badge.setBackgroundColor(style.ground)
-        glyph.imageTintList = ColorStateList.valueOf(fixedInk ?: accent)
-    }
-}
-
-internal fun nativeRecoveryNotice(context: Context, value: String, icon: NativeVizorGlyph, ink: Int): View {
-    fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
-    return android.widget.LinearLayout(context).apply {
-        orientation = android.widget.LinearLayout.HORIZONTAL
-        addView(nativeVizorGlyph(context, icon, ink),
-            android.widget.LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(8) })
-        addView(NativeVizorText(context, 16f, 24f).apply {
-            text = value
-            typeface = Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
-            setTextColor(ink)
-            isSaveEnabled = false
-        }, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-    }
-}
-
-internal enum class NativeVizorTitleRole { STANDARD, STATUS }
-
-/** Public serif headings only; private word canvases and body scaling are separate. */
-internal class NativeVizorTitle(
-    context: Context,
-    private val nominalSp: Float,
-    private val role: NativeVizorTitleRole = NativeVizorTitleRole.STANDARD,
-    private val trackingScalesWithText: Boolean = true,
-) : TextView(context) {
-    init {
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, nominalSp)
-        fontFeatureSettings = "lnum"
-        letterSpacing = if (trackingScalesWithText) -0.4f / nominalSp
-            else nativeLogicalTracking(context, -0.4f, textSize)
-        includeFontPadding = false
-        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
-        breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
-    }
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
-        val systemNominal = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, nominalSp, resources.displayMetrics)
-        // Cap the effective status size, including nonlinear platform SP scaling.
-        // Standard content/header titles retain the platform conversion in full.
-        val nominal = if (role == NativeVizorTitleRole.STATUS)
-            minOf(systemNominal, nominalSp * resources.displayMetrics.density * 1.5f) else systemNominal
-        val trackingPx = -0.4f * resources.displayMetrics.density
-        val fitted = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
-            nominal else if (trackingScalesWithText) fitWholeWordTitle(text, paint, nominal, width, floor = 1f)
-            else fitWholeWordTitle(text, paint, nominal, width, floor = 1f, trackingPx = trackingPx)
-        if (kotlin.math.abs(textSize - fitted) > 0.1f || (role == NativeVizorTitleRole.STATUS && textSize > nominal)) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
-        if (!trackingScalesWithText) letterSpacing = trackingPx / textSize
-        val leading = kotlin.math.round(fitted * (nominalSp + 4f) / nominalSp).toInt().coerceAtLeast(1)
-        // Use one line-box authority: TextView spacing plus a height span would
-        // apply the natural-font correction twice on real native font metrics.
-        if (lineSpacingExtra != 0f || lineSpacingMultiplier != 1f) setLineSpacing(0f, 1f)
-        val paragraph = text as? android.text.Spanned
-        val span = paragraph?.getSpans(0, paragraph.length, android.text.style.LineHeightSpan.Standard::class.java)?.singleOrNull()
-        if (span?.height != leading) {
-            // The span also sets the final line box; TextView line spacing alone
-            // otherwise leaves this font's taller natural last-line metrics.
-            text = android.text.SpannableString(text.toString()).apply {
-                setSpan(android.text.style.LineHeightSpan.Standard(leading), 0, length,
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-        }
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-    }
-}
-
-internal object NativeEntryMotion {
-    const val DURATION_MS = 200L
-    const val BODY_DURATION_MS = 140L
-    private val bodies = java.util.WeakHashMap<ViewGroup, List<View>>()
-    private val reveals = java.util.WeakHashMap<ViewGroup, Any>()
-    private val pendingDraws = java.util.WeakHashMap<ViewGroup, ViewTreeObserver.OnDrawListener>()
-
-    fun showContent(root: ViewGroup) {
-        cancel(root)
-        val motionEnabled = ValueAnimator.areAnimatorsEnabled()
-        val token = Any()
-        reveals[root] = token
-        val rise = 24f * root.resources.displayMetrics.density
-        repeat(root.childCount) { index ->
-            root.getChildAt(index).apply {
-                animate().cancel()
-                alpha = if (motionEnabled) 0f else 1f
-                translationY = if (motionEnabled) rise else 0f
-                if (motionEnabled) animate().setDuration(DURATION_MS)
-                    .setInterpolator(DecelerateInterpolator())
-            }
-        }
-        if (!motionEnabled) {
-            reveals.remove(root)
-            return
-        }
-        val observer = object : ViewTreeObserver.OnDrawListener {
-            private var coveredFrameDrawn = false
-
-            override fun onDraw() {
-                if (coveredFrameDrawn || reveals[root] !== token) return
-                coveredFrameDrawn = true
-                // OnDraw is the first proof that the opaque root and hidden
-                // content reached an actual draw. Remove the listener outside
-                // draw dispatch, then reveal on the following frame only.
-                root.post remove@{
-                    if (pendingDraws[root] !== this) return@remove
-                    if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnDrawListener(this)
-                    pendingDraws.remove(root)
-                    root.postOnAnimation {
-                        if (reveals[root] !== token || !root.isAttachedToWindow) return@postOnAnimation
-                        repeat(root.childCount) { index ->
-                            root.getChildAt(index).animate().alpha(1f).translationY(0f)
-                                .setDuration(DURATION_MS).setInterpolator(DecelerateInterpolator())
-                                .withEndAction { if (reveals[root] === token) reveals.remove(root) }.start()
-                        }
-                    }
-                }
-            }
-        }
-        pendingDraws[root] = observer
-        root.viewTreeObserver.addOnDrawListener(observer)
-    }
-
-    /** Replace public phase text immediately; input and native work do not await the fade. */
-    fun changeBody(root: ViewGroup, views: List<View>, update: () -> Unit) {
-        bodies.remove(root)?.forEach { it.animate().cancel(); it.alpha = 1f }
-        update()
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            views.forEach { it.alpha = 1f }
-            return
-        }
-        bodies[root] = views
-        views.forEach {
-            it.animate().cancel()
-            it.alpha = 0f
-            it.animate().setDuration(BODY_DURATION_MS)
-        }
-        root.postOnAnimation {
-            if (bodies[root] !== views || !root.isAttachedToWindow || root.visibility != View.VISIBLE) return@postOnAnimation
-            views.forEach { view ->
-                view.animate().alpha(1f).setDuration(BODY_DURATION_MS)
-                    .setInterpolator(DecelerateInterpolator()).withEndAction {
-                        if (bodies[root] === views) bodies.remove(root)
-                    }.start()
-            }
-        }
-    }
-
-    /** Called before replacing/removing content; no outgoing view is retained to animate dismissal. */
-    fun cancel(root: ViewGroup) {
-        reveals.remove(root)
-        bodies.remove(root)?.forEach { it.animate().cancel(); it.alpha = 1f }
-        pendingDraws.remove(root)?.let { observer ->
-            if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnDrawListener(observer)
-        }
-        repeat(root.childCount) { index ->
-            root.getChildAt(index).apply { animate().cancel(); alpha = 1f; translationY = 0f }
-        }
-    }
-
-
 }
 
 /** Covers contain only the public mark or fixed lock-failure guidance. */
@@ -340,11 +67,7 @@ internal fun nativeVizorPrivacyCover(context: Context): FrameLayout =
 
         override fun refreshNativeAppearance() {
             setBackgroundColor(style.ground)
-            // The sole text role on this opaque surface is public failure guidance.
-            // Leave the bundled mark and all cover/retirement authority untouched.
-            for (index in 0 until childCount) {
-                (getChildAt(index) as? NativeVizorText)?.setTextColor(style.heading)
-            }
+
         }
     }
 
@@ -388,188 +111,6 @@ internal fun addNativeVizorCoverMark(cover: FrameLayout) {
     }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
 }
 
-
-private fun fitWholeWordTitle(text: CharSequence, paint: Paint, nominal: Float, width: Int, floor: Float): Float {
-    val measuring = Paint(paint).apply { textSize = nominal }
-    val longest = text.split(Regex("\\s+")).maxOfOrNull(measuring::measureText) ?: 0f
-    return if (width > 0 && longest > width)
-        maxOf(floor, nominal * (width - 1).coerceAtLeast(1) / longest)
-    else nominal
-}
-
-private fun fitWholeWordTitle(text: CharSequence, paint: Paint, nominal: Float, width: Int, floor: Float,
-                              trackingPx: Float): Float {
-    if (width <= 0) return nominal
-    val measuring = Paint(paint).apply { textSize = nominal }
-    val words = text.split(Regex("\\s+"))
-    fun longestAt(size: Float): Float {
-        measuring.textSize = size
-        measuring.letterSpacing = trackingPx / size
-        return words.maxOfOrNull(measuring::measureText) ?: 0f
-    }
-    val available = (width - 1).coerceAtLeast(1).toFloat()
-    if (longestAt(nominal) <= available) return nominal
-    var low = floor.coerceAtMost(nominal)
-    if (longestAt(low) > available) return low
-    var high = nominal
-    // Font hinting quantizes advances: a proportional estimate can still
-    // exceed the line by a pixel. Fit against the final Paint measurements.
-    repeat(18) {
-        val middle = (low + high) / 2
-        if (longestAt(middle) <= available) low = middle else high = middle
-    }
-    return low
-}
-
-/** Flutter scales the font, while its tracking remains in logical points. */
-internal fun nativeLogicalTracking(context: Context, points: Float, textSizePx: Float): Float =
-    points * context.resources.displayMetrics.density / textSizePx
-
-/** Source BalancedText shaping for fixed public product copy, never private word/prefix views. */
-private object NativePublicTextBalance {
-    data class Shape(val text: String, val width: Int?)
-    data class Metrics(val lines: Int, val widest: Float, val total: Float)
-    fun shape(text: String, paint: android.text.TextPaint, width: Int, unit: Float,
-              breaks: Int, hyphens: Int): Shape {
-        fun measure(value: String, available: Int): Metrics {
-            val layout = android.text.StaticLayout.Builder.obtain(value, 0, value.length, paint, maxOf(1, available))
-                .setIncludePad(false).setBreakStrategy(breaks).setHyphenationFrequency(hyphens).build()
-            val widths = (0 until layout.lineCount).map(layout::getLineWidth)
-            return Metrics(layout.lineCount, widths.maxOrNull() ?: 0f, widths.sum())
-        }
-        if (width <= 0 || text.contains('\n') || measure(text, width).lines <= 1) return Shape(text, null)
-        var bound = text
-        for (name in listOf("Vizor Wallet", "Vizor Vault")) bound = bound.replace(name, name.replace(' ', '\u00a0'))
-        bound = bound.replace(" · ", "\u00a0· ")
-        val natural = measure(bound, width)
-        if (natural.lines <= 1 || natural.lines > 4) return Shape(bound, null)
-        val sentences = bound.split(Regex("(?<=[.!?…])\\s+")).filter(String::isNotEmpty)
-        var best: String? = null
-        var bestWidth = Float.POSITIVE_INFINITY
-        fun deal(starts: List<Int>) {
-            if (starts.size == natural.lines - 1) {
-                val cuts = listOf(0) + starts + sentences.size
-                val out = mutableListOf<String>(); var widest = 0f
-                for (i in 0 until natural.lines) {
-                    val line = sentences.subList(cuts[i], cuts[i + 1]).joinToString(" ")
-                    val measured = measure(line, 1_000_000).widest
-                    if (measured > width) return
-                    widest = maxOf(widest, measured); out.add(line)
-                }
-                if (widest < bestWidth) { bestWidth = widest; best = out.joinToString("\n") }
-                return
-            }
-            for (next in (starts.lastOrNull() ?: 0) + 1 until sentences.size) deal(starts + next)
-        }
-        if (sentences.size >= natural.lines) deal(emptyList())
-        best?.let { return Shape(it, null) }
-        // Android can keep the same line count by splitting a word. A
-        // balanced box must still honor the design's whole-word boundary.
-        val wordFloor = minOf(width.toFloat(),
-            bound.split(Regex("\\s+")).maxOfOrNull { measure(it, 1_000_000).widest }?.let {
-                kotlin.math.ceil(it / unit) * unit + unit
-            } ?: 0f)
-        var low = maxOf(wordFloor, natural.total / natural.lines - unit)
-        var high = maxOf(low, minOf(width.toFloat(), kotlin.math.ceil(natural.widest / unit) * unit + unit))
-        repeat(12) {
-            if (high - low > unit) {
-                val middle = (low + high) / 2
-                if (measure(bound, kotlin.math.ceil(middle).toInt()).lines <= natural.lines) high = middle else low = middle
-            }
-        }
-        return Shape(bound, (kotlin.math.ceil(high / unit) * unit).toInt())
-    }
-}
-
-/** Public text only. The private word canvases and native EditText stay separate. */
-internal class NativeVizorText(
-    context: Context,
-    private val sizeSp: Float,
-    var lineBoxSp: Float,
-    private val wholeWordFloorSp: Float? = null,
-    private var trackingScalesWithText: Boolean = true,
-) : TextView(context) {
-    private var logicalTracking: Float? = null
-    /** Typography metadata only; deliberately excludes text and callbacks. */
-    fun emptyStyleCopy() = NativeVizorText(context, sizeSp, lineBoxSp, wholeWordFloorSp, trackingScalesWithText).also {
-        logicalTracking?.let(it::setLogicalTracking)
-    }
-    fun setLogicalTracking(points: Float) {
-        trackingScalesWithText = false
-        logicalTracking = points
-        letterSpacing = nativeLogicalTracking(context, points, textSize)
-    }
-    private var balancedPublicCopy: String? = null
-    private var balancedLayout: android.text.StaticLayout? = null
-    fun balancePublicCopy() { balancedPublicCopy = text.toString(); requestLayout() }
-    fun balancedPublicLines(): List<String> {
-        val layout = balancedLayout ?: return emptyList()
-        check(balancedPublicCopy != null)
-        return (0 until layout.lineCount).map { line ->
-            layout.text.subSequence(layout.getLineStart(line), layout.getLineEnd(line)).toString().trim()
-        }
-    }
-    init { setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp); includeFontPadding = false }
-
-    constructor(context: Context, role: VaultFoundationTokens.TypeRole, wholeWordFloorSp: Float? = null,
-                trackingScalesWithText: Boolean = true) :
-        this(context, role.sizeSp, role.lineHeightSp, wholeWordFloorSp, trackingScalesWithText) {
-        typeface = role.typeface()
-        if (trackingScalesWithText) letterSpacing = role.trackingSp / role.sizeSp
-        else setLogicalTracking(role.trackingSp)
-        if (role.tabular) fontFeatureSettings = "tnum"
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
-        val trackingPx = logicalTracking?.let { it * resources.displayMetrics.density }
-            ?: (letterSpacing * textSize)
-        val leading = if (wholeWordFloorSp == null) sp(lineBoxSp) else {
-            val nominal = sp(sizeSp)
-            val width = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
-            val fitted = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
-                nominal else if (trackingScalesWithText) fitWholeWordTitle(text, paint, nominal, width, sp(wholeWordFloorSp))
-                else fitWholeWordTitle(text, paint, nominal, width, sp(wholeWordFloorSp), trackingPx)
-            if (kotlin.math.abs(textSize - fitted) > (if (trackingScalesWithText) 0.1f else 0.0001f)) {
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
-            }
-            fitted * lineBoxSp / sizeSp
-        }.let { kotlin.math.round(it).toInt().coerceAtLeast(1) }
-        val trackingEm = trackingPx / textSize
-        if (!trackingScalesWithText && kotlin.math.abs(letterSpacing - trackingEm) > 0.000001f) letterSpacing = trackingEm
-        if (lineSpacingExtra != 0f || lineSpacingMultiplier != 1f) setLineSpacing(0f, 1f)
-        val paragraph = text as? android.text.Spanned
-        val span = paragraph?.getSpans(0, paragraph.length, android.text.style.LineHeightSpan.Standard::class.java)?.singleOrNull()
-        if (text.isNotEmpty() && span?.height != leading) text = android.text.SpannableString(text.toString()).apply {
-            setSpan(android.text.style.LineHeightSpan.Standard(leading), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        val copy = balancedPublicCopy
-        val available = measuredWidth - compoundPaddingLeft - compoundPaddingRight
-        if (copy != null && available > 0) {
-            val shape = NativePublicTextBalance.shape(copy, paint, available, resources.displayMetrics.density,
-                breakStrategy, hyphenationFrequency)
-            val laidOut = android.text.SpannableString(shape.text).apply {
-                setSpan(android.text.style.LineHeightSpan.Standard(leading), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            balancedLayout = android.text.StaticLayout.Builder.obtain(laidOut, 0, laidOut.length,
-                android.text.TextPaint(paint), minOf(available, shape.width ?: available))
-                .setIncludePad(false).setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
-                .setBreakStrategy(breakStrategy).setHyphenationFrequency(hyphenationFrequency).build()
-            val desired = checkNotNull(balancedLayout).height + compoundPaddingTop + compoundPaddingBottom
-            setMeasuredDimension(measuredWidth, View.resolveSizeAndState(maxOf(suggestedMinimumHeight, desired), heightMeasureSpec, 0))
-        }
-    }
-    override fun onDraw(canvas: Canvas) {
-        val layout = balancedLayout
-        if (balancedPublicCopy == null || layout == null) { super.onDraw(canvas); return }
-        layout.paint.color = currentTextColor
-        val saved = canvas.save()
-        canvas.translate(compoundPaddingLeft + (width - compoundPaddingLeft - compoundPaddingRight - layout.width) / 2f,
-            compoundPaddingTop.toFloat())
-        layout.draw(canvas); canvas.restoreToCount(saved)
-    }
-}
 
 /** Only the status-bar presentation is leased; security flags and owner order are untouched. */
 internal fun nativeVizorWindowStyle(view: View, activity: Activity) {
