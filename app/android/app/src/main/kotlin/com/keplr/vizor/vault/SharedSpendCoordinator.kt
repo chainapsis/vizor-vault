@@ -59,7 +59,6 @@ internal class AndroidSharedSpendCoordinator(
 
     fun ownsRound(id: String) = rounds.owns(id)
     fun ownsUnifiedRound(id: String, handle: String) = rounds.ownsStage(id, handle)
-    fun unifiedPresentationReady(id: String, handle: String) = rounds.presentationReady(id, handle)
     fun attachCapture(id: String, handle: String, capture: ScanCaptureRecord) =
         rounds.attachCapture(id, handle, capture)
     fun cameraLifetime(handle: String) = rounds.cameraLifetime(handle)

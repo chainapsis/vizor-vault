@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 
 import 'dart:convert';
@@ -10,7 +11,6 @@ import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/design/widgets/disclosure_row.dart';
@@ -168,12 +168,16 @@ void main() {
               home: Scaffold(
                 body: SafeArea(
                   child: SingleChildScrollView(
-                    child: SigningIntentReview(
-                      amountZat: review.externalPaymentZat,
-                      action: ScreenCopy.youSend,
-                      accountName: AccountDisplayName.defaultAccount0,
-                      review: review,
-                      detailsContent: SpendReviewBody(review: review),
+                    child: VaultIdentityScope(
+                      name: 'Vault 1',
+                      shortId: null,
+                      child: SigningIntentReview(
+                        amountZat: review.externalPaymentZat,
+                        action: ScreenCopy.youSend,
+                        accountName: AccountDisplayName.defaultAccount0,
+                        review: review,
+                        detailsContent: SpendReviewBody(review: review),
+                      ),
                     ),
                   ),
                 ),
@@ -294,15 +298,19 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
             body: SingleChildScrollView(
-              child: SigningIntentReview(
-                amountZat: review.paymentOutputZat,
-                action: ScreenCopy.youSend,
-                accountName: accountName,
-                roundReview: review,
-                detailsContent: SigningRoundReviewBody(
-                  review: review,
-                  showSigningAccount: true,
+              child: VaultIdentityScope(
+                name: (accountName).customLabel!,
+                shortId: null,
+                child: SigningIntentReview(
+                  amountZat: review.paymentOutputZat,
+                  action: ScreenCopy.youSend,
                   accountName: accountName,
+                  roundReview: review,
+                  detailsContent: SigningRoundReviewBody(
+                    review: review,
+                    showSigningAccount: true,
+                    accountName: accountName,
+                  ),
                 ),
               ),
             ),
@@ -458,12 +466,16 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
             body: SingleChildScrollView(
-              child: SigningIntentReview(
-                amountZat: voting.delegatedAmountZat,
-                action: ScreenCopy.youDelegate,
-                accountName: AccountDisplayName.defaultAccount0,
-                roundReview: round,
-                detailsContent: const SizedBox.shrink(),
+              child: VaultIdentityScope(
+                name: 'Vault 1',
+                shortId: null,
+                child: SigningIntentReview(
+                  amountZat: voting.delegatedAmountZat,
+                  action: ScreenCopy.youDelegate,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  roundReview: round,
+                  detailsContent: const SizedBox.shrink(),
+                ),
               ),
             ),
           ),
@@ -532,14 +544,18 @@ void main() {
             theme: buildAppTheme(brightness),
             home: Scaffold(
               body: SingleChildScrollView(
-                child: SigningIntentReview(
-                  amountZat: 14222500001,
-                  action: ScreenCopy.youMove,
-                  review: review,
-                  accountName: alias,
-                  detailsContent: SpendReviewBody(
+                child: VaultIdentityScope(
+                  name: (alias).customLabel!,
+                  shortId: null,
+                  child: SigningIntentReview(
+                    amountZat: 14222500001,
+                    action: ScreenCopy.youMove,
                     review: review,
                     accountName: alias,
+                    detailsContent: SpendReviewBody(
+                      review: review,
+                      accountName: alias,
+                    ),
                   ),
                 ),
               ),
@@ -606,12 +622,16 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
             body: SingleChildScrollView(
-              child: SigningIntentReview(
-                amountZat: review.externalPaymentZat,
-                action: ScreenCopy.youSend,
-                review: review,
-                accountName: AccountDisplayName.defaultAccount0,
-                detailsContent: const SizedBox.shrink(),
+              child: VaultIdentityScope(
+                name: 'Vault 1',
+                shortId: null,
+                child: SigningIntentReview(
+                  amountZat: review.externalPaymentZat,
+                  action: ScreenCopy.youSend,
+                  review: review,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  detailsContent: const SizedBox.shrink(),
+                ),
               ),
             ),
           ),
@@ -655,12 +675,16 @@ void main() {
             theme: buildAppTheme(Brightness.light),
             home: Scaffold(
               body: SingleChildScrollView(
-                child: SigningIntentReview(
-                  amountZat: review.externalPaymentZat,
-                  action: ScreenCopy.youSend,
-                  review: review,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: const SizedBox.shrink(),
+                child: VaultIdentityScope(
+                  name: 'Vault 1',
+                  shortId: null,
+                  child: SigningIntentReview(
+                    amountZat: review.externalPaymentZat,
+                    action: ScreenCopy.youSend,
+                    review: review,
+                    accountName: AccountDisplayName.defaultAccount0,
+                    detailsContent: const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),
@@ -736,12 +760,16 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
             body: SingleChildScrollView(
-              child: SigningIntentReview(
-                amountZat: round.externalOutgoingZat,
-                action: ScreenCopy.youSend,
-                roundReview: round,
-                accountName: AccountDisplayName.defaultAccount0,
-                detailsContent: const SizedBox.shrink(),
+              child: VaultIdentityScope(
+                name: 'Vault 1',
+                shortId: null,
+                child: SigningIntentReview(
+                  amountZat: round.externalOutgoingZat,
+                  action: ScreenCopy.youSend,
+                  roundReview: round,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  detailsContent: const SizedBox.shrink(),
+                ),
               ),
             ),
           ),
@@ -787,12 +815,16 @@ void main() {
             theme: buildAppTheme(Brightness.light),
             home: Scaffold(
               body: SingleChildScrollView(
-                child: SigningIntentReview(
-                  amountZat: round.externalOutgoingZat,
-                  action: ScreenCopy.youSend,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: const SizedBox.shrink(),
+                child: VaultIdentityScope(
+                  name: 'Vault 1',
+                  shortId: null,
+                  child: SigningIntentReview(
+                    amountZat: round.externalOutgoingZat,
+                    action: ScreenCopy.youSend,
+                    roundReview: round,
+                    accountName: AccountDisplayName.defaultAccount0,
+                    detailsContent: const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),
@@ -845,12 +877,16 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
             body: SingleChildScrollView(
-              child: SigningIntentReview(
-                amountZat: round.externalOutgoingZat,
-                action: ScreenCopy.youSend,
-                roundReview: round,
-                accountName: AccountDisplayName.defaultAccount0,
-                detailsContent: SigningRoundReviewBody(review: round),
+              child: VaultIdentityScope(
+                name: 'Vault 1',
+                shortId: null,
+                child: SigningIntentReview(
+                  amountZat: round.externalOutgoingZat,
+                  action: ScreenCopy.youSend,
+                  roundReview: round,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  detailsContent: SigningRoundReviewBody(review: round),
+                ),
               ),
             ),
           ),
@@ -1015,12 +1051,16 @@ void main() {
               theme: buildAppTheme(brightness),
               home: Scaffold(
                 body: SingleChildScrollView(
-                  child: SigningIntentReview(
-                    amountZat: round.voting!.delegatedAmountZat,
-                    action: ScreenCopy.youDelegate,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    roundReview: round,
-                    detailsContent: const SizedBox.shrink(),
+                  child: VaultIdentityScope(
+                    name: 'Vault 1',
+                    shortId: null,
+                    child: SigningIntentReview(
+                      amountZat: round.voting!.delegatedAmountZat,
+                      action: ScreenCopy.youDelegate,
+                      accountName: AccountDisplayName.defaultAccount0,
+                      roundReview: round,
+                      detailsContent: const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               ),
@@ -1082,15 +1122,23 @@ void main() {
               theme: buildAppTheme(Brightness.light),
               home: Scaffold(
                 body: SingleChildScrollView(
-                  child: SigningIntentReview(
-                    amountZat: 14222500001,
-                    action: ScreenCopy.youMove,
-                    review: review,
-                    accountName: AccountDisplayName.fromLocalInput(
-                      'Daily spending vault',
+                  child: VaultIdentityScope(
+                    name: passphrase
+                        ? 'Vault 1'
+                        : (AccountDisplayName.fromLocalInput(
+                            'Daily spending vault',
+                          )).customLabel!,
+                    shortId: null,
+                    child: SigningIntentReview(
+                      amountZat: 14222500001,
+                      action: ScreenCopy.youMove,
+                      review: review,
+                      accountName: AccountDisplayName.fromLocalInput(
+                        'Daily spending vault',
+                      ),
+                      isPassphraseWallet: passphrase,
+                      detailsContent: const SizedBox.shrink(),
                     ),
-                    isPassphraseWallet: passphrase,
-                    detailsContent: const SizedBox.shrink(),
                   ),
                 ),
               ),
@@ -1106,7 +1154,7 @@ void main() {
           );
           expect(tester.widget<Text>(from).maxLines, isNull);
           if (passphrase) {
-            expect(find.text(AppCopy.passphraseWallet), findsNothing);
+            expect(find.text('Vault'), findsNothing);
           }
           expect(tester.takeException(), isNull);
         },
@@ -1134,12 +1182,16 @@ void main() {
             theme: buildAppTheme(Brightness.light),
             home: Scaffold(
               body: SingleChildScrollView(
-                child: SigningIntentReview(
-                  amountZat: round.shieldedValueIncreaseZat,
-                  action: ScreenCopy.youShield,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: const SizedBox.shrink(),
+                child: VaultIdentityScope(
+                  name: 'Vault 1',
+                  shortId: null,
+                  child: SigningIntentReview(
+                    amountZat: round.shieldedValueIncreaseZat,
+                    action: ScreenCopy.youShield,
+                    roundReview: round,
+                    accountName: AccountDisplayName.defaultAccount0,
+                    detailsContent: const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),
@@ -1186,12 +1238,16 @@ void main() {
             theme: buildAppTheme(Brightness.light),
             home: Scaffold(
               body: SingleChildScrollView(
-                child: SigningIntentReview(
-                  amountZat: round.shieldedValueIncreaseZat,
-                  action: ScreenCopy.youShield,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: const SizedBox.shrink(),
+                child: VaultIdentityScope(
+                  name: 'Vault 1',
+                  shortId: null,
+                  child: SigningIntentReview(
+                    amountZat: round.shieldedValueIncreaseZat,
+                    action: ScreenCopy.youShield,
+                    roundReview: round,
+                    accountName: AccountDisplayName.defaultAccount0,
+                    detailsContent: const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),
@@ -1252,12 +1308,16 @@ void main() {
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: SingleChildScrollView(
-            child: SigningIntentReview(
-              amountZat: round.externalOutgoingZat,
-              action: ScreenCopy.youSend,
-              roundReview: round,
-              accountName: AccountDisplayName.defaultAccount0,
-              detailsContent: const SizedBox.shrink(),
+            child: VaultIdentityScope(
+              name: 'Vault 1',
+              shortId: null,
+              child: SigningIntentReview(
+                amountZat: round.externalOutgoingZat,
+                action: ScreenCopy.youSend,
+                roundReview: round,
+                accountName: AccountDisplayName.defaultAccount0,
+                detailsContent: const SizedBox.shrink(),
+              ),
             ),
           ),
         ),

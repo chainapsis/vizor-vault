@@ -47,14 +47,17 @@ struct IOSWordDisplayRequest: Equatable {
   }
 }
 
-/// Direct StandardMethodCodec success envelope. Only the public dictionary is
-/// textual; the ordered secret exists solely in this owned mutable allocation.
+/// Direct StandardMethodCodec success envelope. Write the ordered words into
+/// mutable storage without assembling an ordered list of strings.
 final class IOSWordDisplayPacket {
+  /// Best-effort observation after the channel has delivered the independent word packet.
+  var didPublish: (() -> Void)?
   private let storage = IOSWalletBytes(count: IOSCredentialWirePacket.maximumBytes)
   private(set) var count = 0
   private var closed = false
   #if DEBUG
   var afterErase: ((UnsafeBufferPointer<UInt8>) -> Void)?
+  var afterTransportErase: ((UnsafeBufferPointer<UInt8>) -> Void)?
   static var testAfterErase: ((UnsafeBufferPointer<UInt8>) -> Void)?
   #endif
 
@@ -108,16 +111,25 @@ final class IOSWordDisplayPacket {
     for value in value.utf8 { try byte(value) }
   }
 
-  /// Flutter 3.50.0 iOS NSDataMapping retains the supplied NSData/bytes. Data's
-  /// bytes initializer copies our allocation before it can be wiped. The
-  /// engine owns that immutable transport residue, outside our wipe guarantee.
+  /// Flutter retains the bridged NSData beyond the reply. Keep its bytes
+  /// independent of close() and erase them when the last consumer releases them.
   func transportCopy() -> Data? {
     guard !closed else { return nil }
-    return Data(bytes: storage.pointer, count: count)
+    let transport = IOSWalletBytes(count: count)
+    transport.pointer.update(from: storage.pointer, count: count)
+    #if DEBUG
+    let observeErase = afterTransportErase
+    #endif
+    return Data(bytesNoCopy: transport.pointer, count: count, deallocator: .custom { _, _ in
+      transport.erase()
+      #if DEBUG
+      if let observeErase { transport.withBytes(observeErase) }
+      #endif
+    })
   }
   func close() {
     guard !closed else { return }
-    closed = true; storage.erase()
+    closed = true; didPublish = nil; storage.erase()
     #if DEBUG
     afterErase?(UnsafeBufferPointer(start: storage.pointer, count: IOSCredentialWirePacket.maximumBytes))
     Self.testAfterErase?(UnsafeBufferPointer(start: storage.pointer, count: IOSCredentialWirePacket.maximumBytes))
@@ -265,6 +277,7 @@ final class IOSPhraseDisplayOwner {
   let id: String
   private let coordinator: IOSVaultCoordinator
   private let storageOwner: IOSVaultStorageGate.Owner
+  private let published: () -> Void
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var readReply: ((Result<IOSWordDisplayPacket, IOSVaultFailure>) -> Void)?
   private var waiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
@@ -275,8 +288,10 @@ final class IOSPhraseDisplayOwner {
   private(set) var readAuthorized = false
 
   init(id: String, coordinator: IOSVaultCoordinator, storageOwner: IOSVaultStorageGate.Owner,
+       published: @escaping () -> Void = {},
        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     self.id = id; self.coordinator = coordinator; self.storageOwner = storageOwner; self.completion = completion
+    self.published = published
   }
   deinit { if completion != nil { storageOwner.abandon() } }
   func prepare(authorized: @escaping () -> Void) {
@@ -302,6 +317,7 @@ final class IOSPhraseDisplayOwner {
             do {
               let packet = try IOSWordDisplayPacket(request: .init(id: self.id, generation: nil, revision: nil),
                 dictionary: self.dictionary, index: { words.wordIndex(at: $0) })
+              packet.didPublish = self.published
               reply(.success(packet))
             } catch { reply(.failure((error as? IOSVaultFailure) ?? .native)); self.interrupt(.native) }
           }

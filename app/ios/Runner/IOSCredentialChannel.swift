@@ -181,8 +181,11 @@ final class IOSCredentialChannel {
           // The engine retains NSData rather than copying it. Establish an
           // independent transport allocation before erasing the owned packet.
           let transport = packet.transportCopy()
+          let published = transport == nil ? nil : packet.didPublish
+          packet.didPublish = nil
           packet.close()
           reply(transport)
+          published?()
           return
         }
         let encoded = codec.encodeSuccessEnvelope(value)

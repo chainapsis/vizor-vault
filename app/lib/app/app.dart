@@ -1,3 +1,5 @@
+import '../features/settings/native/app_appearance_client.dart';
+
 import 'dart:async';
 
 import '../core/design/widgets/keyboard_toolbar.dart';
@@ -62,6 +64,7 @@ class VaultApp extends StatefulWidget {
     this.unifiedCameraService,
     this.connectionStateService,
     this.credentialClient,
+    this.appearanceClient,
     this.screenshotBlockedEvents,
   });
 
@@ -85,6 +88,7 @@ class VaultApp extends StatefulWidget {
   final CameraPermissionClient? unifiedCameraService;
   final ConnectionStateClient? connectionStateService;
   final CredentialOperationClient? credentialClient;
+  final AppAppearanceClient? appearanceClient;
 
   /// Defaults to the native iOS screenshot-shield event.
   final Stream<void>? screenshotBlockedEvents;
@@ -108,6 +112,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   );
   late final AppController _appController = AppController(
     widget.controller,
+    appearanceService: widget.appearanceClient,
     connections: _connectionState,
     vaultService: widget.vaultService,
     credentialOperations: _credentials,
@@ -247,6 +252,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   void _releaseInitialFrameWhenReady() {
     if (_holdingInitialFrame &&
+        _appController.appearance.ready &&
         (_appController.initialPresentationReady ||
             _credentials.hasOpaquePresentation ||
             _privacy.current != null)) {
@@ -304,64 +310,70 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      navigatorKey: _navigatorKey,
-      title: ShellCopy.vizorVault,
-      debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(Brightness.light),
-      darkTheme: buildAppTheme(Brightness.dark),
-      themeMode: ThemeMode.system,
-      scrollBehavior: const VaultScrollBehavior(),
-      builder: (context, child) => ListenableBuilder(
-        listenable: Listenable.merge([_appController, _credentials]),
-        builder: (context, _) => VaultIdentityScope(
-          name: _appController.homeWalletName,
-          shortId: _appController.walletDisplayIdentity?.shortId,
-          child: AppPrivacyHost(
-            privacy: _privacy,
-            lockFailure: _appController.privacyLockFailure,
-            preparingExplicitLock:
-                _appController.preparingExplicitLock &&
-                !_credentials.hasOpaquePresentation,
-            explicitLockFrameKey: ObjectKey(_explicitLockFrame),
-            onExplicitLockPresented: () {
-              final frame = _explicitLockFrame;
-              if (frame != null && !frame.isCompleted) frame.complete();
-            },
-            retrying: _appController.failureRetryChecking,
-            retryFailed: _appController.failureRetryFailed,
-            onRetry: _appController.canRetryFailure
-                ? _appController.retryFailure
-                : null,
-            child: VaultKeyboardToolbar(
-              child: SetupProgressScope(
-                listenable: _appController,
-                shouldReset: () => _appController.stage == AppStage.welcome,
-                builder: (context) => CredentialRoutePresenter(
-                  credentials: _credentials,
-                  destinationIdentity: (
-                    _appController.walletPresentationEpoch,
-                    _appController.stage,
-                    _appController.section,
-                    _appController.requests.phase,
-                    _appController.accountDisplay,
-                    _appController.setupFlow.publicFrame,
+    return ListenableBuilder(
+      listenable: _appController.appearance,
+      builder: (context, _) => !_appController.appearance.ready
+          ? const SizedBox.shrink()
+          : MaterialApp(
+              navigatorKey: _navigatorKey,
+              title: ShellCopy.vizorVault,
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(Brightness.light),
+              darkTheme: buildAppTheme(Brightness.dark),
+              themeMode: _appController.appearance.themeMode,
+              scrollBehavior: const VaultScrollBehavior(),
+              builder: (context, child) => ListenableBuilder(
+                listenable: Listenable.merge([_appController, _credentials]),
+                builder: (context, _) => VaultIdentityScope(
+                  name: _appController.homeWalletName,
+                  shortId: _appController.walletDisplayIdentity?.shortId,
+                  child: AppPrivacyHost(
+                    privacy: _privacy,
+                    lockFailure: _appController.privacyLockFailure,
+                    preparingExplicitLock:
+                        _appController.preparingExplicitLock &&
+                        !_credentials.hasOpaquePresentation,
+                    explicitLockFrameKey: ObjectKey(_explicitLockFrame),
+                    onExplicitLockPresented: () {
+                      final frame = _explicitLockFrame;
+                      if (frame != null && !frame.isCompleted) frame.complete();
+                    },
+                    retrying: _appController.failureRetryChecking,
+                    retryFailed: _appController.failureRetryFailed,
+                    onRetry: _appController.canRetryFailure
+                        ? _appController.retryFailure
+                        : null,
+                    child: VaultKeyboardToolbar(
+                      child: SetupProgressScope(
+                        listenable: _appController,
+                        shouldReset: () =>
+                            _appController.stage == AppStage.welcome,
+                        builder: (context) => CredentialRoutePresenter(
+                          credentials: _credentials,
+                          destinationIdentity: (
+                            _appController.walletPresentationEpoch,
+                            _appController.stage,
+                            _appController.section,
+                            _appController.requests.phase,
+                            _appController.accountDisplay,
+                            _appController.setupFlow.publicFrame,
+                          ),
+                          child: child!,
+                        ),
+                      ),
+                    ),
                   ),
-                  child: child!,
                 ),
               ),
+              home: ProductShell(
+                controller: _appController,
+                connectionState: _connectionState,
+                cameraBuilder: widget.cameraBuilder,
+                wordClient: _secretClient is WordDisplayClient
+                    ? _secretClient as WordDisplayClient
+                    : null,
+              ),
             ),
-          ),
-        ),
-      ),
-      home: ProductShell(
-        controller: _appController,
-        connectionState: _connectionState,
-        cameraBuilder: widget.cameraBuilder,
-        wordClient: _secretClient is WordDisplayClient
-            ? _secretClient as WordDisplayClient
-            : null,
-      ),
     );
   }
 }

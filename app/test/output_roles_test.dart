@@ -98,7 +98,7 @@ void main() {
           move ? findsOneWidget : findsNothing,
         );
         expect(
-          outputText(ScreenCopy.backToAccountVerified('Account 0')),
+          outputText('Back to Account 0 · verified by this phone'),
           findsNothing,
         );
         if (review.payments.any(
@@ -144,7 +144,7 @@ void main() {
           expect(outputText(ScreenCopy.backToYou), findsOneWidget);
           expect(outputText(ScreenCopy.change), findsNothing);
           expect(
-            outputText(ScreenCopy.staysInAccountVerified('Account 0')),
+            outputText('Stays in Account 0 · verified by this phone'),
             findsNothing,
           );
           final semantics = tester.ensureSemantics();
@@ -179,7 +179,7 @@ void main() {
           );
         }
         expect(
-          outputText(ScreenCopy.backToAccountVerified('Account 0')),
+          outputText('Back to Account 0 · verified by this phone'),
           findsNothing,
         );
         expect(outputText('Your account'), findsNothing);

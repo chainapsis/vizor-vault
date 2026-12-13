@@ -5,7 +5,6 @@ import '../native/biometric_policy_change.dart';
 abstract final class AppCopy {
   static String? optional(AppMessage? value) =>
       value == null ? null : message(value);
-  static const passphraseWallet = 'Vault';
   static const walletUnavailable = 'Vault unavailable';
 
   static String message(AppMessage message) => switch (message) {

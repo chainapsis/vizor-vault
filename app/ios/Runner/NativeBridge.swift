@@ -434,6 +434,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
   private var backgroundRetirementTask: UIBackgroundTaskIdentifier = .invalid
   private var multiWalletForegroundResumePending = false
+  // One foreground request may wait behind an already running Rust executor.
+  // Consumed when a new attempt starts; expiry alone never schedules a loop.
+  private var sessionLockForegroundRetryPending = false
   private var multiWalletCleanupFault = false
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
   private lazy var nativeReset = IOSNativeResetWork(gate: storageGate)
@@ -962,6 +965,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   #endif
   private var channel: FlutterMethodChannel?
   private lazy var securityLogObserver = IOSWalletSecurityLogObserver(bridge: self)
+  private var securityLogForegroundObserver: NSObjectProtocol?
   private lazy var connectionPath = IOSConnectionPathMonitor { [unowned self] snapshot in
     self.channel?.invokeMethod("connectionPathChanged", arguments: snapshot)
   }
@@ -1153,6 +1157,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
   var testMultiWalletBackgroundLock: (() throws -> Void)?
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
+  var testExplicitLockDeadlineCreated: ((DispatchWorkItem) -> Void)?
   var testEntrySelectionSession: (() throws -> IOSWalletSelectionSession)?
 
   var testPrepareSetupBiometricEnrollment: ((
@@ -1973,14 +1978,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     // The existing Rust Lock fence is joinable/retryable; unrelated native
     // resources still need their own registered root before Lock can join them.
     let needsRoot = vault.isBusy || scanPreviewPresentation.hasWork ||
-      recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable ||
+      recoveryAdmission.isBusy || phraseAdmission.isBusy || passphraseAdmission.isBusy ||
       hasAccountReveal || signingRounds.hasOwner || addressScans.hasOwner || unifiedScans.hasOwner ||
       walletAttempt != nil || walletPasscodeChange != nil || responseDisplayId != nil
     guard !storageGate.removalPending, !storageGate.hasObservations, !cameraPermission.isPending,
           root == nil || registeredRoot, !cameraAdmissions.hasOwner || registeredRoot,
           !needsRoot || registeredRoot,
           !credentialOperations.hasPrivateWork || privateWorkEffects.hasWork else {
-      result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
+      let fault = sessionNativeCleanupFault
+      if fault { privacyCover.require(republish: true) }
+      result(Self.flutterError(code: fault ? "vault_storage" : "vault_busy",
+        message: fault ? "Wallet lock did not complete." : "Wallet lock is unavailable now.")); return
     }
     let skipPlate = publicFramePainted && lifecycleGate.foregroundActive && !privacyCover.requiresCover &&
       !privateWorkEffects.hasWork
@@ -1994,6 +2002,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       lease = claimed
     } catch {
+      privateWorkEffects.applyRetirements()
       privacyCover.require(republish: true)
       result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete.")); return
     }
@@ -2007,6 +2016,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var expireJoin: (() -> Void)?
     func finish() {
       guard let closed = receipt, reply != nil, closed.status != 0 || cleanup != nil else { return }
+      if closed.status == 5, cleanup == nil {
+        // Either deadline must settle the same exact native cleanup facts.
+        // Expiry retains and faults outstanding debts; it is no drain receipt.
+        let expire = expireJoin; expireJoin = nil
+        expire?()
+        guard reply != nil else { return } // Cleanup may synchronously finish.
+      }
       let callback = reply; reply = nil
       deadline?.cancel(); deadline = nil; expireJoin = nil
       let replaced = self.sessionLockTask != nil && self.sessionLockTask != lease
@@ -2025,24 +2041,29 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         callback?(["version": 1, "status": "locked"])
       } else {
         self.privacyCover.require(republish: true)
-        callback?(Self.flutterError(code: closed.status == 5 ? "vault_busy" : "vault_storage",
+        let expiredCleanly = closed.status == 5 && cleanup == true && !self.sessionNativeCleanupFault
+        callback?(Self.flutterError(code: expiredCleanly ? "vault_busy" : "vault_storage",
           message: "Wallet lock did not complete."))
       }
     }
     expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean in cleanup = clean; finish() }
     let timeout = DispatchWorkItem { [weak self] in
       guard let self, reply != nil else { return }
-      expireJoin?()
-      expireJoin = nil
+      let expire = expireJoin; expireJoin = nil
+      expire?()
       guard let callback = reply else { return }
       reply = nil; deadline = nil
       if self.sessionLockTask == lease { self.sessionLockTask = nil }
       _ = self.sessionTransitions.call(.failed, ticket: lease)
       self.privacyCover.require(republish: true)
-      callback(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete."))
+      callback(Self.flutterError(code: cleanup == true && !self.sessionNativeCleanupFault ? "vault_busy" : "vault_storage",
+        message: "Wallet lock did not complete."))
     }
     deadline = timeout
     DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: timeout)
+    #if DEBUG
+    testExplicitLockDeadlineCreated?(timeout)
+    #endif
     driveSessionLock(lease) { closed in receipt = closed; finish() }
   }
 
@@ -2098,6 +2119,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       return
     }
     sessionLockTask = lease
+    sessionLockForegroundRetryPending = false
     #if DEBUG
     let beforeStep = testMultiWalletBackgroundLock
     #else
@@ -2118,12 +2140,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
         }
       }
-      let retry = closed.status == 5 && self.multiWalletForegroundResumePending &&
-        self.lifecycleGate.foregroundActive
       #if DEBUG
       self.testMultiWalletBackgroundLockDidFinish?()
       #endif
-      if retry { self.startMultiWalletBackgroundLockAttemptIfIdle() }
+      if closed.status == 5, self.sessionLockForegroundRetryPending,
+         self.lifecycleGate.foregroundActive {
+        self.startMultiWalletBackgroundLockAttemptIfIdle()
+      }
     }
   }
 
@@ -2627,6 +2650,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     let effects = IOSSceneQrPresentationEffects(window: window, idle: idlePreferences)
     #endif
     qrPresentation = IOSQrPresentationController(effects: effects)
+    IOSClearedFailureReports.install { [weak self] in
+      DispatchQueue.main.async { self?.securityLogObserver.flushClearedFailures() }
+    }
+    if let previous = securityLogForegroundObserver { NotificationCenter.default.removeObserver(previous) }
+    securityLogForegroundObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.securityLogObserver.flushClearedFailures() }
     let channel = FlutterMethodChannel(
       name: Self.channelName,
       binaryMessenger: messenger
@@ -3003,6 +3033,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycleGate.didBecomeInactive()
     interruptNativeReset()
     multiWalletForegroundResumePending = false
+    sessionLockForegroundRetryPending = false
     let qrRevoked = qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "background") }
@@ -3055,6 +3086,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     cameraPermission.willResignActive()
     lifecycleGate.didBecomeInactive()
     multiWalletForegroundResumePending = false
+    sessionLockForegroundRetryPending = false
     let qrRevoked = qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
@@ -3075,6 +3107,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     credentialOperations.resume()
     recoveryPresenter?.resume()
     multiWalletForegroundResumePending = true
+    sessionLockForegroundRetryPending = sessionLockPending
     startMultiWalletBackgroundLockAttemptIfIdle()
     resumeCustodyIfReady()
   }
@@ -4245,7 +4278,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       var authenticated = false
       var presented: IOSPhraseDisplayOwner!
-      let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root) { [weak self] completion in
+      let securityLogTicket = captureSecurityLogTicket()
+      let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root, published: { [weak self] in
+        guard let self, let ticket = securityLogTicket else { return }
+        IOSWalletSecurityLog.shared.record(ticket, kind: .phraseViewed) { [weak self] in
+          self?.securityLogWorkerCurrent(ticket) == true
+        }
+      }) { [weak self] completion in
         guard let self else { return }
         if self.phrasePresenter === presented { self.phrasePresenter = nil; self.phraseAuthorizationReady = nil }
         self.phraseAdmission.finish(completion)
@@ -4923,11 +4962,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func captureSecurityLogTicket(session expected: String? = nil) -> IOSSecurityLogTicket? {
-    guard lifecycleGate.ticketIfActive() != nil, !vault.hasCleanupFault,
-          vault.passphraseContextKind() == .base else { return nil }
+    guard lifecycleGate.ticketIfActive() != nil, !vault.hasCleanupFault else { return nil }
+    let context = vault.passphraseContextKind()
+    guard context != .unavailable else { return nil }
     do {
       let session = try multiWallet.selectionSession().wire
       guard expected == nil || expected == session else { return nil }
+      // The extra-word vault's log lives only in Rust memory for this session.
+      if context == .passphrase {
+        return IOSSecurityLogTicket(
+          walletID: try IOSWalletSecurityLog.hiddenBinding(session: session), session: session, hidden: true)
+      }
       let identity = try multiWallet.selectedCredentialIdentity()
       guard try multiWallet.selectionSession().wire == session,
             vault.passphraseContextKind() == .base, lifecycleGate.ticketIfActive() != nil else { return nil }
@@ -4935,13 +4980,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     } catch { return nil }
   }
   func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool {
-    captureSecurityLogTicket(session: ticket.session)?.walletID == ticket.walletID
+    guard let current = captureSecurityLogTicket(session: ticket.session) else { return false }
+    return current.hidden == ticket.hidden && current.walletID == ticket.walletID
   }
   func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool {
-    lifecycleGate.ticketIfActive() != nil && IOSWalletSecurityLog.isCurrent(session: ticket.session, walletID: ticket.walletID)
-  }
-  func securityLogSelectedPresentation() -> IOSWalletPresentation? {
-    try? multiWallet.selectedPresentation()
+    guard lifecycleGate.ticketIfActive() != nil else { return false }
+    // Commands 30/31 check the session and the active extra-word context in Rust.
+    if ticket.hidden { return true }
+    return IOSWalletSecurityLog.isCurrent(session: ticket.session, walletID: ticket.walletID)
   }
 
   func securityLogExperimentalSetting(_ method: String) -> Bool? {
@@ -5394,3 +5440,5 @@ enum IOSCapabilityProbe {
     #endif
   }
 }
+
+extension NativeBridge: IOSSecurityLogHost {}

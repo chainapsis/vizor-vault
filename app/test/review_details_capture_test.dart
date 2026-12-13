@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -96,26 +98,30 @@ void main() {
                 ),
                 body: SingleChildScrollView(
                   padding: const EdgeInsets.all(24),
-                  child: SigningIntentReview(
-                    amountZat: review.externalPaymentZat,
-                    action: ScreenCopy.youSend,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    roundReview: round,
-                    review: round == null ? review : null,
-                    detailsIncludeAccount: false,
-                    detailsContent: round == null
-                        ? SpendReviewBody(
-                            review: review,
-                            showSigningAccount: false,
-                            detailsSemanticsIdentifier:
-                                VaultSemanticIds.reviewTransactionDetails,
-                          )
-                        : SigningRoundReviewBody(
-                            review: round,
-                            showSigningAccount: false,
-                            detailsSemanticsIdentifier:
-                                VaultSemanticIds.reviewTransactionDetails,
-                          ),
+                  child: VaultIdentityScope(
+                    name: 'Vault 1',
+                    shortId: null,
+                    child: SigningIntentReview(
+                      amountZat: review.externalPaymentZat,
+                      action: ScreenCopy.youSend,
+                      accountName: AccountDisplayName.defaultAccount0,
+                      roundReview: round,
+                      review: round == null ? review : null,
+                      detailsIncludeAccount: false,
+                      detailsContent: round == null
+                          ? SpendReviewBody(
+                              review: review,
+                              showSigningAccount: false,
+                              detailsSemanticsIdentifier:
+                                  VaultSemanticIds.reviewTransactionDetails,
+                            )
+                          : SigningRoundReviewBody(
+                              review: round,
+                              showSigningAccount: false,
+                              detailsSemanticsIdentifier:
+                                  VaultSemanticIds.reviewTransactionDetails,
+                            ),
+                    ),
                   ),
                 ),
                 bottomNavigationBar: ReviewApprovalDock(

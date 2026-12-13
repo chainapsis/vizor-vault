@@ -2050,7 +2050,13 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
-        for (final title in ['Vault', 'Security', 'Experimental', 'About']) {
+        for (final title in [
+          'Vault',
+          'Security',
+          'Display',
+          'Experimental',
+          'About',
+        ]) {
           await tester.scrollUntilVisible(
             find.text(title),
             120,

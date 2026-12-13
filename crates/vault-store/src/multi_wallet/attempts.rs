@@ -97,6 +97,9 @@ pub struct AttemptBudget {
     store: [u8; 16],
     clock: Clock,
     failures: u32,
+    /// Wrong PIN or password entries since the last successful check, for the activity
+    /// log only. New-PIN uniqueness checks are not counted; it never changes delays.
+    wrong: u32,
     decay_at: u64,
     last_reset_at: Option<u64>,
     blocked_until: u64,
@@ -111,6 +114,7 @@ impl AttemptBudget {
             store,
             clock,
             failures: 0,
+            wrong: 0,
             decay_at: clock.milliseconds,
             last_reset_at: None,
             blocked_until: clock.milliseconds,
@@ -258,8 +262,10 @@ impl AttemptBudget {
     }
 
     /// Persist before reporting completion. Success refunds this reservation and may
-    /// clear history once per hour across every vault sharing this budget.
-    pub fn complete(&mut self, attempt: Attempt, now: Clock) -> Result<(), MultiWalletError> {
+    /// clear history once per hour across every vault sharing this budget. Returns the
+    /// wrong PIN or password entries made since the previous successful check when this
+    /// is a successful check (not a new-PIN uniqueness check), and 0 otherwise.
+    pub fn complete(&mut self, attempt: Attempt, now: Clock) -> Result<u32, MultiWalletError> {
         if !self.pending
             || !attempt.claimed
             || attempt.store != self.store
@@ -290,6 +296,16 @@ impl AttemptBudget {
         }
         self.active = None;
         self.advance(now)?;
+        // A charged uniqueness check means the new PIN is unused, not that it was wrong.
+        let checked = attempt.kind != AttemptKind::Duplicate;
+        let reported = if !checked {
+            0
+        } else if attempt.charged {
+            self.wrong = self.wrong.saturating_add(1);
+            0
+        } else {
+            std::mem::take(&mut self.wrong)
+        };
         if !attempt.charged
             && self.failures > 0
             && self
@@ -299,7 +315,7 @@ impl AttemptBudget {
             self.failures = 0;
             self.last_reset_at = Some(now.milliseconds);
         }
-        Ok(())
+        Ok(reported)
     }
 
     /// A separately authenticated counter checkpoint; no passcodes or wallet ids are persisted here.
@@ -318,6 +334,8 @@ impl AttemptBudget {
         plain[60..68].copy_from_slice(&self.blocked_until.to_be_bytes());
         plain[68..76].copy_from_slice(&self.revision.to_be_bytes());
         plain[76] = u8::from(self.pending);
+        // Bytes 86..90 were reserved zero, so earlier checkpoints read as no wrong entries.
+        plain[86..90].copy_from_slice(&self.wrong.to_be_bytes());
         if let Some(last) = self.last_reset_at {
             plain[77] = 1;
             plain[78..86].copy_from_slice(&last.to_be_bytes());
@@ -400,7 +418,7 @@ impl AttemptBudget {
             || plain[76] > 1
             || plain[77] > 1
             || (plain[77] == 0 && plain[78..86].iter().any(|b| *b != 0))
-            || plain[86..].iter().any(|b| *b != 0)
+            || plain[90..].iter().any(|b| *b != 0)
         {
             return Err(MultiWalletError::InvalidDocument);
         }
@@ -418,6 +436,7 @@ impl AttemptBudget {
                 milliseconds: u64_at(40),
             },
             failures: u32::from_be_bytes(plain[48..52].try_into().expect("fixed count range")),
+            wrong: u32::from_be_bytes(plain[86..90].try_into().expect("fixed count range")),
             decay_at: u64_at(52),
             last_reset_at: (plain[77] == 1).then(|| u64_at(78)),
             blocked_until: u64_at(60),
@@ -455,7 +474,7 @@ mod tests {
     use super::*;
     use std::{sync::Barrier, thread};
 
-    fn settle(budget: &mut AttemptBudget, root: &RootRecord, now: Clock, valid: bool) {
+    fn settle(budget: &mut AttemptBudget, root: &RootRecord, now: Clock, valid: bool) -> u32 {
         let reservation = budget.begin(AttemptKind::Unlock, now, root).unwrap();
         let stored = reservation.checkpoint().to_vec();
         let mut permit = budget.acknowledge_reserved(reservation, &stored).unwrap();
@@ -464,7 +483,7 @@ mod tests {
             permit.valid_credential();
         }
         permit.finish().unwrap();
-        budget.complete(permit, now).unwrap();
+        budget.complete(permit, now).unwrap()
     }
 
     fn clock(milliseconds: u64) -> Clock {
@@ -491,6 +510,96 @@ mod tests {
         assert_eq!(budget.failures(), 3);
         settle(&mut budget, &root, clock(FAILURE_DECAY_MS), true);
         assert_eq!(budget.failures(), 0);
+    }
+
+    fn settle_kind(
+        budget: &mut AttemptBudget,
+        root: &RootRecord,
+        now: Clock,
+        kind: AttemptKind,
+        valid: bool,
+    ) -> u32 {
+        let reservation = budget.begin(kind, now, root).unwrap();
+        let stored = reservation.checkpoint().to_vec();
+        let mut permit = budget.acknowledge_reserved(reservation, &stored).unwrap();
+        permit.claim(root.store_id(), kind).unwrap();
+        if valid {
+            permit.valid_credential();
+        }
+        permit.finish().unwrap();
+        budget.complete(permit, now).unwrap()
+    }
+
+    #[test]
+    fn a_successful_check_reports_wrong_entries_since_the_previous_one() {
+        let root = RootRecord::generate().unwrap();
+        let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
+        assert_eq!(settle(&mut budget, &root, clock(0), true), 0);
+        assert_eq!(settle(&mut budget, &root, clock(0), false), 0);
+        assert_eq!(settle(&mut budget, &root, clock(0), false), 0);
+        assert_eq!(settle(&mut budget, &root, clock(0), true), 2);
+        // Reported even when the hourly budget reset is not allowed again.
+        for _ in 0..3 {
+            assert_eq!(settle(&mut budget, &root, clock(1), false), 0);
+        }
+        assert_eq!(settle(&mut budget, &root, clock(2), true), 3);
+        assert_eq!(budget.failures(), 3);
+        assert_eq!(settle(&mut budget, &root, clock(3), true), 0);
+    }
+
+    #[test]
+    fn new_pin_uniqueness_checks_are_not_wrong_entries() {
+        let root = RootRecord::generate().unwrap();
+        let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
+        // A new, unused PIN leaves the uniqueness check charged.
+        settle_kind(&mut budget, &root, clock(0), AttemptKind::Duplicate, false);
+        settle_kind(&mut budget, &root, clock(0), AttemptKind::Duplicate, false);
+        assert_eq!(budget.failures(), 2);
+        assert_eq!(
+            settle_kind(
+                &mut budget,
+                &root,
+                clock(0),
+                AttemptKind::Reauthorize,
+                false
+            ),
+            0
+        );
+        // A matching PIN in a uniqueness check is not the person's successful check.
+        assert_eq!(
+            settle_kind(&mut budget, &root, clock(0), AttemptKind::Duplicate, true),
+            0
+        );
+        for kind in [AttemptKind::Change, AttemptKind::Delete] {
+            settle_kind(&mut budget, &root, clock(0), kind, false);
+        }
+        assert_eq!(
+            settle_kind(&mut budget, &root, clock(0), AttemptKind::Unlock, true),
+            3
+        );
+    }
+
+    #[test]
+    fn wrong_entries_survive_seal_and_restore_and_earlier_checkpoints_read_as_none() {
+        let root = RootRecord::generate().unwrap();
+        let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
+        settle(&mut budget, &root, clock(0), false);
+        settle(&mut budget, &root, clock(0), false);
+        let sealed = budget.seal(&root).unwrap();
+        let mut restored = AttemptBudget::restore(&root, Some(&sealed), true, clock(0)).unwrap();
+        assert_eq!(restored.failures(), 2);
+        assert_eq!(restored.remaining_delay_ms(), 0);
+        assert_eq!(settle(&mut restored, &root, clock(0), true), 2);
+        // Bytes 86..90 were reserved zero before, so a checkpoint without the counter
+        // restores with the same failures, no added delay and no wrong entries.
+        let mut earlier = AttemptBudget::fresh(root.store_id(), clock(0));
+        settle(&mut earlier, &root, clock(0), false);
+        earlier.wrong = 0;
+        let sealed = earlier.seal(&root).unwrap();
+        let mut restored = AttemptBudget::restore(&root, Some(&sealed), true, clock(0)).unwrap();
+        assert_eq!(restored.failures(), 1);
+        assert_eq!(restored.remaining_delay_ms(), 0);
+        assert_eq!(settle(&mut restored, &root, clock(0), true), 0);
     }
 
     #[test]
@@ -546,7 +655,9 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(plain[77..].iter().all(|byte| *byte == 0));
+        assert!(plain[77..86].iter().all(|byte| *byte == 0));
+        assert_eq!(plain[86..90], 5u32.to_be_bytes());
+        assert!(plain[90..].iter().all(|byte| *byte == 0));
         let mut restored =
             AttemptBudget::restore(&root, Some(&checkpoint), true, clock(0)).unwrap();
         assert_eq!(restored.failures(), 5);
@@ -606,7 +717,8 @@ mod tests {
             false,
         )
         .unwrap();
-        for (offset, value) in [(77, 2), (85, 1), (86, 1)] {
+        // Bytes 86..90 hold the wrong-entry count; the rest of the tail stays reserved.
+        for (offset, value) in [(77, 2), (85, 1), (90, 1), (99, 1)] {
             let mut invalid = Zeroizing::new(plain.to_vec());
             invalid[offset] = value;
             let mut sealed = nonce.to_vec();

@@ -7,10 +7,7 @@
       "graphemes": 0,
       "utf8_bytes": 0,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "",
-      "stored_rust_label": "",
-      "stored_dart_label": ""
+      "stored_rust_label": ""
     },
     {
       "id": "ascii-20",
@@ -18,10 +15,7 @@
       "graphemes": 20,
       "utf8_bytes": 20,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "aaaaaaaaaaaaaaaaaaaa",
-      "stored_rust_label": "aaaaaaaaaaaaaaaaaaaa",
-      "stored_dart_label": "aaaaaaaaaaaaaaaaaaaa"
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaaa"
     },
     {
       "id": "ascii-21",
@@ -29,10 +23,7 @@
       "graphemes": 21,
       "utf8_bytes": 21,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": "aaaaaaaaaaaaaaaaaaaa",
-      "stored_dart_label": "aaaaaaaaaaaaaaaaaaaa"
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaaa"
     },
     {
       "id": "family-zwj",
@@ -40,10 +31,7 @@
       "graphemes": 1,
       "utf8_bytes": 25,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "👨‍👩‍👧‍👦",
-      "stored_rust_label": "👨‍👩‍👧‍👦",
-      "stored_dart_label": "👨‍👩‍👧‍👦"
+      "stored_rust_label": "👨‍👩‍👧‍👦"
     },
     {
       "id": "flag",
@@ -51,10 +39,7 @@
       "graphemes": 1,
       "utf8_bytes": 8,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "🇰🇷",
-      "stored_rust_label": "🇰🇷",
-      "stored_dart_label": "🇰🇷"
+      "stored_rust_label": "🇰🇷"
     },
     {
       "id": "skin-tone",
@@ -62,10 +47,7 @@
       "graphemes": 1,
       "utf8_bytes": 8,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "👍🏽",
-      "stored_rust_label": "👍🏽",
-      "stored_dart_label": "👍🏽"
+      "stored_rust_label": "👍🏽"
     },
     {
       "id": "combining-mark",
@@ -73,10 +55,7 @@
       "graphemes": 1,
       "utf8_bytes": 3,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "q́",
-      "stored_rust_label": "q́",
-      "stored_dart_label": "q́"
+      "stored_rust_label": "q́"
     },
     {
       "id": "combining-20",
@@ -84,10 +63,7 @@
       "graphemes": 20,
       "utf8_bytes": 60,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́",
-      "stored_rust_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́",
-      "stored_dart_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́"
+      "stored_rust_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́"
     },
     {
       "id": "combining-21",
@@ -95,10 +71,7 @@
       "graphemes": 21,
       "utf8_bytes": 63,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́",
-      "stored_dart_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́"
+      "stored_rust_label": "q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́q́"
     },
     {
       "id": "skin-tone-16",
@@ -106,10 +79,7 @@
       "graphemes": 16,
       "utf8_bytes": 128,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽",
-      "stored_rust_label": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽",
-      "stored_dart_label": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽"
+      "stored_rust_label": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽"
     },
     {
       "id": "skin-tone-17-byte-overflow",
@@ -117,10 +87,7 @@
       "graphemes": 17,
       "utf8_bytes": 136,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": null,
-      "stored_dart_label": null
+      "stored_rust_label": null
     },
     {
       "id": "utf8-128",
@@ -128,10 +95,7 @@
       "graphemes": 8,
       "utf8_bytes": 128,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦abc",
-      "stored_rust_label": "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦abc",
-      "stored_dart_label": "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦abc"
+      "stored_rust_label": "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦abc"
     },
     {
       "id": "utf8-129",
@@ -139,10 +103,7 @@
       "graphemes": 9,
       "utf8_bytes": 129,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": null,
-      "stored_dart_label": null
+      "stored_rust_label": null
     },
     {
       "id": "many-marks-128",
@@ -150,10 +111,7 @@
       "graphemes": 2,
       "utf8_bytes": 128,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "aa̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍",
-      "stored_rust_label": "aa̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍",
-      "stored_dart_label": "aa̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍"
+      "stored_rust_label": "aa̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍̍"
     },
     {
       "id": "many-marks-129",
@@ -161,43 +119,31 @@
       "graphemes": 1,
       "utf8_bytes": 129,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": null,
-      "stored_dart_label": null
+      "stored_rust_label": null
     },
     {
-      "id": "trim-preserved",
+      "id": "padded",
       "input": "  Vault One  ",
       "graphemes": 13,
       "utf8_bytes": 13,
       "rust_valid": false,
-      "dart_valid": true,
-      "dart_label": "Vault One",
-      "stored_rust_label": null,
-      "stored_dart_label": null
+      "stored_rust_label": null
     },
     {
-      "id": "blank-default",
+      "id": "spaces-only",
       "input": "   ",
       "graphemes": 3,
       "utf8_bytes": 3,
       "rust_valid": false,
-      "dart_valid": true,
-      "dart_label": "",
-      "stored_rust_label": null,
-      "stored_dart_label": null
+      "stored_rust_label": null
     },
     {
-      "id": "decomposed-nfc-policy-preserved",
+      "id": "decomposed-e-acute",
       "input": "é",
       "graphemes": 1,
       "utf8_bytes": 3,
       "rust_valid": false,
-      "dart_valid": true,
-      "dart_label": "é",
-      "stored_rust_label": null,
-      "stored_dart_label": "é"
+      "stored_rust_label": null
     },
     {
       "id": "control-before-trim",
@@ -205,10 +151,7 @@
       "graphemes": 6,
       "utf8_bytes": 6,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": null,
-      "stored_dart_label": null
+      "stored_rust_label": null
     },
     {
       "id": "stored-ascii-48",
@@ -216,10 +159,7 @@
       "graphemes": 48,
       "utf8_bytes": 48,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": "aaaaaaaaaaaaaaaaaaaa",
-      "stored_dart_label": "aaaaaaaaaaaaaaaaaaaa"
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaaa"
     },
     {
       "id": "stored-zwj-cut",
@@ -227,10 +167,7 @@
       "graphemes": 21,
       "utf8_bytes": 45,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": "aaaaaaaaaaaaaaaaaaa👨‍👩‍👧‍👦",
-      "stored_dart_label": "aaaaaaaaaaaaaaaaaaa👨‍👩‍👧‍👦"
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaa👨‍👩‍👧‍👦"
     },
     {
       "id": "stored-cut-trailing-space",
@@ -238,10 +175,7 @@
       "graphemes": 21,
       "utf8_bytes": 21,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": "aaaaaaaaaaaaaaaaaaa",
-      "stored_dart_label": "aaaaaaaaaaaaaaaaaaa"
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaa"
     },
     {
       "id": "stored-cut-trailing-nbsp",
@@ -249,10 +183,7 @@
       "graphemes": 21,
       "utf8_bytes": 22,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": "aaaaaaaaaaaaaaaaaaa",
-      "stored_dart_label": "aaaaaaaaaaaaaaaaaaa"
+      "stored_rust_label": "aaaaaaaaaaaaaaaaaaa"
     },
     {
       "id": "invalid-tail-control",
@@ -260,10 +191,7 @@
       "graphemes": 22,
       "utf8_bytes": 22,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": null,
-      "stored_dart_label": null
+      "stored_rust_label": null
     },
     {
       "id": "invalid-tail-nfc",
@@ -271,10 +199,7 @@
       "graphemes": 22,
       "utf8_bytes": 24,
       "rust_valid": false,
-      "dart_valid": false,
-      "dart_label": null,
-      "stored_rust_label": null,
-      "stored_dart_label": "aaaaaaaaaaaaaaaaaaaa"
+      "stored_rust_label": null
     },
     {
       "id": "indic-gb9c-conjunct",
@@ -282,10 +207,151 @@
       "graphemes": 1,
       "utf8_bytes": 9,
       "rust_valid": true,
-      "dart_valid": true,
-      "dart_label": "क्ष",
-      "stored_rust_label": "क्ष",
-      "stored_dart_label": "क्ष"
+      "stored_rust_label": "क्ष"
+    },
+    {
+      "id": "precomposed-e-acute",
+      "input": "é",
+      "graphemes": 1,
+      "utf8_bytes": 2,
+      "rust_valid": true,
+      "stored_rust_label": "é"
+    },
+    {
+      "id": "decomposed-in-name",
+      "input": "Cafe\u0301",
+      "graphemes": 4,
+      "utf8_bytes": 6,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "decomposed-hangul",
+      "input": "\u1100\u1161",
+      "graphemes": 1,
+      "utf8_bytes": 6,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "hangul",
+      "input": "가",
+      "graphemes": 1,
+      "utf8_bytes": 3,
+      "rust_valid": true,
+      "stored_rust_label": "가"
+    },
+    {
+      "id": "zwnj",
+      "input": "a\u200cb",
+      "graphemes": 2,
+      "utf8_bytes": 5,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "zero-width-space",
+      "input": "a\u200bb",
+      "graphemes": 3,
+      "utf8_bytes": 5,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "soft-hyphen",
+      "input": "a\u00adb",
+      "graphemes": 3,
+      "utf8_bytes": 4,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "bom",
+      "input": "\ufeffa",
+      "graphemes": 2,
+      "utf8_bytes": 4,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "format-tag",
+      "input": "a\udb40\udc41",
+      "graphemes": 1,
+      "utf8_bytes": 5,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "reserved-ignorable",
+      "input": "a\u2065",
+      "graphemes": 2,
+      "utf8_bytes": 4,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "private-use",
+      "input": "a\ue000",
+      "graphemes": 2,
+      "utf8_bytes": 4,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "supplementary-private-use",
+      "input": "a\udb80\udc00",
+      "graphemes": 2,
+      "utf8_bytes": 5,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "noncharacter",
+      "input": "a\ufdd0",
+      "graphemes": 2,
+      "utf8_bytes": 4,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "plane-end",
+      "input": "a\udbff\udfff",
+      "graphemes": 2,
+      "utf8_bytes": 5,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "line-separator",
+      "input": "a\u2028b",
+      "graphemes": 3,
+      "utf8_bytes": 5,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "paragraph-separator",
+      "input": "a\u2029b",
+      "graphemes": 3,
+      "utf8_bytes": 5,
+      "rust_valid": false,
+      "stored_rust_label": null
+    },
+    {
+      "id": "variation-selector",
+      "input": "❤️",
+      "graphemes": 1,
+      "utf8_bytes": 6,
+      "rust_valid": true,
+      "stored_rust_label": "❤️"
+    },
+    {
+      "id": "invalid-tail-zwnj",
+      "input": "aaaaaaaaaaaaaaaaaaaaa\u200c",
+      "graphemes": 21,
+      "utf8_bytes": 24,
+      "rust_valid": false,
+      "stored_rust_label": null
     }
   ]
 }

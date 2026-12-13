@@ -155,7 +155,9 @@ enum IOSVaultAvatar: String, CaseIterable {
 /// App-wide presentation preferences that contain no wallet identity or name.
 final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
   private let directory: URL
+  private let themeAfterRename: () throws -> Void
   private let experimentalFault: (IOSExperimentalStoreFaultPoint) throws -> Void
+  private var appThemeURL: URL { directory.appendingPathComponent("app-theme.v1") }
   private var autoLockURL: URL { directory.appendingPathComponent("auto-lock.v1") }
   private func valueURL(_ preference: IOSExperimentalPreference) -> URL {
     directory.appendingPathComponent("\(preference.fileName).v1")
@@ -165,8 +167,10 @@ final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
   }
 
   init(directory: URL,
+       themeAfterRename: @escaping () throws -> Void = {},
        experimentalFault: @escaping (IOSExperimentalStoreFaultPoint) throws -> Void = { _ in }) {
     self.directory = directory
+    self.themeAfterRename = themeAfterRename
     self.experimentalFault = experimentalFault
   }
 
@@ -188,6 +192,24 @@ final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
     guard [0, 30, 60].contains(seconds) else { throw IOSPresentationFailure.invalid }
     try write(autoLockURL, bytes: Data([1, UInt8(seconds)]))
     guard try readAutoLockDelay() == seconds else { throw IOSPresentationFailure.storage }
+  }
+
+  func readAppTheme() throws -> AppTheme {
+    var info = stat()
+    if lstat(directory.path, &info) != 0 {
+      if errno == ENOENT { return .system }
+      throw IOSPresentationFailure.storage
+    }
+    try validateDirectory()
+    guard let bytes = try read(appThemeURL, maximum: 2) else { return .system }
+    guard bytes.count == 2, bytes[0] == 1,
+          let theme = AppTheme(storedValue: bytes[1]) else { throw IOSPresentationFailure.storage }
+    return theme
+  }
+
+  func writeAppTheme(_ theme: AppTheme) throws {
+    try write(appThemeURL, bytes: Data([1, theme.storedValue]), afterRename: themeAfterRename)
+    guard try readAppTheme() == theme else { throw IOSPresentationFailure.storage }
   }
 
   func readExperimental(_ preference: IOSExperimentalPreference) throws -> Bool {

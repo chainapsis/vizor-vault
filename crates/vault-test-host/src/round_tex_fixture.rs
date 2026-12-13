@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, convert::Infallible};
 use anyhow::{Context, Result, ensure};
 use nonempty::NonEmpty;
 use pczt::roles::{redactor::Redactor, updater::Updater};
-use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use transparent::{bundle::OutPoint, keys::TransparentKeyScope};
 use zcash_client_backend::{
@@ -29,7 +28,7 @@ use zcash_primitives::{
     block::BlockHash,
     transaction::{
         TxVersion,
-        builder::{BundlePadding, PRE_NU7_DEFAULT_TX_EXPIRY_DELTA, default_tx_expiry_delta},
+        builder::{BundlePadding, PRE_NU7_DEFAULT_TX_EXPIRY_DELTA},
         txid::{TxIdDigester, to_txid},
     },
 };
@@ -50,47 +49,15 @@ use vault_core::{
 use vault_protocol::{NetworkId, RequestId, SigningRequest};
 
 pub const LINKED_TEX_INPUT_VALUE: u64 = 100_000;
-/// Transparent value that lets the negative-balance funding fixture create
-/// more shielded change than its one owned Ironwood spend.
-pub const NEGATIVE_FUNDING_TRANSPARENT_VALUE: u64 = 50_000;
-
-#[derive(Clone, Copy)]
-enum RoundTexFixtureEra {
-    Nu6_3,
-    Nu7,
-}
-fn round_tex_regtest_network(era: RoundTexFixtureEra) -> LocalNetwork {
+fn round_tex_regtest_network() -> LocalNetwork {
     let activation = BlockHeight::from_u32(100_000);
     LocalNetwork {
         nu6: Some(activation),
         nu6_1: Some(activation),
         nu6_2: Some(activation),
         nu6_3: Some(activation),
-        nu7: matches!(era, RoundTexFixtureEra::Nu7).then_some(activation),
+        nu7: None,
         ..TestBuilder::<(), ()>::DEFAULT_NETWORK
-    }
-}
-
-fn round_tex_expiry(
-    profile_network: NetworkId,
-    era: RoundTexFixtureEra,
-    proposal_target: BlockHeight,
-) -> Result<BlockHeight> {
-    match era {
-        RoundTexFixtureEra::Nu6_3 => Ok(proposal_target + PRE_NU7_DEFAULT_TX_EXPIRY_DELTA),
-        RoundTexFixtureEra::Nu7 => {
-            // The SDK proposal is deliberately produced on LocalNetwork (Regtest). Use a
-            // profile-network height only for the nonzero expiry accepted by the Vault's exact
-            // Mainnet/Testnet policy; this does not claim a standard-network chain fixture.
-            let params = match profile_network {
-                NetworkId::Mainnet => Network::MainNetwork,
-                NetworkId::Testnet => Network::TestNetwork,
-            };
-            let target = BlockHeight::from_u32(crate::fixture::synthetic_nu7_target_height(
-                profile_network,
-            )?);
-            Ok(target + default_tx_expiry_delta(&params, target))
-        }
     }
 }
 
@@ -189,12 +156,6 @@ pub struct OwnedLinkedFixtureBuild {
     pub payment_signature_locations: Vec<SignatureLocation>,
 }
 
-#[derive(Clone, Copy)]
-enum FixtureAccount<'a> {
-    Historical,
-    CallerSeed(&'a [u8]),
-}
-
 struct RoundTexFixtureParts {
     profile_network: NetworkId,
     seed: Vec<u8>,
@@ -239,96 +200,39 @@ fn set_v2_pczt_coin_type(bytes: Vec<u8>, coin_type: u32) -> Result<Vec<u8>> {
     Ok(updated)
 }
 
-/// Produces an actual reserved two-step proposal and both original PCZTs.
-pub fn build_round_tex_fixture() -> Result<RoundTexFixtureBuild> {
-    build_round_tex_fixture_for_network(NetworkId::Testnet)
-}
-
-/// Produces an actual reserved two-step proposal and original PCZTs for `profile_network`.
-pub fn build_round_tex_fixture_for_network(
-    profile_network: NetworkId,
-) -> Result<RoundTexFixtureBuild> {
-    build_round_tex_fixture_inner(
-        profile_network,
-        FixtureAccount::Historical,
-        RoundTexFixtureEra::Nu6_3,
-    )
-}
-
-/// Produces a fresh NU7 linked-TEX pair through the real SDK proposal builder.
-///
-/// The backing SDK network is a synthetic Regtest schedule. `profile_network` selects the
-/// account metadata and the exact-policy-compatible nonzero expiry, not a Mainnet/Testnet chain.
-pub fn build_round_tex_nu7_fixture_for_network(
-    profile_network: NetworkId,
-) -> Result<RoundTexFixtureBuild> {
-    build_round_tex_fixture_inner(
-        profile_network,
-        FixtureAccount::Historical,
-        RoundTexFixtureEra::Nu7,
-    )
-}
-
 fn build_round_tex_fixture_inner(
     profile_network: NetworkId,
-    account_source: FixtureAccount<'_>,
-    era: RoundTexFixtureEra,
+    seed: &[u8],
 ) -> Result<RoundTexFixtureBuild> {
     let mut state = TestDsl::from(
         TestBuilder::new()
-            .with_network(round_tex_regtest_network(era))
+            .with_network(round_tex_regtest_network())
             .with_data_store_factory(TestDbFactory::default())
             .with_block_cache(BlockCache::new())
             .with_account_from_sapling_activation(BlockHash([0; 32])),
     )
     .build::<OrchardPoolTester>();
 
-    let seed = match account_source {
-        FixtureAccount::CallerSeed(seed) => seed.to_vec(),
-        FixtureAccount::Historical if profile_network == NetworkId::Mainnet => {
-            crate::fixture::SYNTHETIC_VAULT_SEED.to_vec()
-        }
-        FixtureAccount::Historical => state
-            .test_seed()
-            .context("fixture seed")?
-            .expose_secret()
-            .clone(),
+    let seed = seed.to_vec();
+    let params = match profile_network {
+        NetworkId::Mainnet => Network::MainNetwork,
+        NetworkId::Testnet => Network::TestNetwork,
     };
-    let use_initial_test_account = matches!(account_source, FixtureAccount::Historical)
-        && profile_network == NetworkId::Testnet;
-    let (account_id, account_ufvk) = if use_initial_test_account {
-        let account = state.get_account();
-        (
-            account.id(),
-            account.ufvk().context("fixture account UFVK")?.clone(),
+    let usk = UnifiedSpendingKey::from_seed(&params, &seed, zip32::AccountId::ZERO)
+        .map_err(|error| anyhow::anyhow!("derive selected fixture account: {error:?}"))?;
+    let ufvk = usk.to_unified_full_viewing_key();
+    let birthday = AccountBirthday::from_sapling_activation(state.network(), BlockHash([0; 32]));
+    let account = state
+        .wallet_mut()
+        .import_account_ufvk(
+            "selected linked TEX fixture",
+            &ufvk,
+            &birthday,
+            AccountPurpose::Spending { derivation: None },
+            None,
         )
-    } else {
-        let params = match profile_network {
-            NetworkId::Mainnet => Network::MainNetwork,
-            NetworkId::Testnet => Network::TestNetwork,
-        };
-        let usk = UnifiedSpendingKey::from_seed(&params, &seed, zip32::AccountId::ZERO)
-            .map_err(|error| anyhow::anyhow!("derive selected fixture account: {error:?}"))?;
-        let ufvk = usk.to_unified_full_viewing_key();
-        let birthday =
-            AccountBirthday::from_sapling_activation(state.network(), BlockHash([0; 32]));
-        let label = if matches!(account_source, FixtureAccount::Historical) {
-            "mainnet linked TEX fixture"
-        } else {
-            "selected linked TEX fixture"
-        };
-        let account = state
-            .wallet_mut()
-            .import_account_ufvk(
-                label,
-                &ufvk,
-                &birthday,
-                AccountPurpose::Spending { derivation: None },
-                None,
-            )
-            .map_err(|error| anyhow::anyhow!("import selected fixture account: {error:?}"))?;
-        (account.id(), ufvk)
-    };
+        .map_err(|error| anyhow::anyhow!("import selected fixture account: {error:?}"))?;
+    let (account_id, account_ufvk) = (account.id(), ufvk);
     let ironwood_fvk = IronwoodFvk(
         account_ufvk
             .orchard()
@@ -366,11 +270,7 @@ fn build_round_tex_fixture_inner(
         "TEX proposal is not v6"
     );
 
-    let expiry = round_tex_expiry(
-        profile_network,
-        era,
-        BlockHeight::from(proposal.min_target_height()),
-    )?;
+    let expiry = BlockHeight::from(proposal.min_target_height()) + PRE_NU7_DEFAULT_TX_EXPIRY_DELTA;
     let first_step = proposal.steps().first().clone();
     let first_proposal = singleton_proposal(&proposal, first_step.clone())?;
     let first_pczt = zcash_client_backend::data_api::wallet::create_pczt_from_proposal::<
@@ -526,7 +426,7 @@ fn build_round_tex_fixture_inner(
             .serialize()
             .map_err(|error| anyhow::anyhow!("serialize original payment: {error:?}"))?,
     )?;
-    if matches!(account_source, FixtureAccount::CallerSeed(_)) {
+    {
         // Caller-seed accounts are imported without SDK account-derivation
         // metadata. Assert the pinned producer's exact empty source maps before
         // normalizing them to the one canonical ephemeral derivation. This
@@ -599,7 +499,7 @@ fn build_round_tex_fixture_inner(
             })
             .map_err(|error| anyhow::anyhow!("set payment derivation: {error:?}"))?
             .finish();
-        return finish_round_tex_fixture(RoundTexFixtureParts {
+        finish_round_tex_fixture(RoundTexFixtureParts {
             profile_network,
             seed,
             funding: first_pczt,
@@ -611,54 +511,8 @@ fn build_round_tex_fixture_inner(
             ephemeral_index: ephemeral_index.index(),
             ephemeral_pubkey,
             tex_address,
-        });
-    } else if profile_network == NetworkId::Mainnet {
-        let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&seed)
-            .context("mainnet fixture seed fingerprint")?;
-        let derivation = transparent::pczt::Bip32Derivation::parse(
-            seed_fingerprint.to_bytes(),
-            vec![
-                44 | 1 << 31,
-                133 | 1 << 31,
-                1 << 31,
-                2,
-                ephemeral_index.index(),
-            ],
-        )
-        .map_err(|error| anyhow::anyhow!("mainnet ephemeral derivation: {error:?}"))?;
-        second_pczt = Updater::new(second_pczt)
-            .update_transparent_with(|mut bundle| {
-                bundle.update_input_with(0, |mut input| {
-                    input.set_bip32_derivation(ephemeral_pubkey, derivation);
-                    Ok(())
-                })
-            })
-            .map_err(|error| anyhow::anyhow!("set mainnet TEX derivation: {error:?}"))?
-            .finish();
+        })
     }
-    let inputs = second_pczt.transparent().inputs();
-    ensure!(inputs.len() == 1, "payment transparent input count");
-    ensure!(
-        inputs[0].prevout_txid() == txid.as_ref(),
-        "payment prevout txid"
-    );
-    ensure!(
-        *inputs[0].prevout_index() == u32::try_from(output_index)?,
-        "payment prevout index"
-    );
-    finish_round_tex_fixture(RoundTexFixtureParts {
-        profile_network,
-        seed,
-        funding: first_pczt,
-        payment: second_pczt,
-        original_funding_effect,
-        original_payment_effect,
-        expiry,
-        output_index,
-        ephemeral_index: ephemeral_index.index(),
-        ephemeral_pubkey,
-        tex_address,
-    })
 }
 
 fn finish_round_tex_fixture(parts: RoundTexFixtureParts) -> Result<RoundTexFixtureBuild> {
@@ -708,11 +562,7 @@ pub fn build_owned_round_tex_fixture_for_seed_and_network(
     seed: &[u8],
     network: NetworkId,
 ) -> Result<OwnedLinkedFixtureBuild> {
-    let fixture = build_round_tex_fixture_inner(
-        network,
-        FixtureAccount::CallerSeed(seed),
-        RoundTexFixtureEra::Nu6_3,
-    )?;
+    let fixture = build_round_tex_fixture_inner(network, seed)?;
     let funding_effect_hash = crate::fixture::effect_hash(&fixture.funding_pczt)?;
     let payment_effect_hash = crate::fixture::effect_hash(&fixture.payment_pczt)?;
     ensure!(

@@ -380,8 +380,6 @@ final class IOSVaultAddressScan {
       "version": 1, "id": id, "handle": alias, "lifetime": channelLifetime,
     ])
   }
-  func scanAlias(id: String) -> String? { operation?.id == id ? operation?.hex : nil }
-
   func isPresentationReady(id: String, handle: String) -> Bool {
     guard let current = operation, current.id == id, current.hex == handle,
           current.phase == .presenting, current.storageOwner.isCurrent else { return false }
