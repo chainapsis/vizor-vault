@@ -77,6 +77,16 @@ Future<void> pumpLockedProduct(
         'session': '0100000000000000',
       };
     }
+    if (call.method == 'selectedWalletDisplayIdentity') {
+      return {
+        'version': 2,
+        'shortId': 'ABCD EF01',
+        'avatar': 2,
+        'name': passphrase?.selected == WalletContextKind.passphrase
+            ? 'Valiant Pioneer'
+            : 'Moonlit Envoy',
+      };
+    }
     if (call.method == 'selectedWalletSummary') {
       return {'version': 2, 'number': 1, 'count': 1};
     }
@@ -251,7 +261,10 @@ void main() {
     await pumpProductFrames(tester);
     await tester.ensureVisible(_settingsProfile);
     expect(
-      find.descendant(of: _settingsProfile, matching: find.text('Vault 1')),
+      find.descendant(
+        of: _settingsProfile,
+        matching: find.text('Valiant Pioneer'),
+      ),
       findsOneWidget,
     );
     expect(find.text('Hidden vault'), findsNothing);
@@ -274,7 +287,10 @@ void main() {
     await tester.tap(find.text('Done'));
     await pumpProductFrames(tester);
     expect(
-      find.descendant(of: _settingsProfile, matching: find.text('Vault 1')),
+      find.descendant(
+        of: _settingsProfile,
+        matching: find.text('Valiant Pioneer'),
+      ),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
@@ -319,7 +335,7 @@ void main() {
 
       await pumpLockedProduct(tester, names);
 
-      expect(find.text('Vault 1'), findsOneWidget);
+      expect(find.text('Moonlit Envoy'), findsOneWidget);
       expect(find.text('Main'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);

@@ -1,3 +1,4 @@
+import 'support/account_display_native_fake.dart';
 import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -36,6 +37,11 @@ void main() {
     avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
     passphrase = PassphraseFake();
     signer = VaultController(CustodyObservationNative());
+    installAccountDisplayNativeFake(
+      name: () => passphrase.selected == WalletContextKind.passphrase
+          ? 'Valiant Pioneer'
+          : 'Moonlit Envoy',
+    );
     app = AppController(
       signer,
       vaultService: MemoryVaultService(
@@ -66,13 +72,13 @@ void main() {
     },
   );
   test(
-    'hidden context uses default and never reads base avatar store',
+    'hidden context uses native avatar and never reads base avatar store',
     () async {
       passphrase.selected = WalletContextKind.passphrase;
       await app.refreshInventory();
       await Future<void>.delayed(Duration.zero);
       expect(avatars.loads, 0);
-      expect(app.accountAvatar, isNull);
+      expect(app.accountAvatar, AccountAvatar.profile02);
       expect(app.canEditAccountAvatar, isFalse);
     },
   );
@@ -118,6 +124,9 @@ void main() {
           'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
           'selectedWalletDisplayIdentity' => {
             'version': 2,
+            'name': passphrase.selected == WalletContextKind.passphrase
+                ? 'Calm Owl'
+                : 'Bright Fox',
             'shortId': passphrase.selected == WalletContextKind.passphrase
                 ? '6A6D D350'
                 : 'A3B6 9B12',
@@ -165,6 +174,11 @@ void main() {
         isTrue,
       );
       expect(t.widget<Semantics>(profile).properties.enabled, isTrue);
+      expect(app.homeWalletName, 'Calm Owl');
+      expect(app.accountDisplayName.customLabel, 'Calm Owl');
+      expect(app.signingAccountLabel, 'Calm Owl');
+      expect(find.text('Calm Owl'), findsWidgets);
+      expect(find.text('Vault 1'), findsNothing);
       expect(find.text('6A6D D350'), findsWidgets);
       expect(
         find.descendant(of: profile, matching: find.byType(AccountAvatarImage)),

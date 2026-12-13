@@ -178,11 +178,12 @@ private final class MultiWalletSystemRootKeychain: IOSVaultKeychain {
 
 final class MultiWalletTests: XCTestCase {
   func testDisplayProjectionDecodesOnlyCanonicalIdAndBoundedAvatar() throws {
-    let valid = Array("3BBB E910".utf8) + [UInt8(15)]
+    let valid = Array("3BBB E910".utf8) + [UInt8(15)] + Array("Calm Owl".utf8)
     let value = try valid.withUnsafeBufferPointer(IOSMultiWalletStore.decodeDisplayIdentity)
     XCTAssertEqual(value.shortId, "3BBB E910")
     XCTAssertEqual(value.avatar, 15)
-    var malformed = [Array(valid.dropLast()), valid + [0]]
+    XCTAssertEqual(value.name, "Calm Owl")
+    var malformed = [Array(valid.prefix(10)), Array(valid.prefix(10)) + [0xff], Array(valid.prefix(10)) + Array(repeating: 97, count: 129)]
     let invalidBytes: [(Int, UInt8)] = [(4, 0), (0, 103), (0, 98), (9, 0), (9, 16)]
     for (index, byte) in invalidBytes {
       var bytes = valid

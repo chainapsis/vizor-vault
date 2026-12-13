@@ -112,18 +112,36 @@ class CurrentAccountEvidenceTests(unittest.TestCase):
             with self.subTest(raw=raw[:60]), self.assertRaises((RuntimeError, ValueError)):
                 lane["parse_account_export"](raw)
 
-    def test_restart_and_restore_have_distinct_exact_oracles(self):
-        generated = b"native generated account"
-        public = b"independent restored account"
-        lane["verify_phase_account"]("create", generated, public, None)
-        lane["verify_phase_account"]("relaunch", generated, public, generated)
-        lane["verify_phase_account"]("restore", public, public, generated)
-        for phase, account, created in (("relaunch", public, generated),
-                                         ("relaunch", generated, None),
-                                         ("restore", generated, generated),
-                                         ("unknown", generated, generated)):
+    def test_restart_and_restore_have_distinct_identity_and_exact_oracles(self):
+        public = (Path(__file__).resolve().parents[1] / "fixtures/native-vault/account-export.cbor").read_bytes()
+        def named(identity, name):
+            raw = name.encode()
+            return b"\xa6" + identity[1:] + b"\x15" + bytes([0x60 + len(raw)]) + raw
+        generated = named(public, "Moonlit Envoy")
+        restored = named(public, "Valiant Pioneer")
+        lane["verify_phase_account"]("create", generated, public, None, "Moonlit Envoy")
+        lane["verify_phase_account"]("relaunch", generated, public, generated, "Moonlit Envoy")
+        lane["verify_phase_account"]("restore", restored, public, generated, "Valiant Pioneer")
+        foreign = bytearray(public)
+        foreign[foreign.index(bytes([4, 0x58, 0x20])) + 3] ^= 1
+        for phase, account, created, name in (
+            ("relaunch", restored, generated, "Valiant Pioneer"),
+            ("relaunch", generated, None, "Moonlit Envoy"),
+            ("restore", named(bytes(foreign), "Moonlit Envoy"), generated, "Moonlit Envoy"),
+            ("restore", restored, generated, "Wrong name"),
+            ("create", public, None, "Moonlit Envoy"),
+            ("unknown", generated, generated, "Moonlit Envoy"),
+        ):
             with self.subTest(phase=phase), self.assertRaises(RuntimeError):
-                lane["verify_phase_account"](phase, account, public, created)
+                lane["verify_phase_account"](phase, account, public, created, name)
+
+    def test_selected_name_is_one_independent_bounded_packet(self):
+        raw = "INSTRUMENTATION_STATUS: creationAccountName=" + base64.b64encode(b"Moonlit Envoy").decode()
+        self.assertEqual(lane["parse_account_name"](raw), "Moonlit Envoy")
+        for invalid in ("", raw + "\n" + raw, raw.replace("TW9v", "!W9v"),
+                        "INSTRUMENTATION_STATUS: creationAccountName=" + base64.b64encode(bytes(65)).decode()):
+            with self.subTest(raw=invalid), self.assertRaises((RuntimeError, ValueError)):
+                lane["parse_account_name"](invalid)
 
 
 class CapturePacketTests(unittest.TestCase):

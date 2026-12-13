@@ -277,6 +277,11 @@ typedef struct VaultNativeFinishResult {
  * Command 22 takes no fields and returns that 17-byte identity for the base selected
  * vault, including while a hidden passphrase context is active. Mutation fences apply.
  * These process-local epochs are not wallet IDs and do not survive Lock/reopen.
+ * Command 27 fields 6/7: selected session/generation, each little-endian u64.
+ * Its extra is short ID ASCII[9] + avatar byte (1..15) + display name UTF8[1..128].
+ * The name belongs to the exact live viewing context. Hidden/base-empty names
+ * are native device-private personas; no key, fingerprint or origin is returned.
+ * It is display only and must not be written into stored/retained presentation.
  * Command 12 fields: root,document,counter,empty,name UTF8,clock,session8,avatar byte.
  * Its clock is required only for conservative recovery of an absent auxiliary counter.
  * Command 13 extra: store id[16] + selected wallet id[16], never other slots.

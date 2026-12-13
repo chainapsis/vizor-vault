@@ -1454,6 +1454,7 @@ class E2EMainActivity : MainActivity() {
     @Volatile internal var sharedSpendAfterCameraStop: org.json.JSONObject? = null
     @Volatile internal var sharedSpendResponse: ByteArray? = null
     @Volatile internal var pairingContextExport: ByteArray? = null
+    @Volatile internal var pairingContextName: String? = null
     internal val unifiedCaptures = E2EUnifiedCaptures()
     internal var unifiedAddressFixture: String? = null
 
@@ -1597,11 +1598,23 @@ class E2EMainActivity : MainActivity() {
                 throw error
             }
             override fun finishAccountExport(token: ByteArray): ByteArray = try {
+                val expectedName = if (multiWalletStoreMode) {
+                    val context = checkNotNull(nativeVault.walletContext())
+                    if (context.kind == AndroidPassphraseContextKind.BASE) {
+                        checkNotNull(WalletPresentation.read().name)
+                    } else {
+                        val session = WalletPresentation.selectionSessionBytes()
+                        try { WalletPresentation.selectedDisplayIdentity(session, context.generation).third }
+                        finally { session.fill(0) }
+                    }
+                } else null
                 NativeBridge.vaultExportFinish(token).also { packet ->
                     pairingBoundaryDiagnostic.exportPacket(packet)
                     if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                         pairingContextExport?.fill(0)
                         pairingContextExport = packet.copyOfRange(4, packet.size)
+                        pairingContextName = expectedName
+                        check(AccountExportEvidence.parse(checkNotNull(pairingContextExport)).name == expectedName)
                     }
                 }
             } catch (error: Throwable) {

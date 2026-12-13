@@ -35,6 +35,7 @@ import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
+import 'support/account_display_native_fake.dart';
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -171,7 +172,7 @@ Future<void> _observeNetwork(int network) async {
   try {
     await verifyNativeSignerNetwork();
   } finally {
-    messenger.setMockMethodCallHandler(channel, null);
+    installDefaultAccountDisplayNativeFake();
   }
 }
 
@@ -962,7 +963,8 @@ void main() {
             expectSync(call.arguments, {'version': 2, 'session': session});
             return {'version': 2, 'number': 1, 'count': 1};
           default:
-            throw MissingPluginException();
+            return accountDisplayNativeReply(call) ??
+                (throw MissingPluginException(call.method));
         }
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -976,7 +978,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('account-share-metadata')),
-          matching: find.text('Vault 1'),
+          matching: find.text(defaultAccountDisplayName),
         ),
         findsOneWidget,
       );

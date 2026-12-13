@@ -83,14 +83,22 @@ internal class WalletPresentation(
             it.extra[0].toInt() to it.extra[1].toInt()
         }
 
-        fun decodeDisplayIdentity(bytes: ByteArray): Pair<String, Int> {
-            if (bytes.size != 10 || bytes[4] != 32.toByte() || bytes[9].toInt() !in 1..15 ||
+        fun decodeDisplayIdentity(bytes: ByteArray): Triple<String, Int, String> {
+            if (bytes.size !in 11..138 || bytes[4] != 32.toByte() || bytes[9].toInt() !in 1..15 ||
                 (0..8).any { i -> i != 4 && bytes[i].toInt().let { it !in 48..57 && it !in 65..70 } }
             ) throw VaultFailure(VaultFailureCode.CORRUPT)
-            return String(bytes, 0, 9, Charsets.US_ASCII) to bytes[9].toInt()
+            val name = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes, 10, bytes.size - 10)).toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                throw VaultFailure(VaultFailureCode.CORRUPT)
+            }
+            return Triple(String(bytes, 0, 9, Charsets.US_ASCII), bytes[9].toInt(), name)
         }
 
-        fun selectedDisplayIdentity(session: ByteArray, generation: ULong): Pair<String, Int> {
+        fun selectedDisplayIdentity(session: ByteArray, generation: ULong): Triple<String, Int, String> {
             require(generation > 0uL)
             val bytes = ByteArray(8) { index -> (generation shr (index * 8)).toByte() }
             return WalletNative.call(
