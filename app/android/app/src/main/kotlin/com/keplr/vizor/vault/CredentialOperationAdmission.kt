@@ -81,6 +81,8 @@ internal class CredentialOperationAdmission(
             "vault_busy" -> CredentialOperationFailure.BUSY
             "vault_inactive" -> CredentialOperationFailure.INACTIVE
             "vault_expired" -> CredentialOperationFailure.EXPIRED
+            "vault_custody_missing" -> CredentialOperationFailure.CUSTODY_MISSING
+            "vault_custody_corrupt" -> CredentialOperationFailure.CUSTODY_CORRUPT
             "vault_storage" -> CredentialOperationFailure.CLEANUP_UNCERTAIN
             "vault_denied", "vault_binding_mismatch" -> CredentialOperationFailure.DENIED
             else -> CredentialOperationFailure.UNAVAILABLE

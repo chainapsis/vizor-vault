@@ -318,6 +318,8 @@ final class IOSCredentialOperationOwner {
     case "vault_inactive": return "inactive"
     case "vault_denied": return "denied"
     case "vault_expired": return "expired"
+    case "vault_custody_missing": return "custodyMissing"
+    case "vault_custody_corrupt": return "custodyCorrupt"
     case "vault_storage": return "cleanupUncertain"
     default: return "unavailable"
     }
