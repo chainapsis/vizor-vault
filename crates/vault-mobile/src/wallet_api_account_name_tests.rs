@@ -185,7 +185,7 @@ fn open_hidden(record: &[u8], text: &str) {
     unsafe {
         assert_eq!(
             crate::vault_passphrase_context_submit(
-                begun.context,
+                begun.context.clone(),
                 text.as_ptr(),
                 text.len(),
                 text.as_ptr(),
@@ -195,7 +195,7 @@ fn open_hidden(record: &[u8], text: &str) {
         );
         assert_eq!(
             crate::vault_custody_passphrase_context_prepare(
-                begun.context,
+                begun.context.clone(),
                 record.as_ptr(),
                 record.len()
             ),
@@ -330,7 +330,7 @@ fn derived_personas_are_stable_for_base_empty_and_hidden_across_both_networks() 
                 assert_eq!(
                     unsafe {
                         crate::vault_network_switch_prepare(
-                            switch.token,
+                            switch.token.clone(),
                             record.as_ptr(),
                             record.len(),
                         )
