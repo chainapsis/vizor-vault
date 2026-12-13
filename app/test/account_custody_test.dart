@@ -231,6 +231,7 @@ void main() {
       expect(summaryMethods, [
         'walletSelectionSession',
         'selectedWalletDisplayIdentity',
+        'walletSelectionSession',
         'selectedWalletSummary',
       ]);
       expect(app.walletDisplayIdentity?.shortId, 'A3B6 9B12');

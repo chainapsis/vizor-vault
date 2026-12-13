@@ -9,6 +9,10 @@ import 'package:vizor_vault/core/native/privacy_event_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/account_display_native_fake.dart';
+
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+
 import 'support/passphrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/unified_scan_fakes.dart';
@@ -37,6 +41,16 @@ void main() {
     addTearDown(events.endCameraPermissionRequest);
     await app.refreshInventory();
     vault.sessions.openHidden();
+    installAccountDisplayNativeFake(
+      name: () =>
+          vault.sessions.current?.context.kind == WalletContextKind.passphrase
+          ? 'Valiant Pioneer'
+          : defaultAccountDisplayName,
+    );
+    await app.refreshInventory();
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(app.hasViewingContext, isTrue);
+    expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
     final authenticates = vault.authenticatedInspections;
     final opening = app.openUnifiedScan();
     await Future<void>.delayed(Duration.zero);
