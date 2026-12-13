@@ -1,21 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Stable structural identifiers. Display copy and secret values never enter these IDs. -->
-    <item name="vault_native_phrase_overlay" type="id" />
-    <item name="vault_native_phrase_title" type="id" />
     <item name="vault_native_phrase_done" type="id" />
     <item name="vault_native_phrase_close" type="id" />
 
-
-    <item name="vault_native_recovery_overlay" type="id" />
-    <item name="vault_native_recovery_title" type="id" />
-    <item name="vault_native_setup_progress" type="id" />
     <item name="vault_native_recovery_word_input" type="id" />
-    <item name="vault_native_recovery_input_error" type="id" />
     <item name="vault_native_recovery_primary" type="id" />
     <item name="vault_native_recovery_show_words" type="id" />
     <item name="vault_native_recovery_close" type="id" />
-    <item name="vault_native_recovery_word" type="id" />
     <item name="vault_native_recovery_suggestion_0" type="id" />
     <item name="vault_native_recovery_suggestion_1" type="id" />
     <item name="vault_native_recovery_suggestion_2" type="id" />
