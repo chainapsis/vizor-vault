@@ -1047,8 +1047,10 @@ pub fn finish(
     let authorization = phase_guard.claim().authorization();
 
     let material = vault_api::selected_material(protected_record)?;
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&FINISH_AUTHORIZATION_PAUSE);
     if !viewing_api::selected_authorization_is_current(authorization)? {
-        return Err(VaultNativeStatus::BindingMismatch);
+        return Err(VaultNativeStatus::ViewingStale);
     }
     let completed = operation.finish(material, lease.as_bytes(), authorization)?;
     let geometry = map_geometry(

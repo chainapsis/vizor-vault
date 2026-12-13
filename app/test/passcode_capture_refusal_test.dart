@@ -3,9 +3,14 @@ import 'support/credential_terminal_fixture.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/native/credential_operation_client.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_outcome.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
@@ -44,6 +49,108 @@ void main() {
   final messenger = binding.defaultBinaryMessenger;
   setUpAll(loadCaptureFonts);
   tearDown(() => mockCredentialMethods(messenger, channel, null));
+
+  for (final (code, kind, title) in [
+    (
+      'custodyMissing',
+      CustodyFaultKind.missing,
+      'Protected storage is missing',
+    ),
+    (
+      'custodyCorrupt',
+      CustodyFaultKind.corrupt,
+      "Your wallet data didn't pass its check",
+    ),
+  ]) {
+    testWidgets('unlock keeps $code after a later locked inventory', (
+      tester,
+    ) async {
+      final client = PlatformCredentialOperationClient();
+      final credentials = CredentialRouteController(client);
+      final signer = VaultController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        credentialOperations: credentials,
+        passphraseService: PassphraseFake(),
+      );
+      const secret = MethodChannel(credentialChannelName);
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(secret, null);
+        app.dispose();
+        signer.dispose();
+        credentials.dispose();
+        client.dispose();
+      });
+      var observations = 0;
+      var inspections = 0;
+      late String operation;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'networkState':
+            return {'version': 1, 'network': 2, 'epoch': 2};
+          case 'vaultInventory':
+            observations++;
+            return _locked;
+          case 'vaultInspect':
+            inspections++;
+            operation = (call.arguments as Map)['operation'] as String;
+            return {
+              'version': 1,
+              'operation': operation,
+              'next': 'needCredential',
+              'purpose': 'unlock',
+              'method': 'pin',
+              'remainingDelayMs': 0,
+              'token': Uint8List.fromList(List.filled(32, 1)),
+              'feedback': 'none',
+            };
+          default:
+            throw StateError('Unexpected native command ${call.method}');
+        }
+      });
+      final commands = <String>[];
+      messenger.setMockMethodCallHandler(secret, (call) async {
+        commands.add(call.method);
+        expect((call.arguments as Map)['operation'], operation);
+        return {
+          'version': 1,
+          'operation': operation,
+          'next': 'failed',
+          'code': code,
+        };
+      });
+      final entry = app.refreshInventory();
+      await tester.pump();
+      expect(credentials.inputEnabled, isTrue);
+      await credentials.submit(
+        SecretPayload.pin(Uint8List.fromList([48, 49, 50, 51, 52, 53])),
+      );
+      await entry;
+      expect(app.custodyFault?.kind, kind);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.storageProblem.canInspect, isFalse);
+      expect(app.canOpenRecoveryGuide, isTrue);
+      await app.refreshInventory();
+      expect(observations, 2);
+      expect(app.inventory?.state, VaultState.locked);
+      expect(app.custodyFault?.kind, kind);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.walletEntryState, WalletEntryState.closed);
+      expect(app.hasViewingContext, isFalse);
+      expect(inspections, 1);
+      expect(commands, ['verify']);
+      expect(credentials.frame, isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(ScreenCopy.enterWalletPasscode), findsNothing);
+    });
+  }
 
   test(
     'the pad entry retains capture refusal and its strict diagnostic',

@@ -97,6 +97,10 @@ static PUBLICATION_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, st
     OnceLock::new();
 
 #[cfg(test)]
+static FINISH_AUTHORIZATION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
 static FINISH_PUBLICATION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
 

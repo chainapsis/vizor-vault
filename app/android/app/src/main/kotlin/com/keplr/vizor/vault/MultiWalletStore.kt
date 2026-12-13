@@ -1152,7 +1152,7 @@ internal class AndroidMultiWalletStore(
                 packet.fill(0)
                 throw failure
             }
-            nativePayload(packet)
+            roundFinishPayload(packet)
         }
     }
 
@@ -1555,10 +1555,11 @@ internal class AndroidMultiWalletStore(
         )
     }
 
-    private fun nativePayload(packet: ByteArray, exact: Int? = null): ByteArray = try {
+    private fun roundFinishPayload(packet: ByteArray): ByteArray = try {
         if (packet.size < 4 || packet.size > 70 * 1024) throw VaultFailure(VaultFailureCode.NATIVE)
-        checkStatus(ByteBuffer.wrap(packet).int)
-        if (exact != null && packet.size != exact + 4) throw VaultFailure(VaultFailureCode.NATIVE)
+        val status = ByteBuffer.wrap(packet).int
+        if (status == 15) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        checkStatus(status)
         packet.copyOfRange(4, packet.size)
     } finally {
         packet.fill(0)

@@ -24,7 +24,7 @@ class CanonicalPairedVotingReviewTest {
         }
         return mutableMapOf(
             "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "voting_delegation",
-            "operation_id" to binding, "manifest_digest" to binding, "round_index" to 0,
+            "operation_id" to binding, "manifest_digest" to binding, "round_index" to 0, "roundCount" to 1,
             "first_ordinal" to 0, "end_ordinal" to count, "expected_prefix_digest" to null,
             "projected_prefix_digest" to binding, "final_round" to true, "review_binding" to binding,
             "projected_response_geometry" to mapOf("canonical_bytes" to 500, "fragment_count" to 2,
@@ -71,6 +71,8 @@ class CanonicalPairedVotingReviewTest {
             freshReview().also { it["purpose"] = "payment" },
             freshReview().also { it["final_round"] = false },
             freshReview().also { it["round_index"] = 1 },
+            freshReview().also { it.remove("roundCount") },
+            freshReview().also { it["roundCount"] = 2 },
             freshReview().also { it["extra"] = true },
         )) {
             assertThrows(IllegalArgumentException::class.java) {
