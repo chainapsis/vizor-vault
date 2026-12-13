@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -137,13 +139,18 @@ void main() {
                           child: SizedBox(
                             width: width,
                             child: SingleChildScrollView(
-                              child: SigningIntentReview(
-                                amountZat: review.paymentOutputZat,
-                                action: ScreenCopy.youSend,
-                                accountName: AccountDisplayName.defaultAccount0,
-                                roundReview: review,
-                                onOpenDetails: (_) {},
-                                detailsContent: const SizedBox.shrink(),
+                              child: VaultIdentityScope(
+                                name: 'Vault 1',
+                                shortId: null,
+                                child: SigningIntentReview(
+                                  amountZat: review.paymentOutputZat,
+                                  action: ScreenCopy.youSend,
+                                  accountName:
+                                      AccountDisplayName.defaultAccount0,
+                                  roundReview: review,
+                                  onOpenDetails: (_) {},
+                                  detailsContent: const SizedBox.shrink(),
+                                ),
                               ),
                             ),
                           ),
