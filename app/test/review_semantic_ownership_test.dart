@@ -44,7 +44,8 @@ void main() {
           as Map<String, dynamic>;
   for (final name in ['ordinary-send', 'batch', 'voting', 'pq']) {
     final root = corpus(name);
-    if (root['public_fixture'] != true || (root['normalized_fields'] as List).isNotEmpty) {
+    if (root['public_fixture'] != true ||
+        (root['normalized_fields'] as List).isNotEmpty) {
       throw StateError('Expected the immutable public corpus');
     }
     for (final family

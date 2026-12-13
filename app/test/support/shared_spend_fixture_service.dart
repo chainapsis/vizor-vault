@@ -272,6 +272,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   void emitError(String id, String code) =>
       _emit(id, 'error', <String, dynamic>{'code': code});
 
+  void emitNativeError(String id, int status) =>
+      _emit(id, 'error', <String, dynamic>{'nativeStatus': status});
+
   void _emit(String id, String phase, Map<String, dynamic> result) {
     _events.add(
       SharedSpendEvent.fromNative({

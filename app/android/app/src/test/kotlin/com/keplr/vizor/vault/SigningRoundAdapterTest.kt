@@ -568,7 +568,7 @@ class SigningRoundAdapterTest {
             f.coordinator.acknowledgeHidden(f.id, alias) { result = it }; f.scheduler.drain()
             val failure = result!!.exceptionOrNull() as VaultFailure
             assertEquals("native status $status", if (status in setOf(5, 9)) expected else VaultFailureCode.NATIVE, failure.code)
-            assertEquals("native status $status", if (status in setOf(5, 9)) null else status.toLong(), failure.nativeStatus)
+            assertEquals("native status $status", if (status in vaultRequestRefusalStatuses) status.toLong() else null, failure.nativeStatus)
             assertEquals(0, f.protected.reads)
             assertEquals(0, f.native.approvals); assertEquals(0, f.native.displays)
             assertEquals(1, f.native.cancellations)
@@ -1739,6 +1739,7 @@ class SigningRoundAdapterTest {
         val originalReplay = f.coordinator.redisplay(f.id).isSuccess
         println("review-rejection forwarded=${forwarded != null} originalOwner=$originalOwner originalReplay=$originalReplay hasOwner=${f.coordinator.hasOwner} reads=${f.protected.reads}")
         try {
+            assertNull("A native rejection must not forward a replacement review", forwarded)
             assertTrue("A rejected replacement must preserve the caller's original owner", originalOwner)
             assertTrue("A rejected replacement must preserve the exact prior response", originalReplay)
             assertFalse(f.coordinator.hasCleanupFault)

@@ -67,6 +67,14 @@ Use one shared incoming native-channel handler with purpose/id subscribers;
 service construction cannot replace another consumer's handler, and stale
 revocation cannot hide a successor.
 
+Rust request refusals use a numeric `nativeStatus` in local error results and
+the fixed `vault_native_status` method-error code with closed numeric details.
+Dart derives its status enum and refusal names from Rust's explicit discriminants.
+Native code retains status-dependent custody, rollback and cleanup decisions;
+local OS and permission failures retain their own codes. Review checks that gate
+native replacement adoption also remain native: downstream Dart rejection occurs
+too late to preserve an already replaced owner or erased predecessor response.
+
 ## QR presentation lifetime
 
 QR screens stay open until Done, Cancel, Back, Lock, background, replacement

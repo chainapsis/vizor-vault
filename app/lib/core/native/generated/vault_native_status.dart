@@ -20,7 +20,10 @@ enum VaultNativeStatus {
   passphraseMismatch(16, null),
   unsupportedSapling(19, 'unsupported_address'),
   consensusBranchExpiry(20, 'consensus_branch_expiry'),
-  oneTimeAddressVerificationDisabled(21, 'one_time_address_verification_disabled'),
+  oneTimeAddressVerificationDisabled(
+    21,
+    'one_time_address_verification_disabled',
+  ),
   unsupportedRequest(22, 'unsupported_request'),
   unsupportedVersion(23, 'unsupported_version'),
   backupMismatch(24, null),
@@ -42,7 +45,9 @@ enum VaultNativeStatus {
   static VaultNativeStatus fromWire(Object? value) {
     if (value is int && value >= 0 && value <= 0xffffffff) {
       for (final status in values) {
-        if (status.wireValue == value) return status;
+        if (status.wireValue == value) {
+          return status;
+        }
       }
     }
     throw const FormatException('Invalid native status');

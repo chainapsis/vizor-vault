@@ -76,7 +76,7 @@ void main() {
     test('$caseId forwarding preserves the visible terminal outcome', () async {
       final nativeRejection = await observe(caseId, forward: false);
       final downstreamRejection = await observe(caseId, forward: true);
-      print(
+      debugPrint(
         jsonEncode({
           'case': 'ordinary-send/$caseId',
           'native': nativeRejection,

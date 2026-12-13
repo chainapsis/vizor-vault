@@ -41,8 +41,9 @@ class NativeFailure implements Exception {
     NativeSupportDiagnostic? diagnostic,
   }) {
     final status = VaultNativeStatus.fromWire(value);
-    if (status == VaultNativeStatus.ok)
+    if (status == VaultNativeStatus.ok) {
       throw const FormatException('Success is not a native failure');
+    }
     return NativeFailure(
       status.refusalName ?? 'native',
       diagnostic: diagnostic,

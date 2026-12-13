@@ -900,7 +900,8 @@ internal class AndroidSigningRoundAdapter(
         9 -> { fault = true; VaultFailure(VaultFailureCode.STORAGE) }
         4 -> VaultFailure(VaultFailureCode.BUSY)
         5 -> VaultFailure(VaultFailureCode.EXPIRED)
-        else -> nativeStatusFailure(status)
+        else -> if (status in vaultRequestRefusalStatuses) nativeStatusFailure(status)
+            else VaultFailure(VaultFailureCode.NATIVE)
     }
     private fun decodeObject(bytes: ByteArray): Map<String, Any?> = try {
         jsonDecoder?.invoke(bytes) ?: run {

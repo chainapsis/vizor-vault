@@ -3659,7 +3659,7 @@ final class VaultTests: XCTestCase {
       onMain {
         coordinator.didBecomeActive()
         coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
-          XCTAssertEqual($0.failure, .mixedPurpose)
+          XCTAssertEqual($0.failure, .rustStatus(30))
           delivered.fulfill()
         }
       }
@@ -3690,7 +3690,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didBecomeActive()
       coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
-        XCTAssertEqual($0.failure, .roundContinuationUnavailable)
+        XCTAssertEqual($0.failure, .rustStatus(26))
         delivered.fulfill()
       }
     }
@@ -3721,7 +3721,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didBecomeActive()
       coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
-        XCTAssertEqual($0.failure, .pqTransparentNotOwned)
+        XCTAssertEqual($0.failure, .rustStatus(33))
         delivered.fulfill()
       }
     }
