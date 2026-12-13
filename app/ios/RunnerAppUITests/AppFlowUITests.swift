@@ -3141,7 +3141,7 @@ final class AppFlowUITests: XCTestCase {
         let second = Range(match.range(at: 2), in: text) else { return nil }
       return (Int(text[first])!, Int(text[second])!)
     }
-    guard let initial = position(), (1...(phase == "account" ? 12 : 32)).contains(initial.1) else {
+    guard let initial = position(), (1...(phase == "account" ? 12 : IOSSigningRoundLimits.maximumFrames)).contains(initial.1) else {
       throw NSError(domain: "CanonicalPairedCaptureFrames", code: 1)
     }
     let count = initial.1

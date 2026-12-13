@@ -81,11 +81,12 @@ class RoundResponseFrameTest {
             "repairFrameCount" to -1, "repairFrameCount" to 369, "repairFrameCount" to null)) {
             rejected { RoundResponseMetadata.parse(limit + (key to value), operation, 0) }
         }
-        // Each cycle passes on its own, but past 256 frames in all the cycles exceed what a
-        // receiver admits: refused, even with no repair tail. Exactly 256 leaves no tail.
+        // Only a pair has the tighter first-cycle limit. Large responses use one cycle.
         fun cycles(coarser: List<Int>) = limit + mapOf("canonicalBytes" to 24_000, "frameCount" to 40,
             "coarserFrameCounts" to coarser, "repairFrameCount" to 0)
-        assertEquals(0, RoundResponseMetadata.parse(cycles(listOf(100, 116)), operation, 0).repairFrameCount)
+        assertEquals(0, RoundResponseMetadata.parse(cycles(listOf(120)), operation, 0).repairFrameCount)
+        assertEquals(0, RoundResponseMetadata.parse(cycles(listOf(64, 128)), operation, 0).repairFrameCount)
+        rejected { RoundResponseMetadata.parse(cycles(listOf(65, 128)), operation, 0) }
         rejected { RoundResponseMetadata.parse(cycles(listOf(100, 117)), operation, 0) }
         rejected { RoundResponseMetadata.parse(cycles(listOf(100, 128)), operation, 0) }
     }

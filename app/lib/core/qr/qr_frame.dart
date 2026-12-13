@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../native/native_client.dart';
+import 'response_limits.dart';
 
 /// Owns mutable private QR modules; engine and immutable codec copies are not
 /// covered by this buffer's erasure guarantee.
@@ -23,7 +24,7 @@ class QrFrame {
     final modules = value['modules'];
     if (size is! int ||
         size < 21 ||
-        size > 117 ||
+        size > ResponseLimits.maximumSide ||
         size % 4 != 1 ||
         modules is! String ||
         modules.length != size * size) {
@@ -50,7 +51,7 @@ class QrFrame {
     }
     if (size is! int ||
         size < 21 ||
-        size > 117 ||
+        size > ResponseLimits.maximumSide ||
         size % 4 != 1 ||
         modules.length != size * size) {
       modules.fillRange(0, modules.length, 0);

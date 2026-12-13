@@ -955,7 +955,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             val response = checkNotNull(field(owner, "response"))
             frameCount = field(response, "frameCount") as Int
             responseBytes = field(response, "canonicalBytes") as Int
-            check(frameCount in 1..256 && responseBytes in 1..70 * 1024)
+            check(frameCount in 1..ResponseLimits.maximumFrames && responseBytes in 1..ResponseLimits.maximumEnvelopeBytes)
             check(field(response, "itemCount") == 1)
         }
         val visibleFrames = mutableSetOf<Int>()

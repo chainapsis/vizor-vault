@@ -22,6 +22,13 @@ class ResponseScheduleFixtureTest {
         "repairFrameCount" to case.getInt("repairFrameCount"))
     private fun JSONArray.ints() = List(length()) { getInt(it) }
 
+    @Test fun primaryFrameLimitMatchesRust() {
+        val limits = JSONObject(File("../../../fixtures/mobile/response-limits.json").readText()).getJSONObject("platform")
+        val maximum = limits.getInt("maximumFrames")
+        assertTrue(signingRoundResponseFrameCountAllowed(maximum))
+        assertFalse(signingRoundResponseFrameCountAllowed(maximum + 1))
+    }
+
     @Test fun slotLookupsFollowTheScheduleRustSends() {
         val cases = JSONObject(File("../../../fixtures/mobile/response-schedules.json").readText()).getJSONArray("cases")
         assertTrue(cases.length() > 0)

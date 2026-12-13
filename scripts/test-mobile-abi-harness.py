@@ -15,6 +15,22 @@ QR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(QR)
 
 
+class ResponseScheduleTests(unittest.TestCase):
+    def test_round_slots_allow_single_dense_cycle_and_bound_pairs(self):
+        def slots(count, cycles, repair=0):
+            return QR.mobile_abi.response_slots({
+                "frameCount": count, "coarserFrameCounts": cycles, "repairFrameCount": repair,
+            })
+
+        self.assertEqual(slots(1, []), [1])
+        self.assertEqual(slots(40, [120], 114), [40] * 40 + [120] * 120 + [40] * 114)
+        self.assertEqual(len(slots(22, [64, 128], 63)), 277)
+        for args in [(41, []), (40, [65, 128]), (40, [120], 193), (40, [129]),
+                     (12, [40, 20]), (12, [20, 40, 80]), (12, [True])]:
+            with self.subTest(args=args), self.assertRaises(AssertionError):
+                slots(*args)
+
+
 class QrLifetimeContractTests(unittest.TestCase):
     def test_round_frame_contract_keeps_duplicate_distinct_from_ready(self):
         for status, state in [(4, 1), (4, 2), (0, 3)]:

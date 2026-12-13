@@ -1278,7 +1278,7 @@ class E2EMainActivity : MainActivity() {
             val id = field(operation, "id") as String
             val display = field(response, "displayId") as? String ?: return completion(Result.success(null))
             val metadata = field(response, "metadata") as? RoundResponseMetadata ?: return completion(Result.success(null))
-            check(metadata.frameCount in 1..32)
+            check(metadata.frameCount in 1..ResponseLimits.maximumFrames)
             val scopeField = MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
             val scope = checkNotNull(scopeField.get(this))
             check(field(scope, "kind").toString() == "SHARED_SPEND" && field(scope, "id") == id)
@@ -1327,7 +1327,7 @@ class E2EMainActivity : MainActivity() {
         try {
             val packet = NativeBridge.vaultRoundReview(handle)
             try {
-                check(packet.size in 77..(256 * 1024 + 76))
+                check(packet.size in 77..(ResponseLimits.maximumReviewBytes + 76))
                 val header = ByteBuffer.wrap(packet)
                 check(header.int == 0)
                 check(ByteArray(32).also(header::get).contentEquals(handle))

@@ -12,6 +12,7 @@ import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/qr/qr_frame.dart';
+import '../../../core/qr/response_limits.dart';
 import '../../../core/qr/qr_lifetime.dart';
 import '../../../core/review/spend_review.dart';
 
@@ -175,11 +176,6 @@ final class SharedSpendResponse {
     return position < repairFrameCount ? frameCount : null;
   }
 }
-
-/// Unique fragments that one receiver admits, which every frame of a response
-/// display fits. A repair tail shows at most two slots for each that the
-/// cycles leave.
-const _responseUniqueFragments = 256;
 
 final class SharedSpendResponseFrame {
   const SharedSpendResponseFrame._({
@@ -577,7 +573,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
         final modules = reply['modules'];
         if (size is! int ||
             size < 21 ||
-            size > 117 ||
+            size > ResponseLimits.maximumSide ||
             size % 4 != 1 ||
             modules is! Uint8List ||
             modules.length != size * size) {
@@ -837,28 +833,35 @@ SharedSpendResponse _response(
       frameCount is! int ||
       frameCount < 1 ||
       !signingRound ||
-      frameCount > maximumSigningRoundResponseFrames) {
+      frameCount > ResponseLimits.maximumFrames) {
     throw const FormatException();
   }
   // Rust derives the schedule; this only bounds it.
   final coarser = <int>[];
-  if (rawCoarser is! List || rawCoarser.length > 2) {
+  if (rawCoarser is! List ||
+      rawCoarser.length > ResponseLimits.maximumCoarserCycles) {
     throw const FormatException();
   }
   var previous = frameCount;
   for (final count in rawCoarser) {
-    if (count is! int || count <= previous || count > 128) {
+    if (count is! int ||
+        count <= previous ||
+        count > ResponseLimits.maximumCycleFrames) {
       throw const FormatException();
     }
     coarser.add(count);
     previous = count;
   }
-  if (coarser.length == 2 && coarser.first > 64) {
+  if (coarser.length == 2 &&
+      coarser.first > ResponseLimits.maximumFirstOfPair) {
     throw const FormatException();
   }
   final budget =
-      _responseUniqueFragments - coarser.fold(frameCount, (a, b) => a + b);
-  if (repair is! int || repair < 0 || repair > 2 * budget) {
+      ResponseLimits.responseUniqueFragments -
+      coarser.fold(frameCount, (a, b) => a + b);
+  if (repair is! int ||
+      repair < 0 ||
+      repair > ResponseLimits.repairSlotsPerFragment * budget) {
     throw const FormatException();
   }
   return SharedSpendResponse._(

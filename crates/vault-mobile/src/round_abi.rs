@@ -778,7 +778,7 @@ pub extern "C" fn vault_round_redisplay(
             let source = snapshot.metadata();
             let lifetime_kind = snapshot.lifetime_kind();
             let remaining_ms = snapshot.remaining_ms();
-            if source.is_empty() || source.len() > MAX_OUTPUT_BYTES {
+            if source.is_empty() || source.len() > crate::display::MAX_RESPONSE_METADATA_BYTES {
                 return VaultRoundDisplayResult::error(VaultNativeStatus::ResponseLimit);
             }
             let mut copied = Vec::new();
@@ -822,7 +822,7 @@ pub extern "C" fn vault_round_response_frame(
                 || source
                     .iter()
                     .any(|module| *module != b'0' && *module != b'1')
-                || !(21..=117).contains(&side)
+                || !(21..=crate::display::MAX_SIDE).contains(&side)
                 || side % 4 != 1
                 || side.checked_mul(side) != Some(source.len())
                 || snapshot.index() != index as usize
@@ -1722,7 +1722,11 @@ mod tests {
         assert!(metadata.get("frames").is_none());
         let frame_count = u32::try_from(metadata["frameCount"].as_u64().unwrap()).unwrap();
         assert!((1..=12).contains(&frame_count));
-        assert!(metadata["maxSide"].as_u64().is_some_and(|side| side <= 117));
+        assert!(
+            metadata["maxSide"]
+                .as_u64()
+                .is_some_and(|side| side <= crate::display::MAX_SIDE as u64)
+        );
 
         // Every slot of the schedule Rust sends: the coarser cycles, then the primary
         // cycle's repair tail. The slot after it is refused.

@@ -3,14 +3,7 @@ package com.keplr.vizor.vault
 import java.nio.ByteBuffer
 import io.flutter.plugin.common.MethodChannel
 
-internal const val MAX_SIGNING_ROUND_MEMBERS = 40
-internal const val MAX_SIGNING_ROUND_RESPONSE_FRAMES = 40
-internal fun signingRoundResponseFrameCountAllowed(count: Int): Boolean = count in 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES
-
-/** Unique fragments that one receiver admits, which every frame of a response display fits. */
-private const val RESPONSE_UNIQUE_FRAGMENTS = 256
-/** Frames of one cycle, the transport's fragment cap. */
-private const val MAX_RESPONSE_CYCLE_FRAMES = 128
+internal fun signingRoundResponseFrameCountAllowed(count: Int): Boolean = count in 1..ResponseLimits.maximumFrames
 
 /** Public response facts only; the retained native response pair stays in the adapter. */
 internal data class RoundResponseMetadata(
@@ -58,23 +51,25 @@ internal data class RoundResponseMetadata(
                 root["ok"] != true || root["kind"] != "signingRoundResponse" ||
                 integer("protocolVersion", 1..1) != 1 || root["operationId"] != operation ||
                 (when (val index = root["roundIndex"]) { is Int -> index.toLong(); is Long -> index; else -> invalid() }) != round) invalid()
-            val side = integer("maxSide", 21..117)
+            val side = integer("maxSide", 21..ResponseLimits.maximumSide)
             if (side % 4 != 1) invalid()
-            val frames = integer("frameCount", 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES)
+            val frames = integer("frameCount", 1..ResponseLimits.maximumFrames)
             // Rust derives the schedule; this only bounds it. Each coarser cycle is longer than
             // the one before and within the fragment cap. A repair tail shows at most two slots for
             // each unique fragment that the cycles leave a receiver.
-            val coarser = (root["coarserFrameCounts"] as? List<*>)?.takeIf { it.size <= 2 } ?: invalid()
+            val coarser = (root["coarserFrameCounts"] as? List<*>)?.takeIf { it.size <= ResponseLimits.maximumCoarserCycles } ?: invalid()
             var previous = frames
             val counts = coarser.map {
                 val count = when (it) { is Int -> it.toLong(); is Long -> it; else -> invalid() }
-                if (count <= previous || count > MAX_RESPONSE_CYCLE_FRAMES) invalid()
+                if (count <= previous || count > ResponseLimits.maximumCycleFrames) invalid()
                 previous = count.toInt()
                 count.toInt()
             }
-            val repair = integer("repairFrameCount", 0..2 * (RESPONSE_UNIQUE_FRAGMENTS - frames - counts.sum()))
+            if (counts.size == 2 && counts.first() > ResponseLimits.maximumFirstOfPair) invalid()
+            val budget = ResponseLimits.responseUniqueFragments - frames - counts.sum()
+            val repair = integer("repairFrameCount", 0..ResponseLimits.repairSlotsPerFragment * budget)
             return RoundResponseMetadata(digest("roundDigest"), digest("aggregateReviewHash"), digest("acceptedPrefixDigest"),
-                integer("itemCount", 1..MAX_SIGNING_ROUND_MEMBERS), integer("canonicalBytes", 1..70 * 1024), frames, side,
+                integer("itemCount", 1..ResponseLimits.maximumMembers), integer("canonicalBytes", 1..ResponseLimits.maximumEnvelopeBytes), frames, side,
                 counts, repair)
         }
     }
@@ -109,10 +104,10 @@ internal fun parseRoundResponseFrame(
         })
     }
     val expectedCount = metadata.countForSlot(requested) ?: invalid()
-    val maximumSide = if (metadata.isPrimarySlot(requested)) metadata.maxSide else 117
+    val maximumSide = if (metadata.isPrimarySlot(requested)) metadata.maxSide else ResponseLimits.maximumSide
     if (!signingRoundResponseFrameCountAllowed(metadata.frameCount) ||
         index != requested || count != expectedCount ||
-        side !in 21..minOf(117, maximumSide) || side % 4 != 1 || packet.size != 24 + side * side) invalid()
+        side !in 21..minOf(ResponseLimits.maximumSide, maximumSide) || side % 4 != 1 || packet.size != 24 + side * side) invalid()
     val observed = AndroidQrLifetime.capture(kind, remaining, now) ?: invalid()
     when (retained) {
         AndroidQrLifetime.Untimed -> if (observed !is AndroidQrLifetime.Untimed) invalid()

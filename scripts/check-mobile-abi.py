@@ -11,7 +11,25 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-CAP = 256 * 1024
+LIMITS = json.loads((ROOT / "fixtures/mobile/response-limits.json").read_text())["platform"]
+CAP = LIMITS["maximumReviewBytes"]
+
+
+def response_slots(metadata):
+    count = metadata["frameCount"]
+    coarser = metadata["coarserFrameCounts"]
+    repair = metadata["repairFrameCount"]
+    assert type(count) is int and 1 <= count <= LIMITS["maximumFrames"]
+    assert isinstance(coarser, list) and len(coarser) <= LIMITS["maximumCoarserCycles"]
+    previous = count
+    for cycle in coarser:
+        assert type(cycle) is int and previous < cycle <= LIMITS["maximumCycleFrames"]
+        previous = cycle
+    if len(coarser) == 2:
+        assert coarser[0] <= LIMITS["maximumFirstOfPair"]
+    budget = LIMITS["responseUniqueFragments"] - count - sum(coarser)
+    assert type(repair) is int and 0 <= repair <= LIMITS["repairSlotsPerFragment"] * budget
+    return [count] * count + [cycle for cycle in coarser for _ in range(cycle)] + [count] * repair
 
 
 def canonical_cbor_head(data, offset, major):
@@ -930,26 +948,22 @@ def main():
         assert secret_call(library.vault_custody_round_finish, payload, approved.lease).status == 6
         displayed = library.vault_round_redisplay(finished.response)
         try:
-            assert displayed.status == 0 and displayed.display.data and 0 < displayed.display.len <= CAP
+            assert displayed.status == 0 and displayed.display.data and 0 < displayed.display.len <= LIMITS["maximumMetadataBytes"]
             metadata = json.loads(ctypes.string_at(displayed.display.data, displayed.display.len))
-            count = metadata["frameCount"]
-            assert 1 <= count <= 32 and metadata["maxSide"] <= 117
+            assert 21 <= metadata["maxSide"] <= LIMITS["maximumSide"]
+            assert 1 <= metadata["itemCount"] <= LIMITS["maximumMembers"]
+            assert 1 <= metadata["canonicalBytes"] <= LIMITS["maximumEnvelopeBytes"]
             assert "frames" not in metadata
         finally:
             library.vault_mobile_free(displayed.display)
         # Rust sends the schedule. Walk every slot it names: the primary cycle, the
         # coarser cycles, then the primary cycle's repair tail.
-        coarser = metadata["coarserFrameCounts"]
-        repair = metadata["repairFrameCount"]
-        assert isinstance(coarser, list) and len(coarser) == 2
-        assert all(type(cycle) is int for cycle in coarser) and count < coarser[0] < coarser[1] <= 128
-        assert type(repair) is int and 0 <= repair <= 2 * (256 - count - sum(coarser))
-        slots = [count] * count + [cycle for cycle in coarser for _ in range(cycle)] + [count] * repair
+        slots = response_slots(metadata)
         for index, count_at in enumerate(slots):
             frame = library.vault_round_response_frame(finished.response, index)
             try:
                 assert frame.status == 0 and frame.index == index and frame.frame_count == count_at
-                assert 21 <= frame.side <= 117 and frame.side % 4 == 1
+                assert 21 <= frame.side <= LIMITS["maximumSide"] and frame.side % 4 == 1
                 assert frame.modules.data and frame.modules.len == frame.side ** 2
                 assert set(ctypes.string_at(frame.modules.data, frame.modules.len)) <= {48, 49}
             finally:
