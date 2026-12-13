@@ -47,8 +47,8 @@ struct IOSWordDisplayRequest: Equatable {
   }
 }
 
-/// Direct StandardMethodCodec success envelope. Only the public dictionary is
-/// textual; the ordered secret exists solely in this owned mutable allocation.
+/// Direct StandardMethodCodec success envelope. Write the ordered words into
+/// mutable storage without assembling an ordered list of strings.
 final class IOSWordDisplayPacket {
   /// Best-effort observation after the channel has delivered the independent word packet.
   var didPublish: (() -> Void)?
@@ -57,6 +57,7 @@ final class IOSWordDisplayPacket {
   private var closed = false
   #if DEBUG
   var afterErase: ((UnsafeBufferPointer<UInt8>) -> Void)?
+  var afterTransportErase: ((UnsafeBufferPointer<UInt8>) -> Void)?
   static var testAfterErase: ((UnsafeBufferPointer<UInt8>) -> Void)?
   #endif
 
@@ -110,12 +111,21 @@ final class IOSWordDisplayPacket {
     for value in value.utf8 { try byte(value) }
   }
 
-  /// Flutter 3.50.0 iOS NSDataMapping retains the supplied NSData/bytes. Data's
-  /// bytes initializer copies our allocation before it can be wiped. The
-  /// engine owns that immutable transport residue, outside our wipe guarantee.
+  /// Flutter retains the bridged NSData beyond the reply. Keep its bytes
+  /// independent of close() and erase them when the last consumer releases them.
   func transportCopy() -> Data? {
     guard !closed else { return nil }
-    return Data(bytes: storage.pointer, count: count)
+    let transport = IOSWalletBytes(count: count)
+    transport.pointer.update(from: storage.pointer, count: count)
+    #if DEBUG
+    let observeErase = afterTransportErase
+    #endif
+    return Data(bytesNoCopy: transport.pointer, count: count, deallocator: .custom { _, _ in
+      transport.erase()
+      #if DEBUG
+      if let observeErase { transport.withBytes(observeErase) }
+      #endif
+    })
   }
   func close() {
     guard !closed else { return }
