@@ -141,6 +141,7 @@ void main() {
     ControllerMessageCode.unifiedScanNetworkMismatch,
     ControllerMessageCode.unsupportedRequestVersion,
     ControllerMessageCode.oneTimeAddressVerificationDisabled,
+    ControllerMessageCode.pqTransparentSigningDisabled,
     ControllerMessageCode.requestMalformed,
   ]) {
     testWidgets('$code keeps its corrective action style and callback', (
@@ -188,6 +189,7 @@ void main() {
     ControllerMessageCode.unifiedScanNetworkMismatch,
     ControllerMessageCode.unsupportedRequestVersion,
     ControllerMessageCode.oneTimeAddressVerificationDisabled,
+    ControllerMessageCode.pqTransparentSigningDisabled,
     ControllerMessageCode.externalSaplingRecipient,
   };
   const otherRefusals = {
@@ -198,6 +200,7 @@ void main() {
     ControllerMessageCode.saplingNewFunds,
     ControllerMessageCode.saplingUnsupported,
     ControllerMessageCode.consensusBranchExpiry,
+    ControllerMessageCode.expiryOutOfRange,
   };
 
   for (final code in {...explained, ...otherRefusals}) {

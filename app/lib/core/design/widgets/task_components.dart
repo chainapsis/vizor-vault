@@ -712,7 +712,7 @@ class VaultQrPlate extends StatelessWidget {
           dimension: extent,
           child: Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.qrPlate,
               borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
             ),
             child: Padding(

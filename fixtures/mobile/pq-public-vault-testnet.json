@@ -1,0 +1,6 @@
+{
+  "schema": "vizor.pq-public-vault.v1",
+  "mnemonic": "the public test mnemonic: abandon 23 times, then art; no passphrase",
+  "network": "testnet",
+  "receiveAddress": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy"
+}

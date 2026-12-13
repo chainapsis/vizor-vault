@@ -594,18 +594,38 @@ reset and remains readable. A missing or unusable checkpoint beside occupied
 slots starts at maximum delay and a new one-hour reset cooldown, never a fresh
 budget.
 
-Signing, account-QR disclosure and recovery-phrase viewing require a fresh
-credential for the exact selected vault. Signing and account disclosure follow
-the per-vault authorization policy below; recovery-phrase viewing still requires
-any enrolled biometric check. Bind one intent—ordinary, shared/independent,
-round/vote completion, account disclosure or phrase viewing—to the existing
+Signing, account-QR disclosure, recovery-phrase viewing, the Quantum-Safe
+receive address and the account QR with Quantum storage keys require a fresh
+credential for the exact selected vault. Signing, account disclosure, the
+Quantum-Safe address and the account QR with keys follow the per-vault
+authorization policy below; recovery-phrase viewing still requires any enrolled
+biometric check. Bind one intent—ordinary (read purpose 1), shared/independent
+(2), round/vote completion (3), phrase viewing (4), Quantum-Safe address (5),
+account QR with Quantum storage keys (6) or account disclosure—to the existing
 immutable operation token, vault ID, slot generation, document generation,
 network, activation and viewing generation. Another vault's valid credential
 is a charged mismatch and never changes selection.
 
-For signing or phrase viewing, after attempt settlement Rust issues a random
-32-byte one-use read grant. It releases secret material once for only that
-intent and unchanged session. Account-disclosure authorization permits only
+For signing, phrase viewing, the Quantum-Safe address or the account QR with
+keys, after attempt settlement Rust issues a random 32-byte one-use read grant.
+It releases secret material once for only that intent and unchanged session.
+The Quantum-Safe address read derives Testnet post-quantum key 0 and returns
+only its public address, which is neither stored nor logged. Rust also binds each of
+these two reveals to its read: the purpose-5 or purpose-6 read allows one
+reveal call with the record it released, for that purpose, before the
+grant's deadline and only while the wallet action the read's credential
+authorized is still current: the same vault, slot and document generation,
+network, activation and session. The grant is published only if that action is
+still current when the read completes. Any later read, Lock, other vault or
+session, or rewrite of the selected vault ends it, and so does releasing or
+cancelling the read's token. The reveal call takes it as it starts and checks it after
+the setting, network and selection, so a refused call uses it up too. A copy of the record kept after its reveal, kept
+across Lock, or released for another purpose, reveals nothing. The purpose-6 read
+releases the seed once to derive the selected account's Testnet post-quantum
+public keys 0 and 1
+([key 23](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys)) and
+returns only the account QR of the selected viewing export that carries them,
+which is neither stored nor logged. Account-disclosure authorization permits only
 the selected viewing export; it grants no protected read or signing authority.
 Lock, cancellation, expiry or selection change revokes it. One explicit signing
 approval asks once for all members it covers. Closing the prompt before
@@ -1075,6 +1095,92 @@ checks; it does not permit blind signing or one-time-note voting. Standard
 signing and voting remain independent. The derivation domain is reserved but
 not formally released; report physical acceptance separately.
 
+### Experimental post-quantum transparent signing
+
+Post-quantum transparent (shown to users as Quantum-Safe) signing is a separate
+explicit Settings opt-in and defaults OFF. Its preference, persistence and
+native publication follow the
+[one-time address verification](#experimental-one-time-address-verification)
+contract, with its own file, pending marker and native policy. Changing either
+setting never changes the other. Only a
+[post-quantum payment or move-in](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response),
+the Quantum-Safe address on My address or the account QR with Quantum storage
+keys uses this setting, and a fault reading it never refuses an ordinary request.
+With the setting off, the first scanned frame is refused with
+`PqTransparentSigningDisabled` (`32`). Rust and both platforms refuse to change
+the setting while a signing request or round is live, so it cannot change
+mid-request. The request still captures the native claim before review and
+rechecks it at approval, before the seed is used and before returning a
+response; these checks refuse with `32` only as defence in depth.
+
+All are limited to Testnet because upstream key derivation is provisional.
+Rust refuses Mainnet at scan, at review and when the seed is used. The round owner
+carries the request, so its session, lease, expiry, cancellation, privacy cover,
+cleanup and response rules are those of a signing round. Native code cannot tell a
+payment or move-in from one. Post-quantum types and dependencies stay inside
+`vault-pq`, `vault-store` and the post-quantum modules of `vault-mobile`.
+
+The account QR with Quantum storage keys spends nothing; only public keys 0 and 1
+leave. They let the wallet make the account's Quantum storage addresses and see
+every payment to them, so the Vault shows them only when the user chooses it on
+Connect Vizor Wallet, which says that Quantum storage payments are public on chain.
+
+An ordinary review shows only ownership it has verified. A post-quantum one cannot: no
+account data names a post-quantum key, so ownership needs the seed, and opening
+the seed before the review would mean authenticating twice. Instead:
+
+- Review runs every check that needs no seed. An output that carries a key
+  origin is the host's claim that the account owns it. Every output is shown
+  with its full address and amount, claimed or not; none is hidden or summed
+  into change. A claimed one is labeled as returning to the account, never as
+  verified.
+- A transparent output needs no claim. If it carries the path of its key, review
+  proves it from the account's public key, or refuses the request. It may then be
+  labeled as verified. Without a path it is a recipient.
+- An output that returns to the account says so and no more. A proven transparent
+  output is shown as the account's own ("Transparent · yours", "Back to you") whether
+  its path is an external receiving address or a change address. A post-quantum
+  output that claims one of the account's keys is shown as going back to its
+  Quantum storage. The review does not name the scope or key an output pays. It
+  shows the full address, as for any output, and warns when a returning transparent
+  output's index is unusually high.
+- The approved review hash commits to the whole request and to each label.
+- Signing, after authentication, repeats every check, requires the same hash,
+  and re-derives the key of every spent post-quantum coin and of every claimed
+  output. One false claim refuses the request before any signature exists, with
+  `PqTransparentNotOwned` (`33`), so the screen can name the cause.
+
+So no signature exists for a review that showed a false label. A host can make the
+user approve a request that is then refused; it cannot make the vault sign one whose
+labels are false.
+
+A payment can shield value only to its own account. Review proves that without the
+seed, so a shielded output may be labeled as verified. The account's Orchard viewing key
+must open the encrypted note, as a wallet that scans the chain does. So the note is the
+account's, holds the value shown, and is found again after a restore. Every spend in the
+bundle must be proven to hold nothing.
+
+The post-quantum signature covers the fee and the whole Ironwood bundle except its
+anchor, proof and signatures. The wallet makes those; with wrong ones the network
+refuses the transaction, and no others can change what it pays. Review ignores
+outputs proven to hold nothing, which only pad the bundle. As upstream asks of signers,
+it refuses a request that still holds the key of a dummy spend.
+
+A move-in spends ordinary transparent coins without the checks of an ordinary
+payment, so this path cannot pay anyone else. Review proves from the account's public
+key that every input is ours and that every transparent output returns to the address
+of an input. Every post-quantum output must claim the account's first key, and signing
+proves each claim before it signs any input.
+
+Amounts are assured differently. A payment carries the transactions that created its
+coins, so the value and fee shown are true. Their signatures may be missing, because the
+transaction ID that a coin names covers the outputs without them. A move-in carries none, as an ordinary
+payment carries none: requiring them would put a parser for every old transaction
+version before untrusted bytes. So a signature can exist for a move-in review that
+showed a false input value, and with it a false fee. It cannot be mined: each signature
+commits to the value and script of every ordinary coin spent and to the fee, so the
+network refuses it for the real coins.
+
 ### Receive-address verification
 
 Reserve a separate one-use owner before capture. Use the bounded recognizer and
@@ -1108,7 +1214,7 @@ zeroizing transient owner. Only approved QR matrices cross Dart; raw keys,
 response bytes and UR text never enter logs, exceptions, clipboard or durable
 storage. Vizor removes proof-generation keys before persisting working/proven
 PCZTs or checkpoints. These are owned-buffer guarantees only.
-App-held Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPrivKey` values live in inline key slots erased on drop. Copies inside upstream derivation and signing code (including ZIP-32/BIP-32 intermediates, FVK derivation and the randomized `rsk`) remain under the dependency-copy exception; app-owned byte encodings still require zeroizing owners.
+App-held Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPrivKey` values live in inline key slots erased on drop. The post-quantum move-in's Testnet `AccountPrivKey` lives in `vault-pq`'s own erasing slot, because that crate forbids `unsafe` and keeps its NU8 key types inside; it relies on the same inline-layout audit, so re-audit both slots together. Copies inside upstream derivation and signing code (including ZIP-32/BIP-32 intermediates, FVK derivation and the randomized `rsk`) remain under the dependency-copy exception; app-owned byte encodings still require zeroizing owners.
 
 ## Recovery, phrase access and hidden passphrases
 

@@ -428,7 +428,9 @@ fn sapling_payments_project_native_destination_and_debit() {
 }
 
 #[test]
-fn pre_review_projection_accepts_current_shapes_and_enforces_the_32_frame_cap() {
+fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
+    let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
+    let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
     for (shape, expected_count) in [
         (SigningRoundCapacityShape::LowIndices, 12),
         (SigningRoundCapacityShape::HighIndices, 12),
@@ -442,30 +444,45 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_the_32_frame_cap() 
         .unwrap()
         .fragment_count();
         assert_eq!(count, expected_count);
-        assert_eq!(validate_projected_response_fragment_count(count), Ok(()));
+        assert_eq!(
+            validate_projected_response_fragment_count(count, ordinary),
+            Ok(())
+        );
     }
-    assert_eq!(validate_projected_response_fragment_count(32), Ok(()));
-    assert_eq!(
-        validate_projected_response_fragment_count(33),
-        Err(VaultNativeStatus::ResponseLimit)
-    );
+    for (limit, frames) in [(ordinary, 32), (pq, 40)] {
+        assert_eq!(
+            validate_projected_response_fragment_count(frames, limit),
+            Ok(())
+        );
+        assert_eq!(
+            validate_projected_response_fragment_count(frames + 1, limit),
+            Err(VaultNativeStatus::ResponseLimit)
+        );
+    }
 }
 
 #[test]
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
-    assert_eq!(validate_projected_response_geometry(12_800, 22), Ok(()));
-    assert_eq!(
-        validate_projected_response_geometry(12_800, 21),
-        Err(VaultNativeStatus::ResponseLimit)
-    );
-    assert_eq!(
-        validate_projected_response_geometry(12_801, 22),
-        Err(VaultNativeStatus::ResponseLimit)
-    );
-    assert_eq!(
-        validate_projected_response_geometry(0, 0),
-        Err(VaultNativeStatus::ResponseLimit)
-    );
+    let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
+    let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
+    for (limit, bytes, frames) in [(ordinary, 12_800, 22), (pq, 24_000, 40)] {
+        assert_eq!(
+            validate_projected_response_geometry(bytes, frames, limit),
+            Ok(())
+        );
+        assert_eq!(
+            validate_projected_response_geometry(bytes, frames - 1, limit),
+            Err(VaultNativeStatus::ResponseLimit)
+        );
+        assert_eq!(
+            validate_projected_response_geometry(bytes + 1, (bytes + 1).div_ceil(600), limit),
+            Err(VaultNativeStatus::ResponseLimit)
+        );
+        assert_eq!(
+            validate_projected_response_geometry(0, 0, limit),
+            Err(VaultNativeStatus::ResponseLimit)
+        );
+    }
 }
 
 #[test]
@@ -475,7 +492,7 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     // Raw geometry override exercises the refusal path; this is not an
     // encoded current-schema fixture or an authorization-valid response.
-    let over_limit_geometry = (12_801, 22);
+    let over_limit_geometry = (24_001, 41);
 
     PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
     assert!(matches!(
@@ -505,6 +522,31 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
 }
 
 #[test]
+fn an_ordinary_round_keeps_its_12_800_byte_response_limit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    // Raw geometry overrides; 12,801 bytes is 22 frames, inside the post-quantum limit.
+    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((12_801, 22))));
+    assert!(matches!(
+        prepare_round_zero(
+            request.clone(),
+            SpendPolicy::provisional(crate::selected_network()),
+            limits(),
+        ),
+        Err(VaultNativeStatus::ResponseLimit)
+    ));
+    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((12_800, 22))));
+    let admitted = prepare_round_zero(
+        request,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    terminal_cancel(admitted.terminal_cancel()).unwrap();
+}
+
+#[test]
 fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
@@ -523,7 +565,7 @@ fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
         .unwrap()
         .fragment_count();
         assert_eq!(actual_count, expected_count);
-        assert!(actual_count <= display::MAX_SIGNING_ROUND_RESPONSE_FRAMES);
+        assert!(actual_count <= display::SIGNING_ROUND_RESPONSE_LIMIT.frames);
         PROJECTED_RESPONSE_GEOMETRY_OVERRIDE
             .with(|value| value.replace(Some((expected_bytes, expected_count))));
 
@@ -2043,7 +2085,7 @@ fn final_helper_remains_a_real_round_zero_request() {
     assert_eq!(final_one_child_round(child).round_index(), 0);
 }
 
-fn install_one_time_testnet_selection() -> fixture_tests::InstalledSelection {
+pub(super) fn install_one_time_testnet_selection() -> fixture_tests::InstalledSelection {
     let selection = install_base_selection();
     let generation = [1; 32];
     // SAFETY: Public fixture generation and payload buffers remain readable
@@ -2306,7 +2348,7 @@ fn one_time_policy_mutation_rejected_during_first_round_review() {
         crate::vault_one_time_address_verification_policy_set(0),
         VaultNativeStatus::Pending
     );
-    assert!(crate::one_time_policy::enabled());
+    assert!(crate::one_time_policy::POLICY.enabled());
     assert!(review(begun.review()).is_ok());
     terminal_cancel(begun.terminal_cancel()).unwrap();
     assert_eq!(
@@ -4754,6 +4796,7 @@ fn atomic_time_approval_expiry_exports_no_lease() {
     }
     arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
     let review = begun.review();
+    let erased = super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst);
     let worker = std::thread::spawn(move || approve(review, binding));
     wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
     {
@@ -4776,6 +4819,11 @@ fn atomic_time_approval_expiry_exports_no_lease() {
     assert_eq!(
         worker.join().unwrap().err(),
         Some(VaultNativeStatus::Expired)
+    );
+    // The lease generated before the refusal is erased, not left in a plain local.
+    assert_eq!(
+        super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst),
+        erased + 1
     );
     assert!(
         viewing_api::owner()

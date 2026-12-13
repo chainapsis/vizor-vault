@@ -183,7 +183,11 @@ void main() {
       _failure('invalid_shared_spend_frame'),
     );
     await expectLater(
-      service.responseFrame(_id, response, 4),
+      service.responseFrame(
+        _id,
+        response,
+        response.repairSlot + response.repairFrameCount,
+      ),
       _failure('invalid_shared_spend_frame'),
     );
     expect(calls, before);
@@ -225,7 +229,7 @@ void main() {
       selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
-    for (final count in [1, 32, 33, 64]) {
+    for (final count in [1, 40, 41, 64]) {
       mockCredentialMethods(
         messenger,
         channel,
@@ -242,7 +246,7 @@ void main() {
         'reviewId': _handle,
         'binding': _handle,
       });
-      if (count <= 32) {
+      if (count <= 40) {
         expect((await service.finish(_id, binding)).frameCount, count);
       } else {
         await expectLater(
@@ -513,6 +517,8 @@ void main() {
       'orchard_inflow',
       'external_sapling_recipient',
       'sapling_new_funds',
+      'expiry_out_of_range',
+      'pq_transparent_signing_disabled',
     ]) {
       final refusal = SharedSpendEvent.fromNative(
         _event('error', {'code': code}),
@@ -710,6 +716,12 @@ void main() {
           'vault_one_time_address_verification_disabled',
           'one_time_address_verification_disabled',
         ),
+        ('pq_transparent_signing_disabled', 'pq_transparent_signing_disabled'),
+        (
+          'vault_pq_transparent_signing_disabled',
+          'pq_transparent_signing_disabled',
+        ),
+        ('vault_pq_transparent_not_owned', 'pq_transparent_not_owned'),
         ('unsupported_request', 'unsupported_request'),
         ('unsupported_version', 'unsupported_version'),
         ('vault_unsupported_request', 'unsupported_request'),
@@ -722,6 +734,7 @@ void main() {
         ('vault_external_sapling_recipient', 'external_sapling_recipient'),
         ('vault_sapling_new_funds', 'sapling_new_funds'),
         ('vault_consensus_branch_expiry', 'consensus_branch_expiry'),
+        ('vault_expiry_out_of_range', 'expiry_out_of_range'),
       ]) {
         mockCredentialMethods(
           messenger,
@@ -744,7 +757,8 @@ void main() {
             _failure(expected),
           );
         }
-        if (expected == 'one_time_address_verification_disabled') {
+        if (expected == 'one_time_address_verification_disabled' ||
+            expected == 'pq_transparent_signing_disabled') {
           await expectLater(
             service.acknowledgeRoundScanHidden(_id, _handle),
             _failure(expected),

@@ -30,7 +30,7 @@ import '../core/native/native_client.dart';
 import '../core/native/app_version_client.dart';
 import '../core/native/native_outcome.dart';
 import '../core/native/native_support_diagnostic.dart';
-import '../features/settings/native/one_time_address_verification_client.dart';
+import '../features/settings/native/experimental_setting_client.dart';
 import '../core/native/privacy_event_client.dart';
 import '../core/native/session_state.dart';
 import '../core/native/word_display_contract.dart';
@@ -51,7 +51,7 @@ import 'storage/vault_problem.dart';
 import 'navigation/app_state.dart';
 import '../core/native/private_operation.dart';
 import '../features/settings/state/auto_lock_controller.dart';
-import '../features/settings/state/one_time_address_verification_controller.dart';
+import '../features/settings/state/experimental_setting_controller.dart';
 
 export 'navigation/app_state.dart' show AppStage;
 import '../features/signing/state/request_phase.dart' show RequestPhase;
@@ -350,7 +350,8 @@ class AppController extends ChangeNotifier {
     SignerNetworkClient? networkService,
     AutoLockClient? autoLockService,
     AppAppearanceClient? appearanceService,
-    OneTimeAddressVerificationClient? oneTimeAddressVerificationService,
+    ExperimentalSettingClient? oneTimeAddressVerificationService,
+    ExperimentalSettingClient? pqTransparentSigningService,
     RecoveryClient? recoveryService,
     PhraseViewClient? phraseService,
     PassphraseClient? passphraseService,
@@ -384,9 +385,13 @@ class AppController extends ChangeNotifier {
        autoLock = AutoLockController(
          autoLockService ?? PlatformAutoLockClient(),
        ),
-       oneTimeAddressVerification = OneTimeAddressVerificationController(
+       oneTimeAddressVerification = ExperimentalSettingController(
          oneTimeAddressVerificationService ??
-             PlatformOneTimeAddressVerificationClient(),
+             const PlatformExperimentalSettingClient.oneTimeAddressVerification(),
+       ),
+       pqTransparentSigning = ExperimentalSettingController(
+         pqTransparentSigningService ??
+             const PlatformExperimentalSettingClient.pqTransparentSigning(),
        ),
        setupFlow = SetupFlowController(
          recoveryService ??
@@ -461,6 +466,7 @@ class AppController extends ChangeNotifier {
     appearance.addListener(_forwardAppearanceChange);
     unawaited(appearance.load());
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
+    pqTransparentSigning.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
     _privacySubscription = _account.privacyRevocations.listen((id) {
@@ -476,7 +482,8 @@ class AppController extends ChangeNotifier {
   final VaultController signer;
   final AutoLockController autoLock;
   final AppAppearanceController appearance;
-  final OneTimeAddressVerificationController oneTimeAddressVerification;
+  final ExperimentalSettingController oneTimeAddressVerification;
+  final ExperimentalSettingController pqTransparentSigning;
   late final AccountDisplayNameController accountNames;
   late final AccountAvatarController accountAvatars;
   late final SharedRequestController requests;
@@ -755,7 +762,7 @@ class AppController extends ChangeNotifier {
     final header = review is SharedRoundReviewReady
         ? review.review.isVoting
               ? const CredentialSigningHeader.vote()
-              : review.review.isPayment && review.review.totalLeavingZat > 0
+              : review.review.totalLeavingZat > 0
               ? CredentialSigningHeader.amount(
                   formatZat(review.review.totalLeavingZat),
                 )
@@ -769,7 +776,8 @@ class AppController extends ChangeNotifier {
       signing: flow == CredentialFlow.signing ? header : null,
       resultPresentation: switch (flow) {
         CredentialFlow.unlock => entry?.presentation.future,
-        CredentialFlow.account => _accountRead?.presentation.future,
+        CredentialFlow.account ||
+        CredentialFlow.quantumSafeAddress => _accountRead?.presentation.future,
         CredentialFlow.phrase => _phraseRead?.presentation.future,
         CredentialFlow.signing => requests.resultPresentation,
         CredentialFlow.setupCreate ||
@@ -1813,6 +1821,7 @@ class AppController extends ChangeNotifier {
       networkBusy ||
       autoLock.changing ||
       oneTimeAddressVerification.changing ||
+      pqTransparentSigning.changing ||
       signer.busy ||
       inventoryBusy ||
       _inventoryAuthenticating ||
@@ -3846,7 +3855,25 @@ class AppController extends ChangeNotifier {
 
   bool _showReceiveAddress = false;
   bool _receiveAddressOpening = false;
+  bool _receiveQuantumSafe = false;
   bool get showingReceiveAddress => _showReceiveAddress;
+
+  /// My address shows the Quantum-Safe address instead of the shielded one.
+  bool get receiveQuantumSafe => _showReceiveAddress && _receiveQuantumSafe;
+
+  /// Quantum-Safe signing works only on Testnet and only while it is on.
+  bool get quantumSafeReceiveAvailable =>
+      _showReceiveAddress && _quantumSafeAvailable;
+
+  /// Connect Vizor Wallet offers the account QR with Quantum storage keys
+  /// beside the shielded-only one, under the same conditions.
+  bool get accountQuantumStorageAvailable =>
+      !_showReceiveAddress && _quantumSafeAvailable;
+
+  bool get _quantumSafeAvailable =>
+      kSignerNetwork == 'testnet' &&
+      pqTransparentSigning.available &&
+      pqTransparentSigning.enabled;
   bool get waitingForReceiveAddress =>
       stage == AppStage.accountReveal &&
       _showReceiveAddress &&
@@ -3878,6 +3905,8 @@ class AppController extends ChangeNotifier {
     _newPrivateRoute();
     _showReceiveAddress = receiveAddress;
     _receiveAddressOpening = receiveAddress;
+    _receiveQuantumSafe = false;
+    if (kSignerNetwork == 'testnet') unawaited(pqTransparentSigning.load());
     accountAcknowledged = false;
     accountMessage = null;
     _dispatch(AppEvent.openAccount);
@@ -3885,8 +3914,27 @@ class AppController extends ChangeNotifier {
     if (receiveAddress) unawaited(revealAccount());
   }
 
+  /// Switches My address between the shielded and Quantum-Safe addresses. Only
+  /// one private display may exist, so the current one closes first. The
+  /// Quantum-Safe address waits under its seal until the user asks for it.
+  Future<void> selectReceiveAddress({required bool quantumSafe}) async {
+    if (!_showReceiveAddress ||
+        _receiveQuantumSafe == quantumSafe ||
+        (quantumSafe && !quantumSafeReceiveAvailable) ||
+        busy ||
+        homeConnectionBlocked) {
+      return;
+    }
+    final route = _state.stamp;
+    _receiveQuantumSafe = quantumSafe;
+    notifyListeners();
+    if (accountDisplay != null) await closeAccountReveal(returnHome: false);
+    if (_state.stamp == route && !quantumSafe) await revealAccount();
+  }
+
   Future<void> rotateReceiveAddress() async {
     if (!_showReceiveAddress ||
+        _receiveQuantumSafe ||
         accountDisplay == null ||
         busy ||
         homeConnectionBlocked) {
@@ -4336,11 +4384,14 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> revealAccount() async {
+  /// Shows the account QR, or My address. [quantumStorage] asks for the account
+  /// QR with Quantum storage keys, which only Connect Vizor Wallet offers.
+  Future<void> revealAccount({bool quantumStorage = false}) async {
     if (busy ||
         accountBiometricPolicyChanged ||
         !hasLockedVault ||
         !hasViewingContext ||
+        (quantumStorage && !accountQuantumStorageAvailable) ||
         (!accountAcknowledged && !_showReceiveAddress) ||
         (_showReceiveAddress && homeConnectionBlocked) ||
         stage != AppStage.accountReveal ||
@@ -4357,6 +4408,8 @@ class AppController extends ChangeNotifier {
     final read = _PrivateRead(id, lease);
     _accountRead = read;
     _accountId = id;
+    final quantumSafeReveal =
+        quantumStorage || (_showReceiveAddress && _receiveQuantumSafe);
 
     accountMessage = null;
     _consumeSetupCompletedMessage();
@@ -4364,15 +4417,31 @@ class AppController extends ChangeNotifier {
     try {
       if (_disposed || epoch != _accountEpoch || !_active) return;
       final account = _account;
+      final quantumSafe = _showReceiveAddress && _receiveQuantumSafe;
       final result = await NativeOutcome.capture(() {
+        if (quantumStorage) {
+          if (account is QuantumStorageAccountClient) {
+            return account.revealQuantumSafeAccount(id);
+          }
+          throw const NativeFailure('account_unavailable');
+        }
         if (!_showReceiveAddress) return account.reveal(id);
+        if (quantumSafe) {
+          if (account is QuantumSafeAddressAccountClient) {
+            return account.revealQuantumSafeAddress(id);
+          }
+          throw const NativeFailure('account_unavailable');
+        }
         if (account is ReceiveAddressAccountClient) {
           return account.revealReceiveAddress(id);
         }
         throw const NativeFailure('account_unavailable');
       }, operation: NativeOperation.account);
       final display = result.valueOrThrow;
-      if (_showReceiveAddress != (display.receiveAddress != null)) {
+      if (_showReceiveAddress != (display.receiveAddress != null) ||
+          display.quantumSafe != quantumSafe ||
+          display.carriesQuantumStorage != quantumStorage ||
+          quantumSafe != (_showReceiveAddress && _receiveQuantumSafe)) {
         display.close();
         throw const NativeFailure('invalid_account_display');
       }
@@ -4453,6 +4522,10 @@ class AppController extends ChangeNotifier {
             ? biometricPolicyChangeAppMessage(policyChange)
             : switch (failure.code) {
                 'vault_expired' => _accountExpiredMessage,
+                // A Quantum-Safe reveal refused for its setting, its read or the
+                // selection is unavailable now, not a sign of damaged custody.
+                'vault_unavailable' || 'vault_denied' when quantumSafeReveal =>
+                  AppMessage.accountRevealActive,
                 'vault_denied' || 'vault_cancelled' =>
                   failure.diagnostic == null
                       ? null
@@ -5201,14 +5274,23 @@ class AppController extends ChangeNotifier {
     await autoLock.set(value);
   }
 
-  Future<void> setOneTimeAddressVerification(bool value) async {
+  Future<void> setOneTimeAddressVerification(bool value) =>
+      _setExperimental(oneTimeAddressVerification, value);
+
+  Future<void> setPqTransparentSigning(bool value) =>
+      _setExperimental(pqTransparentSigning, value);
+
+  Future<void> _setExperimental(
+    ExperimentalSettingController setting,
+    bool value,
+  ) async {
     if (busy || section != AppSection.settings || stage != AppStage.shell) {
       return;
     }
     final lease = _beginOperation(PrivateOperationKind.experimentalPreference);
     if (lease == null) return;
     try {
-      await oneTimeAddressVerification.set(value);
+      await setting.set(value);
     } finally {
       _settleOperation(lease, PrivateCloseOutcome.released);
       if (!_disposed) notifyListeners();
@@ -5475,6 +5557,8 @@ class AppController extends ChangeNotifier {
     autoLock.dispose();
     oneTimeAddressVerification.removeListener(_forwardAccountNameChange);
     oneTimeAddressVerification.dispose();
+    pqTransparentSigning.removeListener(_forwardAccountNameChange);
+    pqTransparentSigning.dispose();
     accountAvatars.removeListener(_forwardAccountNameChange);
     accountAvatars.dispose();
     accountNames.removeListener(_forwardAccountNameChange);

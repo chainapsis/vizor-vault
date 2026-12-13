@@ -7,7 +7,9 @@ transport. Apply the [evidence policy](SECURITY.md#threat-model-and-evidence).
 
 ## Accepted request intake
 
-- Signing admits only `vv-round-request`. Refuse flat `vv-sign-request`,
+- Signing admits `vv-round-request`, and `vv-pq-request` with the
+  [post-quantum setting](SECURITY.md#experimental-post-quantum-transparent-signing) on.
+  Both use one owner and the rules below. Refuse flat `vv-sign-request`,
   `vv-batch-request`, linked-TEX and transparent-operation envelopes before
   adoption/review/protected retrieval. TEX dependencies inside rounds remain
   supported under their local policy.
@@ -189,7 +191,9 @@ Explicit acknowledgement reveals the selected account-0 viewing export as
 `vv-account`; it grants no signing authority. Native prepares and validates
 matrices before publication. The local receipt includes `protocolVersion:2`,
 network/account index, primary/coarser frames and square row-major binary
-modules. Keep viewing data out of diagnostics.
+modules, and `quantumStorage:true` only when the QR carries
+[Quantum storage keys](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys).
+Keep viewing data out of diagnostics.
 
 | Limit | Cap |
 | --- | ---: |
@@ -216,10 +220,17 @@ one conversion and recheck owner after generation. Dart cannot supply arbitrary
 response bytes; raw CBOR stays native. EC M, square binary modules and explicit
 white quiet zone are mandatory. Like the account QR, the UR is drawn in uppercase.
 
-Round responses are lazy metadata plus one regenerated indexed frame: at most
-12,800 bytes, with 600-byte fragment data and 117-module sides. Protocol policy
-caps the round at 40 members, 96 aggregate signatures, 64 signatures per child
-and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
+Round responses are lazy metadata plus one regenerated indexed frame, with
+600-byte fragment data and 117-module sides. An ordinary round's response is at
+most 12,800 bytes (22 frames); a post-quantum response is at most 24,000 bytes
+and 40 frames. Rust applies each kind's limit before review. Kotlin, Swift and
+Dart bound any round response at 40 frames, and Kotlin and Swift show only the
+response whose geometry was reviewed. Phones were measured reading 40 primary
+frames at 167 ms. Post-quantum responses above 12,800 bytes have no 100-byte
+cycle, which would exceed the fragment cap, and their 200-byte cycle has 65 to
+120 frames; that cycle was not measured.
+Protocol policy caps the round at 40 members, 96 aggregate signatures, 64
+signatures per child and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
 Actual encoder frame count is authoritative; not every maximum-member shape fits.
 
 Before review, project exact canonical byte count and `UrFragmentEncoder` frame
@@ -227,6 +238,23 @@ count. Finish encodes real signatures, requires those two counts to match,
 generates real frames serially and rejects any side above 117. Projected maximum
 side is informational and may differ from real maximum side. Metadata has no
 frame list. No eager flat/batch/linked response is a product fallback.
+
+Frame slots run through the primary cycle of N frames, the coarser cycles, and
+then a repair tail that continues the primary playback; frame count stays N.
+Primary playback shows the N primary frames, then the tail: every m-th frame,
+starting with the first, is the next primary frame in cycle order, with
+m = max(2, round(N / 7)), and repair frames come between them. Repair frames
+are taken from sequences N+1 to 1024 that mix 3 to 5 primary frames, each time
+the one whose primary frames the repair frames before it mixed least per
+primary frame (lowest sequence on a tie), then the rest in sequence order.
+The order depends only on N and the payload CRC32, using upstream's fragment
+choice. The tail ends, and playback starts again, after as many repair frames
+as fit the receiver's 256 unique fragments beside every frame of the cycles,
+so that a density change cannot exhaust that limit. Finish also renders the
+widest tail frame, the one with the largest sequence number, into the maximum
+side. **Scan not working?** cycles stay pure. Kotlin, Swift and Dart mirror the
+tail length to bound slot indices; the side of a tail frame is bounded by the
+primary maximum.
 
 Flutter strictly parses native matrices for the immutable response. Deliberate
 scan acknowledgement/discard clears modules before exact revoke, rendered-hidden

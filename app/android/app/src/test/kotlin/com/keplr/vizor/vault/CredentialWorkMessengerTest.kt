@@ -84,4 +84,36 @@ class CredentialWorkMessengerTest {
         assertArrayEquals(response, account)
         assertEquals(1, failures)
     }
+
+    @Test fun quantumSafeAddressIsABoundedCredentialStartWhoseDisplayIsReadSeparately() {
+        assertTrue("revealQuantumSafeAddress" in CredentialWorkMessenger.starts)
+        val messenger = Messenger()
+        var failures = 0
+        val wrapped = CredentialWorkMessenger(messenger) { failures++ }
+        wrapped.setMessageHandler("native") { _, reply -> reply.reply(codec.encodeSuccessEnvelope(ByteArray(5000) { 7 })) }
+        assertNull(codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("revealQuantumSafeAddress",
+            mapOf("version" to 1, "id" to "a".repeat(64), "operation" to "1".repeat(64)))))))
+        assertEquals(1, failures)
+        val extra = assertThrows(FlutterException::class.java) {
+            codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("revealQuantumSafeAddress",
+                (1..8).associate { "k$it" to it }))))
+        }
+        assertEquals("invalid_argument", extra.code)
+    }
+
+    @Test fun quantumStorageAccountQrIsABoundedCredentialStartWhoseDisplayIsReadSeparately() {
+        assertTrue("revealQuantumSafeAccount" in CredentialWorkMessenger.starts)
+        val messenger = Messenger()
+        var failures = 0
+        val wrapped = CredentialWorkMessenger(messenger) { failures++ }
+        wrapped.setMessageHandler("native") { _, reply -> reply.reply(codec.encodeSuccessEnvelope(ByteArray(5000) { 7 })) }
+        assertNull(codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("revealQuantumSafeAccount",
+            mapOf("version" to 1, "id" to "a".repeat(64), "operation" to "1".repeat(64)))))))
+        assertEquals(1, failures)
+        val extra = assertThrows(FlutterException::class.java) {
+            codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("revealQuantumSafeAccount",
+                (1..8).associate { "k$it" to it }))))
+        }
+        assertEquals("invalid_argument", extra.code)
+    }
 }

@@ -822,3 +822,47 @@ fn synthetic_not_production_voting_nu7_dispatch_requires_snapshot_pczt_policy_tr
         );
     }
 }
+
+#[test]
+fn synthetic_nu8_governance_follows_the_snapshot_height() {
+    use vault_core::governance::GovernanceValidationError;
+    use vault_protocol::NetworkId;
+
+    const ERAS: [SupportedConsensusBranch; 2] =
+        [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8];
+    // Mainnet has no NU8 height, so no snapshot there selects NU8.
+    for (fixture, network, nu8) in [
+        (&FIXTURES[0], NetworkId::Mainnet, None),
+        (&FIXTURES[4], NetworkId::Testnet, Some(4_726_000u32)),
+    ] {
+        let account = account(fixture);
+        for height in [4_725_999, 4_726_000, 5_500_000] {
+            let snapshot_branch = match nu8 {
+                Some(activation) if height >= activation => SupportedConsensusBranch::Nu8,
+                _ => SupportedConsensusBranch::Nu7,
+            };
+            for pczt_branch in ERAS {
+                for policy_branch in ERAS {
+                    let raw =
+                        synthetic_branch_snapshot_pczt(fixture, u32::from(pczt_branch), height);
+                    let result = validate_delegation(
+                        &account,
+                        SpendPolicy::provisional_exact(network, policy_branch),
+                        &request(&account, raw),
+                    );
+                    let case = format!(
+                        "{network:?} {height} pczt={pczt_branch:?} policy={policy_branch:?}"
+                    );
+                    if pczt_branch == snapshot_branch && policy_branch == snapshot_branch {
+                        assert!(result.is_ok(), "{case}");
+                    } else {
+                        assert!(
+                            matches!(result, Err(GovernanceValidationError::Snapshot)),
+                            "{case}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

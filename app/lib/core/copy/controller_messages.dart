@@ -31,6 +31,7 @@ enum ControllerMessageCode {
   requestAccountMismatch,
   requestMixedPurpose,
   requestSigningFailed,
+  quantumStorageNotOwned,
   unsupportedRequest,
   unsupportedRequestVersion,
   roundContinuationUnavailable,
@@ -39,6 +40,7 @@ enum ControllerMessageCode {
   orchardInflow,
   saplingNewFunds,
   consensusBranchExpiry,
+  expiryOutOfRange,
   cameraAccessRetry,
   unconfirmedSigningResponse,
   unconfirmedVotingSignature,
@@ -71,6 +73,7 @@ enum ControllerMessageCode {
   experimentalSettingUnchecked,
   experimentalSettingSaveFailed,
   oneTimeAddressVerificationDisabled,
+  pqTransparentSigningDisabled,
   connectionSettingsOpenFailed,
   applicationSettingsOpenFailed,
 }

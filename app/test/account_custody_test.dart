@@ -148,7 +148,15 @@ void main() {
       var enabled = false;
       final methods = <String>[];
       final summaryMethods = <String>[];
+      final quantumSafeReads = <String>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
+        // On Testnet the page reads the Quantum-Safe setting, which decides
+        // whether it also offers Quantum storage keys.
+        if (call.method == 'pqTransparentSigningRead') {
+          expect(call.arguments, {'version': 1});
+          quantumSafeReads.add(call.method);
+          return {'version': 1, 'enabled': false};
+        }
         if (call.method == 'walletSelectionSession') {
           expect(call.arguments, {'version': 1});
           summaryMethods.add(call.method);
@@ -226,6 +234,7 @@ void main() {
         'oneTimeAddressVerificationSet',
         'oneTimeAddressVerificationSet',
       ]);
+      expect(quantumSafeReads, hasLength(kSignerNetwork == 'testnet' ? 3 : 0));
     },
   );
 

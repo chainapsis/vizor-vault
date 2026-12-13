@@ -105,7 +105,16 @@ internal class VaultPresentationStorageException : Exception()
 
 internal enum class PresentationCommitDurability { CONFIRMED, UNCERTAIN }
 
-internal enum class OneTimeAddressVerificationStoreFaultPoint {
+/** On-disk identity of one experimental ON/OFF setting. Each owns its value and pending files. */
+internal enum class ExperimentalPreference(val fileName: String, magic: String, pending: String) {
+    ONE_TIME_ADDRESS_VERIFICATION("one-time-address-verification", "VZOTAV1", "VZOTAVP1"),
+    PQ_TRANSPARENT_SIGNING("pq-transparent-signing", "VZPQSG1", "VZPQSGP1");
+
+    val magic = magic.toByteArray(StandardCharsets.US_ASCII)
+    val pending = pending.toByteArray(StandardCharsets.US_ASCII)
+}
+
+internal enum class ExperimentalPreferenceFaultPoint {
     BEFORE_PENDING_RENAME,
     BEFORE_PENDING_DIRECTORY_SYNC,
     BEFORE_VALUE_RENAME,
@@ -127,16 +136,16 @@ internal object VaultSetupMonth {
     }
 }
 
-/** App-wide presentation and address-verification policies, independent of wallet metadata. */
+/** App-wide presentation and experimental policies, independent of wallet metadata. */
 internal class AndroidVaultPresentationStore(
     private val directory: Path,
-    private val oneTimeAddressVerificationFault: (OneTimeAddressVerificationStoreFaultPoint) -> Unit = {},
+    private val experimentalFault: (ExperimentalPreferenceFaultPoint) -> Unit = {},
     private val deleteIfExists: (Path) -> Boolean = Files::deleteIfExists,
 ) {
     private val autoLockPath = directory.resolve("auto-lock.v1")
-    private val oneTimeAddressVerificationPath = directory.resolve("one-time-address-verification")
-    private val oneTimeAddressVerificationPendingPath =
-        directory.resolve("one-time-address-verification.pending")
+    private fun valuePath(preference: ExperimentalPreference) = directory.resolve(preference.fileName)
+    private fun pendingPath(preference: ExperimentalPreference) =
+        directory.resolve("${preference.fileName}.pending")
 
     @Synchronized fun readAutoLockDelay(): Int {
         try {
@@ -169,93 +178,65 @@ internal class AndroidVaultPresentationStore(
     }
 
     @Synchronized
-    fun readOneTimeAddressVerification(): Boolean {
-        if (hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
-        val bytes = readOneTimeAddressVerificationBytes() ?: return false
-        return try { OneTimeAddressVerificationCodec.decode(bytes) }
+    fun readExperimental(preference: ExperimentalPreference): Boolean {
+        if (hasExperimentalPending(preference)) throw VaultPresentationStorageException()
+        val bytes = readExperimentalBytes(preference) ?: return false
+        return try { ExperimentalPreferenceCodec.decode(preference.magic, bytes) }
         finally { bytes.fill(0) }
     }
 
     @Synchronized
-    fun beginOneTimeAddressVerificationMutation() {
+    fun beginExperimentalMutation(preference: ExperimentalPreference) {
         // An explicit retry may replace the same canonical pending marker.
-        hasOneTimeAddressVerificationPending()
+        hasExperimentalPending(preference)
         writeAtomically(
-            oneTimeAddressVerificationPendingPath,
-            ONE_TIME_ADDRESS_VERIFICATION_PENDING.copyOf(),
-            beforeRename = {
-                oneTimeAddressVerificationFault(
-                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_RENAME,
-                )
-            },
-            beforeDirectorySync = {
-                oneTimeAddressVerificationFault(
-                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_DIRECTORY_SYNC,
-                )
-            },
+            pendingPath(preference),
+            preference.pending.copyOf(),
+            beforeRename = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_PENDING_RENAME) },
+            beforeDirectorySync = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_PENDING_DIRECTORY_SYNC) },
         )
     }
 
     @Synchronized
-    fun writeOneTimeAddressVerification(enabled: Boolean): Boolean {
-        if (!hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
-        readOneTimeAddressVerificationBytes()?.fill(0)
+    fun writeExperimental(preference: ExperimentalPreference, enabled: Boolean): Boolean {
+        if (!hasExperimentalPending(preference)) throw VaultPresentationStorageException()
+        readExperimentalBytes(preference)?.fill(0)
         writeAtomically(
-            oneTimeAddressVerificationPath,
-            OneTimeAddressVerificationCodec.encode(enabled),
-            beforeRename = {
-                oneTimeAddressVerificationFault(
-                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_VALUE_RENAME,
-                )
-            },
-            beforeDirectorySync = {
-                oneTimeAddressVerificationFault(
-                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_VALUE_DIRECTORY_SYNC,
-                )
-            },
+            valuePath(preference),
+            ExperimentalPreferenceCodec.encode(preference.magic, enabled),
+            beforeRename = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_VALUE_RENAME) },
+            beforeDirectorySync = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_VALUE_DIRECTORY_SYNC) },
         )
         return enabled
     }
 
     @Synchronized
-    fun commitOneTimeAddressVerificationMutation(): PresentationCommitDurability {
-        if (!hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
+    fun commitExperimentalMutation(preference: ExperimentalPreference): PresentationCommitDurability {
+        if (!hasExperimentalPending(preference)) throw VaultPresentationStorageException()
         var unlinked = false
         return try {
-            oneTimeAddressVerificationFault(
-                OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_UNLINK,
-            )
-            if (!deleteIfExists(oneTimeAddressVerificationPendingPath)) {
+            experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_PENDING_UNLINK)
+            if (!deleteIfExists(pendingPath(preference))) {
                 throw VaultPresentationStorageException()
             }
             unlinked = true
-            oneTimeAddressVerificationFault(
-                OneTimeAddressVerificationStoreFaultPoint.AFTER_PENDING_UNLINK,
-            )
-            oneTimeAddressVerificationFault(
-                OneTimeAddressVerificationStoreFaultPoint.BEFORE_COMMIT_DIRECTORY_SYNC,
-            )
+            experimentalFault(ExperimentalPreferenceFaultPoint.AFTER_PENDING_UNLINK)
+            experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_COMMIT_DIRECTORY_SYNC)
             syncDirectory()
             PresentationCommitDurability.CONFIRMED
         } catch (_: Exception) {
-            if (unlinked || pendingMarkerIsAbsent()) PresentationCommitDurability.UNCERTAIN
+            if (unlinked || pendingMarkerIsAbsent(preference)) PresentationCommitDurability.UNCERTAIN
             else throw VaultPresentationStorageException()
         }
     }
 
-    private fun readOneTimeAddressVerificationBytes(): ByteArray? =
-        readExactPresentationRecord(
-            oneTimeAddressVerificationPath,
-            OneTimeAddressVerificationCodec.BYTES,
-        )
+    private fun readExperimentalBytes(preference: ExperimentalPreference): ByteArray? =
+        readExactPresentationRecord(valuePath(preference), preference.magic.size + 1)
 
-    private fun hasOneTimeAddressVerificationPending(): Boolean {
-        val bytes = readExactPresentationRecord(
-            oneTimeAddressVerificationPendingPath,
-            ONE_TIME_ADDRESS_VERIFICATION_PENDING.size,
-        ) ?: return false
+    private fun hasExperimentalPending(preference: ExperimentalPreference): Boolean {
+        val bytes = readExactPresentationRecord(pendingPath(preference), preference.pending.size) ?: return false
         return try {
-            if (!bytes.contentEquals(ONE_TIME_ADDRESS_VERIFICATION_PENDING)) {
+            if (!bytes.contentEquals(preference.pending)) {
                 throw VaultPresentationStorageException()
             }
             true
@@ -264,8 +245,8 @@ internal class AndroidVaultPresentationStore(
         }
     }
 
-    private fun pendingMarkerIsAbsent(): Boolean = try {
-        !hasOneTimeAddressVerificationPending()
+    private fun pendingMarkerIsAbsent(preference: ExperimentalPreference): Boolean = try {
+        !hasExperimentalPending(preference)
     } catch (_: VaultPresentationStorageException) {
         false
     }
@@ -357,19 +338,12 @@ internal class AndroidVaultPresentationStore(
         java.nio.channels.FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
     }
 
-    private companion object {
-        val ONE_TIME_ADDRESS_VERIFICATION_PENDING =
-            "VZOTAVP1".toByteArray(StandardCharsets.US_ASCII)
-    }
+    private object ExperimentalPreferenceCodec {
+        fun encode(magic: ByteArray, enabled: Boolean): ByteArray =
+            magic + if (enabled) 1.toByte() else 0.toByte()
 
-    private object OneTimeAddressVerificationCodec {
-        private val magic = "VZOTAV1".toByteArray(StandardCharsets.US_ASCII)
-        const val BYTES = 8
-
-        fun encode(enabled: Boolean): ByteArray = magic + if (enabled) 1.toByte() else 0.toByte()
-
-        fun decode(bytes: ByteArray): Boolean {
-            if (bytes.size != BYTES || !bytes.copyOfRange(0, magic.size).contentEquals(magic)) {
+        fun decode(magic: ByteArray, bytes: ByteArray): Boolean {
+            if (bytes.size != magic.size + 1 || !bytes.copyOfRange(0, magic.size).contentEquals(magic)) {
                 throw VaultPresentationStorageException()
             }
             return when (bytes.last()) {

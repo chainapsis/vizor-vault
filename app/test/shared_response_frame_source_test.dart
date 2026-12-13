@@ -132,31 +132,36 @@ void main() {
   );
 
   test(
-    'repair frames follow every cycle and only the first has them',
+    'the first cycle continues after every cycle and only it has repair frames',
     () async {
-      for (final (hasCoarser, slots) in [
-        (false, [2, 3]),
-        (true, [14, 15]),
+      // Two frames, then the repair tail that the cycles leave of one
+      // receiver's 256 unique fragments.
+      for (final (hasCoarser, repairFrames, tailSlot) in [
+        (false, 508, 2),
+        (true, 484, 14),
       ]) {
         coarse = hasCoarser;
         requestedSlots.clear();
         final primary = await source();
-        expect(primary.hasRepairFrames, isTrue);
-        for (final index in [0, 1]) {
-          (await primary.load(index, repair: true)).close();
+        expect(primary.repairFrameCount, repairFrames);
+        for (final position in [2, 3, 1 + repairFrames]) {
+          (await primary.load(position)).close();
         }
-        expect(requestedSlots, slots);
-        if (!hasCoarser) {
-          primary.close();
-          continue;
-        }
-        final medium = primary.advanceDensity()!;
-        expect(medium.hasRepairFrames, isFalse);
+        expect(requestedSlots, [
+          tailSlot,
+          tailSlot + 1,
+          tailSlot + repairFrames - 1,
+        ]);
         await expectLater(
-          medium.load(0, repair: true),
+          primary.load(2 + repairFrames),
           throwsA(isA<NativeFailure>()),
         );
-        expect(requestedSlots, slots);
+        if (!hasCoarser) continue;
+        requestedSlots.clear();
+        final medium = (await source()).advanceDensity()!;
+        expect(medium.repairFrameCount, 0);
+        await expectLater(medium.load(4), throwsA(isA<NativeFailure>()));
+        expect(requestedSlots, isEmpty);
       }
     },
   );
@@ -236,7 +241,9 @@ void main() {
 
   test('bounds indexes and prevents overlapping frame calls', () async {
     final response = await source();
-    await expectLater(response.load(2), throwsA(isA<NativeFailure>()));
+    for (final position in [-1, 2 + response.repairFrameCount]) {
+      await expectLater(response.load(position), throwsA(isA<NativeFailure>()));
+    }
     expect(frameCalls, 0);
     heldFrame = Completer<Object?>();
     final pending = response.load(0);

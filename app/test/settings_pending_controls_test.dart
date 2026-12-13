@@ -476,6 +476,8 @@ void main() {
                 return {'version': 1, 'session': '0100000000000000'};
               case 'oneTimeAddressVerificationRead':
                 return {'version': 1, 'enabled': false};
+              case 'pqTransparentSigningRead':
+                return {'version': 1, 'enabled': false};
               case 'oneTimeAddressVerificationSet':
                 mutations++;
                 return reply.future;
