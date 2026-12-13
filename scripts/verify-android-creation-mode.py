@@ -41,7 +41,7 @@ def digest(path: Path) -> str:
 def source_identity() -> dict[str, str]:
     listing = run([
         "git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
-        "app/android", "app/lib", "app/assets", "crates", "fixtures/native-vault",
+        "app/android", "app/lib", "app/assets", "crates", "third_party", "fixtures/native-vault",
         "app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
         "app/pubspec.yaml", "app/pubspec.lock",
         "scripts/verify-android-creation-mode.py",

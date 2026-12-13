@@ -44,10 +44,13 @@ const credentialAdmissionCodes = {
   'vault_orchard_inflow',
   'vault_sapling_new_funds',
   'vault_one_time_address_verification_disabled',
+  'vault_pq_transparent_signing_disabled',
   'vault_consensus_branch_expiry',
+  'vault_expiry_out_of_range',
   'unsupported_request',
   'unsupported_version',
   'one_time_address_verification_disabled',
+  'pq_transparent_signing_disabled',
 };
 
 // StandardMessageCodec strings and flat diagnostic maps only. No provider

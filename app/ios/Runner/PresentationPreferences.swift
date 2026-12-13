@@ -99,8 +99,22 @@ final class IOSAutoLockController {
   }
 }
 
-enum IOSOneTimeAddressVerificationCommitDurability: Equatable { case confirmed, uncertain }
-enum IOSOneTimeAddressVerificationStoreFaultPoint: Equatable {
+/// Identity of one experimental ON/OFF setting. Each owns its value and pending files.
+struct IOSExperimentalPreference {
+  let fileName: String
+  let pending: Data
+  let unavailableCode: String
+
+  static let oneTimeAddressVerification = IOSExperimentalPreference(
+    fileName: "one-time-address-verification", pending: Data("VZOTPND1".utf8),
+    unavailableCode: "one_time_address_verification_setting_unavailable")
+  static let pqTransparentSigning = IOSExperimentalPreference(
+    fileName: "pq-transparent-signing", pending: Data("VZPQPND1".utf8),
+    unavailableCode: "pq_transparent_signing_setting_unavailable")
+}
+
+enum IOSExperimentalCommitDurability: Equatable { case confirmed, uncertain }
+enum IOSExperimentalStoreFaultPoint: Equatable {
   case beforePendingWrite, afterPendingRename, afterValueRename
   case beforeCommitUnlink, beforeCommitDirectorySync
 }
@@ -139,25 +153,25 @@ enum IOSVaultAvatar: String, CaseIterable {
 }
 
 /// App-wide presentation preferences that contain no wallet identity or name.
-final class IOSVaultPresentationStore: IOSOneTimeAddressVerificationPreferenceStoring {
+final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
   private let directory: URL
   private let themeAfterRename: () throws -> Void
-  private let oneTimeFault: (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void
-  private var autoLockURL: URL { directory.appendingPathComponent("auto-lock.v1") }
+  private let experimentalFault: (IOSExperimentalStoreFaultPoint) throws -> Void
   private var appThemeURL: URL { directory.appendingPathComponent("app-theme.v1") }
-  private var oneTimeAddressVerificationURL: URL {
-    directory.appendingPathComponent("one-time-address-verification.v1")
+  private var autoLockURL: URL { directory.appendingPathComponent("auto-lock.v1") }
+  private func valueURL(_ preference: IOSExperimentalPreference) -> URL {
+    directory.appendingPathComponent("\(preference.fileName).v1")
   }
-
-  private var oneTimePendingURL: URL { directory.appendingPathComponent("one-time-address-verification.pending") }
-  private static let oneTimePending = Data("VZOTPND1".utf8)
+  private func pendingURL(_ preference: IOSExperimentalPreference) -> URL {
+    directory.appendingPathComponent("\(preference.fileName).pending")
+  }
 
   init(directory: URL,
        themeAfterRename: @escaping () throws -> Void = {},
-       oneTimeFault: @escaping (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void = { _ in }) {
+       experimentalFault: @escaping (IOSExperimentalStoreFaultPoint) throws -> Void = { _ in }) {
     self.directory = directory
     self.themeAfterRename = themeAfterRename
-    self.oneTimeFault = oneTimeFault
+    self.experimentalFault = experimentalFault
   }
 
   func readAutoLockDelay() throws -> Int {
@@ -198,52 +212,52 @@ final class IOSVaultPresentationStore: IOSOneTimeAddressVerificationPreferenceSt
     guard try readAppTheme() == theme else { throw IOSPresentationFailure.storage }
   }
 
-  func readOneTimeAddressVerification() throws -> Bool {
+  func readExperimental(_ preference: IOSExperimentalPreference) throws -> Bool {
     var info = stat()
     if lstat(directory.path, &info) != 0 {
       if errno == ENOENT { return false }
       throw IOSPresentationFailure.storage
     }
     try validateDirectory()
-    if try read(oneTimePendingURL, maximum: Self.oneTimePending.count) != nil {
+    if try read(pendingURL(preference), maximum: preference.pending.count) != nil {
       throw IOSPresentationFailure.unavailable
     }
-    return try readOneTimeAddressVerificationValue()
+    return try readExperimentalValue(preference)
   }
 
-  private func readOneTimeAddressVerificationValue() throws -> Bool {
-    guard let bytes = try read(oneTimeAddressVerificationURL, maximum: 2) else { return false }
+  private func readExperimentalValue(_ preference: IOSExperimentalPreference) throws -> Bool {
+    guard let bytes = try read(valueURL(preference), maximum: 2) else { return false }
     guard bytes.count == 2, bytes[0] == 1, bytes[1] <= 1 else {
       throw IOSPresentationFailure.storage
     }
     return bytes[1] == 1
   }
 
-  func beginOneTimeAddressVerificationMutation() throws {
-    try oneTimeFault(.beforePendingWrite)
-    try write(oneTimePendingURL, bytes: Self.oneTimePending,
-              afterRename: { try self.oneTimeFault(.afterPendingRename) })
+  func beginExperimentalMutation(_ preference: IOSExperimentalPreference) throws {
+    try experimentalFault(.beforePendingWrite)
+    try write(pendingURL(preference), bytes: preference.pending,
+              afterRename: { try self.experimentalFault(.afterPendingRename) })
   }
 
-  func writeOneTimeAddressVerification(_ enabled: Bool) throws {
-    guard try read(oneTimePendingURL, maximum: Self.oneTimePending.count) == Self.oneTimePending else {
+  func writeExperimental(_ preference: IOSExperimentalPreference, enabled: Bool) throws {
+    guard try read(pendingURL(preference), maximum: preference.pending.count) == preference.pending else {
       throw IOSPresentationFailure.storage
     }
-    try write(oneTimeAddressVerificationURL, bytes: Data([1, enabled ? 1 : 0]),
-              afterRename: { try self.oneTimeFault(.afterValueRename) })
-    guard try readOneTimeAddressVerificationValue() == enabled else { throw IOSPresentationFailure.storage }
+    try write(valueURL(preference), bytes: Data([1, enabled ? 1 : 0]),
+              afterRename: { try self.experimentalFault(.afterValueRename) })
+    guard try readExperimentalValue(preference) == enabled else { throw IOSPresentationFailure.storage }
   }
 
-  func commitOneTimeAddressVerificationMutation() throws -> IOSOneTimeAddressVerificationCommitDurability {
-    guard try read(oneTimePendingURL, maximum: Self.oneTimePending.count) == Self.oneTimePending else {
+  func commitExperimentalMutation(_ preference: IOSExperimentalPreference) throws -> IOSExperimentalCommitDurability {
+    guard try read(pendingURL(preference), maximum: preference.pending.count) == preference.pending else {
       throw IOSPresentationFailure.storage
     }
-    try oneTimeFault(.beforeCommitUnlink)
-    guard unlink(oneTimePendingURL.path) == 0 else { throw IOSPresentationFailure.storage }
+    try experimentalFault(.beforeCommitUnlink)
+    guard unlink(pendingURL(preference).path) == 0 else { throw IOSPresentationFailure.storage }
     // Unlink is the commit point. A later fsync error may restore PENDING on
     // reboot (safe OFF), but must not falsely acknowledge failed/current OFF.
     do {
-      try oneTimeFault(.beforeCommitDirectorySync)
+      try experimentalFault(.beforeCommitDirectorySync)
       try syncDirectory()
       return .confirmed
     } catch { return .uncertain }
@@ -506,62 +520,72 @@ final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
   }
 }
 
-protocol IOSOneTimeAddressVerificationPreferenceStoring {
-  func readOneTimeAddressVerification() throws -> Bool
-  func beginOneTimeAddressVerificationMutation() throws
-  func writeOneTimeAddressVerification(_ enabled: Bool) throws
-  func commitOneTimeAddressVerificationMutation() throws -> IOSOneTimeAddressVerificationCommitDurability
+protocol IOSExperimentalPreferenceStoring {
+  func readExperimental(_ preference: IOSExperimentalPreference) throws -> Bool
+  func beginExperimentalMutation(_ preference: IOSExperimentalPreference) throws
+  func writeExperimental(_ preference: IOSExperimentalPreference, enabled: Bool) throws
+  func commitExperimentalMutation(_ preference: IOSExperimentalPreference) throws -> IOSExperimentalCommitDurability
 }
 
-/// The bridge holds its admission barrier across bootstrap and each write.
+/// The bridge holds its admission barrier across bootstrap, each read and each write.
 /// A setting fault is local to this optional feature, never custody admission.
-final class IOSOneTimeAddressVerificationSettings {
-  private let store: IOSOneTimeAddressVerificationPreferenceStoring
+/// Same states as Android's `ExperimentalSettings`: a refused publication is not
+/// latched, and a refused OFF after a failed change is published again first.
+final class IOSExperimentalSettings {
+  private let store: IOSExperimentalPreferenceStoring
+  let preference: IOSExperimentalPreference
   private let publish: (Bool) -> UInt32
-  private var cached: Result<Bool, IOSPresentationFailure>?
-  var isInitialized: Bool { cached != nil }
+  private var initialized = false
+  private var acknowledged = false
+  private var unavailable = false
+  var isInitialized: Bool { initialized }
 
-  init(store: IOSOneTimeAddressVerificationPreferenceStoring, publish: @escaping (Bool) -> UInt32) {
-    self.store = store; self.publish = publish
+  init(store: IOSExperimentalPreferenceStoring, preference: IOSExperimentalPreference,
+       publish: @escaping (Bool) -> UInt32) {
+    self.store = store; self.preference = preference; self.publish = publish
+  }
+
+  @discardableResult
+  func bootstrap() -> Bool {
+    if unavailable {
+      if !initialized { initialized = publish(false) == 0 }
+      return initialized
+    }
+    if initialized { return true }
+    var failed = false
+    let enabled: Bool
+    do { enabled = try store.readExperimental(preference) } catch { failed = true; enabled = false }
+    guard publish(enabled) == 0 else { return false }
+    acknowledged = enabled; unavailable = failed; initialized = true
+    return true
   }
 
   func read() -> Result<Bool, IOSPresentationFailure> {
-    if let cached { return cached }
-    guard publish(false) == 0 else { return remember(.failure(.unavailable)) }
-    do {
-      let enabled = try store.readOneTimeAddressVerification()
-      if enabled, publish(true) != 0 { throw IOSPresentationFailure.unavailable }
-      return remember(.success(enabled))
-    } catch {
-      _ = publish(false)
-      return remember(.failure(.unavailable))
-    }
+    guard bootstrap() else { return .failure(.busy) }
+    return unavailable ? .failure(.unavailable) : .success(acknowledged)
   }
 
   func set(_ enabled: Bool) -> Result<Bool, IOSPresentationFailure> {
-    _ = read()
+    guard bootstrap() else { return .failure(.busy) }
     // Revoke first: an uncertain write or failed ON publication cannot retain ON.
     let admission = publish(false)
     guard admission == 0 else {
       return .failure(admission == 4 ? .busy : .unavailable)
     }
+    acknowledged = false; unavailable = true
     do {
-      try store.beginOneTimeAddressVerificationMutation()
-      try store.writeOneTimeAddressVerification(enabled)
+      try store.beginExperimentalMutation(preference)
+      try store.writeExperimental(preference, enabled: enabled)
       if enabled, publish(true) != 0 { throw IOSPresentationFailure.unavailable }
-      _ = try store.commitOneTimeAddressVerificationMutation()
-      return remember(.success(enabled))
+      _ = try store.commitExperimentalMutation(preference)
+      acknowledged = enabled; unavailable = false
+      return .success(enabled)
     } catch {
-      _ = publish(false)
       // PENDING remains durable across a failed value/publication/commit. It
       // blocks ON bootstrap even if the canonical value was already renamed.
-      return remember(.failure(.unavailable))
+      initialized = publish(false) == 0
+      return .failure(.unavailable)
     }
-  }
-
-  private func remember(_ value: Result<Bool, IOSPresentationFailure>) -> Result<Bool, IOSPresentationFailure> {
-    cached = value
-    return value
   }
 }
 
@@ -578,7 +602,7 @@ enum IOSPresentationRequest {
           isVersionOne(source["version"]) else { return false }
     return true
   }
-  static func oneTimeAddressVerificationSet(_ value: Any?) -> Bool? {
+  static func experimentalSet(_ value: Any?) -> Bool? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "enabled"],
           isVersionOne(source["version"]) else { return nil }
     return strictBoolean(source["enabled"])

@@ -227,7 +227,7 @@ def verify_evidence(value):
 def source_identity():
     paths = run([
         "git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
-        "app/android", "app/lib", "app/assets", "crates",
+        "app/android", "app/lib", "app/assets", "crates", "third_party",
         "app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml",
         "app/pubspec.lock", "scripts/verify-android-source-parts.py",
         "scripts/read-fixture-network.py", "scripts/build-mobile-native.sh", "scripts/inspect-android-artifact.py",

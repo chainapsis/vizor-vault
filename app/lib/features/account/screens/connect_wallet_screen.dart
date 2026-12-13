@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_controller.dart';
 import '../../../core/copy/app_copy.dart';
+import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/badge_note.dart';
 import '../../../core/design/widgets/balanced_text.dart';
+import '../../../core/design/widgets/review_parts.dart' show DetailsLink;
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
@@ -22,12 +26,34 @@ class ConnectWalletPage extends StatelessWidget {
     final disclosureInScroll =
         MediaQuery.textScalerOf(context).scale(16) > 20 ||
         MediaQuery.sizeOf(context).height < 700;
+    // With Quantum-Safe signing on Testnet, the account QR may also carry the
+    // Quantum storage keys; shielded only stays one tap away.
+    final split = controller.accountQuantumStorageAvailable;
+    final enabled =
+        !controller.busy &&
+        controller.hasLockedVault &&
+        controller.hasViewingContext;
+    Future<void> reveal({required bool quantumStorage}) async {
+      controller.acknowledgeAccount(true);
+      await controller.revealAccount(quantumStorage: quantumStorage);
+    }
+
     final disclosure = Padding(
       padding: const EdgeInsets.only(bottom: VaultSpace.sm),
       child: BadgeNote(
         icon: VaultIcons.shield,
         balanceText: controller.accountMessage == null,
         text: "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
+      ),
+    );
+    final publicNote = Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        ScreenCopy.quantumStoragePublic,
+        textAlign: TextAlign.center,
+        style: context.type.footnote.copyWith(
+          color: context.colors.inkSecondary,
+        ),
       ),
     );
     final message = controller.accountMessage;
@@ -70,24 +96,28 @@ class ConnectWalletPage extends StatelessWidget {
           if (disclosureInScroll) ...[
             const SizedBox(height: VaultSpace.lg),
             disclosure,
+            if (split) publicNote,
           ],
         ],
         actions: [
           if (!disclosureInScroll) disclosure,
           if (!disclosureInScroll && notice != null) notice,
+          if (split && !disclosureInScroll) publicNote,
           VaultButton(
-            label: 'Show account QR',
+            label: split
+                ? ScreenCopy.showQrWithQuantumStorage
+                : 'Show account QR',
             identifier: VaultSemanticIds.accountExportApprove,
-            onPressed:
-                controller.busy ||
-                    !controller.hasLockedVault ||
-                    !controller.hasViewingContext
-                ? null
-                : () async {
-                    controller.acknowledgeAccount(true);
-                    await controller.revealAccount();
-                  },
+            onPressed: enabled ? () => reveal(quantumStorage: split) : null,
           ),
+          if (split)
+            DetailsLink(
+              label: ScreenCopy.shieldedOnlyInstead,
+              identifier: VaultSemanticIds.accountExportShieldedOnly,
+              onPressed: () {
+                if (enabled) unawaited(reveal(quantumStorage: false));
+              },
+            ),
         ],
       ),
     );

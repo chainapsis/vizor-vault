@@ -58,6 +58,9 @@ void main() {
           if (call.method == 'oneTimeAddressVerificationRead') {
             return {'version': 1, 'enabled': false};
           }
+          if (call.method == 'pqTransparentSigningRead') {
+            return {'version': 1, 'enabled': false};
+          }
           if (call.method == 'walletSelectionSession') {
             return {'version': 1, 'session': '0100000000000000'};
           }

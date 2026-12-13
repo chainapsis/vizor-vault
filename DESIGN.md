@@ -129,8 +129,8 @@ Primary actions use the primary fill and on-primary ink. On press, use the
 crimson fill and on-primary-pressed ink. Accent highlights guidance such as
 the secret passphrase protection badge. Pair status colors with an icon or
 explicit status text. Use the dedicated danger role for PIN errors, wait
-states and vault removal. Draw QR modules in black on a white plate in either
-theme.
+states and vault removal. Draw QR modules in black on a light plate: white in
+light mode and #EBEBEB in dark mode, so the plate doesn't glare on a dark page.
 
 ## Themes
 
@@ -205,6 +205,8 @@ The spacing scale follows an 8-point grid with a 4-point half step and 24-point
 page insets. Measurements use logical points or density-independent units.
 Keep content inside system safe areas. The shared step scaffold centres the
 heading and places its action in a 52-point top bar with a leading control.
+A page may put one secondary action at the end of that bar as a round icon
+button matching Close, with the action's name as its accessible label.
 Setup progress occupies the centre of that bar when present. Without progress,
 a hero or a custom body, place the title there in 17/22 semibold system type
 and omit the duplicate body title. Allow the bar to grow for large text so
@@ -453,7 +455,14 @@ radius and a 3-point stroke.
   on the decision review, never in Details. A fact and its warning share one
   card child through ReviewFactWithWarning, so no divider separates them.
   Pool signs use the approved shield-Z
-  and dashed-circle-Z geometry. Collection rows place the pool below the amount.
+  and dashed-circle-Z geometry.
+  A Quantum storage (post-quantum, Testnet only) address card is PayeeCard
+  with `quantumSafe`: the Quantum-Safe pool sign beside "Quantum storage" in
+  primary ink, not the transparent warning ink. Its address and amount are still
+  public on chain; the review's info note under the amount says so. The note at
+  the end that Vault checks the address at signing appears only for Quantum
+  storage outputs claimed as this vault's, since signing checks no others.
+  Collection rows place the pool below the amount.
   A multi-recipient transaction uses Review payment and the recipient-count
   caption. Batch Transaction rows open the shared single-payment review with
   that member's immutable facts and native terminal-change warning flag, then
@@ -542,7 +551,7 @@ radius and a 3-point stroke.
   ordinary rows. Remove duplicate summaries and hashes. Error-screen support
   details and all native review/approval facts remain unchanged.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
-  across density changes. Account and response QR use a 327pt white square when space
+  across density changes. Account and response QR use a 327pt square plate when space
   permits, shrinking toward the canonical compact plate on constrained layouts.
   Its reserved row initially shows **Scan not working?** only. That action
   selects the first coarser level once and replaces the row with Previous,
@@ -557,10 +566,12 @@ radius and a 3-point stroke.
   retains the slot without playback controls. Other multipart displays retain
   their visible part and playback controls. Preserve applicable receipt and
   time controls.
-- **My address QR.** Keep the existing order and actions. Size the plate from
-  the room left after the actual address/owner content, capped at 240pt. Retain
-  the 200pt compact limit on narrow or larger-text layouts, the four-module
-  quiet zone, and at least 24pt between Rotate address and Check an address.
+- **My address QR.** Check an address is the round action at the end of the
+  top bar; the dock holds Done. Size the plate from the room left after the
+  actual address/owner content and the Rotate row, capped at 312pt; the
+  Quantum-Safe view keeps the Rotate row's space so both views share one
+  plate size. Retain the 200pt compact limit on narrow or larger-text layouts
+  and the four-module quiet zone.
 
 ### Motion
 
@@ -624,6 +635,35 @@ or authentication callbacks. Do not insert an Opening your wallet page. First My
 entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
+While Quantum-Safe signing is on and the vault is on Testnet, My address shows a
+Shielded | Quantum-Safe switch above the plate. Quantum-Safe closes the shielded
+display and covers the plate with a seal: a dark plate whose fixed hexagon is
+lit from behind by slowly moving light. In light mode the plate is white, the
+light is a lavender glow (about #BFBBE0 at the hexagon's edge) that fades
+before the plate's edge, and the label uses ink. While the seal is still, the
+light-mode glow swings and ripples more than the dark light so its motion still
+shows on white; it calms to the dark motion as the seal opens. Choosing the
+view asks for nothing.
+Tapping the seal asks for the vault's credential, every time the view is
+shown, and a cancelled credential leaves the seal. Once the native display is
+adopted, the light brightens, the hexagon turns 60 degrees and settles, and
+the plate breaks from the centre outward into squares that drift away inside
+the plate over 1.6 s, uncovering the Testnet address of post-quantum key 0; the address text
+then fades in. The QR and address never move. Reduce Motion holds the light
+still and replaces the opening with a 100 ms fade. The owner row reads
+"{wallet} · transparent" beside the Quantum-Safe pool sign, and the view has
+no rotation. The two choices stack when either label cannot fit on one line;
+in a row one thumb slides under them over 160 ms. Switching views moves the
+plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
+curve: the view being left steps back 6% and half fades, drawn without its
+address, as the chosen one comes forward. Reduce Motion switches at once.
+Under the same two conditions, Connect Vizor Wallet's primary action becomes
+**Show QR with Quantum storage**, with one footnote above it that Quantum
+storage payments are public on chain and a **Shielded only instead** details
+link below it for the account QR without keys; otherwise the page is unchanged.
+Each asks for the vault's credential as the account QR does. An account QR
+whose native display reports Quantum storage keys shows Shielded and Quantum
+storage pills above its details; one without keys shows none.
 
 After native unlock succeeds, retain the cleared input presentation for at most
 15 seconds while adopting destination data. Expiry uses the existing failure
@@ -1264,7 +1304,7 @@ design and keep their recovery presentation.
   and address screens. Account QR omits the Mainnet Network row; Testnet keeps
   its warning-colored network fact.
 - Experimental row icons use the existing warning ink: Testnet uses science,
-  One-time address signing uses counter_1.
+  One-time address signing uses counter_1 and Quantum-Safe signing uses shield.
 - Connection gating and its explicit ignore choice follow the
   [connection warning boundary](docs/SECURITY.md#connection-warning). The sheet
   presents observed causes, unavailable checks, recheck and confirmation actions.

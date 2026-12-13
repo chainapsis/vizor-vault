@@ -106,6 +106,7 @@ void main() {
         );
         await expectLater(accounts.revealReceiveAddress(id), changed);
         await expectLater(accounts.reveal(id), changed);
+        await expectLater(accounts.revealQuantumSafeAccount(id), changed);
         await expectLater(addresses.start(id), changed);
         await expectLater(addresses.verify(id, id), changed);
         await expectLater(

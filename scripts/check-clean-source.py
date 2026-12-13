@@ -38,6 +38,7 @@ def main():
             ["cargo", "test", "--locked", "-p", "vault-core"],
             ["cargo", "test", "--locked", "-p", "vault-test-host"],
             ["cargo", "test", "--locked", "-p", "vault-store", "--features", "test-authorization"],
+            ["cargo", "test", "--locked", "-p", "vault-pq"],
             ["cargo", "test", "--locked", "-p", "vault-mobile"],
             ["cargo", "build", "--locked", "-p", "vault-mobile"],
             ["cargo", "run", "--locked", "-p", "vault-test-host", "--bin",

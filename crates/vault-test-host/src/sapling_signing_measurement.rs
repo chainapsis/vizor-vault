@@ -225,11 +225,7 @@ fn build_notes_with_version(
 ) -> Result<Pczt> {
     ensure!((1..=64).contains(&spends), "public spend count is 1..64");
     let chained = provided.is_some();
-    let params = if network == NetworkId::Mainnet {
-        Network::MainNetwork
-    } else {
-        Network::TestNetwork
-    };
+    let params = crate::fixture::synthetic_schedule(network);
     let dfvk = zcash_keys::keys::sapling::spending_key(
         &SYNTHETIC_VAULT_SEED,
         params.network_type().coin_type(),
@@ -515,6 +511,9 @@ pub fn measure_capture_for_branch(
         vault_core::SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
         vault_core::SupportedConsensusBranch::Nu7 => {
             crate::fixture::synthetic_nu7_target_height(network)
+        }
+        vault_core::SupportedConsensusBranch::Nu8 => {
+            crate::fixture::synthetic_nu8_target_height(network)
         }
     }?;
     let original = build_notes_with_version(network, spends, destination, None, target, version)?;
@@ -988,6 +987,7 @@ mod tests {
             for branch in [
                 vault_core::SupportedConsensusBranch::Nu6_3,
                 vault_core::SupportedConsensusBranch::Nu7,
+                vault_core::SupportedConsensusBranch::Nu8,
             ] {
                 let target = match branch {
                     vault_core::SupportedConsensusBranch::Nu6_3 => {
@@ -995,6 +995,9 @@ mod tests {
                     }
                     vault_core::SupportedConsensusBranch::Nu7 => {
                         crate::fixture::synthetic_nu7_target_height(network)
+                    }
+                    vault_core::SupportedConsensusBranch::Nu8 => {
+                        crate::fixture::synthetic_nu8_target_height(network)
                     }
                 }
                 .unwrap();
@@ -1033,6 +1036,7 @@ mod tests {
             for branch in [
                 vault_core::SupportedConsensusBranch::Nu6_3,
                 vault_core::SupportedConsensusBranch::Nu7,
+                vault_core::SupportedConsensusBranch::Nu8,
             ] {
                 let target = match branch {
                     vault_core::SupportedConsensusBranch::Nu6_3 => {
@@ -1040,6 +1044,9 @@ mod tests {
                     }
                     vault_core::SupportedConsensusBranch::Nu7 => {
                         crate::fixture::synthetic_nu7_target_height(network)
+                    }
+                    vault_core::SupportedConsensusBranch::Nu8 => {
+                        crate::fixture::synthetic_nu8_target_height(network)
                     }
                 }
                 .unwrap();
@@ -1065,12 +1072,89 @@ mod tests {
         }
     }
 
-    fn mixed_original(network: NetworkId, target: u32, new_sapling_funds: bool) -> Pczt {
-        let params = if network == NetworkId::Mainnet {
-            Network::MainNetwork
-        } else {
-            Network::TestNetwork
+    #[test]
+    fn nu7_and_nu8_sapling_full_signing_proves_extracts_and_exports() {
+        let Some(params) =
+            std::env::var_os("VAULT_NU8_SAPLING_PARAMS").map(std::path::PathBuf::from)
+        else {
+            eprintln!("NU8-SAPLING skipped: VAULT_NU8_SAPLING_PARAMS is unset");
+            return;
         };
+        let mut failures = Vec::new();
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            for (prefix, target) in [
+                (
+                    "nu7",
+                    crate::fixture::synthetic_nu7_target_height(network).unwrap(),
+                ),
+                (
+                    "nu8",
+                    crate::fixture::synthetic_nu8_target_height(network).unwrap(),
+                ),
+            ] {
+                for (name, original) in [
+                    (
+                        "sapling-to-transparent-v5",
+                        build_notes_with_version(
+                            network,
+                            2,
+                            Destination::Transparent,
+                            None,
+                            target,
+                            Some(TxVersion::V5),
+                        )
+                        .unwrap(),
+                    ),
+                    (
+                        "sapling-to-transparent-v6",
+                        build_notes_at_height(network, 2, Destination::Transparent, None, target)
+                            .unwrap(),
+                    ),
+                    (
+                        "sapling-to-external-ironwood-v6",
+                        build_notes_at_height(
+                            network,
+                            2,
+                            Destination::ExternalIronwood,
+                            None,
+                            target,
+                        )
+                        .unwrap(),
+                    ),
+                    (
+                        "mixed-sapling-ironwood-v6",
+                        mixed_original(network, target, false),
+                    ),
+                ] {
+                    let label = format!("{prefix}/{network:?}/{name}");
+                    match crate::nu8_export::sign_prove_extract(network, &original, Some(&params)) {
+                        Ok(signed) => {
+                            eprintln!(
+                                "NU8-SAPLING {label}: ok v{} pools={:?}",
+                                original.global().tx_version(),
+                                signed.signature_pools
+                            );
+                            crate::nu8_export::export_case(
+                                &format!("{prefix}-{name}-{network:?}"),
+                                network,
+                                &original,
+                                &signed,
+                            )
+                            .unwrap();
+                        }
+                        Err(error) => {
+                            eprintln!("NU8-SAPLING {label}: refused {error:#}");
+                            failures.push(format!("{label}: {error:#}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    fn mixed_original(network: NetworkId, target: u32, new_sapling_funds: bool) -> Pczt {
+        let params = crate::fixture::synthetic_schedule(network);
         let coin = params.network_type().coin_type();
         let s = zcash_keys::keys::sapling::spending_key(
             &SYNTHETIC_VAULT_SEED,
@@ -1194,21 +1278,25 @@ mod tests {
     fn mixed_owned_sapling_ironwood_inputs_sign_in_both_supported_eras_without_new_sapling_funding()
     {
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            for nu7 in [false, true] {
-                let target = if nu7 {
-                    crate::fixture::synthetic_nu7_target_height(network).unwrap()
-                } else {
-                    synthetic_nu6_3_target_height(network).unwrap()
-                };
+            for branch in [
+                vault_core::SupportedConsensusBranch::Nu6_3,
+                vault_core::SupportedConsensusBranch::Nu7,
+                vault_core::SupportedConsensusBranch::Nu8,
+            ] {
+                let target = match branch {
+                    vault_core::SupportedConsensusBranch::Nu6_3 => {
+                        synthetic_nu6_3_target_height(network)
+                    }
+                    vault_core::SupportedConsensusBranch::Nu7 => {
+                        crate::fixture::synthetic_nu7_target_height(network)
+                    }
+                    vault_core::SupportedConsensusBranch::Nu8 => {
+                        crate::fixture::synthetic_nu8_target_height(network)
+                    }
+                }
+                .unwrap();
                 let original = mixed_original(network, target, false);
-                assert_eq!(
-                    *original.global().consensus_branch_id(),
-                    u32::from(if nu7 {
-                        zcash_protocol::consensus::BranchId::Nu7
-                    } else {
-                        zcash_protocol::consensus::BranchId::Nu6_3
-                    })
-                );
+                assert_eq!(*original.global().consensus_branch_id(), u32::from(branch));
                 let mut words = [0; 24];
                 words[23] = 102;
                 let export = VaultDraft::restore_for_network(&words, network)
@@ -1228,14 +1316,7 @@ mod tests {
                     vault_core::signing_account::SigningAccountContext::from_account_export(&export)
                         .unwrap()
                         .validate_member(
-                            SpendPolicy::provisional_exact(
-                                network,
-                                if nu7 {
-                                    vault_core::SupportedConsensusBranch::Nu7
-                                } else {
-                                    vault_core::SupportedConsensusBranch::Nu6_3
-                                },
-                            ),
+                            SpendPolicy::provisional_exact(network, branch),
                             &request,
                             vault_core::spend::SpendScope::Single,
                         )
@@ -1289,11 +1370,15 @@ mod tests {
             for branch in [
                 SupportedConsensusBranch::Nu6_3,
                 SupportedConsensusBranch::Nu7,
+                SupportedConsensusBranch::Nu8,
             ] {
                 let target = match branch {
                     SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
                     SupportedConsensusBranch::Nu7 => {
                         crate::fixture::synthetic_nu7_target_height(network)
+                    }
+                    SupportedConsensusBranch::Nu8 => {
+                        crate::fixture::synthetic_nu8_target_height(network)
                     }
                 }
                 .unwrap();

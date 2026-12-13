@@ -5,15 +5,20 @@ import 'spend_review.dart';
 
 const _maximumRoundReviewBytes = 256 * 1024;
 const _maximumResponseEnvelopeBytes = 70 * 1024;
+
+/// Frames of a signed round response at its primary density. Native code holds
+/// the same bound.
+const maximumSigningRoundResponseFrames = 40;
 const _maximumMembers = 64;
 const _maximumMoney = 2100000000000000;
 const _maximumRoundNameBytes = 384;
 const _maximumAddressBytes = 128;
 const _votingUnitZat = 12500000;
+const _maximumPqOutputs = 16;
 const _maximumBallots = _maximumMoney ~/ _votingUnitZat;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 
-enum NativeSigningRoundPurpose { payment, votingDelegation }
+enum NativeSigningRoundPurpose { payment, votingDelegation, pqTransparent }
 
 final class NativeSigningRoundPool {
   const NativeSigningRoundPool._({
@@ -120,6 +125,95 @@ final class NativeVotingRoundContent {
   final List<NativeVotingRoundMember> members;
 }
 
+enum NativePqTransparentOutputKind {
+  transparent,
+  quantumSafe,
+
+  /// Returns to a transparent address that native code proved ours.
+  transparentChange,
+
+  /// Becomes a shielded note that native code proved ours.
+  shielded,
+}
+
+/// One output of an experimental post-quantum payment.
+final class NativePqTransparentOutput {
+  const NativePqTransparentOutput._({
+    required this.kind,
+    required this.address,
+    required this.amountZat,
+    required this.claimedChange,
+  });
+  final NativePqTransparentOutputKind kind;
+  final String address;
+  final int amountZat;
+
+  /// The wallet says that this account owns the output. Review cannot prove it;
+  /// signing refuses the whole request if it is false.
+  final bool claimedChange;
+
+  bool get isQuantumSafe => kind == NativePqTransparentOutputKind.quantumSafe;
+
+  bool get isShielded => kind == NativePqTransparentOutputKind.shielded;
+
+  /// Stays in this account: proven, or claimed as above.
+  bool get isOurs =>
+      claimedChange ||
+      isShielded ||
+      kind == NativePqTransparentOutputKind.transparentChange;
+}
+
+/// An experimental post-quantum payment. Native code sees an ordinary payment
+/// round of one member; only this member differs.
+final class NativePqTransparentContent {
+  const NativePqTransparentContent._({
+    required this.isMoveIn,
+    required this.feeZat,
+    required this.feeAboveStandard,
+    required this.changeIndexUnusual,
+    required this.totalLeavingZat,
+    required this.expiryHeight,
+    required this.outputs,
+  });
+
+  /// Spends ordinary transparent coins, and every output stays in this account.
+  final bool isMoveIn;
+  final int feeZat;
+  final bool feeAboveStandard;
+  final bool changeIndexUnusual;
+  final int totalLeavingZat;
+  final int expiryHeight;
+
+  /// Every output, change included.
+  final List<NativePqTransparentOutput> outputs;
+
+  Iterable<NativePqTransparentOutput> get payments =>
+      outputs.where((output) => !output.isOurs);
+
+  /// Pays only this account.
+  bool get isMove => payments.isEmpty;
+
+  /// Spends a post-quantum coin, and some of it leaves post-quantum keys but not
+  /// this account.
+  bool get isMoveOut =>
+      !isMoveIn &&
+      outputs.any((output) => output.isOurs && !output.isQuantumSafe);
+
+  /// Pays only this account, and all that leaves post-quantum keys is shielded.
+  bool get isShielding =>
+      isMove &&
+      isMoveOut &&
+      outputs.every((output) => output.isQuantumSafe || output.isShielded);
+
+  /// What the request pays. When it pays nobody else, what it moves out of
+  /// post-quantum keys, or to them.
+  int get amountZat =>
+      (isMove
+              ? outputs.where((output) => output.isQuantumSafe != isMoveOut)
+              : payments)
+          .fold(0, (sum, output) => sum + output.amountZat);
+}
+
 final class NativeSigningRoundReview {
   factory NativeSigningRoundReview.fromNative(
     Object? value, {
@@ -151,7 +245,10 @@ final class NativeSigningRoundReview {
           map['profile'] != 'signing_round_v1') {
         throw const FormatException();
       }
+      final content = _object(map['content']);
       final purpose = switch (map['purpose']) {
+        'payment' when _isPqTransparent(content) =>
+          NativeSigningRoundPurpose.pqTransparent,
         'payment' => NativeSigningRoundPurpose.payment,
         'voting_delegation' => NativeSigningRoundPurpose.votingDelegation,
         _ => throw const FormatException(),
@@ -191,7 +288,10 @@ final class NativeSigningRoundReview {
         geometry['canonical_bytes'],
         _maximumResponseEnvelopeBytes,
       );
-      final projectedFragments = _uint(geometry['fragment_count'], 32);
+      final projectedFragments = _uint(
+        geometry['fragment_count'],
+        maximumSigningRoundResponseFrames,
+      );
       if (projectedBytes == 0 ||
           projectedFragments == 0 ||
           geometry['max_qr_side'] != null ||
@@ -200,15 +300,20 @@ final class NativeSigningRoundReview {
       }
       final parsed = switch (purpose) {
         NativeSigningRoundPurpose.payment => _payment(
-          _object(map['content']),
+          content,
           firstOrdinal: firstOrdinal,
           endOrdinal: endOrdinal,
         ),
         NativeSigningRoundPurpose.votingDelegation => _voting(
-          _object(map['content']),
+          content,
           firstOrdinal: firstOrdinal,
           endOrdinal: endOrdinal,
         ),
+        NativeSigningRoundPurpose.pqTransparent
+            when roundCount == 1 && firstOrdinal == 0 && endOrdinal == 1 =>
+          _pqTransparent(content),
+        NativeSigningRoundPurpose.pqTransparent =>
+          throw const FormatException(),
       };
       return NativeSigningRoundReview._(
         purpose: purpose,
@@ -225,6 +330,7 @@ final class NativeSigningRoundReview {
         projectedResponseFragments: projectedFragments,
         payment: parsed.payment,
         voting: parsed.voting,
+        pqTransparent: parsed.pqTransparent,
         network: parsed.network,
         accountCommitmentHex: parsed.accountCommitmentHex,
       );
@@ -248,6 +354,7 @@ final class NativeSigningRoundReview {
     required this.projectedResponseFragments,
     required _PaymentContent? payment,
     required this.voting,
+    required this.pqTransparent,
     required this.network,
     required this.accountCommitmentHex,
   }) : _paymentContent = payment;
@@ -265,6 +372,7 @@ final class NativeSigningRoundReview {
   final int projectedResponseFragments;
   final _PaymentContent? _paymentContent;
   final NativeVotingRoundContent? voting;
+  final NativePqTransparentContent? pqTransparent;
   final SpendNetwork network;
   final String accountCommitmentHex;
 
@@ -273,7 +381,8 @@ final class NativeSigningRoundReview {
   int get feeZat => _paymentContent!.feeZat;
   bool get feeAboveStandard => _paymentContent!.feeAboveStandard;
   bool get changeIndexUnusual => _paymentContent!.changeIndexUnusual;
-  int get totalLeavingZat => _paymentContent!.totalLeavingZat;
+  int get totalLeavingZat =>
+      pqTransparent?.totalLeavingZat ?? _paymentContent!.totalLeavingZat;
   List<NativeSigningRoundPool> get pools => _paymentContent!.pools;
   List<NativeSigningRoundMember> get members => _paymentContent!.members;
   List<NativeSigningRoundIntermediate> get intermediates =>
@@ -415,13 +524,15 @@ final class _PaymentContent {
 
 final class _ParsedContent {
   const _ParsedContent({
-    required this.payment,
-    required this.voting,
+    this.payment,
+    this.voting,
+    this.pqTransparent,
     required this.network,
     required this.accountCommitmentHex,
   });
   final _PaymentContent? payment;
   final NativeVotingRoundContent? voting;
+  final NativePqTransparentContent? pqTransparent;
   final SpendNetwork network;
   final String accountCommitmentHex;
 }
@@ -576,7 +687,6 @@ _ParsedContent _payment(
       members: List.unmodifiable(members),
       intermediates: List.unmodifiable(intermediates),
     ),
-    voting: null,
     network: network!,
     accountCommitmentHex: accountCommitment!,
   );
@@ -722,7 +832,6 @@ _ParsedContent _voting(
     throw const FormatException();
   }
   return _ParsedContent(
-    payment: null,
     voting: NativeVotingRoundContent._(
       roundIdHex: roundId,
       roundName: roundName,
@@ -736,6 +845,132 @@ _ParsedContent _voting(
     ),
     network: network!,
     accountCommitmentHex: account!,
+  );
+}
+
+/// Only a post-quantum member names its kind, and only its parser accepts one.
+bool _isPqTransparent(Map<String, dynamic> content) {
+  final members = content['members'];
+  if (members is! List || members.length != 1) return false;
+  final envelope = members.single;
+  final member = envelope is Map ? envelope['review'] : null;
+  return member is Map &&
+      (member['kind'] == 'pq_transparent' || member['kind'] == 'pq_move_in');
+}
+
+_ParsedContent _pqTransparent(Map<String, dynamic> content) {
+  _keys(content, const {
+    'fee_zat',
+    'fee_above_standard',
+    'change_index_unusual',
+    'total_leaving_zat',
+    'pools',
+    'verified_intermediates',
+    'members',
+  });
+  final envelope = _object(_list(content['members'], 1).single);
+  _keys(envelope, const {'global_ordinal', 'change_index_unusual', 'review'});
+  final member = _object(envelope['review']);
+  _keys(member, const {
+    'schema_version',
+    'kind',
+    'network',
+    'account_commitment',
+    'expiry_height',
+    'input_zat',
+    'fee_zat',
+    'fee_above_standard',
+    'change_index_unusual',
+    'inputs',
+    'opaque_zero_outputs',
+    'outputs',
+  });
+  final isMoveIn = member['kind'] == 'pq_move_in';
+  final outputs = <NativePqTransparentOutput>[];
+  for (final value in _list(member['outputs'], _maximumPqOutputs)) {
+    final output = _object(value);
+    _keys(output, const {'kind', 'address', 'amount_zat', 'claimed_change'});
+    final address = _boundedText(output['address'], _maximumAddressBytes);
+    final claimed = output['claimed_change'];
+    if (address.codeUnits.any((unit) => unit < 0x21 || unit > 0x7e) ||
+        claimed is! bool) {
+      throw const FormatException();
+    }
+    // Only a post-quantum output can carry the claim that signing enforces. Native
+    // code proved every other output of ours. A move-in pays nobody else.
+    final kind = switch (output['kind']) {
+      'pq_transparent' when claimed || !isMoveIn =>
+        NativePqTransparentOutputKind.quantumSafe,
+      'transparent' when !claimed && !isMoveIn =>
+        NativePqTransparentOutputKind.transparent,
+      'transparent_change' when !claimed =>
+        NativePqTransparentOutputKind.transparentChange,
+      'shielded' when !claimed && !isMoveIn =>
+        NativePqTransparentOutputKind.shielded,
+      _ => throw const FormatException(),
+    };
+    outputs.add(
+      NativePqTransparentOutput._(
+        kind: kind,
+        address: address,
+        amountZat: _positiveMoney(output['amount_zat']),
+        claimedChange: claimed,
+      ),
+    );
+  }
+  final fee = _uint(content['fee_zat'], _maximumMoney);
+  final feeAboveStandard = content['fee_above_standard'];
+  final changeIndexUnusual = content['change_index_unusual'];
+  final expiry = _positiveUint(member['expiry_height'], 0xffffffff);
+  final input = _positiveMoney(member['input_zat']);
+  final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
+  final pool = _object(_list(content['pools'], 1).single);
+  _keys(pool, const {
+    'pool',
+    'input_zat',
+    'owned_output_zat',
+    'external_output_zat',
+    'net_zat',
+  });
+  int sum(bool ours) => outputs
+      .where((output) => output.isOurs == ours)
+      .fold(0, (total, output) => total + output.amountZat);
+  if (member['schema_version'] != 3 ||
+      _network(member['network']) != SpendNetwork.testnet ||
+      envelope['global_ordinal'] != 0 ||
+      changeIndexUnusual is! bool ||
+      envelope['change_index_unusual'] != changeIndexUnusual ||
+      member['change_index_unusual'] != changeIndexUnusual ||
+      (changeIndexUnusual && isMoveIn) ||
+      _list(content['verified_intermediates'], 0).isNotEmpty ||
+      _list(member['inputs'], 0).isNotEmpty ||
+      _list(member['opaque_zero_outputs'], 0).isNotEmpty ||
+      outputs.isEmpty ||
+      (isMoveIn && !outputs.any((output) => output.isQuantumSafe)) ||
+      feeAboveStandard is! bool ||
+      member['fee_above_standard'] != feeAboveStandard ||
+      member['fee_zat'] != fee ||
+      sum(false) + fee != leaving ||
+      sum(true) + leaving != input ||
+      _pool(pool['pool']) != SpendPool.transparent ||
+      pool['input_zat'] != input ||
+      pool['owned_output_zat'] != sum(true) ||
+      pool['external_output_zat'] != sum(false) ||
+      _signedDecimal(pool['net_zat']) != leaving) {
+    throw const FormatException();
+  }
+  return _ParsedContent(
+    pqTransparent: NativePqTransparentContent._(
+      isMoveIn: isMoveIn,
+      feeZat: fee,
+      feeAboveStandard: feeAboveStandard,
+      changeIndexUnusual: changeIndexUnusual,
+      totalLeavingZat: leaving,
+      expiryHeight: expiry,
+      outputs: List.unmodifiable(outputs),
+    ),
+    network: SpendNetwork.testnet,
+    accountCommitmentHex: _hex(member['account_commitment'], 32),
   );
 }
 

@@ -1,0 +1,278 @@
+{
+  "cases": {
+    "move_in": {
+      "content": {
+        "change_index_unusual": false,
+        "fee_above_standard": false,
+        "fee_zat": 15000,
+        "members": [
+          {
+            "change_index_unusual": false,
+            "global_ordinal": 0,
+            "review": {
+              "account_commitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+              "change_index_unusual": false,
+              "expiry_height": 5000100,
+              "fee_above_standard": false,
+              "fee_zat": 15000,
+              "input_zat": 3000000,
+              "inputs": [],
+              "kind": "pq_move_in",
+              "network": "testnet",
+              "opaque_zero_outputs": [],
+              "outputs": [
+                {
+                  "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
+                  "amount_zat": 500000,
+                  "claimed_change": false,
+                  "kind": "transparent_change"
+                },
+                {
+                  "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
+                  "amount_zat": 2485000,
+                  "claimed_change": true,
+                  "kind": "pq_transparent"
+                }
+              ],
+              "schema_version": 3
+            }
+          }
+        ],
+        "pools": [
+          {
+            "external_output_zat": 0,
+            "input_zat": 3000000,
+            "net_zat": "15000",
+            "owned_output_zat": 2985000,
+            "pool": "transparent"
+          }
+        ],
+        "total_leaving_zat": 15000,
+        "verified_intermediates": []
+      },
+      "end_ordinal": 1,
+      "expected_prefix_digest": null,
+      "final_round": true,
+      "first_ordinal": 0,
+      "manifest_digest": "5252525252525252525252525252525252525252525252525252525252525252",
+      "operation_id": "6262626262626262626262626262626262626262626262626262626262626262",
+      "profile": "signing_round_v1",
+      "projected_prefix_digest": "5353535353535353535353535353535353535353535353535353535353535353",
+      "projected_response_geometry": {
+        "canonical_bytes": 211,
+        "fragment_count": 1,
+        "max_qr_side": null,
+        "qr_payload_bytes": null
+      },
+      "purpose": "payment",
+      "review_binding": "5454545454545454545454545454545454545454545454545454545454545454",
+      "roundCount": 1,
+      "round_index": 0,
+      "schema_version": 2
+    },
+    "move_out": {
+      "content": {
+        "change_index_unusual": false,
+        "fee_above_standard": false,
+        "fee_zat": 265000,
+        "members": [
+          {
+            "change_index_unusual": false,
+            "global_ordinal": 0,
+            "review": {
+              "account_commitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+              "change_index_unusual": false,
+              "expiry_height": 5000100,
+              "fee_above_standard": false,
+              "fee_zat": 265000,
+              "input_zat": 1500000,
+              "inputs": [],
+              "kind": "pq_transparent",
+              "network": "testnet",
+              "opaque_zero_outputs": [],
+              "outputs": [
+                {
+                  "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
+                  "amount_zat": 1235000,
+                  "claimed_change": false,
+                  "kind": "transparent_change"
+                }
+              ],
+              "schema_version": 3
+            }
+          }
+        ],
+        "pools": [
+          {
+            "external_output_zat": 0,
+            "input_zat": 1500000,
+            "net_zat": "265000",
+            "owned_output_zat": 1235000,
+            "pool": "transparent"
+          }
+        ],
+        "total_leaving_zat": 265000,
+        "verified_intermediates": []
+      },
+      "end_ordinal": 1,
+      "expected_prefix_digest": null,
+      "final_round": true,
+      "first_ordinal": 0,
+      "manifest_digest": "5252525252525252525252525252525252525252525252525252525252525252",
+      "operation_id": "6363636363636363636363636363636363636363636363636363636363636363",
+      "profile": "signing_round_v1",
+      "projected_prefix_digest": "5353535353535353535353535353535353535353535353535353535353535353",
+      "projected_response_geometry": {
+        "canonical_bytes": 7890,
+        "fragment_count": 14,
+        "max_qr_side": null,
+        "qr_payload_bytes": null
+      },
+      "purpose": "payment",
+      "review_binding": "5454545454545454545454545454545454545454545454545454545454545454",
+      "roundCount": 1,
+      "round_index": 0,
+      "schema_version": 2
+    },
+    "payment": {
+      "content": {
+        "change_index_unusual": false,
+        "fee_above_standard": false,
+        "fee_zat": 265000,
+        "members": [
+          {
+            "change_index_unusual": false,
+            "global_ordinal": 0,
+            "review": {
+              "account_commitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+              "change_index_unusual": false,
+              "expiry_height": 5000100,
+              "fee_above_standard": false,
+              "fee_zat": 265000,
+              "input_zat": 1500000,
+              "inputs": [],
+              "kind": "pq_transparent",
+              "network": "testnet",
+              "opaque_zero_outputs": [],
+              "outputs": [
+                {
+                  "address": "tmXCuFFeKD8bWywACziRGkn1yZEgcAMBabN",
+                  "amount_zat": 500000,
+                  "claimed_change": false,
+                  "kind": "transparent"
+                },
+                {
+                  "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
+                  "amount_zat": 735000,
+                  "claimed_change": true,
+                  "kind": "pq_transparent"
+                }
+              ],
+              "schema_version": 3
+            }
+          }
+        ],
+        "pools": [
+          {
+            "external_output_zat": 500000,
+            "input_zat": 1500000,
+            "net_zat": "765000",
+            "owned_output_zat": 735000,
+            "pool": "transparent"
+          }
+        ],
+        "total_leaving_zat": 765000,
+        "verified_intermediates": []
+      },
+      "end_ordinal": 1,
+      "expected_prefix_digest": null,
+      "final_round": true,
+      "first_ordinal": 0,
+      "manifest_digest": "5252525252525252525252525252525252525252525252525252525252525252",
+      "operation_id": "6161616161616161616161616161616161616161616161616161616161616161",
+      "profile": "signing_round_v1",
+      "projected_prefix_digest": "5353535353535353535353535353535353535353535353535353535353535353",
+      "projected_response_geometry": {
+        "canonical_bytes": 7890,
+        "fragment_count": 14,
+        "max_qr_side": null,
+        "qr_payload_bytes": null
+      },
+      "purpose": "payment",
+      "review_binding": "5454545454545454545454545454545454545454545454545454545454545454",
+      "roundCount": 1,
+      "round_index": 0,
+      "schema_version": 2
+    },
+    "shielding": {
+      "content": {
+        "change_index_unusual": false,
+        "fee_above_standard": false,
+        "fee_zat": 275000,
+        "members": [
+          {
+            "change_index_unusual": false,
+            "global_ordinal": 0,
+            "review": {
+              "account_commitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+              "change_index_unusual": false,
+              "expiry_height": 5000100,
+              "fee_above_standard": false,
+              "fee_zat": 275000,
+              "input_zat": 1500000,
+              "inputs": [],
+              "kind": "pq_transparent",
+              "network": "testnet",
+              "opaque_zero_outputs": [],
+              "outputs": [
+                {
+                  "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
+                  "amount_zat": 1225000,
+                  "claimed_change": false,
+                  "kind": "shielded"
+                }
+              ],
+              "schema_version": 3
+            }
+          }
+        ],
+        "pools": [
+          {
+            "external_output_zat": 0,
+            "input_zat": 1500000,
+            "net_zat": "275000",
+            "owned_output_zat": 1225000,
+            "pool": "transparent"
+          }
+        ],
+        "total_leaving_zat": 275000,
+        "verified_intermediates": []
+      },
+      "end_ordinal": 1,
+      "expected_prefix_digest": null,
+      "final_round": true,
+      "first_ordinal": 0,
+      "manifest_digest": "5252525252525252525252525252525252525252525252525252525252525252",
+      "operation_id": "6464646464646464646464646464646464646464646464646464646464646464",
+      "profile": "signing_round_v1",
+      "projected_prefix_digest": "5353535353535353535353535353535353535353535353535353535353535353",
+      "projected_response_geometry": {
+        "canonical_bytes": 7890,
+        "fragment_count": 14,
+        "max_qr_side": null,
+        "qr_payload_bytes": null
+      },
+      "purpose": "payment",
+      "review_binding": "5454545454545454545454545454545454545454545454545454545454545454",
+      "roundCount": 1,
+      "round_index": 0,
+      "schema_version": 2
+    }
+  },
+  "schema": "vizor.pq-transparent-reviews.v1",
+  "volatile": [
+    "manifest_digest",
+    "projected_prefix_digest",
+    "review_binding"
+  ]
+}

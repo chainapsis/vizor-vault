@@ -133,6 +133,53 @@ void main() {
     await expectLater(service.reveal(id), throwsA(isA<NativeFailure>()));
   });
 
+  test(
+    'each account QR path calls its own method and takes only its own QR',
+    () async {
+      final id = List.filled(64, 'a').join();
+      final methods = <String>[];
+      var carries = false;
+      mockCredentialMethods(messenger, channel, (call) async {
+        methods.add(call.method);
+        expect(call.arguments, {'version': 1, 'id': id});
+        return {
+          'version': 1,
+          'id': id,
+          'lifetime': {'kind': 'untimed'},
+          'display': Uint8List.fromList(
+            utf8.encode(
+              jsonEncode({...fixture(), if (carries) 'quantumStorage': true}),
+            ),
+          ),
+        };
+      });
+      final service = PlatformAccountClient(
+        selectedContext: fixtureWalletContext,
+        credentialOperations: const TerminalCredentialRunner(),
+      );
+      final shielded = await service.reveal(id);
+      expect(shielded.carriesQuantumStorage, isFalse);
+      shielded.close();
+      carries = true;
+      final withKeys = await service.revealQuantumSafeAccount(id);
+      expect(withKeys.carriesQuantumStorage, isTrue);
+      withKeys.close();
+      // A QR of the other kind is refused on either path.
+      await expectLater(service.reveal(id), throwsA(isA<NativeFailure>()));
+      carries = false;
+      await expectLater(
+        service.revealQuantumSafeAccount(id),
+        throwsA(isA<NativeFailure>()),
+      );
+      expect(methods, [
+        'revealAccount',
+        'revealQuantumSafeAccount',
+        'revealAccount',
+        'revealQuantumSafeAccount',
+      ]);
+    },
+  );
+
   test('reveal rejects oversized data and malformed codec envelopes', () async {
     final id = List.filled(64, 'c').join();
     for (final value in [

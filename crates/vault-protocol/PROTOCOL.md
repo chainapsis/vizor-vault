@@ -8,10 +8,12 @@ starting and ending with a letter or digit. The current UR types are:
 
 - `vv-account`
 - `vv-round-request` / `vv-round-response`
+- `vv-pq-request` / `vv-pq-response`, experimental; see
+  [post-quantum transparent messages](#vv-pq-request-and-vv-pq-response)
 
-The families above are the SDK codecs. The Vault accepts only
-`vv-round-request` for signing intake. The retired flat `vv-sign-*` and
-`vv-batch-*` types have no codec and are refused; see
+The families above are the SDK codecs. The Vault accepts `vv-round-request` for
+signing intake, and `vv-pq-request` while its setting is on. The retired flat
+`vv-sign-*` and `vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
 `ur:bytes`, numeric message kinds, account pairing envelopes, linked-TEX
@@ -31,11 +33,13 @@ Keys `2..=19` are defined fields. Keys `20..=63` are optional non-authority
 information. Key `0`, keys `64..=255`, and unknown defined keys are invalid.
 An unknown information value may be skipped only after the complete original
 message has passed canonical and resource checks. Information keys never affect
-admission, review, policy, binding, signatures or hashes. Software-version
+admission, review, policy, binding, signatures or hashes. Only key 23 of an
+account body has a defined value, which must be
+[valid](#quantum-storage-keys). Software-version
 metadata is never emitted. Its former key `20` is reserved and invalid on
 account and round-response bodies; other information keys follow the skip
-rule above. Round children admit only their defined keys; an information key
-there is invalid.
+rule above. Round children and post-quantum messages admit only their defined
+keys; an information key there is invalid.
 
 The decoded body limit is 70 KiB and each PCZT is at most 64 KiB. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
@@ -63,14 +67,19 @@ session-wide unique-fragment budgets carry over. A matching single-part frame
 may finish a partial multipart scan. A different message is still a mixed
 session. Signing requests retain one geometry for the entire scan.
 
-Vault round responses are at most 12,800 bytes and start with 600-byte pieces.
-Optional coarser cycles use 200 and 100 bytes and allow at most 64 and 128
-frames respectively. A cycle that would exceed its frame cap is omitted.
+Vault round responses start with 600-byte pieces. An ordinary round's response is at most
+12,800 bytes; a [post-quantum response](#vv-pq-request-and-vv-pq-response) is at most
+24,000 bytes and 40 frames.
+Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
+when both are present the 200-byte cycle has at most 64. A cycle that would
+exceed its frame cap is omitted.
 Projection of the original cycle must succeed before review. The original cycle, if it
-has several frames, also has as many repair frames: fountain parts with the sequence
-numbers that follow. A receiver can use one in place of a frame it missed. The coarser
-cycles have none, so that every frame of a response fits the receiver's 256 unique
-fragments.
+has several frames, also has repair frames: fountain parts with later sequence numbers,
+up to 1024, whose mixed pieces follow from the sequence number and CRC32 alone. A
+receiver can use one in place of a frame it missed and needs no schedule. The coarser
+cycles have none. Every unique frame of a response, repair frames included, fits the
+receiver's 256 unique fragments; see the
+[display order](../../docs/QR_TRANSPORT.md#native-signed-response-qr-conversion).
 
 ## Message schemas
 
@@ -94,6 +103,7 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 5 | canonical Orchard + Sapling + P2PKH UFVK text | required, at most 1024 bytes |
 | 6 | account ID `b32` | required and recomputed by the receiver |
 | 21 | text | optional import display name, at most 64 bytes |
+| 23 | Quantum storage keys | optional, see [below](#quantum-storage-keys) |
 
 The current Vault export profile includes the complete 128-byte Sapling DFVK.
 Its inclusion changes the account ID because the canonical UFVK is in that
@@ -105,9 +115,34 @@ the [pool policy](#pool-policy) and the
 Key 22 was a wallet-start height. The Vault no longer sends it, and an importer
 treats it as unknown information, so an older account QR imports as the same account.
 
-The account QR has no capability word, TEX extension, transparent public key,
+The account QR has no capability word, TEX extension, P2PKH public key,
 pairing envelope, or QR-byte commitment. Transparent and TEX public context is
 derived from the UFVK.
+
+#### Quantum storage keys
+
+Key 23 carries the account's experimental post-quantum public keys, so that a
+wallet can receive at them; it cannot derive them from viewing data. Its value
+is `{1:scheme u8, 2:profile u8, 3:start_index u32, 4:[public_key b40]}`. Scheme
+is `1`, Bonsai, and profile `0`, regular, as in the key derivation; the start
+index is `0`. There are 1 to 10 keys of exactly 40 bytes, in index order, and
+they are the keys that signing accepts for account 0. Any other value, field or
+type refuses the account QR.
+
+The keys are information, outside the account ID and account equality: an
+account QR with them and the same one without import as the same account. An
+account QR without key 23 keeps its exact bytes. The Vault sends key 23 only on
+Testnet, with the Quantum-Safe
+[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
+on, when the user chooses it, and then sends keys 0 and 1. Key 0 is the
+Quantum-Safe receive address. Two keys are enough because only key 0 is ever paid
+through the Vault: a move-in pays key 0, and signed change returns to a key no
+higher than one the payment spends. A wallet watches one key past the last paid
+one, so it needs key 1 once key 0 is paid and key 2 only if key 1 is paid. A
+wallet must therefore give out only key 0's address. Each key adds 42 bytes and the map 10: the current
+Testnet account body is 593 bytes, 687 with two keys and 813 with five. Its
+primary two-frame cycle is 81 modules a side, 89 with two keys and 93 with five;
+the 2/4/8 frame counts and every bound above are unchanged.
 
 ### `vv-round-request`
 
@@ -284,15 +319,106 @@ and 64-byte strings included). Vault projects that cost and the actual
 signature coordinates before approval, without deriving keys. The 70 KiB
 envelope, response frame/piece limits, review bounds and 40-member/96-signature
 limits are unchanged. The v1 direct-body transport admits exactly 12,800
-canonical response bytes at 32/64/128 source frames for 400/200/100-byte
-pieces; 12,801 needs 33/65/129 and is refused before approval. The maximum
-known-field structural projection uses 96 signatures, 40 nonempty children,
-two scopes and widest integer fields; it fits the unchanged 32/64/128-frame
-caps at every density. A projection that is only one byte over is refused, and
+canonical response bytes, 22 source frames of 600-byte pieces; 12,801 is refused
+before approval. The maximum known-field structural projection uses 96
+signatures, 40 nonempty children, two scopes and widest integer fields; it fits
+that cap. A projection that is only one byte over is refused, and
 density changes never enlarge the response byte budget. Unknown information
 metadata is not emitted as native response padding. An over-cap response is
 refused before protected key access, never truncated or split into an
 unreviewed extra operation.
+
+### `vv-pq-request` and `vv-pq-response`
+
+One experimental post-quantum transparent transaction, behind its own
+[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+A *payment* spends 1 to 3 post-quantum coins, and may shield value to the account
+itself.
+A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the
+account itself.
+These families are separate from signing rounds and change none of their types
+or limits. A scanned header is classified for native code as the round message
+in the same role, so a request takes the round's native route and a response is
+refused as a round response is.
+
+Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:pczt bstr,
+6:funding [bstr]}`. `pczt` is an unsigned version 4 PCZT of at most 8 KiB. For a
+payment, `funding` holds the consensus-encoded transactions that created the spent
+coins, of at most 56 KiB each: every one once, in the order in which the inputs first
+spend from them. For a move-in it is empty. Every key is required.
+
+A wallet may empty the `scriptSig` of every input of a funding transaction. Its
+transaction ID still proves what it created, because a version 7 ID covers no
+`scriptSig`. Each post-quantum `scriptSig` is about 7.9 KB, and a request that has them
+may not fit the 70 KiB envelope.
+
+Response: `{2:request_id b32, 3:request_hash b32,
+4?:[[input_index u32, signature b7812]],
+5?:[[pool u8, input_index u32, signature b64]]}`. It has key 4 for a payment or
+key 5 for a move-in, never both, and never carries the PCZT.
+
+- Key 4 has one entry per input, in input order. The canonical body is 7,890 bytes for
+  one input, 15,707 for two and 23,524 for three. At the round response's 600 and
+  200-byte pieces they take 14 and 40, 27 and 79, and 40 and 118 frames; one input also
+  has a 100-byte cycle of 79 frames. All three fit the post-quantum response limit of
+  24,000 bytes and 40 frames.
+- Key 5 has one entry per input, in input order, as a round response would: pool 1
+  and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
+  bytes for one input and 1,453 bytes for 20, which take 3, 8 and 15 frames at the
+  round response's 600, 200 and 100-byte pieces.
+
+Both families use the general message transport limits. A request keeps one
+fragment geometry for the entire scan.
+
+Review refuses, without the seed, and signing refuses again:
+
+- Mainnet, in the envelope, the selected account or the PCZT; any other account;
+- any other input count or funding, inputs of both kinds, any bundle but a payment's
+  Ironwood bundle, a proprietary or unknown field, a transparent or post-quantum
+  signature, a lock time, a non-final sequence, a nonstandard script, more than 16
+  outputs counting two for an Ironwood bundle, or a zero transparent or post-quantum
+  output;
+- an encoding that differs from upstream's own encoding of the parsed PCZT;
+- a null or repeated outpoint, or a post-quantum coin that its funding transaction
+  does not contain;
+- a post-quantum input whose key origin is missing, or names another seed, an account or
+  key scope other than 0, another profile or a derivation version other than 1;
+- an output whose key origin fails the same checks, or whose key index is above
+  every spent key's;
+- a transparent output with BIP 32 derivations, unless the request is a payment and
+  the output has exactly one, which proves the address the account's own as a
+  move-in's input is proven below;
+- expiry 0, above 499,999,999, or below Testnet's NU8 height.
+
+An Ironwood bundle must only shield value to the account. A payment is also refused
+for a bundle:
+
+- in any form but the one upstream leaves after IO finalization and before proving:
+  two actions, each with a signed dummy spend and without its key; flags `7`; note
+  version 3; an anchor and a binding key; no proof, address text or derivation;
+- that spends a note with value, or states a value that its commitments contradict;
+- with no output of value, or with one that the account's external or internal Orchard
+  incoming viewing key does not open, from its ciphertext, as a version 3 note;
+- with a memo in any note that those keys open, whatever its value.
+
+A move-in is also refused for:
+
+- an input that is not a nonzero P2PKH coin with `SIGHASH_ALL` and exactly one BIP 32
+  derivation, or whose derivation does not name the account's seed fingerprint and
+  one of its [transparent paths](#admission-refusal-and-response-handling);
+- an input whose script, or whose listed key, is not that of the key which the
+  account's public key gives at that path;
+- a post-quantum output without a key origin, or with a key index other than 0,
+  the only key that a restored wallet is sure to watch;
+- a transparent output to any address that is not an input's.
+
+A key origin claims that the account owns the coin or output it is on. Signing
+also re-derives each claimed key and refuses if one does not own what it is on.
+Every output is reviewed with its address and amount, and a claimed or proven one
+as staying in the account; see
+[why](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing). A
+post-quantum or shielded output is shown as the unified address of its one receiver.
+The fee is the spent value less every output.
 
 ### Refused message types
 
@@ -333,6 +459,19 @@ information keys are never hash inputs.
   manifest_or_null, round_index, prefix_or_null,
   [[ordinal, request_id, request_hash], ...]]))`. PCZT bytes are bound through
   each child request hash.
+- **Post-quantum request hash**:
+  `SHA256("zcash-offline-signer/pq-transparent-request/v1" || NUL ||
+  dcbor([request_id, network, account_id, exact_pczt, [funding, ...]]))`.
+- **Post-quantum review**:
+  `SHA256("zcash-offline-signer/pq-transparent-review/v1" || NUL ||
+  request_hash || spend_kind_u8 || digest_count_u32_be || signature_digests ||
+  input_value_u64_be || fee_u64_be ||
+  expiry_u32_be || output_count_u32_be || outputs)`. Spend kind is `1` for a
+  payment or `2` for a move-in, with one 32-byte signature digest per input, in
+  input order. Each output is
+  `kind_u8 || claimed_u8 || value_u64_be || address_length_u32_be || address`,
+  with kind `1` transparent, `2` post-quantum, `3` a transparent address proven
+  the account's own or `4` shielded to the account. This hash stays on the device.
 - **Spend review**: `SHA256("zcash-offline-signer/spend-review/v3" || NUL ||
   encode_review_cbor(review))`. Schema 3 is the only review schema.
   The encoder in `vault-core/src/spend.rs::encode_review_cbor` emits a
@@ -390,22 +529,30 @@ manifest. Do not hand-author or update digest hex in this document.
 
 ## Admission, refusal, and response handling
 
-For signing, the Vault accepts only `vv-round-request` and refuses the
+For signing, the Vault accepts `vv-round-request` and, under its
+[own conditions](#vv-pq-request-and-vv-pq-response), `vv-pq-request`. It refuses the
 [retired flat request types](#refused-message-types). The UR type selects the decoder.
 After selecting the expected family it validates the entire CBOR for
 canonicality, resource bounds, defined keys and child shapes. Unknown
-`vv-*` types are refused before review with local `UnsupportedVersion` (`23`)
-and the existing `unsupportedRequestVersion` update guidance. Other unsupported
+`vv-*` types, and round PCZT encodings other than 1 and 2, are refused before review
+with local `UnsupportedVersion` (`23`) and the existing
+`unsupportedRequestVersion` update guidance. A `vv-pq-request` whose PCZT is not
+version 4 is refused before review with `UnsupportedRequest` (`22`). Other unsupported
 UR types retain local `UnsupportedRequest` (`22`) and their existing guidance.
 There is no fallback to an older namespace or decoder.
 
 Network and account binding, ownership, proprietary metadata and policy must all
-pass before review or authentication. Refusal signs zero times and emits no
+pass before review or authentication, except that post-quantum ownership is
+[proven at signing](#vv-pq-request-and-vv-pq-response). Refusal signs zero times and emits no
 response QR. Other existing local refusals remain `InvalidInput`,
 `ResourceLimit`, `BindingMismatch`, `NetworkMismatch`,
 `OneTimeAddressVerificationDisabled` (`21`), `UnsupportedSapling`,
-`ConsensusBranchExpiry` and the [pool policy](#pool-policy) refusals. These are
-local UI statuses, not wire messages.
+`ConsensusBranchExpiry`, `ExpiryOutOfRange` (`31`) and the [pool policy](#pool-policy) refusals. These are
+local UI statuses, not wire messages. `PqTransparentSigningDisabled` (`32`) is
+the refusal of a post-quantum request while its
+[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
+is off. `PqTransparentNotOwned` (`33`) is the refusal at signing when the seed
+does not own a claimed post-quantum key.
 
 Account and request admission supports account index 0 only. Shielded and
 transparent ownership is re-derived from the selected account. Transparent
@@ -415,9 +562,9 @@ scope 0 external, 1 internal, or 2 ephemeral, and non-hardened child below
 network, and post-authentication seed/passphrase identity are independently
 verified. Fingerprints and path strings alone grant no authority.
 
-Response families are paired by kind name. Vault answers only
-`vv-round-request`, with `vv-round-response`. A round retains its selected
-family for every member. There is no v1 reader for the old `zos` format.
+Response families are paired by kind name. Vault answers `vv-round-request` with
+`vv-round-response`, and `vv-pq-request` with `vv-pq-response`. A round retains its
+selected family for every member. There is no v1 reader for the old `zos` format.
 
 The wallet claims exactly one pending request using the matching type and full
 identity tuple, validates every binding and signature against its stored exact
@@ -447,8 +594,8 @@ responses already produced for an earlier round of that request.
 
 **Orchard.** Verified Orchard output value must not exceed verified Orchard
 input value ([ZIP 2006](https://zips.z.cash/zip-2006#consensus-rules), in force
-from NU6.3). The rule applies to every request on both supported branches,
-NU6.3 and NU7, whatever pool funds it. Orchard inputs may fund their own
+from NU6.3). The rule applies to every request on every supported branch,
+NU6.3, NU7 and NU8, whatever pool funds it. Orchard inputs may fund their own
 change, and zero padding is not net inflow. A violation is refused as
 `OrchardInflow`. Proof extraction alone does not establish this consensus
 condition.

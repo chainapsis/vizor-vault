@@ -9,10 +9,13 @@ compile_error!("native-test-isolation is restricted to the iOS Simulator test ho
 mod address_api;
 mod branch_admission;
 mod display;
+mod experimental_policy;
 mod export_api;
 mod native_api;
 mod one_time_policy;
 mod phrase_api;
+mod pq_transparent_api;
+mod pq_transparent_policy;
 mod qr_lifetime;
 mod round_abi;
 pub mod round_api;
@@ -43,6 +46,8 @@ pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
+pub use pq_transparent_api::{vault_custody_pq_account_qr, vault_custody_pq_receive_address};
+pub use pq_transparent_policy::vault_pq_transparent_signing_policy_set;
 pub use qr_lifetime::VaultQrLifetimeLeaseResult;
 pub use round_abi::{
     VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
@@ -95,9 +100,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use vault_core::AccountContext;
-#[cfg(test)]
-use vault_protocol::UrMessageType;
-use vault_protocol::{Message, NetworkId};
+use vault_protocol::{Message, NetworkId, UrMessageType};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
@@ -134,7 +137,9 @@ pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
 }
 
 /// Classifies a bounded ASCII typed-UR header without reading its body.
-/// Unknown protocol-namespace types return 8 for local update guidance.
+/// A post-quantum message has the type of the round message in the same role:
+/// one native route carries both. Unknown protocol-namespace types return 8 for
+/// local update guidance.
 /// Other unknown or malformed headers return zero.
 ///
 /// # Safety
@@ -171,12 +176,11 @@ pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
         }
     }
     let kind = vault_protocol::ur_message_type_bytes(bytes);
-    if kind == vault_protocol::UrMessageType::Unknown
-        && vault_protocol::is_protocol_ur_type_bytes(bytes)
-    {
-        8
-    } else {
-        kind as u32
+    match kind {
+        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => 8,
+        UrMessageType::PqRequest => UrMessageType::RoundRequest as u32,
+        UrMessageType::PqResponse => UrMessageType::RoundResponse as u32,
+        kind => kind as u32,
     }
 }
 
@@ -214,7 +218,8 @@ pub(crate) struct ProcessOwnerTestGuard {
 #[cfg(test)]
 fn reset_process_owner_for_test() {
     qr_lifetime::finite_captures_for_test(false);
-    one_time_policy::reset_for_test();
+    one_time_policy::POLICY.reset_for_test();
+    pq_transparent_policy::POLICY.reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()
@@ -369,14 +374,20 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, StableError> {
 
 fn random_handle() -> Result<[u8; HANDLE_BYTES], StableError> {
     let mut handle = [0u8; HANDLE_BYTES];
-    getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
-    if handle == [0; HANDLE_BYTES] {
-        getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
+    fill_random_handle(&mut handle)?;
+    Ok(handle)
+}
+
+/// Fills a handle in place, so that a secret one is only ever in its owner.
+fn fill_random_handle(handle: &mut [u8; HANDLE_BYTES]) -> Result<(), StableError> {
+    getrandom::fill(handle).map_err(|_| StableError::InternalError)?;
+    if *handle == [0; HANDLE_BYTES] {
+        getrandom::fill(handle).map_err(|_| StableError::InternalError)?;
     }
-    if handle == [0; HANDLE_BYTES] {
+    if *handle == [0; HANDLE_BYTES] {
         return Err(StableError::InternalError);
     }
-    Ok(handle)
+    Ok(())
 }
 
 fn serialize_json(value: &impl Serialize) -> Result<Vec<u8>, StableError> {
@@ -842,6 +853,13 @@ mod tests {
             unsupported_request_status("ur:vv-future/body"),
             VaultNativeStatus::UnsupportedVersion
         );
+        for (frame, expected) in [("ur:vv-pq-request/body", 4), ("ur:vv-pq-response/body", 5)] {
+            assert_eq!(native_ur_message_type(frame.as_bytes()), expected);
+            assert_eq!(
+                unsupported_request_status(frame),
+                VaultNativeStatus::UnsupportedRequest
+            );
+        }
         for frame in [
             "ur:vv-sign-request",
             "ur:vv-SIGN-request/body",

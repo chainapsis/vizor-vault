@@ -1418,8 +1418,16 @@ void main() {
           SharedRequestController.consensusBranchExpiryMessage,
         ),
         (
+          'expiry_out_of_range',
+          SharedRequestController.expiryOutOfRangeMessage,
+        ),
+        (
           'one_time_address_verification_disabled',
           SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+        ),
+        (
+          'pq_transparent_signing_disabled',
+          SharedRequestController.pqTransparentSigningDisabledMessage,
         ),
         (
           'round_continuation_unavailable',

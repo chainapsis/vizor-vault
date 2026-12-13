@@ -142,6 +142,34 @@ class SigningRoundReviewProjectionTest {
         assertFalse(accepted(projected(emptyList<Any>(), onContent = true)))
     }
 
+    @Test fun paymentRoundAcceptsAPostQuantumMemberWithoutReadingItsOutputs() {
+        val digest = "12".repeat(32)
+        val member = mapOf(
+            "schema_version" to 3, "kind" to "pq_transparent", "network" to "testnet", "account_commitment" to digest,
+            "expiry_height" to 5_000_100, "input_zat" to 1_500_000, "fee_zat" to 265_000, "fee_above_standard" to false,
+            "change_index_unusual" to false, "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(),
+            "outputs" to listOf(
+                mapOf("kind" to "transparent", "address" to "tm", "amount_zat" to 500_000, "claimed_change" to false),
+                mapOf("kind" to "pq_transparent", "address" to "tutest1", "amount_zat" to 735_000, "claimed_change" to true),
+            ),
+        )
+        val content = mapOf(
+            "fee_zat" to 265_000, "fee_above_standard" to false, "change_index_unusual" to false, "total_leaving_zat" to 765_000,
+            "pools" to listOf(mapOf("pool" to "transparent", "input_zat" to 1_500_000, "owned_output_zat" to 735_000,
+                "external_output_zat" to 500_000, "net_zat" to "765000")),
+            "verified_intermediates" to emptyList<Any>(),
+            "members" to listOf(mapOf("global_ordinal" to 0, "change_index_unusual" to false, "review" to member)),
+        )
+        val review = projection(1) + mapOf(
+            "purpose" to "payment", "content" to content,
+            // The geometry Rust projects for a one-coin payment, as pinned in
+            // fixtures/mobile/pq-transparent-reviews.json.
+            "projected_response_geometry" to mapOf("canonical_bytes" to 7_890, "fragment_count" to 14,
+                "max_qr_side" to null, "qr_payload_bytes" to null),
+        )
+        assertTrue(valid(review))
+    }
+
     @Test fun derivedProjectionBoundsFortyMembersIndependentlyOfLogicalRoundCount() {
         assertTrue(valid(projection(40)))
         assertFalse(valid(projection(41)))
@@ -149,14 +177,14 @@ class SigningRoundReviewProjectionTest {
         assertTrue(valid(projection(40).also { it["roundCount"] = 41; it["final_round"] = false }))
     }
 
-    @Test fun derivedRoundProjectionAcceptsThirtyTwoFragmentsAndRejectsThirtyThree() {
+    @Test fun derivedRoundProjectionAcceptsFortyFragmentsAndRejectsFortyOne() {
         fun geometry(count: Any, bytes: Int = 12_651) = mapOf("canonical_bytes" to bytes,
             "fragment_count" to count, "max_qr_side" to null, "qr_payload_bytes" to null)
-        for (count in listOf(1, 12, 13, 32)) {
+        for (count in listOf(1, 12, 13, 32, 40)) {
             assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(count) }))
         }
-        assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(32, 12_747) }))
-        for (count in listOf<Any>(0, -1, 33, 32.0, true, Long.MAX_VALUE)) {
+        assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(40, 24_000) }))
+        for (count in listOf<Any>(0, -1, 41, 40.0, true, Long.MAX_VALUE)) {
             assertFalse(valid(projection(40).also { it["projected_response_geometry"] = geometry(count) }))
         }
     }

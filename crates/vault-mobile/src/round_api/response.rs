@@ -183,12 +183,11 @@ pub fn response_frame(
             .qr_payload_bytes
             .ok_or(VaultNativeStatus::ResponseLimit)?,
     };
-    let frame = display::signing_round_response_frame(
-        worker.response().response.response(),
-        expected,
-        index,
-    )
-    .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+    let frame = worker
+        .response()
+        .response
+        .frame(expected, index)
+        .map_err(|_| VaultNativeStatus::ResponseLimit)?;
     #[cfg(test)]
     pause_before_redisplay_fence_for_test();
     let remaining_ms = {

@@ -31,6 +31,8 @@ import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/qr/widgets/lazy_qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../review/payment_details_screen.dart';
+import '../review/pq_transparent_details_screen.dart';
+import '../review/pq_transparent_review.dart';
 import '../review/round_details_screen.dart';
 import '../review/payment_collection_review.dart';
 import '../../scanning/widgets/qr_camera.dart';
@@ -649,6 +651,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
+      final pqTransparent = roundReview?.pqTransparent;
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
           value.members.single.review.review,
@@ -692,7 +695,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final addedReviewDesign =
           !showingResponse &&
           specialReview == null &&
-          roundReview?.isPayment == true;
+          (pqTransparent != null || roundReview?.isPayment == true);
       final familyReview = fidelityReview || addedReviewDesign;
       final currentPresentation =
           !showingResponse && !(designedReview || addedReviewDesign);
@@ -714,10 +717,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
       final roundShielding = roundReview?.allMembersShielding ?? false;
-      final shielding = roundShielding;
+      final shielding = roundShielding || (pqTransparent?.isShielding ?? false);
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
-      final internalMove = roundReview?.allMembersInternalMove ?? false;
+      final internalMove =
+          pqTransparent?.isMove ?? roundReview?.allMembersInternalMove ?? false;
       final linkedInternalMove =
           roundReview?.isPayment == true &&
           roundReview!.intermediates.isNotEmpty &&
@@ -736,6 +740,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
+          pqTransparent?.amountZat ??
           (roundReview?.isPayment == true
               ? roundShielding
                     ? roundReview!.shieldedValueIncreaseZat
@@ -783,7 +788,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       (sum, member) =>
                           sum + member.review.review.paymentDestinations.length,
                     )
-                  : presentationReview?.paymentDestinations.length ?? 1),
+                  : pqTransparent?.payments.length ??
+                        presentationReview?.paymentDestinations.length ??
+                        1),
             );
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'
@@ -813,6 +820,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final pageTitle = showingReview
           ? specialReview != null
                 ? specialReview.title
+                : pqTransparent != null
+                ? (!pqTransparent.isMove
+                      ? ScreenCopy.sendFromQuantumStorage
+                      : pqTransparent.isMoveOut
+                      ? ScreenCopy.withdrawFromQuantumStorage
+                      : ScreenCopy.moveToQuantumStorage)
                 : collection != null
                 ? collection.title(roundReview!)
                 : votingRound != null
@@ -1040,7 +1053,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 frameInterval: Duration(
                                                   milliseconds:
                                                       response.isSigningRound
-                                                      ? 250
+                                                      ? 167
                                                       : 500,
                                                 ),
                                                 maxSide: responseMaxSide,
@@ -1076,7 +1089,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 frameInterval: Duration(
                                                   milliseconds:
                                                       response.isSigningRound
-                                                      ? 250
+                                                      ? 167
                                                       : 500,
                                                 ),
                                                 semanticsIdentifierForPosition:
@@ -1211,6 +1224,29 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   frozen,
                                                   roundReview,
                                                   specialReview,
+                                                ),
+                                              ),
+                                            )
+                                          else if (pqTransparent != null)
+                                            PqTransparentReview(
+                                              review: pqTransparent,
+                                              isPassphraseWallet:
+                                                  widget.isPassphraseWallet,
+                                              connectionWarning:
+                                                  widget.connectionWarning,
+                                              onOpenDetails: () => unawaited(
+                                                _openBoundReviewPage(
+                                                  frozen,
+                                                  (
+                                                    back,
+                                                  ) => PqTransparentDetailsScreen(
+                                                    review: pqTransparent,
+                                                    walletName:
+                                                        _reviewWalletName,
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
+                                                    onBack: back,
+                                                  ),
                                                 ),
                                               ),
                                             )
@@ -1652,10 +1688,13 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.bindingMismatchMessage,
       SharedRequestController.mixedPurposeMessage,
       SharedRequestController.signingFailedMessage,
+      SharedRequestController.quantumStorageNotOwnedMessage,
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+      SharedRequestController.pqTransparentSigningDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
+      SharedRequestController.expiryOutOfRangeMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
       const ControllerMessage(
@@ -1694,7 +1733,8 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     return (icon: VaultGlyph.shieldAlert, title: ScreenCopy.wrongNetwork);
   }
   if (message ==
-      SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
+          SharedRequestController.oneTimeAddressVerificationDisabledMessage ||
+      message == SharedRequestController.pqTransparentSigningDisabledMessage) {
     return (icon: VaultGlyph.flask, title: ScreenCopy.experimentalFeatureIsOff);
   }
   if (message == SharedRequestController.cleanupMessage) {
@@ -1712,11 +1752,20 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == SharedRequestController.signingFailedMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestSigningFailed);
   }
+  if (message == SharedRequestController.quantumStorageNotOwnedMessage) {
+    return (
+      icon: VaultGlyph.poolQuantumSafe,
+      title: ScreenCopy.quantumStorageNotOwnedTitle,
+    );
+  }
   if (message == SharedRequestController.resourceLimitMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestExceedsLimits);
   }
   if (message == SharedRequestController.consensusBranchExpiryMessage) {
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryTooEarly);
+  }
+  if (message == SharedRequestController.expiryOutOfRangeMessage) {
+    return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryOutOfRange);
   }
   if (message.code == ControllerMessageCode.requestVerificationRetry) {
     return (

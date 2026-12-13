@@ -1,14 +1,14 @@
 import 'package:flutter/foundation.dart';
 
-import '../native/one_time_address_verification_client.dart';
+import '../native/experimental_setting_client.dart';
 import '../../../core/copy/controller_messages.dart';
 
 /// Presentation state only. Native code owns disclosure and request admission.
-final class OneTimeAddressVerificationController extends ChangeNotifier {
-  OneTimeAddressVerificationController(this._service);
+final class ExperimentalSettingController extends ChangeNotifier {
+  ExperimentalSettingController(this._service);
 
-  final OneTimeAddressVerificationClient _service;
-  OneTimeAddressVerificationPreference? _preference;
+  final ExperimentalSettingClient _service;
+  ExperimentalPreference? _preference;
   ControllerMessage? message;
   bool _busy = false;
   bool _changing = false;

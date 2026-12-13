@@ -284,22 +284,18 @@ void main() {
     },
   );
 
-  test(
-    'round descriptor accepts thirty-two frames and rejects thirty-three',
-    () async {
-      for (final count in [1, 12, 13, 32, 33]) {
-        service.transformReply = (method, reply) =>
-            method == 'finishSharedSpend'
-            ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
-            : reply;
-        if (count <= 32) {
-          expect((await response()).frameCount, count);
-        } else {
-          await expectLater(response(), throwsA(isA<NativeFailure>()));
-        }
+  test('round descriptor accepts forty frames and rejects forty-one', () async {
+    for (final count in [1, 12, 13, 32, 40, 41]) {
+      service.transformReply = (method, reply) => method == 'finishSharedSpend'
+          ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
+          : reply;
+      if (count <= 40) {
+        expect((await response()).frameCount, count);
+      } else {
+        await expectLater(response(), throwsA(isA<NativeFailure>()));
       }
-    },
-  );
+    }
+  });
 
   test('lazy round source keeps caller-owned frames and erases a closed late reply', () async {
     service.presentationFrame = {'size': 21, 'modules': '1' * 441};
@@ -430,11 +426,20 @@ void main() {
         service: service,
         response: descriptor,
       );
-      for (final index in [0, 16, 31]) {
-        (await source.load(index)).close();
+      // The primary playback continues with 280 repair frames, which these
+      // cycle-less 32 frames leave of one receiver's 256 unique fragments.
+      expect(source.repairFrameCount, 280);
+      for (final position in [0, 16, 31, 32, 311]) {
+        (await source.load(position)).close();
       }
-      await expectLater(source.load(32), throwsA(isA<NativeFailure>()));
-      expect(service.frameRequests.map((call) => call.index), [0, 16, 31]);
+      await expectLater(source.load(312), throwsA(isA<NativeFailure>()));
+      expect(service.frameRequests.map((call) => call.index), [
+        0,
+        16,
+        31,
+        32,
+        311,
+      ]);
       source.close();
     },
   );
