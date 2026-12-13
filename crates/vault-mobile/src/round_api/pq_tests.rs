@@ -451,11 +451,11 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     assert_eq!(reviewed.outcome, 1);
     let (shown, binding) = reviewed.shown().unwrap();
 
-    // The envelope is an ordinary payment round, so native code accepts it.
+    // The carrier still owns the same lease, binding and geometry.
     let digest = hex::encode(request.request_digest().as_bytes());
     assert_eq!(shown["schema_version"], 2);
     assert_eq!(shown["profile"], "signing_round_v1");
-    assert_eq!(shown["purpose"], "payment");
+    assert_eq!(shown["purpose"], "pq_transparent");
     assert_eq!(shown["operation_id"], hex::encode([0x51; 32]));
     assert_eq!(shown["projected_prefix_digest"], digest);
     assert_eq!(shown["review_binding"], hex::encode(binding));
@@ -468,17 +468,22 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     let content = &shown["content"];
     assert_eq!(content["fee_zat"], unsigned.fee);
     assert_eq!(content["total_leaving_zat"], SEND_VALUE + unsigned.fee);
-    let member = &content["members"][0]["review"];
-    assert_eq!(member["kind"], "pq_transparent");
-    assert_eq!(member["network"], "testnet");
+    assert_eq!(content["action"], "send");
+    assert_eq!(content["headline_zat"], SEND_VALUE);
+    assert_eq!(content["network"], "testnet");
+    assert!(content.get("members").is_none());
+    assert!(content.get("pools").is_none());
     // Every output is shown; the claimed one says so.
-    let outputs = member["outputs"].as_array().unwrap();
+    let outputs = content["outputs"].as_array().unwrap();
     assert_eq!(outputs.len(), 2);
     assert_eq!(outputs[0]["kind"], "transparent");
     assert_eq!(outputs[0]["amount_zat"], SEND_VALUE);
-    assert_eq!(outputs[0]["claimed_change"], false);
+    assert_eq!(outputs[0]["role"], "recipient");
+    assert_eq!(content["recipient_count"], 1);
+    assert_eq!(outputs[0]["headline"], true);
+    assert_eq!(outputs[1]["headline"], false);
     assert_eq!(outputs[1]["kind"], "pq_transparent");
-    assert_eq!(outputs[1]["claimed_change"], true);
+    assert_eq!(outputs[1]["role"], "claimed_change");
     assert!(outputs[1]["address"].as_str().unwrap().len() > 90);
 
     let erased = super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst);
@@ -525,8 +530,7 @@ fn a_scanned_move_in_is_reviewed_signed_and_shown() {
     let reviewed = review(&request).unwrap();
     let (shown, _) = reviewed.shown().unwrap();
 
-    // The envelope is an ordinary payment round, so native code accepts it.
-    assert_eq!(shown["purpose"], "payment");
+    assert_eq!(shown["purpose"], "pq_transparent");
     let geometry = &shown["projected_response_geometry"];
     assert_eq!(geometry["canonical_bytes"], 211);
     assert_eq!(geometry["fragment_count"], 1);
@@ -534,22 +538,21 @@ fn a_scanned_move_in_is_reviewed_signed_and_shown() {
     assert_eq!(content["fee_zat"], unsigned.fee);
     // Only the fee leaves.
     assert_eq!(content["total_leaving_zat"], unsigned.fee);
-    let pool = &content["pools"][0];
     let kept = 2 * COIN_VALUE - unsigned.fee;
-    assert_eq!(pool["pool"], "transparent");
-    assert_eq!(pool["input_zat"], 2 * COIN_VALUE);
-    assert_eq!(pool["owned_output_zat"], kept);
-    assert_eq!(pool["external_output_zat"], 0);
-    let member = &content["members"][0]["review"];
-    assert_eq!(member["kind"], "pq_move_in");
-    let outputs = member["outputs"].as_array().unwrap();
+    assert_eq!(content["action"], "move_in");
+    assert_eq!(content["input_kind"], "transparent");
+    assert_eq!(content["input_zat"], 2 * COIN_VALUE);
+    assert_eq!(content["kept_zat"], kept);
+    assert_eq!(content["headline_zat"], kept - SEND_VALUE);
+    assert_eq!(content["recipient_count"], 0);
+    let outputs = content["outputs"].as_array().unwrap();
     assert_eq!(outputs.len(), 2);
     assert_eq!(outputs[0]["kind"], "transparent_change");
     assert_eq!(outputs[0]["amount_zat"], SEND_VALUE);
-    assert_eq!(outputs[0]["claimed_change"], false);
+    assert_eq!(outputs[0]["role"], "verified_return");
     assert_eq!(outputs[1]["kind"], "pq_transparent");
     assert_eq!(outputs[1]["amount_zat"], kept - SEND_VALUE);
-    assert_eq!(outputs[1]["claimed_change"], true);
+    assert_eq!(outputs[1]["role"], "claimed_change");
 
     let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
     let (metadata, response) = displayed_move_in(handle);
@@ -576,22 +579,21 @@ fn a_scanned_move_out_is_reviewed_signed_and_shown() {
     let reviewed = review(&good).unwrap();
     let (shown, _) = reviewed.shown().unwrap();
 
-    // The envelope is an ordinary payment round, so native code accepts it.
-    assert_eq!(shown["purpose"], "payment");
+    assert_eq!(shown["purpose"], "pq_transparent");
     let content = &shown["content"];
     // Only the fee leaves.
     let kept = COIN_VALUE - unsigned.fee;
     assert_eq!(content["total_leaving_zat"], unsigned.fee);
     assert_eq!(content["change_index_unusual"], false);
-    assert_eq!(content["pools"][0]["owned_output_zat"], kept);
-    assert_eq!(content["pools"][0]["external_output_zat"], 0);
-    let member = &content["members"][0]["review"];
-    assert_eq!(member["kind"], "pq_transparent");
-    let outputs = member["outputs"].as_array().unwrap();
+    assert_eq!(content["kept_zat"], kept);
+    assert_eq!(content["action"], "move_out");
+    assert_eq!(content["input_kind"], "pq_transparent");
+    assert_eq!(content["headline_zat"], kept);
+    let outputs = content["outputs"].as_array().unwrap();
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0]["kind"], "transparent_change");
     assert_eq!(outputs[0]["amount_zat"], kept);
-    assert_eq!(outputs[0]["claimed_change"], false);
+    assert_eq!(outputs[0]["role"], "verified_return");
 
     let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
     let (_, response) = displayed(handle);
@@ -607,10 +609,7 @@ fn a_scanned_move_out_is_reviewed_signed_and_shown() {
     let distant = wallet.move_out(0, 1_001).unwrap();
     let distant = review(&request(0x52, &wallet.build(&distant).unwrap())).unwrap();
     let (shown, _) = distant.shown().unwrap();
-    let envelope = &shown["content"]["members"][0];
-    for facts in [&shown["content"], envelope, &envelope["review"]] {
-        assert_eq!(facts["change_index_unusual"], true);
-    }
+    assert_eq!(shown["content"]["change_index_unusual"], true);
     assert_eq!(
         crate::vault_round_terminal_cancel(distant.terminal_cancel),
         VaultNativeStatus::Ok
@@ -628,22 +627,21 @@ fn a_scanned_shielding_is_reviewed_signed_and_shown() {
     let reviewed = review(&request).unwrap();
     let (shown, _) = reviewed.shown().unwrap();
 
-    // The envelope is an ordinary payment round, so native code accepts it.
-    assert_eq!(shown["purpose"], "payment");
+    assert_eq!(shown["purpose"], "pq_transparent");
     let content = &shown["content"];
     // Only the fee leaves.
     let kept = COIN_VALUE - unsigned.fee;
     assert_eq!(content["total_leaving_zat"], unsigned.fee);
     assert_eq!(content["fee_above_standard"], false);
-    assert_eq!(content["pools"][0]["owned_output_zat"], kept);
-    assert_eq!(content["pools"][0]["external_output_zat"], 0);
-    let member = &content["members"][0]["review"];
-    assert_eq!(member["kind"], "pq_transparent");
-    let outputs = member["outputs"].as_array().unwrap();
+    assert_eq!(content["kept_zat"], kept);
+    assert_eq!(content["action"], "shielding");
+    assert_eq!(content["input_kind"], "pq_transparent");
+    assert_eq!(content["headline_zat"], kept);
+    let outputs = content["outputs"].as_array().unwrap();
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0]["kind"], "shielded");
     assert_eq!(outputs[0]["amount_zat"], kept);
-    assert_eq!(outputs[0]["claimed_change"], false);
+    assert_eq!(outputs[0]["role"], "verified_return");
     assert!(
         outputs[0]["address"]
             .as_str()
@@ -1010,16 +1008,21 @@ fn a_false_change_claim_is_shown_in_full_and_never_signed() {
         ..wallet.origin(0).unwrap()
     });
     let shown = refused_at_signing(&selection, &wallet.build(&forged).unwrap());
-    let outputs = &shown["content"]["members"][0]["review"]["outputs"];
-    assert_eq!(outputs[1]["claimed_change"], true);
+    let outputs = &shown["content"]["outputs"];
+    assert_eq!(outputs[1]["role"], "claimed_change");
 
     // The address shown is the stranger's, as a payment to it would show.
     let mut honest = forged;
     honest.outputs[1].origin = None;
     let reviewed = review(&request(0x52, &wallet.build(&honest).unwrap())).unwrap();
     let (honest, _) = reviewed.shown().unwrap();
-    let paid = &honest["content"]["members"][0]["review"]["outputs"][1];
-    assert_eq!(paid["claimed_change"], false);
+    let paid = &honest["content"]["outputs"][1];
+    assert_eq!(paid["role"], "recipient");
+    assert_eq!(honest["content"]["recipient_count"], 2);
+    assert_eq!(
+        honest["content"]["headline_zat"],
+        SEND_VALUE + outputs[1]["amount_zat"].as_u64().unwrap()
+    );
     assert_eq!(paid["address"], outputs[1]["address"]);
     assert_eq!(
         crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
@@ -1042,9 +1045,9 @@ fn a_move_in_to_a_key_falsely_called_ours_is_never_signed() {
         ..wallet.origin(0).unwrap()
     });
     let shown = refused_at_signing(&selection, &wallet.build(&forged).unwrap());
-    let member = &shown["content"]["members"][0]["review"];
-    assert_eq!(member["kind"], "pq_move_in");
-    assert_eq!(member["outputs"][0]["claimed_change"], true);
+    let content = &shown["content"];
+    assert_eq!(content["action"], "move_in");
+    assert_eq!(content["outputs"][0]["role"], "claimed_change");
 }
 
 #[test]
@@ -1250,9 +1253,9 @@ const VOLATILE_REVIEW_FIELDS: [&str; 3] = [
 
 /// The review JSON of one good request of each kind, as Rust shows it to native
 /// code and Flutter, with the fields each build draws afresh replaced by fixed hex.
-/// fixtures/mobile/pq-transparent-reviews.json pins it; native and Flutter tests read
+/// fixtures/app/pq-transparent-reviews.json pins it; native and Flutter tests read
 /// it instead of hand-written reviews. Rewrite it with
-/// VAULT_WRITE_PQ_REVIEW_FIXTURE=1 cargo test --locked -p vault-mobile
+/// VAULT_WRITE_PQ_REVIEW_FIXTURE=1 cargo test --locked -p vault-mobile --lib
 /// round_api::pq_tests::the_review_fixture_is_what_rust_shows -- --exact.
 #[test]
 fn the_review_fixture_is_what_rust_shows() {
@@ -1278,13 +1281,13 @@ fn the_review_fixture_is_what_rust_shows() {
         cases.insert(name.to_owned(), shown);
     }
     let fixture = serde_json::json!({
-        "schema": "vizor.pq-transparent-reviews.v1",
+        "schema": "vizor.pq-transparent-reviews.v2",
         "volatile": VOLATILE_REVIEW_FIELDS,
         "cases": cases,
     });
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/mobile/pq-transparent-reviews.json"
+        "/../../fixtures/app/pq-transparent-reviews.json"
     );
     let text = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
     if std::env::var_os("VAULT_WRITE_PQ_REVIEW_FIXTURE").is_some() {

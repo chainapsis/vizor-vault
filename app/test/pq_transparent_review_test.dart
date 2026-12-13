@@ -32,143 +32,139 @@ const _fee = 265000;
 const _sent = 500000;
 const _returned = 735000;
 
+final _fixture = jsonDecode(
+  File('../fixtures/app/pq-transparent-reviews.json').readAsStringSync(),
+) as Map<String, dynamic>;
+
 Map<String, dynamic> _output(
   String kind,
   String address,
   int amount, {
-  bool claimed = false,
+  String role = 'recipient',
+  bool headline = true,
 }) => {
   'kind': kind,
   'address': address,
   'amount_zat': amount,
-  'claimed_change': claimed,
+  'role': role,
+  'headline': headline,
 };
 
-/// The JSON that Rust's post-quantum projection writes. The response geometry is
-/// the one Rust projects for these requests; see the reviews Rust pins in
-/// fixtures/mobile/pq-transparent-reviews.json.
+Map<String, dynamic> _changeOutput() => _output(
+  'pq_transparent',
+  _change,
+  _returned,
+  role: 'claimed_change',
+  headline: false,
+);
+
+Map<String, dynamic> _transparentReturn() => _output(
+  'transparent_change',
+  _payee,
+  _returned,
+  role: 'verified_return',
+  headline: false,
+);
+
+/// Start with the Rust carrier and supply explicit facts for each widget case.
 Map<String, dynamic> _review({
-  String kind = 'pq_transparent',
+  String action = 'send',
+  String inputKind = 'pq_transparent',
+  int headline = _sent,
+  int recipients = 1,
+  int kept = _returned,
+  int leaving = _sent + _fee,
   List<Map<String, dynamic>>? outputs,
   bool feeAboveStandard = false,
   bool changeIndexUnusual = false,
-  int canonicalBytes = 7890,
-  int fragmentCount = 14,
 }) {
-  final shown =
-      outputs ??
-      [
-        _output('transparent', _payee, _sent),
-        _output('pq_transparent', _change, _returned, claimed: true),
-      ];
-  bool ours(Map<String, dynamic> output) =>
-      output['claimed_change'] == true ||
-      output['kind'] == 'transparent_change' ||
-      output['kind'] == 'shielded';
-  int sum(bool kept) => shown
-      .where((output) => ours(output) == kept)
-      .fold(0, (total, output) => total + (output['amount_zat'] as int));
-  final leaving = sum(false) + _fee;
+  final source = _fixture['cases']['payment'] as Map<String, dynamic>;
   return {
-    'schema_version': 2,
-    'profile': 'signing_round_v1',
-    'purpose': 'payment',
-    'operation_id': '51' * 32,
-    'manifest_digest': '52' * 32,
-    'round_index': 0,
-    'roundCount': 1,
-    'first_ordinal': 0,
-    'end_ordinal': 1,
-    'expected_prefix_digest': null,
-    'projected_prefix_digest': '52' * 32,
-    'final_round': true,
-    'review_binding': '53' * 32,
-    'projected_response_geometry': {
-      'canonical_bytes': canonicalBytes,
-      'fragment_count': fragmentCount,
-      'max_qr_side': null,
-      'qr_payload_bytes': null,
-    },
+    ...source,
     'content': {
-      'fee_zat': _fee,
+      ...source['content'] as Map<String, dynamic>,
+      'action': action,
+      'input_kind': inputKind,
+      'input_zat': kept + leaving,
+      'headline_zat': headline,
+      'recipient_count': recipients,
       'fee_above_standard': feeAboveStandard,
       'change_index_unusual': changeIndexUnusual,
       'total_leaving_zat': leaving,
-      'pools': [
-        {
-          'pool': 'transparent',
-          'input_zat': leaving + sum(true),
-          'owned_output_zat': sum(true),
-          'external_output_zat': sum(false),
-          'net_zat': '$leaving',
-        },
-      ],
-      'verified_intermediates': <Object>[],
-      'members': [
-        {
-          'global_ordinal': 0,
-          'change_index_unusual': changeIndexUnusual,
-          'review': {
-            'schema_version': 3,
-            'kind': kind,
-            'network': 'testnet',
-            'account_commitment': '54' * 32,
-            'expiry_height': 5000100,
-            'input_zat': leaving + sum(true),
-            'fee_zat': _fee,
-            'fee_above_standard': feeAboveStandard,
-            'change_index_unusual': changeIndexUnusual,
-            'inputs': <Object>[],
-            'opaque_zero_outputs': <Object>[],
-            'outputs': shown,
-          },
-        },
-      ],
+      'kept_zat': kept,
+      'outputs':
+          outputs ?? [_output('transparent', _payee, _sent), _changeOutput()],
     },
   };
 }
 
-/// Ordinary coins to the account's post-quantum key, with transparent change.
+Map<String, dynamic> _twoRecipients() => _review(
+  headline: 2 * _sent,
+  recipients: 2,
+  leaving: 2 * _sent + _fee,
+  outputs: [
+    _output('transparent', _payee, _sent),
+    _output('pq_transparent', _change, _sent),
+    _changeOutput(),
+  ],
+);
+
 Map<String, dynamic> _moveIn() => _review(
-  kind: 'pq_move_in',
-  canonicalBytes: 211,
-  fragmentCount: 1,
+  action: 'move_in',
+  inputKind: 'transparent',
+  headline: _returned,
+  recipients: 0,
+  kept: _sent + _returned,
+  leaving: _fee,
   outputs: [
-    _output('transparent_change', _payee, _sent),
-    _output('pq_transparent', _change, _returned, claimed: true),
+    _output(
+      'transparent_change',
+      _payee,
+      _sent,
+      role: 'verified_return',
+      headline: false,
+    ),
+    _output('pq_transparent', _change, _returned, role: 'claimed_change'),
   ],
 );
 
-/// A post-quantum coin to the account's transparent address, with change.
 Map<String, dynamic> _moveOut({bool changeIndexUnusual = false}) => _review(
-  outputs: [
-    _output('transparent_change', _payee, _sent),
-    _output('pq_transparent', _change, _returned, claimed: true),
-  ],
+  action: 'move_out',
+  recipients: 0,
+  kept: _sent + _returned,
+  leaving: _fee,
   changeIndexUnusual: changeIndexUnusual,
-);
-
-/// A post-quantum coin to the account's shielded address, with change.
-Map<String, dynamic> _shielding() => _review(
   outputs: [
-    _output('pq_transparent', _change, _returned, claimed: true),
-    _output('shielded', _shielded, _sent),
+    _output('transparent_change', _payee, _sent, role: 'verified_return'),
+    _changeOutput(),
   ],
 );
 
-/// Post-quantum coins to two of the account's own post-quantum keys.
-Map<String, dynamic> _moveWithin() => _review(
+Map<String, dynamic> _shielding() => _review(
+  action: 'shielding',
+  recipients: 0,
+  kept: _sent + _returned,
+  leaving: _fee,
   outputs: [
-    _output('pq_transparent', _change, _sent, claimed: true),
-    _output('pq_transparent', _change, _returned, claimed: true),
+    _changeOutput(),
+    _output('shielded', _shielded, _sent, role: 'verified_return'),
+  ],
+);
+
+Map<String, dynamic> _moveWithin() => _review(
+  action: 'move_in',
+  headline: _sent + _returned,
+  recipients: 0,
+  kept: _sent + _returned,
+  leaving: _fee,
+  outputs: [
+    _output('pq_transparent', _change, _sent, role: 'claimed_change'),
+    _output('pq_transparent', _change, _returned, role: 'claimed_change'),
   ],
 );
 
 NativeSigningRoundReview _parse(Map<String, dynamic> source) =>
-    NativeSigningRoundReview.fromNative(source, expectedBinding: '53' * 32);
-
-Map<String, dynamic> _member(Map<String, dynamic> source) =>
-    source['content']['members'][0]['review'] as Map<String, dynamic>;
+    NativeSigningRoundReview.fromNative(source, expectedBinding: '54' * 32);
 
 final class _AllowedCamera implements CameraPermissionClient {
   @override
@@ -179,263 +175,128 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('every review Rust shows parses as its own kind of request', () {
-    // fixtures/mobile/pq-transparent-reviews.json is written and pinned by
-    // vault-mobile's round_api::pq_tests::the_review_fixture_is_what_rust_shows.
-    final fixture = jsonDecode(
-      File('../fixtures/mobile/pq-transparent-reviews.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
-    expect(fixture['schema'], 'vizor.pq-transparent-reviews.v1');
-    final cases = fixture['cases'] as Map<String, dynamic>;
+    expect(_fixture['schema'], 'vizor.pq-transparent-reviews.v2');
+    final cases = _fixture['cases'] as Map<String, dynamic>;
     expect(
       cases.keys,
       unorderedEquals(['payment', 'move_in', 'move_out', 'shielding']),
     );
     for (final MapEntry(:key, :value) in cases.entries) {
-      final review = NativeSigningRoundReview.fromNative(
-        value as Map<String, dynamic>,
-        expectedBinding: value['review_binding'] as String,
-      );
+      expect(value['purpose'], 'pq_transparent', reason: key);
+      final review = _parse(value as Map<String, dynamic>);
       final request = review.pqTransparent!;
       expect(
         review.purpose,
         NativeSigningRoundPurpose.pqTransparent,
         reason: key,
       );
-      expect(request.isMoveIn, key == 'move_in', reason: key);
+      final expected = {
+        'payment': (PqReviewAction.send, 500000, 735000, 765000),
+        'move_in': (PqReviewAction.moveIn, 2485000, 2985000, 15000),
+        'move_out': (PqReviewAction.moveOut, 1235000, 1235000, 265000),
+        'shielding': (PqReviewAction.shielding, 1225000, 1225000, 275000),
+      }[key]!;
       expect(
-        request.isMoveOut,
-        key == 'move_out' || key == 'shielding',
+        (
+          request.action,
+          request.headlineZat,
+          request.keptZat,
+          review.totalLeavingZat,
+        ),
+        expected,
         reason: key,
       );
-      expect(request.isShielding, key == 'shielding', reason: key);
-      expect(request.isMove, key != 'payment', reason: key);
-    }
-  });
-
-  test('a post-quantum member is its own kind of review', () {
-    final review = _parse(_review());
-    final payment = review.pqTransparent!;
-    expect(review.purpose, NativeSigningRoundPurpose.pqTransparent);
-    expect(review.isPayment, isFalse);
-    expect(review.isVoting, isFalse);
-    expect(review.finalRound, isTrue);
-    expect(review.network, SpendNetwork.testnet);
-    expect(review.totalLeavingZat, _sent + _fee);
-    expect(payment.amountZat, _sent);
-    expect(payment.isMove, isFalse);
-    expect(payment.expiryHeight, 5000100);
-    expect(
-      payment.outputs.map((output) => (output.address, output.claimedChange)),
-      [(_payee, false), (_change, true)],
-    );
-  });
-
-  test('paying only claimed outputs is a move of their total', () {
-    final payment = _parse(
-      _review(
-        outputs: [
-          _output('pq_transparent', _change, _returned, claimed: true),
-          _output('pq_transparent', _change, _sent, claimed: true),
-        ],
-      ),
-    ).pqTransparent!;
-    expect(payment.isMove, isTrue);
-    expect(payment.amountZat, _returned + _sent);
-    expect(payment.totalLeavingZat, _fee);
-  });
-
-  test('a move-in moves what reaches the post-quantum key', () {
-    final review = _parse(_moveIn());
-    final move = review.pqTransparent!;
-    expect(review.purpose, NativeSigningRoundPurpose.pqTransparent);
-    expect(review.isPayment, isFalse);
-    expect(move.isMoveIn, isTrue);
-    expect(move.isMove, isTrue);
-    expect(move.payments, isEmpty);
-    // Change is not moved, and only the fee leaves.
-    expect(move.amountZat, _returned);
-    expect(move.totalLeavingZat, _fee);
-    expect(review.totalLeavingZat, _fee);
-    expect(
-      move.outputs.map(
-        (output) => (output.kind, output.claimedChange, output.isOurs),
-      ),
-      [
-        (NativePqTransparentOutputKind.transparentChange, false, true),
-        (NativePqTransparentOutputKind.quantumSafe, true, true),
-      ],
-    );
-    expect(_parse(_review()).pqTransparent!.isMoveIn, isFalse);
-  });
-
-  test('a move-in with any output that is not ours is refused', () {
-    final ours = _output('pq_transparent', _change, _returned, claimed: true);
-    final returned = _output('transparent_change', _payee, _sent);
-    final cases = <String, (String, List<Map<String, dynamic>>)>{
-      'a recipient': (
-        'pq_move_in',
-        [_output('transparent', _payee, _sent), ours],
-      ),
-      'an unclaimed post-quantum output': (
-        'pq_move_in',
-        [ours, _output('pq_transparent', _change, _sent)],
-      ),
-      'a claim on proven change': (
-        'pq_move_in',
-        [_output('transparent_change', _payee, _sent, claimed: true), ours],
-      ),
-      'no post-quantum output': ('pq_move_in', [returned]),
-      'an unknown output': ('pq_move_in', [_output('other', _payee, 1), ours]),
-    };
-    for (final MapEntry(:key, value: (kind, outputs)) in cases.entries) {
+      expect(review.content, same(request));
+      expect(review.isPayment, isFalse);
+      expect(review.isVoting, isFalse);
+      expect(review.network, SpendNetwork.testnet);
       expect(
-        () => _parse(_review(kind: kind, outputs: outputs)),
-        throwsFormatException,
-        reason: key,
+        request.inputKind,
+        key == 'move_in' ? PqInputKind.transparent : PqInputKind.quantumSafe,
       );
-    }
-    // The totals count change as ours, and nothing as leaving but the fee.
-    for (final change in <void Function(Map<String, dynamic>)>[
-      (v) => v['content']['total_leaving_zat'] = _sent + _fee,
-      (v) => v['content']['pools'][0]['external_output_zat'] = _sent,
-      (v) => v['content']['pools'][0]['owned_output_zat'] = _returned,
-      (v) => _member(v)['network'] = 'mainnet',
-    ]) {
-      final source = _moveIn();
-      change(source);
-      expect(() => _parse(source), throwsFormatException);
+      expect(request.recipientCount, key == 'payment' ? 1 : 0);
     }
   });
 
-  test('a move-out moves what leaves post-quantum keys', () {
-    final move = _parse(_moveOut()).pqTransparent!;
-    expect(move.isMoveIn, isFalse);
-    expect(move.isMoveOut, isTrue);
-    expect(move.isMove, isTrue);
-    // Change is not moved, and only the fee leaves.
-    expect(move.amountZat, _sent);
-    expect(move.totalLeavingZat, _fee);
-
-    // Beside a payment, what is ours is neither paid nor leaving.
-    final payment = _parse(
-      _review(
-        outputs: [
-          _output('transparent', _payee, _sent),
-          _output('transparent_change', _payee, _returned),
-        ],
-      ),
-    ).pqTransparent!;
-    expect(payment.isMove, isFalse);
-    expect(payment.isMoveOut, isTrue);
-    expect(payment.amountZat, _sent);
-    expect(payment.totalLeavingZat, _sent + _fee);
-
-    for (final source in [_review(), _moveIn()]) {
-      expect(_parse(source).pqTransparent!.isMoveOut, isFalse);
-    }
+  test('PQ decodes the Rust facts without inferring them from outputs', () {
+    final source = _review();
+    final content = source['content'] as Map<String, dynamic>;
+    // Individually well-typed but inconsistent synthetic facts cannot be
+    // produced by Rust. This boundary only decodes them.
+    content.addAll({
+      'action': 'shielding',
+      'input_kind': 'transparent',
+      'headline_zat': 10,
+      'total_leaving_zat': 11,
+      'kept_zat': 12,
+      'input_zat': 13,
+      'recipient_count': 3,
+      'change_index_unusual': true,
+    });
+    content['outputs'][0]['role'] = 'claimed_change';
+    content['outputs'][0]['headline'] = false;
+    final request = _parse(source).pqTransparent!;
+    expect(request.action, PqReviewAction.shielding);
+    expect(request.inputKind, PqInputKind.transparent);
+    expect(request.headlineZat, 10);
+    expect(request.totalLeavingZat, 11);
+    expect(request.keptZat, 12);
+    expect(request.inputZat, 13);
+    expect(request.recipientCount, 3);
+    expect(request.changeIndexUnusual, isTrue);
+    expect(request.outputs.first.role, PqOutputRole.claimedChange);
+    expect(request.outputs.first.headline, isFalse);
   });
 
-  test('shielding moves what becomes shielded', () {
-    final shielding = _parse(_shielding()).pqTransparent!;
-    expect(shielding.isMove, isTrue);
-    expect(shielding.isMoveOut, isTrue);
-    expect(shielding.isShielding, isTrue);
-    expect(shielding.amountZat, _sent);
-    expect(shielding.totalLeavingZat, _fee);
-
-    // Not if some of it becomes transparent, or is paid to someone else.
-    final shielded = _output('shielded', _shielded, _sent);
-    for (final (kind, isMove, amount) in [
-      ('transparent_change', true, _sent + _returned),
-      ('transparent', false, _returned),
-    ]) {
-      final other = _parse(
-        _review(outputs: [_output(kind, _payee, _returned), shielded]),
-      ).pqTransparent!;
-      expect(other.isMove, isMove);
-      expect(other.isMoveOut, isTrue);
-      expect(other.isShielding, isFalse);
-      expect(other.amountZat, amount);
-    }
-    for (final source in [_review(), _moveIn(), _moveOut()]) {
-      expect(_parse(source).pqTransparent!.isShielding, isFalse);
-    }
-  });
-
-  test('a claim on a proven address and a wrong total are refused', () {
-    for (final (source, index) in [(_moveOut, 0), (_shielding, 1)]) {
-      for (final change in <void Function(Map<String, dynamic>)>[
-        (v) => _member(v)['outputs'][index]['claimed_change'] = true,
-        (v) => _member(v)['outputs'][index]['kind'] = 'transparent',
-        (v) => v['content']['total_leaving_zat'] = _sent + _fee,
-        (v) => v['content']['pools'][0]['external_output_zat'] = _sent,
-        (v) => v['content']['pools'][0]['owned_output_zat'] = _returned,
-      ]) {
-        final changed = source();
-        change(changed);
-        expect(() => _parse(changed), throwsFormatException);
+  test(
+    'PQ keeps closed fields, types, resource bounds and the carrier binding',
+    () {
+      final changes = <String, void Function(Map<String, dynamic>)>{
+        'mainnet': (v) => v['network'] = 'mainnet',
+        'account': (v) => v['account_commitment'] = 'ab',
+        'unknown input': (v) => v['input_kind'] = 'other',
+        'unknown action': (v) => v['action'] = 'other',
+        'extra field': (v) => v['members'] = [],
+        'missing field': (v) => v.remove('expiry_height'),
+        'no expiry': (v) => v['expiry_height'] = 0,
+        'oversized expiry': (v) => v['expiry_height'] = 0x100000000,
+        'no outputs': (v) => v['outputs'] = <Object>[],
+        'too many outputs': (v) =>
+            v['outputs'] = List.filled(17, v['outputs'][0]),
+        'too many recipients': (v) => v['recipient_count'] = 17,
+        'invalid change flag': (v) => v['change_index_unusual'] = 0,
+        'invalid fee flag': (v) => v['fee_above_standard'] = 'false',
+        'zero output': (v) => v['outputs'][0]['amount_zat'] = 0,
+        'extra output key': (v) => v['outputs'][0]['claimed_change'] = false,
+        'unknown output': (v) => v['outputs'][0]['kind'] = 'other',
+        'unknown role': (v) => v['outputs'][0]['role'] = 'other',
+        'invalid headline flag': (v) => v['outputs'][0]['headline'] = 1,
+        'unprintable address': (v) => v['outputs'][0]['address'] = 'tm bad',
+        'oversized address': (v) => v['outputs'][0]['address'] = 'a' * 129,
+        for (final key in [
+          'input_zat',
+          'headline_zat',
+          'kept_zat',
+          'fee_zat',
+          'total_leaving_zat',
+        ])
+          key: (v) => v[key] = 2100000000000001,
+      };
+      for (final MapEntry(:key, :value) in changes.entries) {
+        final source = _review();
+        value(source['content'] as Map<String, dynamic>);
+        expect(() => _parse(source), throwsFormatException, reason: key);
       }
-    }
-    // A move-in shields nothing.
-    final moveIn = _shielding();
-    _member(moveIn)['kind'] = 'pq_move_in';
-    expect(() => _parse(moveIn), throwsFormatException);
-  });
-
-  test('a distant address is said once and never of a move-in', () {
-    bool unusual(Map<String, dynamic> source) =>
-        _parse(source).pqTransparent!.changeIndexUnusual;
-    expect(unusual(_moveOut()), isFalse);
-    expect(unusual(_moveOut(changeIndexUnusual: true)), isTrue);
-    for (final change in <void Function(Map<String, dynamic>)>[
-      (v) => v['content']['change_index_unusual'] = false,
-      (v) => v['content']['members'][0]['change_index_unusual'] = false,
-      (v) => _member(v)['change_index_unusual'] = false,
-      (v) => _member(v)['change_index_unusual'] = 0,
-      (v) => _member(v)['kind'] = 'pq_move_in',
-    ]) {
-      final source = _moveOut(changeIndexUnusual: true);
-      change(source);
-      expect(() => _parse(source), throwsFormatException);
-    }
-  });
-
-  test('anything the native projection would not write is refused', () {
-    final changes = <String, void Function(Map<String, dynamic>)>{
-      'mainnet': (v) => _member(v)['network'] = 'mainnet',
-      'another kind': (v) => _member(v)['kind'] = 'other',
-      'an unknown field': (v) => _member(v)['extra'] = 1,
-      'a missing field': (v) => _member(v).remove('expiry_height'),
-      'no expiry': (v) => _member(v)['expiry_height'] = 0,
-      'another schema': (v) => _member(v)['schema_version'] = 2,
-      'a shielded input': (v) => _member(v)['inputs'] = [<String, Object>{}],
-      'no outputs': (v) => _member(v)['outputs'] = <Object>[],
-      'a zero output': (v) => _member(v)['outputs'][0]['amount_zat'] = 0,
-      'a wrong fee': (v) => _member(v)['fee_zat'] = _fee - 1,
-      'a wrong input': (v) => _member(v)['input_zat'] = 1,
-      'a wrong total': (v) => v['content']['total_leaving_zat'] = _sent,
-      'a wrong pool': (v) => v['content']['pools'][0]['pool'] = 'ironwood',
-      'a fee flag that differs': (v) =>
-          v['content']['fee_above_standard'] = true,
-      'a claim moved into the total': (v) =>
-          _member(v)['outputs'][1]['claimed_change'] = false,
-      'a transparent claim': (v) {
-        _member(v)['outputs'][1]['kind'] = 'transparent';
-      },
-      'an unprintable address': (v) =>
-          _member(v)['outputs'][0]['address'] = 'tm bad',
-      'a second round': (v) {
-        v['roundCount'] = 2;
-        v['final_round'] = false;
-      },
-      'another binding': (v) => v['review_binding'] = '00' * 32,
-    };
-    for (final MapEntry(:key, :value) in changes.entries) {
-      final source = _review();
-      value(source);
-      expect(() => _parse(source), throwsFormatException, reason: key);
-    }
-  });
+      for (final change in [
+        {'purpose': 'payment'},
+        {'roundCount': 2, 'final_round': false},
+        {'first_ordinal': 1, 'end_ordinal': 2},
+        {'review_binding': '00' * 32},
+      ]) {
+        expect(() => _parse({..._review(), ...change}), throwsFormatException);
+      }
+    },
+  );
 
   Future<void> pumpReview(
     WidgetTester tester,
@@ -476,6 +337,28 @@ void main() {
 
   ReviewActionAmount headline(WidgetTester tester) =>
       tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount));
+
+  for (final (name, verb, amount, total, first) in [
+    ('payment', ScreenCopy.youSend, 500000, '0.00765', 0),
+    ('move_in', ScreenCopy.youMove, 2485000, '0.00015', 1),
+    ('move_out', ScreenCopy.youMove, 1235000, '0.00265', 0),
+    ('shielding', ScreenCopy.youShield, 1225000, '0.00275', 0),
+  ]) {
+    testWidgets(
+      'the Rust $name review shows the bound amount and destination',
+      (tester) async {
+        final source = _fixture['cases'][name] as Map<String, dynamic>;
+        await pumpReview(tester, source);
+        expect(headline(tester).action, verb);
+        expect(headline(tester).amountZat, amount);
+        expect(row(tester, 'Total leaving').value, startsWith('$total '));
+        final outputs = source['content']['outputs'] as List;
+        expect(cards(tester), hasLength(outputs.length));
+        expect(cards(tester).first.$1, outputs[first]['address']);
+        expect(cards(tester).first.$3, isNull);
+      },
+    );
+  }
 
   testWidgets('Transaction details names the vault and the network', (
     tester,
@@ -632,16 +515,7 @@ void main() {
   testWidgets('a payment of two recipients gives each its amount', (
     tester,
   ) async {
-    await pumpReview(
-      tester,
-      _review(
-        outputs: [
-          _output('transparent', _payee, _sent),
-          _output('pq_transparent', _change, _sent),
-          _output('pq_transparent', _change, _returned, claimed: true),
-        ],
-      ),
-    );
+    await pumpReview(tester, _twoRecipients());
     expect(headline(tester).amountZat, _sent * 2);
     expect(cards(tester), [
       (_payee, ScreenCopy.transparentAddress, ScreenCopy.toRecipient, false),
@@ -686,7 +560,7 @@ void main() {
       _review(
         outputs: [
           _output('pq_transparent', _change, _sent),
-          _output('transparent_change', _payee, _returned),
+          _transparentReturn(),
         ],
       ),
     );
@@ -698,10 +572,7 @@ void main() {
     await pumpReview(
       tester,
       _review(
-        outputs: [
-          _output('pq_transparent', _change, _sent),
-          _output('pq_transparent', _change, _returned, claimed: true),
-        ],
+        outputs: [_output('pq_transparent', _change, _sent), _changeOutput()],
       ),
     );
     expect(
@@ -716,10 +587,7 @@ void main() {
     await pumpReview(
       tester,
       _review(
-        outputs: [
-          _output('transparent', _payee, _sent),
-          _output('transparent_change', _payee, _returned),
-        ],
+        outputs: [_output('transparent', _payee, _sent), _transparentReturn()],
       ),
     );
     expect(find.text(ScreenCopy.quantumStorageCheckedAtSigning), findsNothing);
@@ -731,13 +599,7 @@ void main() {
     service = RecordingSharedSpendService(
       canonicalRound: true,
       roundReviewBuilder: (id) => {
-        ..._review(
-          outputs: [
-            _output('transparent', _payee, _sent),
-            _output('pq_transparent', _change, _sent),
-            _output('pq_transparent', _change, _returned, claimed: true),
-          ],
-        ),
+        ..._twoRecipients(),
         'operation_id': id,
         'review_binding': sharedSpendFixtureHandle,
       },
@@ -788,10 +650,7 @@ void main() {
     // Its change leaves Quantum storage, but it still pays someone else.
     'a payment with transparent change': (
       () => _review(
-        outputs: [
-          _output('transparent', _payee, _sent),
-          _output('transparent_change', _payee, _returned),
-        ],
+        outputs: [_output('transparent', _payee, _sent), _transparentReturn()],
       ),
       ScreenCopy.sendFromQuantumStorage,
     ),

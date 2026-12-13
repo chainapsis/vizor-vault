@@ -55,43 +55,36 @@ class PqTransparentReview extends StatelessWidget {
   /// Opens Transaction details, which names the vault and the network.
   final VoidCallback? onOpenDetails;
 
-  /// The outputs the headline amount counts.
-  bool _headline(NativePqTransparentOutput output) => review.isMove
-      ? output.isOurs && output.isQuantumSafe != review.isMoveOut
-      : !output.isOurs;
+  String _kind(NativePqTransparentOutput output) => switch (output.kind) {
+    NativePqTransparentOutputKind.quantumSafe => ScreenCopy.quantumStorage,
+    NativePqTransparentOutputKind.transparent => ScreenCopy.transparentAddress,
+    NativePqTransparentOutputKind.shielded => ScreenCopy.shieldedYours,
+    NativePqTransparentOutputKind.transparentChange =>
+      ScreenCopy.transparentYours,
+  };
 
-  String _kind(NativePqTransparentOutput output) => output.isQuantumSafe
-      ? ScreenCopy.quantumStorage
-      : !output.isOurs
-      ? ScreenCopy.transparentAddress
-      : output.isShielded
-      ? ScreenCopy.shieldedYours
-      : ScreenCopy.transparentYours;
-
-  /// A move that leaves nothing outside Quantum storage reads as a move-in.
-  String get _note => !review.isMove
-      ? ScreenCopy.quantumStoragePaymentNote
-      : review.isShielding
-      ? ScreenCopy.quantumStorageShieldNote
-      : review.isMoveOut
-      ? ScreenCopy.quantumStorageMoveOutNote
-      : ScreenCopy.quantumStorageMoveInNote;
+  String get _note => switch (review.action) {
+    PqReviewAction.send => ScreenCopy.quantumStoragePaymentNote,
+    PqReviewAction.shielding => ScreenCopy.quantumStorageShieldNote,
+    PqReviewAction.moveOut => ScreenCopy.quantumStorageMoveOutNote,
+    PqReviewAction.moveIn => ScreenCopy.quantumStorageMoveInNote,
+  };
 
   @override
   Widget build(BuildContext context) {
-    final headline = review.outputs.where(_headline).toList();
+    final headline = review.outputs.where((output) => output.headline).toList();
     final ordered = [
       ...headline,
-      ...review.outputs.where((output) => !_headline(output)),
+      ...review.outputs.where((output) => !output.headline),
     ];
     return SigningReviewLayout(
       value: _QuantumStorageHeadline(
-        action: review.isShielding
-            ? ScreenCopy.youShield
-            : review.isMove
-            ? ScreenCopy.youMove
-            : ScreenCopy.youSend,
-        amountZat: review.amountZat,
+        action: switch (review.action) {
+          PqReviewAction.send => ScreenCopy.youSend,
+          PqReviewAction.shielding => ScreenCopy.youShield,
+          PqReviewAction.moveIn || PqReviewAction.moveOut => ScreenCopy.youMove,
+        },
+        amountZat: review.headlineZat,
       ),
       warnings: [
         ?connectionWarning,
@@ -116,11 +109,12 @@ class PqTransparentReview extends StatelessWidget {
               amount: headline.length == 1 && identical(headline.single, output)
                   ? null
                   : DetailRow(
-                      label: !output.isOurs
-                          ? ScreenCopy.toRecipient
-                          : output.isQuantumSafe
-                          ? ScreenCopy.backToQuantumStorage
-                          : ScreenCopy.backToYou,
+                      label: switch (output.role) {
+                        PqOutputRole.recipient => ScreenCopy.toRecipient,
+                        PqOutputRole.claimedChange =>
+                          ScreenCopy.backToQuantumStorage,
+                        PqOutputRole.verifiedReturn => ScreenCopy.backToYou,
+                      },
                       value: formatZat(output.amountZat),
                     ),
             ),
@@ -153,11 +147,11 @@ class PqTransparentReview extends StatelessWidget {
         // Signing proves only the Quantum storage outputs claimed as this
         // vault's; an external Quantum storage recipient is not checked.
         if (review.outputs.any(
-          (output) => output.isQuantumSafe && output.isOurs,
+          (output) => output.role == PqOutputRole.claimedChange,
         )) ...[
           sectionGap,
           Note(
-            review.isMove
+            review.action != PqReviewAction.send
                 ? ScreenCopy.quantumStorageCheckedAtSigning
                 : ScreenCopy.quantumStorageChangeCheckedAtSigning,
           ),

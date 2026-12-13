@@ -2,7 +2,7 @@
 //! transaction, and every refusal that one coin cannot show. Each refusal is asserted for
 //! review and, separately, for signing.
 
-use vault_pq::{PqError, PqSpend, review, sign};
+use vault_pq::{PqAction, PqError, PqOutputRole, PqSpend, review, sign};
 use vault_protocol::{
     NetworkId, RequestId, ReviewHash,
     pq_transparent::{MAX_PQ_PCZT_BYTES, PqTransparentRequest, PqTransparentResponse},
@@ -250,6 +250,36 @@ fn change_goes_no_higher_than_the_highest_spent_key() {
     }
 }
 
+#[test]
+fn moving_within_quantum_storage_keeps_the_pq_source() {
+    let wallet = wallet();
+    let mut payment = wallet.payment().unwrap();
+    payment.outputs.remove(0);
+    let review = accept(&export(&wallet.build(&payment).unwrap()));
+    assert!(matches!(review.spend(), PqSpend::PqCoins { .. }));
+    assert_eq!(review.action(), PqAction::MoveIn);
+    assert_eq!(review.outputs()[0].role(), PqOutputRole::ClaimedChange);
+    assert_eq!(review.headline_value(), COIN_VALUE - review.fee());
+    assert_eq!(review.kept_value(), review.headline_value());
+    assert_eq!(review.total_leaving(), review.fee());
+}
+
+#[test]
+fn a_recipient_takes_priority_over_a_shielded_return() {
+    let wallet = wallet();
+    let mut payment = wallet.shield().unwrap();
+    payment
+        .outputs
+        .insert(0, wallet.payment().unwrap().outputs.remove(0));
+    let review = accept(&export(&wallet.build(&payment).unwrap()));
+    assert_eq!(review.action(), PqAction::Send);
+    assert_eq!(review.headline_value(), SEND_VALUE);
+    assert_eq!(review.total_leaving(), SEND_VALUE + review.fee());
+    assert_eq!(review.kept_value(), COIN_VALUE - review.total_leaving());
+    assert_eq!(review.outputs()[1].role(), PqOutputRole::VerifiedReturn);
+    assert!(!review.outputs()[1].in_headline(review.action()));
+}
+
 /// The most that a request can hold fits in it.
 #[test]
 fn the_largest_payment_fits() {
@@ -273,5 +303,8 @@ fn the_largest_payment_fits() {
         "{}",
         unsigned.pczt.len()
     );
-    accept(&export(&unsigned));
+    let review = accept(&export(&unsigned));
+    assert_eq!(review.action(), PqAction::MoveOut);
+    assert_eq!(review.headline_value(), review.kept_value());
+    assert_eq!(review.total_leaving(), review.fee());
 }

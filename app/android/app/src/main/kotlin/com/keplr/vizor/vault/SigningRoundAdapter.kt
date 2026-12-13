@@ -995,6 +995,13 @@ internal fun validSigningRoundReview(
         uint(geometry["canonical_bytes"], 70 * 1024L) !in 1..70 * 1024L || uint(geometry["fragment_count"], MAX_SIGNING_ROUND_RESPONSE_FRAMES.toLong()) !in 1..MAX_SIGNING_ROUND_RESPONSE_FRAMES.toLong() ||
         geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return false
     val content = obj(root["content"]) ?: return false
+    if (root["purpose"] == "pq_transparent") {
+        return roundCount == 1L && first == 0L && end == 1L && content.keys == setOf(
+            "network", "account_commitment", "expiry_height", "input_kind", "input_zat",
+            "action", "headline_zat", "recipient_count", "fee_zat", "fee_above_standard",
+            "change_index_unusual", "total_leaving_zat", "kept_zat", "outputs",
+        )
+    }
     val members = objects(content["members"], MAX_SIGNING_ROUND_MEMBERS) ?: return false
     val memberFields = if (root["purpose"] == "payment") setOf("global_ordinal", "review", "change_index_unusual")
         else setOf("global_ordinal", "review")
