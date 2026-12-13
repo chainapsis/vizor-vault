@@ -27,10 +27,7 @@ class PqTransparentDetailsScreen extends StatelessWidget {
 
   String _label(NativePqTransparentOutput output) => switch (output.role) {
     PqOutputRole.recipient => ScreenCopy.toRecipient,
-    PqOutputRole.claimedChange =>
-      review.inputKind == PqInputKind.transparent
-          ? 'To ${ScreenCopy.quantumStorage}'
-          : ScreenCopy.backToQuantumStorage,
+    PqOutputRole.ownAddressPayment => ScreenCopy.paymentToOwnAddress,
     PqOutputRole.verifiedReturn => ScreenCopy.backToYou,
   };
 

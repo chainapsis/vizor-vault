@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
@@ -26,57 +25,43 @@ const _neutral =
 const _selected =
     '3333333333333333333333333333333333333333333333333333333333333333';
 
-Map<String, dynamic> _lifetime(bool timed, [int remaining = 300000]) =>
-    timed ? {'kind': 'timed', 'remainingMs': remaining} : {'kind': 'untimed'};
-
-UnifiedScanSession _session(String id, {bool timed = true}) =>
-    UnifiedScanSession.fromReply({
-      'version': 1,
-      'id': id,
-      'handle': _neutral,
-      'generation': 7,
-      'phase': 'scanning',
-      'lifetime': _lifetime(timed),
-    }, id);
+UnifiedScanSession _session(String id) => UnifiedScanSession.fromReply({
+  'version': 1,
+  'id': id,
+  'handle': _neutral,
+  'generation': 7,
+  'phase': 'scanning',
+}, id);
 
 UnifiedScanSelection _selection(
   UnifiedScanSession session, {
-  bool timed = true,
   String kind = 'request',
   String requestState = 'scanning',
-  int remaining = 250000,
-}) => UnifiedScanSelection.fromReply(
-  {
+}) => UnifiedScanSelection.fromReply({
+  'version': 1,
+  'id': session.id,
+  'handle': session.handle,
+  'generation': session.generation,
+  'selection': kind,
+  'session': {
     'version': 1,
     'id': session.id,
-    'handle': session.handle,
-    'generation': session.generation,
-    'selection': kind,
-    'session': {
-      'version': 1,
-      'id': session.id,
-      'handle': _selected,
-      if (kind == 'request') ...{
-        'phase': 'scanning',
-        'lifetime': _lifetime(timed, remaining),
-        'stagedFinalCandidate': false,
-        'signingRound': true,
-      } else
-        'lifetime': _lifetime(timed, remaining),
+    'handle': _selected,
+    if (kind == 'request') ...{
+      'phase': 'scanning',
+
+      'stagedFinalCandidate': false,
+      'signingRound': true,
     },
-    if (kind == 'request') 'requestState': requestState,
-    if (kind == 'request')
-      'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
   },
-  session,
-  session.lifetime,
-);
+  if (kind == 'request') 'requestState': requestState,
+  if (kind == 'request')
+    'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+}, session);
 
 UnifiedScanEvent _event(
   UnifiedScanSession session,
   String phase, {
-  bool timed = true,
-  int remaining = 250000,
   String? id,
   String? handle,
   int? generation,
@@ -93,7 +78,7 @@ UnifiedScanEvent _event(
       ? {'code': guidanceCode, 'detectedNetwork': detectedNetwork}
       : phase == 'error'
       ? {'code': errorCode}
-      : {'lifetime': _lifetime(timed, remaining)},
+      : {},
 });
 
 final class _Camera implements CameraPermissionClient {
@@ -116,7 +101,6 @@ final class _Prepared implements PreparedUnifiedSelection {
   PrivateCloseOutcome outcome = PrivateCloseOutcome.released;
   int commits = 0;
   int cleanups = 0;
-  QrLifetime? committedLifetime;
   Object? cleanupFailure;
   final cleanupArguments = <NativeFailure?>[];
   String? terminalCode;
@@ -145,9 +129,8 @@ final class _Prepared implements PreparedUnifiedSelection {
   }
 
   @override
-  void commit(QrLifetime maximumLifetime) {
+  void commit() {
     commits++;
-    committedLifetime = maximumLifetime;
     log.add('commit');
   }
 
@@ -164,9 +147,7 @@ final class _Prepared implements PreparedUnifiedSelection {
 }
 
 final class _Service implements UnifiedScanClient {
-  _Service({this.timed = true, this.requestState = 'scanning'})
-    : selectedPhase = requestState;
-  final bool timed;
+  _Service({this.requestState = 'scanning'}) : selectedPhase = requestState;
   final String requestState;
   String selectedPhase;
   int selectedRevision = 1;
@@ -220,16 +201,13 @@ final class _Service implements UnifiedScanClient {
     if (startFailure case final failure?) throw failure;
     passiveOwner = true;
     selectionAckProcessed = false;
-    session = _session(id, timed: timed);
-    selection = _selection(session, timed: timed, requestState: requestState);
+    session = _session(id);
+    selection = _selection(session, requestState: requestState);
     return session;
   }
 
   @override
-  Future<UnifiedScanSelection> adopt(
-    UnifiedScanSession session,
-    QrLifetime maximumLifetime,
-  ) async {
+  Future<UnifiedScanSelection> adopt(UnifiedScanSession session) async {
     log.add('adopt');
     if (hiddenFailure case final failure?) throw failure;
     return hiddenReply?.future ?? selection!;
@@ -272,7 +250,6 @@ final class _Service implements UnifiedScanClient {
         'consumed': selectedConsumed,
         if (selectedPhase == 'scanning' || selectedPhase == 'scanReady') ...{
           'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
-          'lifetime': _lifetime(timed, 250000),
         } else
           'code': selectedCode,
       }, selection);
@@ -374,20 +351,14 @@ void main() {
     List<_Prepared> prepared,
     List<String> log,
   })
-  rig({
-    bool timed = true,
-    String requestState = 'scanning',
-    Duration Function()? now,
-    Completer<void>? hiddenFrameGate,
-  }) {
-    final service = _Service(timed: timed, requestState: requestState);
+  rig({String requestState = 'scanning', Completer<void>? hiddenFrameGate}) {
+    final service = _Service(requestState: requestState);
     final camera = _Camera();
     final prepared = <_Prepared>[];
     final log = service.log;
     final controller = UnifiedScanController(
       service,
       camera: camera,
-      now: now,
       waitForHiddenFrame: () async {
         log.add('hidden-frame');
         await hiddenFrameGate?.future;
@@ -1845,144 +1816,111 @@ void main() {
     },
   );
 
-  for (final timed in [true, false]) {
-    for (final replyWhileInactive in [false, true]) {
-      test('${timed ? 'timed' : 'untimed'} adoption reply '
-          '${replyWhileInactive ? 'during inactivity' : 'after resume'} '
-          'commits the current selection after resume', () async {
-        var now = Duration.zero;
-        final value = rig(
-          timed: timed,
-          requestState: 'scanReady',
-          now: () => now,
-        );
-        final reply = Completer<UnifiedScanSelection>();
-        value.service.hiddenReply = reply;
-        await value.controller.start();
-        value.service.eventsController.add(
-          _event(value.service.session, 'candidate', timed: timed),
-        );
+  for (final replyWhileInactive in [false, true]) {
+    test('adoption reply '
+        '${replyWhileInactive ? 'during inactivity' : 'after resume'} '
+        'commits the current selection after resume', () async {
+      final value = rig(requestState: 'scanReady');
+      final reply = Completer<UnifiedScanSelection>();
+      value.service.hiddenReply = reply;
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      expect(value.controller.phase, UnifiedScanPhase.candidate);
+      expect(value.log, ['adopt']);
+      expect(value.prepared, isEmpty);
+
+      value.controller.onLifecycle(AppLifecycleState.inactive);
+      expect(value.controller.covered, isTrue);
+      expect(value.service.cancels, isEmpty);
+
+      if (replyWhileInactive) {
+        reply.complete(value.service.selection!);
         await _flush();
-        expect(value.controller.phase, UnifiedScanPhase.candidate);
-        expect(value.log, ['adopt']);
+        // Inactive presentation cannot commit or acknowledge a selection.
         expect(value.prepared, isEmpty);
+        expect(value.service.selectionAcks, isEmpty);
+        expect(value.service.selectedReads, 0);
+        expect(value.controller.hasOwner, isTrue);
+        expect(value.controller.terminalFailure, isNull);
+      }
 
-        now = const Duration(seconds: 1);
-        value.controller.onLifecycle(AppLifecycleState.inactive);
-        expect(value.controller.covered, isTrue);
-        expect(value.service.cancels, isEmpty);
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      if (!replyWhileInactive) reply.complete(value.service.selection!);
+      await _flush(8);
 
-        if (replyWhileInactive) {
-          now = const Duration(seconds: 2);
-          reply.complete(value.service.selection!);
-          await _flush();
-          // Inactive presentation cannot commit or acknowledge a selection.
-          expect(value.prepared, isEmpty);
-          expect(value.service.selectionAcks, isEmpty);
-          expect(value.service.selectedReads, 0);
-          expect(value.controller.hasOwner, isTrue);
-          expect(value.controller.terminalFailure, isNull);
-        }
-
-        now = const Duration(seconds: 3);
-        value.controller.onLifecycle(AppLifecycleState.resumed);
-        if (!replyWhileInactive) reply.complete(value.service.selection!);
-        await _flush(8);
-
-        final commits = value.prepared.fold<int>(
-          0,
-          (total, prepared) => total + prepared.commits,
+      final commits = value.prepared.fold<int>(
+        0,
+        (total, prepared) => total + prepared.commits,
+      );
+      try {
+        expect(value.controller.covered, isFalse);
+        expect(value.controller.hasCleanupFault, isFalse);
+        expect(value.controller.terminalFailure, isNull);
+        expect(value.service.starts.length, 1);
+        expect(
+          commits,
+          1,
+          reason:
+              'The same current adoption must settle after resume. '
+              'phase=${value.controller.phase.name}, '
+              'hasOwner=${value.controller.hasOwner}, '
+              'canStart=${value.controller.canStart}, '
+              'selectionAcks=${value.service.selectionAcks.length}, '
+              'selectedReads=${value.service.selectedReads}',
         );
-        try {
-          expect(value.controller.covered, isFalse);
-          expect(value.controller.hasCleanupFault, isFalse);
-          expect(value.controller.terminalFailure, isNull);
-          expect(value.service.starts.length, 1);
-          expect(
-            commits,
-            1,
-            reason:
-                'The same valid, unexpired adoption must settle after resume. '
-                'phase=${value.controller.phase.name}, '
-                'hasOwner=${value.controller.hasOwner}, '
-                'canStart=${value.controller.canStart}, '
-                'selectionAcks=${value.service.selectionAcks.length}, '
-                'selectedReads=${value.service.selectedReads}',
-          );
-          expect(value.service.selectionAcks.length, 1);
-          expect(value.service.consumedRevisions, [1]);
-          expect(value.controller.phase, UnifiedScanPhase.idle);
-          expect(value.controller.hasOwner, isFalse);
-        } finally {
-          if (value.controller.hasOwner) {
-            // An explicit close must still release the exact pending owner.
-            await value.controller.close();
-            expect(value.controller.canStart, isTrue);
-            expect(
-              value.controller.settledOutcome,
-              PrivateCloseOutcome.released,
-            );
-            expect(value.service.passiveOwner, isFalse);
-            expect(value.service.cancels.length, 1);
-            expect(value.service.cancelledHidden.length, 1);
-          }
+        expect(value.service.selectionAcks.length, 1);
+        expect(value.service.consumedRevisions, [1]);
+        expect(value.controller.phase, UnifiedScanPhase.idle);
+        expect(value.controller.hasOwner, isFalse);
+      } finally {
+        if (value.controller.hasOwner) {
+          // An explicit close must still release the exact pending owner.
+          await value.controller.close();
+          expect(value.controller.canStart, isTrue);
+          expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+          expect(value.service.passiveOwner, isFalse);
+          expect(value.service.cancels.length, 1);
+          expect(value.service.cancelledHidden.length, 1);
         }
-      });
-    }
+      }
+    });
   }
 
-  for (final timed in [true, false]) {
-    for (final boundary in ['mailbox', 'selection ACK']) {
-      test(
-        '$boundary reply during inactivity resumes ${timed ? 'timed' : 'untimed'} adoption',
-        () async {
-          var now = Duration.zero;
-          final value = rig(
-            timed: timed,
-            requestState: 'scanReady',
-            now: () => now,
-          );
-          final gate = Completer<void>();
-          if (boundary == 'mailbox') {
-            value.service.selectedReadGate = gate;
-          } else {
-            value.service.selectionReceipt = gate;
-          }
-          await value.controller.start();
-          value.service.eventsController.add(
-            _event(value.service.session, 'candidate', timed: timed),
-          );
-          await _flush();
-          expect(value.prepared.single.commits, 0);
-          expect(value.service.selectedReads, 1);
-          expect(
-            value.service.selectionAcks.length,
-            boundary == 'mailbox' ? 0 : 1,
-          );
-          value.controller.onLifecycle(AppLifecycleState.inactive);
-          gate.complete();
-          await _flush();
-          expect(value.prepared.single.commits, 0);
-          expect(value.controller.hasOwner, isTrue);
-          now = const Duration(seconds: 25);
-          value.controller.onLifecycle(AppLifecycleState.resumed);
-          await _flush(8);
-          expect(value.prepared.single.commits, 1);
-          expect(value.service.selectionAcks, hasLength(1));
-          expect(value.service.selectedReads, 2);
-          expect(value.service.consumedRevisions, [1]);
-          expect(value.controller.hasOwner, isFalse);
-          expect(value.controller.terminalFailure, isNull);
-          if (timed) {
-            expect(
-              (value.prepared.single.committedLifetime! as TimedQrLifetime)
-                  .remaining,
-              const Duration(seconds: 225),
-            );
-          }
-        },
+  for (final boundary in ['mailbox', 'selection ACK']) {
+    test('$boundary reply during inactivity resumes adoption', () async {
+      final value = rig(requestState: 'scanReady');
+      final gate = Completer<void>();
+      if (boundary == 'mailbox') {
+        value.service.selectedReadGate = gate;
+      } else {
+        value.service.selectionReceipt = gate;
+      }
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
       );
-    }
+      await _flush();
+      expect(value.prepared.single.commits, 0);
+      expect(value.service.selectedReads, 1);
+      expect(value.service.selectionAcks.length, boundary == 'mailbox' ? 0 : 1);
+      value.controller.onLifecycle(AppLifecycleState.inactive);
+      gate.complete();
+      await _flush();
+      expect(value.prepared.single.commits, 0);
+      expect(value.controller.hasOwner, isTrue);
+
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      await _flush(8);
+      expect(value.prepared.single.commits, 1);
+      expect(value.service.selectionAcks, hasLength(1));
+      expect(value.service.selectedReads, 2);
+      expect(value.service.consumedRevisions, [1]);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.terminalFailure, isNull);
+    });
   }
 
   for (final boundary in ['adoption', 'mailbox', 'selection ACK']) {
@@ -2046,89 +1984,72 @@ void main() {
       );
     }
 
-    test('expired inactive $boundary reply cannot commit on resume', () async {
-      var now = Duration.zero;
-      final value = rig(requestState: 'scanReady', now: () => now);
+    test(
+      'retained inactive $boundary reply commits its exact owner on resume',
+      () async {
+        final value = rig(requestState: 'scanReady');
+        final reply = Completer<UnifiedScanSelection>();
+        final gate = Completer<void>();
+        if (boundary == 'adoption') {
+          value.service.hiddenReply = reply;
+        } else if (boundary == 'mailbox') {
+          value.service.selectedReadGate = gate;
+        } else {
+          value.service.selectionReceipt = gate;
+        }
+        await value.controller.start();
+        value.service.eventsController.add(
+          _event(value.service.session, 'candidate'),
+        );
+        await _flush();
+        value.controller.onLifecycle(AppLifecycleState.inactive);
+        if (boundary == 'adoption') {
+          reply.complete(value.service.selection!);
+        } else {
+          gate.complete();
+        }
+        await _flush();
+
+        expect(value.controller.terminalFailure, isNull);
+        expect(value.controller.hasOwner, isTrue);
+
+        value.controller.onLifecycle(AppLifecycleState.resumed);
+        await _flush(8);
+        expect(value.prepared.single.commits, 1);
+        expect(value.controller.hasOwner, isFalse);
+        expect(value.controller.terminalFailure, isNull);
+        expect(value.service.selectionAcks, [_selected]);
+      },
+    );
+  }
+
+  testWidgets(
+    'retained reply stays hidden across former display deadlines until resume',
+    (tester) async {
+      final value = rig();
       final reply = Completer<UnifiedScanSelection>();
-      final gate = Completer<void>();
-      if (boundary == 'adoption') {
-        value.service.hiddenReply = reply;
-      } else if (boundary == 'mailbox') {
-        value.service.selectedReadGate = gate;
-      } else {
-        value.service.selectionReceipt = gate;
-      }
+      value.service.hiddenReply = reply;
       await value.controller.start();
       value.service.eventsController.add(
         _event(value.service.session, 'candidate'),
       );
-      await _flush();
+      await tester.pump();
       value.controller.onLifecycle(AppLifecycleState.inactive);
-      if (boundary == 'adoption') {
-        reply.complete(value.service.selection!);
-      } else {
-        gate.complete();
-      }
-      await _flush();
-      now = const Duration(seconds: 25);
-      expect(value.controller.terminalFailure, isNull);
+      reply.complete(_selection(value.service.session));
+      await tester.pump(const Duration(hours: 1));
+      expect(value.prepared, isEmpty);
       expect(value.controller.hasOwner, isTrue);
-      now = const Duration(seconds: 251);
+      expect(value.controller.terminalFailure, isNull);
+      expect(value.service.selectionAcks, isEmpty);
       value.controller.onLifecycle(AppLifecycleState.resumed);
-      await _flush(8);
-      expect(value.prepared.every((prepared) => prepared.commits == 0), isTrue);
-      expect(value.controller.hasOwner, isFalse);
-      expect(value.service.passiveOwner, isFalse);
-      expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
-      expect(value.controller.terminalFailure?.supportCode, 'expired');
-      expect(
-        controllerMessageText(value.controller.terminalFailure!.message),
-        'This scan expired. Start a new scan when you are ready.',
-      );
-    });
-  }
-
-  for (final remaining in [20000, 120000, 250000]) {
-    testWidgets(
-      'timed retained reply with ${remaining}ms expires while inactive without resume',
-      (tester) async {
-        var now = Duration.zero;
-        final value = rig(now: () => now);
-        final reply = Completer<UnifiedScanSelection>();
-        value.service.hiddenReply = reply;
-        await value.controller.start();
-        value.service.eventsController.add(
-          _event(value.service.session, 'candidate', remaining: remaining),
-        );
-        await tester.pump();
-        value.controller.onLifecycle(AppLifecycleState.inactive);
-        reply.complete(_selection(value.service.session, remaining: remaining));
-        await tester.pump();
-        now = const Duration(seconds: 25);
-        await tester.pump(const Duration(seconds: 25));
-        if (remaining > 25000) {
-          expect(value.controller.phase, UnifiedScanPhase.candidate);
-          expect(value.controller.hasOwner, isTrue);
-          expect(value.controller.terminalFailure, isNull);
-          now = Duration(milliseconds: remaining + 1);
-          await tester.pump(now - const Duration(seconds: 25));
-        }
-        await tester.pump();
-        expect(value.prepared, isEmpty);
-        expect(value.controller.hasOwner, isFalse);
-        expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
-        expect(value.controller.terminalFailure?.supportCode, 'expired');
-        expect(
-          controllerMessageText(value.controller.terminalFailure!.message),
-          'This scan expired. Start a new scan when you are ready.',
-        );
-        value.controller.onLifecycle(AppLifecycleState.resumed);
-        await tester.pump();
-        expect(value.prepared, isEmpty);
-        expect(value.service.selectionAcks, isEmpty);
-      },
-    );
-  }
+      await tester.pump();
+      expect(value.prepared.single.commits, 1);
+      expect(value.service.selectionAcks, [_selected]);
+      value.controller.onLifecycle(AppLifecycleState.paused);
+      await tester.pump();
+      expect(value.prepared.single.cleanups, 1);
+    },
+  );
 
   test('a second inactivity still retains the same adoption reply', () async {
     final value = rig(requestState: 'scanReady');
@@ -2157,27 +2078,21 @@ void main() {
   });
 
   test('candidate received while inactive is adopted after resume', () async {
-    var now = Duration.zero;
-    final value = rig(now: () => now);
+    final value = rig();
     await value.controller.start();
-    now = const Duration(seconds: 10);
+
     value.controller.onLifecycle(AppLifecycleState.inactive);
     value.service.eventsController.add(
-      _event(value.service.session, 'candidate', remaining: 20000),
+      _event(value.service.session, 'candidate'),
     );
     await _flush();
     expect(value.prepared, isEmpty);
     expect(value.service.cancels, isEmpty);
 
-    now = const Duration(seconds: 25);
     value.controller.onLifecycle(AppLifecycleState.resumed);
     await _flush();
     expect(value.prepared, hasLength(1));
     expect(value.prepared.single.commits, 1);
-    expect(
-      (value.prepared.single.committedLifetime! as TimedQrLifetime).remaining,
-      const Duration(seconds: 5),
-    );
   });
 
   test(
@@ -2191,7 +2106,7 @@ void main() {
         'handle': '5' * 64,
         'generation': 9,
         'phase': 'candidate',
-        'result': {'lifetime': _lifetime(true)},
+        'result': {},
         'extra': true,
       });
       expect(malformedForeign, isA<UnifiedScanInvalid>());
@@ -2289,12 +2204,11 @@ void main() {
   test(
     'untimed session stays live beyond 120 seconds without a Dart timer',
     () async {
-      var now = Duration.zero;
-      final value = rig(timed: false, now: () => now);
+      final value = rig();
       await value.controller.start();
-      now = const Duration(minutes: 3);
+
       value.service.eventsController.add(
-        _event(value.service.session, 'candidate', timed: false),
+        _event(value.service.session, 'candidate'),
       );
       await _flush();
       expect(value.prepared.single.commits, 1);
@@ -2302,44 +2216,19 @@ void main() {
     },
   );
 
-  test('timed adoption keeps the first original finite deadline', () async {
-    var now = Duration.zero;
-    final value = rig(now: () => now);
-    value.service.hiddenReply = Completer<UnifiedScanSelection>();
-    await value.controller.start();
-    now = const Duration(minutes: 4, seconds: 59);
-    value.service.eventsController.add(
-      _event(value.service.session, 'candidate', remaining: 100000),
-    );
-    await _flush();
-    now = const Duration(minutes: 5, milliseconds: 1);
-    value.service.hiddenReply!.complete(value.service.selection);
-    await _flush();
-    expect(value.prepared, isEmpty);
-    expect(value.controller.message, UnifiedScanController.expiredMessage);
-    expect(value.service.cancels, [value.service.session.id]);
-  });
-
   test(
-    'selection receipt delay passes only original remaining lifetime',
+    'selection receipt delay commits the exact prepared owner once',
     () async {
-      var now = Duration.zero;
-      final value = rig(now: () => now);
+      final value = rig();
       value.service.selectionReceipt = Completer<void>();
       await value.controller.start();
       value.service.eventsController.add(
         _event(value.service.session, 'candidate'),
       );
       await _flush();
-      now = const Duration(seconds: 40);
+
       value.service.selectionReceipt!.complete();
       await _flush();
-      final lifetime = value.prepared.single.committedLifetime;
-      expect(lifetime, isA<TimedQrLifetime>());
-      expect(
-        (lifetime! as TimedQrLifetime).remaining,
-        const Duration(seconds: 210),
-      );
     },
   );
 

@@ -77,7 +77,6 @@ Future<SharedRequestController> _review(
   late RecordingSharedSpendService service;
   service = RecordingSharedSpendService(
     canonicalRound: true,
-    autoClose: false,
     roundReviewBuilder: (id) {
       if (special == 'voting') return service.votingRoundReview(id);
       final source = service.defaultRoundReview(id);
@@ -118,7 +117,7 @@ Future<SharedRequestController> _review(
       presentationService: _Presentation(),
     ),
   );
-  service.emitScanReady(controller.operationId!, remainingMs: 300000);
+  service.emitScanReady(controller.operationId!);
   await _frames(tester);
   expect(controller.phase, RequestPhase.reviewing);
   return controller;

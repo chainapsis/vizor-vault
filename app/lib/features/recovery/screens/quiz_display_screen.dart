@@ -92,7 +92,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
       if (answer.feedback == QuizFeedback.wrong) {
         _shake++;
         unawaited(Haptics.error());
-        if (controller.choices?.disposed == false &&
+        if (controller.hasPublished &&
             AppPrivacyScope.maybeOf(context)?.covered != true &&
             (WidgetsBinding.instance.lifecycleState == null ||
                 WidgetsBinding.instance.lifecycleState ==
@@ -303,11 +303,7 @@ class _QuizOptionState extends State<_QuizOption> {
     final choose = words == null ? null : widget.onChoose;
     final colors = context.colors;
     final correct = feedback == QuizFeedback.correct;
-    final ink = feedback == null
-        ? colors.ink
-        : correct
-        ? colors.ok
-        : colors.danger;
+    final ink = correct ? colors.ok : colors.ink;
     // Keep action semantics unchanged while the controller fences duplicate taps.
     // Native feedback changes only the drawable, not the option's AX result state.
     return Semantics(
@@ -356,17 +352,13 @@ class _QuizOptionState extends State<_QuizOption> {
               constraints: const BoxConstraints(minHeight: 58),
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               decoration: BoxDecoration(
-                color: feedback == null
-                    ? _pressed
-                          ? colors.surfaceSunken
-                          : colors.surface
-                    : correct
+                color: correct
                     ? colors.okSoft
-                    : colors.dangerSoft,
+                    : _pressed
+                    ? colors.surfaceSunken
+                    : colors.surface,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: feedback == null ? colors.hairline : ink,
-                ),
+                border: Border.all(color: correct ? ink : colors.hairline),
               ),
               child: Row(
                 children: [
@@ -404,12 +396,8 @@ class _QuizOptionState extends State<_QuizOption> {
                       scale: .8,
                       child: Icon(
                         key: ValueKey(feedback),
-                        feedback == null
-                            ? VaultIcons.chevronRight
-                            : correct
-                            ? VaultIcons.check
-                            : VaultIcons.close,
-                        color: feedback == null ? colors.inkSecondary : ink,
+                        correct ? VaultIcons.check : VaultIcons.chevronRight,
+                        color: correct ? ink : colors.inkSecondary,
                         size: 22,
                       ),
                     ),

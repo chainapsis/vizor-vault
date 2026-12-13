@@ -1,5 +1,6 @@
 package com.keplr.vizor.vault
 
+import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +9,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CameraFramePolicyTest {
+    private fun sharedBoundary(kind: String): List<String> {
+        val fixture = generateSequence(File(".").canonicalFile) { it.parentFile }
+            .map { File(it, "fixtures/qr-transport-boundaries.tsv") }
+            .first { it.isFile }
+        return fixture.readLines(Charsets.UTF_8)
+            .filterNot { it.startsWith("#") }
+            .map { it.split('\t') }
+            .single { it[1] == kind }
+    }
+
+    @Test
+    fun `shared mixed-case body is passed unchanged for Rust to refuse`() {
+        val vector = sharedBoundary("mixed_case")
+        val mixed = vector[6]
+        val lower = mixed.lowercase()
+        assertEquals("invalid_ur_framing", vector[3])
+        assertEquals("invalid_ur_framing", vector[5])
+        assertTrue(mixed.startsWith("ur:vv-round-request/"))
+        assertFalse(mixed == lower)
+        assertEquals(mixed, CameraFramePolicy.lowercaseUr(mixed))
+        assertEquals(lower, CameraFramePolicy.lowercaseUr(mixed.uppercase()))
+        assertNull(CameraFramePolicy.fragmentError(mixed))
+        assertArrayEquals(mixed.encodeToByteArray(), CameraFramePolicy.nativePayload(
+            CameraPurpose.SHARED_SPEND, "0a".repeat(32), mixed,
+        ))
+    }
+
+    @Test
+    fun `shared non-ASCII length vector cannot reach native parsing`() {
+        val vector = sharedBoundary("non_ascii")
+        val text = vector[6]
+        assertEquals("invalid_ur_framing", vector[3])
+        assertEquals("unsupported_request", vector[5])
+        assertEquals(1500, vector[2].toInt())
+        assertEquals(1500, text.length)
+        assertEquals(4500, text.toByteArray(Charsets.UTF_8).size)
+        assertTrue(text.length < CameraFramePolicy.MAX_FRAGMENT_BYTES)
+        assertTrue(text.toByteArray(Charsets.UTF_8).size > CameraFramePolicy.MAX_FRAGMENT_BYTES)
+        assertEquals("camera_invalid_fragment", CameraFramePolicy.fragmentError(text))
+        assertEquals("camera_invalid_frame", CameraFramePolicy.channelError(text))
+        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, "0a".repeat(32), text))
+    }
+
     @Test
     fun `handle must be exact lowercase hex`() {
         assertTrue(CameraFramePolicy.isValidHandle("0a".repeat(32)))

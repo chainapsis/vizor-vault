@@ -1,10 +1,10 @@
 use super::*;
 
-pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, VaultNativeStatus> {
+pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let (response, claim, lifetime) = {
+    let (response, claim) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .round
@@ -42,7 +42,6 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
         if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation
             || value.response.geometry.canonical_bytes
                 != value.response.response.canonical_response().len()
@@ -51,7 +50,7 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
         }
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
-        (response, claim, value.lifetime)
+        (response, claim)
     };
     let worker = RedisplayWorker::new(response, claim);
     let mut bytes = Zeroizing::new(Vec::new());
@@ -61,7 +60,7 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
     bytes.extend_from_slice(&worker.response().metadata);
     #[cfg(test)]
     pause_before_redisplay_fence_for_test();
-    let remaining_ms = {
+    {
         let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .round
@@ -90,33 +89,28 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
             return Err(VaultNativeStatus::ViewingStale);
         }
         let current = &responded.value;
-        not_expired_lifetime(current.lifetime)?;
         if current.handle != handle.handle
             || current.acknowledgement != handle.acknowledgement
             || !Arc::ptr_eq(&current.response, worker.response())
-            || current.lifetime != lifetime
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        current.lifetime.remaining_ms()
     };
     let claim = worker.into_claim();
     Ok(RoundResponseSnapshot {
         data: Some(bytes),
         claim: Some(claim),
-        lifetime_kind: lifetime.kind(),
-        remaining_ms,
     })
 }
 
 pub fn response_frame(
-    handle: RoundResponseHandle,
+    handle: &RoundResponseHandle,
     index: usize,
 ) -> Result<RoundResponseFrameSnapshot, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let (response, claim, lifetime, frame_count) = {
+    let (response, claim, frame_count) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .round
@@ -154,7 +148,6 @@ pub fn response_frame(
         if value.handle != handle.handle || value.acknowledgement != handle.acknowledgement {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation
             || value.response.geometry.canonical_bytes
                 != value.response.response.canonical_response().len()
@@ -166,7 +159,7 @@ pub fn response_frame(
                 .ok_or(VaultNativeStatus::InvalidInput)?;
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
-        (response, claim, value.lifetime, frame_count)
+        (response, claim, frame_count)
     };
     let worker = RedisplayWorker::new(response, claim);
     let expected = display::SigningRoundResponseGeometry {
@@ -190,7 +183,7 @@ pub fn response_frame(
         .map_err(|_| VaultNativeStatus::ResponseLimit)?;
     #[cfg(test)]
     pause_before_redisplay_fence_for_test();
-    let remaining_ms = {
+    {
         let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .round
@@ -218,16 +211,13 @@ pub fn response_frame(
             return Err(VaultNativeStatus::ViewingStale);
         }
         let current = &responded.value;
-        not_expired_lifetime(current.lifetime)?;
         if current.handle != handle.handle
             || current.acknowledgement != handle.acknowledgement
             || !Arc::ptr_eq(&current.response, worker.response())
-            || current.lifetime != lifetime
             || current.response.geometry != worker.response().geometry
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        current.lifetime.remaining_ms()
     };
     let claim = worker.into_claim();
     Ok(RoundResponseFrameSnapshot {
@@ -235,13 +225,11 @@ pub fn response_frame(
         claim: Some(claim),
         index,
         frame_count,
-        lifetime_kind: lifetime.kind(),
-        remaining_ms,
     })
 }
 
 pub fn mark_delivery_lost(
-    handle: RoundResponseHandle,
+    handle: &RoundResponseHandle,
 ) -> Result<RoundDeliveryState, VaultNativeStatus> {
     let (retirement, pending) = {
         let mut viewing = viewing_api::healthy_lock()?;
@@ -335,7 +323,7 @@ pub fn mark_delivery_lost(
 /// treating an already-published prefix as unaccepted. Before publication this
 /// retires the request; after publication it retains the prefix as
 /// `DeliveryLost` until an explicit terminal logical-operation cancel.
-pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNativeStatus> {
+pub fn conceal_request(token: &RoundRequestRetireToken) -> Result<(), VaultNativeStatus> {
     let staged_cleanup = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
@@ -357,9 +345,9 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
         if exact {
             let scan = match &session.state {
                 SessionState::Round(round) => match round.as_ref() {
-                    RoundSession::Staging(staging) => {
-                        stage_phase_scan(&staging.phase).ok_or(VaultNativeStatus::InvalidHandle)?
-                    }
+                    RoundSession::Staging(staging) => stage_phase_scan(&staging.phase)
+                        .cloned()
+                        .ok_or(VaultNativeStatus::InvalidHandle)?,
                     _ => unreachable!(),
                 },
                 _ => unreachable!(),
@@ -433,10 +421,10 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
                 .round
                 .closing
                 .as_ref()
-                .map(|closing| closing.request_retire),
+                .map(|closing| &closing.request_retire),
             _ => None,
         };
-        if live_token != Some(token.0) {
+        if live_token != Some(&token.0) {
             return Err(VaultNativeStatus::InvalidHandle);
         }
         let retirement = match viewing.round.closing.as_ref() {
@@ -467,7 +455,7 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
     }
 }
 
-pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), VaultNativeStatus> {
+pub fn terminal_cancel(token: &RoundTerminalCancelToken) -> Result<(), VaultNativeStatus> {
     let retirement = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
@@ -484,12 +472,12 @@ pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), VaultNativ
                 .round
                 .accepted
                 .as_ref()
-                .map(|owner| owner.terminal_cancel)
+                .map(|owner| &owner.terminal_cancel)
                 .or_else(|| match &session.state {
                     SessionState::Round(round) => round.terminal_cancel(),
                     _ => None,
                 });
-            if live_token != Some(token.0) {
+            if live_token != Some(&token.0) {
                 return Err(VaultNativeStatus::InvalidHandle);
             }
             false

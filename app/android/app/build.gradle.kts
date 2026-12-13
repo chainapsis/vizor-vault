@@ -159,6 +159,7 @@ android {
     listOf("debug", "profile", "release", "inspection").forEach { variant ->
         sourceSets.getByName(variant).java.srcDir("src/production/kotlin")
     }
+    sourceSets.getByName("test").resources.srcDir(rootProject.file("../../fixtures/adapter-contracts"))
     if (nativeE2e.get()) {
         testBuildType = "e2e"
         sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")
@@ -599,6 +600,12 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
 }
 androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(prepareE2eFixtures, GenerateE2eAssets::output)
+}
+
+tasks.withType<Test>().matching { it.name == "testE2eUnitTest" }.configureEach {
+    dependsOn("assembleE2e")
+    systemProperty("vault.camera.targetApk", layout.buildDirectory.file("outputs/apk/e2e/app-e2e.apk").get().asFile.absolutePath)
+    systemProperty("vault.camera.fixtureRoot", rootProject.file("../../fixtures/native-vault").absolutePath)
 }
 
 abstract class GenerateIntakeBudgetAssets : DefaultTask() {

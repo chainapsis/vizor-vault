@@ -15,8 +15,7 @@ import org.junit.rules.TemporaryFolder
 private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
     prepareRoundSigning(lease, ByteArray(32) { 0x55 }, {})
 
-internal fun syntheticRoundResponse(): ByteArray = ByteArray(64) { 9 } +
-    ByteBuffer.allocate(8).putInt(AndroidQrLifetime.TIMED_TAG).putInt(60_000).array()
+internal fun syntheticRoundResponse(): ByteArray = ByteArray(64) { 9 }
 
 /** Rust's display shape for a Quantum-Safe address; the address is a placeholder, not derived. */
 internal fun syntheticPqAddressDisplay(): ByteArray = (
@@ -292,8 +291,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var independentBatchScans = 0
     var activeScan: ByteArray? = null
     var scanPacketOverride: ByteArray? = null
-    var scanLifetimeKind = AndroidQrLifetime.TIMED_TAG
-    var scanRemainingMs = 120_000
     var scanThrows = false
     var afterScan: (() -> Unit)? = null
     var cancelStatus = 0
@@ -382,11 +379,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     }
     override fun roundRollback(lease: ByteArray): ByteArray {
         roundRollbacks.add(lease.copyOf())
-        return ByteBuffer.allocate(12)
-            .putInt(0)
-            .putInt(AndroidQrLifetime.TIMED_TAG)
-            .putInt(120_000)
-            .array()
+        return ByteBuffer.allocate(4).putInt(0).array()
     }
     var pqAddressCalls = 0
     var pqAddressRecordsMatched = true

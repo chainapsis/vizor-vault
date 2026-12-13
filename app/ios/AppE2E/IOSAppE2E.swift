@@ -1479,7 +1479,7 @@ private enum IOSSigningRoundE2E {
       precondition(scans == 2 && approvals == 1 && finishes == 1 && redisplays == 1)
     }
     recordNativeResultLocked(
-      stage: "review", status: result.status, remainingMs: result.remaining_ms,
+      stage: "review", status: result.status,
       usable: nonzero(result.review))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1492,7 +1492,7 @@ private enum IOSSigningRoundE2E {
     approvals += 1
     precondition(approvals <= expectedSigningCycles)
     recordNativeResultLocked(
-      stage: "approve", status: result.status, remainingMs: result.remaining_ms,
+      stage: "approve", status: result.status, actionRemainingMs: result.action_remaining_ms,
       usable: nonzero(result.lease))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1532,7 +1532,7 @@ private enum IOSSigningRoundE2E {
     ])
     precondition(selectedAuthorizations.count == finishes)
     recordNativeResultLocked(
-      stage: "finish", status: result.status, remainingMs: result.remaining_ms,
+      stage: "finish", status: result.status,
       usable: nonzero(result.response.display) && nonzero(result.response.acknowledgement))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1556,26 +1556,26 @@ private enum IOSSigningRoundE2E {
       precondition(redisplays == 1)
     }
     recordNativeResultLocked(
-      stage: "redisplay", status: result.status, remainingMs: result.remaining_ms,
+      stage: "redisplay", status: result.status,
       usable: result.metadata_json.data != nil && result.metadata_json.len > 0)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
   static func recordHiddenAcknowledgement(
-    status: UInt32, outcome: UInt32, remainingMs: UInt32
+    status: UInt32, outcome: UInt32
   ) {
     guard enabled else { return }
     lock.lock()
     var entry: [String: Any] = [
-      "stage": "hiddenAck", "status": status, "remainingMs": remainingMs,
+      "stage": "hiddenAck", "status": status,
       "usable": outcome == 1 || outcome == 2,
     ]
     entry["outcome"] = outcome
     nativeResults.append(entry)
     NSLog(
-      "VAULT_SIGNING_ROUND_E2E stage=hiddenAck status=%u remaining_ms=%u usable=%@ outcome=%u",
-      status, remainingMs, (outcome == 1 || outcome == 2) ? "true" : "false", outcome)
+      "VAULT_SIGNING_ROUND_E2E stage=hiddenAck status=%u usable=%@ outcome=%u",
+      status, (outcome == 1 || outcome == 2) ? "true" : "false", outcome)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
@@ -1591,14 +1591,18 @@ private enum IOSSigningRoundE2E {
   }
 
   private static func recordNativeResultLocked(
-    stage: String, status: UInt32, remainingMs: UInt32, usable: Bool
+    stage: String, status: UInt32, actionRemainingMs: UInt32? = nil, usable: Bool
   ) {
-    nativeResults.append([
-      "stage": stage, "status": status, "remainingMs": remainingMs, "usable": usable,
-    ])
-    NSLog(
-      "VAULT_SIGNING_ROUND_E2E stage=%@ status=%u remaining_ms=%u usable=%@",
-      stage, status, remainingMs, usable ? "true" : "false")
+    var entry: [String: Any] = ["stage": stage, "status": status, "usable": usable]
+    if let actionRemainingMs {
+      precondition(stage == "approve")
+      precondition(status == 0 ? (1...120_000).contains(actionRemainingMs) : actionRemainingMs == 0)
+      entry["actionRemainingMs"] = actionRemainingMs
+      NSLog("VAULT_SIGNING_ROUND_E2E stage=approve action_remaining_ms=%u", actionRemainingMs)
+    }
+    nativeResults.append(entry)
+    NSLog("VAULT_SIGNING_ROUND_E2E stage=%@ status=%u usable=%@",
+      stage, status, usable ? "true" : "false")
   }
 
   private static func nonzero(_ token: VaultNativeToken) -> Bool {
@@ -2043,12 +2047,12 @@ enum IOSAppE2E {
   }
 
   static func recordSigningRoundHiddenAcknowledgement(
-    status: UInt32, outcome: UInt32, remainingMs: UInt32
+    status: UInt32, outcome: UInt32
   ) {
     IOSCanonicalPairedE2E.recordHiddenAcknowledgement(
-      status: status, outcome: outcome, remainingMs: remainingMs)
+      status: status, outcome: outcome)
     IOSSigningRoundE2E.recordHiddenAcknowledgement(
-      status: status, outcome: outcome, remainingMs: remainingMs)
+      status: status, outcome: outcome)
   }
 
   static func recordSigningRoundCoordinatorReject(_ reason: String) {
@@ -2645,19 +2649,17 @@ enum IOSAppE2E {
         "status": Int(result.status), "frameState": Int(result.frame_state),
         "scanPresent": hasScan, "uniqueFragments": Int(result.unique_fragments),
         "expectedFragments": Int(result.expected_fragments),
-        "lifetimeKind": Int(result.lifetime_kind), "remainingMs": Int(result.remaining_ms),
         "protectedReads": IOSAppE2E.keychain.reads,
         "authenticationEvents": IOSAppE2E.authenticationEvents.count,
       ]
       precondition(IOSAppE2E.keychain.reads == intakes[index]["protectedReadsAtStart"] as? Int
         && IOSAppE2E.authenticationEvents.count == intakes[index]["authenticationEventsAtStart"] as? Int)
       if index == 1 {
-        precondition(result.status == 13 && !hasScan && result.lifetime_kind == 0 && result.remaining_ms == 0)
+        precondition(result.status == 13 && !hasScan)
       }
       else {
         precondition(result.status == 4 && result.frame_state == 1 && hasScan
-          && result.unique_fragments == 1 && Int(result.expected_fragments) == Self.specs[index].count
-          && result.lifetime_kind == 2 && result.remaining_ms == 0)
+          && result.unique_fragments == 1 && Int(result.expected_fragments) == Self.specs[index].count)
       }
       precondition((intakes[index]["neutralResponses"] as? [[String: Any]])?.count == 1
         && IOSUnifiedScanE2E.records.last?["sourceFenced"] as? Bool == true)
@@ -2679,7 +2681,7 @@ enum IOSAppE2E {
       case "candidate":
         precondition(intakes[index]["candidateEvent"] is NSNull)
         precondition((event["result"] as? [String: Any]).map {
-          Set($0.keys) == Set(["lifetime"]) && Self.isUntimedLifetime($0["lifetime"])
+          $0.isEmpty
         } == true)
         intakes[index]["candidateEvent"] = event
       case "error":
@@ -2705,7 +2707,6 @@ enum IOSAppE2E {
         && reply["selection"] as? String == "request" && reply["requestState"] as? String == "scanning"
         && reply["handle"] as? String == intakes[index]["neutralHandle"] as? String
         && session["id"] as? String == owners[index].id
-        && Self.isUntimedLifetime(session["lifetime"])
         && Self.isDigest(session["handle"] as? String ?? "")
         && progress["uniqueFragments"] as? UInt32 == 1
         && progress["expectedFragments"] as? UInt32 == UInt32(Self.specs[index].count))
@@ -2754,14 +2755,12 @@ enum IOSAppE2E {
       owners[index].phases[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "lifetime"])
-          && Self.isUntimedLifetime(result["lifetime"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
         precondition(owners[index].scanReady == nil
-          && Set(result.keys) == Set(["handle", "lifetime"])
-          && Self.isUntimedLifetime(result["lifetime"]))
+          && Set(result.keys) == Set(["handle"]))
         owners[index].scanReady = result
       case "error":
         precondition(owners[index].caseName == "over-source-limit"
@@ -2776,7 +2775,7 @@ enum IOSAppE2E {
     func recordReview(_ response: [String: Any]) {
       precondition(Thread.isMainThread && !owners.isEmpty)
       precondition(Set(response.keys) == Set([
-        "version", "outcome", "id", "ownerId", "phase", "reviewId", "binding", "review", "lifetime",
+        "version", "outcome", "id", "ownerId", "phase", "reviewId", "binding", "review",
       ]))
       let index = owners.count - 1
       let id = response["id"] as? String
@@ -2786,8 +2785,7 @@ enum IOSAppE2E {
         && response["version"] as? Int == 1 && response["outcome"] as? String == "reviewed"
         && response["phase"] as? String == "reviewing" && id == owners[index].id
         && response["ownerId"] as? String == id && Self.isDigest(response["reviewId"] as? String ?? "")
-        && Self.isDigest(binding ?? "") && review?["review_binding"] as? String == binding
-        && Self.isUntimedLifetime(response["lifetime"]))
+        && Self.isDigest(binding ?? "") && review?["review_binding"] as? String == binding)
       let projected = Self.projectReview(review!)
       precondition(Self.canonicalJSON(projected) == Self.canonicalJSON(expectedReview))
       let content = review!["content"] as! [String: Any]
@@ -2798,7 +2796,6 @@ enum IOSAppE2E {
         "operationId": review!["operation_id"]!,
         "reviewBinding": binding!,
         "memberCount": (content["members"] as! [[String: Any]]).count,
-        "lifetime": response["lifetime"]!,
       ]
     }
 
@@ -2897,10 +2894,7 @@ enum IOSAppE2E {
       ]
     }
 
-    private static func isUntimedLifetime(_ value: Any?) -> Bool {
-      guard let value = value as? [String: Any] else { return false }
-      return Set(value.keys) == Set(["kind"]) && value["kind"] as? String == "untimed"
-    }
+
 
     private static func readResource(name: String, subdirectory: String, maximum: Int) -> Data {
       let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: subdirectory)!
@@ -3226,7 +3220,7 @@ enum IOSAppE2E {
       owners[index].phaseCounts[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
@@ -3568,7 +3562,7 @@ enum IOSAppE2E {
       owners[index].phaseCounts[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
@@ -5135,7 +5129,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
 
 
-  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultNativeLeaseResult {
     vault_custody_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
   func finishAccountExport(_ lease: VaultNativeToken) -> VaultNativeFinishResult {

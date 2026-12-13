@@ -522,7 +522,7 @@ void main() {
     }
     for (final feedback in QuizFeedback.values) {
       testWidgets(
-        'Q ${platform.name} ${feedback.name} feedback changes paint without option AX state',
+        'Q ${platform.name} ${feedback.name} feedback preserves only permitted option content and AX state',
         (tester) async {
           binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
           final semantics = tester.ensureSemantics();
@@ -550,16 +550,39 @@ void main() {
           final before = tester.getSemantics(option).getSemanticsData();
           await tester.tap(option);
           await tester.pump();
-          await tester.tap(option);
+          await quiz.choose(1);
           await tester.pump();
           expect(native.answers, 1);
-          final after = tester.getSemantics(option).getSemanticsData();
-          expect(after.label, before.label);
-          expect(after.value, before.value);
-          expect(after.hint, before.hint);
-          expect(after.tooltip, before.tooltip);
-          expect(after.flagsCollection, before.flagsCollection);
-          expect(after.actions, before.actions);
+          if (feedback == QuizFeedback.wrong) {
+            expect(quizHeading(1), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey("vault.quizDisplay.tries")),
+              findsOneWidget,
+            );
+            expect(
+              tester
+                  .getSemantics(
+                    find.byKey(const ValueKey("vault.quizDisplay.tries")),
+                  )
+                  .label,
+              "2 wrong picks left",
+            );
+            for (var i = 0; i < 5; i++) {
+              expect(find.text(quizCanaries[i]), findsNothing);
+              expect(
+                find.bySemanticsIdentifier("vault.quizDisplay.option.${i + 1}"),
+                findsNothing,
+              );
+            }
+          } else {
+            final after = tester.getSemantics(option).getSemanticsData();
+            expect(after.label, before.label);
+            expect(after.value, before.value);
+            expect(after.hint, before.hint);
+            expect(after.tooltip, before.tooltip);
+            expect(after.flagsCollection, before.flagsCollection);
+            expect(after.actions, before.actions);
+          }
           expect(quiz.answer?.feedback, feedback);
           expect(
             find.bySemanticsIdentifier('vault.quizDisplay.feedback'),

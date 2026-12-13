@@ -55,14 +55,9 @@ use zcash_protocol::{
 use zeroize::{Zeroize as _, Zeroizing};
 use zip32::AccountId;
 
-const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-review/v1\0";
+const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-review/v2\0";
 /// The ZIP that defines the single-key tree this account's keys derive in.
 const ZIP_333: u32 = 333;
-/// How a review shows an output paid to one of the account's own keys. Those keys are
-/// external (ZIP 333 scope 0), and ZIP 374 lets a signer call an output change only
-/// when its key is internal. Showing it as staying in the account, as here, is not
-/// decided; the other choice shows it as a payment to the account's own address.
-const OWN_KEY_OUTPUT_STAYS_IN_ACCOUNT: bool = true;
 /// The logical actions of a post-quantum input: its signed size in 150-byte units.
 /// The most outputs this crate admits are fewer than that.
 const PQ_INPUT_ACTIONS: usize = 53;
@@ -119,7 +114,7 @@ pub struct PqAccount {
 pub enum PqSpend {
     /// Post-quantum coins.
     PqCoins { inputs: usize },
-    /// Ordinary coins of the account. Nothing but the fee leaves it.
+    /// Ordinary coins of the account, paying its own external PQ keys.
     MoveIn { inputs: usize },
 }
 
@@ -134,22 +129,28 @@ pub enum PqOutputKind {
     Shielded = 4,
 }
 
-/// What the user approves. Moving between two of our PQ keys also reads as MoveIn.
+/// What the user approves. A transparent-funded request moves in; a payment to
+/// an own external PQ key still sends value in the conservative review total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum PqAction {
-    Send,
-    MoveIn,
-    MoveOut,
-    Shielding,
+    // Stable tags in the version 2 review hash, independent of declaration order.
+    Send = 0,
+    MoveIn = 1,
+    MoveOut = 2,
+    Shielding = 3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum PqOutputRole {
-    Recipient,
-    /// The host claims ownership. Only signing can prove it.
-    ClaimedChange,
+    // Stable tags in the version 2 review hash, independent of declaration order.
+    Recipient = 0,
+    /// An external own-key payment. Only signing proves the ownership claim;
+    /// scope 0 is never internal change and its value counts as leaving.
+    OwnAddressPayment = 1,
     /// Review proved ownership using the viewing identity.
-    VerifiedReturn,
+    VerifiedReturn = 2,
 }
 
 /// One output, described only by what the transaction itself commits to.
@@ -157,7 +158,7 @@ pub struct PqReviewOutput {
     kind: PqOutputKind,
     address: String,
     value: u64,
-    claimed_change: bool,
+    claimed_own_key: bool,
     unusual_index: bool,
 }
 
@@ -175,15 +176,15 @@ impl PqReviewOutput {
         self.value
     }
 
-    /// Whether the host claims that this account owns the output. A review cannot
+    /// Whether the host claims that this account owns the PQ output. A review cannot
     /// prove it; signing refuses the request if it is false.
-    pub const fn is_claimed_change(&self) -> bool {
-        self.claimed_change
+    pub const fn is_claimed_own_key(&self) -> bool {
+        self.claimed_own_key
     }
 
     pub const fn role(&self) -> PqOutputRole {
-        if self.claimed_change {
-            PqOutputRole::ClaimedChange
+        if self.claimed_own_key {
+            PqOutputRole::OwnAddressPayment
         } else {
             match self.kind {
                 PqOutputKind::TransparentChange | PqOutputKind::Shielded => {
@@ -195,14 +196,17 @@ impl PqReviewOutput {
     }
 
     pub const fn stays_in_account(&self) -> bool {
-        !matches!(self.role(), PqOutputRole::Recipient)
+        matches!(self.role(), PqOutputRole::VerifiedReturn)
     }
 
     /// Whether the headline counts this output and shows it first.
     pub fn in_headline(&self, action: PqAction) -> bool {
         match action {
-            PqAction::Send => self.role() == PqOutputRole::Recipient,
-            PqAction::MoveIn => self.role() == PqOutputRole::ClaimedChange,
+            PqAction::Send => matches!(
+                self.role(),
+                PqOutputRole::Recipient | PqOutputRole::OwnAddressPayment
+            ),
+            PqAction::MoveIn => self.role() == PqOutputRole::OwnAddressPayment,
             PqAction::MoveOut | PqAction::Shielding => self.role() == PqOutputRole::VerifiedReturn,
         }
     }
@@ -253,10 +257,10 @@ impl PqReview {
     }
 
     pub fn action(&self) -> PqAction {
-        if self.recipient_count() != 0 {
-            PqAction::Send
-        } else if matches!(self.spend, PqSpend::MoveIn { .. }) {
+        if matches!(self.spend, PqSpend::MoveIn { .. }) {
             PqAction::MoveIn
+        } else if self.recipient_count() != 0 {
+            PqAction::Send
         } else if self
             .outputs
             .iter()
@@ -293,7 +297,7 @@ impl PqReview {
             .sum()
     }
 
-    /// Fees and recipients leave the account, including when it pays only a fee.
+    /// Fees and payments, including own scope-0 PQ payments, count as leaving.
     pub fn total_leaving(&self) -> u64 {
         self.input_value - self.kept_value()
     }
@@ -761,7 +765,7 @@ fn outputs(
             },
             address,
             value: output.value().into_u64(),
-            claimed_change: false,
+            claimed_own_key: false,
             unusual_index: own_key.is_some_and(|key| {
                 key.child.index() > vault_protocol::TRANSPARENT_INDEX_WARNING_THRESHOLD
             }),
@@ -773,8 +777,8 @@ fn outputs(
         let own = own_key(account, output)?;
         let claimed = own.is_some();
         if let Some(claim) = own {
-            // A restored wallet watches barely past its paid keys, so change sent
-            // above every spent key could be lost on restore.
+            // A signed payment to an own PQ address can use no key index higher
+            // than the highest one spent: restore watches barely past paid keys.
             if claim.key.index > highest_spent {
                 return Err(PqError::KeyOrigin);
             }
@@ -787,7 +791,7 @@ fn outputs(
                 PqReceiver::new(PqScheme::Bonsai, *paid.commitment()),
             ),
             value: paid.value().into_u64(),
-            claimed_change: claimed && OWN_KEY_OUTPUT_STAYS_IN_ACCOUNT,
+            claimed_own_key: claimed,
             unusual_index: false,
         });
     }
@@ -857,9 +861,15 @@ fn review_hash(
     hash.update(review.input_value.to_be_bytes());
     hash.update(review.fee.to_be_bytes());
     hash.update(review.expiry_height.to_be_bytes());
+    // Bind the display policy as well as the underlying request and origins.
+    hash.update([review.action() as u8]);
+    hash.update(review.headline_value().to_be_bytes());
+    hash.update(length(review.recipient_count())?.to_be_bytes());
+    hash.update(review.kept_value().to_be_bytes());
+    hash.update(review.total_leaving().to_be_bytes());
     hash.update(length(review.outputs.len())?.to_be_bytes());
     for output in &review.outputs {
-        hash.update([output.kind as u8, u8::from(output.claimed_change)]);
+        hash.update([output.kind as u8, output.role() as u8]);
         hash.update(output.value.to_be_bytes());
         hash.update(length(output.address.len())?.to_be_bytes());
         hash.update(output.address.as_bytes());

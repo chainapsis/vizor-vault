@@ -100,6 +100,11 @@ final class QuizDisplayController extends ChangeNotifier
                   (reply.feedback == QuizFeedback.wrong ? 1 : 0)) {
         throw const NativeFailure('recovery_unavailable');
       }
+      if (reply.feedback == QuizFeedback.wrong) {
+        _choices?.dispose();
+        _choices = null;
+        _selected = null;
+      }
       _answer = reply;
       _notify();
       if (_suspended) return;

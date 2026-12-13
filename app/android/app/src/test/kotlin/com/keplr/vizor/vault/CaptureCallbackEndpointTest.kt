@@ -75,14 +75,7 @@ class CaptureCallbackEndpointTest {
         eventually { image.closed.get() == 1 }
         eventually { fenced.get() }
         assertFalse(record.hasCleanupFault)
-        val selected = record.selectRequest(
-            source,
-            "3".repeat(64),
-            1,
-            2,
-            AndroidQrLifetime.Untimed,
-            SelectedScanTransportBounds.SPEND,
-        )
+        val selected = record.selectRequest(source, "3".repeat(64), 1, 2, SelectedScanTransportBounds.SPEND)
         assertFalse(endpoint.rebindConsumerEpoch(2, 3))
         assertTrue(endpoint.rebindConsumerEpoch(1, selected.consumerEpoch))
         val pausedImage = TestImage()

@@ -147,7 +147,7 @@ struct ClosingHiddenContext {
     authorization: Option<Arc<HiddenAuthorization>>,
     identity: Option<Arc<VaultProcessViewingIdentity>>,
     kind: ClosingKind,
-    round_closing: Option<round_api::ClosingRoundIdentity>,
+    round_closing: Option<Box<round_api::ClosingRoundIdentity>>,
 }
 
 impl ClosingHiddenContext {
@@ -779,7 +779,7 @@ fn with_publication_fence<T>(
 /// and signing happen outside this short fence.
 pub(super) fn address_compute_is_current(
     snapshot: &ViewingSnapshot,
-    handle: VaultNativeToken,
+    handle: &VaultNativeToken,
 ) -> bool {
     if crate::ensure_custody_healthy().is_err() {
         return false;
@@ -905,9 +905,8 @@ fn begin_invalidation(
         owner.generation = owner.generation.wrapping_add(1);
     }
     let retirement = round_api::begin_lifecycle_retirement(owner, session)?;
-    let expected = retirement.identity();
     if let Some(closing) = owner.closing_hidden.as_mut() {
-        closing.round_closing = expected;
+        closing.round_closing = retirement.identity();
     }
     if !retirement.has_detached_payload() {
         session.state = SessionState::Idle;

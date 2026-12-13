@@ -24,12 +24,13 @@ use std::{
     time::Instant,
 };
 use vault_protocol::{
-    ActionSignature, Message, NetworkId, PoolId, ReviewHash,
+    ActionSignature, Message, NetworkId, PoolId, RequestDigest, ReviewHash,
     pq_transparent::{
         PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest, PqTransparentResponse,
     },
 };
 use vault_store::{
+    native_operation::{NativePqOperation, PreparedPqOperation, SigningRoundApprovalError},
     native_vault::{
         PAYLOAD_BYTES, VaultMaterial, VaultProcessViewingIdentity,
         pq_transparent::{PqError, PqReview, PqSpend, VaultPqError},
@@ -201,12 +202,13 @@ fn check_reveal_grant(
 
 /// The selected authorization and the protected record of the selected vault,
 /// under the Quantum-Safe opt-in it returns. The record must come from an unused
-/// protected read made for this reveal in this session. The call takes that read's
-/// grant at its start, so a refused call uses it up too, and checks it after the
-/// setting, network and selection, in the documented order.
+/// protected read made for this reveal in this session. The entry point takes that
+/// read's grant before argument checks, so a refused call uses it up too. Check it
+/// after the setting, network and selection, in the documented order.
 fn authorized_read(
     payload: &[u8],
     purpose: u8,
+    grant: Option<RevealGrant>,
 ) -> Result<
     (
         Claim,
@@ -215,7 +217,6 @@ fn authorized_read(
     ),
     VaultNativeStatus,
 > {
-    let grant = take_reveal_grant()?;
     let claim = POLICY.capture(true)?;
     // Mainnet selected is no custody signal, unlike a record bound to another
     // network, so it is reported as unavailable.
@@ -253,10 +254,13 @@ fn still_authorized(
 /// Derives the selected vault's post-quantum receive address and its QR display.
 /// The Quantum-Safe setting and the selection must hold from capture until the
 /// address is returned.
-fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+fn receive_address(
+    payload: &[u8],
+    grant: Option<RevealGrant>,
+) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     // Lock and selection changes drain this worker, so they wait for the seed to go.
     let _worker = crate::wallet_api::Worker::begin();
-    let (claim, authorization, material) = authorized_read(payload, RECEIVE_ADDRESS_READ)?;
+    let (claim, authorization, material) = authorized_read(payload, RECEIVE_ADDRESS_READ, grant)?;
     // A hidden vault uses the passphrase of its native context, never one from the caller.
     let address = Zeroizing::new(
         material
@@ -272,10 +276,13 @@ fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStat
 /// Derives the selected vault's account QR with its Quantum storage keys and its
 /// QR display. The Quantum-Safe setting and the selection must hold from capture
 /// until the display is returned.
-fn account_qr(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+fn account_qr(
+    payload: &[u8],
+    grant: Option<RevealGrant>,
+) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     // Lock and selection changes drain this worker, so they wait for the seed to go.
     let _worker = crate::wallet_api::Worker::begin();
-    let (claim, authorization, material) = authorized_read(payload, ACCOUNT_QR_READ)?;
+    let (claim, authorization, material) = authorized_read(payload, ACCOUNT_QR_READ, grant)?;
     let identity = authorization.identity_arc();
     // A hidden vault uses the passphrase of its native context, never one from the caller.
     let keys = material
@@ -307,12 +314,14 @@ pub unsafe extern "C" fn vault_custody_pq_receive_address(
 ) -> VaultNativeFinishResult {
     let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
+        let grant = take_reveal_grant()?;
         if payload.is_null() || len != PAYLOAD_BYTES {
             return Err(VaultNativeStatus::InvalidInput);
         }
         // SAFETY: The exact length was checked above, and the caller contract
         // keeps this region valid and unchanged without concurrent mutation.
-        let mut encoded = receive_address(unsafe { std::slice::from_raw_parts(payload, len) })?;
+        let mut encoded =
+            receive_address(unsafe { std::slice::from_raw_parts(payload, len) }, grant)?;
         if encoded.is_empty() || encoded.len() > MAX_OUTPUT_BYTES {
             return Err(VaultNativeStatus::ResponseLimit);
         }
@@ -340,12 +349,13 @@ pub unsafe extern "C" fn vault_custody_pq_account_qr(
 ) -> VaultNativeFinishResult {
     let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
+        let grant = take_reveal_grant()?;
         if payload.is_null() || len != PAYLOAD_BYTES {
             return Err(VaultNativeStatus::InvalidInput);
         }
         // SAFETY: The exact length was checked above, and the caller contract
         // keeps this region valid and unchanged without concurrent mutation.
-        let mut encoded = account_qr(unsafe { std::slice::from_raw_parts(payload, len) })?;
+        let mut encoded = account_qr(unsafe { std::slice::from_raw_parts(payload, len) }, grant)?;
         if encoded.is_empty() || encoded.len() > MAX_OUTPUT_BYTES {
             return Err(VaultNativeStatus::ResponseLimit);
         }
@@ -371,10 +381,9 @@ fn require_testnet(network: NetworkId) -> Result<(), VaultNativeStatus> {
     Ok(())
 }
 
-/// One reviewed request. Its ownership claims are proven only by [`Self::sign`].
+/// One reviewed request. Only approved finish proves its ownership claims.
 pub(crate) struct PqPrepared {
-    request: PqTransparentRequest,
-    review: PqReview,
+    operation: PreparedPqOperation,
 }
 
 impl PqPrepared {
@@ -385,31 +394,31 @@ impl PqPrepared {
     ) -> Result<(Self, Claim), VaultNativeStatus> {
         let claim = POLICY.capture(true)?;
         require_testnet(selected_network())?;
-        let review = identity
-            .review_pq_transparent(&request)
+        let operation = identity
+            .prepare_pq_transparent(request)
             .map_err(map_review)?;
         claim.check()?;
-        Ok((Self { request, review }, claim))
+        Ok((Self { operation }, claim))
     }
 
     pub(crate) fn request(&self) -> &PqTransparentRequest {
-        &self.request
+        self.operation.request()
     }
 
     pub(crate) fn review(&self) -> &PqReview {
-        &self.review
+        self.operation.review()
     }
 
     /// Every response to a request has one size, known from what it spends.
     pub(crate) fn projected_response_bytes(&self) -> Result<usize, VaultNativeStatus> {
-        match self.review.spend() {
+        match self.review().spend() {
             PqSpend::PqCoins { inputs } => (0..)
                 .take(inputs)
                 .map(|index| PqInputSignature::new(index, &[0; PQ_SIGNATURE_BYTES]))
                 .collect::<Result<_, _>>()
-                .and_then(|signatures| PqTransparentResponse::new(&self.request, signatures)),
+                .and_then(|signatures| PqTransparentResponse::new(self.request(), signatures)),
             PqSpend::MoveIn { inputs } => PqTransparentResponse::for_transparent_inputs(
-                &self.request,
+                self.request(),
                 (0..)
                     .take(inputs)
                     .map(|action_index| ActionSignature {
@@ -425,17 +434,49 @@ impl PqPrepared {
         .map_err(|_| VaultNativeStatus::ResponseLimit)
     }
 
+    pub(crate) fn approve(self, observed: ReviewHash) -> Result<PqApproved, VaultNativeStatus> {
+        let operation = self
+            .operation
+            .approve(observed)
+            .map_err(|error| match error {
+                SigningRoundApprovalError::BindingMismatch => VaultNativeStatus::BindingMismatch,
+                SigningRoundApprovalError::EntropyUnavailable => VaultNativeStatus::Unavailable,
+            })?;
+        Ok(PqApproved { operation })
+    }
+}
+
+pub(crate) struct PqApproved {
+    operation: NativePqOperation,
+}
+
+impl PqApproved {
+    pub(crate) fn lease_bytes(&self) -> &[u8; 32] {
+        self.operation.lease_bytes()
+    }
+
+    pub(crate) fn request_digest(&self) -> RequestDigest {
+        self.operation.request_digest()
+    }
+
+    pub(crate) fn into_prepared(self) -> PqPrepared {
+        PqPrepared {
+            operation: self.operation.into_prepared(),
+        }
+    }
+
     /// Signs the approved review after proving every ownership claim in it.
     pub(crate) fn sign(
         self,
         material: VaultMaterial,
+        lease: &[u8; 32],
         passphrase: Option<&NativePassphrase>,
         identity: &VaultProcessViewingIdentity,
     ) -> Result<PqSigned, VaultNativeStatus> {
         require_testnet(selected_network())?;
-        let review = self.review.hash();
+        let review = self.operation.review_hash();
         let response = material
-            .sign_pq_transparent(passphrase, identity, &self.request, review)
+            .finish_pq_transparent_authorized(self.operation, lease, passphrase, identity)
             .map_err(map_signing)?;
         let canonical = response
             .encode()
@@ -495,6 +536,7 @@ fn map_review(error: PqError) -> VaultNativeStatus {
 /// `NotOwned` here means the seed doesn't own a claimed post-quantum key.
 fn map_signing(error: VaultPqError) -> VaultNativeStatus {
     match error {
+        VaultPqError::LeaseMismatch => VaultNativeStatus::InvalidLease,
         VaultPqError::IdentityMismatch => VaultNativeStatus::BindingMismatch,
         VaultPqError::Request(PqError::WrongNetwork) => VaultNativeStatus::NetworkMismatch,
         VaultPqError::Request(PqError::NotOwned) => VaultNativeStatus::PqTransparentNotOwned,

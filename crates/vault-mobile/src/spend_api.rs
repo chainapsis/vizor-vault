@@ -1198,6 +1198,28 @@ fn decode_round_envelope(
     Ok(value)
 }
 
+#[cfg(test)]
+pub(super) fn assert_continuation_projection_prefix_contract(
+    bytes: &[u8],
+    facts: &RoundReviewProjectionFacts<'_>,
+) {
+    assert!(facts.expected_prefix_digest.is_some());
+    assert!(decode_round_envelope(bytes, facts, "payment").is_ok());
+    for field in ["expected_prefix_digest", "projected_prefix_digest"] {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        let original = value[field].as_str().unwrap();
+        let first = if original.starts_with('0') { "1" } else { "0" };
+        value[field] = serde_json::json!(format!("{first}{}", &original[1..]));
+        assert!(
+            matches!(
+                decode_round_envelope(&serde_json::to_vec(&value).unwrap(), facts, "payment"),
+                Err(VaultNativeStatus::BindingMismatch)
+            ),
+            "{field}"
+        );
+    }
+}
+
 #[path = "spend_api/pq_transparent.rs"]
 mod pq_transparent;
 #[path = "spend_api/voting.rs"]

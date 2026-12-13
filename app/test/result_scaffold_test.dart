@@ -34,7 +34,6 @@ Set<String> _resultTitles({required bool ios}) => {
   ScreenCopy.expiryTooEarly,
   ScreenCopy.expiryOutOfRange,
   ScreenCopy.signedResponseUnavailable,
-  ScreenCopy.signedResponseExpired,
   ScreenCopy.reviewExpired,
   ScreenCopy.requestNotApproved,
   ScreenCopy.signingNotApproved,

@@ -3,9 +3,7 @@ import LocalAuthentication
 import Security
 import UIKit
 import Vision
-#if VAULT_NATIVE_POLISH_CAPTURE
 import Flutter
-#endif
 @testable import Runner
 
 private final class PINStatusBarTestPresenter: UIViewController {
@@ -1130,11 +1128,42 @@ final class MultiWalletTests: XCTestCase {
                    "Public base account")
   }
 
+  func testTransportCopySurvivesSourceErasureAndWipesOnRelease() {
+    let source = IOSWalletBytes(count: 32)
+    source.pointer[0] = 0x42
+    source.pointer[31] = 0x24
+    var copy: Data? = source.transportCopy()
+    source.erase()
+    XCTAssertEqual(copy?.count, 32)
+    XCTAssertEqual(copy?.first, 0x42)
+    XCTAssertEqual(copy?.last, 0x24)
+    XCTAssertTrue(observedWipes { copy = nil }.contains(32))
+  }
+
+  func testIntentKeepsItsBytesUntilTheLastAliasAndThenErasesThem() {
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { $0[0] = 0x42; $0[31] = 0x24 }
+    for purpose: IOSSelectedReauthorizationPurpose in [.phrase, .signingRoundFinish] {
+      let wipes = observedWipes {
+        autoreleasepool {
+          var intent: Data? = purpose.intent(token: token)
+          let alias = intent!
+          intent = nil
+          XCTAssertEqual(alias.count, 33)
+          XCTAssertEqual(alias.first, purpose.rawValue)
+          XCTAssertEqual(alias[1], 0x42)
+          XCTAssertEqual(alias.last, 0x24)
+        }
+      }
+      XCTAssertTrue(wipes.contains(33))
+    }
+  }
+
   func testNativeTokenAllocationErasesWhenItsLastDataAliasEnds() {
     let storage = IOSWalletBytes(count: 32)
     for index in 0..<storage.count { storage.pointer[index] = 0x42 }
     autoreleasepool {
-      var first: Data? = IOSWalletReply.testOwnedTokenData(storage)
+      var first: Data? = storage.erasingData()
       var second = first
       first!.withUnsafeBytes {
         XCTAssertEqual($0.baseAddress, UnsafeRawPointer(storage.pointer))
@@ -1156,7 +1185,7 @@ final class MultiWalletTests: XCTestCase {
     let storage = IOSWalletBytes(count: 32)
     for index in 0..<storage.count { storage.pointer[index] = 0x24 }
     autoreleasepool {
-      var consumer: Data? = IOSWalletReply.testOwnedTokenData(storage)
+      var consumer: Data? = storage.erasingData()
       var zeroingCopy = consumer!
       zeroingCopy.resetBytes(in: zeroingCopy.startIndex..<zeroingCopy.endIndex)
       XCTAssertTrue(zeroingCopy.allSatisfy { $0 == 0 })
@@ -3485,6 +3514,92 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(ended, [UIBackgroundTaskIdentifier(rawValue: 42)],
       "A late drain must not end the expired task again")
     bridge.didBecomeActive()
+  }
+
+  func testExpiredUserLockRequiresAnExplicitRetryAfterForegroundAndBackground() {
+    checkUserLockRetryPolicy(lifecycleFirst: false)
+  }
+
+  func testUserLockOverridesAnAlreadyQueuedLifecycleRetry() {
+    checkUserLockRetryPolicy(lifecycleFirst: true)
+  }
+
+  private func checkUserLockRetryPolicy(lifecycleFirst: Bool) {
+    let admission = IOSRustAdmission()
+    let state = NSLock()
+    var now: TimeInterval = 100
+    let coordinator = IOSVaultCoordinator(admission: admission, now: {
+      state.lock(); defer { state.unlock() }; return now
+    })
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain {
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    let blocked = expectation(description: "executor queue held before its real Rust step")
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    onMain { bridge.testEnqueueRustWork {
+      blocked.fulfill()
+      _ = release.wait(timeout: .now() + 3)
+    } }
+    wait(for: [blocked], timeout: 1)
+    var backgroundAttempts = 0
+    bridge.testMultiWalletBackgroundLock = { backgroundAttempts += 1 }
+    let failed = expectation(description: "user Lock reports its exact expired receipt")
+    var first: Any?
+    onMain {
+      if lifecycleFirst {
+        bridge.resetSensitiveState()
+        bridge.didBecomeActive()
+      }
+      messenger.call("lockVaultWallet", arguments: ["version": 1]) { first = $0; failed.fulfill() }
+      if !lifecycleFirst { bridge.didBecomeActive() }
+      state.lock(); now = 221; state.unlock()
+    }
+    release.signal()
+    wait(for: [failed], timeout: 2)
+    func drain() {
+      let drained = expectation(description: "all previously queued Rust work replied")
+      onMain { bridge.testEnqueueRustWork { DispatchQueue.main.async { drained.fulfill() } } }
+      wait(for: [drained], timeout: 2)
+    }
+    drain()
+    onMain {
+      XCTAssertEqual((first as? FlutterError)?.code, "vault_busy")
+      XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
+      bridge.didBecomeActive()
+      bridge.resetSensitiveState()
+    }
+    drain()
+    onMain {
+      XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending,
+        "Foreground and background cannot retry the failed user request")
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault)
+      XCTAssertEqual(backgroundAttempts, lifecycleFirst ? 1 : 0,
+        "A user request takes precedence over the queued lifecycle request")
+    }
+    let retried = expectation(description: "a fresh user request completes Lock")
+    var second: Any?
+    onMain {
+      bridge.didBecomeActive()
+      messenger.call("lockVaultWallet", arguments: ["version": 1]) { second = $0; retried.fulfill() }
+    }
+    wait(for: [retried], timeout: 2)
+    onMain {
+      XCTAssertEqual((second as? [String: Any])?["status"] as? String, "locked")
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+      bridge.resetSensitiveState()
+    }
+    drain()
+    onMain {
+      XCTAssertEqual(backgroundAttempts, lifecycleFirst ? 2 : 1,
+        "A completed user Lock cannot suppress a later lifecycle Lock")
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+    }
   }
 
   func testForegroundCannotAdmitMultiWalletWorkUntilBackgroundLockDrains() {

@@ -1420,8 +1420,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final beforeApproval =
         requests.approvalAttempt == 0 &&
         (requests.visibleRoundIndex ?? 0) == 0 &&
-        !requests.hasUnconfirmedResponse &&
-        !requests.signedResponseExpired;
+        !requests.hasUnconfirmedResponse;
     final refusal =
         beforeApproval && attention.kind == HomeAttentionKind.scanFailure
         ? requestRefusalPresentation(

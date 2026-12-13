@@ -2,26 +2,10 @@
 
 use super::*;
 
+/// An owned native capability. Borrow it for checks and clone only when another
+/// owner must outlive the call. The platform owns its copy across the C ABI.
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VaultNativeRollbackResult {
-    pub status: VaultNativeStatus,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
-}
-
-impl VaultNativeRollbackResult {
-    pub(crate) const fn failure(status: VaultNativeStatus) -> Self {
-        Self {
-            status,
-            lifetime_kind: 0,
-            remaining_ms: 0,
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct VaultNativeToken {
     pub bytes: [u8; HANDLE_BYTES],
 }
@@ -30,6 +14,30 @@ impl Zeroize for VaultNativeToken {
     fn zeroize(&mut self) {
         self.bytes.zeroize();
     }
+}
+
+impl Drop for VaultNativeToken {
+    fn drop(&mut self) {
+        self.zeroize();
+        #[cfg(test)]
+        TOKEN_DROPS.with(|drops| {
+            let (count, cleared) = drops.get();
+            drops.set((count + 1, cleared && self.bytes == [0; HANDLE_BYTES]));
+        });
+    }
+}
+
+impl zeroize::ZeroizeOnDrop for VaultNativeToken {}
+
+impl std::fmt::Debug for VaultNativeToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("VaultNativeToken(..)")
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TOKEN_DROPS: std::cell::Cell<(usize, bool)> = const { std::cell::Cell::new((0, true)) };
 }
 
 #[repr(u32)]
@@ -127,11 +135,16 @@ pub struct VaultNativeFinishResult {
 pub struct VaultNativeDisplayResult {
     pub status: VaultNativeStatus,
     pub display: VaultMobileBuffer,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 impl VaultNativeLeaseResult {
+    pub(super) fn success(lease: VaultNativeToken) -> Self {
+        Self {
+            status: VaultNativeStatus::Ok,
+            lease,
+        }
+    }
+
     pub(super) fn failure(status: VaultNativeStatus) -> Self {
         Self {
             status,
@@ -170,7 +183,7 @@ pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultN
     }
     catch_unwind(|| {
         with_owner(
-            |owner| match owner.cancel_handle(handle.bytes, Instant::now()) {
+            |owner| match owner.cancel_handle(&handle.bytes, Instant::now()) {
                 Ok(()) => VaultNativeStatus::Ok,
                 Err(StableError::SessionExpired) => VaultNativeStatus::Expired,
                 Err(StableError::InvalidHandle) => VaultNativeStatus::InvalidHandle,
@@ -185,6 +198,24 @@ pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultN
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_token_clears_each_owner_before_release() {
+        assert_eq!(size_of::<VaultNativeToken>(), HANDLE_BYTES);
+        assert_eq!(align_of::<VaultNativeToken>(), align_of::<u8>());
+        let original = VaultNativeToken {
+            bytes: [0xa5; HANDLE_BYTES],
+        };
+        TOKEN_DROPS.with(|drops| {
+            drops.set((0, true));
+            let second = original.clone();
+            drop(second);
+            assert_eq!(drops.get(), (1, true));
+            assert_eq!(original.bytes, [0xa5; HANDLE_BYTES]);
+            drop(original);
+            assert_eq!(drops.get(), (2, true));
+        });
+    }
 
     #[test]
     fn surviving_status_discriminants_remain_stable_across_retired_slots() {

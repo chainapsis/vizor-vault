@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
+import 'package:vizor_vault/features/address_check/state/address_controller.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -402,7 +402,7 @@ void main() {
     final prepared = rig.app.unified.prepareSelection(rig.unified.selected);
     expect(prepared.acceptsSelectedState, isFalse);
     final epoch = prepared.selectedStateEpoch;
-    prepared.commit(const TimedQrLifetime(Duration(seconds: 100)));
+    prepared.commit();
     expect(prepared.acceptsSelectedState, isTrue);
     rig.hiddenFrameGate = Completer<void>();
     rig.request.emitScanReady(rig.unified.session.id);
@@ -427,14 +427,31 @@ void main() {
         await rig.ready();
         await rig.app.openUnifiedScan();
         final prepared = rig.app.unified.prepareSelection(rig.unified.selected);
+        // The merged contract has no Dart lifetime argument. A non-idle child
+        // still refuses preparation before transferring the scan lease.
+        if (kind == 'request') {
+          rig.app.requests.phase = RequestPhase.verifying;
+        } else {
+          rig.app.addresses.phase = AddressPhase.verifying;
+        }
+        expect(prepared.commit, throwsA(isA<NativeFailure>()));
         expect(
-          () => prepared.commit(const UntimedQrLifetime()),
-          throwsA(isA<NativeFailure>()),
+          kind == 'request'
+              ? rig.app.requests.phase == RequestPhase.verifying
+              : rig.app.addresses.phase == AddressPhase.verifying,
+          isTrue,
         );
+        // Restore the prepared child's readiness; the same public scan route
+        // and prepared delegate must still be able to transfer the same lease.
+        if (kind == 'request') {
+          rig.app.requests.phase = RequestPhase.idle;
+        } else {
+          rig.app.addresses.phase = AddressPhase.idle;
+        }
         expect(rig.app.stage, AppStage.unifiedScan);
         expect(rig.app.requests.phase, RequestPhase.idle);
         expect(prepared.acceptsSelectedState, isFalse);
-        prepared.commit(const TimedQrLifetime(Duration(seconds: 100)));
+        prepared.commit();
         expect(
           rig.app.stage,
           kind == 'request' ? AppStage.requestReview : AppStage.addressCheck,

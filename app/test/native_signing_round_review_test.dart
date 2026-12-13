@@ -27,7 +27,7 @@ void _prepareRoundSession(RecordingSharedSpendService service) {
       'id': _id,
       'handle': sharedSpendFixtureHandle,
       'phase': 'scanning',
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+
       'stagedFinalCandidate': false,
       'signingRound': true,
     }, _id),
@@ -93,8 +93,9 @@ void main() {
       File('../fixtures/mobile/response-limits.json').readAsStringSync(),
     );
     final limit = fixture['platform']['maximumMembers'] as int;
-    expect(parse(limit).members, hasLength(limit));
-    expect(() => parse(limit + 1), throwsFormatException);
+    expect(limit, 40);
+    expect(parse(40).members, hasLength(40));
+    expect(() => parse(41), throwsFormatException);
   });
 
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -499,6 +500,18 @@ void main() {
       }, expectedBinding: sharedSpendFixtureHandle),
       throwsFormatException,
     );
+  });
+
+  test('voting review accepts 40 members and refuses 41', () {
+    final service = RecordingSharedSpendService();
+    NativeSigningRoundReview parse(int count) =>
+        NativeSigningRoundReview.fromNative(
+          service.votingRoundReview(_id, memberCount: count),
+          expectedBinding: sharedSpendFixtureHandle,
+        );
+
+    expect(parse(40).voting?.members, hasLength(40));
+    expect(() => parse(41), throwsFormatException);
   });
 
   test('decodes voting totals and rejects member or context drift', () {

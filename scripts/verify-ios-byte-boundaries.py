@@ -139,7 +139,6 @@ tree_identity = COMMON["tree_identity"]
 build_command = COMMON["build_command"]
 verify_build_command = COMMON["verify_build_command"]
 run = COMMON["run"]
-_remaining = COMMON["_remaining"]
 
 
 def _expected_record(spec):
@@ -285,9 +284,8 @@ def app_identity(bundle):
 
 
 def _progress(value, unique, expected):
-    return (isinstance(value, dict) and set(value) == {"uniqueFragments", "expectedFragments", "remainingMs"}
-            and value.get("uniqueFragments") == unique and value.get("expectedFragments") == expected
-            and _remaining(value.get("remainingMs"), 120_000))
+    return (isinstance(value, dict) and set(value) == {"uniqueFragments", "expectedFragments"}
+            and value.get("uniqueFragments") == unique and value.get("expectedFragments") == expected)
 
 
 def _verify_review_owner(owner, spec, expected_review):
@@ -303,13 +301,13 @@ def _verify_review_owner(owner, spec, expected_review):
             or owner["terminalResponse"] is not None):
         raise RuntimeError(f"Review owner changed for {owner['case']}/{owner['phase']}")
     ready, review = owner["scanReady"], owner["review"]
-    if (not isinstance(ready, dict) or set(ready) != {"handle", "remainingMs"}
-            or ready.get("handle") != owner["handle"] or not _remaining(ready.get("remainingMs"), 300_000)
-            or not isinstance(review, dict) or set(review) != {"review", "binding", "remainingMs"}
+    if (not isinstance(ready, dict) or set(ready) != {"handle"}
+            or ready.get("handle") != owner["handle"]
+            or not isinstance(review, dict) or set(review) != {"review", "binding"}
             or not isinstance(review.get("review"), dict)
             or type(review["review"].get("fee_above_standard")) is not bool
             or type(expected_review.get("fee_above_standard")) is not bool
-            or review.get("review") != expected_review or not _remaining(review.get("remainingMs"), 300_000)
+            or review.get("review") != expected_review
             or not isinstance(review.get("binding"), dict)
             or set(review["binding"]) != REVIEW_BINDING_FIELDS
             or review["binding"].get("handle") != owner["handle"]

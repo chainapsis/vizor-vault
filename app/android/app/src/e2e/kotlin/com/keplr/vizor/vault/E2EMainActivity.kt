@@ -1168,7 +1168,7 @@ class E2EMainActivity : MainActivity() {
         }
         val mailbox = record.selectedMailbox
         val mailboxStatus = if (binding == null) org.json.JSONObject.NULL else
-            mailbox?.read(binding, android.os.SystemClock.elapsedRealtime())?.get("status")
+            mailbox?.read(binding)?.get("status")
                 ?: org.json.JSONObject.NULL
         fun mailboxField(name: String): Any? = mailbox?.let { current -> synchronized(current) {
             current.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(current)
@@ -1218,50 +1218,14 @@ class E2EMainActivity : MainActivity() {
             .put("streamState", previewView.previewStreamState.value?.name ?: "ABSENT")
     }
 
-    // The production camera result is retained by MainActivity's native review
-    // owner. This excluded adapter takes one bounded read-only copy so the
-    // instrumentation can bind the sensor-decoded review to public fixtures.
-    internal fun cameraReviewBindingSnapshot(): ByteArray? {
-        val delegateField = MainActivity::class.java.getDeclaredField("reviewScans\$delegate").apply {
-            isAccessible = true
-        }
-        val reviewScans = (delegateField.get(this) as Lazy<*>).value ?: return null
-        val operationField = reviewScans.javaClass.getDeclaredField("operation").apply { isAccessible = true }
-        val operation = operationField.get(reviewScans) ?: return null
-        val bindingField = operation.javaClass.getDeclaredField("binding").apply { isAccessible = true }
-        val binding = bindingField.get(operation) ?: return null
-        val bytesField = binding.javaClass.getDeclaredField("bytes").apply { isAccessible = true }
-        val bytes = bytesField.get(binding) as? ByteArray ?: return null
-        return bytes.takeIf { it.size == 128 }?.copyOf()
+    // Reuse the current round observer, including its native handle/binding checks.
+    internal fun cameraReviewBindingSnapshot(): E2ECameraRoundReview? {
+        if (!signingRoundRuntimeDiagnostic().getBoolean("reviewPresent")) return null
+        return E2ECameraRoundReview.from(signingRoundReviewSnapshot())
     }
 
-    internal fun hasCameraReviewOwner(): Boolean {
-        val delegateField = MainActivity::class.java.getDeclaredField("reviewScans\$delegate").apply {
-            isAccessible = true
-        }
-        val reviewScans = (delegateField.get(this) as Lazy<*>).value ?: return false
-        return reviewScans.javaClass.getDeclaredField("operation").let {
-            it.isAccessible = true
-            it.get(reviewScans) != null
-        }
-    }
-
-    internal fun sharedSpendFrameSnapshot(): org.json.JSONObject? {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value ?: return null
-        val operation = coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }
-            .get(coordinator) ?: return null
-        val frames = operation.javaClass.getDeclaredField("frames").apply { isAccessible = true }
-            .get(operation) as? List<*> ?: return null
-        return org.json.JSONObject().put("version", 1).put("frames", org.json.JSONArray(frames.map { frame ->
-            checkNotNull(frame)
-            fun value(name: String) = frame.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(frame)
-            org.json.JSONObject().put("index", value("index")).put("count", value("count"))
-                .put("size", value("size")).put("modules", value("modules"))
-        }))
-    }
+    internal fun hasCameraReviewOwner(): Boolean =
+        signingRoundRuntimeDiagnostic().getBoolean("ownerPresent")
 
     internal fun signingRoundFrameSnapshot(completion: (Result<org.json.JSONObject?>) -> Unit) {
         try {
@@ -1327,22 +1291,18 @@ class E2EMainActivity : MainActivity() {
         try {
             val packet = NativeBridge.vaultRoundReview(handle)
             try {
-                check(packet.size in 77..(ResponseLimits.maximumReviewBytes + 76))
+                check(packet.size in 69..(ResponseLimits.maximumReviewBytes + 68))
                 val header = ByteBuffer.wrap(packet)
                 check(header.int == 0)
                 check(ByteArray(32).also(header::get).contentEquals(handle))
                 check(ByteArray(32).also(header::get).contentEquals(binding))
-                val now = android.os.SystemClock.elapsedRealtime()
-                val lifetime = field(review, "lifetime") as AndroidQrLifetime
-                check(lifetime.failure(now) == null)
-                check(lifetime.tightened(header.int, header.int, now) != null)
                 fun decoded(value: Any?): Any? = when (value) {
                     org.json.JSONObject.NULL -> null
                     is org.json.JSONObject -> value.keys().asSequence().associateWith { decoded(value.get(it)) }
                     is org.json.JSONArray -> List(value.length()) { decoded(value.get(it)) }
                     else -> value
                 }
-                val objectValue = org.json.JSONObject(packet.copyOfRange(76, packet.size).toString(Charsets.UTF_8))
+                val objectValue = org.json.JSONObject(packet.copyOfRange(68, packet.size).toString(Charsets.UTF_8))
                 @Suppress("UNCHECKED_CAST")
                 return decoded(objectValue) as Map<String, Any?>
             } finally { packet.fill(0) }

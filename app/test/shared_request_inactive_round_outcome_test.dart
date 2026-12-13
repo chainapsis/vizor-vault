@@ -79,10 +79,9 @@ Future<void> _flush() async {
 }
 
 final class _Rig {
-  _Rig({bool timed = false, bool replays = false}) {
+  _Rig({bool replays = false}) {
     native = RecordingSharedSpendService(
       canonicalRound: true,
-      autoClose: timed,
       replayAfterFirstReview: replays,
       roundReviewBuilder: (id) => {
         ...native.defaultRoundReview(id),
@@ -95,21 +94,19 @@ final class _Rig {
       service,
       camera: _AllowedCamera(),
       waitForHiddenFrame: () async {},
-      now: () => now,
     );
   }
 
   late final RecordingSharedSpendService native;
   late final _HeldRoundService service;
   late final SharedRequestController controller;
-  Duration now = Duration.zero;
   bool _controllerDisposed = false;
 
   Future<_HeldReply> scan() async {
     final count = service.replies.length;
     await controller.start();
     expect(controller.phase, RequestPhase.scanning);
-    native.emitScanReady(controller.operationId!, remainingMs: 120000);
+    native.emitScanReady(controller.operationId!);
     await _flush();
     expect(service.replies, hasLength(count + 1));
     expect(controller.phase, RequestPhase.verifying);
@@ -222,18 +219,17 @@ void main() {
 
   for (final replay in [false, true]) {
     test('inactive wait does not restart the returned '
-        '${replay ? 'replay' : 'review'} lifetime', () async {
+        '${replay ? 'replay' : 'review'} owner', () async {
       await rig.dispose();
-      rig = _Rig(timed: true, replays: replay);
+      rig = _Rig(replays: replay);
       final reply = replay ? await rig.replay() : await rig.scan();
       rig.controller.onLifecycle(AppLifecycleState.inactive);
       reply.release.complete();
       await _flush();
-      rig.now = const Duration(seconds: 30);
+
       rig.controller.onLifecycle(AppLifecycleState.resumed);
       await _flush();
 
-      expect(rig.controller.remainingMs, 90000);
       if (reply.outcome case SharedRoundReviewed(:final ready)) {
         expect(rig.controller.review, same(ready));
       } else if (reply.outcome case SharedRoundReplay(:final response)) {
@@ -243,17 +239,12 @@ void main() {
   }
 
   test(
-    'a tighter returned lifetime expires under the cover without publication',
+    'a delayed returned review stays covered and publishes only after resume',
     () async {
       await rig.dispose();
-      rig = _Rig(timed: true);
+      rig = _Rig();
       rig.native.transformReply = (method, value) =>
-          method == 'acknowledgeSigningScanHidden'
-          ? {
-              ...value as Map,
-              'lifetime': {'kind': 'timed', 'remainingMs': 1000},
-            }
-          : value;
+          method == 'acknowledgeSigningScanHidden' ? {...value as Map} : value;
       final reply = await rig.scan();
       var published = false;
       rig.controller.addListener(() {
@@ -264,13 +255,13 @@ void main() {
       rig.controller.onLifecycle(AppLifecycleState.inactive);
       reply.release.complete();
       await _flush();
-      rig.now = const Duration(seconds: 2);
+
       rig.controller.onLifecycle(AppLifecycleState.resumed);
       await _flush();
 
-      expect(published, isFalse);
-      expect(rig.controller.hasOwner, isFalse);
-      expect(rig.controller.phase, RequestPhase.idle);
+      expect(published, isTrue);
+      expect(rig.controller.hasOwner, isTrue);
+      expect(rig.controller.phase, RequestPhase.reviewing);
       expect(rig.native.approvals, isEmpty);
     },
   );
@@ -325,25 +316,32 @@ void main() {
       expect(review?.id, replacementId);
       expect(rig.controller.phase, RequestPhase.reviewing);
       expect(rig.native.approvals, isEmpty);
+      expect(rig.native.terminated, [oldId]);
+      expect(rig.native.frameRequests, isEmpty);
+      final retirement = rig.native.channelCalls.singleWhere(
+        (call) => call.method == 'terminateSigningOperation',
+      );
+      expect(retirement.arguments, {'version': 1, 'id': oldId});
+      expect(rig.native.roundScanAcknowledgements, [oldId, replacementId]);
     },
   );
 
   test(
-    'expiry while inactive revokes the returned round without refreshing it',
+    'long inactivity retains the exact returned round until resume',
     () async {
       await rig.dispose();
-      rig = _Rig(timed: true);
+      rig = _Rig();
       final reply = await rig.scan();
       rig.controller.onLifecycle(AppLifecycleState.inactive);
       reply.release.complete();
       await _flush();
-      rig.now = const Duration(seconds: 121);
+
       rig.controller.onLifecycle(AppLifecycleState.resumed);
       await _flush();
 
-      expect(rig.controller.phase, RequestPhase.idle);
-      expect(rig.controller.hasOwner, isFalse);
-      expect(rig.controller.review, isNull);
+      expect(rig.controller.phase, RequestPhase.reviewing);
+      expect(rig.controller.hasOwner, isTrue);
+      expect(rig.controller.review, isNotNull);
       expect(rig.controller.response, isNull);
       expect(rig.native.approvals, isEmpty);
       expect(rig.native.roundScanAcknowledgements, hasLength(1));

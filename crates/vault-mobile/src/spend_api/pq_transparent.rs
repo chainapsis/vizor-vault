@@ -88,7 +88,7 @@ pub(crate) fn encode_pq_transparent_review_json(
                     amount_zat: output.value(),
                     role: match output.role() {
                         PqOutputRole::Recipient => "recipient",
-                        PqOutputRole::ClaimedChange => "claimed_change",
+                        PqOutputRole::OwnAddressPayment => "own_address_payment",
                         PqOutputRole::VerifiedReturn => "verified_return",
                     },
                     headline: output.in_headline(action),

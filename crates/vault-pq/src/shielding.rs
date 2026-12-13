@@ -105,7 +105,7 @@ fn reviewed(output: &IronwoodOutput) -> Result<PqReviewOutput, PqError> {
         kind: PqOutputKind::Shielded,
         address: address.encode(&NetworkType::Test),
         value: output.value.into_u64(),
-        claimed_change: false,
+        claimed_own_key: false,
         unusual_index: false,
     })
 }

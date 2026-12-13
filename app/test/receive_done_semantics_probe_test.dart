@@ -8,7 +8,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
@@ -46,7 +45,7 @@ void main() {
                 'address':
                     '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
                 'frame': {'size': 21, 'modules': '1' * 441},
-              }, lifetime: const UntimedQrLifetime());
+              });
           await rig.app.refreshInventory();
           rig.app.openReceiveAddress();
           await tester.pumpWidget(

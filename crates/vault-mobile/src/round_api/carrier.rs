@@ -5,7 +5,7 @@
 //! The post-quantum review has its own purpose in a single-round operation.
 
 use super::*;
-use crate::pq_transparent_api::{self, PqPrepared, PqSigned};
+use crate::pq_transparent_api::{self, PqApproved, PqPrepared, PqSigned};
 use vault_protocol::{
     ReassemblyLifetime, RequestDigest, RequestId, ReviewHash, UrMessageType,
     pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus, PqTransparentRequest},
@@ -66,7 +66,6 @@ pub(super) enum RoundReceived {
 
 /// The first fragment's type selects one kind for the rest of the scan.
 pub(super) struct RoundReassembler {
-    lifetime: ReassemblyLifetime,
     selected: Option<SelectedReassembler>,
 }
 
@@ -99,15 +98,8 @@ fn pq_received<T>(
 }
 
 impl RoundReassembler {
-    pub(super) fn new(lifetime: qr_lifetime::QrLifetime) -> Self {
-        Self {
-            lifetime: if lifetime.deadline().is_some() {
-                ReassemblyLifetime::Timed
-            } else {
-                ReassemblyLifetime::Untimed
-            },
-            selected: None,
-        }
+    pub(super) fn new() -> Self {
+        Self { selected: None }
     }
 
     pub(super) fn receive(
@@ -119,15 +111,13 @@ impl RoundReassembler {
         if kind == UrMessageType::PqRequest {
             pq_transparent_api::admit_scan()?;
         }
-        let lifetime = self.lifetime;
         let received = match self.selected.get_or_insert_with(|| match kind {
-            UrMessageType::PqRequest => {
-                SelectedReassembler::Pq(Box::new(PqTransparentReassembler::requests(lifetime)))
+            UrMessageType::PqRequest => SelectedReassembler::Pq(Box::new(
+                PqTransparentReassembler::requests(ReassemblyLifetime::Untimed),
+            )),
+            _ => {
+                SelectedReassembler::Round(Box::new(SigningRoundRequestReassembler::new_untimed()))
             }
-            _ => SelectedReassembler::Round(Box::new(match lifetime {
-                ReassemblyLifetime::Timed => SigningRoundRequestReassembler::new(),
-                ReassemblyLifetime::Untimed => SigningRoundRequestReassembler::new_untimed(),
-            })),
         }) {
             SelectedReassembler::Round(reassembler) => {
                 reassembler
@@ -181,12 +171,6 @@ impl RoundReviewBinding {
 pub(super) struct ApprovalLease(Box<[u8; HANDLE_BYTES]>);
 
 impl ApprovalLease {
-    fn fresh() -> Result<Self, VaultNativeStatus> {
-        let mut lease = Self(Box::new([0; HANDLE_BYTES]));
-        crate::fill_random_handle(&mut lease.0).map_err(|_| VaultNativeStatus::Unavailable)?;
-        Ok(lease)
-    }
-
     fn copy_of(bytes: &[u8; HANDLE_BYTES]) -> Self {
         let mut lease = Self(Box::new([0; HANDLE_BYTES]));
         lease.0.copy_from_slice(bytes);
@@ -235,11 +219,10 @@ impl RoundPrepared {
                 let lease = ApprovalLease::copy_of(operation.lease_bytes());
                 Ok((RoundOperation::Round(Box::new(operation)), lease))
             }
-            (Self::Pq(prepared), RoundReviewBinding::Pq(observed))
-                if observed == prepared.review().hash() =>
-            {
-                let lease = ApprovalLease::fresh()?;
-                Ok((RoundOperation::Pq(prepared), lease))
+            (Self::Pq(prepared), RoundReviewBinding::Pq(observed)) => {
+                let operation = prepared.approve(observed)?;
+                let lease = ApprovalLease::copy_of(operation.lease_bytes());
+                Ok((RoundOperation::Pq(Box::new(operation)), lease))
             }
             _ => Err(VaultNativeStatus::BindingMismatch),
         }
@@ -248,7 +231,7 @@ impl RoundPrepared {
 
 pub(super) enum RoundOperation {
     Round(Box<NativeSigningRoundOperation>),
-    Pq(Box<PqPrepared>),
+    Pq(Box<PqApproved>),
 }
 
 /// A signed response, before it is published.
@@ -261,7 +244,7 @@ impl RoundOperation {
     pub(super) fn into_prepared(self) -> RoundPrepared {
         match self {
             Self::Round(operation) => RoundPrepared::Round(Box::new(operation.into_prepared())),
-            Self::Pq(prepared) => RoundPrepared::Pq(prepared),
+            Self::Pq(operation) => RoundPrepared::Pq(Box::new(operation.into_prepared())),
         }
     }
 
@@ -275,11 +258,12 @@ impl RoundOperation {
         let identity = authorization.identity_arc();
         let operation = match self {
             Self::Round(operation) => *operation,
-            Self::Pq(prepared) => {
-                let digest = *prepared.request().request_digest().as_bytes();
+            Self::Pq(operation) => {
+                let digest = *operation.request_digest().as_bytes();
                 return Ok(RoundCompleted {
-                    response: RoundResponse::Pq(prepared.sign(
+                    response: RoundResponse::Pq(operation.sign(
                         material,
+                        lease,
                         authorization.passphrase(),
                         &identity,
                     )?),

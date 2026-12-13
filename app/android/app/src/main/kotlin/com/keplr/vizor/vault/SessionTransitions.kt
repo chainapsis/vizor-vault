@@ -60,19 +60,40 @@ internal class SessionSelection(
     private val beforeAdmission: () -> Boolean = AndroidAutoLock::checkBeforeAdmission,
 ) {
     data class Lease(val id: Long)
+    // Process-lived request policy survives Activity recreation. This never
+    // grants admission or attests a drain; those remain Rust facts.
+    private var explicitLockRetryRequired = false
+    @Synchronized fun requireExplicitLockRetry() { explicitLockRetryRequired = true }
+    @Synchronized fun requiresExplicitLockRetry(): Boolean {
+        if (!explicitLockRetryRequired) return false
+        if (!isDraining()) explicitLockRetryRequired = false
+        return explicitLockRetryRequired
+    }
     fun now() = clock()
     fun command(command: Int, ticket: Long = 0): SessionTransitionResult =
         runCatching { driver.call(command, now(), ticket) }.getOrDefault(SessionTransitionResult.unavailable())
     fun state() = command(SessionCommand.STATE)
     fun isDraining() = state().lockPending
-    fun fence() { command(SessionCommand.LOCK_FENCE) }
-    fun begin(): Lease? {
+    @Synchronized fun fence() {
+        // Auto-lock fences before posting its Activity callback. Reconcile the
+        // previous request while its pending state is still observable; a new
+        // fence must not inherit a completed or refused user request's policy.
+        // The same monitor covers step completion, so it cannot occur between
+        // this observation and installing the fence. No lock spans polls.
+        requiresExplicitLockRetry()
+        command(SessionCommand.LOCK_FENCE)
+    }
+    @Synchronized fun beginExplicit(): Lease? {
+        explicitLockRetryRequired = true
+        return begin()
+    }
+    @Synchronized fun begin(): Lease? {
         val result = command(SessionCommand.LOCK_CLAIM)
         if (result.status == 4) return null
         if (result.status != 0 || result.ticket <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
         return Lease(result.ticket)
     }
-    fun step(lease: Lease) = command(SessionCommand.LOCK_STEP, lease.id)
+    @Synchronized fun step(lease: Lease) = command(SessionCommand.LOCK_STEP, lease.id)
     fun current(lease: Lease) = command(SessionCommand.LOCK_RECEIPT, lease.id).status == 0
     fun abandon(lease: Lease) = command(SessionCommand.LOCK_ABANDON, lease.id).status == 0
     fun failed(lease: Lease) = command(SessionCommand.LOCK_FAILED, lease.id).status == 0

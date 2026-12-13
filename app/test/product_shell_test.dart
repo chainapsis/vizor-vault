@@ -2812,7 +2812,7 @@ void _homeEntryRouteTests() {
         tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
       final signer = _controller(ProductNative());
-      final service = RecordingUnifiedScanService(timed: false);
+      final service = RecordingUnifiedScanService();
       final mounts = <String>[];
       await tester.pumpWidget(
         VaultApp(

@@ -14,6 +14,9 @@ use vault_protocol::signing_round::{
 use zeroize::Zeroize;
 use zeroize::Zeroizing;
 
+mod pq;
+pub use pq::{NativePqOperation, PreparedPqOperation};
+
 use crate::{
     native_vault::FreshVaultSigningContext, native_vault::VaultProcessViewingIdentity,
     native_vault::VaultViewingIdentityBinding, signing_member::MemberError,
@@ -22,9 +25,21 @@ use vault_core::spend::SpendPolicy;
 
 struct NativeLease([u8; 32]);
 
+#[cfg(test)]
+thread_local! {
+    static NATIVE_LEASE_CLEANUP: std::cell::Cell<(usize, bool)> = const {
+        std::cell::Cell::new((0, true))
+    };
+}
+
 impl Drop for NativeLease {
     fn drop(&mut self) {
         self.0.zeroize();
+        #[cfg(test)]
+        NATIVE_LEASE_CLEANUP.with(|probe| {
+            let (drops, erased) = probe.get();
+            probe.set((drops + 1, erased && self.0.iter().all(|byte| *byte == 0)));
+        });
     }
 }
 
@@ -146,9 +161,13 @@ impl PreparedSigningRound {
         &self,
     ) -> Result<Zeroizing<Vec<u8>>, SigningRoundProjectionError> {
         let mut encoded = Zeroizing::new(Vec::new());
+        // Reserve the bound before writing private reviews: growing later
+        // would release an earlier allocation without zeroizing its bytes.
         encoded
-            .try_reserve_exact(9)
+            .try_reserve_exact(self.limits.max_review_bytes())
             .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
+        #[cfg(test)]
+        let initial_capacity = encoded.capacity();
         encoded.extend_from_slice(b"SRVW\x02");
         encoded.extend_from_slice(
             &u32::try_from(self.state.members().len())
@@ -169,13 +188,6 @@ impl PreparedSigningRound {
             if next > self.limits.max_review_bytes() {
                 return Err(SigningRoundProjectionError::ResourceLimit);
             }
-            encoded
-                .try_reserve_exact(
-                    9usize
-                        .checked_add(review.len())
-                        .ok_or(SigningRoundProjectionError::ResourceLimit)?,
-                )
-                .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
             encoded.extend_from_slice(&ordinal.to_be_bytes());
             encoded.push(match member.purpose() {
                 vault_core::signing_round_verification::SigningPurpose::Payment => 0,
@@ -187,6 +199,8 @@ impl PreparedSigningRound {
                     .to_be_bytes(),
             );
             encoded.extend_from_slice(&review);
+            #[cfg(test)]
+            assert_eq!(encoded.capacity(), initial_capacity);
         }
         Ok(encoded)
     }
@@ -580,6 +594,13 @@ mod round_voting_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_approval_lease_erases_its_actual_owner_on_drop() {
+        let before = NATIVE_LEASE_CLEANUP.with(std::cell::Cell::get);
+        drop(NativeLease([7; 32]));
+        let after = NATIVE_LEASE_CLEANUP.with(std::cell::Cell::get);
+        assert_eq!(after, (before.0 + 1, true));
+    }
     use crate::native_vault::process_viewing_identity_from_raw_seed_for_test;
     use crate::test_support::load_fixture;
     use vault_core::signing_round_verification::SigningRoundPoolReview;

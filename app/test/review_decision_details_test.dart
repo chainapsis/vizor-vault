@@ -42,7 +42,6 @@ void main() {
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
           canonicalRound: true,
-          autoClose: false,
           roundReviewBuilder: (id) {
             final source = service.defaultRoundReview(id);
             source['content']['change_index_unusual'] = true;

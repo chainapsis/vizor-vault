@@ -36,11 +36,10 @@ abstract final class ScreenCopy {
   static const moveToQuantumStorage = 'Move to Quantum storage';
   static const withdrawFromQuantumStorage = 'Withdraw from Quantum storage';
   static const sendFromQuantumStorage = 'Send from Quantum storage';
-  static const backToQuantumStorage = 'Back to Quantum storage';
-  static const quantumStorageCheckedAtSigning =
-      'Vault checks that the Quantum storage address is yours when you sign.';
-  static const quantumStorageChangeCheckedAtSigning =
-      'Vault checks that the Quantum storage change address is yours when you sign.';
+  static const paymentToOwnAddress = 'Payment to your own address';
+  static const toOwnAddress = 'To your own address';
+  static const quantumStorageOwnPaymentCheckedAtSigning =
+      'Vault checks that payments to your own Quantum storage addresses use your keys when you sign.';
   static const quantumStorageNotOwnedTitle =
       "Quantum storage address doesn't match";
   static const quantumStorageMoveInNote =
@@ -561,14 +560,9 @@ abstract final class ScreenCopy {
   static const signedResponseQr = 'Signed response QR';
   static const signed = 'Signed';
   static String signedOf(int index, int count) => 'Signed $index of $count';
-  static String closesIn(int minutes, int seconds) =>
-      'Closes in $minutes:${seconds.toString().padLeft(2, '0')}';
   static const signingRequest = 'Signing request';
   static const votingPower = 'Voting power';
   static const to = 'To';
-  static const reviewClosesIn = 'Review closes in';
-  static const reviewOneMinuteAnnouncement =
-      'One minute left to review this request.';
   static const scanNextRequest = 'Scan next request';
   static const signNextRound = 'Sign next round';
   static String voteResponseStep(int index, int count) =>
@@ -602,9 +596,6 @@ abstract final class ScreenCopy {
   static String keystoreStatus(int status) => 'Keystore status: $status';
   static const paymentCannotBeSigned = "This payment can't be signed here";
   static const scanARequest = 'Scan a request';
-  static const signedResponseExpired = 'Signed response expired';
-  static const signedResponseExpiredBody =
-      'This response is no longer available on this phone. Start a new request in Vizor Wallet.';
   static const signedResponseUnavailable = 'Signed response unavailable';
   static const reviewExpired = 'Review expired';
   static const wrongNetwork = 'Wrong network';
@@ -696,8 +687,6 @@ abstract final class ScreenCopy {
   static String get zecSuffix => ' $amountUnit';
   static String get zecNonBreakingSuffix => '\u00a0$amountUnit';
   static const sendVerbPrefix = 'send ';
-  static String phaseTime(String label, int minutes, int seconds) =>
-      '$label $minutes:${seconds.toString().padLeft(2, '0')}';
   static String transactionOf(int index, int count) =>
       'Transaction $index of $count';
 

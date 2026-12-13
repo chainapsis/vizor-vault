@@ -11,7 +11,6 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
@@ -54,7 +53,7 @@ AccountDisplay _receive() => AccountDisplay.fromReceiveAddress({
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
   'frame': {'size': 21, 'modules': '1' * 441},
-}, lifetime: const UntimedQrLifetime());
+});
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -126,10 +125,7 @@ void main() {
             if (scene == 'account-failure') {
               throw const NativeFailure('vault_unavailable');
             }
-            return AccountDisplay.fromNative(
-              fixture(),
-              lifetime: const UntimedQrLifetime(),
-            );
+            return AccountDisplay.fromNative(fixture());
           };
           rig.app.openAccountReveal();
           if (scene != 'account-consent') {
