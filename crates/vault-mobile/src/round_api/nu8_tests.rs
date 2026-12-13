@@ -262,13 +262,11 @@ fn select(network: vault_protocol::NetworkId) -> fixture_tests::InstalledSelecti
     selection
 }
 
-/// The lowest NU8 expiry: NU8 activation on Testnet, and NU7 on Mainnet, which has
-/// no NU8 height.
+/// The lowest NU8 expiry from each standard network's configured activation.
+/// The fresh Builder fixture uses a separate synthetic NU8 activation.
 fn nu8_floor(network: vault_protocol::NetworkId) -> u32 {
-    match network {
-        vault_protocol::NetworkId::Mainnet => 3_543_405,
-        vault_protocol::NetworkId::Testnet => 4_726_000,
-    }
+    vault_test_host::fixture::standard_nu8_activation_height(network)
+        .expect("configured standard NU8 activation")
 }
 
 #[test]

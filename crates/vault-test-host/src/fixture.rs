@@ -112,6 +112,19 @@ pub fn synthetic_nu7_target_height(network: vault_protocol::NetworkId) -> Result
     Ok(target_height)
 }
 
+/// NU8 activation in the standard network schedule, for admission boundary tests.
+/// This is separate from the synthetic Builder activation below.
+pub fn standard_nu8_activation_height(network: vault_protocol::NetworkId) -> Result<u32> {
+    let params = match network {
+        vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
+        vault_protocol::NetworkId::Testnet => Network::TestNetwork,
+    };
+    params
+        .activation_height(NetworkUpgrade::Nu8)
+        .map(u32::from)
+        .context("standard NU8 activation")
+}
+
 /// Synthetic NU8 activation, independent of the published network schedules.
 const SYNTHETIC_NU8_ACTIVATION_HEIGHT: u32 = 20_000_000;
 const SYNTHETIC_NU8_ACTIVATION_OFFSET: u32 = 20;

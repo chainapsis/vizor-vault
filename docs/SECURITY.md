@@ -1113,9 +1113,13 @@ mid-request. The request still captures the native claim before review and
 rechecks it at approval, before the seed is used and before returning a
 response; these checks refuse with `32` only as defence in depth.
 
-All are limited to Testnet by the Vault's own checks, not upstream's: Rust
-refuses Mainnet at scan, at review and when the seed is used. NU8 has no Mainnet
-activation height yet. A ZIP 374 version 3 PCZT has no network byte, and Regtest
+All PQ/Bonsai flows remain limited to Testnet by the Vault's own checks, not
+upstream's: Rust refuses Mainnet at scan, at review and when the seed is used.
+The [configured per-network NU8 expiry floors](ARCHITECTURE.md#validation-and-signing)
+include a proposed Mainnet height pending
+[zcash/zips#1569](https://github.com/zcash/zips/pull/1569). Scheduling ordinary NU8
+is separate from enabling PQ/Bonsai and does not change these Testnet-only checks.
+A ZIP 374 version 3 PCZT has no network byte, and Regtest
 shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
 its coins are not Testnet coins. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
