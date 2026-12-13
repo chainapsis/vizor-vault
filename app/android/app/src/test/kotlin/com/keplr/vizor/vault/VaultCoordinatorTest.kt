@@ -880,6 +880,48 @@ class VaultCoordinatorTest {
         assertTrue(f.owner.isCurrent)
     }
 
+    @Test fun busyCreateCancelsViewingInstallBeforeReportingRejection() {
+        val f = fixture()
+        assertTrue(f.coordinator.beginPassphrase("ab".repeat(32)) {})
+
+        f.create()
+
+        assertEquals(VaultFailureCode.BUSY, f.failure())
+        assertFalse(f.native.viewingInstallPending)
+        assertArrayEquals(ByteArray(32), f.native.viewingCancelReferences.single())
+        assertTrue(f.sessions.abortedDrafts.isEmpty())
+        assertTrue(f.coordinator.isBusy)
+        f.coordinator.cancel {}
+        f.scheduler.drain()
+    }
+
+    @Test fun inactiveRestoreCancelsViewingInstallWhenReservationThrows() {
+        val f = fixture()
+        f.coordinator.pause()
+
+        assertFalse(f.coordinator.completeRestoredDraft(
+            AndroidVaultProfile.STRONGBOX, byteArrayOf(49, 50, 51, 52, 53, 54),
+            ByteArray(32) { 7 }, f.scheduler.now() + 300_000, f::creationRetry,
+        ) { f.results.add(it) })
+
+        assertEquals(VaultFailureCode.INACTIVE, f.failure())
+        assertFalse(f.native.viewingInstallPending)
+        assertArrayEquals(ByteArray(32), f.native.viewingCancelReferences.single())
+        assertTrue(f.sessions.abortedDrafts.isEmpty())
+    }
+
+    @Test fun unconfirmedViewingInstallCancellationErasesTokenAndReportsStorage() {
+        val f = fixture()
+        f.coordinator.pause()
+        f.native.viewingCancelStatus = 9
+
+        f.create()
+
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertArrayEquals(ByteArray(32), f.native.viewingCancelReferences.single())
+    }
+
     @Test fun rejectedSetupReportsStorageWhenStagedBiometricCleanupIsUnconfirmed() {
         val f = fixture()
         val pending = AndroidVaultBiometrics.PendingEnrollment(
@@ -2476,6 +2518,9 @@ class VaultCoordinatorTest {
         assertTrue(f.results.single().isSuccess)
         assertTrue(f.sessions.abortedDrafts.isEmpty())
         assertEquals(1, f.native.confirmations)
+        assertTrue(f.native.viewingReady)
+        assertFalse(f.native.viewingInstallPending)
+        assertTrue(f.native.viewingCancelReferences.isEmpty())
     }
 
 
@@ -2495,6 +2540,8 @@ class VaultCoordinatorTest {
             if (expired) assertEquals(VaultFailureCode.EXPIRED, f.failure())
             assertEquals(0, f.native.confirmations)
             assertEquals(0, f.native.restores)
+            assertFalse(f.native.viewingInstallPending)
+            assertArrayEquals(ByteArray(32), f.native.viewingCancelReferences.single())
             assertFalse(f.blobs.contains())
             assertFalse(f.coordinator.isBusy)
         }

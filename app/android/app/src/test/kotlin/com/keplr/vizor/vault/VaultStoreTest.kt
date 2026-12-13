@@ -379,17 +379,30 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var viewingPrepares = 0
     var viewingInvalidates = 0
     var viewingCancelStatus = 0
+    var viewingInstallPending = false
+    val viewingCancelReferences = mutableListOf<ByteArray>()
     val viewingInvalidateStatuses = ArrayDeque<Int>()
     var passphrasePrepares = 0
     var passphrasePrepareStatus = 0
     var passphraseBufferWasDirect = true
-    override fun viewingInstallBegin() = packet(ByteArray(32) { 0x55 })
+    override fun viewingInstallBegin() = packet(ByteArray(32) { 0x55 }).also {
+        viewingInstallPending = true
+    }
     override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer): Int {
         viewingPrepares++
         return 0
     }
-    override fun viewingInstallCommit(token: ByteArray): Int { viewingReady = true; return 0 }
-    override fun viewingInstallCancel(token: ByteArray): Int = viewingCancelStatus
+    override fun viewingInstallCommit(token: ByteArray): Int {
+        viewingInstallPending = false
+        viewingReady = true
+        return 0
+    }
+    override fun viewingInstallCancel(token: ByteArray): Int {
+        assertArrayEquals(ByteArray(32) { 0x55 }, token)
+        viewingCancelReferences.add(token)
+        if (viewingCancelStatus == 0) viewingInstallPending = false
+        return viewingCancelStatus
+    }
     override fun viewingInvalidate(): Int {
         viewingInvalidates++
         val status = viewingInvalidateStatuses.removeFirstOrNull() ?: 0
