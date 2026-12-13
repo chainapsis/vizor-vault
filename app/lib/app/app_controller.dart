@@ -20,6 +20,7 @@ import '../features/wallet/state/account_display_name_controller.dart';
 import '../features/wallet/native/account_avatar_client.dart';
 import '../core/wallet/wallet_selection_controller.dart';
 import '../core/wallet/wallet_display_identity.dart';
+import '../core/wallet/wallet_display_lookup_client.dart';
 import '../features/wallet/state/account_avatar_controller.dart';
 import '../features/address_check/native/address_check_client.dart';
 import '../features/scanning/native/camera_permission_client.dart';
@@ -359,6 +360,7 @@ class AppController extends ChangeNotifier {
     AccountClient? accountService,
     AccountDisplayNameClient? accountDisplayNameStore,
     AccountAvatarClient? accountAvatarStore,
+    WalletDisplayLookupClient? displayLookupClient,
     SigningRoundClient? sharedSpendService,
     CameraPermissionClient? requestCameraService,
     AddressCheckClient? addressService,
@@ -371,6 +373,8 @@ class AppController extends ChangeNotifier {
     Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
   }) : securityLog = securityLogService ?? const PlatformSecurityLogClient(),
+       _displayLookup =
+           displayLookupClient ?? const PlatformWalletDisplayLookupClient(),
        _vault =
            vaultService ??
            PlatformVaultClient(credentialOperations: credentialOperations),
@@ -5232,6 +5236,8 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  final WalletDisplayLookupClient _displayLookup;
+
   Future<bool> _refreshWalletDisplayIdentity({int attempts = 1}) async {
     final epoch = walletPresentationEpoch;
     final context = _walletIdentity;
@@ -5243,14 +5249,14 @@ class AppController extends ChangeNotifier {
         epoch == walletPresentationEpoch &&
         context == _walletIdentity &&
         context.kind != WalletContextKind.unavailable &&
-        (selection == null || selection == WalletSelectionController.latest);
+        (selection == null || selection == _displayLookup.latestSelection);
     Future<({String session, WalletDisplayIdentity display})> read() async {
-      final session = await WalletSelectionController.capture();
+      final session = await _displayLookup.captureSelection();
       selection ??= session;
       if (!current() || session != selection) {
         throw const NativeFailure('vault_inactive');
       }
-      final display = await WalletDisplayIdentity.read(
+      final display = await _displayLookup.readIdentity(
         session,
         viewingGeneration: context.generation,
       );
@@ -5266,7 +5272,7 @@ class AppController extends ChangeNotifier {
         final (:session, :display) = attempts > 1
             ? await pending.timeout(const Duration(seconds: 5))
             : await pending;
-        if (!current() || session != WalletSelectionController.latest) {
+        if (!current() || session != _displayLookup.latestSelection) {
           return false;
         }
         _displayIdentity = (epoch: epoch, context: context, value: display);
