@@ -287,6 +287,13 @@ void main() {
             ),
           );
           expect(close.label, label);
+          expect(tester.widget<Semantics>(primary).properties.label, label);
+          expect(
+            find
+                .descendant(of: primary, matching: find.text(label))
+                .hitTestable(),
+            findsOneWidget,
+          );
           expect(close.kind, foundation_button.VaultButtonKind.primary);
           expect(close.onPressed, isNotNull);
           expect(phrase.launches, hasLength(1));
