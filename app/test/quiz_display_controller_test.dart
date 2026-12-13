@@ -415,11 +415,8 @@ void main() {
       await quiz.choose(2);
       expect(native.answers, 1);
       expect(quiz.frame.revision, 10);
-      expect(
-        quiz.choices,
-        feedback == QuizFeedback.correct ? same(owner) : isNull,
-      );
-      expect(owner.disposed, feedback == QuizFeedback.wrong);
+      expect(quiz.choices, same(owner));
+      expect(owner.disposed, isFalse);
       expect(quiz.selected, feedback == QuizFeedback.correct ? 1 : isNull);
       expect(quiz.answer?.feedback, feedback);
       await tester.pump(
