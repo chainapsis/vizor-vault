@@ -659,7 +659,9 @@ final class IOSNativeVaultBuffer {
     guard status == 0 else {
       guard allocation.data == nil, allocation.len == 0 else { return .failure(.native) }
       switch status {
-      case 3: return .failure(.custodyCorrupt)
+      // These results come from account export and render, which read no protected
+      // record, so 3 cannot mean custody that fails to derive its identity.
+      case 3: return .failure(.bindingMismatch)
       case 5: return .failure(.expired)
       case 11: return .failure(.networkMismatch)
 
