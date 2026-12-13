@@ -112,20 +112,5 @@ final class IOSCredentialNativeSurface {
     parent.resumeAfterCredential()
   }
 
-  /// Recovery can intentionally dismiss its still-owned controller for an
-  /// existing public setup phase. Restore only its opaque shield first, so the
-  /// same controller is not left hidden/disabled on its next presentation.
-  func retireForPublicSuccessor() -> Bool {
-    precondition(Thread.isMainThread)
-    guard suspended, sameHierarchy, let parentView, let container,
-          let parent = parent as? IOSCredentialNativeParent,
-          parent.prepareCredentialSuccessor() else { return false }
-    container.isHidden = false; parentView.isHidden = false
-    container.accessibilityElementsHidden = containerAccessibility
-    container.isUserInteractionEnabled = containerInteraction
-    parentView.isUserInteractionEnabled = parentInteraction
-    suspended = false
-    return true
-  }
 
 }
