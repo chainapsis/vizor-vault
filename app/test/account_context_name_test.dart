@@ -7,7 +7,6 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
@@ -48,10 +47,8 @@ void main() {
             ? hiddenName
             : baseName;
         final accounts = RecordingAccountService();
-        accounts.onReveal = () async => AccountDisplay.fromNative(
-          currentAccountDisplayFixture(),
-          lifetime: const UntimedQrLifetime(),
-        );
+        accounts.onReveal = () async =>
+            AccountDisplay.fromNative(currentAccountDisplayFixture());
         accounts.onReceiveAddressReveal = () async =>
             AccountDisplay.fromReceiveAddress({
               'ok': true,
@@ -60,7 +57,7 @@ void main() {
               'address':
                   '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',
               'frame': {'size': 21, 'modules': '1' * 441},
-            }, lifetime: const UntimedQrLifetime());
+            });
         const channel = MethodChannel('com.keplr.vizor.vault/native');
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           channel,

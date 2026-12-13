@@ -1,5 +1,4 @@
 import 'package:vizor_vault/features/account/native/account_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'support/current_account_display_fixture.dart';
 
@@ -402,10 +401,8 @@ void main() {
           await native.dispose();
         });
         await r.mount(t, name: '', privacy: privacy);
-        r.accounts.onReveal = () async => AccountDisplay.fromNative(
-          currentAccountDisplayFixture(),
-          lifetime: const UntimedQrLifetime(),
-        );
+        r.accounts.onReveal = () async =>
+            AccountDisplay.fromNative(currentAccountDisplayFixture());
         r.accounts.onReceiveAddressReveal = () async =>
             AccountDisplay.fromReceiveAddress({
               'ok': true,
@@ -414,7 +411,7 @@ void main() {
               'address':
                   '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',
               'frame': {'size': 21, 'modules': '1' * 441},
-            }, lifetime: const UntimedQrLifetime());
+            });
         r.app.selectSection(AppSection.home);
         await t.pumpAndSettle();
         expect(find.text('Moonlit Envoy'), findsWidgets);
