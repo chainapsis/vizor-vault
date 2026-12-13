@@ -1,0 +1,180 @@
+{
+  "cases": [
+    {
+      "canonicalBytes": 600,
+      "coarserFrameCounts": [
+        3,
+        6
+      ],
+      "frameCount": 1,
+      "repairFrameCount": 0,
+      "slotCount": 10,
+      "starts": [
+        [
+          0,
+          1,
+          true
+        ],
+        [
+          1,
+          3,
+          false
+        ],
+        [
+          4,
+          6,
+          false
+        ]
+      ]
+    },
+    {
+      "canonicalBytes": 7266,
+      "coarserFrameCounts": [
+        37,
+        73
+      ],
+      "frameCount": 13,
+      "repairFrameCount": 266,
+      "slotCount": 389,
+      "starts": [
+        [
+          0,
+          13,
+          true
+        ],
+        [
+          13,
+          37,
+          false
+        ],
+        [
+          50,
+          73,
+          false
+        ],
+        [
+          123,
+          13,
+          true
+        ]
+      ]
+    },
+    {
+      "canonicalBytes": 12800,
+      "coarserFrameCounts": [
+        64,
+        128
+      ],
+      "frameCount": 22,
+      "repairFrameCount": 63,
+      "slotCount": 277,
+      "starts": [
+        [
+          0,
+          22,
+          true
+        ],
+        [
+          22,
+          64,
+          false
+        ],
+        [
+          86,
+          128,
+          false
+        ],
+        [
+          214,
+          22,
+          true
+        ]
+      ]
+    },
+    {
+      "canonicalBytes": 7890,
+      "coarserFrameCounts": [
+        40,
+        79
+      ],
+      "frameCount": 14,
+      "repairFrameCount": 246,
+      "slotCount": 379,
+      "starts": [
+        [
+          0,
+          14,
+          true
+        ],
+        [
+          14,
+          40,
+          false
+        ],
+        [
+          54,
+          79,
+          false
+        ],
+        [
+          133,
+          14,
+          true
+        ]
+      ]
+    },
+    {
+      "canonicalBytes": 15707,
+      "coarserFrameCounts": [
+        79
+      ],
+      "frameCount": 27,
+      "repairFrameCount": 200,
+      "slotCount": 306,
+      "starts": [
+        [
+          0,
+          27,
+          true
+        ],
+        [
+          27,
+          79,
+          false
+        ],
+        [
+          106,
+          27,
+          true
+        ]
+      ]
+    },
+    {
+      "canonicalBytes": 23524,
+      "coarserFrameCounts": [
+        118
+      ],
+      "frameCount": 40,
+      "repairFrameCount": 114,
+      "slotCount": 272,
+      "starts": [
+        [
+          0,
+          40,
+          true
+        ],
+        [
+          40,
+          118,
+          false
+        ],
+        [
+          158,
+          40,
+          true
+        ]
+      ]
+    }
+  ],
+  "schema": "response slot schedules; each start is [slot, frame count, primary density]"
+}
