@@ -113,10 +113,7 @@ void main() {
         17,
       );
       expect(find.text('No events yet.'), findsOneWidget);
-      expect(
-        find.text('Vizor Vault keeps the last 20 events for 90 days.'),
-        findsOneWidget,
-      );
+      expect(find.text('Recent events for this vault.'), findsOneWidget);
       expect(
         find.text('Local events only. No amounts or addresses stored.'),
         findsOneWidget,
@@ -129,10 +126,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SecurityLogEntry), findsOneWidget);
       expect(find.text('Signed request'), findsOneWidget);
-      expect(
-        find.text('Vizor Vault keeps the last 20 events for 90 days.'),
-        findsOneWidget,
-      );
+      expect(find.text('Recent events for this vault.'), findsOneWidget);
     },
   );
   testWidgets(
@@ -167,11 +161,7 @@ void main() {
         lessThan(tester.getRect(find.byType(SecurityLogEntry).first).top),
       );
       expect(
-        tester
-            .getRect(
-              find.text('Vizor Vault keeps the last 20 events for 90 days.'),
-            )
-            .top,
+        tester.getRect(find.text('Recent events for this vault.')).top,
         greaterThan(tester.getRect(find.byType(SecurityLogEntry).last).bottom),
       );
       expect(
@@ -411,10 +401,7 @@ void main() {
         expect(find.byType(SecurityLogScreen), findsOneWidget);
         expect(log.reads, [app.securityLogSession]);
         expect(find.text('Signed request'), findsOneWidget);
-        expect(
-          find.text('Vizor Vault keeps the last 20 events for 90 days.'),
-          findsOneWidget,
-        );
+        expect(find.text('Recent events for this vault.'), findsOneWidget);
       } finally {
         semantics.dispose();
       }
