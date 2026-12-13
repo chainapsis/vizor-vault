@@ -208,7 +208,9 @@ class _BalancedState extends State<_Balanced> {
     var widestWord = 0.0;
     // Nonbreaking spaces bind a fitting product name (or separating dot).
     // Measure that whole group as one unit when finding the minimum width.
-    for (final word in bound.split(RegExp(r'[^\S\u00A0\u202F]+'))) {
+    for (final word in bound.split(
+      RegExp(r'[^\S\u00a0\u2007\u202f]+', unicode: true),
+    )) {
       widestWord = math.max(widestWord, _measure(word, double.infinity).width);
     }
     var low = math.max(
