@@ -2,38 +2,18 @@
 //! completed transaction, and every refusal. Each refusal is asserted for review and,
 //! separately, for signing.
 
-use vault_pq::{PqAccount, PqError, PqOutputKind, PqReview, PqSpend, review, sign};
+use vault_pq::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
 use vault_protocol::{
-    AccountCommitment, NetworkId, RequestId, ReviewHash,
+    NetworkId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
 use vault_test_host::pq_wallet::{
-    COIN_VALUE, Derivation, NOTE_RHO, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
+    COIN_VALUE, Derivation, NOTE_RHO, Output, Payment, Receiver, SEND_VALUE, Unsigned,
 };
 use zip32::Scope;
 
-const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
-const HARDENED: u32 = 1 << 31;
-
-fn wallet() -> PqWallet {
-    PqWallet::public("").unwrap()
-}
-
-/// The same public words with a passphrase: another seed.
-fn other_wallet() -> PqWallet {
-    PqWallet::public("other").unwrap()
-}
-
-/// What viewing data says about the wallet's account.
-fn account() -> PqAccount {
-    PqAccount {
-        network: NetworkId::Testnet,
-        commitment: COMMITMENT,
-        seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
-        transparent_account: wallet().account_public_key().unwrap(),
-        orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
-    }
-}
+mod common;
+use common::*;
 
 fn request(pczt: &[u8], funding: &[Vec<u8>]) -> PqTransparentRequest {
     let funding: Vec<&[u8]> = funding.iter().map(Vec::as_slice).collect();
@@ -49,10 +29,6 @@ fn request(pczt: &[u8], funding: &[Vec<u8>]) -> PqTransparentRequest {
 
 fn export(unsigned: &Unsigned) -> PqTransparentRequest {
     request(&unsigned.pczt, &unsigned.funding)
-}
-
-fn accept(request: &PqTransparentRequest) -> PqReview {
-    review(account(), request).unwrap()
 }
 
 /// The refusal, which review and signing must agree on.
@@ -91,32 +67,6 @@ fn pay(to: Receiver, value: Option<u64>) -> Output {
         value,
         origin: None,
     }
-}
-
-fn varint(mut value: u64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    while value >= 0x80 {
-        bytes.push(value as u8 | 0x80);
-        value >>= 7;
-    }
-    bytes.push(value as u8);
-    bytes
-}
-
-fn find(bytes: &[u8], pattern: &[u8]) -> usize {
-    let mut at = bytes
-        .windows(pattern.len())
-        .enumerate()
-        .filter(|(_, window)| *window == pattern)
-        .map(|(position, _)| position);
-    let position = at.next().expect("pattern present");
-    assert_eq!(at.next(), None, "pattern is unique");
-    position
-}
-
-fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    let at = find(bytes, from);
-    [&bytes[..at], to, &bytes[at + from.len()..]].concat()
 }
 
 /// The wallet's own shielding, and where its PCZT states the address it pays. The other
@@ -358,6 +308,7 @@ fn shielding_beside_other_outputs_is_reviewed_in_full() {
     assert!(!shown.fee_above_standard());
     let of = |value| [varint(value), vec![25, 0x76, 0xa9, 20]].concat();
     let pczt = replace_once(&unsigned.pczt, &of(SEND_VALUE), &of(SEND_VALUE - 1));
+    let pczt = with_fee_plus_one(&pczt, unsigned.fee);
     let shown = accept(&request(&pczt, &unsigned.funding));
     assert_eq!(shown.fee(), unsigned.fee + 1);
     assert!(shown.fee_above_standard());

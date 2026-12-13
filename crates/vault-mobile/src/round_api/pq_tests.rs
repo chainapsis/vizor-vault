@@ -22,7 +22,7 @@ use vault_store::native_vault::{
     pq_transparent::{PqError, VaultPqError},
 };
 use vault_test_host::pq_wallet::{
-    COIN_VALUE, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
+    COIN_VALUE, Origin, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
 };
 
 type Refusal = VaultNativeStatus;
@@ -843,6 +843,14 @@ fn a_move_in_that_is_not_all_ours_is_refused_before_review() {
         (of(|p| p.coins[1].key = (0, 7)), mismatch),
         // A post-quantum output that nobody claims.
         (of(|p| p.outputs[0].origin = None), mismatch),
+        // Our origin, on an output that pays another of our keys: refused at review,
+        // before any seed, not at signing.
+        (
+            of(|p| {
+                p.outputs[0].to = Receiver::PqTransparent(self::wallet().commitment(1).unwrap())
+            }),
+            mismatch,
+        ),
         // A stranger's address.
         (
             of(|p| {
@@ -993,9 +1001,14 @@ fn a_false_change_claim_is_shown_in_full_and_never_signed() {
     let selection = install_testnet();
     enable(true);
     let wallet = wallet();
-    let stranger = PqWallet::public("other").unwrap().commitment(0).unwrap();
+    let stranger = PqWallet::public("other").unwrap();
     let mut forged = wallet.payment().unwrap();
-    forged.outputs[1].to = Receiver::PqTransparent(stranger);
+    forged.outputs[1].to = Receiver::PqTransparent(stranger.commitment(0).unwrap());
+    // Our origin, for the stranger's key.
+    forged.outputs[1].origin = Some(Origin {
+        public_key: stranger.origin(0).unwrap().public_key,
+        ..wallet.origin(0).unwrap()
+    });
     let shown = refused_at_signing(&selection, &wallet.build(&forged).unwrap());
     let outputs = &shown["content"]["members"][0]["review"]["outputs"];
     assert_eq!(outputs[1]["claimed_change"], true);
@@ -1021,8 +1034,13 @@ fn a_move_in_to_a_key_falsely_called_ours_is_never_signed() {
     enable(true);
     let wallet = wallet();
     let mut forged = wallet.move_in(2).unwrap();
-    let stranger = PqWallet::public("other").unwrap().commitment(0).unwrap();
-    forged.outputs[0].to = Receiver::PqTransparent(stranger);
+    let stranger = PqWallet::public("other").unwrap();
+    forged.outputs[0].to = Receiver::PqTransparent(stranger.commitment(0).unwrap());
+    // Our origin, for the stranger's key.
+    forged.outputs[0].origin = Some(Origin {
+        public_key: stranger.origin(0).unwrap().public_key,
+        ..wallet.origin(0).unwrap()
+    });
     let shown = refused_at_signing(&selection, &wallet.build(&forged).unwrap());
     let member = &shown["content"]["members"][0]["review"];
     assert_eq!(member["kind"], "pq_move_in");

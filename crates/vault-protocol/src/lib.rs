@@ -34,6 +34,11 @@ pub use resource_policy::{
 
 // Provisional software limits. Physical camera/device testing may lower them.
 pub const MAX_PCZT_BYTES: usize = 64 * 1024;
+/// Display-only recovery warning boundary for an own transparent address: an index
+/// strictly greater than this may lie beyond where an ordinary restore scans. It is no
+/// admission limit; every non-hardened index stays valid and signable. Each review
+/// decides which scopes it applies to.
+pub const TRANSPARENT_INDEX_WARNING_THRESHOLD: u32 = 1_000;
 pub const MAX_ENVELOPE_BYTES: usize = 70 * 1024;
 pub const MAX_UR_PAYLOAD_BYTES: usize = MAX_ENVELOPE_BYTES;
 pub const DEFAULT_FRAGMENT_DATA_BYTES: usize = 800;

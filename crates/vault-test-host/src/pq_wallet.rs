@@ -24,7 +24,7 @@ use pq_primitives::transaction::{
     Authorized, Transaction, TransactionData, TxVersion,
     builder::{BuildConfig, Builder, BundlePadding, PcztParts},
     fees::zip317::FeeRule,
-    pq::pczt::KeyOrigin,
+    pq::pczt::{KeyOrigin, KeyTree},
     v7::{PqTxOut, pq_outpoint},
 };
 use pq_protocol::{
@@ -75,25 +75,31 @@ impl Parameters for Schedule {
     }
 }
 
-/// A key origin as it appears in the request, true or not.
+/// A ZIP 374 key origin as it appears in the request, true or not. An output's origin
+/// is recorded for `public_key`; an input's for the key its coin is paid to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Origin {
+    pub public_key: [u8; 40],
     pub seed_fingerprint: [u8; 32],
+    pub coin_type: u32,
     pub account: u32,
+    pub zip_number: u32,
+    pub branch: u32,
     pub key_index: u32,
-    pub profile: u8,
-    pub derivation_version: u8,
+    pub scheme: u8,
+    pub mode: u8,
 }
 
 impl From<Origin> for KeyOrigin {
     fn from(origin: Origin) -> Self {
         Self::new(
             origin.seed_fingerprint,
+            origin.coin_type,
             origin.account,
-            PqKeyScope::External.code(),
+            KeyTree::from_parts(origin.zip_number, origin.branch),
             origin.key_index,
-            origin.profile,
-            origin.derivation_version,
+            origin.scheme,
+            origin.mode,
         )
     }
 }
@@ -205,15 +211,21 @@ impl PqWallet {
         self.seed.expose_secret()
     }
 
+    /// The origin of a Testnet key of this wallet: ZIP 333, account 0, external.
     pub fn origin(&self, key_index: u32) -> Result<Origin> {
+        let policy = PqKeyPolicy::first_slice();
         Ok(Origin {
+            public_key: self.public_key(key_index)?,
             seed_fingerprint: SeedFingerprint::from_seed(self.seed())
                 .context("seed length")?
                 .to_bytes(),
+            coin_type: 1,
             account: 0,
+            zip_number: 333,
+            branch: PqKeyScope::External.code().into(),
             key_index,
-            profile: PqKeyPolicy::first_slice().profile.code(),
-            derivation_version: 1,
+            scheme: policy.scheme.code(),
+            mode: policy.profile.code(),
         })
     }
 
@@ -541,7 +553,7 @@ impl PqWallet {
             }
             Ok(builder)
         };
-        let rule = FeeRule::standard();
+        let rule = request_fee_rule()?;
         let fee = u64::from(add(1)?.get_fee(&rule).map_err(|e| anyhow!("{e:?}"))?);
         let available = payment
             .inputs
@@ -590,10 +602,20 @@ impl PqWallet {
                     .map_err(|e| anyhow!("{e:?}"))?;
             }
         }
+        // A Mainnet payment's origins name Mainnet's coin type, as its global does.
+        let on_network = |origin: Origin| match (payment.mainnet, origin.coin_type) {
+            (true, 1) => Origin {
+                coin_type: 133,
+                ..origin
+            },
+            _ => origin,
+        };
         if let Some(section) = parts.pq_transparent.as_mut() {
             for (built, input) in section.inputs_mut().iter_mut().zip(&payment.inputs) {
                 if let Some(origin) = input.origin {
-                    built.set_key_origin(origin.into());
+                    built
+                        .set_key_origin(&self.input_key(input)?, on_network(origin).into())
+                        .map_err(|e| anyhow!("{e:?}"))?;
                 }
             }
             let paid = payment
@@ -602,7 +624,9 @@ impl PqWallet {
                 .filter(|o| matches!(o.to, Receiver::PqTransparent(_)));
             for (built, output) in section.outputs_mut().iter_mut().zip(paid) {
                 if let Some(origin) = output.origin {
-                    built.set_key_origin(origin.into());
+                    built
+                        .set_key_origin(&origin.public_key, on_network(origin).into())
+                        .map_err(|e| anyhow!("{e:?}"))?;
                 }
             }
         }
@@ -634,11 +658,8 @@ impl PqWallet {
             .map(|key| self.transparent_key(unsigned.network, *key))
             .collect::<Result<Vec<_>>>()?;
         let mut pczt = unsigned.parse()?;
-        pczt.sign_legacy_batch(
-            keys.iter().enumerate(),
-            std::slice::from_ref(&unsigned.mint),
-        )
-        .map_err(|e| anyhow!("{e:?}"))?;
+        pczt.sign_legacy_batch(keys.iter().enumerate())
+            .map_err(|e| anyhow!("{e:?}"))?;
         let signatures = pczt
             .transparent()
             .inputs()
@@ -693,11 +714,11 @@ impl PqWallet {
             .map_err(|e| anyhow!("{e:?}"))?
             .pczt_parts;
         let mut pczt = envelope(parts)?;
-        let source = std::slice::from_ref(mint);
-        pczt.sign_legacy(0, &key, source)
+        pczt.verify_spent_coins(std::slice::from_ref(mint))
             .map_err(|e| anyhow!("{e:?}"))?;
+        pczt.sign_legacy(0, &key).map_err(|e| anyhow!("{e:?}"))?;
         pczt.finalize()
-            .and_then(|pczt| pczt.extract(source))
+            .and_then(|pczt| pczt.extract())
             .map_err(|e| anyhow!("{e:?}"))
     }
 
@@ -709,7 +730,7 @@ impl PqWallet {
             .pq_transparent()
             .inputs()
             .iter()
-            .map(|input| input.key_origin().map(KeyOrigin::key_index))
+            .map(|input| input.key_origins().values().next().map(KeyOrigin::index))
             .collect();
         unsigned.finish(|request| {
             let index = indices[request.pq_input()]
@@ -835,6 +856,8 @@ impl Unsigned {
             consensus_branch_id: BranchId::Nu8,
             lock_time: 0,
             expiry_height: unsigned.expiry_height(),
+            fee: unsigned.fee().map_err(|e| anyhow!("{e:?}"))?,
+            zip233_amount: Zatoshis::ZERO,
             transparent: Some(
                 ordinary::Bundle::parse(inputs, outputs).map_err(|e| anyhow!("{e:?}"))?,
             ),
@@ -846,9 +869,12 @@ impl Unsigned {
     }
 
     fn extract_coins(&self, signed: Pczt) -> Result<Vec<u8>> {
+        signed
+            .verify_spent_coins(std::slice::from_ref(&self.mint))
+            .map_err(|e| anyhow!("{e:?}"))?;
         let transaction = signed
             .finalize()
-            .and_then(|pczt| pczt.extract(std::slice::from_ref(&self.mint)))
+            .and_then(|pczt| pczt.extract())
             .map_err(|e| anyhow!("{e:?}"))?;
         transaction_bytes(&transaction)
     }
@@ -865,11 +891,13 @@ impl Unsigned {
             .map(|bytes| Ok(Transaction::read(bytes.as_slice(), BranchId::Nu8)?))
             .collect::<Result<Vec<_>>>()?;
         let mut pczt = self.attach_proof(self.parse()?)?;
-        pczt.sign_bonsai(&funding, sign)
+        // Signing no longer reads the funding, so the wallet checks its coins first.
+        pczt.verify_spent_coins(&funding)
             .map_err(|e| anyhow!("{e:?}"))?;
+        pczt.sign_bonsai(sign).map_err(|e| anyhow!("{e:?}"))?;
         let transaction = pczt
             .finalize()
-            .and_then(|pczt| pczt.extract(&funding))
+            .and_then(|pczt| pczt.extract())
             .map_err(|e| anyhow!("{e:?}"))?;
         transaction_bytes(&transaction)
     }
@@ -904,6 +932,21 @@ pub fn without_signatures(transaction: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
 
 fn key_commitment(key: &[u8; 40]) -> Result<[u8; 32]> {
     single_key::commitment(ParameterSet::Bonsai, key).map_err(|e| anyhow!("{e}"))
+}
+
+/// ZIP 317 before NU8, 5,000 zatoshis for each 150-byte unit: the reference that the
+/// Vault's review compares with. Upstream's standard rule counts 160-byte units from NU8.
+fn request_fee_rule() -> Result<FeeRule> {
+    use pq_primitives::transaction::fees::zip317::{
+        GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_INPUT_SIZE, P2PKH_STANDARD_OUTPUT_SIZE,
+    };
+    FeeRule::non_standard(
+        MARGINAL_FEE,
+        GRACE_ACTIONS,
+        P2PKH_STANDARD_INPUT_SIZE,
+        P2PKH_STANDARD_OUTPUT_SIZE,
+    )
+    .context("fee rule")
 }
 
 fn zatoshis(value: u64) -> Result<Zatoshis> {

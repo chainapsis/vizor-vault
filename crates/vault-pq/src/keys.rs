@@ -3,6 +3,8 @@
 //! A wallet cannot derive these keys from viewing data. They come from the same
 //! signer and policy as [`crate::sign`], so a coin paid to one can be spent.
 
+use std::ops::Range;
+
 use secrecy::{ExposeSecret as _, SecretVec};
 use vault_protocol::{
     NetworkId,
@@ -11,12 +13,58 @@ use vault_protocol::{
         PQ_SCHEME_BONSAI,
     },
 };
-use zakura_pq_keys::{PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqProvisioningSigner as _};
+use zakura_pq_keys::{PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSigner as _};
 use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
 use zcash_protocol::consensus::NetworkType;
-use zip32::AccountId;
+use zip32::{AccountId, fingerprint::SeedFingerprint};
 
-use crate::{PqAccount, PqError, owned_commitment, signer};
+use crate::{PqAccount, PqError, commitment, signer};
+
+/// The origin of the account's post-quantum key `index`: Testnet, account 0, the first
+/// key policy and the external scope. Every key the crate exports, claims or proves is
+/// one of these.
+pub(crate) fn origin(index: PqKeyIndex) -> PqKeyOrigin {
+    PqKeyOrigin {
+        network: NetworkType::Test,
+        account: AccountId::ZERO,
+        policy: PqKeyPolicy::first_slice(),
+        scope: PqKeyScope::External,
+        index,
+    }
+}
+
+/// A seed whose fingerprint is the one the account names. Every key of the account is
+/// derived through it.
+pub(crate) struct OwnSeed<'a>(&'a SecretVec<u8>);
+
+impl<'a> OwnSeed<'a> {
+    pub(crate) fn new(seed: &'a SecretVec<u8>, account: &PqAccount) -> Result<Self, PqError> {
+        let fingerprint =
+            SeedFingerprint::from_seed(seed.expose_secret()).ok_or(PqError::Signing)?;
+        if fingerprint.to_bytes() != account.seed_fingerprint {
+            return Err(PqError::KeyOrigin);
+        }
+        Ok(Self(seed))
+    }
+
+    /// The public keys of the account's keys in `range`.
+    pub(crate) fn public_keys(
+        &self,
+        range: Range<PqKeyIndex>,
+    ) -> Result<Vec<[u8; PQ_PUBLIC_KEY_BYTES]>, PqError> {
+        let first = origin(range.start);
+        let keys = signer(self.0)?
+            .keygen_public(first.account, first.policy, range)
+            .map_err(|_| PqError::Signing)?;
+        Ok(keys.iter().map(|key| key.public_key).collect())
+    }
+
+    /// What a coin paid to the account's key `index` commits to.
+    pub(crate) fn commitment(&self, index: PqKeyIndex) -> Result<[u8; 32], PqError> {
+        let keys = self.public_keys(index..index.saturating_add(1))?;
+        commitment(keys.first().ok_or(PqError::Signing)?)
+    }
+}
 
 /// The Testnet address of the account's first post-quantum key, the only key that
 /// upstream issues to an account. Signing re-derives the key in the same way, so a
@@ -26,19 +74,7 @@ pub fn receive_address(seed: &[u8], account: &PqAccount) -> Result<String, PqErr
         return Err(PqError::WrongNetwork);
     }
     let seed = SecretVec::new(seed.to_vec());
-    let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed.expose_secret())
-        .ok_or(PqError::Signing)?;
-    if fingerprint.to_bytes() != account.seed_fingerprint {
-        return Err(PqError::KeyOrigin);
-    }
-    let first = PqKeyOrigin {
-        network: NetworkType::Test,
-        account: AccountId::ZERO,
-        policy: PqKeyPolicy::first_slice(),
-        scope: PqKeyScope::External,
-        index: PqKeyIndex::ZERO,
-    };
-    let commitment = owned_commitment(&seed, &first)?;
+    let commitment = OwnSeed::new(&seed, account)?.commitment(PqKeyIndex::ZERO)?;
     Ok(pq_lookup::encode(
         NetworkType::Test,
         PqReceiver::new(PqScheme::Bonsai, commitment),
@@ -55,27 +91,8 @@ pub fn account_keys(seed: &[u8], account: &PqAccount) -> Result<AccountPqKeys, P
     if (policy.scheme.code(), policy.profile.code()) != (PQ_SCHEME_BONSAI, PQ_PROFILE_REGULAR) {
         return Err(PqError::Signing);
     }
-    AccountPqKeys::new(public_keys(seed, account, 0, ACCOUNT_QR_PQ_KEYS)?)
-        .map_err(|_| PqError::Signing)
-}
-
-/// Public keys `start..start + count` of account 0 under the first key policy, from
-/// the seed whose fingerprint the account names. Every export of keys derives here.
-fn public_keys(
-    seed: &[u8],
-    account: &PqAccount,
-    start: u32,
-    count: u8,
-) -> Result<Vec<[u8; PQ_PUBLIC_KEY_BYTES]>, PqError> {
-    let index = |value| PqKeyIndex::new(value).ok_or(PqError::Malformed);
-    // Callers keep the range at or below the last index, so neither bound saturates.
-    let range = index(start)?..index(start + u32::from(count))?;
+    let end = PqKeyIndex::new(u32::from(ACCOUNT_QR_PQ_KEYS)).ok_or(PqError::Malformed)?;
     let seed = SecretVec::new(seed.to_vec());
-    let (fingerprint, keys) = signer(&seed)?
-        .provision_keys(AccountId::ZERO, PqKeyPolicy::first_slice(), range)
-        .map_err(|_| PqError::Signing)?;
-    if fingerprint.to_bytes() != account.seed_fingerprint {
-        return Err(PqError::KeyOrigin);
-    }
-    Ok(keys.iter().map(|key| key.public_key).collect())
+    AccountPqKeys::new(OwnSeed::new(&seed, account)?.public_keys(PqKeyIndex::ZERO..end)?)
+        .map_err(|_| PqError::Signing)
 }

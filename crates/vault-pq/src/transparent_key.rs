@@ -8,9 +8,10 @@ use transparent::{
     keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
     pczt::Bip32Derivation,
 };
+use zcash_protocol::consensus::TestNetwork;
 use zip32::AccountId;
 
-use crate::{Nu8Testnet, PqAccount, PqError};
+use crate::{PqAccount, PqError};
 
 pub(crate) struct Key {
     pub(crate) scope: TransparentKeyScope,
@@ -44,7 +45,7 @@ pub(crate) fn prove(
     let child = NonHardenedChildIndex::from_index(child.into()).ok_or(PqError::KeyOrigin)?;
     // Checks the purpose, coin type and account as well.
     let public_key = account_key
-        .derive_pubkey_at_bip32_path(&Nu8Testnet, AccountId::ZERO, path)
+        .derive_pubkey_at_bip32_path(&TestNetwork, AccountId::ZERO, path)
         .map_err(|_| PqError::KeyOrigin)?;
     let owned = TransparentAddress::from_pubkey(&public_key).script();
     if *listed != public_key.serialize() || *script != Script::from(&owned) {

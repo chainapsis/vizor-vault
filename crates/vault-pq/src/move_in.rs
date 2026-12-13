@@ -23,12 +23,15 @@ use zcash_primitives::transaction::{
     sighash::{SignableInput, V7SignatureHashes},
     v7::V7Fields,
 };
-use zcash_protocol::{consensus::BranchId, value::ZatBalance};
+use zcash_protocol::{
+    consensus::{BranchId, TestNetwork},
+    value::ZatBalance,
+};
 use zeroize::Zeroize as _;
 use zip32::AccountId;
 
 use crate::{
-    Nu8Testnet, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
+    Claim, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
     transparent_key::{self, Key},
 };
 
@@ -65,7 +68,7 @@ pub(crate) fn check(
         .ok_or(PqError::Amounts)?;
     // Refuses a claim to any later key.
     let (mut outputs, claims) = outputs(pczt, account, RECEIVING_KEY)?;
-    keep(pczt, &mut outputs)?;
+    keep(pczt, &mut outputs, &claims)?;
     let inputs = keys
         .into_iter()
         .zip(digests(pczt)?)
@@ -101,8 +104,10 @@ fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError> {
 
 /// Requires every output to stay in the account.
 /// Transparent change must return to the address of an input, all of which are
-/// proven ours. The transparent outputs come first in both lists.
-fn keep(pczt: &Pczt, outputs: &mut [PqReviewOutput]) -> Result<(), PqError> {
+/// proven ours. The transparent outputs come first in both lists. Every post-quantum
+/// output must claim this seed's key: `outputs` makes one claim for each that does.
+/// How the review shows such an output plays no part here.
+fn keep(pczt: &Pczt, outputs: &mut [PqReviewOutput], claims: &[Claim]) -> Result<(), PqError> {
     for (reviewed, output) in outputs.iter_mut().zip(pczt.transparent().outputs()) {
         let script = Script::from(output.script_pubkey());
         let mut inputs = pczt.transparent().inputs().iter();
@@ -111,7 +116,7 @@ fn keep(pczt: &Pczt, outputs: &mut [PqReviewOutput]) -> Result<(), PqError> {
         }
         reviewed.kind = PqOutputKind::TransparentChange;
     }
-    if outputs.iter().any(|output| !output.stays_in_account()) {
+    if claims.len() != pczt.pq_transparent().outputs().len() {
         return Err(PqError::KeyOrigin);
     }
     Ok(())
@@ -132,12 +137,13 @@ impl Authorization for Effects {
 fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
     // Nothing is shielded, so the fee is all that the coins hold beyond the outputs.
     let fee = ZatBalance::from(pczt.fee().map_err(|_| PqError::Amounts)?);
+    // Preflight refuses a lock time and a ZIP 233 amount, so both are zero here.
     let mut fields = V7Fields::default();
     fields.value_deltas.transparent = fee;
     fields.value_deltas.fee = -fee;
     let effects = TransactionData::<Effects>::from_parts_v7_with_pq(
         BranchId::Nu8,
-        0, // lock time; parsing refuses any other
+        0, // lock time
         pczt.expiry_height(),
         pczt.transparent()
             .extract_effects()
@@ -168,7 +174,7 @@ fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
         .collect()
 }
 
-// zakura-transparent 7.0.0-alpha.5 AccountPrivKey wraps bip32 0.6.0
+// zakura-transparent 7.0.0-alpha.8 AccountPrivKey wraps bip32 0.6.0
 // ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>, the same inline layout that
 // vault-store's InlineKeySlot audits for 5.4.0: no allocation, reference or
 // nested destructor. A dependency that adds one must fail compilation here,
@@ -204,7 +210,7 @@ pub(crate) fn sign(
 ) -> Result<PqTransparentResponse, PqError> {
     let mut slot = AccountKeySlot(MaybeUninit::uninit());
     let account = slot.hold(
-        AccountPrivKey::from_seed(&Nu8Testnet, seed, AccountId::ZERO)
+        AccountPrivKey::from_seed(&TestNetwork, seed, AccountId::ZERO)
             .map_err(|_| PqError::Signing)?,
     );
     // Growing the vector would leave copies of its signatures behind.
@@ -295,6 +301,25 @@ mod tests {
             slots(|| crate::sign(wallet.seed(), account(&wallet), &request, approved));
         assert_eq!(signed.unwrap().transparent_signatures().len(), 2);
         assert_eq!((held, erased), (1, 1));
+    }
+
+    #[test]
+    fn a_move_in_does_not_depend_on_how_own_key_outputs_are_shown() {
+        let (wallet, request, _) = move_in();
+        let target = crate::nu8_target().unwrap();
+        let pczt = Pczt::parse(request.pczt(), &TestNetwork, target).unwrap();
+        let (mut outputs, claims) =
+            crate::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
+        // How OWN_KEY_OUTPUT_STAYS_IN_ACCOUNT = false shows the claimed output.
+        for output in &mut outputs {
+            output.claimed_change = false;
+        }
+        keep(&pczt, &mut outputs, &claims).unwrap();
+        // An output without a claim leaves the account, however it is shown.
+        for output in &mut outputs {
+            output.claimed_change = true;
+        }
+        assert_eq!(keep(&pczt, &mut outputs, &[]), Err(PqError::KeyOrigin));
     }
 
     #[test]
