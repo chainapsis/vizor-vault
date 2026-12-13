@@ -899,6 +899,13 @@ fence/fault continues to block replacement custody work.
 
 ## Bootstrap inventory and custody faults
 
+Dart's [WalletSessionProjectionOwner](../app/lib/features/wallet/state/wallet_session_projection_owner.dart)
+owns received session/inventory facts, display publication generations, public
+vault counts and storage-problem projections. AppController retains native work,
+OS-event classification, read scheduling, private-operation admission, cleanup,
+presentation timers and route changes. The projection observes those current
+coordination facts without creating another session or authentication cache.
+
 `vaultInventory` returns only `empty`, `locked`, `missing`, `inconsistent`,
 `corrupt` or `unavailable`, plus the known profile for locked storage. It cannot
 read secrets, initialize/delete keys, repair storage, reset sessions or launch
@@ -1439,7 +1446,8 @@ Lock and context retirement also prevent stale results from painting another vau
 
 Flutter's [WalletDisplayOwner](../app/lib/features/wallet/state/wallet_display_owner.dart)
 owns transient lookup retries and Home/Settings display state. Its inputs observe
-the application-owned native context and publication epoch; it does not close
+the [session projection's](#bootstrap-inventory-and-custody-faults) native context
+and publication epoch; it does not close
 native contexts or grant disclosure, editing or signing admission.
 
 ### Local security activity

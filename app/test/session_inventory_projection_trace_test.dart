@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -37,6 +38,7 @@ String _nextSelection(String current) {
 }
 
 final class _Rig {
+  final boundary = GlobalKey();
   final calls = <String>[];
   final snapshots = <Map<String, Object?>>[];
   final vault = MemoryVaultService(
@@ -132,13 +134,32 @@ final class _Rig {
   Future<void> mount(WidgetTester tester) async {
     configureCaptureViewport(tester, captureViewports[1], safeArea: true);
     await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: ProductShell(controller: app),
+      RepaintBoundary(
+        key: boundary,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
       ),
     );
     await tester.pumpAndSettle();
   }
+
+  Future<void> capture(
+    WidgetTester tester,
+    String scenario,
+  ) => captureDesignSurface(
+    tester,
+    boundaryKey: boundary,
+    scenario: 'session-$scenario',
+    viewport: captureViewports[1],
+    primaryControls: const [],
+    evidence: const {
+      'scope':
+          'Public synthetic widget state; no native rendering or custody claim',
+    },
+  );
 
   void save(String name) {
     if (_traceDirectory.isEmpty) return;
@@ -213,6 +234,7 @@ void main() {
     expect(r.app.hasLockedVault, isTrue);
     expect(find.text('Public Alias'), findsOneWidget);
     expect(find.text('3BBB E910'), findsOneWidget);
+    await r.capture(t, 'settings');
     r.observe('settings-painted');
     r.save('cold-settings');
   });
@@ -229,6 +251,8 @@ void main() {
     expect(r.app.requiresInventoryAuthentication, isTrue);
     expect(r.calls.where((v) => v == 'inspect'), hasLength(1));
     expect(r.calls.where((v) => v == 'display'), isEmpty);
+    await r.mount(t);
+    await r.capture(t, 'cancelled-entry');
     r.observe('cancelled');
     r.save('cancelled-entry');
   });
@@ -254,6 +278,35 @@ void main() {
       expect(r.app.selectedWalletNumber, isNull);
       r.observe('late-summary-rejected');
       r.save('summary-$replacement');
+    });
+  }
+
+  for (final failed in [false, true]) {
+    testWidgets('public Lock follows the native outcome failed=$failed', (
+      t,
+    ) async {
+      final r = _Rig();
+      await r.open(t);
+      final close = Completer<void>();
+      r.vault.onLock = () => close.future;
+      final locking = r.app.lockWallet();
+      await t.pump();
+      expect(r.vault.walletLocks, 1);
+      expect(r.app.hasLockedVault, isFalse);
+      await r.mount(t);
+      await r.capture(t, 'lock-waiting-$failed');
+      if (failed) {
+        close.completeError(const NativeFailure('vault_storage'));
+      } else {
+        close.complete();
+      }
+      await locking;
+      await t.pumpAndSettle();
+      expect(r.app.privacyLockFailure, failed);
+      expect(r.app.hasLockedVault, !failed);
+      await r.capture(t, 'lock-result-$failed');
+      r.observe('lock-result');
+      r.save('lock-$failed');
     });
   }
 
