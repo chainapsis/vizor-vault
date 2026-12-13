@@ -12,6 +12,8 @@ mod inline_key_slot;
 mod signing_member;
 mod spend;
 mod transparent_inputs;
+#[cfg(test)]
+mod zeroize_probe;
 
 #[cfg(feature = "test-authorization")]
 pub mod signing_round_capacity_fixture;
