@@ -2145,6 +2145,7 @@ class AppController extends ChangeNotifier {
         }
         if (isCurrent() && change == PasscodeChangeOutcome.changed) {
           walletSecurityMessage ??= AppMessage.vaultCredentialChanged;
+          unawaited(displayOwner.refreshProjection());
           unawaited(_refreshWalletSummary());
         }
       }
