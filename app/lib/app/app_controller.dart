@@ -1,3 +1,5 @@
+import '../features/settings/native/app_appearance_client.dart';
+import '../features/settings/state/app_appearance_controller.dart';
 import '../core/native/credential_operation_client.dart';
 import '../core/native/credential_operation_contract.dart';
 import '../features/wallet/state/credential_form_state.dart';
@@ -347,6 +349,7 @@ class AppController extends ChangeNotifier {
     SecurityLogClient? securityLogService,
     SignerNetworkClient? networkService,
     AutoLockClient? autoLockService,
+    AppAppearanceClient? appearanceService,
     OneTimeAddressVerificationClient? oneTimeAddressVerificationService,
     RecoveryClient? recoveryService,
     PhraseViewClient? phraseService,
@@ -375,6 +378,9 @@ class AppController extends ChangeNotifier {
            PlatformSignerNetworkClient(
              credentialOperations: credentialOperations,
            ),
+       appearance = AppAppearanceController(
+         appearanceService ?? PlatformAppAppearanceClient(),
+       ),
        autoLock = AutoLockController(
          autoLockService ?? PlatformAutoLockClient(),
        ),
@@ -452,6 +458,8 @@ class AppController extends ChangeNotifier {
     connections?.addListener(_connectionObservationChanged);
     signer.addListener(_forwardSignerChange);
     autoLock.addListener(_forwardAutoLockChange);
+    appearance.addListener(_forwardAppearanceChange);
+    unawaited(appearance.load());
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
@@ -467,6 +475,7 @@ class AppController extends ChangeNotifier {
 
   final VaultController signer;
   final AutoLockController autoLock;
+  final AppAppearanceController appearance;
   final OneTimeAddressVerificationController oneTimeAddressVerification;
   late final AccountDisplayNameController accountNames;
   late final AccountAvatarController accountAvatars;
@@ -491,8 +500,7 @@ class AppController extends ChangeNotifier {
           _active &&
           stage == AppStage.shell &&
           _walletEntryState == WalletEntryState.opened &&
-          hasViewingContext &&
-          !hasPassphraseWallet
+          hasViewingContext
       ? WalletSelectionController.latest
       : null;
 
@@ -892,6 +900,8 @@ class AppController extends ChangeNotifier {
         }.contains(command);
     if (previous != null && previous.context != state.context) {
       _settingsNamePresentation = null;
+      // Its cached Security log rows belong to the previous context.
+      _settingsPresentation = null;
       accountAvatars.invalidate(preservePresentation: ownsTransition);
       if (!ownsTransition) {
         _returnVaultName = null;
@@ -1110,6 +1120,10 @@ class AppController extends ChangeNotifier {
 
   bool _operationIsCurrent(PrivateOperationLease lease) =>
       _privateOwner.owns(lease) && !_sessionRetiredOwners.contains(lease);
+
+  void _forwardAppearanceChange() {
+    if (!_disposed) notifyListeners();
+  }
 
   void _forwardAutoLockChange() {
     if (_disposed) return;
@@ -2044,6 +2058,10 @@ class AppController extends ChangeNotifier {
   bool get canManageWalletSecurity =>
       canManageWallet && section == AppSection.settings && !hasPassphraseWallet;
   bool get canReadWalletUnlockSettings =>
+      canManageWallet && section == AppSection.settings;
+
+  /// The open vault's own log, standard or extra-word; both use the same screen.
+  bool get canReadSecurityLog =>
       canManageWallet && section == AppSection.settings;
 
   ({_SettingsPresentationKey key, SettingsPresentation value})?
@@ -3620,13 +3638,14 @@ class AppController extends ChangeNotifier {
           return;
         }
         final wordSelection = WalletSelectionController.latest;
+        // Ownership survives a covered wait. The word surface separately
+        // requires active foreground before borrowing or publishing words.
         outcome = await viewAuthorized(
           id,
           () => _phrase.cancel(id),
           () =>
               WalletSelectionController.latest == wordSelection &&
               !_disposed &&
-              _active &&
               epoch == _phraseEpoch &&
               _operationIsCurrent(lease) &&
               stage == AppStage.phraseView,
@@ -5450,6 +5469,8 @@ class AppController extends ChangeNotifier {
     removeListener(_recordHomeConnectionEvents);
     connections?.removeListener(_connectionObservationChanged);
     signer.removeListener(_forwardSignerChange);
+    appearance.removeListener(_forwardAppearanceChange);
+    appearance.dispose();
     autoLock.removeListener(_forwardAutoLockChange);
     autoLock.dispose();
     oneTimeAddressVerification.removeListener(_forwardAccountNameChange);

@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
@@ -111,15 +112,19 @@ void main() {
                     appBar: vaultAppBar(context, title: Text(title)),
                     body: SingleChildScrollView(
                       padding: const EdgeInsets.all(24),
-                      child: SigningIntentReview(
-                        amountZat: amount,
-                        action: action,
-                        accountName: AccountDisplayName.defaultAccount0,
-                        roundReview: round,
-                        review: spend,
-                        detailsContent: round == null
-                            ? SpendReviewBody(review: spend!)
-                            : SigningRoundReviewBody(review: round),
+                      child: VaultIdentityScope(
+                        name: 'Vault 1',
+                        shortId: null,
+                        child: SigningIntentReview(
+                          amountZat: amount,
+                          action: action,
+                          accountName: AccountDisplayName.defaultAccount0,
+                          roundReview: round,
+                          review: spend,
+                          detailsContent: round == null
+                              ? SpendReviewBody(review: spend!)
+                              : SigningRoundReviewBody(review: round),
+                        ),
                       ),
                     ),
                     bottomNavigationBar: ReviewApprovalDock(

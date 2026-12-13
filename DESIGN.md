@@ -317,6 +317,10 @@ radius and a 3-point stroke.
   Give each Pressable its own semantics boundary so its label and action do
   not become a page or sheet action. Preserve the visible name, identifier,
   enabled/tap state, checked/selected role and enclosing MergeSemantics group.
+  A choice group may pass an owned focus node to Pressable for keyboard
+  traversal while retaining the shared focus highlight and activation.
+  An asynchronous public-setting save may keep that node focusable while
+  pointer, keyboard and accessibility activation remain disabled.
   Pass checkbox identifiers into ConfirmRow so its name, checked state and
   action share the identified node; preserve separate screen/content owners.
 - **Grouped rows.** Use a leading section label, a grouped card and dividers
@@ -335,7 +339,7 @@ radius and a 3-point stroke.
   13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
 - **Unavailable Settings rows.** Restrictions remain authoritative, but a restricted
   selection uses ordinary ink, icons and chevrons. Tapping profile, recovery,
-  Unlock method, Ask before signing, Security log, Testnet or Remove opens the
+  Unlock method, Ask before signing, Testnet or Remove opens the
   same neutral sheet: Not available in this vault / This option can't be used in
   the current vault. / Done. Keep connection and capacity restrictions distinct.
   Unlock method, Ask before signing and Security log have no right-hand values
@@ -579,7 +583,7 @@ radius and a 3-point stroke.
 The shared ease-out curve is `(0.23, 1, 0.32, 1)` and the ease-in-out
 curve is `(0.77, 0, 0.175, 1)`. The spring uses unit mass, damping ratio
 1 and a 0.4 s response. Use Reveal for entrance, Swap for sequential label
-changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
+changes, Shaker for feedback, Pressable
 for press states, and ResultBadge for result animation. Flutter haptics use
 the platform HapticFeedback API. StepScaffold can disable heading reveal
 separately from content reveal when a frame persists across an in-place update.

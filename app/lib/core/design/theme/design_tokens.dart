@@ -24,16 +24,6 @@ abstract final class VaultSizing {
   static const contentWidth = 680.0;
 }
 
-abstract final class VaultToggleSizing {
-  static const trackWidth = 64.0;
-  static const trackHeight = 28.0;
-  static const thumbWidth = 40.0;
-  static const thumbHeight = 24.0;
-  static const inset = 2.0;
-  static const border = 1.0;
-  static const focusBorder = 2.0;
-}
-
 abstract final class VaultRadii {
   static const surface = 16.0;
   static const cameraQr = 24.0;
@@ -60,7 +50,6 @@ abstract final class VaultSheetTokens {
   static const closeTop = 7.5;
   static const closeEnd = 8.0;
   static const closeSize = 48.0;
-  static const closeVisualSize = VaultSizing.circularButton;
   static const closeGlyph = 20.0;
   static const gripTop = 8.0;
   static const gripWidth = 36.0;
@@ -68,7 +57,6 @@ abstract final class VaultSheetTokens {
   static const topClearance = 72.0;
   static const avatarSize = 52.0;
   static const inputRadius = 12.0;
-  static const inputHeight = 52.0;
   static const scrim = Color(0x80141818);
   static const enter = Duration(milliseconds: 200);
   static const exit = Duration(milliseconds: 160);

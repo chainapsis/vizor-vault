@@ -4,7 +4,6 @@
     <item name="vault_native_phrase_done" type="id" />
     <item name="vault_native_phrase_close" type="id" />
 
-    <item name="vault_native_setup_phrase_notice" type="id" />
     <item name="vault_native_recovery_word_input" type="id" />
     <item name="vault_native_recovery_primary" type="id" />
     <item name="vault_native_recovery_show_words" type="id" />

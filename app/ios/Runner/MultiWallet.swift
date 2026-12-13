@@ -19,6 +19,24 @@ final class IOSWalletBytes {
 }
 
 /// Borrows the Rust-owned packet. Only ciphertext, a private token and numeric status are copied.
+/// Wrong PIN or password entries reported by successful checks and not yet written. The count
+/// lives in process memory only until the standard vault's log is reachable; later reports add
+/// to it, saturating at 255.
+enum IOSClearedFailureReports {
+  private static let gate = NSLock()
+  private static var listener: (() -> Void)?
+  private static var waiting = 0
+  static func install(_ value: (() -> Void)?) { gate.lock(); listener = value; gate.unlock() }
+  static func publish(_ count: Int) {
+    gate.lock(); waiting = min(255, waiting + count); let current = listener; gate.unlock()
+    current?()
+  }
+  static func pending() -> Int { gate.lock(); defer { gate.unlock() }; return waiting }
+  static func take() -> Int { gate.lock(); defer { gate.unlock() }; let count = waiting; waiting = 0; return count }
+  /// Puts back a taken count whose write did not happen, without asking for another write.
+  static func restore(_ count: Int) { gate.lock(); waiting = min(255, waiting + count); gate.unlock() }
+}
+
 final class IOSWalletReply {
   private var buffer: VaultMobileBuffer
   let outcome: UInt32
@@ -1138,8 +1156,11 @@ final class IOSMultiWalletStore {
           Thread.sleep(forTimeInterval: 0.01)
           continue
         }
+        // A successful check reports how many wrong entries it cleared in one extra byte.
+        var cleared = 0
+        if outcome == .ok, acknowledged.extraCount == 1 { cleared = try acknowledged.withExtra { Int($0[0]) } }
         if verificationOnly, outcome == .ok {
-          guard !acknowledged.hasToken, acknowledged.extraCount == 0,
+          guard !acknowledged.hasToken, acknowledged.extraCount == (cleared > 0 ? 1 : 0),
                 acknowledged.counter.isEmpty, acknowledged.document.isEmpty,
                 acknowledged.waitMs == 0 else {
             acknowledged.close()
@@ -1151,6 +1172,7 @@ final class IOSMultiWalletStore {
           continuation: acknowledged.hasToken ? acknowledged.token : Data())
         acknowledged.close()
         if receipt.documentChanged, outcome != .ok { throw IOSVaultFailure.storage }
+        if cleared > 0 { IOSClearedFailureReports.publish(cleared) }
         return result
       }
     } catch {

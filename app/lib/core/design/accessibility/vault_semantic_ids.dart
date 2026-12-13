@@ -101,6 +101,7 @@ abstract final class VaultSemanticIds {
   static const settingsLockWallet = 'vault.settings.lock_wallet';
   static const settingsAddWallet = 'vault.settings.add_wallet';
   static const settingsNameSave = 'vault.settings.name.save';
+  static const settingsTheme = 'vault.settings.theme';
   static const settingsAutoLock = 'vault.settings.auto_lock';
   static const settingsOneTimeAddressVerification =
       'vault.settings.one_time_address_verification';

@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 /// be traced back to Vizor Wallet. Widgets never read these directly: they go
 /// through the semantic roles in [VaultColors].
 abstract final class VizorNeutral {
-  static const p0Dark = Color(0xFF141818);
   static const p0Light = Color(0xFFFFFFFF);
   static const p50Dark = Color(0xFF1B1F1F);
   static const p50Light = Color(0xFFF7F7F7);

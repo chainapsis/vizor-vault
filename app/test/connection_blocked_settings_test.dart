@@ -119,7 +119,7 @@ void main() {
           await tester.tap(action);
           await tester.pumpAndSettle();
           expect(find.byType(BottomSheet), findsOneWidget);
-          expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
+          expect(find.text('Set this phone offline'), findsNothing);
           expect(rig.app.stage, AppStage.shell);
           await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
           await tester.pumpAndSettle();

@@ -74,8 +74,14 @@ OS and explicit Lock use `vault_session_transition`: Rust owns the admission
 fence, exact drain executor, 120-second attempt budget and completion receipt.
 Native schedules bounded drain steps and checks the exact receipt again before
 publishing completion. Abandonment or attempt expiry preserves a retryable
-fence; a late executor cannot invalidate or unlock a successor. Hidden-context
-close requests coalesce in the same owner with one frozen budget. Lock and
+fence; a late executor cannot invalidate or unlock a successor.
+
+Foreground requests received during a running lifecycle Lock are coalesced
+until it settles. An expired attempt may consume one such request to claim a
+fresh exact executor; a further expiry waits for another foreground or user
+request. Inactivity discards the queued request without releasing the fence.
+
+Hidden-context close requests coalesce in the same owner with one frozen budget. Lock and
 selection replacement absorb their actual retirement, preserving the exact
 hidden-context receipt. Unknown cleanup results retain a sticky fault, while a
 known stale receipt cancels only its caller. Raw hidden-close tokens remain
@@ -91,6 +97,25 @@ their confirming leases retire in that exact executor's counted payload owner;
 fresh draft admission waits for the session fence. A bounded Rust permit
 protects Android's short native storage-use acquisition from concurrent Lock;
 no OS call runs while a Rust guard is held.
+
+### App appearance
+
+System, Light and Dark are one nonsecret installation preference, independent
+of vault selection and extra-word context. The dedicated public appearance
+channel conveys no vault/session authority or private data and records no
+Security log event. Native persistence is excluded from backup and transfer:
+Android's private SharedPreferences follow the existing extraction exclusions;
+iOS uses Auto-lock's protected, backup-excluded presentation directory and
+atomic file writer, never UserDefaults. Native appearance changes do not
+recreate Android's Activity or weaken the global cover, FLAG_SECURE,
+screenshot shield, input retirement, authentication or lock policy.
+
+Cosmetic preference failure must not hold launch indefinitely: initial read
+failure or timeout permits local System presentation without writing a new
+native preference, while an already confirmed choice survives later read
+failure. This fallback grants no protected admission. The
+[appearance architecture contract](ARCHITECTURE.md#app-appearance) owns the
+strict public protocol, storage format and bounded read/write behavior.
 
 ### Auto-lock and background privacy
 
@@ -838,6 +863,20 @@ secrets. Seed generation and signing randomness come from the native OS CSPRNG;
 QR input and request IDs cannot select them. Deterministic seeds/RNGs are test
 only.
 
+A failed Lock keeps its admission fence and requires a deliberate retry before
+new custody work. Retirement still owed by that exact owner is paid when its
+accepted work and references drain; erasure does not turn the failed attempt
+into a successful Lock or issue its receipt. A faulted signing-work ledger
+causes terminal erasure of the process-owned session/viewing roots while its
+fault and exact outstanding work accounting remain latched.
+
+An in-flight native/library call can retain its own secret references until it
+returns. If it never returns, those references and any cleanup waiting on that
+call can remain in process memory until process termination. Vault does not
+forcibly end that call or terminate the process to enforce an erasure deadline.
+This is a residual memory-lifetime risk, not successful cleanup; the admission
+fence/fault continues to block replacement custody work.
+
 ## Bootstrap inventory and custody faults
 
 `vaultInventory` returns only `empty`, `locked`, `missing`, `inconsistent`,
@@ -900,8 +939,9 @@ expiry and selection replacement leave the previous network selected. Returning
 from Testnet to Mainnet needs no credential or biometric prompt.
 The choice is process-only and is never persisted. A hidden vault and a
 network switch never overlap: Rust refuses switch authorization and begin while
-a hidden vault is open and refuses opening one while a switch is pending, and
-Settings disables the switch for an open hidden vault.
+a hidden vault is open and refuses opening one while a switch is pending.
+Settings keeps the Testnet toggle visually available for an open hidden vault,
+but interaction opens the shared restriction sheet instead of switching networks.
 The switch also requires an open, idle viewing session with no live request,
 address or scan owner. One canonical Mainnet custody record derives both networks by
 explicit native ZIP32 intent; QR bytes never select a network or custody
@@ -1173,6 +1213,44 @@ backup, device transfer and automatic digital backup. Recover invalid or missing
 custody on a newly prepared offline signer; never suggest deletion or reinstall
 as automatic repair.
 
+### Accepted hidden-vault presentation differences
+
+The current design uses shared resting screen treatment and accepts the
+following differences after interaction or comparison with an earlier session.
+It does not promise that an open hidden vault is indistinguishable in those
+conditions.
+
+- The return confirmation can show the base vault's actual name. Opening a
+  hidden vault retains that name for the `Return to ...?` title
+  ([app_controller.dart:3188](../app/lib/app/app_controller.dart#L3188),
+  [settings_screen.dart:337](../app/lib/features/settings/screens/settings_screen.dart#L337)).
+- Six Settings entries remain visible but open the same `Not available in
+  this vault` sheet: profile, Show secret passphrase, Unlock method, Ask before
+  signing, Remove this vault and Testnet. The hidden-context selector and sheet
+  are at
+  [settings_screen.dart:639](../app/lib/features/settings/screens/settings_screen.dart#L639)
+  and [settings_screen.dart:317](../app/lib/features/settings/screens/settings_screen.dart#L317);
+  the row guards are at lines 690, 724, 790, 807, 977 and 887 of that file.
+- A hidden vault uses the `Vault N` default name and an account-derived avatar,
+  rather than the base vault's saved name or picture. Someone who remembers a
+  customized base presentation can notice the difference
+  ([app_controller.dart:1605](../app/lib/app/app_controller.dart#L1605),
+  [app_controller.dart:1493](../app/lib/app/app_controller.dart#L1493)).
+- App-wide settings changed in a hidden vault, such as Auto-lock, remain in
+  effect for the base vault after return. Their security-log rows belong to
+  the hidden vault and disappear when it closes, so the persistent setting can
+  have no corresponding row in the base log. Auto-lock is available in that
+  context at [settings_screen.dart:855](../app/lib/features/settings/screens/settings_screen.dart#L855)
+  and persists through
+  [AutoLock.kt:115](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/AutoLock.kt#L115)
+  and [PresentationPreferences.kt:165](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/PresentationPreferences.kt#L165)
+  on Android, and [PresentationPreferences.swift:173](../app/ios/Runner/PresentationPreferences.swift#L173)
+  on iOS;
+  hidden log writes stay in memory at
+  [WalletSecurityLog.kt:58](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/WalletSecurityLog.kt#L58)
+  and close drops the active context with `active_hidden.take()` at
+  [passphrase_context.rs:396](../crates/vault-mobile/src/viewing_api/passphrase_context.rs#L396).
+
 ## Wallet-data privacy
 
 Treat UFVKs, addresses, memos, PCZT/QR payloads, signatures, birthdays and
@@ -1210,43 +1288,85 @@ Lock and context retirement also prevent stale results from painting another vau
 
 ### Local security activity
 
-The Security log stores at most 20 events per base vault, newest insertion
-first. Each event is a fixed kind and int64 UTC epoch-millisecond device time.
-Allowed kinds are creation, restoration, completed signing, detected
-network/radio signals, ignored online warning and confirmed setting changes. No
-amounts, addresses, request/review IDs, payloads, vault names, output counts or
-credential values are allowed. Device-clock changes do not reorder entries.
-This is best-effort local activity, not a complete, append-only,
-rollback-resistant or tamper-proof audit log. Hidden vaults have no log.
+The Security log is for spotting tampering and air-gap breaks. Each vault keeps
+at most 20 rows, newest first. A row is a fixed kind, the device's local
+calendar day (days since 1970-01-01) and a count from 1 to 255. Kinds are vault
+created, vault restored, signed request, network detected, online warning
+ignored, security settings changed (unlock method, biometrics, signing policy,
+auto-lock, one-time address signing; not name or picture), recovery phrase
+viewed, and wrong PIN or password entered. No time of day, amounts, addresses,
+request/review IDs, payloads, vault names, output counts, network interface
+types or credential values are allowed. This is best-effort local activity, not
+a complete, append-only, rollback-resistant or tamper-proof audit log.
+
+Rust owns the row policy in one function for every platform. An event of the
+same kind on the same day as the newest row raises that row's count (saturating
+at 255); anything else adds a new row, so rows stay in order and separated
+same-day rows never merge. When a new row would exceed 20, the oldest row whose
+kind still has a newer row is removed, so the newest row of every kind stays.
+Rows older than 90 days expire on write and are hidden on read, including
+protected rows, unless the device date is earlier than the newest stored day.
+There is no clear action. The sealed attempt checkpoint also counts wrong PIN
+or password entries since the last successful check; new-PIN uniqueness checks
+during setup or a PIN change are not counted, and the count never changes
+delays. A successful check reports and clears it; three or more are recorded
+once, in the open standard vault's log, as wrong PIN or password entered with
+that count. Extra-word entry does not use the budget and is not counted. Until
+the standard log is reachable, the count waits in process memory only (never on
+disk, never in an extra-word log) and is written by the next Security log
+request or foreground return. A write that fails before the file is replaced
+puts the count back; once replaced, it counts as written even if the following
+sync or protection check fails, so it is never recorded twice. Like the budget it is store-wide, so after Lock it
+can land in the log of the next standard vault opened; process exit drops it.
 
 Use one sidecar per 16-byte vault ID, named by a domain-separated SHA-256. Rust
 seals the whole padded log with ChaCha20-Poly1305, fresh 96-bit OS nonce and
 authenticated store/vault identity. The fixed 211-byte envelope contains a
 format byte, nonce and ciphertext/tag; its 182-byte plaintext hides count,
-kinds and times. Derive its 256-bit key from authenticated slot entropy, a
+kinds and days. Derive its 256-bit key from authenticated slot entropy, a
 purpose-separated OS-root context and fixed store/vault IDs. Neither phrase nor
 OS root alone opens it. Keep only the derived key in the selected native owner;
 no key crosses ABI or Dart, and log work never reads root/seed or consumes a
-grant. Secret-bearing hash and MAC implementations must erase owned internal
-state; public QR digest algorithms remain unchanged.
+grant. Native code passes the stored bytes and one event to Rust and writes the
+returned envelope; it does not build or edit rows. Secret-bearing hash and MAC
+implementations must erase owned internal state; public QR digest algorithms
+remain unchanged.
 
-Android stores logs under `noBackupFilesDir/security-log-v1` with 0700/0600
+An extra-word vault never writes a log to storage. While it is open, Rust keeps
+its rows in memory inside the active hidden context, with the same rules and
+the same screen as a standard vault, and erases them when the context closes,
+on Lock and on process exit. The standard vault's log can be neither read nor
+written while an extra-word vault is open, and the in-memory log cannot be
+reached without one. Each in-memory command carries the open context's viewing
+generation, so work queued for one extra-word context cannot reach a later one.
+
+Android stores logs under `noBackupFilesDir/security-log` with 0700/0600
 permissions. iOS uses Application Support with complete file protection,
 0700/0600 and verified backup exclusion. Filesystem metadata, replay and OS
-compromise while unlocked remain outside this best-effort protection. Native
-admission and delivery recheck exact selection, base context and foreground.
-Flutter may submit only fixed radio/ignored kinds with its session; native code
-originates critical-action events. Unknown observations are never inferred.
+compromise while unlocked remain outside this best-effort protection. The
+earlier `security-log-v1` directory is deleted on first use, best effort; its
+rows are not carried over. Native admission and delivery recheck exact
+selection, context and foreground.
+Flutter may submit only the network-detected and ignored kinds with its
+session; native code originates critical-action events. Unknown observations
+are never inferred. A network that appears while an extra-word vault is open,
+including one that goes away and comes back, is recorded once in the standard
+vault's log at its next Home observation after return. Lock or process exit
+before then drops it.
+
+Recovery-phrase viewing is recorded only after the protected word read succeeds
+and its word packet is published through the native display channel. A read
+grant, cancelled read or failed word delivery does not record a view. The event
+retains the vault/context captured before authorization.
 
 Logging uses a bounded serial queue and never blocks signing/setup/settings.
 Corrupt or unreadable logs are unavailable, not empty. Removal fences queued
 writes and deletes final/temporary log files before changing custody; cleanup
 failure blocks successful removal. Only exact proof of unchanged-document
 cancellation releases the transient cleanup fence; commit or uncertain cleanup
-retains it. Queue work uses a bounded Rust base-selection check and never
-synchronously dispatches to the main UI queue. The base log is unavailable
-while a hidden vault is active. No export, transport or diagnostics path is
-allowed. No forensic-erasure claim follows deletion.
+retains it. Queue work uses a bounded Rust selection check and never
+synchronously dispatches to the main UI queue. No export, transport or
+diagnostics path is allowed. No forensic-erasure claim follows deletion.
 
 ### Connection warning
 

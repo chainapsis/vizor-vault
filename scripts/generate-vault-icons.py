@@ -161,7 +161,9 @@ def ios_callers(root):
     swift = read_code((root / IOS_RUNNER).rglob("*.swift"))
     enum = re.search(r"\benum IOSVaultIcon[^{]*\{(.*?)\bvar image:", swift, flags=re.S)
     if enum is None:
-        raise ValueError("Cannot resolve the iOS icon enum")
+        if re.search(r"\bIOSVaultIcon\b", swift):
+            raise ValueError("Cannot resolve the iOS icon enum")
+        return set()
     aliases = {}
     for cases in re.findall(r"(?m)^\s*case ([^\n]+)", enum[1]):
         for case in cases.split(","):
