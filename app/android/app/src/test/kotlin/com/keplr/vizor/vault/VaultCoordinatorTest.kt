@@ -186,6 +186,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     val selectedCloseAttempts = mutableListOf<Unit>()
     var passphraseCloseCommitStatus = 0
     var passphraseCloseCommits = 0
+    var closeReceiptStatus: Int? = null
     var passphraseKind = 1
     var passphraseStatusThrows = false
     var passphraseStatusQueries = 0
@@ -240,6 +241,9 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         }
     }
     override fun sessionTransition(command: Int, nowMs: Long, ticket: Long): SessionTransitionResult {
+        if (command == SessionCommand.CLOSE_STEP) closeReceiptStatus?.let {
+            return SessionTransitionResult(it, 0, ticket)
+        }
         if (command == SessionCommand.CLOSE_REQUEST &&
             !transitions.call(SessionCommand.STATE, nowMs, 0).closePending) closeBegun = false
         return transitions.call(command, nowMs, ticket)
@@ -1147,6 +1151,7 @@ class VaultCoordinatorTest {
     @Test fun foregroundCloseJoinPreservesBackgroundFailureAndOriginalDeadline() {
         for (status in listOf(5, 6, 8, 15)) {
             val f = fixture()
+            f.native.viewingReady = true
             f.sessions.passphraseCloseBeginStatus = 0
             f.sessions.passphraseCloseCommitStatus = status
             f.coordinator.stop()
@@ -1158,6 +1163,8 @@ class VaultCoordinatorTest {
             f.scheduler.drain()
             assertTrue(result!!.isFailure)
             assertEquals(status != 15, f.coordinator.hasCleanupFault)
+            assertEquals(if (status == 15) 0 else 1, f.native.viewingInvalidates)
+            assertEquals(status == 15, f.native.viewingReady)
             assertEquals(1, f.sessions.selectedCloseAttempts.size)
             assertEquals(1, f.sessions.passphraseCloseCommits)
         }
@@ -1176,6 +1183,57 @@ class VaultCoordinatorTest {
         assertEquals(0, f.sessions.passphraseCloseCommits)
         assertEquals(0, f.sessions.selectedCloseAttempts.size)
         assertTrue(f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun standaloneCloseExpiresBeforeBeginAndInvalidatesViewing() = checkStandaloneExpiry(false)
+    @Test fun standaloneCloseExpiresAfterBeginAndInvalidatesViewing() = checkStandaloneExpiry(true)
+
+    private fun checkStandaloneExpiry(afterBegin: Boolean) {
+        val f = fixture()
+        f.native.viewingReady = true
+        f.sessions.passphraseCloseBeginStatus = 0
+        if (afterBegin) {
+            f.sessions.passphraseCloseCommitStatus = 4
+            f.sessions.beforePassphraseClose = { f.scheduler.clock += 120_000 }
+        }
+        var result: Result<Boolean>? = null
+        var invalidationsAtReply = 0
+        f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) {
+            invalidationsAtReply = f.native.viewingInvalidates
+            result = it
+        }
+        f.scheduler.mainOne()
+        if (!afterBegin) f.scheduler.clock += 120_000
+        f.scheduler.drain()
+        assertEquals(if (afterBegin) 1 else 0, f.sessions.selectedCloseAttempts.size)
+        assertEquals(VaultFailureCode.STORAGE, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(1, invalidationsAtReply)
+        assertEquals(1, f.native.viewingInvalidates)
+        assertFalse(f.native.viewingReady)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.coordinator.beginPassphrase("cd".repeat(32)) {})
+    }
+
+    @Test fun closeReceiptFaultInvalidatesViewingButStaleReceiptPreservesTheSuccessor() {
+        for (status in listOf(15, 9)) {
+            val f = fixture()
+            f.sessions.passphraseCloseBeginStatus = 0
+            var result: Result<Boolean>? = null
+            f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) { result = it }
+            f.scheduler.mainOne()
+            f.scheduler.workerOne()
+            assertNull(result)
+            f.native.viewingReady = true
+            f.sessions.closeReceiptStatus = status
+            f.scheduler.drain()
+            val stale = status == 15
+            assertEquals(if (stale) VaultFailureCode.UNAVAILABLE else VaultFailureCode.STORAGE,
+                (result!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(!stale, f.coordinator.hasCleanupFault)
+            assertEquals(if (stale) 0 else 1, f.native.viewingInvalidates)
+            assertEquals(stale, f.native.viewingReady)
+        }
     }
 
     @Test fun earlierCloseCompletionQueuedBeforeInactivityDrainNeverClosesAgain() {
@@ -1247,6 +1305,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertTrue(closed!!.getOrThrow())
         assertEquals(1, f.sessions.passphraseCloseCommits)
+        assertEquals(0, f.native.viewingInvalidates)
     }
 
     @Test fun pendingPassphraseStatusWithRetiringBaseIsUnavailable() {
@@ -1258,16 +1317,17 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun unknownSessionCloseResultFailsClosedWithoutResettingAnotherViewingOwner() {
+    @Test fun faultedCloseStaysBlockedEvenWhenViewingInvalidationFails() {
         val f = fixture()
         f.sessions.passphraseCloseBeginPacketOverride = byteArrayOf()
         f.native.viewingReady = true
+        f.native.viewingInvalidateStatuses.add(9)
         var result: Result<Boolean>? = null
         f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) { result = it }
         assertNull(result)
         assertTrue(f.coordinator.isBusy)
         f.scheduler.drain()
-        assertEquals(0, f.native.viewingInvalidates)
+        assertEquals(1, f.native.viewingInvalidates)
         assertTrue(f.native.viewingReady)
         assertEquals(VaultFailureCode.STORAGE, (result!!.exceptionOrNull() as VaultFailure).code)
         assertTrue(f.coordinator.hasCleanupFault)
