@@ -153,6 +153,7 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
         if payload.is_null() || len != PAYLOAD_BYTES {
             return VaultNativeStatus::InvalidInput;
         }
+        let _retirement = RetirementOnDrop;
         let (authorization, retained_base, target_generation) = {
             let owner = match healthy_lock() {
                 Ok(value) => value,

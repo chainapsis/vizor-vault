@@ -345,6 +345,7 @@ pub fn commit_switch(
     opened: UnlockedWallet,
     committed: &CommittedDocument,
 ) -> VaultNativeStatus {
+    let _retirement = RetirementOnDrop;
     let status = poll_switch(&ticket);
     if status != VaultNativeStatus::Ok {
         return status;
@@ -610,6 +611,7 @@ pub fn finish_passcode_change(
     new: &Passcode,
     attempt: &mut Attempt,
 ) -> Result<SelectedWallet, MultiWalletError> {
+    let _retirement = RetirementOnDrop;
     let marker = Arc::new(());
     let session = {
         let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
@@ -827,6 +829,7 @@ pub(crate) fn rewrite_presentation(
     name: &str,
     avatar: u8,
 ) -> Result<SelectedWallet, MultiWalletError> {
+    let _retirement = RetirementOnDrop;
     let marker = Arc::new(());
     let session = {
         let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
@@ -859,6 +862,7 @@ pub struct WalletRead {
     plaintext: WalletPlaintext,
     action: WalletAction,
     _marker: Arc<()>,
+    _retirement: RetirementOnDrop,
 }
 
 pub fn read_selected(document: &VaultDocument) -> Result<WalletRead, MultiWalletError> {
@@ -934,6 +938,7 @@ fn read_selected_scoped(
         plaintext,
         action,
         _marker: marker,
+        _retirement: RetirementOnDrop,
     })
 }
 

@@ -193,6 +193,8 @@ thread_local! {
 
 // Claims never move threads: the local depth identifies only the new selection's
 // own ACK work, which must not wait for itself during its owned switch drain.
+// Drop only after releasing Gate and Viewing guards: retirement payment takes
+// Viewing even without debt, and Gate -> Viewing when debt is outstanding.
 struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Worker {
     fn begin() -> Self {
@@ -205,6 +207,7 @@ impl Drop for Worker {
     fn drop(&mut self) {
         CURRENT_WORKERS.with(|depth| depth.set(depth.get() - 1));
         WORKERS.fetch_sub(1, Ordering::AcqRel);
+        crate::viewing_api::pay_retirement_owed();
     }
 }
 pub(crate) fn workers_pending() -> bool {
@@ -596,6 +599,8 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
 }
 
 fn claim(handle: &[u8]) -> Result<(Worker, u64, [u8; 32], Entry), MultiWalletError> {
+    // Declare first so Gate drops before a worker on any early exit/unwind.
+    let worker;
     let mut gate = gate()?;
     if gate.busy {
         return Err(MultiWalletError::AttemptInProgress);
@@ -609,7 +614,7 @@ fn claim(handle: &[u8]) -> Result<(Worker, u64, [u8; 32], Entry), MultiWalletErr
     }
     // Increment under the gate before detaching any secret owner. Invalidation
     // cannot observe an empty gate and zero workers while this claim is live.
-    let worker = Worker::begin();
+    worker = Worker::begin();
     let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
     gate.busy = true;
     Ok((worker, gate.epoch, token, entry))
@@ -1273,6 +1278,7 @@ fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWall
         return Err(MultiWalletError::InvalidAttempt);
     }
     let entry = {
+        let worker;
         let mut gate = gate()?;
         if gate.busy || workers_pending() {
             return Err(MultiWalletError::AttemptInProgress);
@@ -1303,7 +1309,7 @@ fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWall
             .as_ref()
             .is_some_and(|(token, _)| handle == token)
         {
-            let worker = Worker::begin();
+            worker = Worker::begin();
             let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
             gate.busy = true;
             Some((worker, gate.epoch, token, entry))
