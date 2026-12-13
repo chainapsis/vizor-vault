@@ -302,17 +302,45 @@ void main() {
       await app.launchPhraseView();
       expect(app.storageProblem.primaryPhraseCode, 'vault_cancelled');
 
-      app.inventory = VaultInventory.fromNative({
-        'version': 1,
-        'state': 'locked',
-        'profile': 'android-strongbox',
-        'recoveryEligible': true,
-      });
+      vault.onInventory = null;
+      await app.refreshInventory();
       app.openPhraseView();
+      final replacement = Completer<PhraseOutcome>();
+      phrase.onLaunch = () => replacement.future;
+      app.acknowledgePhrase(true);
+      final pending = app.launchPhraseView();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.storageProblem.primaryPhraseCode, isNull);
+      expect(app.storageProblem.primaryPhraseDiagnostic, isNull);
+      replacement.complete(PhraseOutcome.closed);
+      await pending;
+    },
+  );
+
+  test(
+    'same-route retry retains its support failure until the next launch',
+    () async {
+      await open();
+      app.acknowledgePhrase(true);
+      phrase.onLaunch = () => Future.error(
+        NativeFailure(
+          'vault_cancelled',
+          diagnostic: diagnostic('phrase-presentation', 'view-detached'),
+        ),
+      );
+      vault.onInventory = () => Future.error(const NativeFailure('vault_busy'));
+      await app.launchPhraseView();
+      expect(app.stage, AppStage.phraseView);
+      expect(app.storageProblem.primaryPhraseCode, 'vault_cancelled');
+      expect(
+        app.storageProblem.primaryPhraseDiagnostic?.reason,
+        'view-detached',
+      );
       vault.onInventory = null;
       final replacement = Completer<PhraseOutcome>();
       phrase.onLaunch = () => replacement.future;
       app.acknowledgePhrase(true);
+      expect(app.storageProblem.primaryPhraseCode, 'vault_cancelled');
       final pending = app.launchPhraseView();
       await Future<void>.delayed(Duration.zero);
       expect(app.storageProblem.primaryPhraseCode, isNull);
