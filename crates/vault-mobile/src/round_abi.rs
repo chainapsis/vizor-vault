@@ -142,7 +142,7 @@ pub struct VaultRoundLeaseResult {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct VaultRoundResponseHandle {
     pub display: VaultNativeToken,
     pub acknowledgement: VaultNativeToken,
@@ -181,11 +181,8 @@ pub struct VaultRoundDeliveryResult {
     pub delivery_state: u32,
 }
 
-fn token(bytes: [u8; 32]) -> VaultNativeToken {
-    VaultNativeToken { bytes }
-}
 fn empty_token() -> VaultNativeToken {
-    token([0; 32])
+    VaultNativeToken::default()
 }
 
 impl VaultRoundScanResult {
@@ -224,6 +221,22 @@ impl VaultRoundHiddenResult {
     }
 }
 impl VaultRoundHiddenAcknowledgeResult {
+    fn reviewed(value: round_api::RoundBegin, outcome: u32) -> Self {
+        let lifetime_kind = value.lifetime_kind();
+        let remaining_ms = value.remaining_ms();
+        let (review, request_retire, terminal_cancel) = value.into_tokens();
+        Self {
+            status: VaultNativeStatus::Ok,
+            outcome,
+            review,
+            request_retire,
+            terminal_cancel,
+            response: VaultRoundResponseHandle::empty(),
+            lifetime_kind,
+            remaining_ms,
+        }
+    }
+
     fn error(status: VaultNativeStatus) -> Self {
         Self {
             status,
@@ -261,6 +274,16 @@ impl VaultRoundLeaseResult {
     }
 }
 
+impl From<RoundResponseHandle> for VaultRoundResponseHandle {
+    fn from(value: RoundResponseHandle) -> Self {
+        let (display, acknowledgement) = value.parts();
+        Self {
+            display,
+            acknowledgement,
+        }
+    }
+}
+
 impl VaultRoundResponseHandle {
     fn empty() -> Self {
         Self {
@@ -270,7 +293,7 @@ impl VaultRoundResponseHandle {
     }
 
     fn into_typed(self) -> RoundResponseHandle {
-        RoundResponseHandle::from_parts(self.display.bytes, self.acknowledgement.bytes)
+        RoundResponseHandle::from_parts(self.display, self.acknowledgement)
     }
 }
 
@@ -337,7 +360,7 @@ pub extern "C" fn vault_custody_round_scan_begin() -> VaultRoundScanResult {
             match round_api::scan_begin_supported(crate::selected_network(), limits) {
                 Ok(value) => VaultRoundScanResult {
                     status: VaultNativeStatus::Ok,
-                    scan: token(value.scan.bytes()),
+                    scan: value.scan.into_token(),
                     unique_fragments: 0,
                     expected_fragments: 0,
                     lifetime_kind: value.lifetime_kind,
@@ -383,7 +406,7 @@ fn scan_frame_result(scan: RoundScanHandle, value: RoundScanFrameResult) -> Vaul
     };
     VaultRoundScanResult {
         status,
-        scan: token(scan.bytes()),
+        scan: scan.into_token(),
         unique_fragments,
         expected_fragments,
         lifetime_kind: value.lifetime_kind,
@@ -451,7 +474,7 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_round(
                 Ok(value) => value,
                 Err(status) => return VaultRoundScanResult::error(status),
             };
-            match round_api::replay_unified_first_fragment(begun.scan, fragment) {
+            match round_api::replay_unified_first_fragment(&begun.scan, fragment) {
                 Ok(value) => scan_frame_result(begun.scan, value),
                 Err(status) => VaultRoundScanResult::error(status),
             }
@@ -486,8 +509,8 @@ pub unsafe extern "C" fn vault_round_scan_frame(
             let Ok(fragment) = std::str::from_utf8(bytes) else {
                 return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
             };
-            let scan_handle = RoundScanHandle::from_bytes(scan.bytes);
-            match round_api::scan_frame(scan_handle, fragment) {
+            let scan_handle = RoundScanHandle::from_token(scan);
+            match round_api::scan_frame(&scan_handle, fragment) {
                 Ok(value) => scan_frame_result(scan_handle, value),
                 Err(status) => VaultRoundScanResult::error(status),
             }
@@ -500,7 +523,7 @@ pub unsafe extern "C" fn vault_round_scan_frame(
 pub extern "C" fn vault_round_scan_status(scan: VaultNativeToken) -> VaultRoundScanStatusResult {
     let _network_entry = crate::network_api::entry();
     catch_result(
-        || match round_api::scan_status(RoundScanHandle::from_bytes(scan.bytes)) {
+        || match round_api::scan_status(&RoundScanHandle::from_token(scan)) {
             Ok(value) => VaultRoundScanStatusResult {
                 status: VaultNativeStatus::Ok,
                 phase: match value.phase {
@@ -525,10 +548,10 @@ pub extern "C" fn vault_round_scan_status(scan: VaultNativeToken) -> VaultRoundS
 pub extern "C" fn vault_round_camera_stopped(scan: VaultNativeToken) -> VaultRoundHiddenResult {
     let _network_entry = crate::network_api::entry();
     catch_result(
-        || match round_api::camera_stopped(RoundScanHandle::from_bytes(scan.bytes)) {
+        || match round_api::camera_stopped(&RoundScanHandle::from_token(scan)) {
             Ok(value) => VaultRoundHiddenResult {
                 status: VaultNativeStatus::Ok,
-                hidden: token(value.hidden.bytes()),
+                hidden: value.hidden.into_token(),
                 lifetime_kind: value.lifetime_kind,
                 remaining_ms: value.remaining_ms,
             },
@@ -544,45 +567,23 @@ pub extern "C" fn vault_round_acknowledge_hidden(
 ) -> VaultRoundHiddenAcknowledgeResult {
     let _network_entry = crate::network_api::entry();
     catch_result(
-        || match round_api::acknowledge_hidden(RoundHiddenHandle::from_bytes(hidden.bytes)) {
-            Ok(RoundHiddenOutcome::Reviewed(value)) => VaultRoundHiddenAcknowledgeResult {
-                status: VaultNativeStatus::Ok,
-                outcome: 1,
-                review: token(value.review().bytes()),
-                request_retire: token(value.request_retire().bytes()),
-                terminal_cancel: token(value.terminal_cancel().bytes()),
-                response: VaultRoundResponseHandle::empty(),
-                lifetime_kind: value.lifetime_kind(),
-                remaining_ms: value.remaining_ms(),
-            },
+        || match round_api::acknowledge_hidden(&RoundHiddenHandle::from_token(hidden)) {
+            Ok(RoundHiddenOutcome::Reviewed(value)) => {
+                VaultRoundHiddenAcknowledgeResult::reviewed(value, 1)
+            }
             Ok(RoundHiddenOutcome::ReviewedReplacement(value)) => {
-                VaultRoundHiddenAcknowledgeResult {
-                    status: VaultNativeStatus::Ok,
-                    outcome: 3,
-                    review: token(value.review().bytes()),
-                    request_retire: token(value.request_retire().bytes()),
-                    terminal_cancel: token(value.terminal_cancel().bytes()),
-                    response: VaultRoundResponseHandle::empty(),
-                    lifetime_kind: value.lifetime_kind(),
-                    remaining_ms: value.remaining_ms(),
-                }
+                VaultRoundHiddenAcknowledgeResult::reviewed(value, 3)
             }
-            Ok(RoundHiddenOutcome::Replay(value)) => {
-                let (display, acknowledgement) = value.response.parts();
-                VaultRoundHiddenAcknowledgeResult {
-                    status: VaultNativeStatus::Ok,
-                    outcome: 2,
-                    review: empty_token(),
-                    request_retire: empty_token(),
-                    terminal_cancel: empty_token(),
-                    response: VaultRoundResponseHandle {
-                        display: token(display),
-                        acknowledgement: token(acknowledgement),
-                    },
-                    lifetime_kind: value.lifetime_kind,
-                    remaining_ms: value.remaining_ms,
-                }
-            }
+            Ok(RoundHiddenOutcome::Replay(value)) => VaultRoundHiddenAcknowledgeResult {
+                status: VaultNativeStatus::Ok,
+                outcome: 2,
+                review: empty_token(),
+                request_retire: empty_token(),
+                terminal_cancel: empty_token(),
+                response: value.response.into(),
+                lifetime_kind: value.lifetime_kind,
+                remaining_ms: value.remaining_ms,
+            },
             Err(status) => VaultRoundHiddenAcknowledgeResult::error(status),
         },
         || VaultRoundHiddenAcknowledgeResult::error(VaultNativeStatus::Internal),
@@ -597,7 +598,7 @@ pub extern "C" fn vault_round_cancel_intake(scan: VaultNativeToken) -> VaultNati
     }
     catch_result(
         || {
-            round_api::cancel_intake(RoundScanHandle::from_bytes(scan.bytes))
+            round_api::cancel_intake(&RoundScanHandle::from_token(scan))
                 .map_or_else(|e| e, |()| VaultNativeStatus::Ok)
         },
         || VaultNativeStatus::Internal,
@@ -612,7 +613,7 @@ pub extern "C" fn vault_round_conceal_request(token_value: VaultNativeToken) -> 
     }
     catch_result(
         || {
-            round_api::conceal_request(RoundRequestRetireToken::from_bytes(token_value.bytes))
+            round_api::conceal_request(&RoundRequestRetireToken::from_token(token_value))
                 .map_or_else(|e| e, |()| VaultNativeStatus::Ok)
         },
         || VaultNativeStatus::Internal,
@@ -627,7 +628,7 @@ pub extern "C" fn vault_round_terminal_cancel(token_value: VaultNativeToken) -> 
     }
     catch_result(
         || {
-            round_api::terminal_cancel(RoundTerminalCancelToken::from_bytes(token_value.bytes))
+            round_api::terminal_cancel(&RoundTerminalCancelToken::from_token(token_value))
                 .map_or_else(|e| e, |()| VaultNativeStatus::Ok)
         },
         || VaultNativeStatus::Internal,
@@ -639,7 +640,8 @@ pub extern "C" fn vault_custody_round_review(review: VaultNativeToken) -> VaultR
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
-            let snapshot = match round_api::review(RoundReviewHandle::from_bytes(review.bytes)) {
+            let review = RoundReviewHandle::from_token(review);
+            let snapshot = match round_api::review(&review) {
                 Ok(value) => value,
                 Err(status) => return VaultRoundReviewResult::error(status),
             };
@@ -662,7 +664,7 @@ pub extern "C" fn vault_custody_round_review(review: VaultNativeToken) -> VaultR
             drop(snapshot);
             VaultRoundReviewResult {
                 status: VaultNativeStatus::Ok,
-                review,
+                review: review.into_token(),
                 review_binding: binding,
                 review_json: crate::into_buffer(copied),
                 lifetime_kind,
@@ -695,11 +697,10 @@ pub unsafe extern "C" fn vault_round_approve(
             let Ok(observed) = <&[u8; 32]>::try_from(observed) else {
                 return VaultRoundLeaseResult::error(VaultNativeStatus::InvalidInput);
             };
-            match round_api::approve_observed(RoundReviewHandle::from_bytes(review.bytes), observed)
-            {
+            match round_api::approve_observed(&RoundReviewHandle::from_token(review), observed) {
                 Ok(approved) => VaultRoundLeaseResult {
                     status: VaultNativeStatus::Ok,
-                    lease: token(*approved.lease.as_bytes()),
+                    lease: approved.lease.into_token(),
                     lifetime_kind: approved.lifetime_kind,
                     remaining_ms: approved.remaining_ms,
                 },
@@ -714,7 +715,7 @@ pub unsafe extern "C" fn vault_round_approve(
 pub extern "C" fn vault_round_rollback(lease: VaultNativeToken) -> VaultNativeRollbackResult {
     let _network_entry = crate::network_api::entry();
     catch_result(
-        || match round_api::rollback_authorization(RoundLease::from_bytes(lease.bytes)) {
+        || match round_api::rollback_authorization(RoundLease::from_token(lease)) {
             Ok((lifetime_kind, remaining_ms)) => VaultNativeRollbackResult {
                 status: VaultNativeStatus::Ok,
                 lifetime_kind,
@@ -744,19 +745,13 @@ pub unsafe extern "C" fn vault_custody_round_finish(
             // SAFETY: Exact bounds were checked, and the caller contract keeps
             // this region valid and unchanged without concurrent mutation.
             let protected_record = unsafe { std::slice::from_raw_parts(protected_record, len) };
-            match round_api::finish(RoundLease::from_bytes(lease.bytes), protected_record) {
-                Ok(finished) => {
-                    let (display, acknowledgement) = finished.response.parts();
-                    VaultRoundResponseResult {
-                        status: VaultNativeStatus::Ok,
-                        response: VaultRoundResponseHandle {
-                            display: token(display),
-                            acknowledgement: token(acknowledgement),
-                        },
-                        lifetime_kind: finished.lifetime_kind,
-                        remaining_ms: finished.remaining_ms,
-                    }
-                }
+            match round_api::finish(RoundLease::from_token(lease), protected_record) {
+                Ok(finished) => VaultRoundResponseResult {
+                    status: VaultNativeStatus::Ok,
+                    response: finished.response.into(),
+                    lifetime_kind: finished.lifetime_kind,
+                    remaining_ms: finished.remaining_ms,
+                },
                 Err(status) => VaultRoundResponseResult::error(status),
             }
         },
@@ -771,7 +766,7 @@ pub extern "C" fn vault_round_redisplay(
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
-            let snapshot = match round_api::redisplay(response.into_typed()) {
+            let snapshot = match round_api::redisplay(&response.into_typed()) {
                 Ok(value) => value,
                 Err(status) => return VaultRoundDisplayResult::error(status),
             };
@@ -810,7 +805,7 @@ pub extern "C" fn vault_round_response_frame(
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
-            let snapshot = match round_api::response_frame(response.into_typed(), index as usize) {
+            let snapshot = match round_api::response_frame(&response.into_typed(), index as usize) {
                 Ok(value) => value,
                 Err(status) => return VaultRoundFrameResult::error(status),
             };
@@ -879,7 +874,7 @@ pub extern "C" fn vault_round_mark_delivery_lost(
 ) -> VaultRoundDeliveryResult {
     let _network_entry = crate::network_api::entry();
     catch_result(
-        || match round_api::mark_delivery_lost(response.into_typed()) {
+        || match round_api::mark_delivery_lost(&response.into_typed()) {
             Ok(value) => VaultRoundDeliveryResult {
                 status: VaultNativeStatus::Ok,
                 delivery_state: delivery_state(value),
@@ -1139,7 +1134,7 @@ mod tests {
     }
 
     fn token_from_scan(scan: round_api::RoundScanHandle) -> VaultNativeToken {
-        token(scan.bytes())
+        scan.into_token()
     }
 
     fn adopt_first(neutral: VaultNativeToken, fragment: &str) -> VaultRoundScanResult {
@@ -1154,7 +1149,7 @@ mod tests {
         assert!(fragments.len() > 1);
         let neutral = crate::vault_unified_scan_begin();
         assert_eq!(neutral.status, VaultNativeStatus::Ok);
-        let first = adopt_first(neutral.lease, &fragments[0]);
+        let first = adopt_first(neutral.lease.clone(), &fragments[0]);
         assert_eq!(first.status, VaultNativeStatus::Pending);
         assert_eq!(first.frame_state, FRAME_INCOMPLETE);
         assert_ne!(first.scan.bytes, neutral.lease.bytes);
@@ -1162,21 +1157,26 @@ mod tests {
             crate::vault_native_cancel_handle(neutral.lease),
             VaultNativeStatus::InvalidHandle
         );
-        let status = vault_round_scan_status(first.scan);
+        let status = vault_round_scan_status(first.scan.clone());
         assert_eq!(status.status, VaultNativeStatus::Ok);
         assert_eq!(status.phase, 1);
         let duplicate = unsafe {
-            vault_round_scan_frame(first.scan, fragments[0].as_ptr(), fragments[0].len())
+            vault_round_scan_frame(
+                first.scan.clone(),
+                fragments[0].as_ptr(),
+                fragments[0].len(),
+            )
         };
         assert_eq!(duplicate.status, VaultNativeStatus::Pending);
         assert_eq!(duplicate.frame_state, FRAME_DUPLICATE);
         assert_eq!(duplicate.unique_fragments, first.unique_fragments);
         for fragment in &fragments[1..] {
             // SAFETY: Each owned string remains readable for this call.
-            let _ =
-                unsafe { vault_round_scan_frame(first.scan, fragment.as_ptr(), fragment.len()) };
+            let _ = unsafe {
+                vault_round_scan_frame(first.scan.clone(), fragment.as_ptr(), fragment.len())
+            };
         }
-        let ready = vault_round_scan_status(first.scan);
+        let ready = vault_round_scan_status(first.scan.clone());
         assert_eq!(ready.status, VaultNativeStatus::Ok);
         assert_eq!(ready.phase, 3);
         assert_eq!(vault_round_cancel_intake(first.scan), VaultNativeStatus::Ok);
@@ -1194,7 +1194,7 @@ mod tests {
             (adopted.unique_fragments, adopted.expected_fragments),
             (1, 1)
         );
-        let status = vault_round_scan_status(adopted.scan);
+        let status = vault_round_scan_status(adopted.scan.clone());
         assert_eq!(status.status, VaultNativeStatus::Ok);
         assert_eq!(status.phase, 3);
         assert_eq!(
@@ -1212,7 +1212,7 @@ mod tests {
 
         let malformed_neutral = crate::vault_unified_scan_begin();
         let malformed = "ur:unknown/example";
-        let malformed_result = adopt_first(malformed_neutral.lease, malformed);
+        let malformed_result = adopt_first(malformed_neutral.lease.clone(), malformed);
         assert_eq!(
             malformed_result.status,
             VaultNativeStatus::UnsupportedRequest
@@ -1238,7 +1238,7 @@ mod tests {
         assert_eq!(encoder.fragment_count(), 1);
         let account_fragment = encoder.next_fragment().unwrap();
         let account_neutral = crate::vault_unified_scan_begin();
-        let account_result = adopt_first(account_neutral.lease, &account_fragment);
+        let account_result = adopt_first(account_neutral.lease.clone(), &account_fragment);
         assert_eq!(account_result.status, VaultNativeStatus::UnsupportedRequest);
         assert_eq!(account_result.scan.bytes, [0; 32]);
         assert_eq!(
@@ -1279,16 +1279,17 @@ mod tests {
         let valid = round_api::intake_tests::abi_unified_fragments(80);
         let neutral = crate::vault_unified_scan_begin();
         for rejected in ["not-a-ur", "UR:BYTES/TEST"] {
-            let result = adopt_first(neutral.lease, rejected);
+            let result = adopt_first(neutral.lease.clone(), rejected);
             assert_eq!(result.status, VaultNativeStatus::UnsupportedRequest);
             assert_eq!(result.scan.bytes, [0; 32]);
         }
         // SAFETY: Pointer validation rejects these shapes before reading bytes.
-        let null = unsafe { vault_unified_scan_adopt_round(neutral.lease, std::ptr::null(), 1) };
+        let null =
+            unsafe { vault_unified_scan_adopt_round(neutral.lease.clone(), std::ptr::null(), 1) };
         assert_eq!(null.status, VaultNativeStatus::InvalidInput);
         let oversized = unsafe {
             vault_unified_scan_adopt_round(
-                neutral.lease,
+                neutral.lease.clone(),
                 valid[0].as_ptr(),
                 MAX_UR_FRAGMENT_BYTES + 1,
             )
@@ -1334,7 +1335,8 @@ mod tests {
         let scan = token_from_scan(begun.scan);
         for fragment in fragments {
             // SAFETY: the owned string is readable for this call.
-            let _ = unsafe { vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len()) };
+            let _ =
+                unsafe { vault_round_scan_frame(scan.clone(), fragment.as_ptr(), fragment.len()) };
         }
         let hidden = vault_round_camera_stopped(scan);
         assert_eq!(hidden.status, VaultNativeStatus::Ok);
@@ -1349,19 +1351,20 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, fragments) = round_api::intake_tests::abi_begin_and_fragments();
         let scan = token_from_scan(begun.scan);
-        let collecting = vault_round_scan_status(scan);
+        let collecting = vault_round_scan_status(scan.clone());
         assert_eq!(collecting.status, VaultNativeStatus::Ok);
         assert_eq!(collecting.phase, 1);
         assert_eq!(
             (collecting.unique_fragments, collecting.expected_fragments),
             (0, 0)
         );
-        let wrong_phase = vault_round_acknowledge_hidden(scan);
+        let wrong_phase = vault_round_acknowledge_hidden(scan.clone());
         assert_eq!(wrong_phase.status, VaultNativeStatus::Pending);
         assert_eq!(wrong_phase.review.bytes, [0; 32]);
         for (index, fragment) in fragments.iter().enumerate() {
             // SAFETY: the string remains readable for this call.
-            let result = unsafe { vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len()) };
+            let result =
+                unsafe { vault_round_scan_frame(scan.clone(), fragment.as_ptr(), fragment.len()) };
             if index + 1 == fragments.len() {
                 assert_eq!(result.status, VaultNativeStatus::Ok);
                 assert_eq!(result.frame_state, FRAME_READY);
@@ -1373,14 +1376,15 @@ mod tests {
             assert!(result.expected_fragments > 0);
             if index == 0 && fragments.len() > 1 {
                 // SAFETY: the string remains readable for this call.
-                let duplicate =
-                    unsafe { vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len()) };
+                let duplicate = unsafe {
+                    vault_round_scan_frame(scan.clone(), fragment.as_ptr(), fragment.len())
+                };
                 assert_eq!(duplicate.status, VaultNativeStatus::Pending);
                 assert_eq!(duplicate.frame_state, FRAME_DUPLICATE);
                 assert_eq!(duplicate.unique_fragments, result.unique_fragments);
             }
         }
-        let decoded = vault_round_scan_status(scan);
+        let decoded = vault_round_scan_status(scan.clone());
         assert_eq!(decoded.status, VaultNativeStatus::Ok);
         assert_eq!(decoded.phase, 3);
         let hidden = vault_round_camera_stopped(scan);
@@ -1406,7 +1410,7 @@ mod tests {
             VaultNativeStatus::InvalidHandle
         );
         assert_eq!(
-            vault_round_conceal_request(begun.terminal_cancel),
+            vault_round_conceal_request(begun.terminal_cancel.clone()),
             VaultNativeStatus::InvalidHandle
         );
         assert_eq!(
@@ -1422,12 +1426,13 @@ mod tests {
         let scan = token_from_scan(begun.scan);
         for fragment in &fragments {
             // SAFETY: the string remains readable for this call.
-            let _ = unsafe { vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len()) };
+            let _ =
+                unsafe { vault_round_scan_frame(scan.clone(), fragment.as_ptr(), fragment.len()) };
         }
         let hidden = vault_round_camera_stopped(scan);
         let begun = vault_round_acknowledge_hidden(hidden.hidden);
         FAIL_REVIEW_COPY.with(|fault| fault.set(true));
-        let failed = vault_custody_round_review(begun.review);
+        let failed = vault_custody_round_review(begun.review.clone());
         assert_eq!(failed.status, VaultNativeStatus::ResourceLimit);
         assert!(failed.review_json.data.is_null());
         assert_eq!(failed.review_json.len, 0);
@@ -1483,7 +1488,7 @@ mod tests {
     fn c_round_status_expiry_retires_exact_intake_and_zeros_payload() {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, _) = round_api::intake_tests::abi_begin_and_fragments();
-        round_api::intake_tests::abi_expire_collecting(begun.scan);
+        round_api::intake_tests::abi_expire_collecting(begun.scan.clone());
         let expired = vault_round_scan_status(token_from_scan(begun.scan));
         assert_eq!(expired.status, VaultNativeStatus::Expired);
         assert_eq!(expired.phase, 0);
@@ -1497,14 +1502,20 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, _) = round_api::intake_tests::abi_begin_and_fragments();
         let scan = token_from_scan(begun.scan);
-        let mut foreign = scan;
+        let mut foreign = scan.clone();
         foreign.bytes[0] ^= 1;
         assert_eq!(
             vault_round_cancel_intake(foreign),
             VaultNativeStatus::InvalidHandle
         );
-        assert_eq!(vault_round_scan_status(scan).status, VaultNativeStatus::Ok);
-        assert_eq!(vault_round_cancel_intake(scan), VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_round_scan_status(scan.clone()).status,
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            vault_round_cancel_intake(scan.clone()),
+            VaultNativeStatus::Ok
+        );
 
         let stale = vault_round_scan_status(scan);
         assert_eq!(stale.status, VaultNativeStatus::InvalidHandle);
@@ -1536,7 +1547,7 @@ mod tests {
         let (begun, fragments) = round_api::intake_tests::abi_begin_and_fragments();
         assert!(fragments.len() > 1);
         let scan = token_from_scan(begun.scan);
-        let collecting = vault_round_scan_status(scan);
+        let collecting = vault_round_scan_status(scan.clone());
         assert_eq!(collecting.phase, 1);
         assert_eq!(
             (collecting.unique_fragments, collecting.expected_fragments),
@@ -1545,12 +1556,13 @@ mod tests {
 
         round_api::intake_tests::abi_arm_receive_pause();
         let first = fragments[0].clone();
+        let worker_scan = scan.clone();
         let receiving_worker = std::thread::spawn(move || {
             // SAFETY: the thread-owned string remains readable for this call.
-            unsafe { vault_round_scan_frame(scan, first.as_ptr(), first.len()) }
+            unsafe { vault_round_scan_frame(worker_scan, first.as_ptr(), first.len()) }
         });
         round_api::intake_tests::abi_wait_receive_pause();
-        let receiving = vault_round_scan_status(scan);
+        let receiving = vault_round_scan_status(scan.clone());
         assert_eq!(receiving.phase, 2);
         assert_eq!(
             (receiving.unique_fragments, receiving.expected_fragments),
@@ -1562,16 +1574,17 @@ mod tests {
 
         for fragment in &fragments[1..] {
             // SAFETY: the borrowed string remains readable for this call.
-            let _ = unsafe { vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len()) };
+            let _ =
+                unsafe { vault_round_scan_frame(scan.clone(), fragment.as_ptr(), fragment.len()) };
         }
-        let decoded = vault_round_scan_status(scan);
+        let decoded = vault_round_scan_status(scan.clone());
         assert_eq!(decoded.phase, 3);
         assert!(decoded.unique_fragments > 1);
         assert!(decoded.expected_fragments > 1);
 
-        let hidden = vault_round_camera_stopped(scan);
+        let hidden = vault_round_camera_stopped(scan.clone());
         assert_eq!(hidden.status, VaultNativeStatus::Ok);
-        let awaiting_ack = vault_round_scan_status(scan);
+        let awaiting_ack = vault_round_scan_status(scan.clone());
         assert_eq!(awaiting_ack.phase, 4);
         assert_eq!(awaiting_ack.unique_fragments, decoded.unique_fragments);
         assert_eq!(awaiting_ack.expected_fragments, decoded.expected_fragments);
@@ -1598,26 +1611,29 @@ mod tests {
     fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, record) = c_begin_to_review(false);
-        let reviewed = vault_custody_round_review(begun.review);
+        let reviewed = vault_custody_round_review(begun.review.clone());
         assert_eq!(reviewed.status, VaultNativeStatus::Ok);
         // SAFETY: ownership of this exact Rust allocation is released once.
         unsafe { crate::vault_mobile_free(reviewed.review_json) };
 
-        let null = unsafe { vault_round_approve(begun.review, std::ptr::null(), 32) };
+        let null = unsafe { vault_round_approve(begun.review.clone(), std::ptr::null(), 32) };
         assert_eq!(null.status, VaultNativeStatus::InvalidInput);
         assert_eq!(null.lease.bytes, [0; 32]);
         assert_eq!(null.remaining_ms, 0);
-        let short =
-            unsafe { vault_round_approve(begun.review, reviewed.review_binding.as_ptr(), 31) };
+        let short = unsafe {
+            vault_round_approve(begun.review.clone(), reviewed.review_binding.as_ptr(), 31)
+        };
         assert_eq!(short.status, VaultNativeStatus::InvalidInput);
         assert_eq!(short.remaining_ms, 0);
-        let long =
-            unsafe { vault_round_approve(begun.review, reviewed.review_binding.as_ptr(), 33) };
+        let long = unsafe {
+            vault_round_approve(begun.review.clone(), reviewed.review_binding.as_ptr(), 33)
+        };
         assert_eq!(long.status, VaultNativeStatus::InvalidInput);
         assert_eq!(long.remaining_ms, 0);
         let mut wrong_binding = reviewed.review_binding;
         wrong_binding[0] ^= 1;
-        let wrong = unsafe { vault_round_approve(begun.review, wrong_binding.as_ptr(), 32) };
+        let wrong =
+            unsafe { vault_round_approve(begun.review.clone(), wrong_binding.as_ptr(), 32) };
         assert_eq!(wrong.status, VaultNativeStatus::BindingMismatch);
         assert_eq!(wrong.lease.bytes, [0; 32]);
         assert_eq!(wrong.remaining_ms, 0);
@@ -1631,14 +1647,14 @@ mod tests {
         assert!(approved.remaining_ms > 0);
 
         let invalid_record = unsafe {
-            vault_custody_round_finish(approved.lease, record.as_ptr(), record.len() - 1)
+            vault_custody_round_finish(approved.lease.clone(), record.as_ptr(), record.len() - 1)
         };
         assert_eq!(invalid_record.status, VaultNativeStatus::InvalidInput);
         assert_eq!(invalid_record.response.display.bytes, [0; 32]);
         assert_eq!(invalid_record.remaining_ms, 0);
         let null_record = unsafe {
             vault_custody_round_finish(
-                approved.lease,
+                approved.lease.clone(),
                 std::ptr::null(),
                 vault_store::native_vault::PAYLOAD_BYTES,
             )
@@ -1647,7 +1663,7 @@ mod tests {
         assert_eq!(null_record.remaining_ms, 0);
         let oversized = [0u8; vault_store::native_vault::PAYLOAD_BYTES + 1];
         let long_record = unsafe {
-            vault_custody_round_finish(approved.lease, oversized.as_ptr(), oversized.len())
+            vault_custody_round_finish(approved.lease.clone(), oversized.as_ptr(), oversized.len())
         };
         assert_eq!(long_record.status, VaultNativeStatus::InvalidInput);
         assert_eq!(long_record.remaining_ms, 0);
@@ -1664,10 +1680,10 @@ mod tests {
         );
 
         let swapped = VaultRoundResponseHandle {
-            display: finished.response.acknowledgement,
-            acknowledgement: finished.response.display,
+            display: finished.response.acknowledgement.clone(),
+            acknowledgement: finished.response.display.clone(),
         };
-        let swapped_display = vault_round_redisplay(swapped);
+        let swapped_display = vault_round_redisplay(swapped.clone());
         assert_eq!(swapped_display.status, VaultNativeStatus::InvalidHandle);
         assert!(swapped_display.metadata_json.data.is_null());
         assert_eq!(swapped_display.metadata_json.len, 0);
@@ -1677,11 +1693,11 @@ mod tests {
         assert_eq!(swapped_lost.delivery_state, 0);
 
         FAIL_RESPONSE_COPY.with(|fault| fault.set(true));
-        let failed_copy = vault_round_redisplay(finished.response);
+        let failed_copy = vault_round_redisplay(finished.response.clone());
         assert_eq!(failed_copy.status, VaultNativeStatus::ResourceLimit);
         assert!(failed_copy.metadata_json.data.is_null());
         assert_eq!(failed_copy.remaining_ms, 0);
-        let displayed = vault_round_redisplay(finished.response);
+        let displayed = vault_round_redisplay(finished.response.clone());
         assert_eq!(displayed.status, VaultNativeStatus::Ok);
         assert!(!displayed.metadata_json.data.is_null());
         assert!(displayed.metadata_json.len > 0);
@@ -1743,7 +1759,7 @@ mod tests {
             .flat_map(|&cycle| std::iter::repeat_n(cycle, cycle as usize));
         let mut slot = frame_count;
         for count in cycles.chain(std::iter::repeat_n(frame_count, repair as usize)) {
-            let frame = vault_round_response_frame(finished.response, slot);
+            let frame = vault_round_response_frame(finished.response.clone(), slot);
             assert_eq!(frame.status, VaultNativeStatus::Ok, "slot {slot}");
             assert_eq!(frame.index, slot);
             assert_eq!(frame.frame_count, count);
@@ -1754,7 +1770,7 @@ mod tests {
         }
         assert!(slot > frame_count);
 
-        let invalid = vault_round_response_frame(finished.response, slot);
+        let invalid = vault_round_response_frame(finished.response.clone(), slot);
         assert_eq!(invalid.status, VaultNativeStatus::InvalidInput);
         assert!(invalid.modules.data.is_null());
         assert_eq!(invalid.modules.len, 0);
@@ -1765,10 +1781,10 @@ mod tests {
         assert_eq!(invalid.remaining_ms, 0);
 
         FAIL_RESPONSE_COPY.with(|fault| fault.set(true));
-        let failed_frame = vault_round_response_frame(finished.response, 0);
+        let failed_frame = vault_round_response_frame(finished.response.clone(), 0);
         assert_eq!(failed_frame.status, VaultNativeStatus::ResourceLimit);
         assert!(failed_frame.modules.data.is_null());
-        let first = vault_round_response_frame(finished.response, 0);
+        let first = vault_round_response_frame(finished.response.clone(), 0);
         assert_eq!(first.status, VaultNativeStatus::Ok);
         assert_eq!(first.index, 0);
         assert_eq!(first.frame_count, frame_count);
@@ -1783,7 +1799,7 @@ mod tests {
         );
         unsafe { crate::vault_mobile_free(first.modules) };
 
-        let last = vault_round_response_frame(finished.response, frame_count - 1);
+        let last = vault_round_response_frame(finished.response.clone(), frame_count - 1);
         assert_eq!(last.status, VaultNativeStatus::Ok);
         assert_eq!(last.index, frame_count - 1);
         assert_eq!(last.frame_count, frame_count);
@@ -1818,13 +1834,13 @@ mod tests {
             round_api::intake_tests::abi_begin_app_fragments_and_record();
         assert_eq!(fragments.len(), 9);
         let scan = token_from_scan(begun.scan);
-        feed_next_request(scan, &fragments);
+        feed_next_request(scan.clone(), &fragments);
         let hidden = vault_round_camera_stopped(scan);
         assert_eq!(hidden.status, VaultNativeStatus::Ok);
         let reviewed = vault_round_acknowledge_hidden(hidden.hidden);
         assert_eq!(reviewed.status, VaultNativeStatus::Ok);
         assert_eq!(reviewed.outcome, 1);
-        let projected = vault_custody_round_review(reviewed.review);
+        let projected = vault_custody_round_review(reviewed.review.clone());
         assert_eq!(projected.status, VaultNativeStatus::Ok);
         // SAFETY: ownership of this exact Rust allocation is released once.
         unsafe { crate::vault_mobile_free(projected.review_json) };
@@ -1834,7 +1850,7 @@ mod tests {
         let finished =
             unsafe { vault_custody_round_finish(approved.lease, record.as_ptr(), record.len()) };
         assert_eq!(finished.status, VaultNativeStatus::Ok);
-        let displayed = vault_round_redisplay(finished.response);
+        let displayed = vault_round_redisplay(finished.response.clone());
         assert_eq!(displayed.status, VaultNativeStatus::Ok);
         // Product Done hides its copied display bytes without changing native
         // delivery state; the exact request must remain replayable.
@@ -1846,8 +1862,9 @@ mod tests {
         let replay_scan = replay.scan;
         for (index, fragment) in fragments.iter().enumerate() {
             // SAFETY: each borrowed string remains readable for this call.
-            let result =
-                unsafe { vault_round_scan_frame(replay_scan, fragment.as_ptr(), fragment.len()) };
+            let result = unsafe {
+                vault_round_scan_frame(replay_scan.clone(), fragment.as_ptr(), fragment.len())
+            };
             assert_eq!(
                 result.status,
                 if index + 1 == fragments.len() {
@@ -1887,13 +1904,13 @@ mod tests {
         assert_eq!((first_fragments.len(), second_fragments.len()), (10, 3));
 
         let first_scan = token_from_scan(begun.scan);
-        feed_next_request(first_scan, &first_fragments);
+        feed_next_request(first_scan.clone(), &first_fragments);
         let first_hidden = vault_round_camera_stopped(first_scan);
         assert_eq!(first_hidden.status, VaultNativeStatus::Ok);
         let first = vault_round_acknowledge_hidden(first_hidden.hidden);
         assert_eq!(first.status, VaultNativeStatus::Ok);
         assert_eq!(first.outcome, 1);
-        let first_review = vault_custody_round_review(first.review);
+        let first_review = vault_custody_round_review(first.review.clone());
         assert_eq!(first_review.status, VaultNativeStatus::Ok);
         assert!(!first_review.review_json.data.is_null());
         assert!(first_review.review_json.len > 0);
@@ -1915,14 +1932,14 @@ mod tests {
         assert_eq!(second_begin.status, VaultNativeStatus::Ok);
         assert_eq!(second_begin.frame_state, 0);
         let second_scan = second_begin.scan;
-        feed_next_request(second_scan, &second_fragments);
+        feed_next_request(second_scan.clone(), &second_fragments);
         let second_hidden = vault_round_camera_stopped(second_scan);
         assert_eq!(second_hidden.status, VaultNativeStatus::Ok);
         let second = vault_round_acknowledge_hidden(second_hidden.hidden);
         assert_eq!(second.status, VaultNativeStatus::Ok);
         assert_eq!(second.outcome, 1);
         assert_eq!(second.terminal_cancel.bytes, first.terminal_cancel.bytes);
-        let second_review = vault_custody_round_review(second.review);
+        let second_review = vault_custody_round_review(second.review.clone());
         assert_eq!(second_review.status, VaultNativeStatus::Ok);
         assert!(!second_review.review_json.data.is_null());
         assert!(second_review.review_json.len > 0);
@@ -1952,14 +1969,14 @@ mod tests {
     fn c_round_redisplay_worker_blocks_loss_retirement_until_exact_drain() {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, record) = c_begin_to_review(false);
-        let reviewed = vault_custody_round_review(begun.review);
+        let reviewed = vault_custody_round_review(begun.review.clone());
         unsafe { crate::vault_mobile_free(reviewed.review_json) };
         let approved =
             unsafe { vault_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
         let finished =
             unsafe { vault_custody_round_finish(approved.lease, record.as_ptr(), record.len()) };
         round_api::intake_tests::abi_arm_redisplay_pause();
-        let response = finished.response;
+        let response = finished.response.clone();
         let redisplay = std::thread::spawn(move || {
             let value = vault_round_redisplay(response);
             let result = (
@@ -1974,7 +1991,7 @@ mod tests {
             result
         });
         round_api::intake_tests::abi_wait_redisplay_pause();
-        let pending = vault_round_mark_delivery_lost(finished.response);
+        let pending = vault_round_mark_delivery_lost(finished.response.clone());
         assert_eq!(pending.status, VaultNativeStatus::Pending);
         assert_eq!(pending.delivery_state, 0);
         round_api::intake_tests::abi_release_redisplay_pause();
@@ -1993,7 +2010,8 @@ mod tests {
     fn feed_next_request(scan: VaultNativeToken, fragments: &[String]) {
         for fragment in fragments {
             // SAFETY: each owned string is readable for this call.
-            let result = unsafe { vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len()) };
+            let result =
+                unsafe { vault_round_scan_frame(scan.clone(), fragment.as_ptr(), fragment.len()) };
             assert!(matches!(
                 result.status,
                 VaultNativeStatus::Ok | VaultNativeStatus::Pending
@@ -2007,7 +2025,7 @@ mod tests {
         let (staged, fragments, old_response, old_terminal) =
             round_api::intake_tests::abi_next_request_successor();
         let scan = token_from_scan(staged.scan);
-        feed_next_request(scan, &fragments);
+        feed_next_request(scan.clone(), &fragments);
         let hidden = vault_round_camera_stopped(scan);
         let promoted = vault_round_acknowledge_hidden(hidden.hidden);
         assert_eq!(promoted.status, VaultNativeStatus::Ok);
@@ -2015,17 +2033,16 @@ mod tests {
         assert_ne!(promoted.review.bytes, [0; 32]);
         assert_ne!(promoted.request_retire.bytes, [0; 32]);
         assert_ne!(promoted.terminal_cancel.bytes, [0; 32]);
-        assert_eq!(promoted.terminal_cancel.bytes, old_terminal.bytes());
+        assert_eq!(
+            promoted.terminal_cancel.bytes,
+            old_terminal.into_token().bytes
+        );
         assert_eq!(promoted.response.display.bytes, [0; 32]);
         assert_eq!(promoted.response.acknowledgement.bytes, [0; 32]);
         assert_eq!(promoted.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
         assert_eq!(promoted.remaining_ms, 0);
         assert_ne!(
-            vault_round_redisplay(VaultRoundResponseHandle {
-                display: token(old_response.parts().0),
-                acknowledgement: token(old_response.parts().1),
-            })
-            .status,
+            vault_round_redisplay(old_response.into()).status,
             VaultNativeStatus::Ok
         );
         assert_eq!(
@@ -2036,18 +2053,17 @@ mod tests {
         let (staged, fragments, old_response, old_terminal) =
             round_api::intake_tests::abi_next_request_replacement();
         let scan = token_from_scan(staged.scan);
-        feed_next_request(scan, &fragments);
+        feed_next_request(scan.clone(), &fragments);
         let hidden = vault_round_camera_stopped(scan);
         let replacement = vault_round_acknowledge_hidden(hidden.hidden);
         assert_eq!(replacement.status, VaultNativeStatus::Ok);
         assert_eq!(replacement.outcome, 3);
-        assert_ne!(replacement.terminal_cancel.bytes, old_terminal.bytes());
         assert_ne!(
-            vault_round_redisplay(VaultRoundResponseHandle {
-                display: token(old_response.parts().0),
-                acknowledgement: token(old_response.parts().1),
-            })
-            .status,
+            replacement.terminal_cancel.bytes,
+            old_terminal.into_token().bytes
+        );
+        assert_ne!(
+            vault_round_redisplay(old_response.into()).status,
             VaultNativeStatus::Ok
         );
         assert_eq!(
@@ -2058,7 +2074,7 @@ mod tests {
         let (staged, fragments, response, terminal) =
             round_api::intake_tests::abi_next_request_replay();
         let scan = token_from_scan(staged.scan);
-        feed_next_request(scan, &fragments);
+        feed_next_request(scan.clone(), &fragments);
         let hidden = vault_round_camera_stopped(scan);
         let replayed = vault_round_acknowledge_hidden(hidden.hidden);
         assert_eq!(replayed.status, VaultNativeStatus::Ok);
@@ -2067,12 +2083,12 @@ mod tests {
         assert_eq!(replayed.request_retire.bytes, [0; 32]);
         assert_eq!(replayed.terminal_cancel.bytes, [0; 32]);
         let (display, acknowledgement) = response.parts();
-        assert_eq!(replayed.response.display.bytes, display);
-        assert_eq!(replayed.response.acknowledgement.bytes, acknowledgement);
+        assert_eq!(replayed.response.display, display);
+        assert_eq!(replayed.response.acknowledgement, acknowledgement);
         assert_eq!(replayed.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
         assert_eq!(replayed.remaining_ms, 0);
         assert_eq!(
-            vault_round_terminal_cancel(token(terminal.bytes())),
+            vault_round_terminal_cancel(terminal.into_token()),
             VaultNativeStatus::Ok
         );
     }
