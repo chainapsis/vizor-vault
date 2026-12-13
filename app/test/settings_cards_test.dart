@@ -256,6 +256,61 @@ void main() {
         .setMockMethodCallHandler(channel, null),
   );
 
+  testWidgets('passcode change recovers an optional Settings Vault ID', (
+    tester,
+  ) async {
+    var recovered = false;
+    var captures = 0;
+    var displayReads = 0;
+    var summaryReads = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'walletSelectionSession') captures++;
+          if (call.method == 'selectedWalletDisplayIdentity') {
+            displayReads++;
+            if (!recovered) throw PlatformException(code: 'vault_inactive');
+          }
+          if (call.method == 'selectedWalletSummary') {
+            summaryReads++;
+            return {'version': 2, 'number': 1, 'count': 1};
+          }
+          return _settingsNativeReply(call);
+        });
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    )..onChangePasscode = (_) async => PasscodeChangeOutcome.changed;
+    await _mount(tester, captureViewports[1], vault: vault);
+    expect(displayReads, 2);
+    expect(find.text('Main'), findsOneWidget);
+    expect(find.text('ABCD EF01'), findsNothing);
+    expect(find.text('Name and picture'), findsOneWidget);
+    recovered = true;
+    captures = displayReads = summaryReads = 0;
+    final app = tester
+        .widget<ProductShell>(find.byType(ProductShell))
+        .controller;
+    await app.changeVaultCredential();
+    await tester.pumpAndSettle();
+    expect(
+      {
+        'selectionCaptures': captures,
+        'displayReads': displayReads,
+        'summaryReads': summaryReads,
+        'idWidgets': find.text('ABCD EF01').evaluate().length,
+        'fallbackWidgets': find.text('Name and picture').evaluate().length,
+      },
+      {
+        'selectionCaptures': 2,
+        'displayReads': 1,
+        'summaryReads': 1,
+        'idWidgets': 1,
+        'fallbackWidgets': 0,
+      },
+    );
+    expect(find.text('Main'), findsOneWidget);
+  });
+
   for (final (platform, scale) in [
     (TargetPlatform.iOS, 1.0),
     (TargetPlatform.android, 1.0),
