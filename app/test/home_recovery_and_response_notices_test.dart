@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'support/vault_semantic_finders.dart';
 import 'support/setup_test_steps.dart';
 
@@ -736,7 +738,8 @@ void main() {
               'supportedNetworkUpgrade': 'public upgrade',
             };
           }
-          throw MissingPluginException(call.method);
+          return accountDisplayNativeReply(call) ??
+              (throw MissingPluginException(call.method));
         });
   });
   tearDown(() {
