@@ -522,6 +522,7 @@ final class WalletDisplayOwner extends ChangeNotifier {
     final personaFailed = basePersonaNameFailed;
     final needsPersona = hasPassphraseWallet || accountNames.value.isDefault;
     final profilePending =
+        !_disposed &&
         _active &&
         ((!hasViewingContext && !personaFailed) ||
             (needsPersona && walletDisplayIdentity == null && !personaFailed) ||

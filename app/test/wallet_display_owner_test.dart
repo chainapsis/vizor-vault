@@ -23,8 +23,10 @@ void main() {
   late PassphraseFake passphrase;
   late WalletDisplayLookupFake lookup;
   late EditorStore names;
+  var appDisposed = false;
   var nameReads = 0;
   void create({String alias = 'Main'}) {
+    appDisposed = false;
     passphrase = PassphraseFake();
     signer = VaultController(CustodyObservationNative());
     lookup = WalletDisplayLookupFake(
@@ -51,8 +53,27 @@ void main() {
   }
 
   tearDown(() {
-    app.dispose();
+    if (!appDisposed) app.dispose();
     signer.dispose();
+  });
+
+  testWidgets('disposed display owner cannot publish pending profile paint', (
+    t,
+  ) async {
+    create(alias: '');
+    final pending = Completer<WalletDisplayIdentity>();
+    lookup.onRead = (_) => pending.future;
+    final opening = app.refreshInventory();
+    await t.pump();
+    expect(lookup.reads, hasLength(1));
+    expect(app.displayOwner.profilePending, isTrue);
+    app.dispose();
+    appDisposed = true;
+    pending.complete(const DisplayProjectionFixture.namedBase().identity);
+    await opening;
+    await t.pump();
+    expect(app.isActive, isFalse);
+    expect(app.displayOwner.profilePending, isFalse);
   });
 
   testWidgets('explicit default projection preserves the confirmed alias', (
