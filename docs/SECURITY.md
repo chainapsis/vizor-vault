@@ -74,8 +74,14 @@ OS and explicit Lock use `vault_session_transition`: Rust owns the admission
 fence, exact drain executor, 120-second attempt budget and completion receipt.
 Native schedules bounded drain steps and checks the exact receipt again before
 publishing completion. Abandonment or attempt expiry preserves a retryable
-fence; a late executor cannot invalidate or unlock a successor. Hidden-context
-close requests coalesce in the same owner with one frozen budget. Lock and
+fence; a late executor cannot invalidate or unlock a successor.
+
+Foreground requests received during a running lifecycle Lock are coalesced
+until it settles. An expired attempt may consume one such request to claim a
+fresh exact executor; a further expiry waits for another foreground or user
+request. Inactivity discards the queued request without releasing the fence.
+
+Hidden-context close requests coalesce in the same owner with one frozen budget. Lock and
 selection replacement absorb their actual retirement, preserving the exact
 hidden-context receipt. Unknown cleanup results retain a sticky fault, while a
 known stale receipt cancels only its caller. Raw hidden-close tokens remain

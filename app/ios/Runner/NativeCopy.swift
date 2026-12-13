@@ -17,7 +17,6 @@ enum IOSNativeCopy {
   static var close: String { text("native_close") }
   static var walletLockUnconfirmed: String { text("native_wallet_lock_unconfirmed") }
 
-  static var biometricSetupLater: String { text("native_biometric_setup_later") }
   static var backupBiometricReminder: String { text("native_recovery_setup_biometric_reminder") }
 
   private static func text(_ key: String) -> String {

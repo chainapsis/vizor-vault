@@ -70,7 +70,5 @@
     <string name="native_wallet_current_pin">Enter your current PIN</string>
     <string name="native_wallet_current_password">Enter your current password</string>
     <string name="native_wallet_current_detail">To change this vault\'s unlock method.</string>
-    <string name="native_biometric_locked_out_setup_later">Biometrics are locked. Turn them on later in Settings › Unlock method.</string>
     <string name="native_biometric_setup_settings_later">You can turn this on later in Settings › Unlock method.</string>
-    <string name="native_biometric_setup_later">Biometrics are off. You can turn them on later in Settings › Unlock method.</string>
 </resources>

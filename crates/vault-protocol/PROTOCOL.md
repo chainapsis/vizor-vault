@@ -430,7 +430,8 @@ adopted. There is no response ACK QR.
 
 Vault applies this policy to every payment member as part of the admission
 policy above, alongside the exact commitment, value-balance and binding checks.
-A refusal precedes approval and protected key access and signs zero times.
+A refusal precedes approval and protected key access for the refused round,
+which signs zero times. Earlier rounds may already have produced signatures.
 Governance members keep their Ironwood-only validator.
 
 | Refusal | Core cause | Preparation cause | Status |

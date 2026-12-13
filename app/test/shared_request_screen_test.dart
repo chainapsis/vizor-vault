@@ -3641,68 +3641,60 @@ void main() {
     expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
     await _closeController(tester, controller);
   });
-  for (final priorRound in [false, true]) {
-    testWidgets(
-      'mixed-purpose refusal has no guidance priorRound=$priorRound',
-      (tester) async {
-        late RecordingSharedSpendService service;
-        service = RecordingSharedSpendService(
-          autoClose: false,
-          canonicalRound: true,
-          roundReviewBuilder: (id) => {
-            ...service.defaultRoundReview(id),
-            'roundCount': 2,
-            'final_round': false,
-          },
-        )..installChannel();
-        final controller = SharedRequestController(
-          service,
-          waitForHiddenFrame: () async {},
-          camera: _AllowedCamera(),
-        );
-        addTearDown(() async {
-          if (controller.hasOwner) await controller.close(terminal: true);
-          controller.dispose();
-          await service.dispose();
-        });
-        if (priorRound) {
-          await controller.start();
-          service.emitScanReady(controller.operationId!);
-          await _pumpFrames(tester);
-          await controller.approve();
-          await controller.hideResponse(completedNormally: true);
-        }
-        final approvalsBeforeRefusal = service.approvals.length;
-        service.transformReply = (method, reply) {
-          if (method == 'startSigningScan') {
-            throw PlatformException(code: 'vault_mixed_purpose');
-          }
-          return reply;
-        };
-        await controller.start();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: SharedRequestScreen(
-              controller: controller,
-              onExit: () => controller.close(terminal: true),
-              presentationService: _PresentationService(),
-            ),
-          ),
-        );
-        await _pumpFrames(tester);
-        expect(find.text(ScreenCopy.requestVerificationFailed), findsOneWidget);
-        expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
-        final result = tester.widget<VaultResult>(find.byType(VaultResult));
-        expect(result.detail, isEmpty);
-        expect(result.supportDetails, isNull);
-        expect(result.secondaryActions, isEmpty);
-        expect(find.text(ScreenCopy.otherWalletRefusalDetail), findsNothing);
-        expect(find.byType(SlideToApprove), findsNothing);
-        expect(service.approvals.length, approvalsBeforeRefusal);
+  testWidgets('initial mixed-purpose preparation refusal has no guidance', (
+    tester,
+  ) async {
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      autoClose: false,
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {
+        ...service.defaultRoundReview(id),
+        'roundCount': 2,
+        'final_round': false,
       },
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
     );
-  }
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    final approvalsBeforeRefusal = service.approvals.length;
+    service.transformReply = (method, reply) {
+      if (method == 'acknowledgeSigningScanHidden') {
+        throw PlatformException(code: 'vault_mixed_purpose');
+      }
+      return reply;
+    };
+    await controller.start();
+    service.emitScanReady(controller.operationId!);
+    await _pumpFrames(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedRequestScreen(
+          controller: controller,
+          onExit: () => controller.close(terminal: true),
+          presentationService: _PresentationService(),
+        ),
+      ),
+    );
+    await _pumpFrames(tester);
+    expect(find.text(ScreenCopy.requestVerificationFailed), findsOneWidget);
+    expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
+    final result = tester.widget<VaultResult>(find.byType(VaultResult));
+    expect(result.detail, isEmpty);
+    expect(result.supportDetails, isNull);
+    expect(result.secondaryActions, isEmpty);
+    expect(find.text(ScreenCopy.otherWalletRefusalDetail), findsNothing);
+    expect(find.byType(SlideToApprove), findsNothing);
+    expect(service.approvals.length, approvalsBeforeRefusal);
+  });
 
   testWidgets(
     'mixed-purpose continuation refusal preserves prior signature truth',

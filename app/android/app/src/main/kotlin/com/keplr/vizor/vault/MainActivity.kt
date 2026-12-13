@@ -362,6 +362,8 @@ open class MainActivity : FlutterActivity() {
     }
     // This is a native worker resource, not selected-session authority.
     private var sessionLockTask: SessionSelection.Lease? = null
+    // Scheduling only: retain one foreground request behind the current executor.
+    private var lifecycleLockForegroundRetryPending = false
     // Exact executor reply fan-out only; Rust still owns admission and success.
     private val sessionLockWaiters = mutableMapOf<Long, MutableList<(SessionTransitionResult) -> Unit>>()
     private var sessionLockReply: Pair<Long, SessionTransitionResult>? = null
@@ -399,10 +401,12 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun retryWalletLockOnForeground() {
-        if (sessionSelection.isDraining()) lockWalletForLifecycle()
+        lifecycleLockForegroundRetryPending = sessionSelection.isDraining()
+        if (lifecycleLockForegroundRetryPending) lockWalletForLifecycle()
     }
 
     private fun shutdownLifecycleLockOwner() {
+        lifecycleLockForegroundRetryPending = false
         sessionLockTask?.let(sessionSelection::abandon)
         sessionLockTask = null
         probeExecutor.shutdownNow()
@@ -452,6 +456,7 @@ open class MainActivity : FlutterActivity() {
             runOnUiThread(::showWalletLockFailureGuidance); return
         } ?: return
         sessionLockTask = lease
+        lifecycleLockForegroundRetryPending = false
         runOnUiThread { privateWorkEffects.applyRetirements(); publishSessionRetirement() }
         driveSessionLock(lease, synchronousFirst = true) { result ->
             runOnUiThread {
@@ -461,6 +466,9 @@ open class MainActivity : FlutterActivity() {
                     if (sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                 } else if (result.status != 15) {
                     showWalletLockFailureGuidance()
+                }
+                if (result.status == 5 && lifecycleLockForegroundRetryPending && isForeground) {
+                    lockWalletForLifecycle()
                 }
             }
         }
@@ -499,9 +507,17 @@ open class MainActivity : FlutterActivity() {
         var receipt: SessionTransitionResult? = null
         var replied = false
         var deadline: Runnable? = null
+        var expireJoin: (() -> Unit)? = null
         fun finish() {
             val closed = receipt ?: return
             if (replied || closed.status == 0 && cleanup == null) return
+            if (closed.status == 5 && cleanup == null) {
+                // Either deadline settles the same exact native cleanup facts.
+                // Clear before invoking: the cleanup callback may finish synchronously.
+                val expire = expireJoin; expireJoin = null
+                expire?.invoke()
+                if (replied) return
+            }
             replied = true
             deadline?.let(accountHandler::removeCallbacks)
             val replaced = sessionLockTask != null && sessionLockTask?.id != lease.id
@@ -516,19 +532,21 @@ open class MainActivity : FlutterActivity() {
                 result.success(mapOf("version" to 1, "status" to "locked"))
             } else {
                 showWalletLockFailureGuidance()
-                result.error(if (closed.status == 5) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
+                val expiredCleanly = closed.status == 5 && cleanup == true && !custodyFault
+                result.error(if (expiredCleanly) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
             }
         }
-        val expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean -> cleanup = clean; finish() }
+        expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean -> cleanup = clean; finish() }
         deadline = Runnable {
             if (!replied) {
-                expireJoin()
+                val expire = expireJoin; expireJoin = null
+                expire?.invoke()
                 if (!replied) {
                     replied = true
                     if (sessionLockTask?.id == lease.id) sessionLockTask = null
                     sessionSelection.failed(lease)
                     showWalletLockFailureGuidance()
-                    result.error("vault_storage", "Wallet lock did not complete.", null)
+                    result.error(if (cleanup == true && !custodyFault) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
                 }
             }
         }
@@ -2768,8 +2786,13 @@ open class MainActivity : FlutterActivity() {
                         val painted = PresentationRequest.lockWallet(call.arguments)
                         if (painted == null)
                             result.error("invalid_argument", "Invalid wallet lock request.", null)
-                        else if (!isForeground || custodyFault || !registeredLockResources())
+                        else if (!isForeground)
                             result.error("vault_busy", "Wallet lock is unavailable now.", null)
+                        else if (!registeredLockResources()) {
+                            val fault = custodyFault
+                            result.error(if (fault) "vault_storage" else "vault_busy",
+                                if (fault) "Wallet lock did not complete." else "Wallet lock is unavailable now.", null)
+                        }
                         else lockWalletExplicitly(result, painted)
                     }
                     "launchVaultPasscodeChange" -> {
@@ -3108,6 +3131,7 @@ open class MainActivity : FlutterActivity() {
     private fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) {
         if (!stopped) protectTransientOsCover() else appPrivacyCover.protectForOsTransition()
         isForeground = false
+        lifecycleLockForegroundRetryPending = false
         frozenPreview.clearAll()
         requestKeepAwake.revokeAll()
         qrPresentation.revokeAll()
@@ -3155,6 +3179,7 @@ open class MainActivity : FlutterActivity() {
         }
         protectTransientOsCover()
         isForeground = false
+        lifecycleLockForegroundRetryPending = false
         cameraPermission.background()
         frozenPreview.clearAll()
         requestKeepAwake.revokeAll()

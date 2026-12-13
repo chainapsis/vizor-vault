@@ -3620,13 +3620,14 @@ class AppController extends ChangeNotifier {
           return;
         }
         final wordSelection = WalletSelectionController.latest;
+        // Ownership survives a covered wait. The word surface separately
+        // requires active foreground before borrowing or publishing words.
         outcome = await viewAuthorized(
           id,
           () => _phrase.cancel(id),
           () =>
               WalletSelectionController.latest == wordSelection &&
               !_disposed &&
-              _active &&
               epoch == _phraseEpoch &&
               _operationIsCurrent(lease) &&
               stage == AppStage.phraseView,

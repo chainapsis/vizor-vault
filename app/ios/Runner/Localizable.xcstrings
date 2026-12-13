@@ -89,17 +89,6 @@
         }
       }
     },
-    "native_biometric_setup_later": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You can turn this on later in Settings › Unlock method."
-          }
-        }
-      }
-    },
     "native_recovery_word_placeholder" : {
       "localizations": {
         "en": {
