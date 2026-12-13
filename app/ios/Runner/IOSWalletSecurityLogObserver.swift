@@ -74,7 +74,8 @@ final class IOSWalletSecurityLogObserver {
   func wrap(_ call: FlutterMethodCall, original: @escaping FlutterResult) -> FlutterResult {
     guard IOSSecurityLogSource.methods.contains(call.method), let bridge else { return original }
     let initial = bridge.captureSecurityLogTicket()
-    let previous = bridge.securityLogExperimentalSetting(call.method)
+    let previous: Bool? = call.method == "oneTimeAddressVerificationSet"
+      ? bridge.securityLogOneTimeAddressVerification() : nil
     let previousDelay = initial != nil && call.method == "autoLockSet"
       ? bridge.securityLogAutoLockDelay() : nil
     let deliveredGate = NSLock()

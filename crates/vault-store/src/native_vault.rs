@@ -27,7 +27,6 @@ use vault_core::{
 };
 
 mod backup_quiz;
-pub mod pq_transparent;
 use backup_quiz::BackupQuiz;
 pub use backup_quiz::{BACKUP_QUIZ_OPTIONS, BackupQuizOutcome, BackupQuizSnapshot};
 

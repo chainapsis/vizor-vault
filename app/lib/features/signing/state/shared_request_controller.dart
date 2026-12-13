@@ -62,7 +62,6 @@ const _responseFailureCodes = {
   'binding_mismatch',
   'mixed_purpose',
   'signing_failed',
-  'pq_transparent_not_owned',
   'camera_permission',
   'network_mismatch',
   'resource_limit',
@@ -73,9 +72,7 @@ const _responseFailureCodes = {
   'orchard_inflow',
   'sapling_new_funds',
   'one_time_address_verification_disabled',
-  'pq_transparent_signing_disabled',
   'consensus_branch_expiry',
-  'expiry_out_of_range',
   'round_continuation_unavailable',
 };
 
@@ -109,8 +106,7 @@ final class _SharedRequestOperation {
   SharedRoundBinding? roundBinding;
   bool retainedOwner = false;
   SharedReviewReady? responseReview;
-  ControllerMessage unconfirmedMessage =
-      SharedRequestController.unconfirmedResponseMessage;
+  bool responseIsVoting = false;
   bool? retainedResponseIsSigningRound;
   ProtectedReadReturn readReturn = ProtectedReadReturn.notAttempted;
   int selectedStateEpoch = 0;
@@ -229,9 +225,6 @@ final class SharedRequestController extends ChangeNotifier {
   static const signingFailedMessage = ControllerMessage(
     ControllerMessageCode.requestSigningFailed,
   );
-  static const quantumStorageNotOwnedMessage = ControllerMessage(
-    ControllerMessageCode.quantumStorageNotOwned,
-  );
   static const resourceLimitMessage = ControllerMessage(
     ControllerMessageCode.requestResourceLimit,
   );
@@ -250,14 +243,8 @@ final class SharedRequestController extends ChangeNotifier {
   static const oneTimeAddressVerificationDisabledMessage = ControllerMessage(
     ControllerMessageCode.oneTimeAddressVerificationDisabled,
   );
-  static const pqTransparentSigningDisabledMessage = ControllerMessage(
-    ControllerMessageCode.pqTransparentSigningDisabled,
-  );
   static const consensusBranchExpiryMessage = ControllerMessage(
     ControllerMessageCode.consensusBranchExpiry,
-  );
-  static const expiryOutOfRangeMessage = ControllerMessage(
-    ControllerMessageCode.expiryOutOfRange,
   );
   static const cameraUnavailableMessage = ControllerMessage(
     ControllerMessageCode.cameraAccessRetry,
@@ -312,7 +299,7 @@ final class SharedRequestController extends ChangeNotifier {
   bool _cleanupFault = false;
   bool _hasUnconfirmedResponse = false;
   Object _unconfirmedAttentionOccurrence = Object();
-  ControllerMessage _unconfirmedMessage = unconfirmedResponseMessage;
+  bool _hasUnconfirmedVotingSignature = false;
   bool _signedResponseExpired = false;
   bool _responseCompletedNormally = false;
   QrPresentationBudget? _retainedResponseBudget;
@@ -388,7 +375,9 @@ final class SharedRequestController extends ChangeNotifier {
       _operation?.cleanup == null &&
       _retainedResponseBudget?.isLive(_now()) == true;
   ControllerMessage get unconfirmedResponseMessageForCurrent =>
-      _unconfirmedMessage;
+      _hasUnconfirmedVotingSignature
+      ? unconfirmedVotingSignatureMessage
+      : unconfirmedResponseMessage;
   CustodyFault? get custodyFault => _custodyFault;
   NativeSupportDiagnostic? get supportDiagnostic => _supportDiagnostic;
   int _biometricPolicyChangeSerial = 0;
@@ -752,7 +741,7 @@ final class SharedRequestController extends ChangeNotifier {
     _responseFailureBoundary = null;
     _responseFailureCode = null;
     _hasUnconfirmedResponse = false;
-    _unconfirmedMessage = unconfirmedResponseMessage;
+    _hasUnconfirmedVotingSignature = false;
     _signedResponseExpired = false;
     _approvalAttempt = 0;
     uniqueFragments = adoption._progress.uniqueFragments;
@@ -861,7 +850,7 @@ final class SharedRequestController extends ChangeNotifier {
     _responseFailureCode = null;
     final generation = ++_generation;
     _hasUnconfirmedResponse = false;
-    _unconfirmedMessage = unconfirmedResponseMessage;
+    _hasUnconfirmedVotingSignature = false;
     _signedResponseExpired = false;
     _approvalAttempt = 0;
     phase = RequestPhase.permission;
@@ -1194,9 +1183,7 @@ final class SharedRequestController extends ChangeNotifier {
             current.capturedLifetime = null;
           }
           current.stagedFinalCandidate = false;
-          if (current.id != response.id) {
-            current.unconfirmedMessage = unconfirmedResponseMessage;
-          }
+          if (current.id != response.id) current.responseIsVoting = false;
           final retainedReview = current.id == response.id
               ? current.responseReview
               : null;
@@ -1251,9 +1238,7 @@ final class SharedRequestController extends ChangeNotifier {
     _retainedResponseTimer?.cancel();
     _review = event;
     current.roundBinding = event.binding;
-    current.unconfirmedMessage = event.review.isVoting
-        ? unconfirmedVotingSignatureMessage
-        : unconfirmedResponseMessage;
+    current.responseIsVoting = event.review.isVoting;
     current.session = null;
     phase = RequestPhase.reviewing;
     _setPhaseBudget(event.lifetime, visibleCountdown: true, deadline: deadline);
@@ -1498,7 +1483,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
     if (completedNormally) {
       _hasUnconfirmedResponse = false;
-      _unconfirmedMessage = unconfirmedResponseMessage;
+      _hasUnconfirmedVotingSignature = false;
       _responseCompletedNormally = true;
     } else {
       _markUnconfirmedResponse(current);
@@ -1794,7 +1779,7 @@ final class SharedRequestController extends ChangeNotifier {
               ..canonicalRound = true
               ..retainedOwner = true
               ..responseReview = current.responseReview
-              ..unconfirmedMessage = current.unconfirmedMessage
+              ..responseIsVoting = current.responseIsVoting
               ..retainedResponseIsSigningRound =
                   current.retainedResponseIsSigningRound)
           : null;
@@ -1848,7 +1833,9 @@ final class SharedRequestController extends ChangeNotifier {
     current?.unconfirmedAttentionIssued = true;
     _hasUnconfirmedResponse = true;
     _responseCompletedNormally = false;
-    if (current != null) _unconfirmedMessage = current.unconfirmedMessage;
+    if (current?.responseIsVoting == true) {
+      _hasUnconfirmedVotingSignature = true;
+    }
   }
 
   void _recordFailure(Object failure) {
@@ -1945,8 +1932,6 @@ final class SharedRequestController extends ChangeNotifier {
     NativeFailure(code: 'binding_mismatch') => bindingMismatchMessage,
     NativeFailure(code: 'mixed_purpose') when !signing => mixedPurposeMessage,
     NativeFailure(code: 'signing_failed') => signingFailedMessage,
-    NativeFailure(code: 'pq_transparent_not_owned') =>
-      quantumStorageNotOwnedMessage,
     NativeFailure(code: 'network_mismatch')
         when !signing &&
             (phase == RequestPhase.scanning ||
@@ -1969,12 +1954,8 @@ final class SharedRequestController extends ChangeNotifier {
       unsupportedAddressMessage,
     NativeFailure(code: 'one_time_address_verification_disabled') =>
       oneTimeAddressVerificationDisabledMessage,
-    NativeFailure(code: 'pq_transparent_signing_disabled') =>
-      pqTransparentSigningDisabledMessage,
     NativeFailure(code: 'consensus_branch_expiry') when !signing =>
       consensusBranchExpiryMessage,
-    NativeFailure(code: 'expiry_out_of_range') when !signing =>
-      expiryOutOfRangeMessage,
     NativeFailure(code: 'round_continuation_unavailable') =>
       const ControllerMessage(
         ControllerMessageCode.roundContinuationUnavailable,
@@ -2107,7 +2088,7 @@ final class SharedRequestController extends ChangeNotifier {
     _retainedResponseTimer = null;
     _retainedResponseBudget = null;
     _hasUnconfirmedResponse = false;
-    _unconfirmedMessage = unconfirmedResponseMessage;
+    _hasUnconfirmedVotingSignature = false;
     _signedResponseExpired = false;
     _responseCompletedNormally = false;
     _review = null;

@@ -92,13 +92,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     action: RefusalAction.settings,
     homeActions: true,
   ),
-  ControllerMessageCode.pqTransparentSigningDisabled => _refusal(
-    ScreenCopy.pqTransparentOffRefusal,
-    ResultTone.warn,
-    detail: ScreenCopy.pqTransparentOffRefusalDetail,
-    action: RefusalAction.settings,
-    homeActions: true,
-  ),
   ControllerMessageCode.requestMalformed => _refusal(
     ScreenCopy.unreadableQrRefusal,
     ResultTone.danger,
@@ -134,11 +127,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ScreenCopy.upgradeExpiryRefusal,
     ResultTone.warn,
     detail: ScreenCopy.upgradeExpiryRefusalDetail,
-  ),
-  ControllerMessageCode.expiryOutOfRange => _refusal(
-    ScreenCopy.expiryOutOfRangeRefusal,
-    ResultTone.warn,
-    detail: ScreenCopy.expiryOutOfRangeRefusalDetail,
   ),
   _ => null,
 };

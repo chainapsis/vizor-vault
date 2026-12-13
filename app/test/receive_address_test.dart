@@ -99,10 +99,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(ScreenCopy.addressCannotBeShown), findsOneWidget);
       expect(find.text(ScreenCopy.showMyAddress), findsNothing);
-      expect(
-        vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
-        findsNothing,
-      );
+      expect(find.text(ScreenCopy.checkAnAddress), findsNothing);
       expect(find.text(ScreenCopy.done), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionPageClose), findsOneWidget);
@@ -197,7 +194,7 @@ void main() {
           findsOneWidget,
         );
         final checkBefore = tester.getRect(
-          vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+          find.text(ScreenCopy.checkAnAddress),
         );
         final doneBefore = tester.getRect(find.text(ScreenCopy.done));
         final displayed = controller.accountDisplay!;
@@ -210,9 +207,7 @@ void main() {
           findsNothing,
         );
         expect(
-          tester.getRect(
-            vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
-          ),
+          tester.getRect(find.text(ScreenCopy.checkAnAddress)),
           checkBefore,
         );
         expect(tester.getRect(find.text(ScreenCopy.done)), doneBefore);
@@ -302,10 +297,10 @@ void main() {
           semantics.dispose();
         }
         final qr = find.byType(QrFramePlayer);
-        expect(tester.widget<QrFramePlayer>(qr).maxSide, 312);
+        expect(tester.widget<QrFramePlayer>(qr).maxSide, 240);
         expect(
           tester.getSize(find.byKey(const ValueKey('qr-plate-square'))).width,
-          scale > 1 ? 200 : inInclusiveRange(200, 312),
+          scale > 1 ? 200 : inInclusiveRange(200, 240),
         );
         final owner = find.text(
           ScreenCopy.shieldedReceiveWallet(controller.homeWalletName),
@@ -342,19 +337,9 @@ void main() {
           ),
           findsNothing,
         );
-        // Check an address sits at the end of the top bar, across from Close.
-        final topBarClose = vaultControl(VaultSemanticIds.actionClose);
         expect(
-          tester
-              .getCenter(vaultControl(VaultSemanticIds.homeCheckReceiveAddress))
-              .dy,
-          tester.getCenter(topBarClose).dy,
-        );
-        expect(
-          tester
-              .getCenter(vaultControl(VaultSemanticIds.homeCheckReceiveAddress))
-              .dx,
-          greaterThan(tester.getCenter(revealed).dx),
+          tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy,
+          lessThan(tester.getTopLeft(find.text(ScreenCopy.done)).dy),
         );
         final close = vaultControl(VaultSemanticIds.actionClose).hitTestable();
         expect(close, findsOneWidget);
@@ -368,7 +353,7 @@ void main() {
           vaultControl(VaultSemanticIds.receiveAddressRotate),
         );
         final checkBefore = tester.getRect(
-          vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+          find.text(ScreenCopy.checkAnAddress),
         );
         final doneBefore = tester.getRect(find.text(ScreenCopy.done));
         final rotateBefore = tester.getRect(rotate);
@@ -380,6 +365,7 @@ void main() {
         Color? labelColor(String label) =>
             tester.widget<Text>(find.text(label)).style?.color;
         final rotateInk = labelColor(ScreenCopy.rotateAddress);
+        final checkInk = labelColor(ScreenCopy.checkAnAddress);
         final scroll = tester
             .state<ScrollableState>(
               find
@@ -402,6 +388,7 @@ void main() {
         expect(tester.getRect(owner), ownerBefore);
         expect(tester.getRect(rotate), rotateBefore);
         expect(labelColor(ScreenCopy.rotateAddress), rotateInk);
+        expect(labelColor(ScreenCopy.checkAnAddress), checkInk);
         for (final action in [
           rotate,
           vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
@@ -414,9 +401,13 @@ void main() {
         await tester.pump();
         expect(controller.stage, AppStage.accountReveal);
         expect(
-          tester.getRect(
-            vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+          tester.getTopLeft(find.text(ScreenCopy.done)).dy,
+          greaterThan(
+            tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy,
           ),
+        );
+        expect(
+          tester.getRect(find.text(ScreenCopy.checkAnAddress)),
           checkBefore,
         );
         expect(tester.getRect(find.text(ScreenCopy.done)), doneBefore);

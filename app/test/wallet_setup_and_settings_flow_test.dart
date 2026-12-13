@@ -56,7 +56,6 @@ void main() {
           },
           'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
           'oneTimeAddressVerificationRead' => {'version': 1, 'enabled': false},
-          'pqTransparentSigningRead' => {'version': 1, 'enabled': false},
           'readScreenLockAdvice' => {'version': 1, 'state': 'set'},
           'appVersion' => {
             'version': 1,

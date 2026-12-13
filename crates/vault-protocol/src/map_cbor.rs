@@ -8,13 +8,10 @@ pub(crate) enum Schema {
     RoundRequest,
     RoundResponse,
     RoundChild,
-    PqRequest,
-    PqResponse,
 }
 impl Schema {
-    /// Schemas that admit only their defined keys, with no information keys.
-    const fn is_closed(self) -> bool {
-        matches!(self, Self::RoundChild | Self::PqRequest | Self::PqResponse)
+    const fn is_child(self) -> bool {
+        matches!(self, Self::RoundChild)
     }
     fn last_key(self) -> u8 {
         match self {
@@ -22,8 +19,6 @@ impl Schema {
             Self::RoundRequest => 10,
             Self::RoundResponse => 11,
             Self::RoundChild => 4,
-            Self::PqRequest => 6,
-            Self::PqResponse => 5,
         }
     }
     fn child(self, key: u8) -> Option<Self> {
@@ -124,16 +119,14 @@ impl<'a> Reader<'a> {
             if key == 0
                 || key >= 64
                 || (key > schema.last_key() && key < 20)
-                // Closed schemas have no information keys.
-                || (key >= 20 && schema.is_closed())
+                // Information keys exist only on top-level message bodies.
+                || (key >= 20 && schema.is_child())
                 || (key == 1
                     && matches!(
                         schema,
                         Schema::Account
                             | Schema::RoundRequest
                             | Schema::RoundResponse
-                            | Schema::PqRequest
-                            | Schema::PqResponse
                     ))
                 || (key == 20
                     && matches!(

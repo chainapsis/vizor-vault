@@ -1,6 +1,4 @@
 use super::*;
-use crate::pq_transparent_api::PqPrepared;
-use vault_protocol::pq_transparent::PqTransparentRequest;
 
 #[derive(Clone, Copy)]
 enum GuardedPhase {
@@ -200,13 +198,7 @@ fn prepare_round(
                 };
                 (
                     ActiveLineage::Continuation(anchor),
-                    Some(
-                        accepted
-                            .accepted
-                            .prefix
-                            .continuation()
-                            .ok_or(VaultNativeStatus::BindingMismatch)?,
-                    ),
+                    Some(Arc::clone(&accepted.accepted.prefix)),
                     accepted.lifetime,
                 )
             }
@@ -240,7 +232,7 @@ fn prepare_round(
     };
     complete_preparation(
         PreparationWork {
-            request: RoundRequest::Round(Box::new(request)),
+            request,
             policy: crate::branch_admission::RoundAdmission::Exact(policy),
             limits,
             request_identity,
@@ -259,7 +251,7 @@ fn prepare_round(
 }
 
 pub(super) struct PreparationWork {
-    pub(super) request: RoundRequest,
+    pub(super) request: SigningRoundRequest,
     pub(super) policy: crate::branch_admission::RoundAdmission,
     pub(super) limits: SigningRoundLimits,
     pub(super) request_identity: RoundRequestIdentity,
@@ -274,42 +266,51 @@ pub(super) struct PreparationWork {
     pub(super) intake_scan: Option<[u8; HANDLE_BYTES]>,
 }
 
-struct ReviewedRequest {
-    prepared: RoundPrepared,
-    review: Arc<RoundReviewData>,
-    binding: RoundOwnerBinding,
-}
-
-/// Checks one request and builds what the user will approve. With `prior` the
-/// request continues that round; without it the request starts an operation.
-fn review_request(
-    identity: &VaultProcessViewingIdentity,
-    request: RoundRequest,
-    policy: crate::branch_admission::RoundAdmission,
-    limits: SigningRoundLimits,
-    prior: Option<Arc<ComputedSigningPrefix>>,
-    request_identity: RoundRequestIdentity,
-) -> Result<ReviewedRequest, VaultNativeStatus> {
-    let request = match request {
-        RoundRequest::Round(request) => *request,
-        RoundRequest::Pq(request) => return review_pq_request(identity, request, request_identity),
-    };
+pub(super) fn complete_preparation(
+    work: PreparationWork,
+    claim: RoundWorkerClaim,
+) -> Result<RoundBegin, VaultNativeStatus> {
+    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Preparing(work.handle), claim);
+    let payload_probe = WorkerPayloadProbe::new();
+    let PreparationWork {
+        request,
+        policy,
+        limits,
+        request_identity,
+        handle,
+        request_retire,
+        terminal_cancel,
+        opened_at,
+        expires_at,
+        lifetime,
+        generation,
+        prior,
+        intake_scan,
+    } = work;
+    let identity = phase_guard.claim().identity();
     let policy = policy.resolve(&request)?;
+
     let prepared = match prior {
         Some(prior) => identity.prepare_signing_round_continuation(policy, request, prior, limits),
         None => identity.prepare_signing_round_zero(policy, request, limits),
     }
-    .map_err(map_prepare)?;
+    .map_err(map_prepare);
+    let prepared = prepared?;
     let projection = prepared
         .response_projection(display::SPEND_RESPONSE_FRAGMENT_BYTES)
         .map_err(map_projection)?;
     let (projected_response_canonical_bytes, projected_response_fragment_count) =
         projected_response_geometry(projection.canonical_bytes(), projection.fragment_count());
-    let geometry = review_geometry(
+    validate_projected_response_geometry(
         projected_response_canonical_bytes,
         projected_response_fragment_count,
-        display::SIGNING_ROUND_RESPONSE_LIMIT,
     )?;
+    let geometry = RoundResponseGeometry {
+        canonical_bytes: projected_response_canonical_bytes,
+        fragment_count: projected_response_fragment_count,
+        max_qr_side: None,
+        qr_payload_bytes: None,
+    };
     let payload = prepared
         .encode_member_review_payload()
         .map_err(map_projection)?;
@@ -357,14 +358,14 @@ fn review_request(
     let review = Arc::new(RoundReviewData {
         payload,
         review_json,
-        binding: RoundReviewBinding::Round(prepared.review().binding()),
+        binding: prepared.review().binding(),
         fee_zat: prepared.review().fee_zat(),
         total_leaving_zat: prepared.review().total_leaving_zat(),
         pools,
         verified_intermediates,
         geometry,
     });
-    let experimental = crate::one_time_policy::POLICY.capture(
+    let one_time = crate::one_time_policy::Claim::capture(
         prepared.member_reviews_with_hashes().any(|(_, review, _)| {
             review.payment().is_some_and(|payment| {
                 payment
@@ -375,104 +376,12 @@ fn review_request(
         }),
     )?;
     let binding = RoundOwnerBinding {
-        experimental,
+        one_time,
         request: request_identity,
         review: review.binding,
         prefix: AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
         final_round: prepared.final_round(),
     };
-    Ok(ReviewedRequest {
-        prepared: RoundPrepared::Round(Box::new(prepared)),
-        review,
-        binding,
-    })
-}
-
-fn review_pq_request(
-    identity: &VaultProcessViewingIdentity,
-    request: PqTransparentRequest,
-    request_identity: RoundRequestIdentity,
-) -> Result<ReviewedRequest, VaultNativeStatus> {
-    let (prepared, experimental) = PqPrepared::new(identity, request)?;
-    let canonical_bytes = prepared.projected_response_bytes()?;
-    let geometry = review_geometry(
-        canonical_bytes,
-        canonical_bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES),
-        display::PQ_TRANSPARENT_RESPONSE_LIMIT,
-    )?;
-    let (review_json, total_leaving_zat) = spend_api::encode_pq_transparent_review_json(
-        prepared.request(),
-        prepared.review(),
-        geometry.canonical_bytes,
-        geometry.fragment_count,
-    )?;
-    let review = Arc::new(RoundReviewData {
-        payload: Zeroizing::default(),
-        review_json,
-        binding: RoundReviewBinding::Pq(prepared.review().hash()),
-        fee_zat: prepared.review().fee(),
-        total_leaving_zat,
-        pools: Vec::new(),
-        verified_intermediates: Vec::new(),
-        geometry,
-    });
-    let binding = RoundOwnerBinding {
-        experimental,
-        request: request_identity,
-        review: review.binding,
-        prefix: AcceptedPrefixDigest::new(*prepared.request().request_digest().as_bytes()),
-        final_round: true,
-    };
-    Ok(ReviewedRequest {
-        prepared: RoundPrepared::Pq(Box::new(prepared)),
-        review,
-        binding,
-    })
-}
-
-/// The response a request will produce, refused here if it could not be shown under the
-/// limit of its kind of round.
-fn review_geometry(
-    canonical_bytes: usize,
-    fragment_count: usize,
-    limit: display::ResponseLimit,
-) -> Result<RoundResponseGeometry, VaultNativeStatus> {
-    validate_projected_response_geometry(canonical_bytes, fragment_count, limit)?;
-    Ok(RoundResponseGeometry {
-        canonical_bytes,
-        fragment_count,
-        max_qr_side: None,
-        qr_payload_bytes: None,
-    })
-}
-
-pub(super) fn complete_preparation(
-    work: PreparationWork,
-    claim: RoundWorkerClaim,
-) -> Result<RoundBegin, VaultNativeStatus> {
-    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Preparing(work.handle), claim);
-    let payload_probe = WorkerPayloadProbe::new();
-    let PreparationWork {
-        request,
-        policy,
-        limits,
-        request_identity,
-        handle,
-        request_retire,
-        terminal_cancel,
-        opened_at,
-        expires_at,
-        lifetime,
-        generation,
-        prior,
-        intake_scan,
-    } = work;
-    let identity = phase_guard.claim().identity();
-    let ReviewedRequest {
-        prepared,
-        review,
-        binding,
-    } = review_request(identity, request, policy, limits, prior, request_identity)?;
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
     let begin_remaining_ms = {
@@ -561,17 +470,106 @@ pub(super) fn complete_staged_preparation(
         return Err(VaultNativeStatus::BindingMismatch);
     }
     let identity = stage_guard.claim().identity();
-    let prior = match classification {
-        RoundRequestClassification::Successor => {
-            Some(prior.ok_or(VaultNativeStatus::BindingMismatch)?)
+    let policy = policy.resolve(&request)?;
+    let prepared = match classification {
+        RoundRequestClassification::Successor => identity.prepare_signing_round_continuation(
+            policy,
+            request,
+            prior.ok_or(VaultNativeStatus::BindingMismatch)?,
+            limits,
+        ),
+        RoundRequestClassification::Replacement => {
+            identity.prepare_signing_round_zero(policy, request, limits)
         }
-        _ => None,
+        _ => unreachable!(),
+    }
+    .map_err(map_prepare)?;
+    let projection = prepared
+        .response_projection(display::SPEND_RESPONSE_FRAGMENT_BYTES)
+        .map_err(map_projection)?;
+    let (projected_response_canonical_bytes, projected_response_fragment_count) =
+        projected_response_geometry(projection.canonical_bytes(), projection.fragment_count());
+    validate_projected_response_geometry(
+        projected_response_canonical_bytes,
+        projected_response_fragment_count,
+    )?;
+    let geometry = RoundResponseGeometry {
+        canonical_bytes: projected_response_canonical_bytes,
+        fragment_count: projected_response_fragment_count,
+        max_qr_side: None,
+        qr_payload_bytes: None,
     };
-    let ReviewedRequest {
-        prepared,
-        review,
-        binding,
-    } = review_request(identity, request, policy, limits, prior, request_identity)?;
+    let payload = prepared
+        .encode_member_review_payload()
+        .map_err(map_projection)?;
+    let projected_prefix_digest = prepared.projected_prefix_digest();
+    let aggregate_review_hash = *prepared.review().binding().as_bytes();
+    #[cfg(test)]
+    pause_before_round_projection_for_test();
+    let review_json = spend_api::encode_round_review_json(
+        spend_api::RoundReviewProjectionFacts {
+            voting: prepared.review().voting_delegation(),
+            operation_id: request_identity.operation_id.as_bytes(),
+            manifest_digest: request_identity.manifest_digest.as_bytes(),
+            round_index: request_identity.round_index,
+            round_count: prepared.round_count(),
+            first_ordinal: request_identity.first_ordinal,
+            end_ordinal: request_identity.end_ordinal,
+            expected_prefix_digest: request_identity
+                .expected_prefix
+                .as_ref()
+                .map(AcceptedPrefixDigest::as_bytes),
+            projected_prefix_digest: &projected_prefix_digest,
+            final_round: prepared.final_round(),
+            review_binding: &aggregate_review_hash,
+            fee_zat: prepared.review().fee_zat(),
+            change_index_unusual: prepared.review().change_index_unusual(),
+            member_change_index_reviews: prepared.review().member_change_index_reviews(),
+            total_leaving_zat: prepared.review().total_leaving_zat(),
+            projected_response_canonical_bytes,
+            projected_response_fragment_count,
+            pools: prepared.review().pools(),
+            verified_intermediates: prepared.review().verified_intermediates(),
+        },
+        prepared.member_reviews_with_hashes(),
+    )?;
+    let mut pools = Vec::new();
+    pools
+        .try_reserve_exact(prepared.review().pools().len())
+        .map_err(|_| VaultNativeStatus::ResourceLimit)?;
+    pools.extend_from_slice(prepared.review().pools());
+    let mut verified_intermediates = Vec::new();
+    verified_intermediates
+        .try_reserve_exact(prepared.review().verified_intermediates().len())
+        .map_err(|_| VaultNativeStatus::ResourceLimit)?;
+    verified_intermediates.extend_from_slice(prepared.review().verified_intermediates());
+    let review = Arc::new(RoundReviewData {
+        payload,
+        review_json,
+        binding: prepared.review().binding(),
+        fee_zat: prepared.review().fee_zat(),
+        total_leaving_zat: prepared.review().total_leaving_zat(),
+        pools,
+        verified_intermediates,
+        geometry,
+    });
+    let one_time = crate::one_time_policy::Claim::capture(
+        prepared.member_reviews_with_hashes().any(|(_, review, _)| {
+            review.payment().is_some_and(|payment| {
+                payment
+                    .inputs
+                    .iter()
+                    .any(|input| input.address_source != vault_core::spend::AddressSource::Standard)
+            })
+        }),
+    )?;
+    let binding = RoundOwnerBinding {
+        one_time,
+        request: request_identity,
+        review: review.binding,
+        prefix: AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
+        final_round: prepared.final_round(),
+    };
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
     let (effective_lifetime, predecessor, retired_accepted) = {
@@ -758,7 +756,7 @@ pub fn review(handle: RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNat
 
 pub fn approve(
     handle: RoundReviewHandle,
-    observed: RoundReviewBinding,
+    observed: SigningRoundReviewBinding,
 ) -> Result<RoundApproveResult, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
@@ -790,7 +788,7 @@ pub fn approve(
         if value.binding.review != observed {
             return Err(VaultNativeStatus::BindingMismatch);
         }
-        value.binding.experimental.check()?;
+        value.binding.one_time.check()?;
         not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation {
             return Err(VaultNativeStatus::ViewingStale);
@@ -831,7 +829,16 @@ pub fn approve(
         )
     };
     let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Approving(reservation), claim);
-    let (operation, lease) = prepared.approve(observed)?;
+    let operation = prepared.approve(observed).map_err(|error| match error {
+        vault_store::native_operation::SigningRoundApprovalError::BindingMismatch => {
+            VaultNativeStatus::BindingMismatch
+        }
+        vault_store::native_operation::SigningRoundApprovalError::EntropyUnavailable => {
+            VaultNativeStatus::Unavailable
+        }
+    });
+    let operation = operation?;
+    let lease = *operation.lease_bytes();
     #[cfg(test)]
     pause_cleanup_once_for_test(&APPROVE_FINAL_FENCE_PAUSE);
     let remaining_ms = {
@@ -867,8 +874,6 @@ pub fn approve(
         }
         let remaining_ms = positive_remaining_ms(marker.4)?;
         let expected_geometry = review.geometry;
-        let mut held = Zeroizing::new([0; HANDLE_BYTES]);
-        lease.copy_into(&mut held);
         round.phase = ActiveRoundPhase::Authorizing(Box::new(RoundAuthorizing {
             handle: marker.0,
             request_retire: marker.1,
@@ -880,17 +885,15 @@ pub fn approve(
             binding: marker.6,
             operation,
             review,
-            lease: held,
+            lease: Zeroizing::new(lease),
             expected_geometry,
         }));
         remaining_ms
     };
     let claim = phase_guard.disarm();
     drop(claim);
-    let mut exported = Zeroizing::new([0; HANDLE_BYTES]);
-    lease.copy_into(&mut exported);
     Ok(RoundApproveResult {
-        lease: RoundLease(exported),
+        lease: RoundLease(Zeroizing::new(lease)),
         lifetime_kind: qr_lifetime::QR_LIFETIME_TIMED,
         remaining_ms,
     })
@@ -1001,7 +1004,7 @@ pub fn finish(
         if *value.lease != *lease.0 {
             return Err(VaultNativeStatus::InvalidLease);
         }
-        value.binding.experimental.check()?;
+        value.binding.one_time.check()?;
         not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation {
             return Err(VaultNativeStatus::ViewingStale);
@@ -1050,11 +1053,43 @@ pub fn finish(
     if !viewing_api::selected_authorization_is_current(authorization)? {
         return Err(VaultNativeStatus::BindingMismatch);
     }
-    let completed = operation.finish(material, lease.as_bytes(), authorization)?;
+    let authorized_identity = authorization.identity_arc();
+    let completed = match authorization.passphrase() {
+        Some(passphrase) => material.finish_signing_round_with_passphrase_authorized(
+            operation,
+            lease.as_bytes(),
+            passphrase,
+            &authorized_identity,
+        ),
+        None => material.finish_signing_round_authorized(
+            operation,
+            lease.as_bytes(),
+            &authorized_identity,
+        ),
+    }
+    .map_err(|error| match error {
+        vault_store::native_vault::VaultSigningRoundFinishError::Material(_) => {
+            VaultNativeStatus::SigningFailed
+        }
+        vault_store::native_vault::VaultSigningRoundFinishError::Round(error) => map_finish(error),
+    })?;
+    #[cfg(test)]
+    let completed = match COMPLETED_RESPONSE_OVERRIDE.with(|value| value.take()) {
+        Some(response) => completed
+            .replace_response_for_test(response)
+            .map_err(|_| VaultNativeStatus::ResponseLimit)?,
+        None => completed,
+    };
+    let canonical = completed
+        .response()
+        .encode_sensitive()
+        .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+    if canonical.as_slice() != completed.canonical_response() {
+        return Err(VaultNativeStatus::ResponseLimit);
+    }
+    drop(canonical);
     let geometry = map_geometry(
-        completed
-            .response
-            .geometry()
+        display::signing_round_response_geometry(completed.response())
             .map_err(|_| VaultNativeStatus::ResponseLimit)?,
     );
     if geometry.canonical_bytes != marker.6.canonical_bytes
@@ -1062,9 +1097,9 @@ pub fn finish(
     {
         return Err(VaultNativeStatus::ResponseLimit);
     }
-    let metadata = completed
-        .response
-        .metadata(display::SigningRoundResponseGeometry {
+    let metadata = display::signing_round_response_display(
+        completed.response(),
+        display::SigningRoundResponseGeometry {
             canonical_bytes: geometry.canonical_bytes,
             fragment_count: geometry.fragment_count,
             max_side: geometry
@@ -1073,15 +1108,17 @@ pub fn finish(
             qr_payload_bytes: geometry
                 .qr_payload_bytes
                 .ok_or(VaultNativeStatus::ResponseLimit)?,
-        })
-        .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+        },
+    )
+    .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+    let (response, prefix) = completed.into_publication_parts();
     let response = Arc::new(RoundResponsePayload {
-        response: completed.response,
+        response,
         metadata,
         geometry,
     });
     let accepted = Arc::new(AcceptedLogicalPrefix {
-        prefix: Arc::new(completed.prefix),
+        prefix: Arc::new(prefix),
         binding: marker.5,
     });
     #[cfg(test)]
@@ -1091,7 +1128,7 @@ pub fn finish(
         if !authorization.is_current(&viewing) || viewing.generation != marker.4 {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        marker.5.experimental.check()?;
+        marker.5.one_time.check()?;
         not_expired(marker.3)?;
         let selected_identity = authorization.identity_arc();
         let mut session = OWNER

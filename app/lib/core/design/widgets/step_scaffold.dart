@@ -16,7 +16,6 @@ import 'balanced_text.dart';
 import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
-import 'vault_icon.dart';
 import 'vault_toast.dart';
 import 'keyboard_inset_motion.dart';
 import 'keyboard_dismiss_dock.dart';
@@ -54,7 +53,6 @@ class StepScaffold extends StatelessWidget {
     this.handlesSystemBack = true,
     this.navigationControl,
     this.navigationAtEnd = false,
-    this.trailing,
     this.bodyTopOverlap = 0,
   }) : assert(!close || onClose != null);
 
@@ -114,10 +112,6 @@ class StepScaffold extends StatelessWidget {
   /// Presentation only; the caller retains the same action and semantics.
   final Widget? navigationControl;
   final bool navigationAtEnd;
-
-  /// One page action in the top bar's end slot, such as a [HeaderIconButton].
-  /// Ignored when the navigation control sits at the end.
-  final Widget? trailing;
 
   /// A custom body may reuse empty top-bar space while the keyboard moves.
   final double bodyTopOverlap;
@@ -323,7 +317,6 @@ class StepScaffold extends StatelessWidget {
                                       backFenced: backFenced,
                                       navigationControl: navigationControl,
                                       navigationAtEnd: navigationAtEnd,
-                                      trailing: trailing,
                                     ),
                                   ),
                                 ),
@@ -440,7 +433,6 @@ class _TopBar extends StatelessWidget {
     this.title,
     this.navigationControl,
     this.navigationAtEnd = false,
-    this.trailing,
   });
 
   final bool showBack;
@@ -453,7 +445,6 @@ class _TopBar extends StatelessWidget {
   final double height;
   final Widget? navigationControl;
   final bool navigationAtEnd;
-  final Widget? trailing;
 
   static double heightFor(BuildContext context, String? title) {
     if (title == null) return 52;
@@ -517,7 +508,7 @@ class _TopBar extends StatelessWidget {
                       ),
               ),
             ),
-            SizedBox(width: 48, child: navigationAtEnd ? control : trailing),
+            SizedBox(width: 48, child: navigationAtEnd ? control : null),
           ],
         ),
       ),
@@ -595,51 +586,6 @@ class CloseButtonRound extends StatelessWidget {
           VaultIcons.close,
           size: 20,
           color: enabled ? c.ink : c.inkSecondary,
-        ),
-      ),
-    );
-  }
-}
-
-/// A round top-bar action that matches [CloseButtonRound].
-class HeaderIconButton extends StatelessWidget {
-  const HeaderIconButton({
-    super.key,
-    required this.glyph,
-    required this.semanticLabel,
-    required this.onPressed,
-    this.identifier,
-  });
-
-  final VaultGlyph glyph;
-  final String semanticLabel;
-  final VoidCallback? onPressed;
-  final String? identifier;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final enabled = onPressed != null;
-    return Pressable(
-      identifier: identifier,
-      semanticLabel: semanticLabel,
-      scale: 0.92,
-      onPressed: onPressed,
-      builder: (context, pressed) => SizedBox.square(
-        dimension: 48,
-        child: Center(
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: _roundButton(c, pressed: pressed, enabled: enabled),
-            child: Center(
-              child: VaultIcon(
-                glyph,
-                size: 20,
-                color: enabled ? c.ink : c.inkSecondary,
-              ),
-            ),
-          ),
         ),
       ),
     );

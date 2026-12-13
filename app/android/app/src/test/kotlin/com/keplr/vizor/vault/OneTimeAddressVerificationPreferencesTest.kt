@@ -13,37 +13,36 @@ import org.junit.rules.TemporaryFolder
 
 class OneTimeAddressVerificationPreferencesTest {
     @get:Rule val temporary = TemporaryFolder()
-    private val preference = ExperimentalPreference.ONE_TIME_ADDRESS_VERIFICATION
 
     private fun path(): Path = temporary.root.toPath().resolve("presentation")
     private fun store(): AndroidVaultPresentationStore = AndroidVaultPresentationStore(path())
 
     @Test fun missingPreferenceDefaultsOff() {
         val store = store()
-        assertFalse(store.readExperimental(preference))
-        assertStorageFailure { store.writeExperimental(preference, true) }
-        assertStorageFailure { store.commitExperimentalMutation(preference) }
+        assertFalse(store.readOneTimeAddressVerification())
+        assertStorageFailure { store.writeOneTimeAddressVerification(true) }
+        assertStorageFailure { store.commitOneTimeAddressVerificationMutation() }
         assertFalse(Files.exists(path()))
     }
 
     @Test fun trueAndFalsePersistAcrossFreshStoreInstances() {
         val initial = store()
-        initial.beginExperimentalMutation(preference)
-        assertTrue(initial.writeExperimental(preference, true))
+        initial.beginOneTimeAddressVerificationMutation()
+        assertTrue(initial.writeOneTimeAddressVerification(true))
         assertEquals(
             PresentationCommitDurability.CONFIRMED,
-            initial.commitExperimentalMutation(preference),
+            initial.commitOneTimeAddressVerificationMutation(),
         )
-        assertTrue(store().readExperimental(preference))
+        assertTrue(store().readOneTimeAddressVerification())
 
         val disabling = store()
-        disabling.beginExperimentalMutation(preference)
-        assertFalse(disabling.writeExperimental(preference, false))
+        disabling.beginOneTimeAddressVerificationMutation()
+        assertFalse(disabling.writeOneTimeAddressVerification(false))
         assertEquals(
             PresentationCommitDurability.CONFIRMED,
-            disabling.commitExperimentalMutation(preference),
+            disabling.commitOneTimeAddressVerificationMutation(),
         )
-        assertFalse(store().readExperimental(preference))
+        assertFalse(store().readOneTimeAddressVerification())
         assertArrayEquals(
             "VZOTAV1\u0000".encodeToByteArray(),
             Files.readAllBytes(path().resolve("one-time-address-verification")),
@@ -62,7 +61,7 @@ class OneTimeAddressVerificationPreferencesTest {
             "VZOTAV1\u0001extra".encodeToByteArray(),
         )) {
             Files.write(record, bytes)
-            assertStorageFailure { store().readExperimental(preference) }
+            assertStorageFailure { store().readOneTimeAddressVerification() }
             assertFalse(readForAdmission(store()))
         }
     }
@@ -73,119 +72,119 @@ class OneTimeAddressVerificationPreferencesTest {
         val outside = temporary.root.toPath().resolve("outside")
         Files.write(outside, "VZOTAV1\u0001".encodeToByteArray())
         Files.createSymbolicLink(record, outside)
-        assertStorageFailure { store().readExperimental(preference) }
-        store().beginExperimentalMutation(preference)
-        assertStorageFailure { store().writeExperimental(preference, false) }
+        assertStorageFailure { store().readOneTimeAddressVerification() }
+        store().beginOneTimeAddressVerificationMutation()
+        assertStorageFailure { store().writeOneTimeAddressVerification(false) }
         assertArrayEquals("VZOTAV1\u0001".encodeToByteArray(), Files.readAllBytes(outside))
         assertFalse(readForAdmission(store()))
 
         Files.delete(path().resolve("one-time-address-verification.pending"))
         Files.delete(record)
         Files.createDirectory(record)
-        assertStorageFailure { store().readExperimental(preference) }
-        store().beginExperimentalMutation(preference)
-        assertStorageFailure { store().writeExperimental(preference, true) }
+        assertStorageFailure { store().readOneTimeAddressVerification() }
+        store().beginOneTimeAddressVerificationMutation()
+        assertStorageFailure { store().writeOneTimeAddressVerification(true) }
         assertFalse(readForAdmission(store()))
 
         val blockedRoot = temporary.root.toPath().resolve("blocked-presentation")
         Files.write(blockedRoot, byteArrayOf(1))
         val blocked = AndroidVaultPresentationStore(blockedRoot)
-        assertStorageFailure { blocked.readExperimental(preference) }
-        assertStorageFailure { blocked.beginExperimentalMutation(preference) }
-        assertStorageFailure { blocked.writeExperimental(preference, true) }
+        assertStorageFailure { blocked.readOneTimeAddressVerification() }
+        assertStorageFailure { blocked.beginOneTimeAddressVerificationMutation() }
+        assertStorageFailure { blocked.writeOneTimeAddressVerification(true) }
         assertFalse(readForAdmission(blocked))
     }
 
     @Test fun pendingMutationAlwaysMakesColdReadsFailClosedOff() {
         val store = store()
-        store.beginExperimentalMutation(preference)
-        assertTrue(store.writeExperimental(preference, true))
-        assertStorageFailure { store.readExperimental(preference) }
+        store.beginOneTimeAddressVerificationMutation()
+        assertTrue(store.writeOneTimeAddressVerification(true))
+        assertStorageFailure { store.readOneTimeAddressVerification() }
         assertFalse(readForAdmission(store()))
         assertFalse(readForAdmission(this.store()))
 
         // A user-initiated retry may replace the pending transaction.
-        store.beginExperimentalMutation(preference)
-        assertFalse(store.writeExperimental(preference, false))
+        store.beginOneTimeAddressVerificationMutation()
+        assertFalse(store.writeOneTimeAddressVerification(false))
         assertEquals(
             PresentationCommitDurability.CONFIRMED,
-            store.commitExperimentalMutation(preference),
+            store.commitOneTimeAddressVerificationMutation(),
         )
-        assertFalse(this.store().readExperimental(preference))
+        assertFalse(this.store().readOneTimeAddressVerification())
     }
 
     @Test fun valueSyncFailureAndFailedRollbackKeepColdReadsOff() {
         store().run {
-            beginExperimentalMutation(preference)
-            writeExperimental(preference, false)
-            commitExperimentalMutation(preference)
+            beginOneTimeAddressVerificationMutation()
+            writeOneTimeAddressVerification(false)
+            commitOneTimeAddressVerificationMutation()
         }
-        var fault: ExperimentalPreferenceFaultPoint? =
-            ExperimentalPreferenceFaultPoint.BEFORE_VALUE_DIRECTORY_SYNC
-        val failing = AndroidVaultPresentationStore(path(), experimentalFault = {
+        var fault: OneTimeAddressVerificationStoreFaultPoint? =
+            OneTimeAddressVerificationStoreFaultPoint.BEFORE_VALUE_DIRECTORY_SYNC
+        val failing = AndroidVaultPresentationStore(path(), oneTimeAddressVerificationFault = {
             if (it == fault) error("controlled $it")
         })
-        failing.beginExperimentalMutation(preference)
-        assertStorageFailure { failing.writeExperimental(preference, true) }
+        failing.beginOneTimeAddressVerificationMutation()
+        assertStorageFailure { failing.writeOneTimeAddressVerification(true) }
 
-        fault = ExperimentalPreferenceFaultPoint.BEFORE_VALUE_RENAME
-        assertStorageFailure { failing.writeExperimental(preference, false) }
+        fault = OneTimeAddressVerificationStoreFaultPoint.BEFORE_VALUE_RENAME
+        assertStorageFailure { failing.writeOneTimeAddressVerification(false) }
         assertFalse(readForAdmission(failing))
         assertFalse(readForAdmission(store()))
     }
 
     @Test fun pendingWriteFailureAndNativePublicationFailureRemainOffUntilExplicitRetry() {
-        var fault: ExperimentalPreferenceFaultPoint? =
-            ExperimentalPreferenceFaultPoint.BEFORE_PENDING_DIRECTORY_SYNC
-        val failing = AndroidVaultPresentationStore(path(), experimentalFault = {
+        var fault: OneTimeAddressVerificationStoreFaultPoint? =
+            OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_DIRECTORY_SYNC
+        val failing = AndroidVaultPresentationStore(path(), oneTimeAddressVerificationFault = {
             if (it == fault) error("controlled $it")
         })
-        assertStorageFailure { failing.beginExperimentalMutation(preference) }
+        assertStorageFailure { failing.beginOneTimeAddressVerificationMutation() }
         assertFalse(readForAdmission(store()))
 
         fault = null
-        failing.beginExperimentalMutation(preference)
-        failing.writeExperimental(preference, true)
+        failing.beginOneTimeAddressVerificationMutation()
+        failing.writeOneTimeAddressVerification(true)
         // Simulate requested native policy publication failing before commit.
         assertFalse(readForAdmission(store()))
 
-        failing.beginExperimentalMutation(preference)
-        failing.writeExperimental(preference, false)
+        failing.beginOneTimeAddressVerificationMutation()
+        failing.writeOneTimeAddressVerification(false)
         assertEquals(
             PresentationCommitDurability.CONFIRMED,
-            failing.commitExperimentalMutation(preference),
+            failing.commitOneTimeAddressVerificationMutation(),
         )
-        assertFalse(store().readExperimental(preference))
+        assertFalse(store().readOneTimeAddressVerification())
     }
 
     @Test fun pendingUnlinkFailureIsUncommittedButPostUnlinkFailureIsUncertain() {
         for (point in listOf(
-            ExperimentalPreferenceFaultPoint.BEFORE_PENDING_UNLINK,
-            ExperimentalPreferenceFaultPoint.AFTER_PENDING_UNLINK,
-            ExperimentalPreferenceFaultPoint.BEFORE_COMMIT_DIRECTORY_SYNC,
+            OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_UNLINK,
+            OneTimeAddressVerificationStoreFaultPoint.AFTER_PENDING_UNLINK,
+            OneTimeAddressVerificationStoreFaultPoint.BEFORE_COMMIT_DIRECTORY_SYNC,
         )) {
             val directory = temporary.newFolder().toPath().resolve("presentation")
             var fault = true
             val failing = AndroidVaultPresentationStore(
                 directory,
-                experimentalFault = {
+                oneTimeAddressVerificationFault = {
                     if (fault && it == point) error("controlled $it")
                 },
             )
-            failing.beginExperimentalMutation(preference)
-            failing.writeExperimental(preference, true)
+            failing.beginOneTimeAddressVerificationMutation()
+            failing.writeOneTimeAddressVerification(true)
 
-            if (point == ExperimentalPreferenceFaultPoint.BEFORE_PENDING_UNLINK) {
-                assertStorageFailure { failing.commitExperimentalMutation(preference) }
+            if (point == OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_UNLINK) {
+                assertStorageFailure { failing.commitOneTimeAddressVerificationMutation() }
                 assertTrue(Files.exists(directory.resolve("one-time-address-verification.pending")))
                 assertFalse(readForAdmission(AndroidVaultPresentationStore(directory)))
             } else {
                 assertEquals(
                     PresentationCommitDurability.UNCERTAIN,
-                    failing.commitExperimentalMutation(preference),
+                    failing.commitOneTimeAddressVerificationMutation(),
                 )
                 assertFalse(Files.exists(directory.resolve("one-time-address-verification.pending")))
-                assertTrue(AndroidVaultPresentationStore(directory).readExperimental(preference))
+                assertTrue(AndroidVaultPresentationStore(directory).readOneTimeAddressVerification())
             }
             fault = false
         }
@@ -201,29 +200,29 @@ class OneTimeAddressVerificationPreferencesTest {
             "auto-lock.v1",
         ).associateWith { Files.readAllBytes(path().resolve(it)) }
 
-        initial.beginExperimentalMutation(preference)
-        assertTrue(initial.writeExperimental(preference, true))
+        initial.beginOneTimeAddressVerificationMutation()
+        assertTrue(initial.writeOneTimeAddressVerification(true))
         assertEquals(
             PresentationCommitDurability.CONFIRMED,
-            initial.commitExperimentalMutation(preference),
+            initial.commitOneTimeAddressVerificationMutation(),
         )
-        initial.beginExperimentalMutation(preference)
-        assertFalse(initial.writeExperimental(preference, false))
+        initial.beginOneTimeAddressVerificationMutation()
+        assertFalse(initial.writeOneTimeAddressVerification(false))
         assertEquals(
             PresentationCommitDurability.CONFIRMED,
-            initial.commitExperimentalMutation(preference),
+            initial.commitOneTimeAddressVerificationMutation(),
         )
 
         unrelated.forEach { (name, bytes) ->
             assertArrayEquals(bytes, Files.readAllBytes(path().resolve(name)))
         }
         val reopened = store()
-        assertFalse(reopened.readExperimental(preference))
+        assertFalse(reopened.readOneTimeAddressVerification())
         assertArrayEquals(byteArrayOf(1, 2, 3), Files.readAllBytes(sentinel))
     }
 
     private fun readForAdmission(store: AndroidVaultPresentationStore): Boolean = try {
-        store.readExperimental(preference)
+        store.readOneTimeAddressVerification()
     } catch (_: VaultPresentationStorageException) {
         false
     }

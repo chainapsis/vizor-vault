@@ -55,9 +55,7 @@ enum IOSSigningRoundRequest {
           let index = source["index"] as? NSNumber,
           CFGetTypeID(index) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: index.objCType)),
-          // The response's slot schedule bounds the index where the display is known; here
-          // it only has to be a slot index that Rust receives.
-          index.int64Value >= 0, index.int64Value <= Int64(UInt32.max)
+          index.int64Value >= 0, index.int64Value < Int64(32 + 64 + 128 + 32)
     else { return nil }
     return (id, displayId, index.intValue)
   }
@@ -230,11 +228,9 @@ final class IOSSharedSpendFrame {
 }
 
 enum IOSSigningRoundLimits {
-  static let maximumFrames = 40
+  static let maximumFrames = 32
   static let maximumMembers = 40
   static let maximumSide = 117
-  /// Unique fragments that one receiver admits, which every frame of a response display fits.
-  static let responseUniqueFragments = 256
 }
 
 /// Native lifecycle owner for one schema-2 transaction. Protected reads are
@@ -546,31 +542,15 @@ final class IOSSigningRoundMetadata {
       return counts
     }
 
-    /// Slots after the cycles where the primary playback continues: one primary frame in every
-    /// max(2, round(frameCount / 7)), with repair frames between them, up to the unique
-    /// fragments that the cycles leave. The native display defines the same tail.
-    var repairFrameCount: Int {
-      let budget = IOSSigningRoundLimits.responseUniqueFragments - frameCount
-        - coarserFrameCounts.reduce(0, +)
-      guard frameCount > 1, budget > 0 else { return 0 }
-      let interval = max(2, (2 * frameCount + 7) / 14)
-      return budget / (interval - 1) * interval
-    }
-
     func countForSlot(_ index: Int) -> Int? {
       guard index >= 0 else { return nil }
       var position = index
-      for count in [frameCount] + coarserFrameCounts {
+      // Repair frames for the first cycle come last.
+      for count in [frameCount] + coarserFrameCounts + [frameCount] {
         if position < count { return count }
         position -= count
       }
-      return position < repairFrameCount ? frameCount : nil
-    }
-
-    /// Whether a slot shows the primary density, whose side the metadata bounds.
-    func isPrimarySlot(_ index: Int) -> Bool {
-      let repair = index - frameCount - coarserFrameCounts.reduce(0, +)
-      return (0..<frameCount).contains(index) || (0..<repairFrameCount).contains(repair)
+      return nil
     }
 
   }
@@ -674,7 +654,7 @@ final class IOSSigningRoundFrameBuffer {
       default: return .failure(IOSVaultFailure.requestRefusal(result.status) ?? .native)
       }
     }
-    let maximumSide = metadata.isPrimarySlot(index) ? metadata.maxSide : IOSSigningRoundLimits.maximumSide
+    let maximumSide = index < metadata.frameCount ? metadata.maxSide : IOSSigningRoundLimits.maximumSide
     guard let count = metadata.countForSlot(index),
       result.index == index, result.frame_count == count,
       (21...maximumSide).contains(Int(result.side)), result.side % 4 == 1,
@@ -1196,7 +1176,7 @@ final class IOSSigningRoundCoordinator {
         case 5: failure = .expired
         case 9: failure = .storage
         case 11: failure = .networkMismatch
-        case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30, 31, 32:
+        case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
             Self.zero(native.response.display) && Self.zero(native.response.acknowledgement) &&
@@ -1879,10 +1859,7 @@ final class IOSSigningRoundCoordinator {
     case .roundContinuationUnavailable: return "round_continuation_unavailable"
     case .networkMismatch: return "network_mismatch"
     case .consensusBranchExpiry: return "consensus_branch_expiry"
-    case .expiryOutOfRange: return "expiry_out_of_range"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
-    case .pqTransparentSigningDisabled: return "pq_transparent_signing_disabled"
-    case .pqTransparentNotOwned: return "pq_transparent_not_owned"
     default: return "native"
     }
   }

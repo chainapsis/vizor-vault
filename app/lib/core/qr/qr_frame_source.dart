@@ -7,14 +7,11 @@ import 'qr_frame.dart';
 abstract class QrFrameSource {
   int get frameCount;
 
-  /// Frames that automatic playback shows after the first [frameCount] before
-  /// it starts again. A scanner can use them in place of frames that it missed.
-  int get repairFrameCount;
+  /// Whether each frame has a repair frame, which a scanner can use in place of
+  /// one that it missed.
+  bool get hasRepairFrames;
 
   bool get isClosed;
 
-  /// Loads the frame at a playback [position]. Below [frameCount] it is the
-  /// part that its label names; after it, up to [repairFrameCount] more
-  /// continue automatic playback.
-  Future<QrFrame> load(int position);
+  Future<QrFrame> load(int index, {bool repair = false});
 }

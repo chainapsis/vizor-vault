@@ -97,8 +97,6 @@ internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (cod
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
-    VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED -> "pq_transparent_signing_disabled"
-    VaultFailureCode.PQ_TRANSPARENT_SIGNING_SETTING_UNAVAILABLE -> "pq_transparent_signing_setting_unavailable"
     VaultFailureCode.UNSUPPORTED_REQUEST -> "vault_unsupported_request"
     VaultFailureCode.UNSUPPORTED_VERSION -> "vault_unsupported_version"
     else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
@@ -337,32 +335,20 @@ open class MainActivity : FlutterActivity() {
         autoLockOwner?.lockImmediately() ?: lockWalletForLifecycle()
     }
     private val oneTimeVerification by lazy {
-        experimentalSettings(ExperimentalPreference.ONE_TIME_ADDRESS_VERIFICATION,
-            VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
-            oneTimeVerificationProcessState, NativeBridge::oneTimeAddressVerificationPolicySet)
-    }
-    // Post-quantum scans, reviews and signing, and the Quantum-Safe address and account QR, admit on this policy.
-    private val pqTransparentSigning by lazy {
-        experimentalSettings(ExperimentalPreference.PQ_TRANSPARENT_SIGNING,
-            VaultFailureCode.PQ_TRANSPARENT_SIGNING_SETTING_UNAVAILABLE,
-            pqTransparentSigningProcessState, NativeBridge::pqTransparentSigningPolicySet)
-    }
-    private fun experimentalSettings(preference: ExperimentalPreference, unavailableCode: VaultFailureCode,
-                                     state: ExperimentalSettings.State, nativeSet: (Int) -> Int): ExperimentalSettings =
-        ExperimentalSettings(
-            object : ExperimentalPreferenceStore {
-                override fun read() = presentationStore.readExperimental(preference)
-                override fun begin() = presentationStore.beginExperimentalMutation(preference)
-                override fun write(enabled: Boolean) = presentationStore.writeExperimental(preference, enabled)
-                override fun commit() = presentationStore.commitExperimentalMutation(preference)
+        OneTimeAddressVerificationSettings(
+            object : OneTimeAddressVerificationPreferenceStore {
+                override fun read() = presentationStore.readOneTimeAddressVerification()
+                override fun begin() = presentationStore.beginOneTimeAddressVerificationMutation()
+                override fun write(enabled: Boolean) = presentationStore.writeOneTimeAddressVerification(enabled)
+                override fun commit() = presentationStore.commitOneTimeAddressVerificationMutation()
             },
             rustAdmission,
             { isForeground && !custodyFault && !custodyBusy && nativeScope == null &&
                 !cameraAdmissions.hasOwner && sharedDisplayId == null },
-            unavailableCode,
-            state,
-            nativeSet,
+            state = oneTimeVerificationProcessState,
+            nativeSet = NativeBridge::oneTimeAddressVerificationPolicySet,
         )
+    }
 
     private var screenOffReceiverRegistered = false
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -2336,7 +2322,6 @@ open class MainActivity : FlutterActivity() {
         keyboardFrame?.dispose()
         keyboardFrame = KeyboardFrame(this, flutterEngine.dartExecutor.binaryMessenger)
         oneTimeVerification.bootstrap()
-        pqTransparentSigning.bootstrap()
         MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, registry::transportFailed), CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { incoming, originalResult ->
@@ -2417,10 +2402,9 @@ open class MainActivity : FlutterActivity() {
                     }
                     return@setMethodCallHandler
                 }
-                if (handleExperimentalSettingCall(call, result)) return@setMethodCallHandler
-                if (!experimentalSettingsAdmitStart(oneTimeVerification, pqTransparentSigning) &&
-                    (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress",
-                        "revealQuantumSafeAddress", "revealQuantumSafeAccount"))) {
+                if (handleOneTimeVerificationCall(call, result)) return@setMethodCallHandler
+                if (!oneTimeVerification.bootstrap() &&
+                    (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress"))) {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }
@@ -2584,24 +2568,15 @@ open class MainActivity : FlutterActivity() {
                         }
                         result.error("invalid_argument", "Invalid response frame.", null)
                     }
-                    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount" -> {
+                    "revealAccount", "revealReceiveAddress" -> {
                         val id = AccountReveal.parse(call.arguments)
                         when {
                             id == null -> result.error("invalid_argument", "Invalid account reveal.", null)
                             !isForeground -> result.error("vault_inactive", "Account reveal is unavailable now.", null)
                             custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
                             custodyBusy -> result.error("vault_busy", "Account reveal is unavailable now.", null)
-                            else -> revealAccount(id, result) { completion ->
-                                when (call.method) {
-                                    "revealAccount" ->
-                                        nativeVault.exportAccount(id, AndroidAccountExportKind.ACCOUNT, completion)
-                                    "revealReceiveAddress" ->
-                                        nativeVault.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS, completion)
-                                    // Same owner, id, lifetime and concealment; a fresh protected read.
-                                    "revealQuantumSafeAddress" -> nativeVault.revealPqReceiveAddress(id, completion)
-                                    else -> nativeVault.revealPqAccountQr(id, completion)
-                                }
-                            }
+                            else -> revealAccount(id, if (call.method == "revealAccount") AndroidAccountExportKind.ACCOUNT
+                                else AndroidAccountExportKind.RECEIVE_ADDRESS, result)
                         }
                     }
                     "cancelAccountReveal" -> {
@@ -2988,11 +2963,7 @@ open class MainActivity : FlutterActivity() {
         return if (obscured) false else super.dispatchTouchEvent(event)
     }
 
-    private fun revealAccount(
-        id: String,
-        result: MethodChannel.Result,
-        export: ((Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit) -> Unit,
-    ) {
+    private fun revealAccount(id: String, kind: AndroidAccountExportKind, result: MethodChannel.Result) {
         val scope = try { reserveScope(ScopeKind.ACCOUNT, id) }
             catch (error: Exception) {
                 result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Account reveal is unavailable now.", null)
@@ -3033,7 +3004,7 @@ open class MainActivity : FlutterActivity() {
             observation.close()
             if (accountRevealId == id) accountRevealId = null
             finishScope(scope, code != VaultFailureCode.STORAGE && !nativeVault.hasCleanupFault) {
-                result.error(vaultChannelCode(code), "Account reveal did not complete.", null)
+                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Account reveal did not complete.", null)
             }
         }
         val admitted = runCatching { rustAdmission.transition {
@@ -3048,10 +3019,10 @@ open class MainActivity : FlutterActivity() {
             failed(VaultFailureCode.CANCELLED)
             return
         }
-        export { completion ->
+        nativeVault.exportAccount(id, kind) { completion ->
             val failure = completion.exceptionOrNull()
-            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@export }
-            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@export }
+            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportAccount }
+            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportAccount }
             val accepted = completion.getOrThrow()
             val lifetime = accepted.second
             val display = runCatching {
@@ -3063,7 +3034,7 @@ open class MainActivity : FlutterActivity() {
             }
             if (display.isFailure) {
                 nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }
-                return@export
+                return@exportAccount
             }
             publishAccountDisplayAfterRetirement(
                 nativeDisplay = display.getOrThrow(),
@@ -3281,16 +3252,10 @@ open class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun experimentalSettingFor(method: String): ExperimentalSettings? = when (method) {
-        "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet" -> oneTimeVerification
-        "pqTransparentSigningRead", "pqTransparentSigningSet" -> pqTransparentSigning
-        else -> null
-    }
-
-    private fun handleExperimentalSettingCall(call: MethodCall, result: MethodChannel.Result): Boolean {
-        val settings = experimentalSettingFor(call.method) ?: return false
+    private fun handleOneTimeVerificationCall(call: MethodCall, result: MethodChannel.Result): Boolean {
+        if (call.method !in setOf("oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet")) return false
         val fields = call.arguments as? Map<*, *>
-        val read = call.method.endsWith("Read")
+        val read = call.method == "oneTimeAddressVerificationRead"
         if (fields == null || fields["version"] !is Int || fields["version"] != 1 ||
             fields.keys != (if (read) setOf("version") else setOf("version", "enabled")) ||
             (!read && fields["enabled"] !is Boolean)) {
@@ -3298,8 +3263,8 @@ open class MainActivity : FlutterActivity() {
             return true
         }
         try {
-            val enabled = if (read) settings.read()
-                else settings.set(fields["enabled"] as Boolean)
+            val enabled = if (read) oneTimeVerification.read()
+                else oneTimeVerification.set(fields["enabled"] as Boolean)
             result.success(mapOf("version" to 1, "enabled" to enabled))
         } catch (failure: VaultFailure) {
             result.error(vaultChannelCode(failure.code), "Check the experimental setting before trying again.", null)
@@ -3797,8 +3762,6 @@ open class MainActivity : FlutterActivity() {
         runCatching { oneTimeVerification.read() }.getOrNull()
     internal fun securityLogAutoLockDelay(): Int? =
         runCatching { AndroidAutoLock.read(presentationStore) }.getOrNull()
-    internal fun securityLogExperimentalSetting(method: String): Boolean? =
-        runCatching { experimentalSettingFor(method)?.read() }.getOrNull()
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
 
@@ -4294,8 +4257,7 @@ open class MainActivity : FlutterActivity() {
 
     private companion object {
         const val CLEARED_FAILURE_RETRIES = 20
-        val oneTimeVerificationProcessState = ExperimentalSettings.State()
-        val pqTransparentSigningProcessState = ExperimentalSettings.State()
+        val oneTimeVerificationProcessState = OneTimeAddressVerificationSettings.State()
         const val CHANNEL_NAME = "com.keplr.vizor.vault/native"
         const val CAMERA_CHANNEL_NAME = "com.keplr.vizor.vault/camera"
         const val CAMERA_VIEW_TYPE = "com.keplr.vizor.vault/qr-camera"

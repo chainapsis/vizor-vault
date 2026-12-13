@@ -27,8 +27,6 @@ pub(crate) fn failure(error: vault_core::Error) -> VaultNativeStatus {
             VaultNativeStatus::ResourceLimit
         }
         vault_core::Error::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
-        vault_core::Error::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
-        vault_core::Error::UnsupportedPcztEncoding => VaultNativeStatus::UnsupportedVersion,
         _ => VaultNativeStatus::InvalidInput,
     }
 }

@@ -1,18 +1,17 @@
 package com.keplr.vizor.vault
 
-internal interface ExperimentalPreferenceStore {
+internal interface OneTimeAddressVerificationPreferenceStore {
     fun read(): Boolean
     fun begin()
     fun write(enabled: Boolean): Boolean
     fun commit(): PresentationCommitDurability
 }
 
-/** One experimental ON/OFF setting. No custody access: serialize preference publication with native admission. */
-internal class ExperimentalSettings(
-    private val store: ExperimentalPreferenceStore,
+/** No custody access: serialize preference publication with native admission. */
+internal class OneTimeAddressVerificationSettings(
+    private val store: OneTimeAddressVerificationPreferenceStore,
     private val admission: AndroidRustAdmission,
     private val isIdle: () -> Boolean,
-    private val unavailableCode: VaultFailureCode,
     private val state: State = State(),
     private val nativeSet: (Int) -> Int,
 ) {
@@ -72,15 +71,6 @@ internal class ExperimentalSettings(
         }
     }
 
-    private fun fail(): Nothing = throw VaultFailure(unavailableCode)
-}
-
-/**
- * Whether a request may start. Each setting whose publication failed is published again
- * first, as on iOS. Only the one-time setting has to be known: until the post-quantum
- * setting reaches Rust, Rust keeps it off and refuses post-quantum requests itself.
- */
-internal fun experimentalSettingsAdmitStart(oneTime: ExperimentalSettings, postQuantum: ExperimentalSettings): Boolean {
-    postQuantum.bootstrap()
-    return oneTime.bootstrap()
+    private fun fail(): Nothing =
+        throw VaultFailure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE)
 }

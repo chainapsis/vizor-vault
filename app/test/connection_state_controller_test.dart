@@ -385,8 +385,8 @@ void main() {
       );
       expect(dispatch, greaterThanOrEqualTo(0));
       for (final gate in [
-        'if (handleExperimentalSettingCall',
-        'if (!experimentalSettingsAdmitStart(oneTimeVerification, pqTransparentSigning)',
+        'if (handleOneTimeVerificationCall',
+        'if (!oneTimeVerification.bootstrap()',
       ]) {
         expect(handler.indexOf(gate), greaterThan(dispatch), reason: gate);
       }

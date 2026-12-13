@@ -10,23 +10,26 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
-import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
+import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
 import 'package:vizor_vault/features/setup/model/setup_lock_options.dart';
 import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/vault_semantic_finders.dart';
 
-final class _Preference implements ExperimentalSettingClient {
+final class _Preference implements OneTimeAddressVerificationClient {
   bool enabled = false;
   final writes = <bool>[];
-  Completer<ExperimentalPreference>? pendingRead;
+  Completer<OneTimeAddressVerificationPreference>? pendingRead;
   @override
-  Future<ExperimentalPreference> read() async => pendingRead != null
+  Future<OneTimeAddressVerificationPreference> read() async =>
+      pendingRead != null
       ? await pendingRead!.future
-      : ExperimentalPreference(enabled: enabled);
+      : OneTimeAddressVerificationPreference(enabled: enabled);
   @override
-  Future<ExperimentalPreference> set({required bool enabled}) async {
+  Future<OneTimeAddressVerificationPreference> set({
+    required bool enabled,
+  }) async {
     writes.add(enabled);
     this.enabled = enabled;
     return read();
@@ -67,7 +70,6 @@ void main() {
         VaultSemanticIds.settingsOneTimeAddressVerification,
         'One-time address signing',
       ),
-      (VaultSemanticIds.settingsPqTransparentSigning, 'Quantum-Safe signing'),
     ]) {
       testWidgets(
         '${platform.name} ${setting.$2} row and control use one light impact',
@@ -79,8 +81,6 @@ void main() {
           final rig = RetirementRig();
           var experimental = false;
           final experimentalWrites = <bool>[];
-          var pqTransparent = false;
-          final pqTransparentWrites = <bool>[];
           const native = MethodChannel('com.keplr.vizor.vault/native');
           messenger.setMockMethodCallHandler(native, (call) async {
             switch (call.method) {
@@ -88,16 +88,10 @@ void main() {
                 return {'version': 1, 'session': '0100000000000000'};
               case 'oneTimeAddressVerificationRead':
                 return {'version': 1, 'enabled': experimental};
-              case 'pqTransparentSigningRead':
-                return {'version': 1, 'enabled': pqTransparent};
               case 'oneTimeAddressVerificationSet':
                 experimental = (call.arguments as Map)['enabled'] as bool;
                 experimentalWrites.add(experimental);
                 return {'version': 1, 'enabled': experimental};
-              case 'pqTransparentSigningSet':
-                pqTransparent = (call.arguments as Map)['enabled'] as bool;
-                pqTransparentWrites.add(pqTransparent);
-                return {'version': 1, 'enabled': pqTransparent};
               default:
                 throw MissingPluginException(call.method);
             }
@@ -148,21 +142,7 @@ void main() {
             expect(tester.widget<Switch>(control).value, !before);
             expect(impacts, ['HapticFeedbackType.lightImpact']);
           }
-          const toggled = [true, false, true, false, true, false];
-          expect(
-            setting.$1 == VaultSemanticIds.settingsPqTransparentSigning
-                ? pqTransparentWrites
-                : experimentalWrites,
-            toggled,
-          );
-          // Each Experimental setting writes only its own native preference.
-          if (setting.$1 == VaultSemanticIds.settingsPqTransparentSigning) {
-            expect(experimentalWrites, isEmpty);
-          }
-          if (setting.$1 ==
-              VaultSemanticIds.settingsOneTimeAddressVerification) {
-            expect(pqTransparentWrites, isEmpty);
-          }
+          expect(experimentalWrites, [true, false, true, false, true, false]);
           expect(tester.takeException(), isNull);
         },
       );
@@ -176,14 +156,14 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         final preference = _Preference()
-          ..pendingRead = Completer<ExperimentalPreference>();
+          ..pendingRead = Completer<OneTimeAddressVerificationPreference>();
         final rig = RetirementRig(
           oneTimeAddressVerificationService: preference,
         );
         addTearDown(() async {
           await tester.pumpWidget(const SizedBox.shrink());
           preference.pendingRead!.complete(
-            const ExperimentalPreference(enabled: false),
+            const OneTimeAddressVerificationPreference(enabled: false),
           );
           await tester.pump();
           await rig.dispose();

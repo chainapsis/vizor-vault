@@ -12,26 +12,26 @@ macro_rules! enc {
         $value.map_err(|_| Error::CborEncode)?
     };
 }
-pub(crate) fn key<W: Write>(e: &mut Encoder<W>, k: u8) -> Result<(), Error> {
+fn key<W: Write>(e: &mut Encoder<W>, k: u8) -> Result<(), Error> {
     enc!(e.u8(k));
     Ok(())
 }
-pub(crate) fn digest<W: Write>(e: &mut Encoder<W>, k: u8, v: &[u8]) -> Result<(), Error> {
+fn digest<W: Write>(e: &mut Encoder<W>, k: u8, v: &[u8]) -> Result<(), Error> {
     key(e, k)?;
     enc!(e.bytes(v));
     Ok(())
 }
-pub(crate) fn uint<W: Write>(e: &mut Encoder<W>, k: u8, v: u64) -> Result<(), Error> {
+fn uint<W: Write>(e: &mut Encoder<W>, k: u8, v: u64) -> Result<(), Error> {
     key(e, k)?;
     enc!(e.u64(v));
     Ok(())
 }
-pub(crate) fn start<W: Write>(e: &mut Encoder<W>, count: u64) -> Result<(), Error> {
+fn start<W: Write>(e: &mut Encoder<W>, count: u64) -> Result<(), Error> {
     enc!(e.map(count));
     Ok(())
 }
 
-pub(crate) fn fixed<const N: usize>(f: &Fields<'_>, k: u8) -> Result<[u8; N], Error> {
+fn fixed<const N: usize>(f: &Fields<'_>, k: u8) -> Result<[u8; N], Error> {
     Decoder::new(f.require(k)?)
         .bytes()
         .map_err(|_| Error::CborDecode)?
@@ -43,18 +43,18 @@ fn number(f: &Fields<'_>, k: u8) -> Result<u64, Error> {
         .u64()
         .map_err(|_| Error::CborDecode)
 }
-pub(crate) fn small(f: &Fields<'_>, k: u8) -> Result<u8, Error> {
+fn small(f: &Fields<'_>, k: u8) -> Result<u8, Error> {
     u8::try_from(number(f, k)?).map_err(|_| Error::CborShape)
 }
 fn index(f: &Fields<'_>, k: u8) -> Result<u32, Error> {
     u32::try_from(number(f, k)?).map_err(|_| Error::CborShape)
 }
-pub(crate) fn bytes<'a>(f: &Fields<'a>, k: u8) -> Result<&'a [u8], Error> {
+fn bytes<'a>(f: &Fields<'a>, k: u8) -> Result<&'a [u8], Error> {
     Decoder::new(f.require(k)?)
         .bytes()
         .map_err(|_| Error::CborDecode)
 }
-pub(crate) fn array_values(bytes: &[u8], max: usize) -> Result<Vec<&[u8]>, Error> {
+fn array_values(bytes: &[u8], max: usize) -> Result<Vec<&[u8]>, Error> {
     let mut d = Decoder::new(bytes);
     let count = d
         .array()
@@ -92,7 +92,7 @@ impl Drop for DecodedSignatures {
         }
     }
 }
-pub(crate) fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
+fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
     let values = array_values(bytes, MAX_ACTION_SIGNATURES)?;
     // Allocate once for the bounded count. Growing the vector would move the
     // inline signatures and free the old allocation without zeroizing it.
@@ -114,10 +114,7 @@ pub(crate) fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Erro
 pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<(), Error> {
     match message {
         Message::AccountExport(a) => {
-            start(
-                e,
-                5 + u64::from(a.display_name.is_some()) + u64::from(a.pq_keys.is_some()),
-            )?;
+            start(e, 5 + u64::from(a.display_name.is_some()))?;
             uint(e, 2, a.network as u64)?;
             uint(e, 3, a.account_index.into())?;
             digest(e, 4, a.seed_fingerprint.as_bytes())?;
@@ -127,10 +124,6 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
             if let Some(name) = &a.display_name {
                 key(e, 21)?;
                 enc!(e.str(name));
-            }
-            if let Some(keys) = &a.pq_keys {
-                key(e, 23)?;
-                keys.encode_value(e)?;
             }
         }
         Message::SigningRoundRequest(r) => {
@@ -173,9 +166,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         UrMessageType::Account => Schema::Account,
         UrMessageType::RoundRequest => Schema::RoundRequest,
         UrMessageType::RoundResponse => Schema::RoundResponse,
-        UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => {
-            return Err(Error::UnsupportedRequest);
-        }
+        UrMessageType::Unknown => return Err(Error::UnsupportedRequest),
     };
     let f = fields(body, schema)?;
     match kind {
@@ -202,9 +193,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                         return Err(Error::ResourceLimit);
                     }
                     a.display_name = Some(name.to_owned());
-                }
-                if let Some(value) = f.get(23) {
-                    a.pq_keys = Some(crate::pq_keys::AccountPqKeys::decode_value(value)?);
                 }
                 Ok(())
             })();
@@ -314,9 +302,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             crate::signing_round::validate_response_shape(&value)?;
             Ok(Message::SigningRoundResponse(Box::new(value)))
         }
-        UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => {
-            Err(Error::UnsupportedRequest)
-        }
+        UrMessageType::Unknown => Err(Error::UnsupportedRequest),
     }
 }
 

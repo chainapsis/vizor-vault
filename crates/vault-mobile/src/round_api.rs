@@ -29,17 +29,11 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 use vault_protocol::signing_round::SigningRoundResponse;
 
-mod carrier;
 mod intake;
 mod response;
 mod retirement;
 mod signing;
 
-pub use carrier::RoundReviewBinding;
-use carrier::{
-    RoundOperation, RoundPrefix, RoundPrepared, RoundReassembler, RoundReceived, RoundRequest,
-    RoundResponse,
-};
 pub(crate) use intake::scan_begin_supported;
 pub use intake::{
     acknowledge_hidden, camera_stopped, cancel_intake, scan_begin, scan_frame, scan_status,
@@ -559,7 +553,7 @@ impl RoundReviewSnapshot {
             .review_json
     }
 
-    pub fn review_binding(&self) -> RoundReviewBinding {
+    pub fn review_binding(&self) -> SigningRoundReviewBinding {
         self.data.as_ref().expect("live review snapshot").binding
     }
 
@@ -601,7 +595,7 @@ impl Drop for RoundReviewSnapshot {
 struct RoundReviewData {
     payload: Zeroizing<Vec<u8>>,
     review_json: Zeroizing<Vec<u8>>,
-    binding: RoundReviewBinding,
+    binding: SigningRoundReviewBinding,
     fee_zat: u64,
     total_leaving_zat: u64,
     pools: Vec<SigningRoundPoolReview>,
@@ -652,9 +646,9 @@ impl RoundRequestIdentity {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RoundOwnerBinding {
-    experimental: crate::experimental_policy::Claim,
+    one_time: crate::one_time_policy::Claim,
     request: RoundRequestIdentity,
-    review: RoundReviewBinding,
+    review: SigningRoundReviewBinding,
     prefix: AcceptedPrefixDigest,
     final_round: bool,
 }
@@ -947,7 +941,7 @@ fn completed_progress(previous: RoundScanProgress) -> Result<RoundScanProgress, 
 
 struct RoundIntakeCollecting {
     context: RoundIntakeContext,
-    reassembler: RoundReassembler,
+    reassembler: SigningRoundRequestReassembler,
 }
 
 struct RoundIntakeReceiving {
@@ -963,7 +957,7 @@ struct RoundIntakeReceiving {
 
 struct RoundIntakeDecoded {
     context: RoundIntakeContext,
-    request: RoundRequest,
+    request: SigningRoundRequest,
     request_identity: RoundRequestIdentity,
     classification: RoundRequestClassification,
 }
@@ -1030,7 +1024,7 @@ struct RoundReviewing {
     lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
-    prepared: RoundPrepared,
+    prepared: PreparedSigningRound,
     review: Arc<RoundReviewData>,
 }
 
@@ -1055,7 +1049,7 @@ struct RoundAuthorizing {
     lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
-    operation: RoundOperation,
+    operation: NativeSigningRoundOperation,
     review: Arc<RoundReviewData>,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     expected_geometry: RoundResponseGeometry,
@@ -1087,13 +1081,13 @@ struct RoundResponded {
 }
 
 struct RoundResponsePayload {
-    response: RoundResponse,
+    response: CompletedSigningRoundResponse,
     metadata: Zeroizing<Vec<u8>>,
     geometry: RoundResponseGeometry,
 }
 
 pub(super) struct AcceptedLogicalPrefix {
-    prefix: Arc<RoundPrefix>,
+    prefix: Arc<ComputedSigningPrefix>,
     binding: RoundOwnerBinding,
 }
 
@@ -1488,7 +1482,6 @@ fn map_prepare(
         SigningRoundPrepareError::OrchardInflow => VaultNativeStatus::OrchardInflow,
         SigningRoundPrepareError::SaplingNewFunds => VaultNativeStatus::SaplingNewFunds,
         SigningRoundPrepareError::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
-        SigningRoundPrepareError::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
         SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {
             VaultNativeStatus::ResourceLimit
         }
@@ -1508,9 +1501,8 @@ fn map_projection(
 
 fn validate_projected_response_fragment_count(
     fragment_count: usize,
-    limit: display::ResponseLimit,
 ) -> Result<(), VaultNativeStatus> {
-    if fragment_count > limit.frames {
+    if fragment_count > display::MAX_SIGNING_ROUND_RESPONSE_FRAMES {
         return Err(VaultNativeStatus::ResponseLimit);
     }
     Ok(())
@@ -1519,15 +1511,14 @@ fn validate_projected_response_fragment_count(
 fn validate_projected_response_geometry(
     bytes: usize,
     fragments: usize,
-    limit: display::ResponseLimit,
 ) -> Result<(), VaultNativeStatus> {
     if bytes == 0
-        || bytes > limit.bytes
+        || bytes > display::MAX_SIGNING_ROUND_RESPONSE_BYTES
         || fragments != bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES)
     {
         return Err(VaultNativeStatus::ResponseLimit);
     }
-    validate_projected_response_fragment_count(fragments, limit)
+    validate_projected_response_fragment_count(fragments)
 }
 
 fn projected_response_geometry(canonical_bytes: usize, fragment_count: usize) -> (usize, usize) {
@@ -2370,14 +2361,6 @@ pub(super) struct RoundRetirementReceipt {
 mod fixture_tests;
 #[cfg(test)]
 mod nu7_tests;
-#[cfg(test)]
-mod nu8_tests;
-#[cfg(test)]
-mod pq_account_tests;
-#[cfg(test)]
-mod pq_address_tests;
-#[cfg(test)]
-mod pq_tests;
 
 #[cfg(test)]
 pub(crate) mod intake_tests;

@@ -1,17 +1,72 @@
 //! Process-local opt-in for experimental one-time input verification.
 
-use crate::experimental_policy::ExperimentalPolicy;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::native_api::VaultNativeStatus;
 
-pub(crate) static POLICY: ExperimentalPolicy =
-    ExperimentalPolicy::new(VaultNativeStatus::OneTimeAddressVerificationDisabled);
+static POLICY: AtomicU64 = AtomicU64::new(2);
 
-/// Publishes the persisted setting to this process.
+#[cfg(test)]
+pub(crate) fn enabled() -> bool {
+    POLICY.load(Ordering::Acquire) & 1 != 0
+}
+
+/// Standard operations carry no policy restriction. OT operations retain the
+/// exact native publication epoch, including an OFF-then-ON transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Claim(Option<u64>);
+
+impl Claim {
+    pub(crate) fn capture(required: bool) -> Result<Self, VaultNativeStatus> {
+        let epoch = POLICY.load(Ordering::Acquire);
+        if required && epoch & 1 == 0 {
+            return Err(VaultNativeStatus::OneTimeAddressVerificationDisabled);
+        }
+        Ok(Self(required.then_some(epoch)))
+    }
+
+    pub(crate) fn check(self) -> Result<(), VaultNativeStatus> {
+        if self
+            .0
+            .is_some_and(|epoch| epoch & 1 == 0 || POLICY.load(Ordering::Acquire) != epoch)
+        {
+            Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Updates native policy only when every private operation has retired.
+/// Persistence is owned by each native platform before it publishes success.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_one_time_address_verification_policy_set(
     enabled: u32,
 ) -> VaultNativeStatus {
-    POLICY.set(enabled)
+    let _network = crate::network_api::entry();
+    let enabled = match enabled {
+        0 => false,
+        1 => true,
+        _ => return VaultNativeStatus::InvalidInput,
+    };
+    std::panic::catch_unwind(|| {
+        crate::viewing_api::with_one_time_policy_update(|| {
+            let current = POLICY.load(Ordering::Acquire);
+            if current & 1 != u64::from(enabled) {
+                let next = current
+                    .checked_add(2)
+                    .ok_or(VaultNativeStatus::ResourceLimit)?;
+                POLICY.store((next & !1) | u64::from(enabled), Ordering::Release);
+            }
+            Ok(())
+        })
+    })
+    .unwrap_or(VaultNativeStatus::Internal)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    POLICY.store(2, Ordering::Release);
 }
 
 #[cfg(test)]
@@ -63,16 +118,16 @@ mod tests {
     #[test]
     fn stale_one_time_claim_never_revives_but_standard_claim_survives() {
         let _guard = crate::lock_process_owner_for_test();
-        let standard = POLICY.capture(false).unwrap();
+        let standard = Claim::capture(false).unwrap();
         assert_eq!(
-            POLICY.capture(true),
+            Claim::capture(true),
             Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
         );
         assert_eq!(
             vault_one_time_address_verification_policy_set(1),
             VaultNativeStatus::Ok
         );
-        let approved = POLICY.capture(true).unwrap();
+        let approved = Claim::capture(true).unwrap();
         assert_eq!(approved.check(), Ok(()));
         assert_eq!(
             vault_one_time_address_verification_policy_set(0),
@@ -85,30 +140,30 @@ mod tests {
         );
         assert!(approved.check().is_err());
         assert_eq!(standard.check(), Ok(()));
-        assert_eq!(POLICY.capture(true).unwrap().check(), Ok(()));
+        assert_eq!(Claim::capture(true).unwrap().check(), Ok(()));
     }
 
     #[test]
     fn policy_starts_off_and_preserves_state_for_invalid_and_busy_updates() {
         let _guard = crate::lock_process_owner_for_test();
-        assert!(!POLICY.enabled());
+        assert!(!enabled());
         assert_eq!(
             vault_one_time_address_verification_policy_set(2),
             VaultNativeStatus::InvalidInput
         );
-        assert!(!POLICY.enabled());
+        assert!(!enabled());
         assert_eq!(
             vault_one_time_address_verification_policy_set(1),
             VaultNativeStatus::Ok
         );
-        assert!(POLICY.enabled());
+        assert!(enabled());
         let scan = crate::vault_viewing_install_begin();
         assert_eq!(scan.status, VaultNativeStatus::Ok);
         assert_eq!(
             vault_one_time_address_verification_policy_set(0),
             VaultNativeStatus::Pending
         );
-        assert!(POLICY.enabled());
+        assert!(enabled());
         assert_eq!(
             crate::vault_viewing_install_cancel(scan.install),
             VaultNativeStatus::Ok
@@ -117,6 +172,6 @@ mod tests {
             vault_one_time_address_verification_policy_set(0),
             VaultNativeStatus::Ok
         );
-        assert!(!POLICY.enabled());
+        assert!(!enabled());
     }
 }
