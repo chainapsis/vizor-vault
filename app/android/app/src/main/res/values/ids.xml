@@ -10,7 +10,6 @@
     <item name="vault_native_recovery_overlay" type="id" />
     <item name="vault_native_recovery_title" type="id" />
     <item name="vault_native_setup_progress" type="id" />
-    <item name="vault_native_setup_phrase_notice" type="id" />
     <item name="vault_native_recovery_word_input" type="id" />
     <item name="vault_native_recovery_input_error" type="id" />
     <item name="vault_native_recovery_primary" type="id" />
