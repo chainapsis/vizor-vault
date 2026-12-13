@@ -73,14 +73,6 @@ final class IOSPrivacyCoverAppearance {
     restoreOpaque(cover, in: window)
   }
 
-  /// The same public appearance can be retained by an exact entry lease without
-  /// taking ownership of the scene's separately managed lifecycle cover.
-  static func makeCover(frame: CGRect) -> UIView {
-    let cover = makeGround(frame: frame)
-    installMark(in: cover)
-    return cover
-  }
-
   private static func makeGround(frame: CGRect) -> UIView {
     let cover = UIView(frame: frame)
     cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -174,28 +166,6 @@ final class IOSPrivacyCoverAppearance {
     }
     animator.startAnimation()
   }
-
-  /// An exact native opaque successor already covers this same window. Retire
-  /// only our directly adjacent cover, including its pending fade generation.
-  /// Unknown intervening/top layers and unsafe callers cannot remove anything.
-  func retireUnderOpaqueSuccessor(in window: UIWindow, tag: Int, successor: UIView,
-    foregroundActive: Bool, captureSafe: Bool, cleanupRequiresCover: Bool) -> Bool {
-    precondition(Thread.isMainThread)
-    guard foregroundActive, captureSafe, !cleanupRequiresCover,
-          successor.superview === window, !successor.isHidden, successor.isOpaque,
-          successor.alpha == 1, !window.bounds.isEmpty,
-          successor.convert(successor.bounds, to: window).contains(window.bounds) else { return false }
-    guard let cover = window.viewWithTag(tag) else { return window.subviews.last === successor }
-    guard cover !== successor, cover.superview === window, window.subviews.last === cover,
-          let index = window.subviews.firstIndex(where: { $0 === successor }),
-          index + 1 < window.subviews.count, window.subviews[index + 1] === cover else { return false }
-    cancelRemoval(in: window)
-    guard window.viewWithTag(tag) === cover, cover.superview === window else { return false }
-    cover.removeFromSuperview()
-    return window.subviews.last === successor
-  }
-
-
 
   private func cancelRemoval(in window: UIWindow) {
     guard let removal = removals.removeValue(forKey: ObjectIdentifier(window)) else { return }
