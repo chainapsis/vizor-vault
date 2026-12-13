@@ -18,6 +18,7 @@ import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     as foundation;
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
@@ -55,11 +56,7 @@ void main() {
   ]) {
     for (final (scenario, label, compactLabel) in const [
       ('account', 'Show account QR', null),
-      (
-        'phrase-retry',
-        'Slide to view secret passphrase',
-        'View secret passphrase',
-      ),
+      ('phrase-failure', 'Close', null),
       ('address', 'Close', null),
       ('request', 'Cancel scan', null),
       ('preparation', 'Check this phone', null),
@@ -110,7 +107,7 @@ void main() {
         switch (scenario) {
           case 'account':
             app.openAccountReveal();
-          case 'phrase-retry':
+          case 'phrase-failure':
             app.openPhraseView();
           case 'address':
             app.openAddressCheck();
@@ -148,11 +145,13 @@ void main() {
               'removal',
               'address',
               'storage',
-              'phrase-retry',
+              'phrase-failure',
             }.contains(scenario);
         final primary = scenario == 'account'
             ? vaultControl(VaultSemanticIds.accountExportApprove)
-            : const {'phrase-retry', 'removal'}.contains(scenario)
+            : scenario == 'phrase-failure'
+            ? vaultControl(VaultSemanticIds.phraseClose)
+            : scenario == 'removal'
             ? find.byType(SlideToApprove)
             : scenario == 'address'
             ? vaultControl(VaultSemanticIds.actionPageClose)
@@ -196,8 +195,9 @@ void main() {
           greaterThanOrEqualTo(
             scenario == 'request'
                 ? 44
-                : usesFoundationDock &&
-                      !const {'removal', 'phrase-retry'}.contains(scenario)
+                : scenario == 'phrase-failure'
+                ? VaultSizing.primaryAction
+                : usesFoundationDock && scenario != 'removal'
                 ? 50
                 : 56,
           ),
@@ -215,8 +215,6 @@ void main() {
           );
           final lowerAction = scenario == 'storage'
               ? vaultControl(VaultSemanticIds.recoverySteps)
-              : scenario == 'phrase-retry'
-              ? vaultControl(VaultSemanticIds.phraseClose)
               : find.byKey(const ValueKey('review-cancel-request'));
           final lowerActionRect = lowerAction.evaluate().isEmpty
               ? null
@@ -258,23 +256,17 @@ void main() {
         }
         expect(tester.getRect(primary), before);
         expect(primary.hitTestable(), findsOneWidget);
-        if (scenario == 'account' || scenario == 'phrase-retry') {
-          if (scenario == 'phrase-retry') {
-            expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
-            expect(phrase.launches, hasLength(1));
-            expect(app.phraseBusy, isFalse);
-          } else {
-            expect(
-              tester
-                  .widget<foundation_button.VaultButton>(
-                    vaultControlAncestor<foundation_button.VaultButton>(
-                      VaultSemanticIds.accountExportApprove,
-                    ),
-                  )
-                  .onPressed,
-              isNotNull,
-            );
-          }
+        if (scenario == 'account') {
+          expect(
+            tester
+                .widget<foundation_button.VaultButton>(
+                  vaultControlAncestor<foundation_button.VaultButton>(
+                    VaultSemanticIds.accountExportApprove,
+                  ),
+                )
+                .onPressed,
+            isNotNull,
+          );
           expect(accounts.reveals, isEmpty);
         }
         if (compactLabel != null) {
@@ -282,12 +274,29 @@ void main() {
           expect(slide.label, label);
           expect(slide.compactLabel, compactLabel);
           expect(find.bySemanticsLabel(label).hitTestable(), findsOneWidget);
-          if (scenario == 'phrase-retry') {
-            expect(slide.presentationLabel, 'Slide to view');
-            expect(find.text('Slide to view').hitTestable(), findsOneWidget);
-          } else {
-            expect(find.text(label).hitTestable(), findsOneWidget);
-          }
+          expect(find.text(label).hitTestable(), findsOneWidget);
+        }
+        if (scenario == 'phrase-failure') {
+          expect(app.stage, AppStage.phraseView);
+          expect(app.phraseBusy, isFalse);
+          expect(find.byType(SlideToApprove), findsNothing);
+          expect(vaultControl(VaultSemanticIds.phraseApprove), findsNothing);
+          final close = tester.widget<foundation_button.VaultButton>(
+            vaultControlAncestor<foundation_button.VaultButton>(
+              VaultSemanticIds.phraseClose,
+            ),
+          );
+          expect(close.label, label);
+          expect(close.kind, foundation_button.VaultButtonKind.primary);
+          expect(close.onPressed, isNotNull);
+          expect(phrase.launches, hasLength(1));
+          expect(accounts.reveals, isEmpty);
+          await tester.tap(primary);
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.shell);
+          expect(primary, findsNothing);
+          expect(phrase.launches, hasLength(1));
+          expect(phrase.cancellations, isEmpty);
         }
         expect(tester.takeException(), isNull);
         if (scenario == 'request') await app.closeRequestReview();
