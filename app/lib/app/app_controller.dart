@@ -5284,7 +5284,8 @@ class AppController extends ChangeNotifier {
     final context = _walletIdentity;
     final previousSession = WalletSelectionController.latest;
     if (context.kind == WalletContextKind.unavailable) return;
-    if (refreshDisplay) await _refreshWalletDisplayIdentity(attempts: 2);
+    // Optional ID/avatar retries must not delay the independent vault count.
+    if (refreshDisplay) unawaited(_refreshWalletDisplayIdentity(attempts: 2));
     if (_disposed || !_active || context != _walletIdentity) return;
     try {
       final session = await WalletSelectionController.capture();

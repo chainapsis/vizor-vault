@@ -76,6 +76,7 @@ class _Rig {
   Completer<Object?>? networkAck;
   Future<Object?> Function()? onDisplayRead;
   String selectionSession = '0100000000000000';
+  int walletCount = 1;
 
   Future<void> mount(
     WidgetTester t, {
@@ -108,7 +109,7 @@ class _Rig {
         };
       }
       if (call.method == 'selectedWalletSummary') {
-        return {'version': 2, 'number': 1, 'count': 1};
+        return {'version': 2, 'number': 1, 'count': walletCount};
       }
       if (call.method == 'beginQrPresentation' ||
           call.method == 'endQrPresentation') {
@@ -540,6 +541,68 @@ void main() {
           reads,
           2,
           reason: 'Optional ID/avatar failure retries once without hiding the saved alias',
+        );
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+  testWidgets(
+    'full vault count stays disabled while optional display retries',
+    (t) async {
+      final r = _Rig()..walletCount = 5;
+      r.vault.capacityReachedValue = true;
+      final retry = Completer<Object?>();
+      var reads = 0;
+      r.onDisplayRead = () async {
+        reads++;
+        if (reads == 1) throw PlatformException(code: 'vault_inactive');
+        return await retry.future;
+      };
+      await r.mount(t, name: 'Main');
+      final semantics = t.ensureSemantics();
+      try {
+        final row = vaultControl(VaultSemanticIds.settingsAddWallet);
+        await t.ensureVisible(row);
+        await t.pump(const Duration(seconds: 1));
+        expect(reads, 2);
+        expect(r.nameRow(t), 'Main');
+        expect(r.app.canOpenAccountReveal, isTrue);
+        expect(r.app.walletDisplayIdentity, isNull);
+        expect(find.text('5 of 5'), findsOneWidget);
+        final data = t.getSemantics(row).getSemanticsData();
+        expect(data.flagsCollection.isEnabled, Tristate.isFalse);
+        expect(data.hasAction(SemanticsAction.tap), isFalse);
+        expect(
+          find.ancestor(
+            of: row,
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  (w is AnimatedOpacity && w.opacity == .4) ||
+                  (w is Opacity && w.opacity == .4),
+            ),
+          ),
+          findsOneWidget,
+        );
+        await t.tap(row);
+        await t.pump();
+        expect(row, findsOneWidget);
+        expect(find.text('5 of 5'), findsOneWidget);
+        retry.complete({
+          'version': 2,
+          'shortId': 'ABCD EF01',
+          'avatar': 2,
+          'name': 'Moonlit Envoy',
+        });
+        await t.pumpAndSettle();
+        expect(reads, 2);
+        expect(r.nameRow(t), 'Main');
+        expect(r.app.walletDisplayIdentity!.shortId, 'ABCD EF01');
+        expect(r.app.accountAvatar, AccountAvatar.profile06);
+        expect(find.text('5 of 5'), findsOneWidget);
+        expect(
+          t.getSemantics(row).getSemanticsData().flagsCollection.isEnabled,
+          Tristate.isFalse,
         );
       } finally {
         semantics.dispose();
