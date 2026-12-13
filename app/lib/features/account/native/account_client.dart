@@ -108,13 +108,12 @@ class AccountDisplay {
     );
   }
 
-  /// Quantum-Safe signing exists only on Testnet, so only `tutest1` is valid.
+  /// Rust encodes the Quantum-Safe address and renders its matching QR.
   factory AccountDisplay.fromQuantumSafeAddress(
     Map<String, dynamic> source, {
     required QrLifetime lifetime,
   }) {
     const keys = {'ok', 'kind', 'network', 'address', 'frame'};
-    const prefix = 'tutest1';
     final address = source['address'];
     if (kSignerNetwork != 'testnet' ||
         source.length != keys.length ||
@@ -123,10 +122,8 @@ class AccountDisplay {
         source['kind'] != 'pqReceiveAddress' ||
         source['network'] != 'testnet' ||
         address is! String ||
-        address.length > 128 ||
-        !address.startsWith(prefix) ||
-        !RegExp(r'^[023456789acdefghjklmnpqrstuvwxyz]+$')
-            .hasMatch(address.substring(prefix.length))) {
+        address.length < 8 ||
+        address.length > 128) {
       throw const NativeFailure('invalid_account_display');
     }
     return AccountDisplay._(
