@@ -101,6 +101,13 @@ final class WalletDisplayOwner extends ChangeNotifier {
     ++_accountNameEpoch;
   }
 
+  Future<void> refreshAvatar() => accountAvatars.load();
+
+  void retire() {
+    invalidate();
+    accountNames.invalidate();
+  }
+
   void rememberReturnTarget() {
     _returnVaultName = homeWalletName;
   }

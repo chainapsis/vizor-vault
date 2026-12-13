@@ -1456,7 +1456,7 @@ class AppController extends ChangeNotifier {
       accountAvatars.allowed;
 
   Future<void> refreshAccountAvatar() async {
-    if (canEditAccountAvatar) await accountAvatars.load();
+    if (canEditAccountAvatar) await displayOwner.refreshAvatar();
   }
 
   AccountDisplayName? get settingsAccountNamePresentation =>
@@ -2262,8 +2262,7 @@ class AppController extends ChangeNotifier {
     _establishedProfile = null;
     _expectedCreatedProfile = null;
     _establishedInventoryFault = false;
-    displayOwner.invalidate();
-    accountNames.invalidate();
+    displayOwner.retire();
     connectionIntroductionPending = false;
     accountAcknowledged = false;
     phraseAcknowledged = false;
@@ -2723,8 +2722,7 @@ class AppController extends ChangeNotifier {
     } else if (entryRequested) {
       _walletEntryState = WalletEntryState.closed;
       ++_walletEntryEpoch;
-      displayOwner.invalidate();
-      accountNames.invalidate();
+      displayOwner.retire();
     }
     inventory = settledInventory;
     if (settledInventory?.state == VaultState.empty) _clearUnifiedScanFailure();
