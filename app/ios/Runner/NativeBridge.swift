@@ -1183,6 +1183,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testSessionLockDidStep: ((VaultSessionTransitionResult) -> Void)?
   var testLifecycleLockDidFence: (() -> Void)?
   func testRequestLifecycleLock() { lockMultiWalletAfterBackground() }
+  func testReleaseTerminalSetupFlow() -> Bool {
+    precondition(Thread.isMainThread)
+    guard setupFlow?.isTerminal != false else { return false }
+    setupFlow = nil
+    return true
+  }
   var testEntrySelectionSession: (() throws -> IOSWalletSelectionSession)?
 
   var testPrepareSetupBiometricEnrollment: ((
