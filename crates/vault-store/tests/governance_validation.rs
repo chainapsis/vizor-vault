@@ -1,3 +1,7 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;

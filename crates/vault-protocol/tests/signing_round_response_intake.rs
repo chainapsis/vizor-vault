@@ -7,6 +7,8 @@ use vault_protocol::{
     signing_round::{SigningRoundRequest, SigningRoundResponse},
 };
 
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 #[path = "support/retained_round_facts.rs"]
 mod retained;
 

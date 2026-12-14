@@ -1292,9 +1292,13 @@ mod tests {
         assert_eq!(source.pairing.network, NetworkId::Testnet);
         assert_eq!(source.pairing.account_index, 0);
         assert_eq!(
-            hex::encode(source.pairing.account_commitment.as_bytes()),
-            "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
+            Message::AccountExport(source.pairing.clone())
+                .encode()
+                .unwrap(),
+            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor")
+                .as_slice()
         );
+        let commitment = hex::encode(source.pairing.account_commitment.as_bytes());
         assert_eq!(source.member_count, 39);
         assert_eq!(source.required_signatures, 94);
         let oracle = source.review_oracle.as_object().unwrap();
@@ -1418,8 +1422,7 @@ mod tests {
         );
         assert!(members.iter().all(|member| {
             member["network"] == "testnet"
-                && member["accountCommitment"]
-                    == "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
+                && member["accountCommitment"] == commitment
                 && member["requiredSignatures"]
                     .as_array()
                     .unwrap()

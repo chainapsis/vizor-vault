@@ -1,3 +1,9 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+#[path = "../../test-support/domain_vector.rs"]
+mod domain_vector;
 use std::{
     collections::BTreeSet,
     fs,
@@ -92,7 +98,7 @@ fn read(path: impl AsRef<Path>) -> Vec<u8> {
 fn account_export(case: &Path) -> AccountExport {
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read(case.join("account-export.cbor")),
+        &current_account::encoded(&read(case.join("account-export.cbor"))),
     )
     .expect("canonical account export") else {
         panic!("account export fixture kind");
@@ -174,6 +180,7 @@ fn verify_case(case_name: &str) -> CaseResult {
     let round_count = metadata["roundCount"].as_u64().unwrap() as usize;
     let mut request_digests = Vec::with_capacity(round_count);
     let mut round_requests = Vec::with_capacity(round_count);
+    let mut member_hashes = Vec::with_capacity(round_count);
 
     for round in 0..round_count {
         let request = projected.requests[round].clone();
@@ -235,25 +242,23 @@ fn verify_case(case_name: &str) -> CaseResult {
             .fragment_count()
         );
         assert!(projected.fragment_count() <= 12);
-        let frozen: Value =
-            serde_json::from_slice(&read(case.join(format!("rounds/{round:03}-review.json"))))
-                .unwrap();
         let hashes = prepared
             .member_review_hashes()
             .map(|(_, hash)| hex(hash.as_bytes()))
             .collect::<Vec<_>>();
-        let expected_hashes = frozen["memberReviewHashes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|member| member["reviewHash"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(hashes, expected_hashes);
+        assert_eq!(hashes.len(), expected_members.len());
+        member_hashes.push(hashes);
         let verified = prepared.verify_response(response).unwrap();
         assert_eq!(verified.response().round_digest(), request.round_digest());
         request_digests.push(*request.round_digest().as_bytes());
         round_requests.push(request);
     }
+    // The original review still pins effects and coordinates. Pin the new
+    // domain's hashes in request order, grouped by independent request.
+    domain_vector::assert_vector(
+        &format!("member-reviews-{}.json", case_name.replace('/', "-")),
+        &serde_json::to_vec_pretty(&member_hashes).unwrap(),
+    );
     CaseResult {
         request_digests,
         round_requests,

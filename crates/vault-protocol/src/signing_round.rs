@@ -14,7 +14,7 @@ use minicbor::Encoder;
 use sha2::{Digest as _, Sha256};
 use std::{collections::HashSet, time::Duration};
 use zeroize::{Zeroize, Zeroizing};
-const REQUEST_DOMAIN: &[u8] = b"vizor-vault/independent-request/v1\0";
+
 /// Bounded transport progress for one closed-codec signing-round request.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundRequestReceiveStatus {
@@ -499,7 +499,7 @@ fn compute_request_digest(
     encode_request_preimage(&mut e, operation_id, network, account, children)?;
     let bytes = e.into_writer().finish().map_err(|_| Error::CborEncode)?;
     let mut hash = Sha256::new();
-    hash.update(REQUEST_DOMAIN);
+    hash.update(crate::hash_domains::INDEPENDENT_REQUEST);
     hash.update(&bytes);
     Ok(SigningRoundDigest::new(hash.finalize().into()))
 }

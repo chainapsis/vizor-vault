@@ -529,17 +529,18 @@ fn export_ordinary_send_adapter_contract() {
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).unwrap();
     }
-    std::fs::write(
-        output,
-        serde_json::to_vec_pretty(&ordinary_send_adapter_contract()).unwrap(),
-    )
-    .unwrap();
+    use std::io::Write;
+    let bytes = serde_json::to_vec_pretty(&ordinary_send_adapter_contract()).unwrap();
+    std::fs::File::create_new(output)
+        .unwrap()
+        .write_all(&bytes)
+        .unwrap();
 }
 
 #[test]
 fn ordinary_send_adapter_contract_matches_the_live_rust_owner() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/adapter-contracts/ordinary-send-review.json");
+        .join("../../fixtures/hash-domains-v1/adapter-contracts/ordinary-send-review.json");
     let expected: serde_json::Value =
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(ordinary_send_adapter_contract(), expected);

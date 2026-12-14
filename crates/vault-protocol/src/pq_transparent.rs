@@ -32,8 +32,6 @@ pub const MAX_PQ_FUNDING_BYTES: usize = 56 * 1024;
 /// Exact length of one Bonsai signature.
 pub const PQ_SIGNATURE_BYTES: usize = 7_812;
 
-const REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-request/v1";
-
 fn encode_exact(
     body: impl Fn(&mut Encoder<&mut dyn Write<Error = ()>>) -> Result<(), Error>,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -155,7 +153,10 @@ impl PqTransparentRequest {
             })()
             .map_err(|_: minicbor::encode::Error<()>| Error::CborEncode)
         })?;
-        Ok(RequestDigest::new(domain_hash(REQUEST_DOMAIN, &preimage)))
+        Ok(RequestDigest::new(domain_hash(
+            crate::hash_domains::PQ_REQUEST,
+            &preimage,
+        )))
     }
 
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
