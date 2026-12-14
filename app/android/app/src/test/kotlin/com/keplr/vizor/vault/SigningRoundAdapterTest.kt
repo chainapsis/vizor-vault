@@ -762,7 +762,7 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun `queued successor hidden reply drains exact scan before terminal escalation`() {
+    @Test fun `queued hidden reply aborts exact candidate before terminal escalation`() {
         val f = Fixture()
         f.response()
         f.native.roundIndex = 1
@@ -780,7 +780,8 @@ class SigningRoundAdapterTest {
         assertNull(hidden) // Prepared abort must drain before reporting the refusal.
         assertTrue(f.coordinator.hasOwner)
         assertTrue(f.coordinator.start("cd".repeat(32)).isFailure)
-        assertArrayEquals(f.native.scan, f.native.cancelledScans.single())
+        assertTrue(f.native.cancelledScans.isEmpty())
+        assertArrayEquals(f.native.candidate, f.native.abortedCandidates.single())
         assertTrue(f.native.hiddenPacket!!.all { it == 0.toByte() })
         assertTrue(f.native.concealedRequests.isEmpty())
         assertEquals(0, f.native.terminals)
@@ -790,8 +791,9 @@ class SigningRoundAdapterTest {
         assertTrue(cancelled!!.isSuccess)
         assertEquals(VaultFailureCode.CANCELLED, (hidden!!.exceptionOrNull() as VaultFailure).code)
         assertFalse(f.coordinator.hasOwner)
-        assertEquals(2, f.native.cancelledScans.size)
-        f.native.cancelledScans.forEach { assertArrayEquals(f.native.scan, it) }
+        assertTrue(f.native.cancelledScans.isEmpty())
+        assertEquals(2, f.native.abortedCandidates.size)
+        f.native.abortedCandidates.forEach { assertArrayEquals(f.native.candidate, it) }
         assertArrayEquals(f.native.terminal, f.native.cancelledRounds.single())
         assertEquals(1, f.native.approvals)
         assertEquals(1, f.protected.reads)
