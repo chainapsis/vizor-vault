@@ -330,7 +330,8 @@ internal class AndroidSigningRoundAdapter(
             val matches = scan.contentEquals(stage.scan); scan.fill(0)
             val unique = value.int; val expected = value.int
             val state = value.int
-            if (!matches || unique !in 0..512 || expected !in 0..180 ||
+            if (!matches || unique !in 0..ResponseLimits.requestUniqueFragments ||
+                expected !in 0..ResponseLimits.requestSourceParts ||
                 state !in 1..3 ||
                 (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
             // Rust already consumed this frame. Inactivity that began meanwhile

@@ -60,23 +60,8 @@ impl Drop for Measurement {
 }
 
 fn measure() -> Measurement {
-    const SIGNING: UrAdmissionLimits = UrAdmissionLimits {
-        envelope_bytes: 131072,
-        source_parts: 256,
-        unique_fragments: 512,
-        ingest_attempts: 1024,
-        cumulative_ur_bytes: 1572864,
-    };
     assert!(MEASUREMENT.get().is_none());
-    MEASUREMENT.set(Some(SigningLimits {
-        request: SIGNING,
-        response_and_pq: SIGNING,
-        response_passes: 2,
-        members: 1683,
-        signatures: 1896,
-        total_pczt: 130843,
-        pq_inputs: 16,
-    }));
+    MEASUREMENT.set(Some(UNIFIED_SIGNING));
     Measurement
 }
 
@@ -704,4 +689,39 @@ fn full_map_bound_includes_skipped_information_and_rejects_malformed_claims() {
         SigningRoundRequest::decode(&body),
         Err(Error::ResourceLimit)
     ));
+}
+
+#[test]
+fn unified_profile_is_scoped_to_signing_and_requires_device_qualification() {
+    assert_eq!(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, 180);
+    assert_eq!(MAX_SIGNING_ENVELOPE_BYTES, 71_680);
+    assert_eq!(MAX_SIGNING_TOTAL_PCZT_BYTES, 65_536);
+    assert_eq!(MAX_SIGNING_RESPONSE_SOURCE_PARTS, 128);
+    assert_eq!(MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS, 256);
+    assert_eq!(MAX_SIGNING_RESPONSE_SLOTS, 512);
+    assert_eq!(MAX_SIGNING_ROUND_MEMBERS, 40);
+    assert_eq!(MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, 96);
+    assert_eq!(pq_transparent::MAX_PQ_FUNDING_TRANSACTIONS, 3);
+    let _policy = measure();
+    for kind in [
+        UrMessageType::RoundRequest,
+        UrMessageType::RoundResponse,
+        UrMessageType::PqRequest,
+        UrMessageType::PqResponse,
+    ] {
+        let limits = kind.admission();
+        assert_eq!(limits.envelope_bytes, 131_072);
+        assert_eq!(limits.source_parts, 256);
+        assert_eq!(limits.unique_fragments, 512);
+        assert_eq!(limits.ingest_attempts, 1_024);
+        assert_eq!(limits.cumulative_ur_bytes, 1_572_864);
+    }
+    for kind in [UrMessageType::Account, UrMessageType::Unknown] {
+        let limits = kind.admission();
+        assert_eq!(limits.envelope_bytes, 71_680);
+        assert_eq!(limits.source_parts, 128);
+        assert_eq!(limits.unique_fragments, 256);
+        assert_eq!(limits.ingest_attempts, 512);
+        assert_eq!(limits.cumulative_ur_bytes, 524_288);
+    }
 }

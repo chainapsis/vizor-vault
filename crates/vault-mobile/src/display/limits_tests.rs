@@ -26,6 +26,12 @@ fn response_limits_fixture_matches_rust() {
     let mut slots_per_fragment = 0;
     for bytes in 1..=ordinary.bytes.max(pq.bytes) {
         let schedule = ResponseSchedule::new(bytes).unwrap();
+        let originals = schedule.primary + schedule.coarser_frame_counts().sum::<usize>();
+        assert!(originals + schedule.repair_frames <= vault_protocol::MAX_SIGNING_RESPONSE_SLOTS);
+        assert!(
+            originals + schedule.repair_budget
+                <= vault_protocol::MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS
+        );
         if schedule.coarser_len == 2 {
             first_of_pair = first_of_pair.max(schedule.coarser[0].1);
         }
@@ -47,14 +53,18 @@ fn response_limits_fixture_matches_rust() {
             "maximumFrames": ordinary.frames.max(pq.frames),
             "maximumMembers": vault_protocol::MAX_SIGNING_ROUND_MEMBERS,
             "maximumSide": MAX_SIDE,
-            "maximumEnvelopeBytes": vault_protocol::MAX_ENVELOPE_BYTES,
+            "maximumEnvelopeBytes": vault_protocol::MAX_SIGNING_ENVELOPE_BYTES,
             "maximumMetadataBytes": MAX_RESPONSE_METADATA_BYTES,
             "maximumReviewBytes": crate::MAX_OUTPUT_BYTES,
+            "requestSourceParts": vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+            "requestUniqueFragments": vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
+            "maximumPlaybackFrames": MAX_PLAYBACK_FRAMES,
+            "maximumResponseSlots": vault_protocol::MAX_SIGNING_RESPONSE_SLOTS,
             "maximumCycleFrames": vault_protocol::MAX_FRAGMENT_COUNT,
             "maximumCoarserCycles": COARSER_PIECE_BYTES.len(),
             "maximumFirstOfPair": first_of_pair,
             "maximumSequenceNumber": vault_protocol::MAX_SEQUENCE_NUMBER,
-            "responseUniqueFragments": vault_protocol::MAX_UNIQUE_FRAGMENTS,
+            "responseUniqueFragments": vault_protocol::MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS,
             "repairSlotsPerFragment": slots_per_fragment,
         }
     });

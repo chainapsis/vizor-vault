@@ -735,10 +735,10 @@ SharedSpendScanProgress _scanProgress(String id, Object? value) {
   final expected = result['expectedFragments'];
   if (unique is! int ||
       unique < 1 ||
-      unique > 512 ||
+      unique > ResponseLimits.requestUniqueFragments ||
       expected is! int ||
       expected < 1 ||
-      expected > 180) {
+      expected > ResponseLimits.requestSourceParts) {
     throw const FormatException();
   }
   return SharedSpendScanProgress._(
@@ -830,12 +830,12 @@ SharedSpendResponse _response(
       coarser.first > ResponseLimits.maximumFirstOfPair) {
     throw const FormatException();
   }
-  final budget =
-      ResponseLimits.responseUniqueFragments -
-      coarser.fold(frameCount, (a, b) => a + b);
+  final originals = coarser.fold(frameCount, (a, b) => a + b);
+  final budget = ResponseLimits.responseUniqueFragments - originals;
   if (repair is! int ||
       repair < 0 ||
-      repair > ResponseLimits.repairSlotsPerFragment * budget) {
+      repair > ResponseLimits.repairSlotsPerFragment * budget ||
+      repair > ResponseLimits.maximumResponseSlots - originals) {
     throw const FormatException();
   }
   return SharedSpendResponse._(

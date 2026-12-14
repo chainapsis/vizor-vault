@@ -52,10 +52,21 @@ pub const MAX_SEQUENCE_NUMBER: u32 = 1024;
 pub const MAX_UNIQUE_FRAGMENTS: usize = 256;
 pub const MAX_INGEST_ATTEMPTS: usize = 512;
 pub const MAX_CUMULATIVE_UR_BYTES: usize = 512 * 1024;
-pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = 180;
-pub const MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS: usize = 512;
-pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = 2_048;
-pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = PRODUCT_SIGNING.request.source_parts;
+pub const MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS: usize =
+    PRODUCT_SIGNING.request.unique_fragments;
+pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize =
+    PRODUCT_SIGNING.request.ingest_attempts;
+pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
+    PRODUCT_SIGNING.request.cumulative_ur_bytes;
+pub const MAX_SIGNING_ENVELOPE_BYTES: usize = PRODUCT_SIGNING.request.envelope_bytes;
+pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = PRODUCT_SIGNING.total_pczt;
+pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = PRODUCT_SIGNING.response_and_pq.source_parts;
+pub const MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS: usize =
+    PRODUCT_SIGNING.response_and_pq.unique_fragments;
+/// Counts every displayed slot, including repeated originals.
+pub const MAX_SIGNING_RESPONSE_SLOTS: usize =
+    PRODUCT_SIGNING.response_and_pq.ingest_attempts / PRODUCT_SIGNING.response_passes;
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Primary frames mixed into each repair frame that a response display schedules first.
@@ -103,13 +114,8 @@ const STANDARD_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits {
     cumulative_ur_bytes: MAX_CUMULATIVE_UR_BYTES,
 };
 
-const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits {
-    envelope_bytes: MAX_ENVELOPE_BYTES,
-    source_parts: MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
-    unique_fragments: MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
-    ingest_attempts: MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
-    cumulative_ur_bytes: MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
-};
+#[cfg(test)]
+const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = PRODUCT_SIGNING.request;
 
 #[derive(Clone, Copy)]
 struct SigningLimits {
@@ -122,16 +128,46 @@ struct SigningLimits {
     pq_inputs: usize,
 }
 
-// Device qualification precedes any change to the product policy. Only private
-// unit tests can substitute a measurement policy for their own thread.
-const PRODUCT_SIGNING: SigningLimits = SigningLimits {
-    request: SIGNING_ROUND_REQUEST_UR_ADMISSION,
-    response_and_pq: STANDARD_UR_ADMISSION,
-    response_passes: 1,
-    members: MAX_SIGNING_ROUND_MEMBERS,
-    signatures: MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
-    total_pczt: MAX_PCZT_BYTES,
-    pq_inputs: pq_transparent::MAX_PQ_INPUTS,
+const UNIFIED_TRANSPORT: UrAdmissionLimits = UrAdmissionLimits {
+    envelope_bytes: 131_072,
+    source_parts: 256,
+    unique_fragments: 512,
+    ingest_attempts: 1_024,
+    cumulative_ur_bytes: 1_572_864,
+};
+
+const UNIFIED_SIGNING: SigningLimits = SigningLimits {
+    request: UNIFIED_TRANSPORT,
+    response_and_pq: UNIFIED_TRANSPORT,
+    response_passes: 2,
+    members: 1_683,
+    signatures: 1_896,
+    total_pczt: 130_843,
+    pq_inputs: 16,
+};
+
+/// Source-only release gate. Requires device qualification of both directions
+/// and matching platform limits. No request, build flag or runtime setting can
+/// select the larger bounds.
+pub const UNIFIED_SIGNING_QUALIFIED: bool = false;
+const PRODUCT_SIGNING: SigningLimits = if UNIFIED_SIGNING_QUALIFIED {
+    UNIFIED_SIGNING
+} else {
+    SigningLimits {
+        request: UrAdmissionLimits {
+            envelope_bytes: MAX_ENVELOPE_BYTES,
+            source_parts: 180,
+            unique_fragments: 512,
+            ingest_attempts: 2_048,
+            cumulative_ur_bytes: 2 * 1024 * 1024,
+        },
+        response_and_pq: STANDARD_UR_ADMISSION,
+        response_passes: 1,
+        members: 40,
+        signatures: 96,
+        total_pczt: MAX_PCZT_BYTES,
+        pq_inputs: 3,
+    }
 };
 
 fn signing_limits() -> SigningLimits {
@@ -209,9 +245,9 @@ pub enum ReassemblyLifetime {
 /// supported-device bound remains subject to physical performance measurement.
 pub const MAX_ACTION_SIGNATURES: usize = 64;
 /// Maximum number of child transactions in one logical signing round.
-pub const MAX_SIGNING_ROUND_MEMBERS: usize = 40;
+pub const MAX_SIGNING_ROUND_MEMBERS: usize = PRODUCT_SIGNING.members;
 /// Maximum number of action signatures across one logical signing-round response.
-pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 96;
+pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = PRODUCT_SIGNING.signatures;
 pub const MAX_UFVK_BYTES: usize = 1024;
 pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;

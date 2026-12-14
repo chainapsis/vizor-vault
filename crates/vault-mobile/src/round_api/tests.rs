@@ -622,13 +622,45 @@ fn sapling_payments_project_native_destination_and_debit() {
 }
 
 #[test]
+fn closed_policy_bounds_review_reservation_before_publication() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let limits = crate::round_abi::closed_round_limits().unwrap();
+    assert_eq!(limits.max_review_bytes(), 2_787_347);
+    let begun = prepare_request(
+        request,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits,
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let data = snapshot.data.as_ref().unwrap();
+    assert!(!data.payload.is_empty());
+    assert_eq!(data.payload.capacity(), limits.max_review_bytes());
+    assert_eq!(data.review_json.capacity(), data.review_json.len());
+    assert!(data.review_json.len() <= crate::MAX_OUTPUT_BYTES);
+    let weak = Arc::downgrade(data);
+    drop(snapshot);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    assert!(weak.upgrade().is_none());
+    assert!(matches!(
+        crate::OWNER.get().unwrap().lock().unwrap().state,
+        SessionState::Idle
+    ));
+    let viewing = viewing_api::owner().lock().unwrap();
+    assert!(viewing.round.closing.is_none());
+    assert_eq!(viewing.round.worker_count(), 0);
+}
+
+#[test]
 fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
     for (shape, expected_count) in [
         (SigningRoundCapacityShape::LowIndices, 12),
         (SigningRoundCapacityShape::HighIndices, 12),
-        (SigningRoundCapacityShape::WiderIndices, 13),
+        (SigningRoundCapacityShape::WiderIndices, 12),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
         let count = UrFragmentEncoder::for_signing_round_response(
@@ -746,9 +778,9 @@ fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
     let selection = install_base_selection();
 
     for (shape, expected_bytes, expected_count) in [
-        (SigningRoundCapacityShape::LowIndices, 6_882, 12),
-        (SigningRoundCapacityShape::HighIndices, 6_978, 12),
-        (SigningRoundCapacityShape::WiderIndices, 7_266, 13),
+        (SigningRoundCapacityShape::LowIndices, 6_810, 12),
+        (SigningRoundCapacityShape::HighIndices, 6_906, 12),
+        (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
     ] {
         let capacity = signing_round_capacity_fixture(shape);
         assert_eq!(capacity.response.encode().unwrap().len(), expected_bytes);

@@ -1,4 +1,5 @@
 import '../../../core/wallet/wallet_context.dart';
+import '../../../core/qr/response_limits.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
@@ -306,11 +307,7 @@ sealed class UnifiedScanSelection {
         selection = UnifiedRequestSelection._(
           selected,
           state,
-          UnifiedScanProgress.fromNative(
-            map['progress'],
-            maximumUniqueFragments: 512,
-            maximumExpectedFragments: 180,
-          ),
+          UnifiedScanProgress.fromNative(map['progress']),
         );
       case 'address':
         selection = UnifiedAddressSelection._(
@@ -338,8 +335,8 @@ final class UnifiedScanProgress {
 
   factory UnifiedScanProgress.fromNative(
     Object? value, {
-    int maximumUniqueFragments = 512,
-    int maximumExpectedFragments = 180,
+    int maximumUniqueFragments = ResponseLimits.requestUniqueFragments,
+    int maximumExpectedFragments = ResponseLimits.requestSourceParts,
   }) {
     final map = _exactMap(value, const {
       'uniqueFragments',
@@ -459,11 +456,7 @@ sealed class SelectedScanState {
           revision,
           phase,
           consumed,
-          progress: UnifiedScanProgress.fromNative(
-            map['progress'],
-            maximumUniqueFragments: 512,
-            maximumExpectedFragments: 180,
-          ),
+          progress: UnifiedScanProgress.fromNative(map['progress']),
         );
       }
       final rawFailure = map.containsKey('nativeStatus')

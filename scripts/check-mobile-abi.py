@@ -29,6 +29,7 @@ def response_slots(metadata):
         assert coarser[0] <= LIMITS["maximumFirstOfPair"]
     budget = LIMITS["responseUniqueFragments"] - count - sum(coarser)
     assert type(repair) is int and 0 <= repair <= LIMITS["repairSlotsPerFragment"] * budget
+    assert count + sum(coarser) + repair <= LIMITS["maximumResponseSlots"]
     return [count] * count + [cycle for cycle in coarser for _ in range(cycle)] + [count] * repair
 
 
@@ -455,7 +456,7 @@ def main():
                     "vault_custody_pq_receive_address", "vault_pq_transparent_signing_policy_set"):
         assert not hasattr(library, retired), retired
     frames = json.loads((args.round_fixtures / "base-ordinary-ironwood/rounds/000-request-frames.json").read_text())["frames"]
-    assert 1 < len(frames) <= 180
+    assert 1 < len(frames) <= LIMITS["requestSourceParts"]
 
     def feed_round(scan):
         result = None

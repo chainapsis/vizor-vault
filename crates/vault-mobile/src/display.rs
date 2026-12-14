@@ -28,18 +28,31 @@ pub(crate) struct ResponseLimit {
     pub(crate) bytes: usize,
 }
 
-/// An ordinary round keeps the limit it had before post-quantum responses. At 600 bytes a
-/// frame the byte bound binds first, at 22 frames.
-pub(crate) const SIGNING_ROUND_RESPONSE_LIMIT: ResponseLimit = ResponseLimit {
-    frames: 32,
-    bytes: 12_800,
+// Both response families always display 600-byte primaries, including
+// replies to narrow requests. Coarser cycles retain their independent cap.
+const fn response_limit(frames: usize, bytes: usize) -> ResponseLimit {
+    if vault_protocol::UNIFIED_SIGNING_QUALIFIED {
+        ResponseLimit {
+            frames: vault_protocol::MAX_SIGNING_ENVELOPE_BYTES
+                .div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES),
+            bytes: vault_protocol::MAX_SIGNING_ENVELOPE_BYTES,
+        }
+    } else {
+        ResponseLimit { frames, bytes }
+    }
+}
+
+pub(crate) const SIGNING_ROUND_RESPONSE_LIMIT: ResponseLimit = response_limit(32, 12_800);
+pub(crate) const PQ_TRANSPARENT_RESPONSE_LIMIT: ResponseLimit = response_limit(40, 24_000);
+pub(crate) const MAX_PLAYBACK_FRAMES: usize = {
+    let coarse = vault_protocol::MAX_FRAGMENT_COUNT as usize;
+    let primary = SIGNING_ROUND_RESPONSE_LIMIT.frames;
+    let pq = PQ_TRANSPARENT_RESPONSE_LIMIT.frames;
+    let larger = if primary > pq { primary } else { pq };
+    if larger > coarse { larger } else { coarse }
 };
-/// A response of three post-quantum signatures (23,524 bytes) is 40 frames. Phones read
-/// 40 frames at the response's interval; docs/QR_TRANSPORT.md has the measurement.
-pub(crate) const PQ_TRANSPARENT_RESPONSE_LIMIT: ResponseLimit = ResponseLimit {
-    frames: 40,
-    bytes: 24_000,
-};
+const _: () =
+    assert!(MAX_PLAYBACK_FRAMES <= vault_protocol::MAX_SIGNING_RESPONSE_SOURCE_PARTS as usize);
 pub(super) const MAX_SIDE: usize = 117;
 pub(super) const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
 const COARSER_PIECE_BYTES: [usize; 2] = [200, 100];
@@ -1302,9 +1315,9 @@ mod tests {
     #[test]
     fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
         for (shape, expected_bytes, expected_frames) in [
-            (SigningRoundCapacityShape::LowIndices, 6_882, 12),
-            (SigningRoundCapacityShape::HighIndices, 6_978, 12),
-            (SigningRoundCapacityShape::WiderIndices, 7_266, 13),
+            (SigningRoundCapacityShape::LowIndices, 6_810, 12),
+            (SigningRoundCapacityShape::HighIndices, 6_906, 12),
+            (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
         ] {
             let fixture = signing_round_capacity_fixture(shape);
             let geometry = signing_round_response_geometry(&fixture.response).unwrap();
