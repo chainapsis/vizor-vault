@@ -1,4 +1,6 @@
 //! Inert structural fixtures. No signatures or transactions are valid spends.
+mod playback;
+
 use super::*;
 use pq_transparent::{
     PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentReassembler, PqTransparentReceiveStatus,
