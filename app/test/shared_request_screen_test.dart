@@ -63,6 +63,7 @@ import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/independent_native_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 import 'package:vizor_vault/core/design/theme/tokens.dart';
@@ -129,6 +130,142 @@ final class _PresentationService implements QrPresentationClient {
   @override
   Future<void> end(String id) async {
     endIds.add(id);
+  }
+}
+
+IndependentNativeReviewFixture _boundedSaplingCapture() {
+  final capture = independentNativeReview('payments/external-ironwood.json');
+  final review = NativeSigningRoundReview.fromNative(
+    capture.review,
+    expectedBinding: capture.binding,
+  );
+  expect(review.operationId, capture.ownerId);
+  expect(review.requestDigest, capture.review['request_digest']);
+  expect(review.reviewBinding, capture.binding);
+  expect(review.network.name, capture.network);
+  expect(review.network.name, 'testnet');
+  expect(review.memberCount, 1);
+  expect(review.members.single.ordinal, 0);
+  expect(review.projectedResponseBytes, 422);
+  expect(review.projectedResponseFragments, 1);
+  expect(review.pools.map((pool) => pool.pool.name), [
+    'transparent',
+    'sapling',
+    'orchard',
+    'ironwood',
+  ]);
+  expect(
+    review.members.single.review.review.poolBalances.map(
+      (pool) => pool.pool.name,
+    ),
+    ['orchard', 'ironwood', 'transparent', 'sapling'],
+  );
+  capture.verifyUnchanged();
+  addTearDown(() {
+    capture.verifyUnchanged();
+    independentNativeReview('payments/external-ironwood.json')
+        .verifyUnchanged();
+  });
+  return capture;
+}
+
+// Immutable captured-controller adoption, separate from controller.start().
+final class _BoundedSaplingCaptureRig {
+  _BoundedSaplingCaptureRig(this.capture) {
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) {
+        expectSync(id == capture.ownerId, isTrue);
+        capture.verifyUnchanged();
+        return capture.review;
+      },
+    );
+    service.onScanAcknowledge = (id) async {
+      expectSync(id == capture.ownerId, isTrue);
+      await verification.future;
+    };
+    service.transformReply = (method, value) {
+      return method == 'terminateSigningOperation'
+          ? termination.future.then((_) => value)
+          : value;
+    };
+    controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+  }
+
+  final IndependentNativeReviewFixture capture;
+  late final RecordingSharedSpendService service;
+  late final SharedRequestController controller;
+  final verification = Completer<void>();
+  final presentation = Completer<void>();
+  final termination = Completer<void>();
+  var presentationCalls = 0;
+  var disposed = false;
+
+  Future<void> adopt(WidgetTester tester) async {
+    service.installChannel();
+    final session = SharedSpendScanSession.fromUnifiedReply({
+      'version': 1,
+      'id': capture.ownerId,
+      'handle': sharedSpendFixtureHandle,
+      'phase': 'scanning',
+      'replacementCandidate': false,
+      'signingRound': true,
+    }, capture.ownerId);
+    final adoption = controller.prepareUnifiedSelection(
+      session,
+      UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 1,
+      }),
+      confirmPresentation: () {
+        presentationCalls++;
+        return presentation.future;
+      },
+    );
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(adoption),
+    );
+    await _pumpFrames(tester, count: 12);
+    expect(controller.phase, RequestPhase.verifying);
+    expect(controller.review, isNull);
+    expect(controller.operationId, capture.ownerId);
+    expect(controller.stableScanHandle, sharedSpendFixtureHandle);
+    expect(service.roundScanAcknowledgements, [capture.ownerId]);
+    expect(service.starts, isEmpty);
+  }
+
+  Future<void> dispose(WidgetTester tester) async {
+    if (disposed) return;
+    if (!verification.isCompleted) verification.complete();
+    if (!presentation.isCompleted) presentation.complete();
+    if (!termination.isCompleted) termination.complete();
+    final releasedGates = Future.wait([
+      verification.future,
+      presentation.future,
+      termination.future,
+    ]);
+    await _pumpFrames(tester, count: 12);
+    await releasedGates;
+    if (controller.hasOwner) {
+      final closing = controller.close(terminal: true);
+      await _pumpFrames(tester, count: 12);
+      await closing;
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await service.dispose();
+    expect(controller.hasOwner, isFalse);
+    expect(service.starts, isEmpty);
+    expect(verification.isCompleted, isTrue);
+    expect(presentation.isCompleted, isTrue);
+    expect(termination.isCompleted, isTrue);
+    capture.verifyUnchanged();
+    disposed = true;
   }
 }
 
@@ -1435,18 +1572,15 @@ void main() {
         textScale: 1.0,
         brightness: Brightness.light,
       ), safeArea: true);
-      final native = jsonDecode(
-        File(
-          '../fixtures/app/sapling-payment-external-ironwood-native-review.json',
-        ).readAsStringSync(),
-      ) as Map<String, dynamic>;
+      final capture = _boundedSaplingCapture();
+      // Synthetic start-route DTO from copied public member facts, not native
+      // ownership or wire-response evidence. Keep the original capture intact.
+      final copy = jsonDecode(capture.source) as Map<String, dynamic>;
+      final member =
+          copy['content']['members'][0]['review'] as Map<String, dynamic>;
       final service = RecordingSharedSpendService(
         canonicalRound: true,
-        roundReviewBuilder: (id) => {
-          ...native,
-          'operation_id': id,
-          'review_binding': sharedSpendFixtureHandle,
-        },
+        roundReviewBuilder: (id) => signingRoundReviewFixture(id, member),
       );
       service.installChannel();
       final controller = SharedRequestController(
@@ -1474,6 +1608,29 @@ void main() {
       );
       service.emitScanReady(controller.operationId!);
       await _finishScanCompletion(tester);
+      final ready = controller.review! as SharedRoundReviewReady;
+      expect(service.starts, [controller.operationId]);
+      expect(service.roundScanAcknowledgements, [controller.operationId]);
+      expect(ready.id, controller.operationId);
+      expect(ready.review.operationId, controller.operationId);
+      expect(ready.binding.reviewBinding, sharedSpendFixtureHandle);
+      expect(ready.review.reviewBinding, sharedSpendFixtureHandle);
+      expect(ready.review.projectedResponseBytes, 601);
+      expect(ready.review.projectedResponseFragments, 2);
+      expect(ready.review.pools.map((pool) => pool.pool.name), [
+        'orchard',
+        'ironwood',
+        'transparent',
+        'sapling',
+      ]);
+      expect(
+        ready.review.members.single.review.review.poolBalances.map(
+          (pool) => pool.pool.name,
+        ),
+        ['orchard', 'ironwood', 'transparent', 'sapling'],
+      );
+      expect(member, capture.review['content']['members'][0]['review']);
+      capture.verifyUnchanged();
       await controller.approve();
       await _pumpFrames(tester, count: 12);
       expect(controller.phase, RequestPhase.responded);
@@ -1499,7 +1656,122 @@ void main() {
       );
       expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
       expect(tester.takeException(), isNull);
+      expect(controller.response!.frameCount, 2);
+      capture.verifyUnchanged();
     });
+  }
+
+  for (final size in [
+    const Size(600, 400),
+    const Size(375, 568),
+    const Size(375, 812),
+  ]) {
+    testWidgets(
+      'adopted immutable Sapling response keeps a bounded QR at $size',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'compact-response',
+          size: size,
+          textScale: 1.0,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        final capture = _boundedSaplingCapture();
+        final rig = _BoundedSaplingCaptureRig(capture);
+        final service = rig.service;
+        final controller = rig.controller;
+        addTearDown(() => rig.dispose(tester));
+        await rig.adopt(tester);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.iOS,
+            ),
+            home: SharedRequestScreen(
+              controller: controller,
+              onExit: controller.close,
+              cameraBuilder: _CameraPreview().build,
+              presentationService: _PresentationService(),
+            ),
+          ),
+        );
+        rig.verification.complete();
+        await _finishScanCompletion(tester);
+        final ready = controller.review! as SharedRoundReviewReady;
+        expect(controller.operationId, capture.ownerId);
+        expect(ready.id, capture.ownerId);
+        expect(ready.review.operationId, capture.ownerId);
+        expect(ready.review.requestDigest, capture.review['request_digest']);
+        expect(ready.binding.reviewBinding, capture.binding);
+        expect(ready.review.reviewBinding, capture.binding);
+        expect(ready.review.network.name, capture.network);
+        expect(ready.review.memberCount, 1);
+        expect(ready.review.members.single.ordinal, 0);
+        expect(ready.review.projectedResponseBytes, 422);
+        expect(ready.review.projectedResponseFragments, 1);
+        expect(controller.presentationPending, isTrue);
+        expect(controller.canApprove, isFalse);
+        await controller.approve();
+        expect(service.approvals, isEmpty);
+        expect(rig.presentationCalls, 1);
+        capture.verifyUnchanged();
+        rig.presentation.complete();
+        await _pumpFrames(tester, count: 12);
+        expect(controller.presentationPending, isFalse);
+        expect(controller.canApprove, isTrue);
+        expect(controller.review, same(ready));
+        await controller.approve();
+        await _pumpFrames(tester, count: 12);
+        expect(controller.phase, RequestPhase.responded);
+        final plate = find.byKey(const ValueKey('qr-plate-square'));
+        final scroll = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        if (size.height < 812) {
+          expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
+          expect(scroll.position.maxScrollExtent, greaterThan(0));
+          await tester.ensureVisible(find.byType(BadgeNote));
+          await _pumpFrames(tester);
+        } else {
+          expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
+          expect(scroll.position.maxScrollExtent, 0);
+        }
+        final warning = tester.getRect(find.byType(BadgeNote));
+        final viewport = tester.getRect(find.byType(Scrollable).first);
+        expect(warning.bottom, lessThanOrEqualTo(viewport.bottom + 0.01));
+        expect(
+          find.text(ScreenCopy.saplingResponseViewingWarning),
+          findsOneWidget,
+        );
+        expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        expect(service.starts, isEmpty);
+        expect(service.roundScanAcknowledgements, [capture.ownerId]);
+        expect(service.approvals, [capture.ownerId]);
+        expect(
+          (service.approvalBindings.single as SharedRoundBinding).reviewBinding,
+          capture.binding,
+        );
+        expect(controller.operationId, capture.ownerId);
+        expect(controller.response!.id, capture.ownerId);
+        expect(controller.response!.frameCount, 1);
+        capture.verifyUnchanged();
+        final responseSource = controller.responseSource!;
+        final closing = controller.close(terminal: true);
+        await _pumpFrames(tester, count: 12);
+        expect(controller.phase, RequestPhase.closing);
+        expect(controller.hasOwner, isTrue);
+        expect(service.terminated, [capture.ownerId]);
+        rig.termination.complete();
+        await _pumpFrames(tester, count: 12);
+        await closing;
+        expect(controller.hasOwner, isFalse);
+        expect(controller.phase, RequestPhase.idle);
+        expect(responseSource.isClosed, isTrue);
+        expect(service.starts, isEmpty);
+        capture.verifyUnchanged();
+      },
+    );
   }
 
   for (final kind in ['migration', 'shielding', 'internal']) {
