@@ -163,5 +163,93 @@ class ExecutionReceipts(unittest.TestCase):
             checks.run_registered(root, directory, "one", [sys.executable, "-c", "pass"], root)
 
 
+class FrameworkEvidence(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-evidence-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+
+    def flutter(self, *, complete=True, finish=True, duplicate=False, failure=False):
+        events = [
+            {"type": "start"},
+            {"type": "suite", "suite": {"id": 0, "path": "/checkout/app/test/example_test.dart"}},
+            {"type": "testStart", "test": {"id": 1, "name": "same name", "suiteID": 0}},
+        ]
+        if failure:
+            events.append({"type": "error", "testID": 1, "error": "Expected: 2, Actual: 1", "stackTrace": "source.dart:12"})
+        if finish:
+            events.append({"type": "testDone", "testID": 1, "result": "failure" if failure else "success", "skipped": False, "hidden": False})
+        if duplicate:
+            events.append(events[-1])
+        if complete:
+            events.append({"type": "done", "success": not failure})
+        path = self.directory / "events.jsonl"
+        path.write_text("\n".join(json.dumps(row) for row in events) + "\n")
+        return checks.parse_flutter(path)
+
+    def test_flutter_requires_done_and_every_test_done(self):
+        self.assertTrue(self.flutter()["complete"])
+        self.assertFalse(self.flutter(complete=False)["complete"])
+        self.assertFalse(self.flutter(finish=False)["complete"])
+        with self.assertRaises(ValueError):
+            self.flutter(duplicate=True)
+
+    def test_flutter_keeps_full_identity_and_failure_cause(self):
+        outcome = self.flutter(failure=True)["outcomes"][0]
+        self.assertEqual(outcome["id"], "test/example_test.dart: same name")
+        self.assertEqual(outcome["status"], "FAILED")
+        self.assertIn("Expected: 2, Actual: 1", outcome["cause"])
+
+    def test_same_name_and_count_with_changed_cause_fails_comparison(self):
+        before = [{"id": "same", "status": "FAILED", "cause": "expected 1"}]
+        after = [{"id": "same", "status": "FAILED", "cause": "expected 2"}]
+        self.assertEqual(checks.compare_outcomes(before, after)["status"], "FAILED")
+        self.assertEqual(checks.compare_outcomes(before, before)["status"], "PASSED")
+
+    def test_removed_duplicate_or_new_skip_cannot_look_like_improvement(self):
+        row = {"id": "same", "status": "PASSED", "cause": ""}
+        self.assertEqual(checks.compare_outcomes([row, row], [row])["status"], "FAILED")
+        self.assertEqual(checks.compare_outcomes([row], [{**row, "status": "SKIPPED"}])["status"], "FAILED")
+
+    def test_junit_retains_variant_and_assertion_even_without_native_validator(self):
+        path = self.directory / "TEST-example.xml"
+        path.write_text('<testsuite tests="2" failures="1" errors="0" skipped="0"><testcase classname="Example" name="one"/><testcase classname="Example" name="two"><failure message="different value">expected 7</failure></testcase></testsuite>')
+        result = checks.parse_junit([path], "e2e")
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["outcomes"][1]["id"], "e2e:Example/two")
+        self.assertEqual(result["outcomes"][1]["status"], "FAILED")
+        self.assertIn("expected 7", result["outcomes"][1]["cause"])
+
+    def test_junit_count_mismatch_and_zero_tests_are_not_complete(self):
+        path = self.directory / "TEST-example.xml"
+        for text in ('<testsuite tests="3" failures="0" errors="0" skipped="0"><testcase classname="Example" name="one"/></testsuite>',
+                     '<testsuite tests="0" failures="0" errors="0" skipped="0"/>'):
+            path.write_text(text)
+            self.assertFalse(checks.parse_junit([path], "debug")["complete"])
+
+    def test_rust_needs_individual_tests_and_terminal_summary(self):
+        raw = 'Running unittests src/lib.rs (target/debug/deps/example)\ntest owner::required ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n'
+        self.assertTrue(checks.parse_rust(raw)["complete"])
+        self.assertFalse(checks.parse_rust(raw.split('test result:')[0])["complete"])
+        self.assertFalse(checks.parse_rust('test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0s')["complete"])
+
+    def test_xcresult_failed_case_survives_missing_success_validator(self):
+        summary = {"passedTests": 1, "failedTests": 1, "skippedTests": 0, "totalTestCount": 2,
+                   "testFailures": [{"testIdentifierString": "Example/two()", "failureText": "expected success"}]}
+        tree = {"testNodes": [{"nodeType": "Test Case", "nodeIdentifier": "Example/one()", "result": "Passed"},
+                              {"nodeType": "Test Case", "nodeIdentifier": "Example/two()", "result": "Failed"}]}
+        result = checks.parse_xcresult(summary, tree)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["outcomes"][1]["status"], "FAILED")
+        self.assertIn("expected success", result["outcomes"][1]["cause"])
+
+    def test_xcresult_count_and_duplicate_id_mismatch_are_rejected(self):
+        summary = {"passedTests": 2, "failedTests": 0, "skippedTests": 0, "totalTestCount": 2}
+        case = {"nodeType": "Test Case", "nodeIdentifier": "Example/one()", "result": "Passed"}
+        self.assertFalse(checks.parse_xcresult(summary, {"testNodes": [case]})["complete"])
+        with self.assertRaises(ValueError):
+            checks.parse_xcresult(summary, {"testNodes": [case, case]})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

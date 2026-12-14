@@ -3,6 +3,7 @@
 
 from datetime import datetime, timezone
 import argparse
+from collections import Counter, defaultdict
 import fnmatch
 import hashlib
 import json
@@ -12,6 +13,7 @@ import re
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -285,3 +287,203 @@ def run_registered(root, directory, check_id, argv, cwd):
         if not prior or prior["status"] != "PASSED":
             raise ValueError("prerequisite did not pass: " + prerequisite)
     return execute_step(directory, check_id, argv, cwd)
+
+
+def parse_flutter(path):
+    suites, tests, finished, errors = {}, {}, {}, defaultdict(list)
+    terminal, gaps = False, []
+    for line in path.read_text().splitlines():
+        event = json.loads(line)
+        kind = event["type"]
+        if terminal:
+            raise ValueError("Flutter event after terminal done")
+        if kind == "suite":
+            suite = event["suite"]
+            if suite["id"] in suites:
+                raise ValueError("duplicate Flutter suite ID")
+            name = suite["path"].replace("\\", "/")
+            name = name.rsplit("/app/", 1)[-1]
+            if not name.startswith("test/"):
+                raise ValueError("Flutter suite is outside app/test")
+            suites[suite["id"]] = name
+        elif kind == "testStart":
+            test = event["test"]
+            if test["id"] in tests or test["suiteID"] not in suites:
+                raise ValueError("duplicate test ID or unknown Flutter suite")
+            tests[test["id"]] = test
+        elif kind == "testDone":
+            key = event["testID"]
+            if key not in tests or key in finished:
+                raise ValueError("duplicate testDone or unknown Flutter test")
+            finished[key] = event
+        elif kind == "error":
+            key = event.get("testID")
+            if key not in tests:
+                gaps.append("runner_error_without_test")
+            errors[key].append(str(event.get("error", "")) + "\n" + str(event.get("stackTrace", "")))
+        elif kind == "done":
+            terminal = True
+    outcomes = []
+    for key, test in tests.items():
+        done = finished.get(key)
+        status = "NOT_RUN"
+        if done:
+            if done.get("result") in ("failure", "error") or errors[key]:
+                status = "FAILED"
+            elif done.get("skipped") or test.get("metadata", {}).get("skip"):
+                status = "SKIPPED"
+            elif done.get("result") == "success":
+                status = "PASSED"
+        if status == "NOT_RUN":
+            gaps.append("unfinished_test:" + str(key))
+        # Hidden load/setUp events still participate in completeness. Public
+        # test identity and multiplicity are kept separately for comparisons.
+        name = test["name"]
+        if name.startswith("loading "):
+            name = "loading " + suites[test["suiteID"]]
+        outcomes.append({"id": suites[test["suiteID"]] + ": " + name,
+                         "status": status, "cause": "\n".join(errors[key]),
+                         "hidden": bool(done and done.get("hidden"))})
+    if not terminal:
+        gaps.append("missing_terminal_done")
+    if not outcomes:
+        gaps.append("zero_tests")
+    return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps}
+
+
+def parse_junit(paths, variant):
+    outcomes, gaps = [], []
+    for path in paths:
+        root = ET.parse(path).getroot()
+        suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+        if not suites:
+            gaps.append("missing_testsuite:" + path.name)
+        for suite in suites:
+            cases = list(suite.findall("testcase"))
+            counts = Counter()
+            for case in cases:
+                bad = list(case.findall("failure")) + list(case.findall("error"))
+                skipped = case.find("skipped") is not None
+                if bad and skipped:
+                    raise ValueError("JUnit case both failed and skipped")
+                status = "FAILED" if bad else "SKIPPED" if skipped else "PASSED"
+                counts["failures"] += len(case.findall("failure"))
+                counts["errors"] += len(case.findall("error"))
+                counts["skipped"] += skipped
+                outcomes.append({"id": variant + ":" + case.attrib["classname"] + "/" + case.attrib["name"],
+                                 "status": status,
+                                 "cause": "\n".join(item.get("message", "") + "\n" + "".join(item.itertext()) for item in bad)})
+            counts["tests"] = len(cases)
+            for key in ("tests", "failures", "errors", "skipped"):
+                if key not in suite.attrib or int(suite.attrib[key]) != counts[key]:
+                    gaps.append("count_mismatch:" + path.name + ":" + key)
+    if not outcomes:
+        gaps.append("zero_tests")
+    return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps}
+
+
+def parse_rust(raw):
+    outcomes, gaps = [], []
+    binary, pending, summaries = "unknown", [], 0
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("Running ", "Doc-tests ")):
+            if pending:
+                gaps.append("missing_summary:" + binary)
+                pending = []
+            binary = stripped.split(" (", 1)[0]
+        match = re.fullmatch(r"test (.+?) \.\.\. (ok|FAILED|ignored)(?:,.*)?", stripped)
+        if match:
+            name, result = match.groups()
+            row = {"id": binary + "::" + name, "status": {"ok": "PASSED", "FAILED": "FAILED", "ignored": "SKIPPED"}[result], "cause": ""}
+            outcomes.append(row)
+            pending.append(row)
+        summary = re.search(r"test result: .*? (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out", stripped)
+        if summary:
+            passed, failed, ignored, measured, filtered = map(int, summary.groups())
+            observed = Counter(row["status"] for row in pending)
+            if (passed, failed, ignored) != (observed["PASSED"], observed["FAILED"], observed["SKIPPED"]):
+                gaps.append("summary_mismatch:" + binary)
+            if filtered or measured:
+                gaps.append("filtered_or_measured_tests:" + binary)
+            pending = []
+            summaries += 1
+    if pending or not summaries:
+        gaps.append("missing_terminal_summary")
+    if not outcomes:
+        gaps.append("zero_tests")
+    # Rust's failure block is retained verbatim as the cause. This deliberately
+    # avoids normalizing away assertion values or timeout diagnostics.
+    failure = raw.partition("failures:\n")[2].partition("\ntest result:")[0]
+    for row in outcomes:
+        if row["status"] == "FAILED":
+            row["cause"] = failure
+    return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps}
+
+
+def compare_outcomes(before, after):
+    def index(rows):
+        result = defaultdict(Counter)
+        for row in rows:
+            result[row["id"]][(row["status"], row.get("cause", ""))] += 1
+        return result
+    base, head = index(before), index(after)
+    removed, added, changed = [], [], []
+    for key in sorted(base.keys() | head.keys()):
+        lost, gained = base[key] - head[key], head[key] - base[key]
+        if key not in head or sum(head[key].values()) < sum(base[key].values()):
+            removed.append(key)
+        if key not in base:
+            added.append(key)
+        if lost and gained:
+            changed.append(key)
+    new_failures = sorted(key for key in head if any(status == "FAILED" and count > base[key][(status, cause)]
+                                                    for (status, cause), count in head[key].items()))
+    new_skips = sorted(key for key in head if sum(count for (status, _), count in head[key].items() if status == "SKIPPED") >
+                       sum(count for (status, _), count in base[key].items() if status == "SKIPPED"))
+    unfinished = sorted(key for key in head if any(status == "NOT_RUN" for status, _ in head[key]))
+    # A verified failing-to-passing transition is an improvement. Other changed
+    # causes, statuses, removed multiplicities and new skips stay visible.
+    regressions = [key for key in changed if any(status != "PASSED" for status, _ in (head[key] - base[key]))]
+    return {"status": "FAILED" if removed or new_failures or new_skips or unfinished or regressions else "PASSED",
+            "removed": removed, "added": added, "changed": changed, "newFailures": new_failures,
+            "newSkips": new_skips, "unfinished": unfinished}
+
+
+def parse_xcresult(summary, tree):
+    """Extract actual XCTest failures even when the success validator aborted.
+
+    This inventory collector does not replace verify-ios-native-vault.py's
+    required suites, skip policy, attachments or original-input validation.
+    """
+    cases, gaps = {}, []
+    causes = defaultdict(list)
+    for failure in summary.get("testFailures", []):
+        causes[failure["testIdentifierString"]].append(failure["failureText"])
+
+    def visit(value):
+        if isinstance(value, list):
+            for child in value:
+                visit(child)
+        elif isinstance(value, dict):
+            if value.get("nodeType") == "Test Case":
+                key = value["nodeIdentifier"]
+                if key in cases:
+                    raise ValueError("duplicate XCTest ID: " + key)
+                result = value.get("result")
+                status = {"Passed": "PASSED", "Failed": "FAILED", "Skipped": "SKIPPED"}.get(result, "NOT_RUN")
+                cases[key] = {"id": key, "status": status, "cause": "\n".join(causes[key])}
+                if status == "NOT_RUN":
+                    gaps.append("unfinished_test:" + key)
+            for key in ("children", "testNodes"):
+                visit(value.get(key, []))
+    visit(tree)
+    counts = Counter(row["status"] for row in cases.values())
+    for key, status in (("passedTests", "PASSED"), ("failedTests", "FAILED"), ("skippedTests", "SKIPPED")):
+        if summary.get(key) != counts[status]:
+            gaps.append("summary_mismatch:" + key)
+    if summary.get("totalTestCount") != len(cases):
+        gaps.append("summary_mismatch:totalTestCount")
+    if not cases:
+        gaps.append("zero_tests")
+    return {"outcomes": list(cases.values()), "complete": not gaps, "gaps": gaps}
