@@ -15,6 +15,7 @@ mod secret_memory;
 pub mod address_check;
 mod bounded;
 mod consensus_branch;
+pub mod consensus_parameters;
 mod one_time_spend;
 mod sapling_key_slot;
 pub use consensus_branch::SupportedConsensusBranch;
@@ -42,7 +43,7 @@ use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Fvk, Receiv
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{
-    consensus::{Network, Parameters as _},
+    consensus::Parameters as _,
     memo::{Memo, MemoBytes},
 };
 use zeroize::Zeroizing;
@@ -82,12 +83,7 @@ pub(crate) fn validate_review_address_input(encoded: &str) -> Result<(), ReviewA
     Ok(())
 }
 
-fn network_params(network: NetworkId) -> Network {
-    match network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    }
-}
+use consensus_parameters::network_parameters as network_params;
 
 fn coin_type(network: NetworkId) -> u32 {
     match network {

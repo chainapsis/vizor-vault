@@ -642,7 +642,8 @@ invalid; zero keeps its consensus no-expiry meaning. NU8 expiry must be at least
 the configured NU8 activation height for the selected network: 4,726,000 on
 Testnet, and the proposed 3,685,000 on Mainnet, pending
 [zcash/zips#1569](https://github.com/zcash/zips/pull/1569). The Mainnet height is
-owned by `NU8_MAINNET_ACTIVATION_HEIGHT` in the patched protocol schedule.
+owned by `vault_core::consensus_parameters::NU8_MAINNET_ACTIVATION_HEIGHT`;
+the selected-network Parameters adapter delegates every other upgrade to Zakura.
 Zero or a height above 499,999,999 is refused as out of range. Scheduling
 ordinary NU8 does not enable PQ/Bonsai on Mainnet; those flows remain
 [Testnet-only](SECURITY.md#experimental-post-quantum-transparent-signing).
