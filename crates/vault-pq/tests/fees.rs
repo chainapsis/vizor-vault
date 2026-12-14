@@ -1,0 +1,80 @@
+//! Revision-three fees use transaction byte sizes, including the v7 input record.
+
+use vault_protocol::{NetworkId, RequestId, pq_transparent::PqTransparentRequest};
+use vault_test_host::pq_wallet::{Output, Payment, Receiver};
+
+mod common;
+use common::*;
+
+fn boundary(payment: &Payment, expected_fee: u64) {
+    let unsigned = wallet().build(payment).unwrap();
+    assert_eq!(
+        unsigned.fee, expected_fee,
+        "producer uses the standard rule"
+    );
+    for (fee, above) in [(expected_fee, false), (expected_fee + 1, true)] {
+        let built = wallet().build_with_fee(payment, fee).unwrap();
+        let funding: Vec<_> = built.funding.iter().map(Vec::as_slice).collect();
+        let request = PqTransparentRequest::new(
+            RequestId::new([9; 32]),
+            NetworkId::Testnet,
+            COMMITMENT,
+            &built.pczt,
+            &funding,
+        )
+        .unwrap();
+        let review = accept(&request);
+        assert_eq!(review.fee(), fee);
+        assert_eq!(review.fee_above_standard(), above);
+    }
+}
+
+#[test]
+fn pq_and_shielding_fee_boundaries_follow_aggregate_input_bytes() {
+    for count in 1..=3 {
+        for (mut payment, shielded_actions) in [
+            (wallet().payment().unwrap(), 0),
+            (wallet().shield().unwrap(), 2),
+        ] {
+            payment.inputs = (0..count).map(|_| wallet().input(0).unwrap()).collect();
+            // One admitted single-key input is 7,903 bytes. Round once, then add Ironwood.
+            let actions = (7_903usize * count).div_ceil(800) + shielded_actions;
+            boundary(&payment, actions as u64 * 5_000);
+        }
+    }
+}
+
+#[test]
+fn output_dominated_fees_count_actual_scripts_and_pq_outputs() {
+    for (receiver, output_bytes) in [
+        (Receiver::P2sh, 32usize),
+        (Receiver::PqTransparent([7; 32]), 42),
+    ] {
+        let mut payment = wallet().payment().unwrap();
+        let change = payment.outputs.pop().unwrap();
+        payment.outputs = vec![
+            Output {
+                to: receiver,
+                value: Some(1_234),
+                origin: None
+            };
+            15
+        ];
+        payment.outputs.push(change);
+        let actions = (15 * output_bytes + 42).div_ceil(34);
+        boundary(&payment, actions as u64 * 5_000);
+    }
+}
+
+#[test]
+fn move_in_fee_boundaries_include_the_v7_sighash_record() {
+    for count in [1usize, 2, 20] {
+        let mut payment = wallet().move_in(0).unwrap();
+        payment.coins = (0..count)
+            .map(|position| wallet().coin(0, position as u32).unwrap())
+            .collect();
+        // Upstream's P2PKH estimate is 150 bytes plus the two-byte v7 sighash record.
+        let actions = (152 * count).div_ceil(160).max(2);
+        boundary(&payment, actions as u64 * 5_000);
+    }
+}

@@ -74,7 +74,7 @@ fn returning(scope: u32, child: u32) -> Output {
 fn every_signature_is_the_one_upstream_makes() {
     let wallet = wallet();
     // The widest request body for each number of inputs.
-    for (count, widest) in [(1u32, 430), (5, 1_064), (20, 3_435)] {
+    for (count, widest) in [(1u32, 431), (5, 1_065), (20, 3_436)] {
         for change in [false, true] {
             let mut payment = wallet.move_in(0).unwrap();
             payment.coins = (0..count)
@@ -96,12 +96,9 @@ fn every_signature_is_the_one_upstream_makes() {
             assert_eq!(review.spend(), PqSpend::MoveIn { inputs });
             assert_eq!(review.input_value(), u64::from(count) * COIN_VALUE);
             assert_eq!(review.fee(), unsigned.fee);
-            // The reference counts one action an ordinary input. ZIP 374 makes an input
-            // 152 bytes, so from two inputs a wallet paying 5,000 for each 150-byte unit
-            // pays one action more, and the review shows that as above the reference.
-            // Only where the outputs already count as much (two inputs with change) is
-            // it not.
-            assert_eq!(review.fee_above_standard(), count > 1);
+            // The producer and review apply the same NU8 rule to the P2PKH
+            // estimate including its v7 sighash record and the actual outputs.
+            assert!(!review.fee_above_standard());
 
             let signatures = signed(&request).unwrap();
             let (upstream, transaction) = wallet.sign_coins_itself(&unsigned).unwrap();

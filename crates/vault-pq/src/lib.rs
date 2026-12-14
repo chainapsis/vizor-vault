@@ -21,6 +21,9 @@ mod preflight;
 mod shielding;
 mod transparent_key;
 
+#[cfg(test)]
+mod signature_tests;
+
 pub use keys::{account_keys, receive_address};
 
 use pczt::v3::Pczt;
@@ -43,8 +46,11 @@ use zcash_address::{
 };
 use zcash_primitives::transaction::{
     Transaction,
-    fees::zip317::{GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_OUTPUT_SIZE},
-    pq::pczt::{KeyOrigin, Output as PqOutput, ParseError},
+    fees::{FeeRule as _, transparent::InputSize, zip317::FeeRule},
+    pq::{
+        pczt::{KeyOrigin, Output as PqOutput, ParseError},
+        pq_input_size, single_key_script_sig_len,
+    },
     v7::PqTxOut,
 };
 use zcash_protocol::{
@@ -57,9 +63,6 @@ use zip32::AccountId;
 const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-review/v2\0";
 /// The ZIP that defines the single-key tree this account's keys derive in.
 const ZIP_333: u32 = 333;
-/// The logical actions of a post-quantum input: its signed size in 150-byte units.
-/// The most outputs this crate admits are fewer than that.
-const PQ_INPUT_ACTIONS: usize = 53;
 
 /// Why a request was refused. Carries no request data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -223,6 +226,7 @@ pub struct PqReview {
     input_value: u64,
     outputs: Vec<PqReviewOutput>,
     fee: u64,
+    conventional_fee: u64,
     expiry_height: u32,
     hash: ReviewHash,
 }
@@ -308,31 +312,7 @@ impl PqReview {
 
     /// Display-only; never refuses a request.
     pub fn fee_above_standard(&self) -> bool {
-        let actions = match self.spend {
-            PqSpend::PqCoins { inputs } => {
-                let shields = |output: &PqReviewOutput| output.kind == PqOutputKind::Shielded;
-                let shielded = self.outputs.iter().any(shields);
-                PQ_INPUT_ACTIONS * inputs + if shielded { shielding::ACTIONS } else { 0 }
-            }
-            PqSpend::MoveIn { inputs } => {
-                let output_bytes: usize = self
-                    .outputs
-                    .iter()
-                    .map(|output| match output.kind {
-                        PqOutputKind::PqTransparent => PqTxOut::SERIALIZED_SIZE,
-                        PqOutputKind::Transparent | PqOutputKind::TransparentChange => {
-                            P2PKH_STANDARD_OUTPUT_SIZE
-                        }
-                        // A move-in shields nothing.
-                        PqOutputKind::Shielded => 0,
-                    })
-                    .sum();
-                inputs
-                    .max(output_bytes.div_ceil(P2PKH_STANDARD_OUTPUT_SIZE))
-                    .max(GRACE_ACTIONS)
-            }
-        };
-        self.fee > MARGINAL_FEE.into_u64() * actions as u64
+        self.fee > self.conventional_fee
     }
 
     /// Display-only: an own transparent address is so far along that a restored wallet
@@ -401,17 +381,24 @@ fn sign_pq_coins(
     }
     let mut signatures = Vec::with_capacity(coins.len());
     for (index, (PqCoin { message, .. }, signature)) in (0..).zip(coins.iter().zip(&signed)) {
-        transparent::pq::verify(
-            ParameterSet::Bonsai,
-            &message.public_key,
-            &message.digest,
-            message.context,
-            signature,
-        )
-        .map_err(|_| PqError::Signing)?;
+        verify_signature_result(message, signature)?;
         signatures.push(PqInputSignature::new(index, signature).map_err(|_| PqError::Signing)?);
     }
     PqTransparentResponse::new(request, signatures).map_err(|_| PqError::Signing)
+}
+
+fn verify_signature_result(message: &SigningMessage, signature: &[u8]) -> Result<(), PqError> {
+    // This includes verification and additionally requires the smallest qualifying counters.
+    if transparent::pq::bonsai::is_canonical(
+        &message.public_key,
+        &message.digest,
+        message.context,
+        signature,
+    ) {
+        Ok(())
+    } else {
+        Err(PqError::Signing)
+    }
 }
 
 /// Runs before any transaction byte is read.
@@ -526,6 +513,11 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
         input_value,
         outputs,
         fee,
+        conventional_fee: conventional_fee(
+            &pczt,
+            target,
+            preflight.ironwood.as_ref().map_or(0, |notes| notes.len()),
+        )?,
         expiry_height: u32::from(pczt.expiry_height()),
         hash: ReviewHash::new([0; 32]),
     };
@@ -535,6 +527,56 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
         claims,
         signing,
     })
+}
+
+/// Applies the pinned NU8 fee rule to the same verified input and output shapes.
+fn conventional_fee(
+    pczt: &Pczt,
+    target: BlockHeight,
+    ironwood_actions: usize,
+) -> Result<u64, PqError> {
+    let pq_sizes = pczt
+        .pq_transparent()
+        .inputs()
+        .iter()
+        .map(|input| {
+            let body = input.body().ok_or(PqError::Unsupported)?;
+            Ok(pq_input_size(single_key_script_sig_len(
+                input.coin().parameters(),
+                body.len(),
+            )))
+        })
+        .collect::<Result<Vec<_>, PqError>>()?;
+    // The policy above proved every legacy input P2PKH. Use upstream's standard
+    // estimate and its v7 sighash record, exactly as the transaction builder does.
+    let legacy_sizes = pczt
+        .transparent()
+        .inputs()
+        .iter()
+        .map(|_| InputSize::STANDARD_P2PKH.for_legacy_spend_at(&TestNetwork, target));
+    let outputs = pczt
+        .transparent()
+        .outputs()
+        .iter()
+        .map(|output| 8 + Script::from(output.script_pubkey()).serialized_size())
+        .chain(std::iter::repeat_n(
+            PqTxOut::SERIALIZED_SIZE,
+            pczt.pq_transparent().outputs().len(),
+        ));
+    FeeRule::standard()
+        .fee_required_with_pq(
+            &TestNetwork,
+            target,
+            legacy_sizes,
+            pq_sizes,
+            outputs,
+            0,
+            0,
+            0,
+            ironwood_actions,
+        )
+        .map(|fee| fee.into_u64())
+        .map_err(|_| PqError::Amounts)
 }
 
 /// Checks each post-quantum coin against the transaction that created it.

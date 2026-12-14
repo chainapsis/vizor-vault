@@ -257,7 +257,7 @@ fn an_own_shielded_address_is_proven_and_shown_as_ours() {
         let review = accept(&export(&unsigned));
         assert_eq!(review.spend(), PqSpend::PqCoins { inputs: 1 });
         // The coin, then two Ironwood actions.
-        assert_eq!(unsigned.fee, 275_000);
+        assert_eq!(unsigned.fee, 60_000);
         assert_eq!(review.fee(), unsigned.fee);
         assert!(!review.fee_above_standard());
         let [output] = review.outputs() else {

@@ -69,7 +69,7 @@ fn the_wallet_completes_the_transaction_it_would_have_signed_itself() {
     assert_eq!(review.fee(), unsigned.fee);
     // The wallet pays upstream's conventional fee, which is the warning boundary.
     assert!(!review.fee_above_standard());
-    assert_eq!(unsigned.fee, 265_000);
+    assert_eq!(unsigned.fee, 50_000);
     assert_eq!(review.expiry_height(), EXPIRY_HEIGHT);
     let [payment, change] = review.outputs() else {
         panic!("one payment and its change");
