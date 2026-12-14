@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
@@ -24,6 +25,7 @@ NativeSupportDiagnostic diagnostic({
 Future<void> openDetails(WidgetTester tester, VaultProblem problem) async {
   await tester.pumpWidget(
     MaterialApp(
+      theme: buildAppTheme(Brightness.light),
       home: Scaffold(
         body: SingleChildScrollView(
           child: VaultProblemDetails(problem: problem),
