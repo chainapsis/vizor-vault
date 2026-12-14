@@ -1078,3 +1078,238 @@ fn producer_row_20_source_snapshot_disagreement_keeps_predecessor() {
     let changed = changed_voting_context(&control, 1, |context| context.snapshot_height += 1);
     prove_source_rejection(control, changed, VaultNativeStatus::BindingMismatch);
 }
+
+fn pq_matrix(value: &Value) -> Vec<Mutation> {
+    let mut cases = matrix(1, false, value);
+    for path in [
+        "",
+        "/projected_response_geometry",
+        "/content",
+        "/content/outputs/0",
+    ] {
+        let object = value.pointer(path).unwrap().as_object().unwrap();
+        for key in object.keys() {
+            cases.push(remove(&format!("{path}/{key}")));
+        }
+        let mut extra = value.pointer(path).unwrap().clone();
+        extra
+            .as_object_mut()
+            .unwrap()
+            .insert("unknown".into(), json!(true));
+        cases.push(set(path, extra));
+    }
+    for (path, wrong) in [
+        ("/schema_version", json!(2)),
+        ("/profile", json!("signing_round_v1")),
+        ("/purpose", json!("payment")),
+        ("/member_count", json!(0)),
+        ("/member_count", json!(2)),
+        ("/projected_response_geometry/max_qr_side", json!(1)),
+        ("/projected_response_geometry/qr_payload_bytes", json!(1)),
+    ] {
+        cases.push(leaf(path, wrong));
+    }
+    for path in [
+        "/projected_response_geometry/canonical_bytes",
+        "/projected_response_geometry/fragment_count",
+    ] {
+        cases.push(leaf(path, changed(value.pointer(path).unwrap())));
+    }
+    for (key, original) in value["content"].as_object().unwrap() {
+        if key != "outputs" {
+            cases.push(leaf(&format!("/content/{key}"), changed(original)));
+        }
+    }
+    for (key, original) in value["content"]["outputs"][0].as_object().unwrap() {
+        cases.push(leaf(
+            &format!("/content/outputs/0/{key}"),
+            changed(original),
+        ));
+    }
+    for key in [
+        "input_zat",
+        "headline_zat",
+        "recipient_count",
+        "fee_zat",
+        "total_leaving_zat",
+        "kept_zat",
+    ] {
+        for wrong in [
+            Value::Null,
+            json!(true),
+            json!(-1),
+            json!(0.5),
+            json!("18446744073709551616"),
+        ] {
+            cases.push(leaf(&format!("/content/{key}"), wrong));
+        }
+    }
+    for key in ["fee_above_standard", "change_index_unusual"] {
+        for wrong in [Value::Null, json!(0), json!("true")] {
+            cases.push(leaf(&format!("/content/{key}"), wrong));
+        }
+    }
+    cases.push(set("/content/outputs", json!([])));
+    let outputs = value["content"]["outputs"].as_array().unwrap();
+    let mut extra = outputs.clone();
+    extra.push(outputs[0].clone());
+    cases.push(set("/content/outputs", json!(extra)));
+    if outputs.len() > 1 && outputs[0] != outputs[1] {
+        let mut swapped = outputs.clone();
+        swapped.swap(0, 1);
+        cases.push(set("/content/outputs", json!(swapped)));
+    }
+    cases
+}
+
+fn prove_pq(family: &str) {
+    use vault_protocol::pq_transparent::PqTransparentRequest;
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = super::super::tests::install_one_time_testnet_selection();
+    assert_eq!(
+        crate::vault_pq_transparent_signing_policy_set(1),
+        VaultNativeStatus::Ok
+    );
+    let predecessor = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let scan = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(scan.scan, &predecessor);
+    let response = sign_response(&first, &selection);
+    let metadata = redisplay(&response).unwrap().metadata().to_vec();
+    let frame = response_frame(&response, 0).unwrap().modules().to_vec();
+    let (published, payload, identity, generation, origin, delivery) = {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!("predecessor")
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!("response")
+        };
+        (
+            Arc::downgrade(&accepted.accepted),
+            Arc::downgrade(&responded.value.response),
+            Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+            accepted.generation,
+            accepted.origin,
+            accepted.delivery,
+        )
+    };
+    let raw = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../fixtures/adapter-contracts/pq-inputs/{family}.request.cbor"
+        )),
+    )
+    .unwrap();
+    let original = PqTransparentRequest::decode(&raw).unwrap();
+    let request = PqTransparentRequest::new(
+        vault_protocol::RequestId::new([0xf4; 32]),
+        original.network(),
+        original.account_commitment(),
+        original.pczt(),
+        &original.funding().collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let mut encoder =
+        vault_protocol::UrFragmentEncoder::for_pq_transparent_request(&request, 200).unwrap();
+    let fragments = (0..encoder.fragment_count())
+        .map(|_| encoder.next_fragment().unwrap())
+        .collect::<Vec<_>>();
+    let begin = || {
+        let scan = scan_begin(
+            SpendPolicy::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        for fragment in &fragments {
+            scan_frame(&scan.scan, fragment).unwrap();
+        }
+        (camera_stopped(&scan.scan).unwrap().hidden, scan)
+    };
+    let activity = test_activity::counts();
+    let (hidden, _) = begin();
+    let candidate = prepared_candidate(prepare_hidden(&hidden).unwrap());
+    let snapshot = prepared_review(&candidate.candidate).unwrap();
+    let value: Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    assert_eq!(value["purpose"], "pq_transparent");
+    assert_eq!(value["member_count"], 1);
+    assert_eq!(
+        value["request_digest"],
+        hex::encode(request.request_digest().as_bytes())
+    );
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
+    let cases = pq_matrix(&value);
+    let count = cases.len();
+    for mutation in cases {
+        let (hidden, scan) = begin();
+        let observed = Rc::new(RefCell::new(None));
+        let hook = Rc::clone(&observed);
+        crate::spend_api::mutate_next_round_projection(Box::new(move |actual| {
+            *hook.borrow_mut() = Some(uncommitted_review_handle());
+            mutation.apply(actual);
+        }));
+        assert_eq!(
+            prepare_hidden(&hidden).err(),
+            Some(VaultNativeStatus::BindingMismatch)
+        );
+        let attempted = observed
+            .borrow_mut()
+            .take()
+            .expect("PQ producer projection reached");
+        assert!(review(&attempted).is_err());
+        assert!(approve(&attempted, binding).is_err());
+        assert!(scan_status(&scan.scan).is_err());
+        assert_eq!(test_activity::counts(), activity);
+        assert_eq!(redisplay(&response).unwrap().metadata(), metadata);
+        assert_eq!(response_frame(&response, 0).unwrap().modules(), frame);
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!("predecessor")
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!("response")
+        };
+        assert!(published.ptr_eq(&Arc::downgrade(&accepted.accepted)));
+        assert!(payload.ptr_eq(&Arc::downgrade(&responded.value.response)));
+        assert!(identity.ptr_eq(&Arc::downgrade(
+            accepted.selected_identity.as_ref().unwrap()
+        )));
+        assert_eq!(
+            (accepted.generation, accepted.origin, accepted.delivery),
+            (generation, origin, delivery)
+        );
+        assert_eq!(responded.value.request_retire, first.request_retire.0);
+        assert_eq!(responded.value.terminal_cancel, first.terminal_cancel.0);
+        assert!(viewing.round.commit_receipt.is_none() && viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
+    }
+    eprintln!(
+        "PQ producer {family}: {count} rejected; no material/sign/commit activity; exact predecessor and frame retained"
+    );
+    terminal_cancel(first.terminal_cancel()).unwrap();
+}
+
+#[test]
+fn producer_row_04_pq_send_closed_readback() {
+    prove_pq("send");
+}
+#[test]
+fn producer_row_04_pq_move_in_closed_readback() {
+    prove_pq("move_in");
+}
+#[test]
+fn producer_row_04_pq_move_out_closed_readback() {
+    prove_pq("move_out");
+}
+#[test]
+fn producer_row_04_pq_shielding_closed_readback() {
+    prove_pq("shielding");
+}

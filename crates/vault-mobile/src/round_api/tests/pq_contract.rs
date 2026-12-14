@@ -73,14 +73,27 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
     let bytes = unsafe { std::slice::from_raw_parts(buffer.0.data, buffer.0.len) };
     assert_eq!(bytes, snapshot.review_json());
     let projected: Value = serde_json::from_slice(bytes).unwrap();
-    assert_eq!(projected["schema_version"], 2);
+    assert_eq!(projected["schema_version"], 3);
     assert_eq!(projected["purpose"], "pq_transparent");
-    assert_eq!(projected["round_index"], 0);
-    assert_eq!(projected["roundCount"], 1);
-    assert_eq!(projected["first_ordinal"], 0);
-    assert_eq!(projected["end_ordinal"], 1);
-    assert_eq!(projected["final_round"], true);
-    assert!(projected["expected_prefix_digest"].is_null());
+    assert_eq!(projected["profile"], "signing_request");
+    assert_eq!(projected["member_count"], 1);
+    assert_eq!(projected["network"], "testnet");
+    assert_eq!(
+        projected["account_commitment"],
+        hex::encode(request.account_commitment().as_bytes())
+    );
+    for removed in [
+        "manifest_digest",
+        "round_index",
+        "roundCount",
+        "first_ordinal",
+        "end_ordinal",
+        "final_round",
+        "expected_prefix_digest",
+        "projected_prefix_digest",
+    ] {
+        assert!(projected.get(removed).is_none());
+    }
     let proof = {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
@@ -99,12 +112,10 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
         assert!(prepared.request() == &request);
         let facts = prepared.review();
         assert_eq!(native.review_binding.as_slice(), facts.hash().as_bytes());
-        for field in ["manifest_digest", "projected_prefix_digest"] {
-            assert_eq!(
-                projected[field],
-                hex::encode(request.request_digest().as_bytes())
-            );
-        }
+        assert_eq!(
+            projected["request_digest"],
+            hex::encode(request.request_digest().as_bytes())
+        );
         assert_eq!(
             projected["operation_id"],
             hex::encode(request.request_id().as_bytes())
@@ -248,8 +259,8 @@ fn family_contract(family: &str) -> Value {
     content["content"]["unrecognized"] = json!(true);
     add("unknown_content_field", content);
     let mut interval = original.clone();
-    interval["end_ordinal"] = json!(2);
-    add("round_interval", interval);
+    interval["member_count"] = json!(2);
+    add("member_count", interval);
     let mut role = original.clone();
     role["content"]["outputs"][0]["role"] = json!("claimed_change");
     add("obsolete_role", role);
