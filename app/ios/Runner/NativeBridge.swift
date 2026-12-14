@@ -615,11 +615,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         self.vault.reviewSigningRound(token: token, deadline: deadline, completion: completion)
       }
     },
-    finish: { [unowned self] review, binding, pinDetail, deadline, owner, diagnostics, completion in
+    finish: { [unowned self] review, binding, pinDetail, deadline, owner, diagnostics, admitted, completion in
       self.vault.withStorageOwner(owner) {
         self.vault.finishSigningRound(
           review: review, binding: binding, pinDisplayDetail: pinDetail, deadline: deadline,
-          diagnostics: diagnostics, completion: completion)
+          admitted: admitted, diagnostics: diagnostics, completion: completion)
       }
     },
     redisplay: { [unowned self] response, deadline, owner, diagnostics, completion in
@@ -4089,12 +4089,24 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard scanPreviewPresentation.isAbsent(id: request.id) else {
         result(Self.sharedSpendError(id: request.id, failure: .busy)); return
       }
+      var protectedAdmitted = false
+      var approvalRefused = false
       signingRounds.finish(id: request.id, reviewId: request.reviewId, binding: request.binding,
-        admitted: { self.credentialOperations.didAdmitSecurityOwner() }) { completion in
+        admitted: {
+          protectedAdmitted = true
+          self.credentialOperations.didAdmitSecurityOwner()
+        }, refused: {
+          approvalRefused = true
+          self.credentialOperations.requireTerminalStartReply()
+        }) { completion in
         switch completion {
-        case .failure(let failure): result(Self.sharedSpendError(
-          id: request.id, failure: failure,
-          diagnostic: self.signingRounds.diagnostic(id: request.id)))
+        case .failure(let failure):
+          if failure == .expired, !protectedAdmitted, !approvalRefused {
+            result(Self.flutterError(code: "vault_expired", message: "Review expired. Scan a new request."))
+          } else {
+            result(Self.sharedSpendError(id: request.id, failure: failure,
+              diagnostic: self.signingRounds.diagnostic(id: request.id)))
+          }
         case .success(let response):
           self.responseDisplayId = response["displayId"] as? String
           result(response)
