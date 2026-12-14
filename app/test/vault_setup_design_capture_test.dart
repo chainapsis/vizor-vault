@@ -175,6 +175,7 @@ void main() {
           final layoutFinder = find.byType(ResultScaffold);
           expect(layoutFinder, findsOneWidget);
           final layout = tester.widget<ResultScaffold>(layoutFinder);
+          expect(layout.actions, hasLength(1));
           final scaffold = tester.widget<StepScaffold>(
             find.descendant(
               of: layoutFinder,
@@ -208,10 +209,7 @@ void main() {
           } else {
             expect(content.top, greaterThanOrEqualTo(usable.top - 0.1));
           }
-          expect(
-            vaultControl(VaultSemanticIds.phraseApprove).hitTestable(),
-            findsOneWidget,
-          );
+          expect(vaultControl(VaultSemanticIds.phraseApprove), findsNothing);
           expect(
             vaultControl(VaultSemanticIds.phraseClose).hitTestable(),
             findsOneWidget,
@@ -256,7 +254,7 @@ void main() {
             if (scene == 'protection-unsupported') 'Check again',
             if (scene.startsWith('unlock-')) 'Unlock wallet',
             if (scene == 'device-guide' || scene == 'exposure-guide') 'Back',
-            if (scene.startsWith('phrase-')) 'Slide to view secret passphrase',
+            if (scene.startsWith('phrase-')) 'Close',
           ],
           evidence: {
             'scope': 'production widgets; public synthetic custody outcomes',
@@ -267,8 +265,8 @@ void main() {
           },
         );
         if (scene == 'phrase-failure' && viewport.textScale > 1) {
-          final approve = vaultControl(VaultSemanticIds.phraseApprove);
-          final approveRect = tester.getRect(approve);
+          final close = vaultControl(VaultSemanticIds.phraseClose);
+          final closeRect = tester.getRect(close);
           final result = tester.widget<ResultScaffold>(
             find.byType(ResultScaffold),
           );
@@ -280,14 +278,14 @@ void main() {
           await tester.drag(bodyScroll, const Offset(0, -200));
           await tester.pumpAndSettle();
           expect(find.text(result.detail).hitTestable(), findsOneWidget);
-          expect(approve.hitTestable(), findsOneWidget);
-          expect(tester.getRect(approve), approveRect);
+          expect(close.hitTestable(), findsOneWidget);
+          expect(tester.getRect(close), closeRect);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
             scenario: 'setup-phrase-failure-bottom',
             viewport: viewport,
-            primaryControls: ['Slide to view secret passphrase'],
+            primaryControls: ['Close'],
             evidence: {'fixedActionsAfterScrolling': true, ...statusEvidence},
           );
         }

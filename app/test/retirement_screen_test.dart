@@ -47,6 +47,78 @@ void main() {
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), icons.load()]);
   });
+  testWidgets('retirement keeps a fitting figure-space display name together', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(360, 840);
+    addTearDown(tester.view.reset);
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    );
+    final signer = VaultController(CustodyObservationNative());
+    final app = AppController(
+      signer,
+      vaultService: vault,
+      networkService: RemovalNetworkService(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
+      accountService: RecordingAccountService(),
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    app.openRetirement();
+    expect(app.stage, AppStage.retirement);
+    const alias = 'WWWWWWWWW\u2007WWWWWWWWWW';
+    final name = AccountDisplayName.fromLocalInput(alias);
+    expect(name.customLabel, alias);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.noScaling),
+          child: child!,
+        ),
+        home: RetirementScreen(controller: app, accountName: name),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final description = ScreenCopy.removeWalletDescription(alias);
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.text(description),
+        matching: find.byType(RichText),
+      ),
+    );
+    final start = paragraph.text.toPlainText().indexOf(alias);
+    expect(start, greaterThanOrEqualTo(0));
+    final selection = TextSelection(
+      baseOffset: start,
+      extentOffset: start + alias.length,
+    );
+    final painter = TextPainter(
+      text: paragraph.text,
+      textDirection: paragraph.textDirection,
+      textScaler: paragraph.textScaler,
+    )..layout(maxWidth: 312);
+    try {
+      expect(painter.getBoxesForSelection(selection), hasLength(1));
+    } finally {
+      painter.dispose();
+    }
+    expect(
+      paragraph.getBoxesForSelection(selection),
+      hasLength(1),
+      reason: 'Balancing must keep the fitting U+2007 name on one line',
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     for (final safeBottom in [0.0, 24.0, 48.0]) {
       testWidgets(

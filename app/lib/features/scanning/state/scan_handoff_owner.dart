@@ -71,7 +71,7 @@ final class ScanCloseAttempt {
 enum ScanSettlement { none, cleanupFailed, released, contextRefused }
 
 /// Joins existing child owners to App admission and presentation effects.
-/// The scan engine still owns native delivery, deadlines and reconciliation;
+/// The scan engine still owns native delivery and reconciliation;
 /// AppController still owns lease authority, lifecycle and route publication.
 final class ScanHandoffOwner {
   ScanHandoffOwner({

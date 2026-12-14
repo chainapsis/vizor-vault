@@ -212,7 +212,7 @@ def main():
          "vault-account-context-qr-fixture", oracle], timeout=180)
     frame_count = len(json.loads((oracle / "frames.json").read_text())["frames"])
     account_cbor = oracle / "account-export.cbor"
-    if frame_count != 1 or not 1 <= account_cbor.stat().st_size <= 2048:
+    if not 1 <= frame_count <= 6 or not 1 <= account_cbor.stat().st_size <= 2048:
         raise RuntimeError("Protected account-context fixture exceeds its source bounds")
     counts = json.loads(ui_bytes)["accountQrFrameCounts"]
     stage_pixels = {}
@@ -221,18 +221,18 @@ def main():
         captures.mkdir()
         stage_pixels[stage] = []
         for index in range(1, count + 1):
-            pixels = attachment(result, REQUIRED_TEST, f"*creation-{stage}-account-{index}*", 16 * 1024 * 1024)
+            pixels = attachment(result, REQUIRED_TEST, f"*creation-{stage}-account-sample-{index}_*.png", 16 * 1024 * 1024)
             if not pixels.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise RuntimeError("Actual account capture is not PNG")
             stage_pixels[stage].append(pixels)
-            (captures / f"frame-{index - 1:03}.png").write_bytes(pixels)
+            (captures / f"capture-{index - 1:03}.png").write_bytes(pixels)
     if stage_pixels["created"] != stage_pixels["restarted"]:
         raise RuntimeError("Generated account QR pixels changed across process restart")
     if counts[2] != frame_count:
         raise RuntimeError("Restored public account QR geometry differs from the independent oracle")
     restored = current / "restored"
     shutil.copyfile(oracle / "frames.json", restored / "frames.json")
-    run(["swift", ROOT / "scripts/decode-qr-raster.swift", restored], timeout=180)
+    run(["swift", ROOT / "scripts/decode-qr-raster.swift", restored, "--indexed-account"], timeout=180)
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
          restored / "decoded-frames.json", account_cbor], timeout=180)
     if (data_path / "Documents/vault-app-e2e-signed-response.cbor").exists():

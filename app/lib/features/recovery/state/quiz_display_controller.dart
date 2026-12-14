@@ -7,7 +7,7 @@ import '../../../core/native/native_client.dart';
 import '../../../core/native/quiz_display_contract.dart';
 import '../../setup/native/recovery_client.dart';
 
-/// Owns only this route's current choices and selected ordinal.
+/// Owns this route's choices and wrong picks for the current word position.
 final class QuizDisplayController extends ChangeNotifier
     with WidgetsBindingObserver {
   QuizDisplayController({
@@ -33,6 +33,17 @@ final class QuizDisplayController extends ChangeNotifier
   SetupFlowSnapshot get frame => _frame;
   OwnedQuizChoices? _choices;
   OwnedQuizChoices? get choices => _choices;
+  final _wrongPicks = <String>{};
+  bool get hasWrongPicks => _wrongPicks.isNotEmpty;
+  bool isWrongPick(int slot) {
+    final choices = _choices;
+    return choices != null &&
+        !choices.disposed &&
+        slot >= 1 &&
+        slot <= 5 &&
+        _wrongPicks.contains(choices.word(slot - 1));
+  }
+
   int? _selected;
   int? get selected => _selected;
   QuizAnswered? _answer;
@@ -85,7 +96,13 @@ final class QuizDisplayController extends ChangeNotifier
   }
 
   Future<void> choose(int slot) async {
-    if (!canChoose || slot < 1 || slot > 5 || !isCurrent()) return;
+    if (!canChoose ||
+        slot < 1 ||
+        slot > 5 ||
+        isWrongPick(slot) ||
+        !isCurrent()) {
+      return;
+    }
     _busy = true;
     _selected = slot;
     _notify();
@@ -101,8 +118,11 @@ final class QuizDisplayController extends ChangeNotifier
         throw const NativeFailure('recovery_unavailable');
       }
       if (reply.feedback == QuizFeedback.wrong) {
-        _choices?.dispose();
-        _choices = null;
+        // Read only the still-visible owner; a covered in-flight reply may
+        // spend an attempt, but must not retain words after concealment.
+        if (!_suspended && _choices?.disposed == false) {
+          _wrongPicks.add(_choices!.word(slot - 1));
+        }
         _selected = null;
       }
       _answer = reply;
@@ -134,7 +154,9 @@ final class QuizDisplayController extends ChangeNotifier
     if (_closed || _suspended || !isCurrent()) return;
     final previous = _frame;
     final answer = _answer;
-    _retireChoices();
+    // A wrong answer keeps this position visible until its reshuffled payload
+    // (or exhausted result) arrives. Other transitions retire the old words.
+    if (answer?.feedback != QuizFeedback.wrong) _retireChoices();
     _busy = true;
     _notify();
     bool abandoned = false;
@@ -176,7 +198,12 @@ final class QuizDisplayController extends ChangeNotifier
           reply.choices.dispose();
           return;
         }
+        if (frame.round != previous.round) _wrongPicks.clear();
+        final oldChoices = _choices;
         _choices = reply.choices;
+        _selected = null;
+        _answer = null;
+        oldChoices?.dispose();
         _hasPublished = true;
         _busy = false;
         _notify();
@@ -214,6 +241,7 @@ final class QuizDisplayController extends ChangeNotifier
   }
 
   void _retireChoices() {
+    _wrongPicks.clear();
     _choices?.dispose();
     _choices = null;
     _selected = null;
@@ -236,6 +264,7 @@ final class QuizDisplayController extends ChangeNotifier
     _choices?.dispose();
     _choices = null;
     _selected = null;
+    _wrongPicks.clear();
     _notify();
     unawaited(_drainSuspension());
   }

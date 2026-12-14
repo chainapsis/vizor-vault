@@ -30,7 +30,7 @@ Flutter's [ScanHandoffOwner](../app/lib/features/scanning/state/scan_handoff_own
 assembles prepared request/address selections and sequences scan close effects.
 AppController retains admission, the same private-operation lease, lifecycle
 classification and route publication. UnifiedScanController retains native
-delivery, reconciliation and deadlines; the selected child retains cleanup
+delivery and reconciliation; the selected child retains cleanup
 and rendered-content confirmation. This Dart separation changes no native
 capture or hidden-frame acknowledgement boundary below.
 
