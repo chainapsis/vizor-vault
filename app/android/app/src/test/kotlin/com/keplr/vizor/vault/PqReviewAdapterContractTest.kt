@@ -9,12 +9,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35])
+@Config(manifest = Config.NONE, sdk = [35], shadows = [IndependentPqNetworkBridge::class])
 class PqReviewAdapterContractTest {
     private fun runCase(id: String) {
-        val corpus = JSONObject(javaClass.getResourceAsStream("/pq-review.json")!!.use {
-            it.readBytes().toString(Charsets.UTF_8)
-        })
+        val corpus = IndependentAdapterCaptures.load("pq-review.json")
         assertTrue(corpus.getBoolean("public_fixture"))
         assertEquals(0, corpus.getJSONArray("normalized_fields").length())
         val families = corpus.getJSONArray("families")
@@ -24,7 +22,7 @@ class PqReviewAdapterContractTest {
             val cases = family.getJSONArray("cases")
             val values = (0 until cases.length()).map { cases.getJSONObject(it) }
             val hasOwnPayment = family.getString("family") in setOf("send", "move_in")
-            val expectedIds = setOf("valid", "wrong_schema", "wrong_binding", "unknown_content_field", "round_interval",
+            val expectedIds = setOf("valid", "wrong_schema", "wrong_binding", "unknown_content_field", "member_count",
                 "obsolete_role", "unknown_output_field", "total_leaving_conflict", "headline_conflict", "wrong_fee_type",
                 "oversized_outputs", "oversized_geometry", "status_32", "status_33") +
                 if (hasOwnPayment) setOf("own_role_conflict") else emptySet()
@@ -38,7 +36,7 @@ class PqReviewAdapterContractTest {
             val proof = family.getJSONObject("binding_proof")
             val bindingHex = proof.getString("review_binding")
             val binding = bindingHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-            val native = RoundNativeFake()
+            val native = RoundNativeFake().apply { network = 2 }
             binding.copyInto(native.binding)
             val body = selected.getJSONObject("review").toString().toByteArray()
             val status = selected.getInt("status")
@@ -85,7 +83,7 @@ class PqReviewAdapterContractTest {
     @Test fun wrongSchemaIsRejected() = runCase("wrong_schema")
     @Test fun wrongBindingIsRejected() = runCase("wrong_binding")
     @Test fun unknownContentFieldIsRejected() = runCase("unknown_content_field")
-    @Test fun wrongSingleMemberIntervalIsRejected() = runCase("round_interval")
+    @Test fun wrongSingleMemberCountIsRejected() = runCase("member_count")
     @Test fun obsoleteRoleIsForwardedForDartToReject() = runCase("obsolete_role")
     @Test fun unknownOutputFieldIsForwardedForDartToReject() = runCase("unknown_output_field")
     @Test fun totalMeaningRemainsWithRust() = runCase("total_leaving_conflict")

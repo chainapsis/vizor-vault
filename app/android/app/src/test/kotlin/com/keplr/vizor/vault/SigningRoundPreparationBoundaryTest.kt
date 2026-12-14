@@ -162,7 +162,7 @@ class SigningRoundPreparationBoundaryTest {
         f.reviewTransform = { root ->
             object : Map<String, Any?> by root {
                 override fun get(key: String): Any? {
-                    if (key == "round_index" && ++constructionReads == 2) throw allocationFailure
+                    if (key == "member_count" && ++constructionReads == 2) throw allocationFailure
                     return root[key]
                 }
             }
@@ -201,7 +201,7 @@ class SigningRoundPreparationBoundaryTest {
         assertTrue(f.adapter.owns(replacementOwner))
         // The reply is held here, before MethodChannel/Dart acceptance. The caller
         // can only clean up using the original owner and exact scan alias.
-        var cancellation: Result<Boolean>? = null
+        var cancellation: Result<SigningScanCancelOutcome>? = null
         f.adapter.cancelScan(f.id, alias) { cancellation = it }
         f.scheduler.drain()
 
@@ -262,7 +262,7 @@ class SigningRoundPreparationBoundaryTest {
         f.scheduler.drain()
         val currentAlias = f.scan()
         var cancelled: Boolean? = null
-        f.adapter.cancelScan(f.id, oldAlias) { cancelled = it.getOrThrow() }
+        f.adapter.cancelScan(f.id, oldAlias) { cancelled = it.getOrThrow().retained }
         f.scheduler.drain()
 
         assertEquals(false, cancelled)
@@ -395,7 +395,7 @@ class SigningRoundPreparationBoundaryTest {
         f.adapter.acknowledgeHidden(f.id, alias) { result = it }
         f.scheduler.drain(); assertNull(result)
         var retained: Boolean? = null
-        f.adapter.cancelScan(f.id, alias) { retained = it.getOrThrow() }
+        f.adapter.cancelScan(f.id, alias) { retained = it.getOrThrow().retained }
         f.scheduler.drain()
         assertEquals(true, retained); assertTrue(checkNotNull(result).isFailure)
         assertTrue(f.adapter.owns(f.id)); assertEquals(1, f.packets.commits)
@@ -480,7 +480,7 @@ class SigningRoundPreparationBoundaryTest {
         f.adapter.acknowledgeHidden(f.id, alias) { hidden = it }
         f.scheduler.drain(); assertNull(hidden)
         f.packets.abortPendingReplies = 1
-        val cancellations = mutableListOf<Result<Boolean>>()
+        val cancellations = mutableListOf<Result<SigningScanCancelOutcome>>()
         repeat(2) { f.adapter.cancelScan(f.id, alias) { cancellations.add(it) } }
         f.scheduler.drain()
         assertEquals(2, cancellations.size); assertTrue(cancellations.all { it.isSuccess })
@@ -539,14 +539,14 @@ class SigningRoundPreparationBoundaryTest {
         val alias = f.replacement(); f.scheduler.drain()
         f.invalidAbortAfterScanCancel = true
         var hidden: Result<Map<String, Any?>>? = null
-        var cancelled: Result<Boolean>? = null
+        var cancelled: Result<SigningScanCancelOutcome>? = null
         f.adapter.acknowledgeHidden(f.id, alias) { hidden = it }
         f.scheduler.workerStep() // Candidate and snapshot exist; main adoption has not run.
         f.adapter.cancelScan(f.id, alias) { cancelled = it }
         f.scheduler.lastMainStep() // Let the requested scan cleanup win its scheduling race.
         f.scheduler.drain()
         assertTrue(checkNotNull(hidden).isFailure)
-        assertEquals(true, checkNotNull(cancelled).getOrThrow())
+        assertEquals(true, checkNotNull(cancelled).getOrThrow().retained)
         assertFalse(f.adapter.hasCleanupFault); assertTrue(f.adapter.owns(f.id))
         assertEquals(0, f.packets.cancellations); assertEquals(1, f.abortCalls)
         f.packets.nativeId = oldNativeId

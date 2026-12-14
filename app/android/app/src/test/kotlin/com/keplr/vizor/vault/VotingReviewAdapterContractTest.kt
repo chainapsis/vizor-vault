@@ -19,9 +19,7 @@ class VotingReviewAdapterContractTest {
     }
 
     private fun runCase(id: String, accepted: Boolean, producerTest: String? = null) {
-        val corpus = JSONObject(javaClass.getResourceAsStream("/voting-review.json")!!.use {
-            it.readBytes().toString(Charsets.UTF_8)
-        })
+        val corpus = IndependentAdapterCaptures.load("voting-review.json")
         assertTrue(corpus.getBoolean("public_fixture"))
         assertEquals(0, corpus.getJSONArray("normalized_fields").length())
         val families = corpus.getJSONArray("families")

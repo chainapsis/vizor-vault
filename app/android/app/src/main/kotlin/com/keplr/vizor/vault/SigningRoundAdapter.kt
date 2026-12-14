@@ -23,6 +23,7 @@ internal interface SigningRoundNative {
     fun rollback(lease: ByteArray): ByteArray
     fun redisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray
     fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray
+    fun selectedNetwork(): Int
     fun cancel(scan: ByteArray): Int
     fun conceal(request: ByteArray): Int
     fun terminate(terminal: ByteArray): Int
@@ -47,6 +48,7 @@ internal object DirectSigningRoundNative : SigningRoundNative {
     override fun rollback(lease: ByteArray) = NativeBridge.roundRollback(lease)
     override fun redisplay(display: ByteArray, acknowledgement: ByteArray) = NativeBridge.roundRedisplay(display, acknowledgement)
     override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int) = NativeBridge.roundResponseFrame(display, acknowledgement, index)
+    override fun selectedNetwork() = NativeBridge.signerNetwork()
     override fun cancel(scan: ByteArray) = NativeBridge.roundCancelIntake(scan)
     override fun conceal(request: ByteArray) = NativeBridge.roundConcealRequest(request)
     override fun terminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)
@@ -86,7 +88,7 @@ internal class AndroidSigningRoundAdapter(
     private class Stage(
         val alias: String,
         val scan: ByteArray,
-        val stagedFinalCandidate: Boolean,
+        val replacementCandidate: Boolean,
     ) {
         var phase = Phase.SCANNING
         var capture: ScanCaptureRecord? = null
@@ -113,14 +115,14 @@ internal class AndroidSigningRoundAdapter(
     }
     private class Review(
         val id: String, val handle: ByteArray, val retire: ByteArray,
-        val binding: ByteArray, val prior: Boolean, val roundIndex: Long,
-        val prefix: String, val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
+        val binding: ByteArray, val requestDigest: String,
+        val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
     ) {
         fun erase() { handle.fill(0); retire.fill(0); binding.fill(0) }
     }
     private class Response(
-        val pair: ByteArray, val roundIndex: Long,
-        val prefix: String, val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
+        val pair: ByteArray, val requestDigest: String, val reviewBinding: String,
+        val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
     ) {
         var displayId: String? = null
         var metadata: RoundResponseMetadata? = null
@@ -132,6 +134,10 @@ internal class AndroidSigningRoundAdapter(
     ) {
         fun erase() { candidate.fill(0); scan.fill(0) }
     }
+    private class AbortedScan(
+        val id: String, val alias: String, val response: Response,
+        val capture: ScanCaptureRecord?, val ownerCurrent: () -> Boolean,
+    )
     private class PreparedReview(
         val outcome: Int,
         val candidate: ByteArray,
@@ -157,9 +163,9 @@ internal class AndroidSigningRoundAdapter(
         var review: Review? = null
         var response: Response? = null
         var handoff: CommittedHandoff? = null
+        var abortedScan: AbortedScan? = null
         var exactCandidateCleanup: ByteArray? = null
         var terminal: ByteArray? = null
-        var prior = false
         var phase = Phase.IDLE
         var terminating = false
         var frameRunning = false
@@ -193,8 +199,9 @@ internal class AndroidSigningRoundAdapter(
         if (current.id != id || current.stage != null || current.review != null || current.frameRunning || current.phase == Phase.CLOSING) {
             fail(VaultFailureCode.BUSY)
         }
+        current.abortedScan = null
         val packet = native.begin()
-        val (scan, stagedFinalCandidate) = try {
+        val (scan, replacementCandidate) = try {
             requirePacket(packet, 48)
             val value = ByteBuffer.wrap(packet)
             value.int
@@ -207,7 +214,7 @@ internal class AndroidSigningRoundAdapter(
             if (current.terminal == null && current.response == null) operation = null
             throw error
         } finally { packet.fill(0) }
-        if (stagedFinalCandidate && current.response == null) {
+        if (replacementCandidate && current.response == null) {
             val released = runCatching { native.cancel(scan) in setOf(0, 2, 5) }.getOrDefault(false)
             scan.fill(0)
             if (!released) fault = true
@@ -217,7 +224,7 @@ internal class AndroidSigningRoundAdapter(
         current.handoff?.erase(); current.handoff = null
         current.unifiedAlias = null
         val alias = randomId()
-        val stage = Stage(alias, scan, stagedFinalCandidate)
+        val stage = Stage(alias, scan, replacementCandidate)
         current.stage = stage
         current.response?.let { it.displayId = null }
         if (!registerCamera(alias)) {
@@ -230,7 +237,7 @@ internal class AndroidSigningRoundAdapter(
         }
         current.phase = Phase.SCANNING
 
-        SharedSpendAdoption(alias, stagedFinalCandidate)
+        SharedSpendAdoption(alias, replacementCandidate)
     }
 
     @Synchronized fun ownsCamera(alias: String): Boolean = operation?.stage?.alias == alias
@@ -471,7 +478,6 @@ internal class AndroidSigningRoundAdapter(
                 current.response?.erase(); current.response = null
                 current.terminal?.fill(0); current.terminal = ready.terminal
                 current.review = review
-                current.prior = review.prior
                 current.phase = Phase.REVIEW
                 current.handoff?.erase(); current.handoff = ready.handoff
                 ready.candidate.fill(0); ready.pair.fill(0)
@@ -524,8 +530,8 @@ internal class AndroidSigningRoundAdapter(
                 requireToken(candidate)
                 // Keep the exact capability even if later descriptor validation fails.
                 stage.candidate = candidate
-                if (outcome == 1 && stage.stagedFinalCandidate ||
-                    outcome == 3 && !stage.stagedFinalCandidate) fail(VaultFailureCode.NATIVE)
+                if (outcome == 1 && stage.replacementCandidate ||
+                    outcome == 3 && !stage.replacementCandidate) fail(VaultFailureCode.NATIVE)
                 requireToken(retire); requireToken(terminal); requireToken(binding)
                 if (bytes !in 1..ResponseLimits.maximumReviewBytes || pair.any { it != 0.toByte() }) {
                     fail(VaultFailureCode.NATIVE)
@@ -542,7 +548,7 @@ internal class AndroidSigningRoundAdapter(
                 if (!(0 until 32).all { snapshot[it + 4] == candidate[it] } ||
                     !(0 until 32).all { snapshot[it + 36] == binding[it] }) fail(VaultFailureCode.NATIVE)
                 decodeObject(snapshot.copyOfRange(68, snapshot.size)).also {
-                    if (!validSigningRoundReview(it, binding.hex())) fail(VaultFailureCode.NATIVE)
+                    if (!validSigningRoundReview(it, binding.hex()) { VaultNetwork.fromWire(native.selectedNetwork()).label }) fail(VaultFailureCode.NATIVE)
                 }
             } finally { snapshot.fill(0) }
             val nativeId = root["operation_id"] as? String ?: fail(VaultFailureCode.NATIVE)
@@ -550,11 +556,10 @@ internal class AndroidSigningRoundAdapter(
             val replacement = outcome == 3
             if (replacement != (previousNativeId != null && previousNativeId != nativeId)) fail(VaultFailureCode.NATIVE)
             val nextId = if (replacement) randomId() else id
-            val roundIndex = roundIndex(root["round_index"])
             val review = Review(
-                randomId(), ByteArray(32), retire, binding, roundIndex > 0, roundIndex,
-                root["projected_prefix_digest"] as String,
-                ((root["end_ordinal"] as Number).toLong() - (root["first_ordinal"] as Number).toLong()).toInt(),
+                randomId(), ByteArray(32), retire, binding,
+                root["request_digest"] as String,
+                (root["member_count"] as Number).toInt(),
                 ((root["projected_response_geometry"] as Map<*, *>)["canonical_bytes"] as Number).toInt(),
                 ((root["projected_response_geometry"] as Map<*, *>)["fragment_count"] as Number).toInt(),
             )
@@ -775,8 +780,8 @@ internal class AndroidSigningRoundAdapter(
                         if (bytes.size != 64) fail(VaultFailureCode.NATIVE)
                         bytes.copyInto(pair, endIndex = pair.size)
                         requirePair(pair)
-                        current.response = Response(pair, review.roundIndex,
-                            review.prefix, review.itemCount, review.canonicalBytes, review.frameCount)
+                        current.response = Response(pair, review.requestDigest, review.binding.hex(),
+                            review.itemCount, review.canonicalBytes, review.frameCount)
                         current.review?.erase(); current.review = null
                         current.lease?.fill(0); current.lease = null
                         current.phase = Phase.IDLE
@@ -883,41 +888,83 @@ internal class AndroidSigningRoundAdapter(
 
     @Synchronized fun displayId(id: String): String? = operation?.takeIf { it.id == id }?.response?.displayId
 
-    @Synchronized fun cancelScan(id: String, alias: String, completion: (Result<Boolean>) -> Unit) {
+    @Synchronized fun cancelScan(id: String, alias: String,
+        ownerCurrent: () -> Boolean = { true }, completion: (Result<SigningScanCancelOutcome>) -> Unit) {
+        if (fault) { completion(failure(VaultFailureCode.STORAGE)); return }
         val held = operation
         val handoff = held?.handoff?.takeIf { it.originalId == id && it.alias == alias }
         if (held != null && handoff != null && held.stage == null) {
             if (!held.terminating) held.exactCandidateCleanup = handoff.candidate
-            held.cleanup.add(completion)
+            held.abortedScan = null
+            held.cleanup.add { completion(it.map { SigningScanCancelOutcome(SigningScanCancelStatus.REVOKED, false) }) }
             terminateCurrent(held)
             return
         }
-        val current = operation?.takeIf { it.id == id } ?: return completion(Result.success(false))
-        val stage = current.stage?.takeIf { it.alias == alias } ?: return completion(Result.success(false))
-        cancelStage(current, stage) { completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(operation === current)) }
+        val current = operation?.takeIf { it.id == id }
+            ?: return completion(Result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false)))
+        val stage = current.stage?.takeIf { it.alias == alias }
+        if (stage == null) {
+            val aborted = current.abortedScan
+            val associated = aborted != null &&
+                current.stage == null && !current.terminating && current.phase == Phase.IDLE &&
+                current.response === aborted.response && current.capture === aborted.capture &&
+                runCatching { aborted.ownerCurrent() }.getOrDefault(false)
+            if (!associated) current.abortedScan = null
+            val retained = associated && aborted!!.id == id && aborted.alias == alias &&
+                runCatching(ownerCurrent).getOrDefault(false)
+            completion(Result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, retained)))
+            return
+        }
+        cancelStage(current, stage) {
+            // Let deferred preparation and terminal callbacks settle before a
+            // successful retention reply can escape to the channel join.
+            scheduler.main { synchronized(this) {
+                fun complete() {
+                    if (fault) { completion(failure(VaultFailureCode.STORAGE)); return }
+                    val response = current.response
+                    val retained = operation === current && !current.terminating &&
+                        current.stage == null && current.phase == Phase.IDLE && response != null
+                    if (retained && !runCatching(ownerCurrent).getOrDefault(false)) {
+                        current.abortedScan = null
+                        terminate(current.id) { completion(failure(VaultFailureCode.STORAGE)) }
+                        return
+                    }
+                    current.abortedScan = if (retained)
+                        AbortedScan(id, alias, checkNotNull(response), current.capture, ownerCurrent) else null
+                    completion(Result.success(SigningScanCancelOutcome(SigningScanCancelStatus.REVOKED, retained)))
+                }
+                if (operation === current && current.terminating) current.cleanup.add { complete() }
+                else complete()
+            } }
+        }
     }
 
     /** Resolve the captured native owner first, including a lost review-preparation reply. */
     @Synchronized fun cancelCapturedScan(id: String, alias: String, capture: ScanCaptureRecord,
-        completion: (Result<Boolean>) -> Unit) {
+        ownerCurrent: () -> Boolean = { true }, completion: (Result<SigningScanCancelOutcome>) -> Unit) {
+        if (fault) { completion(failure(VaultFailureCode.STORAGE)); return }
         if (operation?.handoff?.let { it.originalId == id && it.alias == alias } == true &&
             capture.source.id == id &&
             (capture.source.admission.handle == alias || capture.selectedBinding?.handle == alias) &&
             operation?.capture === capture) {
-            cancelScan(id, alias, completion)
+            cancelScan(id, alias, ownerCurrent, completion)
             return
         }
         val current = operation?.takeIf { it.id == id && capture.source.id == id && it.capture === capture && it.captureAlias == alias }
-            ?: return completion(Result.success(false))
+            ?: return completion(Result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false)))
         val stage = current.stage
-        if (stage != null && stage.alias != alias) return completion(Result.success(false))
+        if (stage != null && stage.alias != alias) return completion(Result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false)))
         // These existing entry points re-enter under the same monitor and capture current
         // before dispatch; their asynchronous completions check object identity again.
-        if (current.terminating || current.phase == Phase.CLOSING) { terminate(current.id, completion); return }
-        if (stage != null) { cancelScan(current.id, alias, completion); return }
+        if (current.terminating || current.phase == Phase.CLOSING) {
+            terminate(current.id) { completion(it.map { SigningScanCancelOutcome(SigningScanCancelStatus.REVOKED, false) }) }; return
+        }
+        if (stage != null) { cancelScan(current.id, alias, ownerCurrent, completion); return }
         val review = current.review
-        if (review != null) { cancelReview(current.id, review.id, completion); return }
-        completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true))
+        if (review != null) {
+            terminate(current.id) { completion(it.map { SigningScanCancelOutcome(SigningScanCancelStatus.REVOKED, false) }) }; return
+        }
+        cancelScan(current.id, alias, ownerCurrent, completion)
     }
     @Synchronized fun cancelCamera(alias: String): Boolean {
         val current = operation ?: return false
@@ -938,10 +985,7 @@ internal class AndroidSigningRoundAdapter(
                     if (!cleanup || protectedCleanup.isFailure) fault = true
                     current.review?.erase(); current.review = null
                     current.lease?.fill(0); current.lease = null
-                    if (!current.prior) {
-                        erase(current); operation = null
-                    }
-                    else current.phase = Phase.IDLE
+                    erase(current); operation = null
                     completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(operation === current))
                 }
             }
@@ -971,6 +1015,7 @@ internal class AndroidSigningRoundAdapter(
 
     private fun terminateCurrent(current: Operation) {
         if (current.terminating) return
+        current.abortedScan = null
         current.phase = Phase.CLOSING
         current.terminating = true
         scheduler.main { synchronized(this) {
@@ -1071,7 +1116,7 @@ internal class AndroidSigningRoundAdapter(
         val terminalCallbacks = stage.terminalWaiters.toList()
         stage.terminalWaiters.clear()
         stage.erase(); current.stage = null; current.phase = Phase.IDLE
-        if (current.response == null && !current.prior) {
+        if (current.response == null) {
             erase(current); operation = null
         }
         stage.cancelWaiters.toList().forEach { it() }
@@ -1095,8 +1140,9 @@ internal class AndroidSigningRoundAdapter(
             if (packet.size !in 5..(ResponseLimits.maximumMetadataBytes + 4)) fail(VaultFailureCode.NATIVE)
             requireStatus(packet)
             val metadata = RoundResponseMetadata.parse(decodeObject(packet.copyOfRange(4, packet.size)),
-                checkNotNull(current.nativeOperationId), response.roundIndex)
-            if (metadata.acceptedPrefixDigest != response.prefix || metadata.itemCount != response.itemCount ||
+                checkNotNull(current.nativeOperationId))
+            if (metadata.requestDigest != response.requestDigest || metadata.aggregateReviewHash != response.reviewBinding ||
+                metadata.itemCount != response.itemCount ||
                 metadata.canonicalBytes != response.canonicalBytes || metadata.frameCount != response.frameCount ||
                 response.metadata?.let { it != metadata } == true) fail(VaultFailureCode.NATIVE)
             response.metadata = metadata
@@ -1156,12 +1202,6 @@ internal class AndroidSigningRoundAdapter(
         event(value)
     }
 
-    private fun roundIndex(value: Any?): Long {
-        val index = when (value) { is Int -> value.toLong(); is Long -> value; else -> fail(VaultFailureCode.NATIVE) }
-        if (index !in 0..0xffff_ffffL) fail(VaultFailureCode.NATIVE)
-        return index
-    }
-
     private fun drain(action: () -> Int, done: (Boolean) -> Unit) {
         val status = runCatching(action).getOrElse { done(false); return }
         if (status == 4) scheduler.timeout(20) { drain(action, done) }
@@ -1170,6 +1210,7 @@ internal class AndroidSigningRoundAdapter(
     private fun live(current: Operation) = retained(current) && foreground()
     private fun retained(current: Operation) = operation === current && current.phase != Phase.CLOSING
     private fun erase(current: Operation) {
+        current.abortedScan = null
         current.handoff?.erase(); current.handoff = null
         current.exactCandidateCleanup?.fill(0); current.exactCandidateCleanup = null
         current.stage?.erase(); current.review?.erase(); current.response?.erase()
@@ -1246,16 +1287,14 @@ internal fun validSigningRoundReview(
         if (list.size > max || list.any { it !is Map<*, *> }) return null
         return list.map { it as Map<*, *> }
     }
-    val fields = setOf("schema_version", "profile", "purpose", "operation_id", "manifest_digest", "round_index", "roundCount", "first_ordinal", "end_ordinal",
-        "expected_prefix_digest", "projected_prefix_digest", "final_round", "review_binding", "projected_response_geometry", "content")
-    if (root.keys != fields || uint(root["schema_version"]) != 2L || root["profile"] != "signing_round_v1" || root["review_binding"] != expectedBinding ||
-        listOf("operation_id", "manifest_digest", "projected_prefix_digest", "review_binding").any { !digest(root[it]) } || root["final_round"] !is Boolean) return false
-    val round = uint(root["round_index"], 0xffff_ffffL) ?: return false
-    val roundCount = uint(root["roundCount"], 0xffff_ffffL) ?: return false
-    if (roundCount == 0L || round >= roundCount || root["final_round"] != (round + 1L == roundCount)) return false
-    val first = uint(root["first_ordinal"], 0xffff_ffffL) ?: return false
-    val end = uint(root["end_ordinal"], 0xffff_ffffL) ?: return false
-    if (end - first !in 1..ResponseLimits.maximumMembers.toLong() || if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"])) return false
+    val fields = setOf("schema_version", "profile", "purpose", "operation_id", "request_digest", "network", "account_commitment",
+        "member_count", "review_binding", "projected_response_geometry", "content")
+    if (root.keys != fields || uint(root["schema_version"]) != 3L || root["profile"] != "signing_request" || root["review_binding"] != expectedBinding ||
+        listOf("operation_id", "request_digest", "account_commitment", "review_binding").any { !digest(root[it]) }) return false
+    val network = root["network"]
+    if (network !in setOf("mainnet", "testnet") || network != selectedNetwork()) return false
+    val count = uint(root["member_count"], ResponseLimits.maximumMembers.toLong()) ?: return false
+    if (count == 0L) return false
     val geometry = obj(root["projected_response_geometry"]) ?: return false
     if (geometry.keys != setOf("canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes") ||
         uint(geometry["canonical_bytes"], ResponseLimits.maximumEnvelopeBytes.toLong()) !in 1..ResponseLimits.maximumEnvelopeBytes.toLong() ||
@@ -1263,17 +1302,20 @@ internal fun validSigningRoundReview(
         geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return false
     val content = obj(root["content"]) ?: return false
     if (root["purpose"] == "pq_transparent") {
-        return roundCount == 1L && first == 0L && end == 1L && content.keys == setOf(
+        return count == 1L && content["network"] == network && content["account_commitment"] == root["account_commitment"] && content.keys == setOf(
             "network", "account_commitment", "expiry_height", "input_kind", "input_zat",
             "action", "headline_zat", "recipient_count", "fee_zat", "fee_above_standard",
             "change_index_unusual", "total_leaving_zat", "kept_zat", "outputs",
         )
     }
     val members = objects(content["members"], ResponseLimits.maximumMembers) ?: return false
-    val memberFields = if (root["purpose"] == "payment") setOf("global_ordinal", "review", "change_index_unusual")
-        else setOf("global_ordinal", "review")
-    if (members.any { member ->
-        member.keys != memberFields || uint(member["global_ordinal"], 0xffff_ffffL) == null || obj(member["review"]) == null
+    if (members.size.toLong() != count) return false
+    val memberFields = if (root["purpose"] == "payment") setOf("ordinal", "review", "change_index_unusual")
+        else setOf("ordinal", "review")
+    if (members.withIndex().any { (index, member) ->
+        val review = obj(member["review"])
+        member.keys != memberFields || uint(member["ordinal"], 0xffff_ffffL) != index.toLong() || review == null ||
+            review["network"] != network || review["account_commitment"] != root["account_commitment"]
     }) return false
     when (root["purpose"]) {
         "payment" -> {
@@ -1301,8 +1343,6 @@ internal fun validSigningRoundReview(
             val ballots = uint(content["ballot_count"], 168_000_000) ?: return false
             if (ballots == 0L || delegated != ballots * 12_500_000) return false
             val memberFields = setOf("schema_version", "request_id", "request_digest", "review_hash", "network", "account_commitment", "consensus_branch_id", "round_id", "round_name", "snapshot_height", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "hotkey_address", "hotkey_receiver", "effect_hash", "shielded_sighash", "context_digest", "required_signatures")
-            val network = selectedNetwork()
-            if (network !in setOf("mainnet", "testnet")) return false
             var account: Any? = null
             var branch: Long? = null
             var rawSum = 0L; var delegatedSum = 0L; var ballotSum = 0L

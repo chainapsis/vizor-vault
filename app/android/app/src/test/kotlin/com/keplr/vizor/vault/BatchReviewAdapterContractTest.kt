@@ -12,23 +12,22 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [35])
 class BatchReviewAdapterContractTest {
     private fun runCase(id: String, accepted: Boolean, producerTest: String? = null) {
-        val corpus = JSONObject(javaClass.getResourceAsStream("/batch-review.json")!!.use {
-            it.readBytes().toString(Charsets.UTF_8)
-        })
+        val corpus = IndependentAdapterCaptures.load("batch-review.json")
         assertTrue(corpus.getBoolean("public_fixture"))
         assertEquals(0, corpus.getJSONArray("normalized_fields").length())
         val cases = corpus.getJSONArray("cases")
         val values = (0 until cases.length()).map { cases.getJSONObject(it) }
-        assertEquals(10, values.size)
+        assertEquals(9, values.size)
         assertEquals(setOf("valid", "wrong_member_schema", "wrong_binding", "member_count", "member_order",
-            "expected_prefix_mismatch", "projected_prefix_mismatch", "conflicting_fee_flag",
-            "oversized_geometry", "status_26"), values.map { it.getString("id") }.toSet())
+            "request_digest_mismatch", "account_commitment_mismatch", "conflicting_fee_flag",
+            "oversized_geometry"), values.map { it.getString("id") }.toSet())
         val selected = values.single { it.getString("id") == id }
         val proof = corpus.getJSONObject("binding_proof")
         val bindingHex = proof.getString("review_binding")
         val binding = bindingHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        assertEquals(corpus.getJSONObject("predecessor_review").getString("projected_prefix_digest"),
-            proof.getString("expected_prefix_digest"))
+        assertNotEquals(corpus.getJSONObject("predecessor_review").getString("operation_id"),
+            proof.getString("operation_id"))
+        assertEquals(2, proof.getInt("member_count"))
         val native = RoundNativeFake()
         // The named real producer test supplies rejection proof; this fake tests its native delivery.
         if (producerTest != null) native.hiddenStatus = 8
@@ -54,7 +53,7 @@ class BatchReviewAdapterContractTest {
         if (accepted) {
             val shown = completed.getOrThrow()
             assertEquals(bindingHex, shown["binding"])
-            // Prefix meaning belongs to Rust; native forwards the exact structurally valid JSON.
+            // Request digest meaning belongs to Rust; native forwards the exact structurally valid JSON.
             assertEquals(selected.getJSONObject("review").toString(), JSONObject(shown["review"] as Map<*, *>).toString())
             adapter.terminate(operation) {}
             scheduler.drain()
@@ -75,14 +74,13 @@ class BatchReviewAdapterContractTest {
         assertFalse(adapter.hasCleanupFault)
     }
 
-    @Test fun actualTwoMemberContinuationPasses() = runCase("valid", true)
+    @Test fun actualIndependentTwoMemberRequestPasses() = runCase("valid", true)
     @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false, "producer_row_05_payment_schema_booleans")
     @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
     @Test fun changedMemberCountIsRejected() = runCase("member_count", false, "producer_row_03_payment_member_ordinals")
     @Test fun changedMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_payment_member_ordinals")
-    @Test fun expectedPrefixSemanticsAreLeftWithRust() = runCase("expected_prefix_mismatch", true)
-    @Test fun projectedPrefixSemanticsAreLeftWithRust() = runCase("projected_prefix_mismatch", true)
+    @Test fun requestDigestSemanticsAreLeftWithRust() = runCase("request_digest_mismatch", true)
+    @Test fun accountCommitmentMustMatchEveryMember() = runCase("account_commitment_mismatch", false)
     @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false, "producer_row_09_payment_fee_warning")
     @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
-    @Test fun status26KeepsTheExistingShortPacketFailure() = runCase("status_26", false)
 }

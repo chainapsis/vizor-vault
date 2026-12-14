@@ -7,7 +7,7 @@ class SigningRoundReviewProjectionTest {
     private fun projection(memberCount: Int = 2): MutableMap<String, Any?> {
         val digest = "12".repeat(32)
         fun member(index: Int) = mapOf(
-            "global_ordinal" to index,
+            "ordinal" to index,
             "review" to mapOf(
                 "schema_version" to 2, "request_id" to digest, "request_digest" to digest, "review_hash" to digest,
                 "network" to "testnet", "account_commitment" to digest, "consensus_branch_id" to 1L,
@@ -19,9 +19,9 @@ class SigningRoundReviewProjectionTest {
             ),
         )
         return mutableMapOf(
-            "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "voting_delegation",
-            "operation_id" to digest, "manifest_digest" to digest, "round_index" to 0, "roundCount" to 1, "first_ordinal" to 0, "end_ordinal" to memberCount,
-            "expected_prefix_digest" to null, "projected_prefix_digest" to digest, "final_round" to true, "review_binding" to digest,
+            "schema_version" to 3, "profile" to "signing_request", "purpose" to "voting_delegation",
+            "operation_id" to digest, "request_digest" to digest, "network" to "testnet",
+            "account_commitment" to digest, "member_count" to memberCount, "review_binding" to digest,
             "projected_response_geometry" to mapOf("canonical_bytes" to 500, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null),
             "content" to mapOf("round_id" to digest, "round_name" to "Public synthetic round", "snapshot_height" to 3_500_000,
                 "hotkey_address" to "utest1publicsynthetic", "hotkey_receiver" to "13".repeat(43),
@@ -35,7 +35,7 @@ class SigningRoundReviewProjectionTest {
         assertTrue(valid(projection()))
     }
 
-    @Test fun acceptsTheStoredPresentationDtoWithPinnedProjectionBytes() {
+    @Test fun rejectsTheHistoricalPresentationDtoWithoutRewritingItsPinnedBytes() {
         val bytes = javaClass.getResourceAsStream("/round-review-schema2.json")!!.use { it.readBytes() }
         assertEquals(6588, bytes.size)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -43,11 +43,11 @@ class SigningRoundReviewProjectionTest {
         assertEquals("21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b", digest)
         val projection = storedSchema2PaymentReviewProjection()
         assertEquals(1, projection["roundCount"])
-        assertTrue(validSigningRoundReview(projection, projection["review_binding"] as String) { "mainnet" })
+        assertFalse(validSigningRoundReview(projection, projection["review_binding"] as String) { "mainnet" })
     }
 
     @Test fun paymentFeeWarningSemanticsBelongToThePreparedProducer() {
-        val original = storedSchema2PaymentReviewProjection()
+        val original = currentIndependentPaymentReviewProjection()
         fun projected(top: Any?, memberFlag: Any?, omitMember: Boolean = false): Map<String, Any?> {
             @Suppress("UNCHECKED_CAST")
             val content = (original["content"] as Map<String, Any?>).toMutableMap()
@@ -76,7 +76,7 @@ class SigningRoundReviewProjectionTest {
         assertTrue(accepted(projected(false, false, omitMember = true)))
     }
     @Test fun paymentChangeWarningsRemainUnmodifiedWithoutRecomputingProducerSemantics() {
-        val original = storedSchema2PaymentReviewProjection()
+        val original = currentIndependentPaymentReviewProjection()
         // Structural parser variants only; never rewrite the stored projection resource, hashes or bindings.
         fun projected(top: Any?, terminalFlag: Any?, candidateFlag: Any?, omitEnvelope: Boolean = false,
             omitCandidate: Boolean = false, extraEnvelopeKey: Boolean = false): Map<String, Any?> {
@@ -99,7 +99,7 @@ class SigningRoundReviewProjectionTest {
         }
         fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value,
             original["review_binding"] as String) { "mainnet" }
-        // A high-index candidate consumed by a later round has no terminal warning.
+        // A high-index candidate consumed within the same independent request has no terminal warning.
         assertTrue(accepted(projected(false, false, true)))
         assertTrue(accepted(projected(true, true, true)))
         assertTrue(accepted(projected(false, false, false)))
@@ -118,7 +118,7 @@ class SigningRoundReviewProjectionTest {
     }
 
     @Test fun opaqueOutputSemanticsBelongToThePreparedProducer() {
-        val original = storedSchema2PaymentReviewProjection()
+        val original = currentIndependentPaymentReviewProjection()
         fun projected(opaque: Any?, omit: Boolean = false, onEnvelope: Boolean = false,
             onContent: Boolean = false): Map<String, Any?> {
             @Suppress("UNCHECKED_CAST")
@@ -150,11 +150,10 @@ class SigningRoundReviewProjectionTest {
         assertFalse(accepted(projected(emptyList<Any>(), onContent = true)))
     }
 
-    @Test fun derivedProjectionBoundsFortyMembersIndependentlyOfLogicalRoundCount() {
+    @Test fun derivedProjectionBoundsCurrentRequestMembers() {
         assertTrue(valid(projection(40)))
         assertFalse(valid(projection(41)))
         assertFalse(valid(projection(0)))
-        assertTrue(valid(projection(40).also { it["roundCount"] = 41; it["final_round"] = false }))
     }
 
     @Test fun derivedRoundProjectionAcceptsFortyFragmentsAndRejectsFortyOne() {
@@ -183,43 +182,44 @@ class SigningRoundReviewProjectionTest {
             assertFalse(key, valid(root))
         }
     }
-    @Test fun roundCountUsesTheNativeCamelCaseFieldAndExactRoundPosition() {
-        assertTrue(valid(projection()))
-        assertFalse(valid(projection().also { it.remove("roundCount") }))
-        assertFalse(valid(projection().also { it["round_count"] = it.remove("roundCount") }))
-        for (count in listOf<Any>(0, -1, 1.0, true, 0x1_0000_0000L)) {
-            assertFalse(valid(projection().also { it["roundCount"] = count }))
+    @Test fun rejectsEveryRetiredAuthorityKeyEvenWhenNull() {
+        for (key in listOf("manifest_digest", "round_index", "roundCount", "first_ordinal", "end_ordinal",
+            "expected_prefix_digest", "projected_prefix_digest", "final_round")) {
+            assertFalse(key, valid(projection().also { it[key] = null }))
         }
-        assertFalse(valid(projection().also { it["roundCount"] = 2 }))
-        assertFalse(valid(projection().also { it["final_round"] = false }))
-        assertFalse(valid(projection().also { it["round_index"] = 1; it["expected_prefix_digest"] = "12".repeat(32) }))
-        assertTrue(valid(projection().also { it["roundCount"] = 2; it["final_round"] = false }))
-        assertTrue(valid(projection().also { it["roundCount"] = 41; it["final_round"] = false }))
-        assertTrue(valid(projection().also { it["roundCount"] = 0xffff_ffffL; it["final_round"] = false }))
-        assertTrue(valid(projection().also {
-            it["round_index"] = 1; it["roundCount"] = 2; it["expected_prefix_digest"] = "12".repeat(32)
-        }))
+        for (count in listOf<Any>(0, -1, 1.0, true, 41, 0x1_0000_0000L)) {
+            assertFalse(valid(projection().also { it["member_count"] = count }))
+        }
+        for (key in listOf("request_digest", "account_commitment", "network", "member_count")) {
+            assertFalse(key, valid(projection().also { it.remove(key) }))
+        }
     }
 
-    @Test fun networkIsCheckedUntilItsProducerProofWhileOrdinalsBelongToRust() {
+    @Test fun networkAccountAndLocalOrdinalMustMatchTheCurrentRequest() {
         val root = projection()
         @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()
         @Suppress("UNCHECKED_CAST") val members = (content["members"] as List<Map<String, Any?>>).toMutableList()
         @Suppress("UNCHECKED_CAST") val review = (members[1]["review"] as Map<String, Any?>).toMutableMap()
         review["network"] = "mainnet"
-        members[1] = mapOf("global_ordinal" to 1, "review" to review)
+        members[1] = mapOf("ordinal" to 1, "review" to review)
         content["members"] = members; root["content"] = content
         assertFalse(valid(root))
-        review["network"] = "testnet"; members[1] = mapOf("global_ordinal" to 0, "review" to review)
+        review["network"] = "testnet"; members[1] = mapOf("ordinal" to 0, "review" to review)
+        assertFalse(valid(root))
+        members[1] = mapOf("ordinal" to 1, "review" to review)
         assertTrue(valid(root))
+        review["account_commitment"] = "34".repeat(32)
+        assertFalse(valid(root))
+        review["account_commitment"] = "12".repeat(32)
+        assertFalse(valid(root + ("network" to "mainnet")))
     }
-    @Test fun boundsResponseEnvelopeAndExpectedPrefixByRound() {
+    @Test fun boundsResponseEnvelopeAndRejectsRetiredPrefixAuthority() {
         fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null)
         assertTrue(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024) }))
         assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024 + 1) }))
         assertFalse(valid(projection().also { it["expected_prefix_digest"] = "12".repeat(32) }))
         assertFalse(valid(projection().also { it["round_index"] = 1 }))
-        assertTrue(valid(projection().also { it["round_index"] = 1; it["roundCount"] = 2; it["expected_prefix_digest"] = "12".repeat(32) }))
+        assertFalse(valid(projection().also { it["round_index"] = 1; it["roundCount"] = 2; it["expected_prefix_digest"] = "12".repeat(32) }))
     }
 
 }

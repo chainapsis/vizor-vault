@@ -53,7 +53,8 @@ internal class RoundNativeFake : SigningRoundNative {
     var hiddenStatus = 0
     var nativeId = "11".repeat(32)
     var reviewProjectionOverride: Map<String, Any?>? = null
-    var roundIndex = 0
+    var network = 1
+    override fun selectedNetwork() = network
     var cancellations = 0
     val cancelledScans = mutableListOf<ByteArray>()
     var cancellationCheck: () -> Unit = {}
@@ -216,7 +217,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var memberCount = 1
     var paymentNetworks = listOf("mainnet")
     var canonicalBytes = 400
-    var acceptedPrefix = "14".repeat(32)
+    var responseRequestDigest = "12".repeat(32)
     var responseSide = 21
     var responseCoarser = emptyList<Int>()
     var responseRepair = 0
@@ -247,18 +248,17 @@ internal class RoundNativeFake : SigningRoundNative {
         cancelledRounds.add(terminal.copyOf())
     }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) reviewProjectionOverride ?: mapOf(
-        "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "payment", "review_binding" to binding.hex(),
-        "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex, "roundCount" to roundIndex + 2,
-        "first_ordinal" to roundIndex, "end_ordinal" to roundIndex + memberCount, "expected_prefix_digest" to if (roundIndex > 0) "13".repeat(32) else null,
-        "projected_prefix_digest" to "14".repeat(32), "final_round" to false,
+        "schema_version" to 3, "profile" to "signing_request", "purpose" to "payment", "review_binding" to binding.hex(),
+        "operation_id" to nativeId, "request_digest" to "12".repeat(32), "network" to paymentNetworks.first(),
+        "account_commitment" to "23".repeat(32), "member_count" to memberCount,
         "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to responseCount, "max_qr_side" to null, "qr_payload_bytes" to null),
         "content" to mapOf("fee_zat" to 10_000, "fee_above_standard" to false, "change_index_unusual" to false, "total_leaving_zat" to 10_001,
             "pools" to listOf(mapOf("pool" to "ironwood", "input_zat" to 10_001, "owned_output_zat" to 0, "external_output_zat" to 1, "net_zat" to "10001")),
-            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "change_index_unusual" to false, "review" to mapOf("schema_version" to 3, "network" to paymentNetworks[it % paymentNetworks.size], "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
+            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("ordinal" to it, "change_index_unusual" to false, "review" to mapOf("schema_version" to 3, "network" to paymentNetworks[it % paymentNetworks.size], "account_commitment" to "23".repeat(32), "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
     ) else mapOf(
         "ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
-        "operationId" to nativeId, "roundIndex" to roundIndex, "roundDigest" to "22".repeat(32),
-        "aggregateReviewHash" to "33".repeat(32), "acceptedPrefixDigest" to acceptedPrefix,
+        "operationId" to nativeId, "requestDigest" to responseRequestDigest,
+        "aggregateReviewHash" to binding.hex(),
         "itemCount" to memberCount, "canonicalBytes" to canonicalBytes, "frameCount" to responseCount, "maxSide" to responseSide,
         "coarserFrameCounts" to responseCoarser, "repairFrameCount" to responseRepair,
     )
@@ -514,19 +514,19 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.native.cancellations)
     }
 
-    @Test fun unconsumedPaymentNetworkAndMoneySemanticsBelongToTheProducer() {
+    @Test fun paymentNetworkAndAccountStayBoundWhileMoneySemanticsBelongToTheProducer() {
         val native = RoundNativeFake().apply { memberCount = 2 }
-        fun valid() = validSigningRoundReview(native.decode(byteArrayOf(1)), native.binding.hex())
+        fun valid() = validSigningRoundReview(native.decode(byteArrayOf(1)), native.binding.hex()) { "mainnet" }
         assertTrue(valid())
         native.paymentNetworks = listOf("mainnet", "testnet")
-        assertTrue(valid()) // producer_row_06_payment_network owns this semantic refusal.
+        assertFalse(valid()) // Native context still guards the new common envelope.
         native.paymentNetworks = listOf("unknown")
-        assertTrue(valid())
+        assertFalse(valid())
         native.paymentNetworks = listOf("mainnet")
         val root = native.decode(byteArrayOf(1))
         val content = root["content"] as Map<*, *>
         assertTrue(validSigningRoundReview(root + ("content" to content +
-            ("total_leaving_zat" to 2_100_000_000_000_001L)), native.binding.hex()))
+            ("total_leaving_zat" to 2_100_000_000_000_001L)), native.binding.hex()) { "mainnet" })
     }
 
     @Test fun productionSigningMetadataFitsTheCredentialEnvelopeWithoutAnyResponseMatrix() {
@@ -589,6 +589,118 @@ class SigningRoundAdapterTest {
             coordinator.finish(id, review["reviewId"] as String, review["binding"] as String) { response = it }
             return response!!.getOrThrow()
         }
+    }
+
+    private fun cancelOutcome(f: Fixture, alias: String, ownerCurrent: () -> Boolean = { true }): SigningScanCancelOutcome {
+        var reply: Result<SigningScanCancelOutcome>? = null
+        f.coordinator.cancelScan(f.id, alias, ownerCurrent) { reply = it }
+        f.scheduler.drain()
+        return checkNotNull(reply).getOrThrow()
+    }
+
+    private fun assertCancelReply(f: Fixture, alias: String, status: SigningScanCancelStatus, retained: Boolean) {
+        assertEquals(mapOf("version" to 1, "id" to f.id, "status" to status.wire, "retained" to retained),
+            cancelOutcome(f, alias).wire(f.id))
+    }
+
+    @Test fun independentScanCancelReportsAbsentAndInitialAbortWithoutRetention() {
+        val absent = Fixture()
+        assertCancelReply(absent, "ce".repeat(32), SigningScanCancelStatus.ABSENT, false)
+        assertEquals(0, absent.native.commits + absent.native.cancellations + absent.native.aborts)
+        val initial = Fixture()
+        val alias = initial.coordinator.start(initial.id).getOrThrow().handle
+        assertCancelReply(initial, alias, SigningScanCancelStatus.REVOKED, false)
+        assertCancelReply(initial, alias, SigningScanCancelStatus.ABSENT, false)
+        assertEquals(1, initial.native.cancellations)
+        assertEquals(0, initial.native.approvals + initial.protected.reads + initial.native.commits)
+    }
+
+    @Test fun independentScanCancelWaitsForPreparedAbortAndBoundsRepeatToExactPredecessor() {
+        val f = Fixture()
+        val response = f.response()
+        val committed = f.native.commits
+        f.native.beginState = 4; f.native.outcome = 3; f.native.nativeId = "99".repeat(32)
+        val alias = f.capture()
+        var hidden: Result<Map<String, Any?>>? = null
+        f.coordinator.acknowledgeHidden(f.id, alias) { hidden = it }
+        f.scheduler.workers.removeFirst()()
+        var cancelled: Result<SigningScanCancelOutcome>? = null
+        f.coordinator.cancelScan(f.id, alias) { cancelled = it }
+        assertNull(cancelled)
+        f.scheduler.drain()
+        assertEquals(SigningScanCancelOutcome(SigningScanCancelStatus.REVOKED, true), checkNotNull(cancelled).getOrThrow())
+        assertTrue(checkNotNull(hidden).isFailure)
+        assertEquals(1, f.native.aborts)
+        assertEquals(committed, f.native.commits)
+        assertEquals(1, f.native.approvals)
+        assertEquals(1, f.protected.reads)
+        assertEquals(0, f.native.terminals)
+        assertTrue(f.coordinator.owns(f.id))
+        assertCancelReply(f, "ce".repeat(32), SigningScanCancelStatus.ABSENT, false)
+        assertCancelReply(f, alias, SigningScanCancelStatus.ABSENT, true)
+        // Restore only the fake's response metadata to inspect the retained response.
+        f.native.nativeId = "11".repeat(32)
+        assertTrue(f.coordinator.redisplay(f.id).isSuccess)
+        assertNull(f.frame(response["displayId"] as String, 0))
+        val next = f.coordinator.start(f.id).getOrThrow().handle
+        assertCancelReply(f, alias, SigningScanCancelStatus.ABSENT, false)
+        assertTrue(f.coordinator.allowsCamera(next))
+        assertCancelReply(f, next, SigningScanCancelStatus.REVOKED, true)
+    }
+
+    @Test fun independentScanCancelCannotRetainAStaleStorageOwnerOrRetiredAssociation() {
+        val f = Fixture()
+        f.response()
+        var current = true
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
+        assertEquals(SigningScanCancelOutcome(SigningScanCancelStatus.REVOKED, true), cancelOutcome(f, alias) { current })
+        current = false
+        assertCancelReply(f, alias, SigningScanCancelStatus.ABSENT, false)
+        current = true
+        assertCancelReply(f, alias, SigningScanCancelStatus.ABSENT, false)
+        f.coordinator.terminate(f.id) {}
+        f.scheduler.drain()
+        assertCancelReply(f, alias, SigningScanCancelStatus.ABSENT, false)
+        assertEquals(1, f.native.approvals)
+        assertEquals(1, f.protected.reads)
+    }
+
+    @Test fun independentScanCancelClosesCommittedUndeliveredOwnerWithoutRollback() {
+        val f = Fixture()
+        f.response()
+        f.native.beginState = 4; f.native.outcome = 3; f.native.nativeId = "99".repeat(32)
+        val alias = f.capture()
+        var hidden: Result<Map<String, Any?>>? = null
+        f.coordinator.acknowledgeHidden(f.id, alias) { hidden = it }
+        f.scheduler.drain()
+        val owner = checkNotNull(hidden).getOrThrow()["ownerId"] as String
+        assertNotEquals(f.id, owner)
+        assertCancelReply(f, alias, SigningScanCancelStatus.REVOKED, false)
+        assertCancelReply(f, alias, SigningScanCancelStatus.ABSENT, false)
+        assertFalse(f.coordinator.hasOwner)
+        assertEquals(2, f.native.commits)
+        assertEquals(1, f.native.terminals)
+        assertEquals(1, f.native.approvals)
+        assertEquals(1, f.protected.reads)
+    }
+
+    @Test fun independentScanCancelReturnsTypedFailureWhenPreparedCleanupIsUnprovable() {
+        val f = Fixture()
+        f.response()
+        f.native.beginState = 4; f.native.outcome = 3; f.native.nativeId = "99".repeat(32)
+        val alias = f.capture()
+        f.coordinator.acknowledgeHidden(f.id, alias) {}
+        f.scheduler.workers.removeFirst()()
+        f.native.abortPacketOverride = ByteBuffer.allocate(8).putInt(9).array()
+        var reply: Result<SigningScanCancelOutcome>? = null
+        f.coordinator.cancelScan(f.id, alias) { reply = it }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE, (checkNotNull(reply).exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertTrue(f.coordinator.start("cd".repeat(32)).isFailure)
+        assertEquals(1, f.native.commits)
+        assertEquals(1, f.native.approvals)
+        assertEquals(1, f.protected.reads)
     }
 
     @Test fun aQuantumStorageKeyTheSeedDoesNotOwnReachesFlutterWithItsCause() {
@@ -733,7 +845,7 @@ class SigningRoundAdapterTest {
             f.native.cancellationStatus = 4
             var cleaned: Result<Boolean>? = null
             if (terminate) f.coordinator.terminate(f.id) { cleaned = it }
-            else f.coordinator.cancelScan(f.id, alias) { cleaned = it }
+            else f.coordinator.cancelScan(f.id, alias) { cleaned = it.map { outcome -> outcome.retained } }
             f.scheduler.drain()
             assertNull(cleaned)
             assertEquals(1, f.native.cancellations)
@@ -764,13 +876,13 @@ class SigningRoundAdapterTest {
     @Test fun `queued hidden reply aborts exact candidate before terminal escalation`() {
         val f = Fixture()
         f.response()
-        f.native.roundIndex = 1
+        f.native.beginState = 4; f.native.outcome = 3; f.native.nativeId = "99".repeat(32)
         val alias = f.capture()
         f.scheduler.drain()
         // Record the actual native cleanup argument, before the adapter erases it.
         f.native.cancellationStatus = 4
         var hidden: Result<Map<String, Any?>>? = null
-        var cancelled: Result<Boolean>? = null
+        var cancelled: Result<SigningScanCancelOutcome>? = null
         f.coordinator.acknowledgeHidden(f.id, alias) { hidden = it }
         f.coordinator.cancelScan(f.id, alias) { cancelled = it }
         f.coordinator.interrupt()
@@ -797,7 +909,7 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.native.approvals)
         assertEquals(1, f.protected.reads)
         assertFalse(f.coordinator.hasCleanupFault)
-        f.native.roundIndex = 0
+        f.native.beginState = 0; f.native.outcome = 1
         val replacement = f.reviewed("cd".repeat(32))
         assertEquals("reviewing", replacement["phase"])
         assertEquals(1, f.native.approvals)
@@ -830,7 +942,7 @@ class SigningRoundAdapterTest {
                 record.cancelSelected(key) { physicalClosed = it }
                 val before = mailbox.read(key)
                 f.native.cancellationStatus = 4
-                var nativeClosed: Result<Boolean>? = null
+                var nativeClosed: Result<SigningScanCancelOutcome>? = null
                 if (stageClosing) f.coordinator.cancelScan(f.id, alias) { nativeClosed = it }
                 else f.native.frameStatusOverride = 21
 
@@ -872,7 +984,7 @@ class SigningRoundAdapterTest {
         val f = Fixture()
         val alias = f.coordinator.start(f.id).getOrThrow().handle
         f.native.cancellationStatus = 9
-        var closed: Result<Boolean>? = null
+        var closed: Result<SigningScanCancelOutcome>? = null
         f.coordinator.cancelScan(f.id, alias) { closed = it }
         assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).isFailure)
         f.scheduler.drain()
@@ -885,7 +997,7 @@ class SigningRoundAdapterTest {
     @Test fun backgroundJoinsAnAlreadyCancellingStageInsteadOfDispatchingAnotherNativeCancel() {
         val f = Fixture()
         val alias = f.coordinator.start(f.id).getOrThrow().handle
-        var cleaned: Result<Boolean>? = null
+        var cleaned: Result<SigningScanCancelOutcome>? = null
         f.coordinator.cancelScan(f.id, alias) { cleaned = it }
         f.coordinator.interrupt()
         f.scheduler.drain()
@@ -1002,7 +1114,7 @@ class SigningRoundAdapterTest {
             assertTrue(f.native.returnedScanPacket!!.all { it == 0.toByte() })
             f.scheduler.drain()
             assertEquals(mapOf("nativeStatus" to status.toLong()), f.events.single()["result"])
-            var cleaned: Result<Boolean>? = null
+            var cleaned: Result<SigningScanCancelOutcome>? = null
             f.coordinator.cancelScan(f.id, alias) { cleaned = it }
             f.scheduler.drain()
             assertTrue(cleaned!!.isSuccess)
@@ -1025,7 +1137,7 @@ class SigningRoundAdapterTest {
             val result = f.coordinator.scanFrame(alias, byteArrayOf(1))
             assertEquals(VaultFailureCode.NATIVE, (result.exceptionOrNull() as VaultFailure).code)
             assertTrue(f.native.returnedScanPacket!!.all { it == 0.toByte() })
-            var cleaned: Result<Boolean>? = null
+            var cleaned: Result<SigningScanCancelOutcome>? = null
             f.coordinator.cancelScan(f.id, alias) { cleaned = it }
             f.scheduler.drain()
             assertTrue(cleaned!!.isSuccess)
@@ -1316,14 +1428,14 @@ class SigningRoundAdapterTest {
         f.gate.reserveOwner().close()
     }
 
-    @Test fun `metadata must agree with projected bytes count and prefix`() {
-        for (mismatch in listOf("bytes", "count", "prefix")) {
+    @Test fun `metadata must agree with projected bytes count and request digest`() {
+        for (mismatch in listOf("bytes", "count", "requestDigest")) {
             val f = Fixture()
             val review = f.reviewed()
             when (mismatch) {
                 "bytes" -> f.native.canonicalBytes++
                 "count" -> f.native.responseCount++
-                "prefix" -> f.native.acceptedPrefix = "55".repeat(32)
+                "requestDigest" -> f.native.responseRequestDigest = "55".repeat(32)
             }
             var response: Result<Map<String, Any?>>? = null
             f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { response = it }
@@ -1622,11 +1734,11 @@ class SigningRoundAdapterTest {
         assertTrue(f.scheduler.timers.isEmpty())
     }
 
-    @Test fun `redisplay rejects another round or operation without another approval`() {
+    @Test fun `redisplay rejects another request digest or operation without another approval`() {
         for (wrongRound in listOf(true, false)) {
             val f = Fixture(); val old = f.response()
             f.conceal(old["displayId"] as String)
-            if (wrongRound) f.native.roundIndex = 1 else f.native.nativeId = "22".repeat(32)
+            if (wrongRound) f.native.responseRequestDigest = "34".repeat(32) else f.native.nativeId = "22".repeat(32)
             assertTrue(f.coordinator.redisplay(f.id).isFailure)
             assertEquals(1, f.protected.reads)
             assertNull(f.frame(old["displayId"] as String, 0))
@@ -1668,7 +1780,7 @@ class SigningRoundAdapterTest {
         f.native.scan.fill(10)
         f.native.outcome = 2; f.native.beginState = 4
         val adoption = f.coordinator.start(f.id).getOrThrow()
-        assertTrue(adoption.stagedFinalCandidate)
+        assertTrue(adoption.replacementCandidate)
         assertTrue(f.coordinator.scanFrame(adoption.handle, byteArrayOf(1)).getOrThrow().complete)
         assertTrue(f.coordinator.cameraStopped(adoption.handle))
         var replayResult: Result<Map<String, Any?>>? = null
@@ -1718,16 +1830,16 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.protected.reads); assertEquals(0, f.native.terminals)
     }
 
-    @Test fun `successor replaces display and fences old review callbacks`() {
+    @Test fun `independent request replaces display and fences old review callbacks`() {
         val f = Fixture(); val old = f.response()
-        f.native.roundIndex = 1
+        f.native.beginState = 4; f.native.outcome = 3; f.native.nativeId = "99".repeat(32)
         val next = f.reviewed()
-        assertEquals(f.id, next["ownerId"])
+        assertNotEquals(f.id, next["ownerId"])
         assertNull(f.frame(old["displayId"] as String, 0))
         assertEquals(1, f.protected.reads)
     }
 
-    @Test fun `final replacement rotates opaque owner before a queued old terminate can run`() {
+    @Test fun `independent replacement rotates opaque owner before a queued old terminate can run`() {
         val f = Fixture(); val old = f.response(); f.native.outcome = 3; f.native.beginState = 4
         val originalScan = f.native.scan.copyOf()
         val originalReview = f.native.review.copyOf()
@@ -1768,14 +1880,14 @@ class SigningRoundAdapterTest {
         assertFalse(f.coordinator.hasOwner)
     }
 
-    @Test fun `final replacement publishes a fresh logical owner`() {
+    @Test fun `independent replacement publishes a fresh logical owner`() {
         run {
             val f = Fixture()
             val old = f.response()
             f.conceal(old["displayId"] as String)
             f.native.beginState = 4
             val adoption = f.coordinator.start(f.id).getOrThrow()
-            assertTrue(adoption.stagedFinalCandidate)
+            assertTrue(adoption.replacementCandidate)
 
             f.native.outcome = 3
             f.native.nativeId = "99".repeat(32)
@@ -1788,7 +1900,8 @@ class SigningRoundAdapterTest {
             val replaced = result!!.getOrThrow()
             assertEquals("replaced", replaced["outcome"])
             assertNotEquals(f.id, replaced["ownerId"])
-            assertEquals(0, (replaced["review"] as Map<*, *>)["round_index"])
+            assertEquals(1, (replaced["review"] as Map<*, *>)["member_count"])
+            assertFalse((replaced["review"] as Map<*, *>).containsKey("round_index"))
         }
     }
 
@@ -1797,7 +1910,8 @@ class SigningRoundAdapterTest {
         val old = f.response()
         f.conceal(old["displayId"] as String)
         val originalNativeId = f.native.nativeId
-        val source = storedSchema2PaymentReviewProjection()
+        val originalBinding = f.native.binding.copyOf()
+        val source = currentIndependentPaymentReviewProjection()
         val binding = source["review_binding"] as String
         assertTrue(validSigningRoundReview(source, binding) { "mainnet" })
         @Suppress("UNCHECKED_CAST")
@@ -1837,6 +1951,10 @@ class SigningRoundAdapterTest {
             f.scheduler.drain()
         }
         f.native.nativeId = originalNativeId
+        // The fake has one metadata backing store, unlike Rust's distinct
+        // candidate and retained-response owners. Restore both original facts.
+        originalBinding.copyInto(f.native.binding)
+        originalBinding.fill(0)
         val originalOwner = f.coordinator.owns(f.id)
         val originalReplay = f.coordinator.redisplay(f.id).isSuccess
         println("review-rejection forwarded=${forwarded != null} originalOwner=$originalOwner originalReplay=$originalReplay hasOwner=${f.coordinator.hasOwner} reads=${f.protected.reads}")
@@ -1855,7 +1973,7 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun `native final candidate role requires a retained response`() {
+    @Test fun `native replacement candidate role requires a retained response`() {
         val f = Fixture(); f.native.beginState = 4
         assertTrue(f.coordinator.start(f.id).isFailure)
         assertEquals(1, f.native.cancellations)
@@ -1864,10 +1982,10 @@ class SigningRoundAdapterTest {
         val retained = Fixture(); retained.response()
         retained.native.beginState = 4
         val adoption = retained.coordinator.start(retained.id).getOrThrow()
-        assertTrue(adoption.stagedFinalCandidate)
+        assertTrue(adoption.replacementCandidate)
     }
 
-    @Test fun `final candidate survives elapsed presentation time after native admission`() {
+    @Test fun `replacement candidate survives elapsed presentation time after native admission`() {
         val f = Fixture()
         val old = f.response()
         f.conceal(old["displayId"] as String)
@@ -1886,7 +2004,7 @@ class SigningRoundAdapterTest {
         assertEquals(0, f.native.terminals)
     }
 
-    @Test fun `cancelled final candidate restores the exact retained predecessor after elapsed time`() {
+    @Test fun `cancelled replacement candidate restores the exact retained predecessor after elapsed time`() {
         val f = Fixture()
         val old = f.response()
         f.conceal(old["displayId"] as String)
@@ -1904,16 +2022,18 @@ class SigningRoundAdapterTest {
         assertTrue(f.coordinator.redisplay(f.id).isSuccess)
     }
 
-    @Test fun `review cancellation preserves eligible prior but never resurrects its old display`() {
-        val f = Fixture(); val old = f.response(); f.native.roundIndex = 1
+    @Test fun `committed review cancellation closes the new owner without predecessor rollback`() {
+        val f = Fixture(); val old = f.response(); f.native.beginState = 4; f.native.outcome = 3; f.native.nativeId = "99".repeat(32)
         val next = f.reviewed()
         var retained: Boolean? = null
-        f.coordinator.cancelReview(f.id, next["reviewId"] as String) { retained = it.getOrThrow() }
-        assertTrue(retained!!)
-        assertTrue(f.coordinator.hasOwner)
+        f.coordinator.cancelReview(next["ownerId"] as String, next["reviewId"] as String) { retained = it.getOrThrow() }
+        f.scheduler.drain()
+        assertFalse(retained!!)
+        assertFalse(f.coordinator.hasOwner)
         assertNull(f.frame(old["displayId"] as String, 0))
         assertTrue(f.coordinator.redisplay(f.id).isFailure)
         assertEquals(1, f.protected.reads); assertEquals(0, f.native.terminals)
+        f.native.beginState = 0; f.native.outcome = 1
         assertTrue(f.coordinator.start(f.id).isSuccess)
     }
 
@@ -1943,7 +2063,7 @@ class SigningRoundAdapterTest {
 
 
     @Test fun `real background drains a preparing successor and all retained authority`() {
-        val f = Fixture(); f.response(); f.native.roundIndex = 1; val alias = f.capture()
+        val f = Fixture(); f.response(); f.native.beginState = 4; f.native.outcome = 3; f.native.nativeId = "99".repeat(32); val alias = f.capture()
         var hidden: Result<Map<String, Any?>>? = null
         f.coordinator.acknowledgeHidden(f.id, alias) { hidden = it }
         f.coordinator.interrupt()

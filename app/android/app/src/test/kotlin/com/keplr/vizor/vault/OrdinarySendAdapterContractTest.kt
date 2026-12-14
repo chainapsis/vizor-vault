@@ -14,8 +14,7 @@ class OrdinarySendAdapterContractTest {
     private fun runCase(id: String, accepted: Boolean,
         packetMutation: ((ByteArray) -> ByteArray)? = null, expectedFailure: VaultFailureCode? = null,
         producerTest: String? = null) {
-        val bytes = javaClass.getResourceAsStream("/ordinary-send-review.json")!!.use { it.readBytes() }
-        val corpus = JSONObject(bytes.toString(Charsets.UTF_8))
+        val corpus = IndependentAdapterCaptures.load("ordinary-send-review.json")
         assertTrue(corpus.getBoolean("public_fixture"))
         assertEquals(0, corpus.getJSONArray("normalized_fields").length())
         val cases = corpus.getJSONArray("cases")
@@ -73,6 +72,14 @@ class OrdinarySendAdapterContractTest {
         assertFalse(adapter.hasOwner)
         assertFalse(adapter.hasCleanupFault)
     }
+    @Test fun typedProjectionMatchesTheActualCapturedValidReview() {
+        val corpus = IndependentAdapterCaptures.load("ordinary-send-review.json")
+        val cases = corpus.getJSONArray("cases")
+        val actual = (0 until cases.length()).map { cases.getJSONObject(it) }
+            .single { it.getString("id") == "valid" }.getJSONObject("review")
+        assertEquals(actual.toString(), JSONObject(currentIndependentPaymentReviewProjection()).toString())
+    }
+
     @Test fun capturedOrdinarySendPasses() = runCase("valid", true)
     @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false,
         producerTest = "producer_row_05_payment_schema_booleans")

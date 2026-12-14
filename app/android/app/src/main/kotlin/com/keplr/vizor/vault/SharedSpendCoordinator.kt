@@ -8,8 +8,16 @@ internal data class SharedSpendScanProgress(
 
 internal data class SharedSpendAdoption(
     val handle: String,
-    val stagedFinalCandidate: Boolean = false,
+    val replacementCandidate: Boolean = false,
 )
+
+internal enum class SigningScanCancelStatus(val wire: String) { REVOKED("revoked"), ABSENT("absent") }
+
+internal data class SigningScanCancelOutcome(val status: SigningScanCancelStatus, val retained: Boolean) {
+    fun wire(id: String): Map<String, Any?> = mapOf(
+        "version" to 1, "id" to id, "status" to status.wire, "retained" to retained,
+    )
+}
 
 /** The storage owner implements this without exposing decrypted bytes. */
 internal interface SharedSpendProtectedAccess {
@@ -97,14 +105,16 @@ internal class AndroidSharedSpendCoordinator(
     fun cancelRoundScan(
         id: String,
         handle: String,
-        completion: (Result<Boolean>) -> Unit,
-    ) = rounds.cancelScan(id, handle, completion)
+        ownerCurrent: () -> Boolean = { true },
+        completion: (Result<SigningScanCancelOutcome>) -> Unit,
+    ) = rounds.cancelScan(id, handle, ownerCurrent, completion)
     fun cancelCapturedRoundScan(
         id: String,
         handle: String,
         capture: ScanCaptureRecord,
-        completion: (Result<Boolean>) -> Unit,
-    ) = rounds.cancelCapturedScan(id, handle, capture, completion)
+        ownerCurrent: () -> Boolean = { true },
+        completion: (Result<SigningScanCancelOutcome>) -> Unit,
+    ) = rounds.cancelCapturedScan(id, handle, capture, ownerCurrent, completion)
     fun cancelRoundReview(
         id: String,
         reviewId: String,
