@@ -23,6 +23,7 @@ import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/payment_round_test_fixtures.dart';
 import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
@@ -33,10 +34,9 @@ Map<String, dynamic> _selfPaymentRound({
   required bool external,
   required bool zeroValue,
 }) {
-  final source = jsonDecode(
-    File('../fixtures/app/output-roles/self-mainnet.native-review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final source = syntheticHistoricalPaymentRound(
+    'output-roles/self-mainnet.native-review.json',
+  );
   final content = source['content'] as Map<String, dynamic>;
   final member = (content['members'] as List).single as Map<String, dynamic>;
   final review = member['review'] as Map<String, dynamic>;
@@ -947,12 +947,9 @@ void main() {
   );
 
   testWidgets(
-    'linked review shows final recipients and the native aggregate debit',
+    'independent review shows recipients and the native aggregate debit',
     (tester) async {
-      final source = jsonDecode(
-        File('../fixtures/app/signing_round_owned_transparent_review.json')
-            .readAsStringSync(),
-      ) as Map<String, dynamic>;
+      final source = currentPaymentRound('owned-transparent.json');
       final round = NativeSigningRoundReview.fromNative(
         source,
         expectedBinding: source['review_binding'] as String,
@@ -1001,7 +998,14 @@ void main() {
       expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
       expect(find.byType(VaultCautionCard), findsOneWidget);
       expect(
-        tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.globe)).color,
+        tester
+            .widget<VaultIcon>(
+              find.descendant(
+                of: find.byType(VaultCautionCard),
+                matching: find.byType(VaultIcon),
+              ),
+            )
+            .color,
         const Color(0xFF845B15),
       );
       final hero = tester.widget<Text>(

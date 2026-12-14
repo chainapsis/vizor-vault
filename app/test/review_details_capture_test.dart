@@ -1,8 +1,5 @@
 import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +16,7 @@ import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/payment_round_test_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
 
@@ -57,13 +55,9 @@ void main() {
     testWidgets('product details $scenario ${viewport.name}', (tester) async {
       NativeSigningRoundReview? round;
       if (scenario != 'ordinary') {
-        final raw = jsonDecode(
-          File(
-            scenario == 'one-time'
-                ? '../fixtures/app/signing_round_one_time_mixed_review.json'
-                : '../fixtures/app/signing_round_owned_transparent_review.json',
-          ).readAsStringSync(),
-        ) as Map<String, dynamic>;
+        final raw = currentPaymentRound(
+          scenario == 'one-time' ? 'mixed.json' : 'owned-transparent.json',
+        );
         round = NativeSigningRoundReview.fromNative(
           raw,
           expectedBinding: raw['review_binding'] as String,

@@ -20,6 +20,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 
 import 'support/design_capture.dart';
+import 'support/payment_round_test_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/independent_adapter_fixtures.dart';
 import 'support/independent_native_review_fixtures.dart';
@@ -361,9 +362,7 @@ void main() {
         } else if (file == 'signing_round_one_time_mixed_review') {
           r = _currentMixedReview();
         } else {
-          final raw = jsonDecode(
-            File('../fixtures/app/$file.json').readAsStringSync(),
-          ) as Map<String, dynamic>;
+          final raw = currentPaymentRound('owned-transparent.json');
           r = NativeSigningRoundReview.fromNative(
             raw,
             expectedBinding: raw['review_binding'] as String,

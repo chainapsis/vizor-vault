@@ -76,6 +76,17 @@ IndependentNativeReviewFixture _currentSaplingSelfCapture() {
 
 void main() {
   setUpAll(loadCaptureFonts);
+  test('current owned payment retains opaque outputs and full review', () {
+    final capture = independentNativeReview('owned-external.json');
+    final round = decode(capture.review);
+    expect(round.operationId, capture.ownerId);
+    expect(round.reviewBinding, capture.binding);
+    final review = round.members.single.review.review;
+    expect(review.payments.single.role.name, 'ownedExternalPayment');
+    expect(review.opaqueZeroOutputs, isNotEmpty);
+    expect(reviewProvesOwnedDestinations([review]), isFalse);
+    capture.verifyUnchanged();
+  });
   for (final (owned, filename, expected, bytes, request) in [
     (
       false,
@@ -550,7 +561,16 @@ void main() {
       File('../fixtures/app/output-roles/self-mainnet.native-review.json')
           .readAsStringSync(),
     ) as Map<String, dynamic>;
-    final round = decode(source);
+    final member =
+        source['content']['members'][0]['review'] as Map<String, dynamic>;
+    final originalSource = jsonEncode(source);
+    expect(source['schema_version'], 2);
+    expect(member['schema_version'], 3);
+    expect(member['opaque_zero_outputs'], isEmpty);
+    addTearDown(() => expect(jsonEncode(source), originalSource));
+    // Synthetic presentation only; the historical envelope remains refused.
+    final round = decode(signingRoundReviewFixture('ab' * 32, member));
+    expect(round.network.name, 'mainnet');
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),

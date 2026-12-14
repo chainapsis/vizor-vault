@@ -61,6 +61,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/sapling_payment_display_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
+import 'support/payment_round_test_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/independent_native_review_fixtures.dart';
@@ -2098,60 +2099,54 @@ void main() {
         );
       });
     }
-    for (final (scenario, fixture, title, amount, continued) in [
-      (
-        'ironwood',
-        'sapling-self-only-native-review',
-        'Move to Ironwood',
-        '0.0198',
-        false,
-      ),
+    for (final (scenario, fixture, title, amount, responseOnly) in [
+      ('ironwood', 'sapling-self.json', 'Move to Ironwood', '0.0198', false),
       (
         'consolidation',
-        'sapling-consolidation-native-review',
+        'sapling-consolidation.json',
         'Move Sapling funds',
         '0.0199',
         false,
       ),
       (
-        'continuation',
-        'sapling-self-only-native-review',
-        'Review transfer',
+        'independent-move-response',
+        'sapling-self.json',
+        'Move to Ironwood',
         '0.0198',
         true,
       ),
       (
         'payment-external-ironwood',
-        'sapling-payment-external-ironwood-native-review',
+        'payments/external-ironwood.json',
         'Review payment',
         '0.0198',
         false,
       ),
       (
         'payment-transparent',
-        'sapling-payment-transparent-native-review',
+        'payments/transparent.json',
         'Review payment',
         '0.01985',
         false,
       ),
       (
         'payment-owned-transparent',
-        'sapling-payment-owned-transparent-native-review',
+        'payments/owned-transparent.json',
         'Review payment',
         '0.01985',
         false,
       ),
       (
         'payment-transparent-script-hash',
-        'sapling-payment-transparent-script-hash-native-review',
+        'payments/transparent-script-hash.json',
         'Review payment',
         '0.01985',
         false,
       ),
       (
-        'payment-continuation',
-        'sapling-payment-external-ironwood-native-review',
-        'Review transfer',
+        'independent-payment-response',
+        'payments/external-ironwood.json',
+        'Review payment',
         '0.0198',
         true,
       ),
@@ -2172,9 +2167,7 @@ void main() {
           final transactions = scenario == 'collection-transactions';
           final native = collection
               ? saplingCollectionForDisplay(batch: transactions)
-              : jsonDecode(
-                  File('../fixtures/app/$fixture.json').readAsStringSync(),
-                ) as Map<String, dynamic>;
+              : currentPaymentRound(fixture);
           final raster = jsonDecode(
             File('../fixtures/native-vault/response-display.json')
                 .readAsStringSync(),
@@ -2374,7 +2367,7 @@ void main() {
             await _closeController(tester, controller);
             return;
           }
-          if (scenario.startsWith('payment-') && !continued) {
+          if (scenario.startsWith('payment-') && !responseOnly) {
             final spend = frozen.review.members.single.review.review;
             final output = spend.paymentDestinations.single;
             final outputType = output.pool == SpendPool.transparent
@@ -2492,7 +2485,7 @@ void main() {
             await tester.pumpAndSettle();
             expect(controller.review, same(frozen));
             expect(service.approvals, isEmpty);
-          } else if (!continued) {
+          } else if (!responseOnly) {
             expect(find.text(title), findsOneWidget);
             expect(find.byType(AmountHero), findsOneWidget);
             expect(find.text('Vault 1'), findsOneWidget);
@@ -2642,7 +2635,7 @@ void main() {
           );
           expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
           expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
-          if (scenario == 'payment-continuation') {
+          if (scenario == 'independent-payment-response') {
             expect(controller.review, same(frozen));
             expect(
               find.widgetWithText(VaultStatusTitle, ScreenCopy.scanResponse),
@@ -2702,7 +2695,7 @@ void main() {
               viewport: viewport,
               primaryControls: const [ScreenCopy.done],
               evidence: {
-                'nativeReviewFixture': fixture,
+                'currentReviewFixture': fixture,
                 'syntheticPresentationOnly': true,
               },
             );
