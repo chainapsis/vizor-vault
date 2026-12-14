@@ -17,6 +17,37 @@ import org.robolectric.util.ReflectionHelpers
     WorkFlutterEngine::class, WorkDartExecutor::class, WorkActivity::class,
     WorkNativeBridge::class, WorkLogObserver::class])
 class AndroidAutoLockFenceRoutingTest {
+    @Test fun theFirstLifecycleRustStepRunsOffTheMainThread() {
+        WorkNativeBridge.__staticInitializer__()
+        val activity = testMainActivityController().get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val stepThread = java.util.concurrent.atomic.AtomicReference<Thread>()
+        val driver = TestSessionDriver().apply {
+            lockStep = {
+                stepThread.set(Thread.currentThread())
+                entered.countDown()
+                check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                true
+            }
+        }
+        activity.sessionSelection = driver.selection()
+        try {
+            MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle")
+                .apply { isAccessible = true }.invoke(activity)
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertNotSame("The first Rust step ran on the lifecycle thread",
+                android.os.Looper.getMainLooper().thread, stepThread.get())
+            assertEquals("The lifecycle call returned only after the step settled", 1L, release.count)
+        } finally {
+            release.countDown()
+            awaitActivityLockWorker(activity)
+            MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+                .apply { isAccessible = true }.invoke(activity)
+        }
+    }
+
     @Test fun aRefusedActivityLockDoesNotAcquireTheRunningLifecycleRequestsRetryPolicy() {
         WorkNativeBridge.__staticInitializer__()
         WorkDartExecutor.messenger = WorkMessenger()

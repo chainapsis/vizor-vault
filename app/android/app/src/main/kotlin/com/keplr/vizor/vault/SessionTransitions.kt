@@ -2,6 +2,7 @@ package com.keplr.vizor.vault
 
 import android.os.SystemClock
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicReference
 
 internal object SessionCommand {
     const val LOCK_FENCE = 1; const val LOCK_CLAIM = 2; const val LOCK_STEP = 3
@@ -62,41 +63,65 @@ internal class SessionSelection(
     data class Lease(val id: Long)
     // Process-lived request policy survives Activity recreation. This never
     // grants admission or attests a drain; those remain Rust facts.
-    private var explicitLockRetryRequired = false
-    @Synchronized fun requireExplicitLockRetry() { explicitLockRetryRequired = true }
-    @Synchronized fun requiresExplicitLockRetry(): Boolean {
-        if (!explicitLockRetryRequired) return false
-        if (!isDraining()) explicitLockRetryRequired = false
-        return explicitLockRetryRequired
+    private data class LockRequest(val generation: Long, val explicitRetry: Boolean)
+    private val lockRequest = AtomicReference(LockRequest(0, false))
+    fun requiresExplicitLockRetry(): Boolean {
+        val request = lockRequest.get()
+        if (!request.explicitRetry) return false
+        if (!isDraining()) lockRequest.compareAndSet(request, request.copy(explicitRetry = false))
+        return lockRequest.get().explicitRetry
     }
     fun now() = clock()
     fun command(command: Int, ticket: Long = 0): SessionTransitionResult =
         runCatching { driver.call(command, now(), ticket) }.getOrDefault(SessionTransitionResult.unavailable())
     fun state() = command(SessionCommand.STATE)
     fun isDraining() = state().lockPending
-    @Synchronized fun fence() {
-        // Auto-lock fences before posting its Activity callback. Reconcile the
-        // previous request while its pending state is still observable; a new
-        // fence must not inherit a completed or refused user request's policy.
-        // The same monitor covers step completion, so it cannot occur between
-        // this observation and installing the fence. No lock spans polls.
-        requiresExplicitLockRetry()
-        command(SessionCommand.LOCK_FENCE)
+    /** Capture request policy before queueing. Only worker steps and fences share
+     * this monitor; lifecycle callbacks and admitted explicit claims never wait
+     * for a long Rust step. Rust serializes the claims themselves. */
+    fun prepareFence(): () -> Unit {
+        val request = lockRequest.get()
+        return {
+            synchronized(this) {
+                val wasPending = isDraining()
+                command(SessionCommand.LOCK_FENCE)
+                if (!wasPending) lockRequest.compareAndSet(request, request.copy(explicitRetry = false))
+            }
+        }
     }
-    @Synchronized fun beginExplicit(): Lease? {
-        explicitLockRetryRequired = true
-        return begin()
+    fun beginExplicit(joining: Lease? = null): Lease? {
+        val lease = joining ?: begin() ?: return null
+        lockRequest.updateAndGet { LockRequest(it.generation + 1, true) }
+        return lease
     }
-    @Synchronized fun begin(): Lease? {
+    fun begin(): Lease? {
         val result = command(SessionCommand.LOCK_CLAIM)
         if (result.status == 4) return null
         if (result.status != 0 || result.ticket <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
         return Lease(result.ticket)
     }
-    @Synchronized fun step(lease: Lease) = command(SessionCommand.LOCK_STEP, lease.id)
+    // Enqueue a terminal reply before a later fence can overtake its publication.
+    @Synchronized fun step(lease: Lease, terminal: (SessionTransitionResult) -> Unit = {}) =
+        command(SessionCommand.LOCK_STEP, lease.id).also { if (it.status != 4) terminal(it) }
     fun current(lease: Lease) = command(SessionCommand.LOCK_RECEIPT, lease.id).status == 0
     fun abandon(lease: Lease) = command(SessionCommand.LOCK_ABANDON, lease.id).status == 0
     fun failed(lease: Lease) = command(SessionCommand.LOCK_FAILED, lease.id).status == 0
+
+    /** A process-owned attempt outlives the last Activity and its executor. */
+    fun drainWithoutHost() {
+        if (!isDraining() || requiresExplicitLockRetry()) return
+        val lease = runCatching { begin() }.getOrNull() ?: return
+        try {
+            var result = step(lease)
+            while (result.status == 4) {
+                pause(10)
+                result = step(lease)
+            }
+            if (result.status !in setOf(0, 5, 15)) failed(lease)
+        } catch (_: Exception) {
+            failed(lease)
+        }
+    }
 
     fun requireAdmission() {
         if (!beforeAdmission()) throw VaultFailure(VaultFailureCode.INACTIVE)

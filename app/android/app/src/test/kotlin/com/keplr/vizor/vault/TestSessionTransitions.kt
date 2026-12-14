@@ -111,12 +111,27 @@ internal object TestSessionEnvironment {
     }
 }
 
-/** Exercises Auto-lock's synchronous fence followed by its posted Activity delivery. */
+/** Wait for the process fence queue without conflating it with Activity steps. */
+internal fun awaitAutoLockFenceWorker() {
+    val finished = java.util.concurrent.CountDownLatch(1)
+    SystemVaultScheduler().worker { finished.countDown() }
+    org.junit.Assert.assertTrue("Process fence worker did not settle",
+        finished.await(2, java.util.concurrent.TimeUnit.SECONDS))
+}
+
+internal fun awaitActivityLockWorker(activity: MainActivity) {
+    val worker = MainActivity::class.java.getDeclaredField("probeExecutor").apply { isAccessible = true }
+        .get(activity) as java.util.concurrent.ExecutorService
+    worker.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+}
+
+/** Exercises the deferred fence followed by its posted Activity delivery. */
 internal fun exerciseProductionAutoLockDelivery(activity: MainActivity, expectDrained: Boolean = true) {
     val lock = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
     val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground").apply { isAccessible = true }
     var deliveries = 0
-    val owner = AndroidAutoLockOwner({ 0 }, { true }, SystemVaultScheduler(), activity.sessionSelection::fence) {
+    val owner = AndroidAutoLockOwner({ 0 }, { true }, SystemVaultScheduler(), activity.sessionSelection::prepareFence) {
         event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.BACKGROUND)
     }
     owner.attach(activity) {
@@ -125,6 +140,7 @@ internal fun exerciseProductionAutoLockDelivery(activity: MainActivity, expectDr
     }
     owner.start(activity)
     owner.stop(activity)
+    awaitAutoLockFenceWorker()
     org.junit.Assert.assertTrue("Auto-lock fences before delivering its Activity callback", activity.sessionSelection.isDraining())
     org.junit.Assert.assertEquals(0, deliveries)
     org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()

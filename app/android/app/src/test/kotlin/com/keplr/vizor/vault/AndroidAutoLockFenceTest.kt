@@ -47,7 +47,7 @@ class AndroidAutoLockFenceTest {
         val selection = driver.selection()
         val lease = checkNotNull(selection.begin())
         val queue = Queue()
-        val owner = AndroidAutoLockOwner({ 0 }, { true }, queue, selection::fence) {
+        val owner = AndroidAutoLockOwner({ 0 }, { true }, queue, selection::prepareFence) {
             event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.LOCK_NOW)
         }
         val activity = Any()
@@ -105,7 +105,7 @@ class AndroidAutoLockFenceTest {
         }
         val selection = SessionSelection(driver, { 0L }, {}, { true })
         val queue = Queue()
-        val owner = AndroidAutoLockOwner({ 0 }, { true }, queue, selection::fence) {
+        val owner = AndroidAutoLockOwner({ 0 }, { true }, queue, selection::prepareFence) {
             event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.LOCK_NOW)
         }
         val activity = Any()
@@ -160,9 +160,13 @@ class AndroidAutoLockFenceTest {
         lateinit var owner: AndroidAutoLockOwner
         val selection = SessionSelection(TestSessionDriver(), { 0L }, {}, { owner.checkBeforeAdmission() })
         owner = AndroidAutoLockOwner({ 0 }, { true }, queue, {
-            fenceEntered.countDown()
-            check(releaseFence.await(5, TimeUnit.SECONDS)) { "Deferred fence was not released" }
-            selection.fence()
+            val fence = selection.prepareFence()
+            val work: () -> Unit = {
+                fenceEntered.countDown()
+                check(releaseFence.await(5, TimeUnit.SECONDS)) { "Deferred fence was not released" }
+                fence()
+            }
+            work
         }) { event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.BACKGROUND) }
         owner.attach(activity) { }
         owner.start(activity)
@@ -197,5 +201,50 @@ class AndroidAutoLockFenceTest {
             privacy.destroy()
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test fun theLastHostCannotLeaveAQueuedFenceWithoutADrainExecutor() {
+        val queue = Queue()
+        val selection = TestSessionDriver().selection()
+        val owner = AndroidAutoLockOwner({ 0 }, { true }, queue,
+            selection::prepareFence, selection::drainWithoutHost) {
+            event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.LOCK_NOW)
+        }
+        val host = Any()
+        owner.attach(host) { fail("Destroyed Activity received a Lock") }
+        owner.start(host)
+        owner.lockImmediately()
+        assertTrue(owner.detach(host))
+        assertEquals(1, queue.workers.size)
+        queue.workers.remove().invoke()
+        assertTrue(selection.isDraining())
+        queue.runMain()
+        assertEquals(1, queue.workers.size)
+        queue.workers.remove().invoke()
+        assertFalse(selection.isDraining())
+        assertFalse(owner.checkBeforeAdmission())
+    }
+
+    @Test fun lastHostCleanupPreservesAFailedExplicitLocksDeliberateRetry() {
+        val queue = Queue()
+        val driver = TestSessionDriver()
+        val selection = driver.selection()
+        val explicit = checkNotNull(selection.beginExplicit())
+        driver.clock = { 120_000 }
+        assertEquals(5, selection.step(explicit).status)
+        val owner = AndroidAutoLockOwner({ 0 }, { true }, queue,
+            selection::prepareFence, selection::drainWithoutHost) {
+            event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.LOCK_NOW)
+        }
+        val host = Any()
+        owner.attach(host) { fail("Destroyed Activity received a Lock") }
+        owner.start(host)
+        owner.detach(host)
+        queue.workers.remove().invoke()
+        queue.runMain()
+        queue.workers.remove().invoke()
+        assertTrue(selection.isDraining())
+        assertTrue(selection.requiresExplicitLockRetry())
+        assertEquals(0, selection.state().flags and SessionCommand.LOCK_IN_FLIGHT)
     }
 }
