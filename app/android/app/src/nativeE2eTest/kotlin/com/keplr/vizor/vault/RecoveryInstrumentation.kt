@@ -5222,8 +5222,12 @@ class RecoveryInstrumentation : Instrumentation() {
         val account = descriptor.getJSONObject("files").getJSONObject("account")
         check(account.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
         check(account.getString("path") == "account-export.cbor")
-        check(account.getInt("bytes") == expected.size)
-        check(account.getString("sha256") == sha256(expected))
+        val retained = targetContext.assets.open(
+            "native-vault-producer/$profile/source-account-export.cbor",
+        ).use { it.readBytes() }
+        check(account.getInt("bytes") == retained.size)
+        check(account.getString("sha256") == sha256(retained))
+        check(sha256(expected) == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf")
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated pairing context")
         AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
@@ -5290,8 +5294,11 @@ class RecoveryInstrumentation : Instrumentation() {
         val sourceAccount = sourceManifest.getJSONObject("files").getJSONObject("account")
         check(sourceAccount.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
         check(sourceAccount.getString("path") == "account-export.cbor")
-        check(sourceAccount.getInt("bytes") == expected.size)
-        check(sourceAccount.getString("sha256") == sha256(expected))
+        val retained = targetContext.assets.open(
+            "native-producer-roundtrip/$case/source-account-export.cbor",
+        ).use { it.readBytes() }
+        check(sourceAccount.getInt("bytes") == retained.size)
+        check(sourceAccount.getString("sha256") == sha256(retained))
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated corpus pairing context")
         AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
