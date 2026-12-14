@@ -64,10 +64,13 @@ Each vault has one native credential:
   slot subkeys.
 
 Every occupied slot is checked. Exactly one match opens that vault, no match is
-a credential mismatch, and multiple matches are a storage fault. Opening keeps
-only the selected slot key and non-spending viewing identity in the session.
-Explicit Lock, observed device lock and selection change retire them. Actual
-background follows [Auto-lock and background privacy](#auto-lock-and-background-privacy).
+a credential mismatch, and multiple matches are a storage fault. The open
+base session retains the selected slot key, derived activity log key, wallet
+presentation data and non-spending viewing identity. It also tracks the
+selection, occupied slot count, document commitment and credential method.
+Explicit Lock, observed device lock and selection change start retirement
+of that session. Actual background follows
+[Auto-lock and background privacy](#auto-lock-and-background-privacy).
 Opening a vault never authorizes later signing or phrase display.
 
 OS and explicit Lock use `vault_session_transition`: Rust owns the admission
@@ -396,7 +399,10 @@ proof, cleanup and lifecycle protection. No correct slot before answering,
 dictionary index, root, native token or read grant reaches Dart.
 
 Keep one route-local disposable choice owner and selected ordinal, clear them
-before advance/cancel/hide, and dispose late replies. No history, restoration,
+before advance/cancel/hide, and dispose late replies. On a wrong answer,
+immediately dispose the choices and clear the selected ordinal. Feedback shows
+only the current position and remaining mistakes; it retains no wrong option
+or earlier answer. No history, restoration,
 word-derived identifiers, clipboard or diagnostic words/hashes. Dropping Dart,
 layout, semantics or transport references is not erasure. Android options have
 ordinal-only accessibility; iOS keeps the native word-title label without an
@@ -612,22 +618,25 @@ It releases secret material once for only that intent and unchanged session.
 The Quantum-Safe address read derives Testnet post-quantum key 0 and returns
 only its public address, which is neither stored nor logged. Rust also binds each of
 these two reveals to its read: the purpose-5 or purpose-6 read allows one
-reveal call with the record it released, for that purpose, before the
+reveal call with a record whose bytes have the same SHA-256 digest as the
+record it released, for that purpose, before the
 grant's deadline and only while the wallet action the read's credential
 authorized is still current: the same vault, slot and document generation,
 network, activation and session. The grant is published only if that action is
 still current when the read completes. Any later read, Lock, other vault or
 session, or rewrite of the selected vault ends it, and so does releasing or
-cancelling the read's token. The reveal call takes it as it starts and checks it after
-the setting, network and selection, so a refused call uses it up too. A copy of the record kept after its reveal, kept
+cancelling the read's token. Each reveal call takes its grant exactly once,
+before pointer or length checks, so argument refusal uses it up too. The call
+checks that same grant after the setting, network and selection. A copy of the record kept after its reveal, kept
 across Lock, or released for another purpose, reveals nothing. The purpose-6 read
 releases the seed once to derive the selected account's Testnet post-quantum
 public keys 0 and 1
 ([key 23](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys)) and
 returns only the account QR of the selected viewing export that carries them,
-which is neither stored nor logged. Account-disclosure authorization permits only
-the selected viewing export; it grants no protected read or signing authority.
-Lock, cancellation, expiry or selection change revokes it. One explicit signing
+which is neither stored nor logged. Ordinary account-disclosure authorization
+permits only the selected viewing export and grants no protected read or
+signing authority. Lock, cancellation, expiry or selection change revokes it.
+One explicit signing
 approval asks once for all members it covers. Closing the prompt before
 submission returns to the same review and original deadline without a
 signature. Network-switch and hidden-passphrase tokens permit only their narrow
@@ -878,13 +887,25 @@ Secrets may exist in native/Rust memory during authorized work. Minimize copies
 and lifetime; zeroize every owned secret buffer on success, error and
 cancellation. Do not promise erasure of compiler registers, framework/OS/FFI
 copies, dependency allocations or data after OS compromise. Lock, actual
-background, timeout and cancellation clear pending approval and app-owned
-secrets. Seed generation and signing randomness come from the native OS CSPRNG;
+background, timeout and cancellation revoke pending approval immediately
+and retire the affected private work. Clear its owned secret buffers as
+that work drains. On actual background, only the selected base session and
+its data qualify for Auto-lock grace. The configured delay of 0, 30 or 60
+seconds limits how long the session can resume without unlocking. It does
+not set a deadline for erasing in-flight references.
+
+Seed generation and signing randomness come from the native OS CSPRNG.
 QR input and request IDs cannot select them. Deterministic seeds/RNGs are test
 only.
 
-A failed Lock keeps its admission fence and requires a deliberate retry before
-new custody work. Retirement still owed by that exact owner is paid when its
+A failed Lock requested by the user keeps its admission fence and requires a
+deliberate retry before new custody work. When only the app lifecycle requested
+Lock, one foreground return may wait behind an in-flight attempt and retry it
+once after expiry. Starting that retry consumes the request; expiry alone never
+schedules another attempt. When a user Lock request overlaps it, the user request
+takes precedence and a failed attempt requires another user request.
+
+Retirement still owed by that exact owner is paid when its
 accepted work and references drain; erasure does not turn the failed attempt
 into a successful Lock or issue its receipt. A faulted signing-work ledger
 causes terminal erasure of the process-owned session/viewing roots while its
@@ -909,12 +930,17 @@ they are never empty storage or a credential mismatch. Inventory does not read
 the attempt checkpoint, so an unusable one never makes storage `corrupt`; it
 follows the attempt-budget rule after authentication.
 
-`vaultInspect` accepts only `{version: 2}` and returns exactly `opened` after
-confirming the selected slot key and live viewing identity, `observed` for a
-non-locked inventory, or a drained deliberate `cancelled`. Only `opened`
-authorizes Home. Initial loading may inspect once; cancellation requires an
-explicit retry. Resume or host recreation does not automatically read protected
-storage again. Dart stores no inventory-authentication cache.
+`vaultInspect` requires `{version: 2, operation}`. Native validates and removes
+the fresh child `operation` before checking the purpose arguments. Version 1
+credential envelopes carry any `needCredential` steps and the terminal
+`done` or `failed` step. The version 2 inspection payload in `done.result.value`
+reports `opened` after confirming the selected slot key and live viewing
+identity, `observed` for a non-locked inventory, or `cancelled` after deliberate
+cancellation and drain. Dart also accepts a cancelled credential outcome
+with a null value as cancellation. Only `opened` authorizes Home. Initial loading may
+inspect once. Cancellation requires an explicit retry. Resume or host
+recreation does not automatically read protected storage again. Dart stores
+no inventory-authentication cache.
 
 Observe public inventory at cold entry, after protected-storage operations, on
 actual foreground return and explicit retry. Temporary busy/inactive results
@@ -992,7 +1018,8 @@ compares the complete identity. Current policy permits verified owned Sapling
 spends, zero-value padding, and owned or external Ironwood/ordinary transparent
 destinations with exact receiver/script binding. Refuse external Sapling
 recipients, new Sapling funding and net Orchard inflow for every canonical
-payment child. Receive-address generation remains Orchard-only.
+payment child. Ordinary receive addresses use only Orchard. The separate
+Quantum-Safe address is available only on Testnet with its setting enabled.
 
 The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
 only its individually verified, unrecoverable zero Orchard counterparts to
@@ -1011,16 +1038,26 @@ factor. This reveal-only authorization uses the shared attempt budget and binds
 the selected account, network, generations, activation, owner and original
 deadline. Cancellation or failure shows no QR.
 
-QR generation still uses only the selected viewing identity and reads no seed.
-Credential verification releases nothing, derives nothing from slot plaintext
-and issues no protected-read grant. It may authenticate/decrypt a slot inside
+Generating the ordinary account QR uses only the selected viewing identity
+and reads no seed. For this QR, credential verification releases nothing,
+derives nothing from slot plaintext and issues no protected-read grant.
+It may authenticate/decrypt a slot inside
 Rust solely to verify the credential, immediately zeroizing every owned
 plaintext buffer on every exit. It derives no seed or key from that plaintext
-and returns only success or failure. The reveal authorization cannot release a
-protected record, be reused for signing or phrase viewing, or borrow
-hidden-vault spending authority. No UFVK or raw account payload reaches Dart or
-storage; only bounded QR matrices do. Account QR presentation is private wallet
-data and uses the same revocation, hidden-frame ACK and cleanup barriers.
+and reports success or failure to the reveal flow. When a successful check
+clears at least three wrong entries, Rust appends one count byte (capped at
+255) to the native receipt for the security log. Native consumes that byte
+before returning the credential result to Flutter. Ordinary reveal
+authorization cannot release a protected record, be reused for signing or
+phrase viewing, or borrow hidden-vault spending authority.
+
+On Testnet, showing the Quantum-Safe address and showing the account QR
+with Quantum storage keys each require an explicit reveal action and fresh
+authorization for their own protected read (purpose 5 and 6 respectively).
+Selecting the address type alone does not reveal it. Both account QR
+variants expose only bounded QR matrices to Dart. Keep UFVKs and raw account
+payloads out of Dart and storage. Both variants use the same revocation,
+hidden-frame ACK and cleanup barriers for private wallet data.
 
 Creation and restore store the local `YYYY-MM` of setup. No screen shows it, and no
 date or start height leaves the Vault: an offline clock and a fixed table cannot be
@@ -1029,12 +1066,16 @@ wallet data.
 
 ## Review, signing and QR presentation
 
-Derive review solely from parsed transactions and verified ownership, never
-from host summaries. Show and sign the same immutable request. Before approval,
-validate request/network/account binding, input ownership, outputs and
-commitments, change ownership, amount, fee, supported pool policy and all
-resource bounds. Unknown or unsupported transactions fail closed. Never expose
-generic blind/hash signing.
+Derive review from the parsed transaction, never from host summaries. Show
+and sign the same immutable request. Before approval, validate request,
+network and account binding, outputs and commitments, amount, fee, supported
+pool policy and all resource bounds. Verify input and change ownership at
+this stage except for post-quantum claims that require the seed. For those
+claims, run every seed-independent check and show claimed returns with their
+full addresses and a notice that ownership will be checked at signing.
+After authorization, recheck the approved review and prove all claimed
+post-quantum inputs and returns before the first signature. Unknown or
+unsupported transactions fail closed. Never expose generic blind/hash signing.
 
 Real shielded spends, including the account-bound governance authorization,
 require a non-zero spend-authorization randomizer before approval. Verify the
@@ -1044,11 +1085,18 @@ dummy identity and signature; it is not a real account spend.
 
 After approval, native code consumes the exact lease, performs one freshly
 authorized protected read, compares the full fresh identity and generations,
-and revalidates every original PCZT and binding before signing once. Ordered
-batches are all-or-nothing and bind order and membership; independent batches
-and voting retain their explicit policy. One review and fresh approval applies
-to each scanned round. Vault never schedules, proves, finalizes or broadcasts.
-All owned secret material is cleared before response publication.
+and revalidates every original PCZT and binding before signing once. Each
+scanned round requires its own review and fresh approval. For ordered
+batches, bind order and membership and release only a complete response for
+that round. Refusing a round during preparation produces no signatures or
+response QR for it. Refusal cannot revoke earlier rounds' signatures.
+Independent batches and voting retain their explicit policy. Vault never
+schedules, proves, finalizes or broadcasts.
+Clear owned transient signing material before publishing the response.
+An approved Sapling response still carries scoped proving and viewing
+authority. Keep its keys and encoded bytes in zeroizing owners while the
+response is available for display or replay. Clear them when the response
+owner retires and its outstanding work drains.
 
 Preserve the public PCZT/CBOR/UR wire and protocol hash tags. Apply the bounds
 and ownership rules in [QR_TRANSPORT.md](QR_TRANSPORT.md#bounds) and
@@ -1078,12 +1126,19 @@ before admitting a fresh capability, so correction time does not consume the
 ### Experimental one-time address verification
 
 One-time address verification is an explicit Settings opt-in and defaults OFF.
-Its native non-secret preference grants no custody access. Missing, unreadable
-or unfinished state cannot enable the policy. Persist a pending marker before
-change and remove it only after native policy publication. After the marker is
-durable, interruption recovers to OFF. Failure before that point preserves the
-previous acknowledged value and reports an error. A final unlink with uncertain
-directory durability may conservatively recover OFF after power loss.
+Its native non-secret preference grants no custody access. A busy refusal
+before a change starts leaves the policy, stored preference and tickets
+unchanged. Once admitted, the change first sets the live policy to OFF.
+Persist a pending marker before writing the new value. Remove the marker
+only after verifying the write and publishing the requested native policy.
+
+If the change fails, report the setting as unavailable and immediately
+request OFF again. If native code cannot confirm OFF, retry on the next
+bootstrap. On restart, a pending marker or a missing or unreadable value
+keeps the policy OFF. Without a marker, use the last valid stored value.
+If marker creation failed, that value may still be ON even though the live
+policy switched OFF. A final unlink with uncertain directory durability
+may conservatively recover OFF after power loss.
 
 The account QR is independent and has no capability field; feature words do not
 alter account identity or paired contexts, and changing the preference needs no
@@ -1130,13 +1185,26 @@ input kind, amounts, warnings and outputs directly. Native code checks the
 round envelope and content keys. iOS also checks the fee and total leaving
 for the PIN prompt. Flutter decodes the bounded fields and maps the action
 and output roles to screen copy. Rust alone admits the transaction.
-Post-quantum signing types and dependencies stay inside `vault-pq`,
-`vault-store` and the post-quantum modules of `vault-mobile`.
+`vault-protocol` defines the public post-quantum request, response and
+account-key formats. `vault-pq` keeps its upstream cryptographic types
+private. `vault-store` and `vault-mobile` use the vault crates' own types
+for custody and signing.
 
-The account QR with Quantum storage keys spends nothing; only public keys 0 and 1
-leave. They let the wallet make the account's Quantum storage addresses and see
-every payment to them, so the Vault shows them only when the user chooses it on
-Connect Vizor Wallet, which says that Quantum storage payments are public on chain.
+The account QR with Quantum storage keys spends nothing. It carries the selected
+account export's network, account index 0, ZIP 32 seed fingerprint, canonical
+Orchard + Sapling + P2PKH UFVK and account ID, plus public keys 0 and 1 in
+information key 23 ([account encoder](../crates/vault-protocol/src/map_codec.rs#L116)).
+The keys let the wallet construct and watch addresses for those two keys;
+the UFVK still discloses the account's viewing authority. A hidden account uses
+its native session's extra word for both the account export and these public
+keys; the extra word itself is not included in the QR
+([account producer](../crates/vault-mobile/src/pq_transparent_api.rs#L280)).
+
+The Vault shows this QR only when the user chooses it on Connect Vizor Wallet,
+which says that Quantum storage payments are public on chain. The account QR
+screen already warns: "Anyone who scans this can see this vault's activity."
+([existing copy](../app/lib/core/copy/screen_copy.dart#L77),
+[account display](../app/lib/features/account/screens/account_screen.dart#L218)).
 
 An ordinary review shows only ownership it has verified. A post-quantum one cannot: no
 account data names a post-quantum key, so ownership needs the seed, and opening
@@ -1146,13 +1214,16 @@ the seed before the review would mean authenticating twice. Instead:
   origin for this account's seed is the host's claim that the account owns it.
   Review requires that origin's key to be the one the output pays, and ignores
   origins of other seeds or derivation ZIPs, as ZIP 374 asks. An origin of any seed
-  whose coin type is not the PCZT's is still refused. Every output is shown
-  with its full address and amount, claimed or not; none is hidden or summed
-  into change. A claimed one is labeled as returning to the account, never as
-  verified.
-- A transparent output needs no claim. If it carries the path of its key, review
-  proves it from the account's public key, or refuses the request. It may then be
-  labeled as verified. Without a path it is a recipient.
+  whose coin type is not the PCZT's is still refused. Apart from verified
+  zero-value Ironwood padding, review shows every output separately with its
+  full address and amount. A claimed return is never labeled as verified.
+- In a payment, review treats a transparent output without a path as a
+  recipient. If a path is present, review must prove ownership from the
+  account's public key before labeling the return as verified. A failed
+  proof refuses the payment.
+- A move-in forbids paths on transparent outputs. Each transparent output
+  must match a verified input script. Review labels the match as a verified
+  return and refuses the move-in on any mismatch.
 - An output that returns to the account says so and no more. A proven transparent
   output is shown as the account's own ("Transparent · yours", "Back to you") whether
   its path is an external receiving address or a change address. A post-quantum
@@ -1224,10 +1295,12 @@ A canonical Sapling round discloses only the required external/internal
 proving and viewing authority: it permits deriving `nk`/incoming IVK, decrypting
 incoming notes and detecting spends. It never reveals `ask` or independently
 authorizes a spend. The full DFVK was disclosed at pairing, but a Sapling round
-repeats its scoped viewing/proving disclosure on every signing response. Repeat
-the account-QR viewing warning and preserve ordinary response lifetime and
-concealment. Scope restriction does not make the disclosed key revocable or
-single-use.
+repeats its scoped viewing/proving disclosure on every signing response. The
+existing response warning is "Anyone who scans this can see this vault's Sapling
+activity." ([copy](../app/lib/core/copy/screen_copy.dart#L657),
+[response display](../app/lib/features/signing/screens/shared_request_screen.dart#L1136)).
+Preserve ordinary response lifetime and concealment. Scope restriction does not
+make the disclosed key revocable or single-use.
 
 Keep expanded keys and response fields in fixed-size zeroizing owners. Response
 models cannot clone raw key bytes or bulk-encode them. CBOR/UR buffers use
@@ -1255,15 +1328,25 @@ on every load; never persist it plaintext.
 Creation, restoration and backup confirmation keep one opaque native draft with
 no input countdown. Final Protect/restore creates an authoritative platform
 ticket capped at 300 seconds; Rust's confirming clock is also at most 300
-seconds and cannot extend the platform ticket. Confirmation checks three
-distinct random word positions. Rust allows three attempts: failures one and
-two replace positions with a set disjoint from the immediately previous set;
-the third erases and retires the draft. Compare all answers with fixed work and
-no per-position result. A verified creation draft may transfer once; stale,
+seconds and cannot extend the platform ticket. Confirmation checks all 24
+word positions in order, with five choices per position and three shared mistakes across the whole quiz. Wrong-answer feedback
+shows only the current position and remaining mistakes, without retaining the
+wrong option or an earlier answer. The third mistake ends only this quiz
+attempt; it does not discard or retire the draft or invalidate its 24 recovery
+words. **Show my words** displays those same words, after which the user can
+restart the quiz from word 1 with a fresh three-mistake budget. A verified
+creation draft may transfer once; stale,
 changed or unchecked answers cannot publish custody. Background, lock/capture,
 reset and exact cancellation erase the draft; late results cannot replace a
-newer one. Native statuses 24 and 25 mean retry and exhausted respectively;
-neither is cancellation. Native phrase-entry and completed-entry surfaces may
+newer one.
+
+The native quiz choose call reports retry and exhaustion in a successful
+22-byte snapshot. The outcome at byte offset 1 is `2` for retry or `3` for
+exhaustion. Top-level statuses 24 and 25 are reserved. For both outcomes
+Flutter receives an `answered` reply with `feedback:wrong`. A positive
+`triesLeft` means retry and zero means exhaustion. Neither means cancellation.
+
+Native phrase-entry and completed-entry surfaces may
 keep the device awake only while active and must release that request on every
 terminal path.
 Repeated matched answers are idempotent and never replenish attempts; different
@@ -1296,9 +1379,10 @@ An enabled service may still query/invoke exposed nodes. API 34 filtering admits
 services declared as accessibility tools; screen observation and spoken output
 remain residual risks.
 
-iOS shows a black shield until active safe presentation, rechecks scene/window
-capture before disclosure, hides words/accessibility content before dismissal
-and terminates on unknown/captured state, screenshot notification without a
+iOS shows an opaque shield in the current theme until safe, active
+presentation. It rechecks scene/window capture before disclosure, hides
+words and accessibility content before dismissal and terminates on
+unknown/captured state, screenshot notification without a
 confirmed [screenshot shield](#ios-screenshot-shield), inactivity or
 disappearance. Screenshot notification is post-capture. Trusted VoiceOver
 services may read individual words.
@@ -1308,7 +1392,9 @@ Native code owns one bounded NFKD-normalized passphrase and viewing identity.
 Opening performs one protected read under the passphrase-context token without
 a vault credential or OS prompt, discards the base seed and caches no spending
 key. Each signing uses its own fresh selected-vault authorization and protected
-read. Account disclosure uses only viewing identity. Persist no verifier,
+read. Ordinary account disclosure uses only the hidden viewing identity.
+The two Quantum-Safe reveals use the active hidden passphrase with the
+authorized read for that purpose. Persist no verifier,
 registry, passphrase, derived key or last-selected marker. Actual background or
 Lock begins retirement of the hidden session. Cancellation and close retain the
 exact native token until all pending workers and claims drain; an expired open
@@ -1421,8 +1507,9 @@ at most 20 rows, newest first. A row is a fixed kind, the device's local
 calendar day (days since 1970-01-01) and a count from 1 to 255. Kinds are vault
 created, vault restored, signed request, network detected, online warning
 ignored, security settings changed (unlock method, biometrics, signing policy,
-auto-lock, one-time address signing; not name or picture), recovery phrase
-viewed, and wrong PIN or password entered. No time of day, amounts, addresses,
+auto-lock, one-time address signing or Quantum-Safe signing), recovery phrase
+viewed, and wrong PIN or password entered. Name and picture changes do not
+count as security settings changes. No time of day, amounts, addresses,
 request/review IDs, payloads, vault names, output counts, network interface
 types or credential values are allowed. This is best-effort local activity, not
 a complete, append-only, rollback-resistant or tamper-proof audit log.
@@ -1462,11 +1549,16 @@ remain unchanged.
 
 An extra-word vault never writes a log to storage. While it is open, Rust keeps
 its rows in memory inside the active hidden context, with the same rules and
-the same screen as a standard vault, and erases them when the context closes,
-on Lock and on process exit. The standard vault's log can be neither read nor
-written while an extra-word vault is open, and the in-memory log cannot be
-reached without one. Each in-memory command carries the open context's viewing
-generation, so work queued for one extra-word context cannot reach a later one.
+the same screen as a standard vault. The Lock fence immediately blocks new
+access. Rust erases the rows when the context retires, before Lock can
+report success. If Lock fails, the fence stays in place and cleanup can
+wait for previously admitted work to drain. Cleanup alone cannot complete
+a failed Lock. The in-memory log does not survive process exit.
+
+The standard vault's log can be neither read nor written while an extra-word
+vault is open, and the in-memory log cannot be reached without one. Each
+in-memory command carries the open context's viewing generation, so work
+queued for one extra-word context cannot reach a later one.
 
 Android stores logs under `noBackupFilesDir/security-log` with 0700/0600
 permissions. iOS uses Application Support with complete file protection,
@@ -1477,10 +1569,14 @@ rows are not carried over. Native admission and delivery recheck exact
 selection, context and foreground.
 Flutter may submit only the network-detected and ignored kinds with its
 session; native code originates critical-action events. Unknown observations
-are never inferred. A network that appears while an extra-word vault is open,
-including one that goes away and comes back, is recorded once in the standard
-vault's log at its next Home observation after return. Lock or process exit
-before then drops it.
+are never inferred. While the app is active on Home with an open viewing
+session, the log evaluates the latest available connection observation. That
+observation may have been collected on another screen. While an extra-word
+vault is open, one or more new detections for the standard vault trigger
+one deferred log request at the next eligible observation on the standard
+vault's Home in the same session. Lock, a new session or process exit
+discards the pending request. Connections between observations can go
+unseen. An empty log cannot establish that the device stayed offline.
 
 Recovery-phrase viewing is recorded only after the protected word read succeeds
 and its word packet is published through the native display channel. A read
