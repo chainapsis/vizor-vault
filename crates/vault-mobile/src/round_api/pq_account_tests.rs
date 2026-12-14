@@ -79,7 +79,11 @@ fn install_testnet() -> InstalledSelection {
         // SAFETY: The test-owned public record remains readable for this call.
         assert_eq!(
             unsafe {
-                crate::vault_network_switch_prepare(switch.token, payload.as_ptr(), payload.len())
+                crate::vault_network_switch_prepare(
+                    switch.token.clone(),
+                    payload.as_ptr(),
+                    payload.len(),
+                )
             },
             VaultNativeStatus::Ok
         );
