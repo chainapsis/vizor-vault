@@ -209,6 +209,7 @@ fn cancelled_unified_camera_and_hidden_barriers_reject_the_selected_owner() {
 }
 
 struct CapturedRoundReview {
+    parsed: serde_json::Value,
     review: Vec<u8>,
     proof: serde_json::Value,
     account: Vec<u8>,
@@ -230,42 +231,61 @@ fn capture_schema2_review_with_authority_faults(
     let _selection = install_base_selection();
     let request = request_override
         .unwrap_or_else(|| retained_round_fixture(RetainedRoundCase::Ordinary).request);
-    let account = crate::viewing_api::snapshot()
-        .unwrap()
-        .identity
-        .account_export()
-        .unwrap();
-    let account_bytes = vault_protocol::Message::AccountExport(account)
-        .encode()
-        .unwrap();
-    let request_bytes = request.encode().unwrap();
-    let request_identity = RoundRequestIdentity::from_request(&request).unwrap();
-    let expected_members: Vec<_> = request
-        .children()
-        .iter()
-        .map(|child| {
-            (
-                child.ordinal(),
-                child.request().request_id,
-                child.request().request_digest,
-            )
-        })
-        .collect();
     let begun = prepare_request(
-        request,
+        request.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     let review = review(begun.review()).unwrap();
+    let captured = capture_live_payment(&request, &review);
+    let binding = *review.review_binding().as_bytes();
+    drop(review);
+    if let Some(foreign_review) = foreign_review {
+        fixture_tests::assert_review_authority_faults(
+            begun.review().clone().into_token(),
+            foreign_review,
+            &binding,
+        );
+    }
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    captured
+}
+
+// Use the active snapshot under the caller's owner guard. The native strict
+// readback already checks ordered pools, inputs, outputs, memos, receivers
+// and signature locations against the validator before publishing this Arc.
+fn capture_live_payment(
+    request: &SigningRoundRequest,
+    review: &RoundReviewSnapshot,
+) -> CapturedRoundReview {
+    let selected = viewing_api::snapshot().unwrap();
+    assert!(Arc::ptr_eq(
+        review.claim.as_ref().unwrap().identity(),
+        &selected.identity
+    ));
+    let account = selected.identity.account_export().unwrap();
+    let request_identity = RoundRequestIdentity::from_request(request).unwrap();
+    assert_eq!(account.network, crate::selected_network());
+    assert_eq!(account.network, request.network());
+    assert!(account.account_commitment == request.account_commitment());
+    let network = match account.network {
+        NetworkId::Mainnet => "mainnet",
+        NetworkId::Testnet => "testnet",
+    };
     let parsed: serde_json::Value = serde_json::from_slice(review.review_json()).unwrap();
     assert_eq!(parsed["schema_version"].as_u64(), Some(3));
     assert_eq!(parsed["profile"].as_str(), Some("signing_request"));
     assert_eq!(parsed["purpose"].as_str(), Some("payment"));
-    assert_eq!(
-        parsed["member_count"].as_u64(),
-        Some(expected_members.len() as u64)
-    );
+    assert_eq!(parsed["network"], network);
+    assert_eq!(parsed["member_count"], request_identity.member_count);
+    let geometry = review.projected_response_geometry();
+    let projected = &parsed["projected_response_geometry"];
+    assert_eq!(projected["canonical_bytes"], geometry.canonical_bytes);
+    assert_eq!(projected["fragment_count"], geometry.fragment_count);
+    assert!(geometry.canonical_bytes > 0 && geometry.fragment_count > 0);
+    assert!(geometry.max_qr_side.is_none() && geometry.qr_payload_bytes.is_none());
+    assert!(projected["max_qr_side"].is_null() && projected["qr_payload_bytes"].is_null());
     // Assert the live owner, original request and validator-owned member hashes
     // before exporting any values. No volatile field is substituted here.
     let proof = {
@@ -282,7 +302,26 @@ fn capture_schema2_review_with_authority_faults(
         let RoundPrepared::Round(prepared) = &reviewing.prepared else {
             panic!("ordinary round")
         };
+        assert_eq!(reviewing.generation, selected.generation);
+        assert!(Arc::ptr_eq(review.data.as_ref().unwrap(), &reviewing.review));
         assert_eq!(reviewing.binding.request, request_identity);
+        let aggregate = prepared.review();
+        assert!(review.review_binding().as_bytes() == aggregate.binding().as_bytes());
+        assert_eq!(review.fee_zat(), aggregate.fee_zat());
+        assert_eq!(review.total_leaving_zat(), aggregate.total_leaving_zat());
+        assert_eq!(review.pools(), aggregate.pools());
+        assert_eq!(
+            review.verified_intermediates(),
+            aggregate.verified_intermediates()
+        );
+        let content = &parsed["content"];
+        assert_eq!(content["fee_zat"], aggregate.fee_zat());
+        assert_eq!(content["fee_above_standard"], aggregate.fee_above_standard());
+        assert_eq!(
+            content["change_index_unusual"],
+            aggregate.change_index_unusual()
+        );
+        assert_eq!(content["total_leaving_zat"], aggregate.total_leaving_zat());
         assert_eq!(
             review.review_binding().as_bytes(),
             reviewing.binding.review.as_bytes()
@@ -303,23 +342,46 @@ fn capture_schema2_review_with_authority_faults(
             parsed["account_commitment"],
             hex::encode(request_identity.account_commitment.as_bytes())
         );
-        let members = parsed["content"]["members"].as_array().unwrap();
-        assert_eq!(members.len(), expected_members.len());
-        let commitments: Vec<_> = prepared.member_reviews_with_hashes().zip(&expected_members).zip(members).map(
-            |(((ordinal, facts, review_hash), (expected_ordinal, request_id, request_digest)), projected)| {
-                assert_eq!(ordinal, *expected_ordinal);
-                assert_eq!(projected["ordinal"], ordinal);
-                let payment = facts.payment().unwrap();
-                assert_eq!(payment.request_id, *request_id.as_bytes());
-                assert_eq!(payment.request_digest, *request_digest.as_bytes());
-                assert_eq!(projected["review"]["request_id"], hex::encode(request_id.as_bytes()));
-                assert_eq!(projected["review"]["request_digest"], hex::encode(request_digest.as_bytes()));
-                assert_eq!(projected["review"]["review_hash"], hex::encode(review_hash.as_bytes()));
-                assert_eq!(projected["review"]["account_commitment"], hex::encode(request_identity.account_commitment.as_bytes()));
-                serde_json::json!({"ordinal": ordinal, "request_id": hex::encode(request_id.as_bytes()),
-                    "request_digest": hex::encode(request_digest.as_bytes()), "review_hash": hex::encode(review_hash.as_bytes())})
-            }
-        ).collect();
+        let members = content["members"].as_array().unwrap();
+        let terminal = aggregate.member_change_index_reviews();
+        assert_eq!(members.len(), request.children().len());
+        assert_eq!(terminal.len(), members.len());
+        let validated = prepared.member_reviews_with_hashes();
+        assert_eq!(validated.len(), members.len());
+        let mut commitments = Vec::with_capacity(members.len());
+        for (index, (ordinal, facts, review_hash)) in validated.enumerate() {
+            let child = &request.children()[index];
+            let original = child.request();
+            let envelope = &members[index];
+            let projected = &envelope["review"];
+            let payment = facts.payment().unwrap();
+            assert_eq!(ordinal as usize, index);
+            assert_eq!(ordinal, child.ordinal());
+            assert_eq!(envelope["ordinal"], ordinal);
+            assert_eq!(terminal[index].ordinal(), ordinal);
+            assert_eq!(envelope["change_index_unusual"], terminal[index].unusual());
+            assert_eq!(
+                projected["change_index_unusual"],
+                payment.change_index_unusual
+            );
+            assert_eq!(projected["schema_version"], 3);
+            assert_eq!(projected["network"], network);
+            assert_eq!(original.network, account.network);
+            assert!(original.account_commitment == account.account_commitment);
+            assert!(payment.account_commitment == *account.account_commitment.as_bytes());
+            assert!(projected["account_commitment"] == parsed["account_commitment"]);
+            assert!(payment.request_id == *original.request_id.as_bytes());
+            assert!(payment.request_digest == *original.request_digest.as_bytes());
+            let id = hex::encode(original.request_id.as_bytes());
+            let digest = hex::encode(original.request_digest.as_bytes());
+            let hash = hex::encode(review_hash.as_bytes());
+            assert!(projected["request_id"] == id);
+            assert!(projected["request_digest"] == digest);
+            assert!(projected["review_hash"] == hash);
+            commitments.push(serde_json::json!({
+                "ordinal": ordinal, "request_id": id, "request_digest": digest, "review_hash": hash
+            }));
+        }
         serde_json::json!({"review_binding": hex::encode(review.review_binding().as_bytes()),
             "operation_id": hex::encode(request_identity.operation_id.as_bytes()),
             "request_digest": hex::encode(request_identity.request_digest.as_bytes()),
@@ -327,22 +389,53 @@ fn capture_schema2_review_with_authority_faults(
             "account_commitment": hex::encode(request_identity.account_commitment.as_bytes()),
             "members": commitments})
     };
-    let bytes = review.review_json().to_vec();
-    let binding = *review.review_binding().as_bytes();
-    drop(review);
-    if let Some(foreign_review) = foreign_review {
-        fixture_tests::assert_review_authority_faults(
-            begun.review().clone().into_token(),
-            foreign_review,
-            &binding,
-        );
-    }
-    terminal_cancel(begun.terminal_cancel()).unwrap();
     CapturedRoundReview {
-        review: bytes,
+        parsed,
+        review: review.review_json().to_vec(),
         proof,
-        account: account_bytes,
-        request: request_bytes,
+        account: vault_protocol::Message::AccountExport(account)
+            .encode()
+            .unwrap(),
+        request: request.encode().unwrap(),
+    }
+}
+
+fn write_new_artifact(path: &std::path::Path, bytes: &[u8]) {
+    use std::io::Write;
+    let mut file = std::fs::File::create_new(path).unwrap();
+    file.write_all(bytes).unwrap();
+}
+
+impl CapturedRoundReview {
+    fn write_new(&self, path: impl AsRef<std::path::Path>) {
+        let path = path.as_ref();
+        write_new_artifact(&path.with_extension("request.cbor"), &self.request);
+        write_new_artifact(&path.with_extension("account.cbor"), &self.account);
+        write_new_artifact(
+            &path.with_extension("binding-proof.json"),
+            &serde_json::to_vec_pretty(&self.proof).unwrap(),
+        );
+        write_new_artifact(path, &self.review);
+    }
+
+    fn single_payment(
+        &self,
+        network: &str,
+        gross: u64,
+        fee: u64,
+        leaving: u64,
+    ) -> &serde_json::Value {
+        let content = &self.parsed["content"];
+        assert_eq!(self.parsed["network"], network);
+        assert_eq!(self.parsed["member_count"], 1);
+        assert_eq!(content["verified_intermediates"], serde_json::json!([]));
+        assert_eq!(content["fee_zat"], fee);
+        assert_eq!(content["total_leaving_zat"], leaving);
+        let member = &content["members"][0]["review"];
+        assert_eq!(member["external_payment_zat"], gross);
+        assert_eq!(member["fee_zat"], fee);
+        assert_eq!(member["external_debit_zat"], leaving);
+        member
     }
 }
 
@@ -451,6 +544,94 @@ fn ordinary_review_rejects_foreign_owner_context_and_binding_without_consumption
     capture_schema2_review_with_authority_faults(None, true);
 }
 
+fn assert_output(member: &serde_json::Value, pool: &str, role: &str, amount: u64) {
+    let outputs = member["outputs"].as_array().unwrap();
+    assert_eq!(
+        outputs
+            .iter()
+            .filter(|output| {
+                output["pool"] == pool && output["role"] == role && output["amount_zat"] == amount
+            })
+            .count(),
+        1
+    );
+}
+
+fn assert_sapling_sources(member: &serde_json::Value, dummies: usize, zero_outputs: usize) {
+    let inputs = member["inputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), dummies + 2);
+    assert!(
+        inputs
+            .iter()
+            .all(|input| input["address_source"] == "standard")
+    );
+    assert_eq!(
+        inputs
+            .iter()
+            .filter(|input| {
+                input["pool"] == "ironwood"
+                    && input["authorization"] == "preauthorized_dummy"
+                    && input["value_zat"] == 0
+            })
+            .count(),
+        dummies
+    );
+    assert_eq!(
+        inputs
+            .iter()
+            .filter(|input| {
+                input["pool"] == "sapling"
+                    && input["authorization"] == "required"
+                    && input["value_zat"] == 1_000_000
+            })
+            .count(),
+        2
+    );
+    assert_eq!(
+        member["required_signatures"],
+        serde_json::json!([
+            {"pool": "sapling", "action_index": 0},
+            {"pool": "sapling", "action_index": 1}
+        ])
+    );
+    let outputs = member["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), zero_outputs + 1);
+    assert_eq!(
+        outputs.iter().filter(|o| o["amount_zat"] == 0).count(),
+        zero_outputs
+    );
+}
+
+#[test]
+fn mainnet_owned_external_payment_projects_native_review() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    assert_eq!(crate::selected_network(), NetworkId::Mainnet);
+    let request = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
+    let begun = prepare_request(
+        request.clone(),
+        SpendPolicy::provisional(NetworkId::Mainnet),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let capture = capture_live_payment(&request, &snapshot);
+    let member = capture.single_payment("mainnet", 10_000, 20_000, 20_000);
+    let orchard = snapshot
+        .pools()
+        .iter()
+        .find(|pool| pool.pool() == PoolId::Orchard)
+        .unwrap();
+    assert_eq!(orchard.input_zat(), 100_000);
+    assert_output(member, "orchard", "owned_internal", 70_000);
+    assert_output(member, "ironwood", "owned_external_payment", 10_000);
+    drop(snapshot);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    if let Some(path) = std::env::var_os("VAULT_OWNED_EXTERNAL_ROUND_REVIEW_EXPORT_PATH") {
+        capture.write_new(path);
+    }
+}
+
 #[test]
 fn self_only_sapling_round_projects_strict_native_review_before_approval() {
     let _guard = crate::lock_process_owner_for_test();
@@ -459,17 +640,20 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
         "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
     ));
     let begun = prepare_request(
-        request,
+        request.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     let snapshot = review(begun.review()).unwrap();
-    let value: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    let capture = capture_live_payment(&request, &snapshot);
+    let value = &capture.parsed;
     assert_eq!(value["content"]["fee_zat"], 20_000);
     assert_eq!(value["content"]["total_leaving_zat"], 20_000);
     assert_eq!(value["content"]["pools"].as_array().unwrap().len(), 4);
-    let member = &value["content"]["members"][0]["review"];
+    let member = capture.single_payment("testnet", 0, 20_000, 20_000);
+    assert_sapling_sources(member, 2, 3);
+    assert_output(member, "ironwood", "owned_internal", 1_980_000);
     assert_eq!(member["required_signatures"].as_array().unwrap().len(), 2);
     assert!(
         member["required_signatures"]
@@ -481,11 +665,11 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
     assert_eq!(value["projected_response_geometry"]["canonical_bytes"], 422);
     assert_eq!(value["projected_response_geometry"]["fragment_count"], 1);
     assert!(!value.to_string().contains("sapling_proof_keys"));
-    if let Some(path) = std::env::var_os("VAULT_SAPLING_NATIVE_REVIEW_EXPORT_PATH") {
-        std::fs::write(path, snapshot.review_json()).unwrap();
-    }
     drop(snapshot);
     terminal_cancel(begun.terminal_cancel()).unwrap();
+    if let Some(path) = std::env::var_os("VAULT_SAPLING_NATIVE_REVIEW_EXPORT_PATH") {
+        capture.write_new(path);
+    }
 }
 
 #[test]
@@ -496,16 +680,19 @@ fn sapling_consolidation_projects_owned_nonzero_outputs() {
         "../../../../fixtures/sapling-self-only/sapling/round-request.cbor"
     ));
     let begun = prepare_request(
-        request,
+        request.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     let snapshot = review(begun.review()).unwrap();
-    let value: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    let capture = capture_live_payment(&request, &snapshot);
+    let value = &capture.parsed;
     assert_eq!(value["content"]["fee_zat"], 10_000);
     assert_eq!(value["content"]["total_leaving_zat"], 10_000);
-    let member = &value["content"]["members"][0]["review"];
+    let member = capture.single_payment("testnet", 1_990_000, 10_000, 10_000);
+    assert_sapling_sources(member, 0, 1);
+    assert_output(member, "sapling", "owned_external_payment", 1_990_000);
     let outputs = member["outputs"].as_array().unwrap();
     let moved: u64 = outputs
         .iter()
@@ -517,11 +704,11 @@ fn sapling_consolidation_projects_owned_nonzero_outputs() {
         })
         .sum();
     assert_eq!(moved, 1_990_000);
-    if let Some(path) = std::env::var_os("VAULT_SAPLING_CONSOLIDATION_REVIEW_EXPORT_PATH") {
-        std::fs::write(path, snapshot.review_json()).unwrap();
-    }
     drop(snapshot);
     terminal_cancel(begun.terminal_cancel()).unwrap();
+    if let Some(path) = std::env::var_os("VAULT_SAPLING_CONSOLIDATION_REVIEW_EXPORT_PATH") {
+        capture.write_new(path);
+    }
 }
 
 #[test]
@@ -558,7 +745,7 @@ fn sapling_payments_project_native_destination_and_debit() {
     ] {
         let request = vault_test_host::round_fixture::retained_public_request(bytes);
         let begun = prepare_request(
-            request,
+            request.clone(),
             SpendPolicy::provisional_exact(
                 crate::selected_network(),
                 vault_core::SupportedConsensusBranch::Nu7,
@@ -567,8 +754,22 @@ fn sapling_payments_project_native_destination_and_debit() {
         )
         .unwrap();
         let snapshot = review(begun.review()).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
-        let member = &value["content"]["members"][0]["review"];
+        let capture = capture_live_payment(&request, &snapshot);
+        let value = &capture.parsed;
+        let (gross_zat, fee_zat, leaving_zat, receiver) = match case {
+            "external-ironwood" => (1_980_000, 20_000, 2_000_000, "orchard"),
+            "owned-transparent" => (1_985_000, 15_000, 15_000, "transparent"),
+            "transparent" | "transparent-script-hash" => {
+                (1_985_000, 15_000, 2_000_000, "transparent")
+            }
+            _ => unreachable!("known public Sapling payment"),
+        };
+        let member = capture.single_payment("testnet", gross_zat, fee_zat, leaving_zat);
+        if case == "external-ironwood" {
+            assert_sapling_sources(member, 2, 3);
+        } else {
+            assert_sapling_sources(member, 0, 2);
+        }
         let output = member["outputs"]
             .as_array()
             .unwrap()
@@ -580,6 +781,7 @@ fn sapling_payments_project_native_destination_and_debit() {
                 ) && output["amount_zat"].as_u64().unwrap() > 0
             })
             .unwrap();
+        assert_eq!(output["receiver_kind"], receiver);
         let owned = case == "owned-transparent";
         assert_eq!(
             output["role"],
@@ -608,15 +810,11 @@ fn sapling_payments_project_native_destination_and_debit() {
             value["content"]["total_leaving_zat"],
             member["external_debit_zat"]
         );
-        if let Some(directory) = std::env::var_os("VAULT_SAPLING_PAYMENT_REVIEW_EXPORT_DIR") {
-            std::fs::write(
-                std::path::Path::new(&directory).join(format!("{case}.json")),
-                snapshot.review_json(),
-            )
-            .unwrap();
-        }
         drop(snapshot);
         terminal_cancel(begun.terminal_cancel()).unwrap();
+        if let Some(directory) = std::env::var_os("VAULT_SAPLING_PAYMENT_REVIEW_EXPORT_DIR") {
+            capture.write_new(std::path::Path::new(&directory).join(format!("{case}.json")));
+        }
     }
 }
 
@@ -1080,6 +1278,7 @@ fn run_owned_dependent_positive(
     selection: &fixture_tests::InstalledSelection,
     seed: &[u8],
     operation_tag: u8,
+    export_path: Option<std::path::PathBuf>,
 ) {
     let generated =
         build_owned_round_tex_fixture_for_seed_and_network(seed, crate::selected_network())
@@ -1123,27 +1322,25 @@ fn run_owned_dependent_positive(
     let second_review = review(second.review()).unwrap();
     // A previous response supplies no graph facts to this independent child.
     assert!(second_review.verified_intermediates().is_empty());
-    if let Some(path) = std::env::var_os("VAULT_OWNED_TRANSPARENT_ROUND_REVIEW_EXPORT_PATH") {
-        let path = std::path::PathBuf::from(path);
-        std::fs::write(&path, second_review.review_json()).unwrap();
-        std::fs::write(
-            path.with_extension("request.cbor"),
-            second_request.encode().unwrap(),
-        )
-        .unwrap();
-        let account = viewing_api::snapshot()
-            .unwrap()
-            .identity
-            .account_export()
-            .unwrap();
-        std::fs::write(
-            path.with_extension("account.cbor"),
-            vault_protocol::Message::AccountExport(account)
-                .encode()
-                .unwrap(),
-        )
-        .unwrap();
-    }
+    let capture = capture_live_payment(&second_request, &second_review);
+    let member = capture.single_payment("mainnet", 75_000, 10_000, 85_000);
+    let fixture = &requests.fixture;
+    assert!(member["effect_hash"] == hex::encode(fixture.payment_effect_hash));
+    let [input] = member["transparent_inputs"].as_array().unwrap().as_slice() else {
+        panic!("expected one ephemeral input")
+    };
+    assert_eq!(input["action_index"], fixture.payment_input_index);
+    assert!(input["prevout_txid"] == hex::encode(fixture.funding_effect_hash));
+    assert_eq!(input["prevout_index"], fixture.ephemeral_output_index);
+    assert_eq!(input["value_zat"], fixture.ephemeral_value_zat);
+    assert_eq!(fixture.ephemeral_value_zat, 85_000);
+    assert!(input["pubkey"] == hex::encode(fixture.ephemeral_pubkey));
+    assert_eq!(input["scope"], "ephemeral");
+    assert_eq!(input["child_index"], fixture.ephemeral_index);
+    assert_eq!(input["sighash_type"], 1);
+    assert_eq!(input["sighash"].as_str().unwrap().len(), 64);
+    assert_output(member, "transparent", "external_payment", 75_000);
+    assert_eq!(member["outputs"][0]["address_kind"], "tex");
     let second_binding = second_review.review_binding();
     let second_approved = reviewing_owner_binding(second.review());
     drop(second_review);
@@ -1173,6 +1370,15 @@ fn run_owned_dependent_positive(
     let viewing = viewing_api::owner().lock().unwrap();
     assert!(viewing.round.accepted.is_none());
     assert!(viewing.round.closing.is_none());
+    drop(viewing);
+    if let Some(path) = export_path {
+        // Keep funding provenance separate from the independent payment request.
+        write_new_artifact(
+            &path.with_extension("funding-request.cbor"),
+            &first_request.encode().unwrap(),
+        );
+        capture.write_new(path);
+    }
 }
 
 fn wait_for_signing_pause() {
@@ -2069,6 +2275,17 @@ pub(super) fn install_one_time_testnet_selection() -> fixture_tests::InstalledSe
     selection
 }
 
+fn retained_one_time_child(bytes: &[u8]) -> SigningRequest {
+    // Only the test host may extract the original PCZT from the retired envelope.
+    assert!(SigningRoundRequest::decode(bytes).is_err());
+    let round = vault_test_host::round_fixture::retained_public_request(bytes);
+    let [child] = round.children() else {
+        panic!("expected one public one-time member")
+    };
+    assert_eq!(child.ordinal(), 0);
+    current_public_request(child.request())
+}
+
 #[test]
 fn one_time_policy_off_rejects_receive_refund_and_mixed_before_round_review() {
     let _guard = crate::lock_process_owner_for_test();
@@ -2079,16 +2296,7 @@ fn one_time_policy_off_rejects_receive_refund_and_mixed_before_round_review() {
             .as_slice(),
         include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.refund.cbor").as_slice(),
     ] {
-        let vault_protocol::Message::SigningRoundRequest(round) =
-            vault_protocol::Message::decode_for_ur_type(
-                vault_protocol::UrMessageType::RoundRequest.as_str(),
-                bytes,
-            )
-            .unwrap()
-        else {
-            panic!("public payment")
-        };
-        let child = current_public_request(round.children()[0].request());
+        let child = retained_one_time_child(bytes);
         let result = prepare_request(
             final_one_child_round(child),
             SpendPolicy::provisional(crate::selected_network()),
@@ -2123,16 +2331,7 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
             .as_slice(),
         include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.refund.cbor").as_slice(),
     ] {
-        let vault_protocol::Message::SigningRoundRequest(round) =
-            vault_protocol::Message::decode_for_ur_type(
-                vault_protocol::UrMessageType::RoundRequest.as_str(),
-                bytes,
-            )
-            .unwrap()
-        else {
-            panic!("public one-time child")
-        };
-        let child = current_public_request(round.children()[0].request());
+        let child = retained_one_time_child(bytes);
         let batch = SigningRoundRequest::new(
             LogicalOperationId::new([0x71; 32]),
             child.network,
@@ -2236,16 +2435,9 @@ fn one_time_policy_off_rejects_later_member_after_standard_member() {
         .children()[0]
         .request()
         .clone();
-    let vault_protocol::Message::SigningRoundRequest(round) =
-        vault_protocol::Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::RoundRequest.as_str(),
-            include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.cbor"),
-        )
-        .unwrap()
-    else {
-        panic!("public later child")
-    };
-    let later = current_public_request(round.children()[0].request());
+    let later = retained_one_time_child(include_bytes!(
+        "../../../../fixtures/mobile/one-time-mixed-request.cbor"
+    ));
     let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x71; 32]),
         later.network,
@@ -2312,16 +2504,9 @@ fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
     );
     let selection = install_one_time_testnet_selection();
     let selected = crate::viewing_api::snapshot().unwrap();
-    let vault_protocol::Message::SigningRoundRequest(round) =
-        vault_protocol::Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::RoundRequest.as_str(),
-            include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.cbor"),
-        )
-        .unwrap()
-    else {
-        panic!("public one-time request");
-    };
-    let child = current_public_request(round.children()[0].request());
+    let child = retained_one_time_child(include_bytes!(
+        "../../../../fixtures/mobile/one-time-mixed-request.cbor"
+    ));
     assert_eq!(child.network, crate::selected_network());
     assert_eq!(
         child.account_commitment,
@@ -2347,10 +2532,12 @@ fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
     )
     .unwrap();
     let snapshot = review(begun.review()).unwrap();
-    let json: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
-    let inputs = json["content"]["members"][0]["review"]["inputs"]
-        .as_array()
-        .unwrap();
+    let capture = capture_live_payment(&request, &snapshot);
+    let member = capture.single_payment("testnet", 250_000, 15_000, 265_000);
+    assert_output(member, "ironwood", "owned_internal", 65_000);
+    assert_output(member, "ironwood", "external_payment", 250_000);
+    assert_eq!(member["required_signatures"].as_array().unwrap().len(), 3);
+    let inputs = member["inputs"].as_array().unwrap();
     assert_eq!(
         inputs
             .iter()
@@ -2358,22 +2545,6 @@ fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
             .collect::<Vec<_>>(),
         ["refund", "one_time", "standard"]
     );
-    if let Some(path) = std::env::var_os("VAULT_OTIVK_ROUND_REVIEW_EXPORT_PATH") {
-        let path = std::path::PathBuf::from(path);
-        std::fs::write(&path, snapshot.review_json()).unwrap();
-        std::fs::write(
-            path.with_extension("account.cbor"),
-            vault_protocol::Message::AccountExport(identity.account_export().unwrap())
-                .encode()
-                .unwrap(),
-        )
-        .unwrap();
-        std::fs::write(
-            path.with_extension("request.cbor"),
-            request.encode().unwrap(),
-        )
-        .unwrap();
-    }
     let binding = snapshot.review_binding();
     drop(snapshot);
     let response = finish(
@@ -2407,6 +2578,9 @@ fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
     assert!(redisplay(&response).is_ok());
     terminal_cancel(begun.terminal_cancel()).unwrap();
     assert!(redisplay(&response).is_err());
+    if let Some(path) = std::env::var_os("VAULT_OTIVK_ROUND_REVIEW_EXPORT_PATH") {
+        capture.write_new(path);
+    }
 }
 
 #[test]
@@ -3291,6 +3465,7 @@ fn owned_transparent_dependency_completes_two_base_rounds() {
         &selection,
         &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
         0x91,
+        std::env::var_os("VAULT_OWNED_TRANSPARENT_ROUND_REVIEW_EXPORT_PATH").map(Into::into),
     );
 }
 
@@ -3298,7 +3473,7 @@ fn owned_transparent_dependency_completes_two_base_rounds() {
 fn owned_transparent_dependency_completes_two_nfkd_hidden_rounds() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_nfkd_hidden_selection();
-    run_owned_dependent_positive(&selection, &nfkd_seed(), 0x93);
+    run_owned_dependent_positive(&selection, &nfkd_seed(), 0x93, None);
 }
 
 #[test]
