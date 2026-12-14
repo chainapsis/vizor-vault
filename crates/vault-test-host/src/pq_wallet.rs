@@ -24,7 +24,7 @@ use pq_primitives::transaction::{
     Authorized, Transaction, TransactionData, TxVersion,
     builder::{BuildConfig, Builder, BundlePadding, PcztParts},
     fees::zip317::FeeRule,
-    pq::pczt::{KeyOrigin, KeyTree},
+    pq::pczt::KeyOrigin,
     v7::{PqTxOut, pq_outpoint},
 };
 use pq_protocol::{
@@ -92,12 +92,26 @@ pub struct Origin {
 
 impl From<Origin> for KeyOrigin {
     fn from(origin: Origin) -> Self {
+        let path = if origin.zip_number == 48 {
+            vec![
+                origin.coin_type,
+                origin.account,
+                origin.branch,
+                0,
+                origin.key_index,
+            ]
+        } else {
+            vec![
+                origin.coin_type,
+                origin.account,
+                origin.branch,
+                origin.key_index,
+            ]
+        };
         Self::new(
             origin.seed_fingerprint,
-            origin.coin_type,
-            origin.account,
-            KeyTree::from_parts(origin.zip_number, origin.branch),
-            origin.key_index,
+            origin.zip_number,
+            path,
             origin.scheme,
             origin.mode,
         )
@@ -460,6 +474,25 @@ impl PqWallet {
 
     /// Funds the payment's coins and writes its unsigned PCZT.
     pub fn build(&self, payment: &Payment) -> Result<Unsigned> {
+        self.build_with_rule(payment, &FeeRule::standard())
+    }
+
+    /// Builds valid commitments at an explicit fee for fee-warning boundary tests.
+    pub fn build_with_fee(&self, payment: &Payment, fee: u64) -> Result<Unsigned> {
+        self.build_with_rule(
+            payment,
+            &pq_primitives::transaction::fees::fixed::FeeRule::non_standard(zatoshis(fee)?),
+        )
+    }
+
+    fn build_with_rule<FR: pq_primitives::transaction::fees::FeeRule>(
+        &self,
+        payment: &Payment,
+        rule: &FR,
+    ) -> Result<Unsigned>
+    where
+        FR::Error: std::fmt::Debug,
+    {
         let network = if payment.mainnet {
             NetworkType::Main
         } else {
@@ -553,8 +586,7 @@ impl PqWallet {
             }
             Ok(builder)
         };
-        let rule = request_fee_rule()?;
-        let fee = u64::from(add(1)?.get_fee(&rule).map_err(|e| anyhow!("{e:?}"))?);
+        let fee = u64::from(add(1)?.get_fee(rule).map_err(|e| anyhow!("{e:?}"))?);
         let available = payment
             .inputs
             .iter()
@@ -572,7 +604,7 @@ impl PqWallet {
             .checked_sub(spent + fee)
             .context("payment exceeds its inputs")?;
         let mut parts = add(remainder)?
-            .build_for_pczt(rand::rng(), &rule)
+            .build_for_pczt(rand::rng(), rule)
             .map_err(|e| anyhow!("{e:?}"))?
             .pczt_parts;
         // A finished PCZT cannot be edited, so derivations go into its parts.
@@ -730,7 +762,16 @@ impl PqWallet {
             .pq_transparent()
             .inputs()
             .iter()
-            .map(|input| input.key_origins().values().next().map(KeyOrigin::index))
+            .map(|input| {
+                input
+                    .key_origins()
+                    .values()
+                    .next()
+                    .and_then(|origin| match origin.path() {
+                        [_, _, _, index] => Some(*index),
+                        _ => None,
+                    })
+            })
             .collect();
         unsigned.finish(|request| {
             let index = indices[request.pq_input()]
@@ -932,21 +973,6 @@ pub fn without_signatures(transaction: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
 
 fn key_commitment(key: &[u8; 40]) -> Result<[u8; 32]> {
     single_key::commitment(ParameterSet::Bonsai, key).map_err(|e| anyhow!("{e}"))
-}
-
-/// ZIP 317 before NU8, 5,000 zatoshis for each 150-byte unit: the reference that the
-/// Vault's review compares with. Upstream's standard rule counts 160-byte units from NU8.
-fn request_fee_rule() -> Result<FeeRule> {
-    use pq_primitives::transaction::fees::zip317::{
-        GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_INPUT_SIZE, P2PKH_STANDARD_OUTPUT_SIZE,
-    };
-    FeeRule::non_standard(
-        MARGINAL_FEE,
-        GRACE_ACTIONS,
-        P2PKH_STANDARD_INPUT_SIZE,
-        P2PKH_STANDARD_OUTPUT_SIZE,
-    )
-    .context("fee rule")
 }
 
 fn zatoshis(value: u64) -> Result<Zatoshis> {

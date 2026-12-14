@@ -59,23 +59,23 @@
         "change_index_unusual": false,
         "expiry_height": 5000100,
         "fee_above_standard": false,
-        "fee_zat": 265000,
-        "headline_zat": 1235000,
+        "fee_zat": 50000,
+        "headline_zat": 1450000,
         "input_kind": "pq_transparent",
         "input_zat": 1500000,
-        "kept_zat": 1235000,
+        "kept_zat": 1450000,
         "network": "testnet",
         "outputs": [
           {
             "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-            "amount_zat": 1235000,
+            "amount_zat": 1450000,
             "headline": true,
             "kind": "transparent_change",
             "role": "verified_return"
           }
         ],
         "recipient_count": 0,
-        "total_leaving_zat": 265000
+        "total_leaving_zat": 50000
       },
       "end_ordinal": 1,
       "expected_prefix_digest": null,
@@ -104,8 +104,8 @@
         "change_index_unusual": false,
         "expiry_height": 5000100,
         "fee_above_standard": false,
-        "fee_zat": 265000,
-        "headline_zat": 1235000,
+        "fee_zat": 50000,
+        "headline_zat": 1450000,
         "input_kind": "pq_transparent",
         "input_zat": 1500000,
         "kept_zat": 0,
@@ -120,7 +120,7 @@
           },
           {
             "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-            "amount_zat": 735000,
+            "amount_zat": 950000,
             "headline": true,
             "kind": "pq_transparent",
             "role": "own_address_payment"
@@ -156,23 +156,23 @@
         "change_index_unusual": false,
         "expiry_height": 5000100,
         "fee_above_standard": false,
-        "fee_zat": 275000,
-        "headline_zat": 1225000,
+        "fee_zat": 60000,
+        "headline_zat": 1440000,
         "input_kind": "pq_transparent",
         "input_zat": 1500000,
-        "kept_zat": 1225000,
+        "kept_zat": 1440000,
         "network": "testnet",
         "outputs": [
           {
             "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-            "amount_zat": 1225000,
+            "amount_zat": 1440000,
             "headline": true,
             "kind": "shielded",
             "role": "verified_return"
           }
         ],
         "recipient_count": 0,
-        "total_leaving_zat": 275000
+        "total_leaving_zat": 60000
       },
       "end_ordinal": 1,
       "expected_prefix_digest": null,

@@ -527,15 +527,19 @@ information keys are never hash inputs.
   `SHA256("zcash-offline-signer/pq-transparent-request/v1" || NUL ||
   dcbor([request_id, network, account_id, exact_pczt, [funding, ...]]))`.
 - **Post-quantum review**:
-  `SHA256("zcash-offline-signer/pq-transparent-review/v1" || NUL ||
+  `SHA256("zcash-offline-signer/pq-transparent-review/v2" || NUL ||
   request_hash || spend_kind_u8 || digest_count_u32_be || signature_digests ||
   input_value_u64_be || fee_u64_be ||
-  expiry_u32_be || output_count_u32_be || outputs)`. Spend kind is `1` for a
-  payment or `2` for a move-in, with one 32-byte signature digest per input, in
-  input order. Each output is
-  `kind_u8 || claimed_u8 || value_u64_be || address_length_u32_be || address`,
+  expiry_u32_be || action_u8 || headline_value_u64_be || recipient_count_u32_be ||
+  kept_value_u64_be || total_leaving_u64_be || output_count_u32_be || outputs)`.
+  Spend kind is `1` for post-quantum inputs or `2` for a transparent move-in,
+  with one 32-byte signature digest per input, in input order. Action is `0` send,
+  `1` move-in, `2` move-out or `3` shielding. Each output is
+  `kind_u8 || role_u8 || value_u64_be || address_length_u32_be || address_utf8`,
   with kind `1` transparent, `2` post-quantum, `3` a transparent address proven
-  the account's own or `4` shielded to the account. This hash stays on the device.
+  the account's own or `4` shielded to the account. Role is `0` recipient,
+  `1` own-address payment or `2` verified return; the address length counts UTF-8
+  bytes. This hash stays on the device.
 - **Spend review**: `SHA256("zcash-offline-signer/spend-review/v3" || NUL ||
   encode_review_cbor(review))`. Schema 3 is the only review schema.
   The encoder in `vault-core/src/spend.rs::encode_review_cbor` emits a

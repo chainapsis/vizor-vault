@@ -1,6 +1,6 @@
 {
   "builder": "vault_test_host::pq_wallet::PqWallet::public",
-  "builder_sha256": "9f1b64e58bf2726d19f8509bac7fda12e28d7ef0d1cc8a05a8c2d653750b23ae",
+  "builder_sha256": "8dbee3da6aa1940713bd97c48dd41573e01dc46308fa2d5c585b410e6a61922e",
   "families": [
     "send",
     "move_in",

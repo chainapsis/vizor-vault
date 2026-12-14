@@ -257,7 +257,7 @@ fn an_own_shielded_address_is_proven_and_shown_as_ours() {
         let review = accept(&export(&unsigned));
         assert_eq!(review.spend(), PqSpend::PqCoins { inputs: 1 });
         // The coin, then two Ironwood actions.
-        assert_eq!(unsigned.fee, 275_000);
+        assert_eq!(unsigned.fee, 60_000);
         assert_eq!(review.fee(), unsigned.fee);
         assert!(!review.fee_above_standard());
         let [output] = review.outputs() else {
@@ -417,10 +417,10 @@ fn a_misstated_bundle_is_refused() {
     let after_value = address + 44 + value;
     let end = unsigned.pczt.len();
     let cases = [
-        ("dummy key", address - 732),
-        ("commitment", address - 729),
-        ("ephemeral key", address - 697),
-        ("kind of ciphertext", address - 665),
+        ("dummy key", address - 730),
+        ("commitment", address - 728),
+        ("ephemeral key", address - 696),
+        ("ciphertext length", address - 664),
         ("note ciphertext", address - 662),
         ("memo ciphertext", address - 610),
         ("ciphertext tag", address - 83),

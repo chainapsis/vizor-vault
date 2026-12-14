@@ -32,3 +32,21 @@ overflow-checks = true
 zakura-protocol = { path = "third_party/zakura-protocol-5.4.0" }
 zakura-primitives = { path = "third_party/zakura-primitives-5.4.0" }
 zakura-pczt = { path = "third_party/zakura-pczt-0.1.0-rc9.1" }
+
+# Coordinated NU8/PQ family; ordinary 5.4 patches above remain independent.
+zakura-address = { package = "zakura-address", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-bls12-381 = { package = "zakura-bls12-381", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-halo2-poseidon = { package = "zakura-halo2-poseidon", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-jubjub = { package = "zakura-jubjub", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-note-encryption = { package = "zakura-note-encryption", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-orchard = { package = "zakura-orchard", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-orchard-legacy = { package = "zakura-orchard-legacy", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-pasta-curves = { package = "zakura-pasta-curves", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-primitives-pq = { package = "zakura-primitives", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-protocol-pq = { package = "zakura-protocol", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-reddsa = { package = "zakura-reddsa", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-redjubjub = { package = "zakura-redjubjub", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-sapling-crypto = { package = "zakura-sapling-crypto", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-sinsemilla = { package = "zakura-sinsemilla", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-transparent = { package = "zakura-transparent", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
+zakura-zcash-script = { package = "zakura-zcash-script", git = "https://github.com/zakura-core/common.git", rev = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9" }
