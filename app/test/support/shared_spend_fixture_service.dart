@@ -63,6 +63,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   final approvalBindings = <SharedRequestBinding>[];
   final frameRequests = <({String id, String displayId, int index})>[];
   final cancellations = <String>[];
+  final cancelCalls = <({String id, String? handle})>[];
   final concealedResponses = <({String id, String displayId})>[];
   final cancelledReviews = <({String id, SharedRoundBinding binding})>[];
   final redisplays = <String>[];
@@ -152,13 +153,18 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 
   @override
   Future<void> cancel(String id, {String? handle}) async {
-    cancellations.add(id);
+    _recordCancel(id, handle: handle);
     if (onNativeCleanup != null) await onNativeCleanup!(id);
     if (onCancel != null) {
       await onCancel!(id);
     } else {
       await _platform.cancel(id, handle: handle);
     }
+  }
+
+  void _recordCancel(String id, {String? handle}) {
+    cancellations.add(id);
+    cancelCalls.add((id: id, handle: handle));
   }
 
   @override

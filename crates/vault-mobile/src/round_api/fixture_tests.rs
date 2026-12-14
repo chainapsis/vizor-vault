@@ -15,6 +15,138 @@ use zeroize::Zeroizing;
 
 use crate::{VaultNativeStatus, VaultNativeToken};
 
+pub(super) fn retired_review_capability() -> VaultNativeToken {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let begun = super::prepare_round_zero(
+        request,
+        super::SpendPolicy::provisional(crate::selected_network()),
+        crate::round_abi::closed_round_limits().unwrap(),
+    )
+    .unwrap();
+    let retired = begun.review().clone().into_token();
+    super::terminal_cancel(begun.terminal_cancel()).unwrap();
+    retired
+}
+
+pub(super) fn assert_review_authority_faults(
+    review: VaultNativeToken,
+    foreign_capability: VaultNativeToken,
+    binding: &[u8; 32],
+) {
+    assert_ne!(review.bytes, foreign_capability.bytes);
+    struct ReviewBuffer(crate::VaultMobileBuffer);
+    impl Drop for ReviewBuffer {
+        fn drop(&mut self) {
+            // SAFETY: This guard owns the unchanged ABI allocation and releases it once.
+            unsafe {
+                crate::vault_mobile_free(std::mem::replace(
+                    &mut self.0,
+                    crate::VaultMobileBuffer::empty(),
+                ))
+            };
+        }
+    }
+    let original = crate::vault_custody_round_review(review.clone());
+    let original_bytes = ReviewBuffer(original.review_json);
+    assert_eq!(original.status, VaultNativeStatus::Ok);
+    assert_eq!(original.review_binding, *binding);
+    assert!(!original_bytes.0.data.is_null());
+    assert!(original_bytes.0.len > 0);
+
+    // Exercise the real metadata gate used before/after native round dispatch.
+    // These logical IDs are public test routing metadata, not QR peer identities.
+    let snapshot = crate::vault_session_snapshot(0);
+    assert_eq!(snapshot.status, VaultNativeStatus::Ok);
+    assert_eq!(snapshot.kind, 1);
+    let id = hex::encode([0xc1; 32]);
+    let call = |stage, metadata: &serde_json::Value| {
+        let bytes = serde_json::to_vec(metadata).unwrap();
+        // SAFETY: The bounded owned metadata remains readable and immutable for the call.
+        unsafe { crate::vault_wallet_context_check(stage, bytes.as_ptr(), bytes.len()) }
+    };
+    let mut metadata = serde_json::json!({"method": "startSigningScan", "id": id,
+        "contextKind": "base", "contextGeneration": snapshot.generation.to_string()});
+    assert_eq!(call(2, &metadata).status, VaultNativeStatus::Ok);
+    for method in [
+        "acknowledgeSigningScanHidden",
+        "finishSharedSpend",
+        "sharedSpendResponseFrame",
+        "redisplaySharedSpendResponse",
+    ] {
+        metadata["method"] = serde_json::json!(method);
+        for (field, value) in [
+            ("id", serde_json::json!(hex::encode([0xc2; 32]))),
+            ("contextKind", serde_json::json!("passphrase")),
+            (
+                "contextGeneration",
+                serde_json::json!((snapshot.generation + 1).to_string()),
+            ),
+        ] {
+            let mut wrong = metadata.clone();
+            wrong[field] = value;
+            let failed = call(1, &wrong);
+            assert_eq!(failed.status, VaultNativeStatus::ViewingStale);
+            // Failure still marks this as a context-required method; it grants no identity.
+            assert_eq!((failed.required, failed.kind, failed.generation), (1, 0, 0));
+        }
+        assert_eq!(call(1, &metadata).status, VaultNativeStatus::Ok);
+    }
+
+    let failed = crate::vault_custody_round_review(foreign_capability.clone());
+    let failed_bytes = ReviewBuffer(failed.review_json);
+    assert_eq!(failed.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(failed.review.bytes, [0; 32]);
+    assert_eq!(failed.review_binding, [0; 32]);
+    assert!(failed_bytes.0.data.is_null());
+    assert_eq!(failed_bytes.0.len, 0);
+    let mut wrong_binding = *binding;
+    wrong_binding[0] ^= 1;
+    for (handle, observed, status) in [
+        (
+            foreign_capability,
+            binding,
+            VaultNativeStatus::InvalidHandle,
+        ),
+        (
+            review.clone(),
+            &wrong_binding,
+            VaultNativeStatus::BindingMismatch,
+        ),
+    ] {
+        // SAFETY: Each exact 32-byte public binding remains immutable through the call.
+        let rejected =
+            unsafe { crate::vault_round_approve(handle, observed.as_ptr(), observed.len()) };
+        assert_eq!(rejected.status, status);
+        assert_eq!(rejected.lease.bytes, [0; 32]);
+        assert_eq!(rejected.action_remaining_ms, 0);
+    }
+    // A refused foreign capability/binding must not consume the current review.
+    // SAFETY: The original exact binding remains readable and immutable for the call.
+    let approved =
+        unsafe { crate::vault_round_approve(review.clone(), binding.as_ptr(), binding.len()) };
+    assert_eq!(approved.status, VaultNativeStatus::Ok);
+    assert_ne!(approved.lease.bytes, [0; 32]);
+    assert!(approved.action_remaining_ms > 0);
+    assert_eq!(
+        crate::vault_round_rollback(approved.lease),
+        VaultNativeStatus::Ok
+    );
+    let unchanged = crate::vault_custody_round_review(review);
+    let unchanged_bytes = ReviewBuffer(unchanged.review_json);
+    assert_eq!(unchanged.status, VaultNativeStatus::Ok);
+    assert_eq!(unchanged.review_binding, *binding);
+    assert!(!unchanged_bytes.0.data.is_null());
+    // SAFETY: Both guards retain their allocations; neither view outlives its guard.
+    unsafe {
+        assert_eq!(
+            std::slice::from_raw_parts(original_bytes.0.data, original_bytes.0.len),
+            std::slice::from_raw_parts(unchanged_bytes.0.data, unchanged_bytes.0.len)
+        );
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RetainedRoundCase {
     Ordinary,
