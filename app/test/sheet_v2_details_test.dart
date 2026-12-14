@@ -22,6 +22,7 @@ import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/independent_adapter_fixtures.dart';
+import 'support/independent_native_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
@@ -104,6 +105,27 @@ _SyntheticOrdinaryPair _syntheticOrdinaryPair() {
   return (source: synthetic, binding: binding);
 }
 
+NativeSigningRoundReview _currentMixedReview() {
+  final capture = independentNativeReview('mixed.json');
+  final review = NativeSigningRoundReview.fromNative(
+    capture.review,
+    expectedBinding: capture.binding,
+  );
+  expect(review.operationId, capture.ownerId);
+  expect(review.requestDigest, capture.review['request_digest']);
+  expect(review.reviewBinding, capture.binding);
+  expect(review.network.name, capture.network);
+  expect(review.network.name, 'testnet');
+  expect(review.memberCount, 1);
+  expect(review.members.single.ordinal, 0);
+  capture.verifyUnchanged();
+  addTearDown(() {
+    capture.verifyUnchanged();
+    independentNativeReview('mixed.json').verifyUnchanged();
+  });
+  return review;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
@@ -136,6 +158,51 @@ void main() {
     ]);
     const expected =
         '21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b';
+    expect(checksum.exitCode, 0);
+    expect((checksum.stdout as String).trim(), expected);
+    expect(provenance['sha256'], expected);
+    expect(provenance['source'], 'wire-compaction-provenance.json');
+    expect(provenance['publicFixturesOnly'], isTrue);
+    expect(publication['publicFixturesOnly'], isTrue);
+    expect(publication['factsEdited'], isFalse);
+    expect(projection['sha256'], expected);
+    expect(projection['bytes'], file.lengthSync());
+    final old = jsonDecode(source) as Map<String, dynamic>;
+    expect(old['schema_version'], 2);
+    expect(
+      () => NativeSigningRoundReview.fromNative(
+        old,
+        expectedBinding: old['review_binding'] as String,
+      ),
+      throwsFormatException,
+    );
+    expect(file.readAsStringSync(), source);
+  });
+
+  test('historical sheet mixed fixture keeps provenance and is refused', () {
+    _currentMixedReview();
+    const filename = 'signing_round_one_time_mixed_review.json';
+    final file = File('../fixtures/app/$filename');
+    final source = file.readAsStringSync();
+    final provenance = jsonDecode(
+      File(
+        '../fixtures/app/signing_round_one_time_mixed_review.provenance.json',
+      ).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final publication = jsonDecode(
+      File('../fixtures/app/wire-compaction-provenance.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final projection = (publication['files'] as List).cast<Map>().singleWhere(
+      (entry) => entry['path'] == 'app/test/fixtures/$filename',
+    );
+    final checksum = Process.runSync('python3', [
+      '-c',
+      'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+      file.path,
+    ]);
+    const expected =
+        '26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542';
     expect(checksum.exitCode, 0);
     expect((checksum.stdout as String).trim(), expected);
     expect(provenance['sha256'], expected);
@@ -291,6 +358,8 @@ void main() {
             synthetic.source,
             expectedBinding: synthetic.binding,
           );
+        } else if (file == 'signing_round_one_time_mixed_review') {
+          r = _currentMixedReview();
         } else {
           final raw = jsonDecode(
             File('../fixtures/app/$file.json').readAsStringSync(),
