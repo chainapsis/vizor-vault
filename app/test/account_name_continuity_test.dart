@@ -75,6 +75,8 @@ class _Rig {
   Future<void>? operation;
   Completer<Object?>? networkAck;
   Future<Object?> Function()? onDisplayRead;
+  String selectionSession = '0100000000000000';
+  int walletCount = 1;
 
   Future<void> mount(
     WidgetTester t, {
@@ -93,7 +95,7 @@ class _Rig {
         };
       }
       if (call.method == 'walletSelectionSession') {
-        return {'version': 1, 'session': '0100000000000000'};
+        return {'version': 1, 'session': selectionSession};
       }
       if (call.method == 'selectedWalletDisplayIdentity') {
         if (onDisplayRead != null) return await onDisplayRead!();
@@ -107,7 +109,7 @@ class _Rig {
         };
       }
       if (call.method == 'selectedWalletSummary') {
-        return {'version': 2, 'number': 1, 'count': 1};
+        return {'version': 2, 'number': 1, 'count': walletCount};
       }
       if (call.method == 'beginQrPresentation' ||
           call.method == 'endQrPresentation') {
@@ -537,14 +539,196 @@ void main() {
         expect(data.hasAction(SemanticsAction.tap), isTrue);
         expect(
           reads,
-          1,
-          reason: 'Optional ID/avatar retry policy predates this work and is out of scope',
+          2,
+          reason: 'Optional ID/avatar failure retries once without hiding the saved alias',
         );
       } finally {
         semantics.dispose();
       }
     },
   );
+  testWidgets(
+    'full vault count stays disabled while optional display retries',
+    (t) async {
+      final r = _Rig()..walletCount = 5;
+      r.vault.capacityReachedValue = true;
+      final retry = Completer<Object?>();
+      var reads = 0;
+      r.onDisplayRead = () async {
+        reads++;
+        if (reads == 1) throw PlatformException(code: 'vault_inactive');
+        return await retry.future;
+      };
+      await r.mount(t, name: 'Main');
+      final semantics = t.ensureSemantics();
+      try {
+        final row = vaultControl(VaultSemanticIds.settingsAddWallet);
+        await t.ensureVisible(row);
+        await t.pump(const Duration(seconds: 1));
+        expect(reads, 2);
+        expect(r.nameRow(t), 'Main');
+        expect(r.app.canOpenAccountReveal, isTrue);
+        expect(r.app.walletDisplayIdentity, isNull);
+        expect(find.text('5 of 5'), findsOneWidget);
+        final data = t.getSemantics(row).getSemanticsData();
+        expect(data.flagsCollection.isEnabled, Tristate.isFalse);
+        expect(data.hasAction(SemanticsAction.tap), isFalse);
+        expect(
+          find.ancestor(
+            of: row,
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  (w is AnimatedOpacity && w.opacity == .4) ||
+                  (w is Opacity && w.opacity == .4),
+            ),
+          ),
+          findsOneWidget,
+        );
+        await t.tap(row);
+        await t.pump();
+        expect(row, findsOneWidget);
+        expect(find.text('5 of 5'), findsOneWidget);
+        retry.complete({
+          'version': 2,
+          'shortId': 'ABCD EF01',
+          'avatar': 2,
+          'name': 'Moonlit Envoy',
+        });
+        await t.pumpAndSettle();
+        expect(reads, 2);
+        expect(r.nameRow(t), 'Main');
+        expect(r.app.walletDisplayIdentity!.shortId, 'ABCD EF01');
+        expect(r.app.accountAvatar, AccountAvatar.profile06);
+        expect(find.text('5 of 5'), findsOneWidget);
+        expect(
+          t.getSemantics(row).getSemanticsData().flagsCollection.isEnabled,
+          Tristate.isFalse,
+        );
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+  for (final timeout in [false, true]) {
+    testWidgets(
+      'optional display lookup recovers without changing saved alias timeout=$timeout',
+      (t) async {
+        final r = _Rig();
+        r.avatars.stored = null;
+        final first = Completer<Object?>();
+        final retry = Completer<Object?>();
+        var reads = 0;
+        r.onDisplayRead = () async {
+          reads++;
+          if (reads == 1) {
+            if (!timeout) throw PlatformException(code: 'vault_inactive');
+            return await first.future;
+          }
+          return await retry.future;
+        };
+        await r.mount(t, name: 'Main');
+        expect(r.nameRow(t), 'Main');
+        expect(r.app.canOpenAccountReveal, isTrue);
+        expect(r.app.walletDisplayIdentity, isNull);
+        expect(r.app.accountAvatar, isNull);
+        expect(find.text('ABCD EF01'), findsNothing);
+        if (timeout) {
+          await t.pump(const Duration(seconds: 5));
+          await t.pump();
+        }
+        expect(reads, 2);
+        expect(r.nameRow(t), 'Main');
+        expect(
+          t
+              .widget<Semantics>(vaultControl(VaultSemanticIds.settingsName))
+              .properties
+              .enabled,
+          isTrue,
+        );
+        expect(find.text(ShellCopy.couldnTLoadTapToRetry), findsNothing);
+        retry.complete({
+          'version': 2,
+          'shortId': 'ABCD EF01',
+          'avatar': 2,
+          'name': 'Moonlit Envoy',
+        });
+        await t.pumpAndSettle();
+        expect(r.nameRow(t), 'Main');
+        expect(find.text('ABCD EF01'), findsOneWidget);
+        expect(r.app.accountAvatar, AccountAvatar.profile02);
+        expect(r.app.canOpenAccountReveal, isTrue);
+        if (!first.isCompleted) {
+          first.complete({
+            'version': 2,
+            'shortId': '1111 2222',
+            'avatar': 3,
+            'name': 'Late Persona',
+          });
+        }
+        await t.pumpAndSettle();
+        expect(r.app.walletDisplayIdentity!.shortId, 'ABCD EF01');
+        expect(r.app.accountAvatar, AccountAvatar.profile02);
+      },
+    );
+  }
+  testWidgets(
+    'optional display lookup stops after two timeouts with alias still usable',
+    (t) async {
+      final r = _Rig();
+      var reads = 0;
+      r.onDisplayRead = () {
+        reads++;
+        return Completer<Object?>().future;
+      };
+      await r.mount(t, name: 'Main');
+      await t.pump(const Duration(seconds: 5));
+      await t.pump();
+      await t.pump(const Duration(seconds: 5));
+      await t.pump(const Duration(seconds: 20));
+      expect(reads, 2);
+      expect(r.nameRow(t), 'Main');
+      expect(r.app.canOpenAccountReveal, isTrue);
+      expect(r.app.walletDisplayIdentity, isNull);
+      expect(find.text(ShellCopy.couldnTLoadTapToRetry), findsNothing);
+    },
+  );
+  for (final invalidate in ['activity', 'context', 'epoch']) {
+    testWidgets('optional display retry cannot cross $invalidate retirement', (
+      t,
+    ) async {
+      final r = _Rig();
+      final first = Completer<Object?>();
+      var reads = 0;
+      r.onDisplayRead = () {
+        reads++;
+        return first.future;
+      };
+      await r.mount(t, name: 'Main');
+      expect(reads, 1);
+      Future<void>? locking;
+      Completer<void>? lockAck;
+      if (invalidate == 'activity') {
+        r.app.onLifecycle(AppLifecycleState.paused);
+      } else if (invalidate == 'context') {
+        r.passphrase.selected = WalletContextKind.unavailable;
+      } else {
+        final epoch = r.app.walletPresentationEpoch;
+        lockAck = Completer<void>();
+        r.vault.onLock = () => lockAck!.future;
+        locking = r.app.lockWallet();
+        await t.pump();
+        expect(r.app.walletPresentationEpoch, greaterThan(epoch));
+      }
+      first.completeError(PlatformException(code: 'vault_inactive'));
+      await t.pumpAndSettle();
+      expect(reads, 1);
+      expect(r.app.walletDisplayIdentity, isNull);
+      if (locking != null) {
+        lockAck!.complete();
+        await r.finish(t, locking);
+      }
+    });
+  }
   testWidgets('a failed required base persona exposes a working retry', (
     t,
   ) async {
@@ -879,5 +1063,29 @@ void main() {
     await r.finish(t, operation);
     expect(r.app.settingsAccountNamePresentation, isNull);
     expect(r.names.loads, 2);
+  });
+  testWidgets('optional display retry cannot cross the captured selection', (
+    t,
+  ) async {
+    final r = _Rig();
+    final first = Completer<Object?>();
+    var reads = 0;
+    r.onDisplayRead = () async {
+      reads++;
+      if (reads == 1) return await first.future;
+      return {
+        'version': 2,
+        'shortId': '1111 2222',
+        'avatar': 3,
+        'name': 'Another Slot',
+      };
+    };
+    await r.mount(t, name: 'Main');
+    r.selectionSession = '0200000000000000';
+    WalletSelectionController.observe(r.selectionSession);
+    first.completeError(PlatformException(code: 'vault_inactive'));
+    await t.pumpAndSettle();
+    expect(reads, 1);
+    expect(r.app.walletDisplayIdentity, isNull);
   });
 }

@@ -5235,16 +5235,21 @@ class AppController extends ChangeNotifier {
   Future<bool> _refreshWalletDisplayIdentity({int attempts = 1}) async {
     final epoch = walletPresentationEpoch;
     final context = _walletIdentity;
+    String? selection;
     bool current() =>
         !_disposed &&
         _active &&
         hasLockedVault &&
         epoch == walletPresentationEpoch &&
         context == _walletIdentity &&
-        context.kind != WalletContextKind.unavailable;
+        context.kind != WalletContextKind.unavailable &&
+        (selection == null || selection == WalletSelectionController.latest);
     Future<({String session, WalletDisplayIdentity display})> read() async {
       final session = await WalletSelectionController.capture();
-      if (!current()) throw const NativeFailure('vault_inactive');
+      selection ??= session;
+      if (!current() || session != selection) {
+        throw const NativeFailure('vault_inactive');
+      }
       final display = await WalletDisplayIdentity.read(
         session,
         viewingGeneration: context.generation,
@@ -5254,8 +5259,9 @@ class AppController extends ChangeNotifier {
 
     for (var attempt = 0; attempt < attempts && current(); attempt++) {
       try {
-        // Two bounded reads leave time for native close inside the existing
-        // 15-second public presentation deadline. Late replies cannot publish.
+        // Required and optional projections share the same bounded reads.
+        // Required reads also fit the existing 15-second presentation deadline.
+        // Late replies cannot publish or move the retry to another selection.
         final pending = read();
         final (:session, :display) = attempts > 1
             ? await pending.timeout(const Duration(seconds: 5))
@@ -5278,7 +5284,8 @@ class AppController extends ChangeNotifier {
     final context = _walletIdentity;
     final previousSession = WalletSelectionController.latest;
     if (context.kind == WalletContextKind.unavailable) return;
-    if (refreshDisplay) await _refreshWalletDisplayIdentity();
+    // Optional ID/avatar retries must not delay the independent vault count.
+    if (refreshDisplay) unawaited(_refreshWalletDisplayIdentity(attempts: 2));
     if (_disposed || !_active || context != _walletIdentity) return;
     try {
       final session = await WalletSelectionController.capture();

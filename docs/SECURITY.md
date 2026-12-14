@@ -1480,7 +1480,8 @@ conditions.
   Its required read retries once with the same bounds, then exposes a retry
   instead of an indefinite loading profile. Hidden and base-empty Settings use
   the same title-free pending card. A confirmed saved base alias remains usable
-  if its optional ID/avatar read fails; that pre-existing lookup is not a name
+  if its optional ID/avatar read fails; that lookup retries once with the same
+  five-second bounds and live-context fences, without becoming a name
   dependency. Privacy-cover release does not confirm a persona.
   Only the resulting string reaches Dart, in the exact live display context:
   no profile write, preference, cache file, retained-presentation store or log
