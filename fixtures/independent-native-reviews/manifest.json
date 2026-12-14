@@ -1,0 +1,163 @@
+{
+  "synthetic_only": true,
+  "scope": "Parser and UI test inputs only. These native payment reviews do not establish consumer acceptance, device behavior, native replay or funding verification.",
+  "identity": "Use the full relative path, network and independent request digest. Child IDs and basenames can repeat.",
+  "origin": "Public synthetic accounts. Nine reviews use retained transaction inputs. The Mainnet TEX payment uses a generated transaction pair.",
+  "tex": {
+    "path": "owned-transparent.json",
+    "deterministic_regeneration": false,
+    "funding": "Separate provenance only. The payment inherits no edge from its funding request."
+  },
+  "pins": {
+    "base_commit": "cf16cee0da31b4c8f802bb0aaac69d9b24798f02",
+    "base_tree": "137db17a5d7ccd1dbb4e06d2c275f8a2553c7270",
+    "source_file": "crates/vault-mobile/src/round_api/tests.rs",
+    "patch_basis": "git diff --binary --abbrev=9 from base_commit to the producer commit",
+    "producers": {
+      "nine": {
+        "commit": "39754aae4e96870d71bda8a01030d327f2dbb48c",
+        "tree": "b95a57467c0a22e3fdea0efa80f1990121da95f7",
+        "source_sha256": "f9df3170c46786be567eed8d89a1bcb73d90967d5108f29b08e39b1cee6a90fd",
+        "patch_sha256": "332eda38c5103e3341923ac21306da7aa8645efd5e695bc5159f4c07d6912357"
+      },
+      "plain": {
+        "commit": "6c37a8fb6b590a992730d558866078931c4782e5",
+        "tree": "1e5fab31c8ec980e0f6ce3a137464bbfd756278c",
+        "source_sha256": "f4321f4b43f144c0461f224d0403b411a9040b364536f6394d5c6b53bba4488a",
+        "patch_sha256": "a750277430d2ab847060afb2dc7b88ee1d02979f67f822fdfd95741a91bd3f2f"
+      }
+    }
+  },
+  "reviews": [
+    {
+      "path": "mixed.json",
+      "network": "testnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 6233,
+      "sha256": "4aed1c5234b1fba5c70251873f44011109ef0e64df55096ca80fe8fae0ef09e9",
+      "request_digest": "ad8b9119aa704889b691016f852f0ca73f9047f57d950d5315b475dd17d206f0",
+      "review_binding": "27f8cc7ba6b44a0c088146dc62fcefea022875f253398117722682d1c8d7c3f3",
+      "origin": "Mixed refund, one-time and standard sources",
+      "producer": "nine"
+    },
+    {
+      "path": "owned-external.json",
+      "network": "mainnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 6508,
+      "sha256": "780e0e31ebc88f23f3bc2a67416e5cac09b7ef51128fec84c665947b9cd8bff6",
+      "request_digest": "6735c47f5e24451906dbdd3ddf66beb7ef653c553db92524a1daf5bc63faea5c",
+      "review_binding": "f1b030cd935a7b067e96aeb38732d4818ff63e389a703d85a27c72231daf61b4",
+      "origin": "Orchard input with owned external Ironwood payment",
+      "producer": "nine"
+    },
+    {
+      "path": "owned-transparent.json",
+      "network": "mainnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 3102,
+      "sha256": "24e8936692647a85c404cb082dc841dfb6bd0b4a188b636458a733cc011f01fc",
+      "request_digest": "b7c285aaf7f2c9b20bf40e9d3ad4ef527b48165bb3a9935ed6af0622760f79ef",
+      "review_binding": "0dc28cf79a8d337ac19e1f2134f47614d7618391825d02b9f775896083655e61",
+      "origin": "Ephemeral transparent input with external TEX recipient",
+      "producer": "nine"
+    },
+    {
+      "path": "payments/external-ironwood.json",
+      "network": "testnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 9433,
+      "sha256": "1c935253325cececb0f70455a67e35af6fb9c765aa88febfa187849398c7ec16",
+      "request_digest": "200a4e1949c5b6d6c522af83b73d9438494dfdf48157c64d810fde0532ec6ba4",
+      "review_binding": "8b28e339c43a4a61b1b876b84dbf89825e4e6f790564d388b59b98e6b835dd76",
+      "origin": "Sapling inputs with external Ironwood payment",
+      "producer": "nine"
+    },
+    {
+      "path": "payments/owned-transparent.json",
+      "network": "testnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 6346,
+      "sha256": "0a0f84460cdba35d544dc14b5c1b2dadf5abc3a8cfbde1143d4b52655c9bf361",
+      "request_digest": "0fab7276c59717a75530c2811beba4fde39d2f91f13b04c847c9fbce9634cd66",
+      "review_binding": "4053bd80cf8294a952444f94a4ae1660ac7dd23ff4ae37f785c5cfa9101c47f1",
+      "origin": "Sapling inputs with owned external transparent output",
+      "producer": "nine"
+    },
+    {
+      "path": "payments/transparent.json",
+      "network": "testnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 6337,
+      "sha256": "c4ca2bb9ab5ae74114c729f43184f32910819d8c09ad366114045c4dbcf18237",
+      "request_digest": "f472edb1f2e20a2faa9ecc8dc503d0b79c678b166d99cba603d34e42bead9add",
+      "review_binding": "4f8b36bcf76598d323eb82389f3ad44ab72c66e8616490fc144326ff3e206260",
+      "origin": "Sapling inputs with external transparent output",
+      "producer": "nine"
+    },
+    {
+      "path": "payments/transparent-script-hash.json",
+      "network": "testnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 6333,
+      "sha256": "7640de3c7102e5b9e1479009db5f2de7d27ba36112f6910aaae09681bfe9e2db",
+      "request_digest": "233039a9598e246a3a25e278004aeaaa5cef48e002280e12bfff19130b166205",
+      "review_binding": "9202c6733506bed2e4baf4100755b30bbb97fb6efc89524c555f3cf6bae62e4c",
+      "origin": "Sapling inputs with external transparent script-hash output",
+      "producer": "nine"
+    },
+    {
+      "path": "plain-t-mainnet.json",
+      "network": "mainnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 5139,
+      "sha256": "320acaa463c5b56152bcc41f188dfb047df56c4f280c9672c4c646c53c0f4f1f",
+      "request_digest": "93ba1dfc229d50fab6caba30ef71efa9c5b1be7781fd64dcd259e08e500ef57e",
+      "review_binding": "9547452df6e2cf3751fee9a70d2bf1a889501e1ef431c76f53ba7239347bbf65",
+      "origin": "External-scope transparent input, plain transparent payment and internal Ironwood change",
+      "producer": "plain"
+    },
+    {
+      "path": "sapling-consolidation.json",
+      "network": "testnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 6031,
+      "sha256": "0cb2a21d7b8b1bcbcc00cb1984b704eddbb6788c30ede5b5337572c2be7a25b1",
+      "request_digest": "32efa3dfb60b106708ca3ffd9b4a39caf6b28e1741fb0c05d456c8d07dab7913",
+      "review_binding": "ddaf1cea434e1a18bcff52fb3a699c1465d5dc52dfc51885b785ddb20f21d328",
+      "origin": "Sapling inputs with owned external Sapling payment",
+      "producer": "nine"
+    },
+    {
+      "path": "sapling-self.json",
+      "network": "testnet",
+      "schema_version": 3,
+      "profile": "signing_request",
+      "purpose": "payment",
+      "bytes": 9427,
+      "sha256": "64134798ff08d80bdfad041e3eb47971b3a808c05f04051866540fb913b7f0cb",
+      "request_digest": "46c68acb093c97b32466cabfa71e2066dab04fe232994ac7cb0bbadcd1cc506a",
+      "review_binding": "64b86fb9ce1544777f5c5faf91231d441e9b8ce5c7a7fd491ec63acfd0facdd9",
+      "origin": "Sapling inputs with internal Ironwood output",
+      "producer": "nine"
+    }
+  ]
+}
