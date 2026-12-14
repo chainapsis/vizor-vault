@@ -1,5 +1,19 @@
 #!/usr/bin/env python3
-"""Required-check execution evidence, independent of baseline equivalence."""
+"""Required-check execution evidence, independent of baseline equivalence.
+
+verify.sh retains its original lane exit and writes report.json/report.md under
+artifacts/required-checks/. Set VAULT_REQUIRED_CHECK_BASE to an exact review base.
+For separately scheduled lanes, initialize one run with --lane all, then pass
+that directory as VAULT_REQUIRED_CHECK_RUN to each existing verify.sh invocation.
+Run `finish` to validate completeness (nonzero for FAILED or required NOT_RUN).
+
+`collect` imports explicitly attributed historical artifacts into a new baseline
+bundle; it never executes a platform gate. Preserve the original receipt via
+--provenance, label full versus selected scope honestly, and supply actual and
+requested source SHAs. Set VAULT_REQUIRED_CHECK_BASELINE to this bundle to compare
+individual framework outcomes. Missing or mismatched baseline evidence stays
+NOT_RUN. Baseline equivalence never changes the original execution exit/status.
+"""
 
 from datetime import datetime, timezone
 import argparse
@@ -147,7 +161,7 @@ def check_coverage(outcomes, anchors):
             failed.append(anchor)
         elif not found or any(row["status"] != "PASSED" for row in found):
             missing.append(anchor)
-    if not outcomes and not anchors:
+    if not anchors and not any(row["status"] in ("PASSED", "FAILED") for row in outcomes):
         missing.append("nonempty_test_selection")
     return {"status": "FAILED" if failed else "NOT_RUN" if missing else "PASSED",
             "missing": missing, "failed": failed}
@@ -244,10 +258,10 @@ def initialize(root, directory, base, lane):
         raise ValueError("run directory must be new: " + str(directory))
     registry = load_registry(root)
     base_sha = git(root, "rev-parse", "--verify", base + "^{commit}").decode().strip()
-    try:
+    if git(root, "ls-tree", "--name-only", base_sha, "--", "scripts/required-checks.json").strip():
         old = json.loads(git(root, "show", base_sha + ":scripts/required-checks.json"))
         validate_registry(old)
-    except subprocess.CalledProcessError:
+    else:
         old = {"schema": 1, "checks": [], "contracts": {}}
     changed = set(os.fsdecode(name) for name in git(root, "diff", "--name-only", "-z", base_sha, "--").split(b"\0") if name)
     changed.update(os.fsdecode(name) for name in git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0") if name)
@@ -341,13 +355,17 @@ def run_registered(root, directory, check_id, argv, cwd):
 
 def parse_flutter(path):
     suites, tests, finished, errors = {}, {}, {}, defaultdict(list)
-    terminal, gaps = False, []
+    terminal, started, gaps = False, False, []
     for line in path.read_text().splitlines():
         event = json.loads(line)
         kind = event["type"]
         if terminal:
             raise ValueError("Flutter event after terminal done")
-        if kind == "suite":
+        if kind == "start":
+            if started:
+                raise ValueError("duplicate Flutter start")
+            started = True
+        elif kind == "suite":
             suite = event["suite"]
             if suite["id"] in suites:
                 raise ValueError("duplicate Flutter suite ID")
@@ -396,6 +414,8 @@ def parse_flutter(path):
                          "hidden": bool(done and done.get("hidden"))})
     if not terminal:
         gaps.append("missing_terminal_done")
+    if not started:
+        gaps.append("missing_start")
     if not outcomes:
         gaps.append("zero_tests")
     return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps}
@@ -631,7 +651,8 @@ def collect_external(root, check_id, artifact, provenance, source, requested_sou
     else:
         raise ValueError("external import requires per-test framework evidence")
     item = {"sourceSha": actual, "sourceTree": actual_tree, "requestedSha": requested,
-            "treeEquivalent": actual != requested, "format": kind, "variant": variant_for(check_id, kind),
+            "treeEquivalent": True, "aliasedSource": actual != requested,
+            "format": kind, "variant": variant_for(check_id, kind),
             "scope": scope, "exitCode": exit_code, "attribution": "caller_supplied_original_receipt",
             "inputs": {str(path): digest(path) for path in paths}, "result": result}
     bundle = json.loads(output.read_text()) if output.exists() else {"schema": 1, "checks": {}}

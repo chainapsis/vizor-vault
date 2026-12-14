@@ -112,6 +112,7 @@ class ExecutionReceipts(unittest.TestCase):
         for outcomes in ([], [{"id": "suite/required", "status": "SKIPPED"}]):
             result = checks.check_coverage(outcomes, ["suite/required"])
             self.assertEqual(result["status"], "NOT_RUN")
+        self.assertEqual(checks.check_coverage([{"id": "exporter", "status": "SKIPPED"}], [])["status"], "NOT_RUN")
 
     def test_required_assertion_failure_is_failed(self):
         result = checks.check_coverage([{"id": "suite/required", "status": "FAILED"}], ["suite/required"])
