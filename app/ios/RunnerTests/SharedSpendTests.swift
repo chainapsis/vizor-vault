@@ -2627,10 +2627,26 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testReplayCancellationJoinsMetadataAndScanDrainInEitherOrder() {
+    for failure: PrecommitFailure in [.replayMetadataFirst, .replayDrainFirst,
+                                      .replayFailureFirst, .replayDrainBeforeFailure] {
+      assertPrecommitFailureRetainsPredecessor(replacement: true, failure: failure)
+    }
+  }
+
+  func testFailedPreparedAbortSettlesRepeatedCancelAndTerminateWithStorage() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .failedAbort)
+  }
+
+  func testDefinitiveCommitErrorCannotPublishAContradictoryCommittedState() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .definitiveCommitError)
+  }
+
   private enum PrecommitFailure {
     case decode, reviewAlias, ownerAlias, receiptCleanup, readCancellation, commitCancellation,
       background, expiredCommit, abortBeforeRead, preparedReceipt, wrongReceipt, pendingTerminate,
-      malformedPrepare, deliveredThenApproved
+      malformedPrepare, deliveredThenApproved, replayMetadataFirst, replayDrainFirst,
+      replayFailureFirst, replayDrainBeforeFailure, failedAbort, definitiveCommitError
   }
 
   // Observe the existing private owners without adding a production fault switch.
@@ -2670,6 +2686,10 @@ final class SharedSpendTests: XCTestCase {
       var heldAbort: (() -> Void)?
       var heldFinish: ((IOSSigningRoundFinishOutcome) -> Void)?
       var terminalCancels: [VaultNativeToken] = []
+      var metadataCompletion: ((Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void)?
+      var scanDrain: ((UInt32) -> Void)?
+      let replay = [PrecommitFailure.replayMetadataFirst, .replayDrainFirst,
+                    .replayFailureFirst, .replayDrainBeforeFailure].contains(failure)
       let response = self.roundReplay(70).response
       let coordinator = IOSSigningRoundCoordinator(
         workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
@@ -2690,10 +2710,12 @@ final class SharedSpendTests: XCTestCase {
           XCTAssertEqual(withUnsafeBytes(of: actual) { Array($0) },
                          withUnsafeBytes(of: response) { Array($0) })
           redisplays += 1
+          if replay && redisplays == 2 { metadataCompletion = done; return }
           done(.success(self.roundFrames(roundIndex: 0)))
         },
         frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
         cancelIntake: { cancelledIntakes.append($0); return 0 },
+        drainIntake: { _, _, done in scanDrain = done },
         concealRequest: { _ in XCTFail("No approval/review retirement before commit"); return 0 },
         terminalCancel: { terminalCancels.append($0); return 0 },
         clearCamera: { _ in },
@@ -2709,6 +2731,10 @@ final class SharedSpendTests: XCTestCase {
               prepared.terminal_cancel = old.terminal_cancel; prepared.response = old.response
               withUnsafeMutableBytes(of: &prepared.review_binding) { $0.initializeMemory(as: UInt8.self, repeating: 7) }
               prepared.review_bytes = 1
+              if old.outcome == 2 {
+                prepared.review_binding = VaultRoundPreparedResult().review_binding
+                prepared.review_bytes = 0
+              }
               if failure == .malformedPrepare, IOSSharedSpendBytes.sameToken(old.review, self.roundReviewed(22).review) {
                 prepared.candidate = VaultNativeToken()
               }
@@ -2728,6 +2754,10 @@ final class SharedSpendTests: XCTestCase {
             receipt.request_retire = self.token(seed &+ 1)
             receipt.terminal_cancel = self.token(seed &+ 2)
             committedReceipt = receipt
+            if commits == 2 && failure == .definitiveCommitError {
+              var refused = VaultRoundCommitResult(); refused.status = 6
+              done(refused); return
+            }
             if commits == 2 && failure == .commitCancellation { heldCommit = { done(receipt) } }
             else if commits == 2 && (failure == .receiptCleanup || failure == .wrongReceipt) { done(VaultRoundCommitResult()) }
             else { done(receipt) }
@@ -2744,6 +2774,7 @@ final class SharedSpendTests: XCTestCase {
           abort: { candidate, _, done in
             abortedCandidates.append(candidate)
             var result = VaultRoundAbortResult(); result.status = 0; result.retained = commits == 2 ? 0 : 1
+            if failure == .failedAbort { result.status = 9; result.retained = 0 }
             if failure == .readCancellation || failure == .abortBeforeRead || failure == .commitCancellation ||
                 failure == .background || failure == .pendingTerminate {
               heldAbort = { done(result) }
@@ -2756,6 +2787,7 @@ final class SharedSpendTests: XCTestCase {
       )
       defer {
         acknowledgement = nil; readCompletion = nil; heldCommit = nil; heldAbort = nil
+        metadataCompletion = nil; scanDrain = nil
         coordinator.interrupt()
         heldFinish?(.failure(.cancelled)); heldFinish = nil
       }
@@ -2789,10 +2821,44 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(coordinator.cameraStopped(handle: second.handle, result: self.roundHidden(21), completeCamera: { true }))
       var rejected: IOSVaultFailure?
       var candidateReply: [String: Any]?
+      var hiddenReplies = 0
       coordinator.acknowledgeHidden(id: id, handle: second.handle) {
+        hiddenReplies += 1
         rejected = $0.failure; candidateReply = try? $0.get()
       }
-      acknowledgement?(self.roundReviewed(22, outcome: replacement ? 3 : 1))
+      acknowledgement?(replay ? self.roundReplay(70) : self.roundReviewed(22, outcome: replacement ? 3 : 1))
+      if replay {
+        XCTAssertNotNil(metadataCompletion)
+        var cancels = 0
+        var cancelled: [String: Any]?
+        coordinator.cancelScan(id: id, handle: second.handle) {
+          cancels += 1; cancelled = try? $0.get()
+        }
+        XCTAssertNotNil(scanDrain)
+        let drainFirst = failure == .replayDrainFirst || failure == .replayDrainBeforeFailure
+        if drainFirst {
+          scanDrain?(0); scanDrain = nil
+          XCTAssertEqual(cancels, 0, "Scan drain must still join the metadata callback")
+          XCTAssertEqual(hiddenReplies, 0)
+        }
+        let metadata = self.roundFrames(roundIndex: 0)
+        let succeeds = failure == .replayMetadataFirst || failure == .replayDrainFirst
+        metadataCompletion?(succeeds ? .success(metadata) : .failure(.cancelled))
+        metadataCompletion = nil
+        if !drainFirst {
+          XCTAssertEqual(cancels, 0); XCTAssertEqual(hiddenReplies, 0)
+          scanDrain?(0); scanDrain = nil
+        }
+        XCTAssertEqual(hiddenReplies, 1); XCTAssertEqual(rejected, .cancelled)
+        XCTAssertEqual(cancels, 1); XCTAssertEqual(cancelled?["status"] as? String, "revoked")
+        XCTAssertEqual(cancelled?["retained"] as? Bool, true)
+        XCTAssertNil(candidateReply); XCTAssertTrue(coordinator.hasOwner)
+        XCTAssertTrue(owner.isCurrent); XCTAssertTrue(coordinator.canStart(id: id))
+        XCTAssertTrue(terminalCancels.isEmpty); XCTAssertEqual(commits, 1)
+        XCTAssertFalse(coordinator.hasCleanupFault)
+        if succeeds { XCTAssertTrue(metadata.isClosed) }
+        return
+      }
       XCTAssertEqual(reads, failure == .malformedPrepare ? 1 : 2)
       if failure != .malformedPrepare { XCTAssertNil(rejected) }
       // A successful hidden ACK alone must not transfer the predecessor's terminal capability.
@@ -2827,7 +2893,7 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertNil(terminalReply)
       }
       if failure == .expiredCommit { clock = 220 }
-      if failure == .decode {
+      if failure == .decode || failure == .failedAbort {
         let bytes = Array("{".utf8)
         let invalid = bytes.withUnsafeBufferPointer {
           IOSSigningRoundReview(bytes: $0, binding: [UInt8](repeating: 7, count: 32))
@@ -2843,6 +2909,25 @@ final class SharedSpendTests: XCTestCase {
           roundIndex: replacement ? 0 : 1
         )))
         if let failAliasAt { XCTAssertEqual(alias, failAliasAt) }
+      }
+
+      if failure == .failedAbort {
+        XCTAssertEqual(rejected, .storage); XCTAssertTrue(coordinator.hasCleanupFault)
+        var repeated: IOSVaultFailure?
+        var terminal: IOSVaultFailure?
+        coordinator.cancelScan(id: id, handle: second.handle) { repeated = $0.failure }
+        coordinator.terminate(id: id) { terminal = $0.failure }
+        XCTAssertEqual(repeated, .storage, "A failed cleanup cannot leave a new cancel callback pending")
+        XCTAssertEqual(terminal, .storage, "A failed cleanup cannot leave terminal cleanup pending")
+        XCTAssertEqual(abortedCandidates.count, 1); XCTAssertFalse(owner.isCurrent)
+        return
+      }
+      if failure == .definitiveCommitError {
+        XCTAssertNil(candidateReply); XCTAssertEqual(rejected, .cancelled)
+        XCTAssertEqual(queries, 0, "Canonical rejection must not become a successful receipt query")
+        XCTAssertEqual(abortedCandidates.count, 1)
+        XCTAssertFalse(coordinator.hasOwner); XCTAssertFalse(coordinator.hasCleanupFault)
+        return
       }
 
       if failure == .receiptCleanup {

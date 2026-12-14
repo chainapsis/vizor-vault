@@ -3794,8 +3794,17 @@ final class VaultTests: XCTestCase {
     try assertActualPreparedDecodeRollback(replacement: true, rejectAliasOffset: 2)
   }
 
+  func testPreparedCommitRefusesTransientCoverBeforeWorkerEntryWithoutConsumingPredecessor() throws {
+    try assertActualPreparedDecodeRollback(replacement: true, coverBeforeCommit: true)
+  }
+
+  func testPreparedCommitReceiptUnderTransientCoverClosesTheCommittedOwner() throws {
+    try assertActualPreparedDecodeRollback(replacement: true, coverAfterCommit: true)
+  }
+
   private func assertActualPreparedDecodeRollback(
-    replacement: Bool, retireBeforeRead: Bool = false, rejectAliasOffset: Int? = nil
+    replacement: Bool, retireBeforeRead: Bool = false, rejectAliasOffset: Int? = nil,
+    coverBeforeCommit: Bool = false, coverAfterCommit: Bool = false
   ) throws {
     let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "prepared-round-frames", withExtension: "json"))
     let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
@@ -3806,9 +3815,10 @@ final class VaultTests: XCTestCase {
     let (vault, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions, admission: admission, storageGate: gate)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
-      testVault: vault, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     onMain { vault.didBecomeActive() }
+    let workEffects = IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }
+    var bridge: NativeBridge!
+    var covered = false
     let root = try gate.reserveOwner()
     var aliases = 0, finishes = 0, commits = 0, aborts = 0
     var rejectAliasAt: Int?
@@ -3817,7 +3827,7 @@ final class VaultTests: XCTestCase {
     var candidate: VaultNativeToken?
     var terminal: VaultNativeToken?
     var rounds: IOSSigningRoundCoordinator!
-    let nativeHandoff = onMainValue { bridge.testPreparedSigningRoundHandoff }
+    var nativeHandoff: IOSSigningRoundCoordinator.PreparedHandoff!
     sessions.preparedRoundReviewOverride = { token in
       let result = vault_round_prepared_review(token)
       if corruptCopy {
@@ -3827,7 +3837,9 @@ final class VaultTests: XCTestCase {
         if retireBeforeRead {
           self.onMain { rounds.interrupt() }
           XCTAssertEqual(vault_round_terminal_cancel(terminal!), 0)
-        } else if rejectAliasOffset == nil { result.review_json.data?[0] = 0xff }
+        } else if rejectAliasOffset == nil && !coverBeforeCommit && !coverAfterCommit {
+          result.review_json.data?[0] = 0xff
+        }
       }
       return result
     }
@@ -3835,22 +3847,37 @@ final class VaultTests: XCTestCase {
       prepare: { token, done in nativeHandoff.prepare(token) { value in
         if corruptCopy { candidate = value.candidate }
         done(value)
-      } }, review: nativeHandoff.review,
+      } }, review: { value, deadline, owner, done in nativeHandoff.review(value, deadline, owner, done) },
       commit: { token, binding, deadline, owner, done in
-        commits += 1; nativeHandoff.commit(token, binding, deadline, owner) { receipt in
+        commits += 1
+        let release = DispatchSemaphore(value: 0)
+        if commits == 2 && coverBeforeCommit {
+          bridge.testEnqueueRustWork { XCTAssertEqual(release.wait(timeout: .now() + 8), .success) }
+        }
+        nativeHandoff.commit(token, binding, deadline, owner) { receipt in
           if commits == 1 { terminal = receipt.terminal_cancel }
+          if commits == 2 && coverAfterCommit {
+            covered = true; bridge.willResignActive()
+          }
+          if commits == 2 && coverBeforeCommit {
+            XCTAssertEqual(receipt.status, 6, "The inactive worker must refuse before entering Rust commit")
+            XCTAssertEqual(vault_round_prepared_state(token).state, 1)
+          }
           done(receipt)
         }
-      }, state: nativeHandoff.state,
+        if commits == 2 && coverBeforeCommit {
+          covered = true; bridge.willResignActive(); release.signal()
+        }
+      }, state: { token, deadline, done in nativeHandoff.state(token, deadline, done) },
       abort: { token, deadline, done in
         aborts += 1
         XCTAssertTrue(candidate.map { IOSSharedSpendBytes.sameToken($0, token) } == true)
         nativeHandoff.abort(token, deadline, done)
-      }, retire: nativeHandoff.retire)
+      }, retire: { token, previous, deadline, done in nativeHandoff.retire(token, previous, deadline, done) })
     onMain {
       rounds = IOSSigningRoundCoordinator(
-        workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
-        foreground: { true },
+        workEffects: workEffects, retireRoot: { _ in },
+        foreground: { !covered },
         acknowledge: { _, _ in XCTFail("Use prepared hidden acknowledgement") },
         review: { _, _, _, _ in XCTFail("Use the read-only candidate snapshot") },
         finish: { token, binding, detail, owner, diagnostics, admitted, done in
@@ -3877,6 +3904,11 @@ final class VaultTests: XCTestCase {
           return aliases == rejectAliasAt ? nil : String(format: "%064llx", UInt64(aliases))
         },
         event: { _ in }, preparedHandoff: handoff)
+      bridge = NativeBridge(testPrivateWorkEffects: workEffects,
+        testVault: vault, admission: admission, testPresentationSafe: { true },
+        testSigningRounds: rounds, testMultiWallet: store)
+      nativeHandoff = bridge.testPreparedSigningRoundHandoff
+      bridge.didBecomeActive()
     }
     defer {
       onMain {
@@ -3885,6 +3917,7 @@ final class VaultTests: XCTestCase {
       }
       awaitCleanup(vault)
       withExtendedLifetime(bridge) {}
+      onMain { nativeHandoff = nil; bridge = nil; rounds = nil }
     }
     let id = String(repeating: "a", count: 64)
     func scan(_ name: String) throws -> String {
@@ -3937,10 +3970,11 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual($0.failure, rejectAliasOffset == nil ? .cancelled : .native); rejected.fulfill()
     } }
     wait(for: [rejected], timeout: 15)
-    XCTAssertEqual(commits, 1); XCTAssertEqual(aborts, 1); XCTAssertEqual(finishes, 1)
+    XCTAssertEqual(commits, coverBeforeCommit || coverAfterCommit ? 2 : 1)
+    XCTAssertEqual(aborts, 1); XCTAssertEqual(finishes, 1)
     XCTAssertEqual(sessions.preparedRoundReviews, 2); XCTAssertEqual(sessions.roundReviews, 0)
     XCTAssertEqual(keychain.protectedQueryFlags.count, reads)
-    if retireBeforeRead {
+    if retireBeforeRead || coverAfterCommit {
       onMain {
         XCTAssertFalse(rounds.hasOwner)
         XCTAssertFalse(root.isCurrent)
@@ -3964,6 +3998,7 @@ final class VaultTests: XCTestCase {
     } else { XCTFail("Original response metadata was lost") }
     vault_mobile_free(actual.metadata_json)
     let redisplayed = expectation(description: "same response redisplayed through iOS")
+    if coverBeforeCommit { onMain { covered = false; bridge.didBecomeActive() } }
     onMain { rounds.redisplayResponse(id: id) {
       XCTAssertEqual((try? $0.get())?["id"] as? String, id)
       redisplayed.fulfill()
