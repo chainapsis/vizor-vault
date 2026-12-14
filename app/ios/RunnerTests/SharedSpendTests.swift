@@ -2708,12 +2708,13 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(redisplayCalls, 5)
       XCTAssertEqual(redisplayDeadlines, [220, 220, 220, 220, 220])
       XCTAssertFalse(coordinator.hasCleanupFault)
-      XCTAssertEqual(events.compactMap {
-        ($0["result"] as? [String: Any])?["nativeStatus"] as? UInt32
-      }, [13, 20, 21])
-      XCTAssertEqual(events.compactMap {
-        ($0["result"] as? [String: Any])?["code"] as? String
-      }, ["native"])
+      let errors = events.filter { $0["phase"] as? String == "error" }.map {
+        $0["result"] as? NSDictionary ?? NSDictionary()
+      }
+      XCTAssertEqual(errors, [
+        ["nativeStatus": UInt32(13)], ["nativeStatus": UInt32(20)],
+        ["nativeStatus": UInt32(21)], ["code": "native"],
+      ] as [NSDictionary])
     }
   }
 
