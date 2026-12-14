@@ -355,6 +355,7 @@ open class MainActivity : FlutterActivity() {
     }
     // This is a native worker resource, not selected-session authority.
     private var sessionLockTask: SessionSelection.Lease? = null
+    private var lifecycleFenceAfterTaskPending = false
     // Scheduling only: retain one foreground request behind the current executor.
     private var lifecycleLockForegroundRetryPending = false
     // Exact executor reply fan-out only; Rust still owns admission and success.
@@ -400,16 +401,28 @@ open class MainActivity : FlutterActivity() {
 
     private fun shutdownLifecycleLockOwner() {
         lifecycleLockForegroundRetryPending = false
+        lifecycleFenceAfterTaskPending = false
         sessionLockTask?.let(sessionSelection::abandon)
         sessionLockTask = null
         probeExecutor.shutdownNow()
+    }
+
+    private fun settleSessionLockTask(lease: SessionSelection.Lease): Boolean {
+        if (sessionLockTask?.id != lease.id) return false
+        sessionLockTask = null
+        if (lifecycleFenceAfterTaskPending) {
+            lifecycleFenceAfterTaskPending = false
+            accountHandler.post {
+                if (!probeExecutor.isShutdown && sessionSelection.isDraining()) lockWalletForLifecycle()
+            }
+        }
+        return true
     }
 
     /** One scheduled executor drives exact Rust steps. Deadline and completion
      * are Rust facts; no guard or native authority flag survives between polls. */
     private fun driveSessionLock(
         lease: SessionSelection.Lease,
-        synchronousFirst: Boolean,
         completion: (SessionTransitionResult) -> Unit,
     ) {
         sessionLockReply?.takeIf { it.first == lease.id }?.let { completion(it.second); return }
@@ -423,19 +436,17 @@ open class MainActivity : FlutterActivity() {
                 callbacks.forEach { runCatching { it(result) } }
             }
         }
-        val first = if (synchronousFirst) sessionSelection.step(lease) else null
-        if (first != null && first.status != 4) { terminal(first); return }
         try {
             probeExecutor.execute {
-                val result = runCatching {
-                    var next = first ?: sessionSelection.step(lease)
+                try {
+                    var next = sessionSelection.step(lease, ::terminal)
                     while (next.status == 4) {
                         sessionSelection.pause(10)
-                        next = sessionSelection.step(lease)
+                        next = sessionSelection.step(lease, ::terminal)
                     }
-                    next
-                }.getOrDefault(SessionTransitionResult.unavailable())
-                terminal(result)
+                } catch (_: Exception) {
+                    terminal(SessionTransitionResult.unavailable())
+                }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             terminal(SessionTransitionResult.unavailable())
@@ -445,17 +456,25 @@ open class MainActivity : FlutterActivity() {
     private fun lockWalletForLifecycle() {
         requestKeepAwake.revokeAll()
         qrPresentation.revokeAll()
+        // Native completion may precede its main-thread terminal callback.
+        // Join that still-owned task instead of claiming a second Lock in the gap.
         if (sessionSelection.requiresExplicitLockRetry()) return
+        sessionLockTask?.let { task ->
+            // A completed Rust receipt can still be joining native cleanup.
+            // Preserve a distinct new fence until that exact task settles.
+            if (sessionLockReply?.let { it.first == task.id && it.second.status == 0 } == true &&
+                sessionSelection.isDraining()) lifecycleFenceAfterTaskPending = true
+            return
+        }
         val lease = try { sessionSelection.begin() } catch (_: Exception) {
             runOnUiThread(::showWalletLockFailureGuidance); return
         } ?: return
         sessionLockTask = lease
         lifecycleLockForegroundRetryPending = false
         runOnUiThread { privateWorkEffects.applyRetirements(); publishSessionRetirement() }
-        driveSessionLock(lease, synchronousFirst = true) { result ->
+        driveSessionLock(lease) { result ->
             runOnUiThread {
-                if (sessionLockTask?.id != lease.id) return@runOnUiThread
-                sessionLockTask = null
+                if (!settleSessionLockTask(lease)) return@runOnUiThread
                 if (result.status == 0) {
                     if (sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                 } else if (result.status != 15) {
@@ -486,17 +505,16 @@ open class MainActivity : FlutterActivity() {
 
     /** Explicit Lock joins Rust's executor and each exact native cleanup receipt. */
     private fun lockWalletExplicitly(result: MethodChannel.Result, publicFramePainted: Boolean = false) {
-        sessionSelection.requireExplicitLockRetry()
-        lifecycleLockForegroundRetryPending = false
         // A completed Rust receipt can outlive its native cleanup. Newly admitted
         // work needs a new Rust fence rather than joining that earlier receipt.
-        val lease = try { sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork } ?: sessionSelection.beginExplicit() } catch (_: Exception) {
+        val lease = try { sessionSelection.beginExplicit(sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork }) } catch (_: Exception) {
             privateWorkEffects.applyRetirements()
             result.error("vault_storage", "Wallet lock did not complete.", null); return
         }
         if (lease == null) {
             result.error("vault_busy", "Wallet lock is unavailable now.", null); return
         }
+        lifecycleLockForegroundRetryPending = false
         sessionLockTask = lease
         val skipPlate = publicFramePainted && isForeground && !appPrivacyCover.held && !privateWorkEffects.hasWork
         if (!skipPlate) appPrivacyCover.selectionTransition(selectionRetired = true)
@@ -518,7 +536,7 @@ open class MainActivity : FlutterActivity() {
             replied = true
             deadline?.let(accountHandler::removeCallbacks)
             val replaced = sessionLockTask != null && sessionLockTask?.id != lease.id
-            if (sessionLockTask?.id == lease.id) sessionLockTask = null
+            settleSessionLockTask(lease)
             if (replaced || closed.status == 15 ||
                 closed.status == 0 && !sessionSelection.current(lease)) {
                 result.error("vault_inactive", "Wallet lock was interrupted.", null); return
@@ -540,7 +558,7 @@ open class MainActivity : FlutterActivity() {
                 expire?.invoke()
                 if (!replied) {
                     replied = true
-                    if (sessionLockTask?.id == lease.id) sessionLockTask = null
+                    settleSessionLockTask(lease)
                     sessionSelection.failed(lease)
                     showWalletLockFailureGuidance()
                     result.error(if (cleanup == true && !custodyFault) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
@@ -548,7 +566,7 @@ open class MainActivity : FlutterActivity() {
             }
         }
         if (!replied) accountHandler.postDelayed(checkNotNull(deadline), 120_000)
-        driveSessionLock(lease, synchronousFirst = false) { closed -> receipt = closed; finish() }
+        driveSessionLock(lease) { closed -> receipt = closed; finish() }
     }
 
     private fun screenIsInteractive(): Boolean =
@@ -2159,9 +2177,9 @@ open class MainActivity : FlutterActivity() {
         ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffReceiverRegistered = true
-        autoLockOwner = AndroidAutoLock.process(this, sessionSelection::fence).also { owner ->
+        autoLockOwner = AndroidAutoLock.process(this, sessionSelection).also { owner ->
             owner.attach(this) {
-                // A resume may already have drained this request synchronously.
+                // A foreground retry may already have drained this exact fence.
                 if (sessionSelection.isDraining()) lockWalletForLifecycle()
                 walletFlow?.close()
             }
@@ -2811,8 +2829,6 @@ open class MainActivity : FlutterActivity() {
                         else if (!isForeground)
                             result.error("vault_busy", "Wallet lock is unavailable now.", null)
                         else if (!registeredLockResources()) {
-                            sessionSelection.requireExplicitLockRetry()
-                            lifecycleLockForegroundRetryPending = false
                             val fault = custodyFault
                             result.error(if (fault) "vault_storage" else "vault_busy",
                                 if (fault) "Wallet lock did not complete." else "Wallet lock is unavailable now.", null)
@@ -3236,7 +3252,7 @@ open class MainActivity : FlutterActivity() {
             unregisterReceiver(screenOffReceiver)
             screenOffReceiverRegistered = false
         }
-        if (autoLockOwner?.detach(this) != false) lockWalletForLifecycle()
+        if (autoLockOwner == null) lockWalletForLifecycle() else autoLockOwner?.detach(this)
         autoLockOwner = null
         walletFlow?.close()
         qrPresentation.revokeAll()
