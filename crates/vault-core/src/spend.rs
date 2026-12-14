@@ -2355,6 +2355,22 @@ mod tests {
             "spend-review-hash",
             review.review_hash().as_bytes(),
         );
+        let frozen = include_bytes!("../../../fixtures/wire-binding-vectors/spend-review-cbor.bin");
+        assert_eq!(
+            Sha256::digest(frozen).as_slice(),
+            include_bytes!("../../../fixtures/wire-binding-vectors/spend-review-cbor-sha256.bin")
+        );
+        let domain = vault_protocol::hash_domains::SPEND_REVIEW;
+        assert_eq!(domain.last(), Some(&0));
+        assert_eq!(domain.iter().filter(|&&b| b == 0).count(), 1);
+        assert_eq!(
+            Sha256::new()
+                .chain_update(domain)
+                .chain_update(&encoded)
+                .finalize()
+                .as_slice(),
+            review.review_hash().as_bytes()
+        );
         let mut enriched = review.review().clone();
         let input = enriched
             .inputs
