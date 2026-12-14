@@ -137,6 +137,43 @@ fn pq_payment_sixteen_from_narrow_request_through_wide_response() {
 }
 
 #[test]
+fn shared_and_distinct_parent_counts_do_not_determine_pq_reply_size() {
+    let _policy = measure();
+    let parents: Vec<_> = (0..16).map(|i| vec![i; 1024]).collect();
+    let slices: Vec<_> = parents.iter().map(Vec::as_slice).collect();
+    for n in 1..=16 {
+        for count in 1..=n {
+            let request = payment(&slices[..count]).unwrap();
+            let body = request.encode().unwrap();
+            // Five map fields, one-byte array header and three-byte string lengths.
+            assert_eq!(body.len(), 8271 + count * 1027);
+            let decoded = PqTransparentRequest::decode(&body).unwrap();
+            assert!(decoded == request);
+            for width in [300, 600] {
+                let tx = UrFragmentEncoder::for_pq_transparent_request(&decoded, width).unwrap();
+                assert_eq!(tx.fragment_count(), body.len().div_ceil(width));
+            }
+            let signatures = (0..n)
+                .map(|i| PqInputSignature::new(i as u32, &[0; PQ_SIGNATURE_BYTES]).unwrap())
+                .collect();
+            let reply = PqTransparentResponse::new(&decoded, signatures).unwrap();
+            let bytes = reply.encode().unwrap();
+            assert_eq!(bytes.len(), 73 + n * 7817);
+            let returned = PqTransparentResponse::decode(&bytes).unwrap();
+            assert!(returned == reply);
+            returned.verify_binding(&request).unwrap();
+            let other = payment(&slices[..if count == 1 { 2 } else { 1 }]).unwrap();
+            assert_eq!(
+                returned.verify_binding(&other),
+                Err(Error::RequestBindingMismatch)
+            );
+            let tx = UrFragmentEncoder::for_pq_transparent_response(&returned, 600).unwrap();
+            assert_eq!(tx.fragment_count(), bytes.len().div_ceil(600));
+        }
+    }
+}
+
+#[test]
 fn exact_parent_envelopes_and_one_byte_overflow() {
     let _policy = measure();
     for (size, limit, piece, count) in [(68481, 76800, 300, 256), (122753, 131072, 600, 219)] {

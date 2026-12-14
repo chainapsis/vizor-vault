@@ -88,6 +88,36 @@ fn playback<T: PartialEq>(
 }
 
 #[test]
+fn switching_density_preserves_attempts_and_deadline() {
+    let _policy = measure();
+    let reply = response(97, 0).unwrap();
+    let frame = |piece| {
+        let tx = UrFragmentEncoder::for_signing_round_response(&reply, piece).unwrap();
+        Zeroizing::new(tx.fragment_with_sequence(1).unwrap())
+    };
+    let primary = frame(600);
+    let coarse = frame(200);
+    let mut rx = signing_round::SigningRoundResponseReassembler::new();
+    // Repeated callbacks at the same timestamp isolate the attempt cap.
+    // Revisiting the original geometry must not grant another scan budget.
+    for i in 0..1024 {
+        let part = if i == 512 { &coarse } else { &primary };
+        rx.receive(part, Duration::ZERO).unwrap();
+    }
+    assert!(matches!(
+        rx.receive(&coarse, Duration::ZERO),
+        Err(Error::IngestAttemptLimit)
+    ));
+    rx.receive(&primary, Duration::ZERO).unwrap();
+    rx.receive(&coarse, SESSION_TIMEOUT - Duration::from_millis(1))
+        .unwrap();
+    assert!(matches!(
+        rx.receive(&primary, SESSION_TIMEOUT),
+        Err(Error::SessionTimedOut)
+    ));
+}
+
+#[test]
 fn ordinary_playback_at_both_request_limits_and_response_limit() {
     let _policy = measure();
     for (piece, sizes) in [(300, [38285, 38286]), (600, [65535, 65308])] {
