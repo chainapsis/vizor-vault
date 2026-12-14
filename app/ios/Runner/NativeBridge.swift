@@ -404,7 +404,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testPrivacyPeerAttached: Bool { credentialChannel?.peerAttached == true }
   var testScreenshotBlocked: (() -> Void)?
   func testEnqueueRustWork(_ work: @escaping () -> Void) { rustQueue.async(execute: work) }
-  var testBackgroundLockIsInFlight: Bool { sessionLifecycleFenceQueued || sessionLockTask != nil || sessionLockInFlight }
+  var testBackgroundLockIsInFlight: Bool { sessionLockTask != nil || sessionLockInFlight }
+  var testBackgroundLockWorkersDrained: Bool { !sessionLifecycleFenceQueued && !testBackgroundLockIsInFlight }
   #endif
   private lazy var selectedAuthorizationPresenter = IOSSelectedWalletAuthorizationPresenter(
     host: self, store: multiWallet, worker: rustQueue)

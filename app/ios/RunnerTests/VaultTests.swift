@@ -712,8 +712,8 @@ private final class VaultTestClock {
 final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   private static let bridges = NSHashTable<NativeBridge>.weakObjects()
   static var backgroundWorkersDrained: Bool {
-    !NativeBridge.shared.testBackgroundLockIsInFlight &&
-      bridges.allObjects.allSatisfy { !$0.testBackgroundLockIsInFlight }
+    NativeBridge.shared.testBackgroundLockWorkersDrained &&
+      bridges.allObjects.allSatisfy { $0.testBackgroundLockWorkersDrained }
   }
   private static let roots = NSMapTable<UIViewController, NativeBridgeTestMessenger>(
     keyOptions: .weakMemory, valueOptions: .weakMemory)
@@ -4848,7 +4848,7 @@ final class VaultTests: XCTestCase {
     let allLocksFinished = expectation(for: NSPredicate { _, _ in
       self.onMainValue { !bridge.testMultiWalletBackgroundLockIsPending &&
         !shared.testMultiWalletBackgroundLockIsPending &&
-        !bridge.testBackgroundLockIsInFlight && !shared.testBackgroundLockIsInFlight }
+        bridge.testBackgroundLockWorkersDrained && shared.testBackgroundLockWorkersDrained }
     }, evaluatedWith: nil)
     wait(for: [allLocksFinished], timeout: 8)
     observationLock.lock()
