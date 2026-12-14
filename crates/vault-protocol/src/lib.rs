@@ -20,6 +20,8 @@ mod resource_policy;
 mod sapling_proof_key;
 mod sensitive;
 pub mod signing_round;
+#[cfg(test)]
+mod signing_capacity_tests;
 pub use sapling_proof_key::{SaplingProofKeyScope, ScopedSaplingProofKey};
 mod wire;
 pub use wire::{
