@@ -106,6 +106,215 @@ impl Mutation {
     }
 }
 
+// Exact field-order counterexamples to Serde's positional struct input. Each
+// array keeps every value unchanged; only the required JSON object shape changes.
+fn matching_closed_record_sequences(value: &Value) -> Vec<Mutation> {
+    const ORDERS: &[&[&str]] = &[
+        &["kind"],
+        &[
+            "pool",
+            "action_index",
+            "value_zat",
+            "nullifier",
+            "randomized_key",
+            "authorization",
+            "address_source",
+        ],
+        &[
+            "pool",
+            "action_index",
+            "role",
+            "address_kind",
+            "receiver_kind",
+            "address",
+            "receiver_hex",
+            "amount_zat",
+            "memo_hex",
+            "memo_kind",
+        ],
+        &["pool", "count"],
+        &["pool", "input_zat", "output_zat", "net_zat"],
+        &["pool", "action_index"],
+        &["pool", "actions"],
+        &[
+            "signer_pczt_bytes",
+            "total_actions",
+            "required_signatures",
+            "review_cbor_bytes",
+        ],
+        &[
+            "action_index",
+            "prevout_txid",
+            "prevout_index",
+            "value_zat",
+            "pubkey",
+            "scope",
+            "child_index",
+            "sighash_type",
+            "sighash",
+        ],
+        &[
+            "schema_version",
+            "request_id",
+            "request_digest",
+            "review_hash",
+            "network",
+            "account_commitment",
+            "transaction_version",
+            "consensus_branch_id",
+            "expiry_height",
+            "scope",
+            "effect_hash",
+            "shielded_sighash",
+            "inputs",
+            "transparent_inputs",
+            "outputs",
+            "opaque_zero_outputs",
+            "pool_balances",
+            "fee_zat",
+            "conventional_fee_zat",
+            "fee_overpay_zat",
+            "fee_above_standard",
+            "change_index_unusual",
+            "external_payment_zat",
+            "external_debit_zat",
+            "required_signatures",
+            "action_counts",
+            "resource_usage",
+        ],
+        &["ordinal", "change_index_unusual", "review"],
+        &[
+            "canonical_bytes",
+            "fragment_count",
+            "max_qr_side",
+            "qr_payload_bytes",
+        ],
+        &[
+            "pool",
+            "input_zat",
+            "owned_output_zat",
+            "external_output_zat",
+            "net_zat",
+        ],
+        &["parent_ordinal", "pool", "action_index", "value_zat"],
+        &[
+            "schema_version",
+            "profile",
+            "purpose",
+            "operation_id",
+            "request_digest",
+            "network",
+            "account_commitment",
+            "member_count",
+            "review_binding",
+            "projected_response_geometry",
+            "content",
+        ],
+        &[
+            "fee_zat",
+            "fee_above_standard",
+            "change_index_unusual",
+            "total_leaving_zat",
+            "pools",
+            "verified_intermediates",
+            "members",
+        ],
+        &[
+            "schema_version",
+            "request_id",
+            "request_digest",
+            "review_hash",
+            "network",
+            "account_commitment",
+            "consensus_branch_id",
+            "round_id",
+            "round_name",
+            "snapshot_height",
+            "raw_amount_zat",
+            "delegated_amount_zat",
+            "ballot_count",
+            "hotkey_address",
+            "hotkey_receiver",
+            "effect_hash",
+            "shielded_sighash",
+            "context_digest",
+            "required_signatures",
+        ],
+        &["ordinal", "review"],
+        &[
+            "round_id",
+            "round_name",
+            "snapshot_height",
+            "hotkey_address",
+            "hotkey_receiver",
+            "raw_amount_zat",
+            "delegated_amount_zat",
+            "ballot_count",
+            "members",
+        ],
+        &[
+            "network",
+            "account_commitment",
+            "expiry_height",
+            "input_kind",
+            "input_zat",
+            "action",
+            "headline_zat",
+            "recipient_count",
+            "fee_zat",
+            "fee_above_standard",
+            "change_index_unusual",
+            "total_leaving_zat",
+            "kept_zat",
+            "outputs",
+        ],
+        &["kind", "address", "amount_zat", "role", "headline"],
+    ];
+    fn visit(value: &Value, path: &str, cases: &mut Vec<Mutation>) {
+        match value {
+            Value::Object(object) => {
+                let fields = ORDERS
+                    .iter()
+                    .find(|fields| {
+                        fields.len() == object.len()
+                            && fields.iter().all(|key| object.contains_key(*key))
+                    })
+                    .expect("every closed producer record has a declared field order");
+                cases.push(set(
+                    path,
+                    Value::Array(fields.iter().map(|key| object[*key].clone()).collect()),
+                ));
+                for (key, child) in object {
+                    visit(child, &format!("{path}/{key}"), cases);
+                }
+            }
+            Value::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    visit(child, &format!("{path}/{index}"), cases);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut cases = Vec::new();
+    visit(value, "", &mut cases);
+    let geometry = cases
+        .iter()
+        .find(|m| m.path == "/projected_response_geometry")
+        .unwrap();
+    assert_eq!(
+        geometry.replacement,
+        Some(json!([
+            value["projected_response_geometry"]["canonical_bytes"],
+            value["projected_response_geometry"]["fragment_count"],
+            null,
+            null
+        ]))
+    );
+    assert!(cases.len() >= 4);
+    cases
+}
+
 fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
     let c = "/content";
     let m = "/content/members/0";
@@ -156,6 +365,39 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
             }
         }
         2 => {
+            cases.extend(matching_closed_record_sequences(value));
+            if !voting {
+                let mut null_memos = 0;
+                for (member, envelope) in value["content"]["members"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                {
+                    for (output, item) in envelope["review"]["outputs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .enumerate()
+                    {
+                        if item["pool"] == "transparent" {
+                            assert!(item.as_object().unwrap().contains_key("memo_hex"));
+                            assert!(
+                                item["memo_hex"].is_null(),
+                                "valid transparent memo is present null"
+                            );
+                            cases.push(remove(&format!(
+                                "/content/members/{member}/review/outputs/{output}/memo_hex"
+                            )));
+                            null_memos += 1;
+                        }
+                    }
+                }
+                assert!(
+                    null_memos > 0,
+                    "row 2 deletes an actual transparent null memo"
+                );
+            }
             for path in ["", "/projected_response_geometry", c, m, r] {
                 for key in value.pointer(path).unwrap().as_object().unwrap().keys() {
                     cases.push(remove(&format!("{path}/{key}")));
@@ -1124,6 +1366,7 @@ fn producer_row_20_source_receiver_substitution_keeps_predecessor() {
 
 fn pq_matrix(value: &Value) -> Vec<Mutation> {
     let mut cases = matrix(1, false, value);
+    cases.extend(matching_closed_record_sequences(value));
     for path in [
         "",
         "/projected_response_geometry",
@@ -1285,7 +1528,9 @@ fn prove_pq(family: &str) {
     assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
     let cases = pq_matrix(&value);
     let count = cases.len();
+    let mut accepted_mutations = Vec::new();
     for mutation in cases {
+        let label = mutation.path.clone();
         let (hidden, scan) = begin();
         let observed = Rc::new(RefCell::new(None));
         let hook = Rc::clone(&observed);
@@ -1293,10 +1538,14 @@ fn prove_pq(family: &str) {
             *hook.borrow_mut() = Some(uncommitted_review_handle());
             mutation.apply(actual);
         }));
-        assert_eq!(
-            prepare_hidden(&hidden).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
+        match prepare_hidden(&hidden) {
+            Err(VaultNativeStatus::BindingMismatch) => {}
+            Ok(RoundPreparationOutcome::Prepared(candidate)) => {
+                accepted_mutations.push(label.clone());
+                assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
+            }
+            _ => panic!("unexpected PQ producer outcome at {label}"),
+        }
         let attempted = observed
             .borrow_mut()
             .take()
@@ -1331,9 +1580,14 @@ fn prove_pq(family: &str) {
         assert_eq!(viewing.round.worker_count(), 0);
     }
     eprintln!(
-        "PQ producer {family}: {count} rejected; no material/sign/commit activity; exact predecessor and frame retained"
+        "PQ producer {family}: {}/{count} rejected; no material/sign/commit activity; exact predecessor and frame retained",
+        count - accepted_mutations.len()
     );
     terminal_cancel(first.terminal_cancel()).unwrap();
+    assert!(
+        accepted_mutations.is_empty(),
+        "PQ matching sequences reached prepared candidates: {accepted_mutations:?}"
+    );
 }
 
 #[test]
