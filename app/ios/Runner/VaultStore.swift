@@ -1282,6 +1282,7 @@ private final class IOSVaultStore {
           switch display.status {
           case 4: return failed(.busy)
           case 7, 14, 15: return failed(.unavailable)
+          case 11: return failed(.networkMismatch)
           default: return failed(IOSVaultFailure.ownerFailure(display.status) ?? .native)
           }
         }

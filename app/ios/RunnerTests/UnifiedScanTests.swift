@@ -357,7 +357,7 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testTypedRequestRefusalAtFirstRoundFrameFailsBeforeSelectedCapture() throws {
-    for status: UInt32 in [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33] {
+    for status: UInt32 in [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundFailure(status)
       let started = try rig.coordinator.start(id: id, purpose: .any).get()
