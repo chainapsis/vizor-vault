@@ -4,7 +4,7 @@
       "binding_proof": {
         "account_commitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
         "action": "send",
-        "headline_zat": 1235000,
+        "headline_zat": 1450000,
         "input_zat": 1500000,
         "kept_zat": 0,
         "outputs": [
@@ -17,16 +17,16 @@
           },
           {
             "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-            "amount_zat": 735000,
+            "amount_zat": 950000,
             "headline": true,
             "kind": "pq_transparent",
             "role": "own_address_payment"
           }
         ],
         "recipient_count": 2,
-        "request_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+        "request_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
         "request_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
-        "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+        "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
         "review_hash_version": 2,
         "total_leaving_zat": 1500000
       },
@@ -40,8 +40,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -56,7 +56,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -69,10 +69,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -80,7 +80,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -96,8 +96,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -112,7 +112,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -125,10 +125,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -136,7 +136,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 99
@@ -152,8 +152,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -168,7 +168,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -181,10 +181,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -192,7 +192,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "0134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -208,8 +208,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -224,7 +224,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -238,10 +238,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -249,7 +249,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -265,8 +265,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -281,7 +281,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -294,10 +294,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -305,7 +305,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -321,8 +321,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -337,7 +337,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -350,10 +350,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -361,7 +361,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -377,8 +377,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -394,7 +394,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -407,10 +407,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -418,7 +418,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -434,8 +434,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -450,7 +450,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -463,10 +463,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -474,7 +474,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -490,8 +490,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235001,
+              "fee_zat": 50000,
+              "headline_zat": 1450001,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -506,7 +506,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -519,10 +519,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -530,7 +530,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -546,8 +546,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -562,7 +562,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "verified_return"
@@ -575,10 +575,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -586,7 +586,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -603,7 +603,7 @@
               "expiry_height": 5000100,
               "fee_above_standard": false,
               "fee_zat": "not-an-integer",
-              "headline_zat": 1235000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -618,7 +618,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -631,10 +631,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -642,7 +642,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -658,8 +658,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -792,10 +792,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -803,7 +803,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -819,8 +819,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -835,7 +835,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -848,10 +848,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 41,
@@ -859,7 +859,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -875,8 +875,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -891,7 +891,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -904,10 +904,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -915,7 +915,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -931,8 +931,8 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
               "kept_zat": 0,
@@ -947,7 +947,7 @@
                 },
                 {
                   "address": "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy",
-                  "amount_zat": 735000,
+                  "amount_zat": 950000,
                   "headline": true,
                   "kind": "pq_transparent",
                   "role": "own_address_payment"
@@ -960,10 +960,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "manifest_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "operation_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "2efb74177157b365c15347ea4c31af90e1827e1141f6e8f84f1c04f8e7a909c3",
+            "projected_prefix_digest": "765e58c604ed936f373a1f389a0778e37fb15605807c1f582a52d3470eb24671",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -971,7 +971,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "5169b5eed77cab21bd4c1296749aeb5660c452a53b3ebb99ed6a96e0f46bc704",
+            "review_binding": "3134bad63aee797fe58326110d2ae775d82d1d54fd0dddcd422e7fc18fc0325e",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -980,7 +980,7 @@
         }
       ],
       "family": "send",
-      "request_cbor_sha256": "4c3ed9b00e5c8e21a13911ef1b5d000184caca478375d5ad38d1b28ef977a232"
+      "request_cbor_sha256": "e234b04b186a3d0ce07500a42e2b261cb7a525e336685f3520617a667dbc9f08"
     },
     {
       "binding_proof": {
@@ -1006,9 +1006,9 @@
           }
         ],
         "recipient_count": 1,
-        "request_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+        "request_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
         "request_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
-        "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+        "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
         "review_hash_version": 2,
         "total_leaving_zat": 2500000
       },
@@ -1051,10 +1051,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1062,7 +1062,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1107,10 +1107,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1118,7 +1118,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 99
@@ -1163,10 +1163,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1174,7 +1174,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "0c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1220,10 +1220,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1231,7 +1231,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1276,10 +1276,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1287,7 +1287,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1332,10 +1332,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1343,7 +1343,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1389,10 +1389,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1400,7 +1400,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1445,10 +1445,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1456,7 +1456,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1501,10 +1501,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1512,7 +1512,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1557,10 +1557,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1568,7 +1568,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1613,10 +1613,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1624,7 +1624,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1774,10 +1774,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1785,7 +1785,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1830,10 +1830,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 41,
@@ -1841,7 +1841,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1886,10 +1886,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1897,7 +1897,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1942,10 +1942,10 @@
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "manifest_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "operation_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "41093284a2ca132b241cc402d343c33d6e06a9c499aa770acf97b50a430769f3",
+            "projected_prefix_digest": "c3c34a514db4c30c2d79544ffc33d8bc180611095354aa886eb1d0a735317c26",
             "projected_response_geometry": {
               "canonical_bytes": 211,
               "fragment_count": 1,
@@ -1953,7 +1953,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "d443eae16ff0853a2e90731d44b6dce0f82934ff55fc726a22ae4e3b88db32d9",
+            "review_binding": "3c8dd0d0c57cb7a28522f0f1006c457a2260d685fc38e06e37b6efc7f3163c33",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -1962,30 +1962,30 @@
         }
       ],
       "family": "move_in",
-      "request_cbor_sha256": "3344fecfa19495388028bddca1e27d21c189f04a07082579745161a6b07f139d"
+      "request_cbor_sha256": "4616d89b3384e77d6f2cd0ba260a10f675ba1f5ffd2041ca8dfce7bd1bfb87d4"
     },
     {
       "binding_proof": {
         "account_commitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
         "action": "move_out",
-        "headline_zat": 1235000,
+        "headline_zat": 1450000,
         "input_zat": 1500000,
-        "kept_zat": 1235000,
+        "kept_zat": 1450000,
         "outputs": [
           {
             "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-            "amount_zat": 1235000,
+            "amount_zat": 1450000,
             "headline": true,
             "kind": "transparent_change",
             "role": "verified_return"
           }
         ],
         "recipient_count": 0,
-        "request_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+        "request_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
         "request_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
-        "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+        "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
         "review_hash_version": 2,
-        "total_leaving_zat": 265000
+        "total_leaving_zat": 50000
       },
       "cases": [
         {
@@ -1997,32 +1997,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2030,7 +2030,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2046,32 +2046,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2079,7 +2079,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 99
@@ -2095,32 +2095,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2128,7 +2128,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "1f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "0bf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2144,33 +2144,33 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000,
+              "total_leaving_zat": 50000,
               "unrecognized": true
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2178,7 +2178,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2194,32 +2194,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 2,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2227,7 +2227,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2243,32 +2243,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "claimed_change"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2276,7 +2276,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2292,16 +2292,16 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return",
@@ -2309,16 +2309,16 @@
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2326,7 +2326,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2342,32 +2342,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265001
+              "total_leaving_zat": 50001
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2375,7 +2375,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2391,32 +2391,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235001,
+              "fee_zat": 50000,
+              "headline_zat": 1450001,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2424,7 +2424,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2441,31 +2441,31 @@
               "expiry_height": 5000100,
               "fee_above_standard": false,
               "fee_zat": "not-an-integer",
-              "headline_zat": 1235000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2473,7 +2473,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2489,144 +2489,144 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 },
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2634,7 +2634,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2650,32 +2650,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 41,
@@ -2683,7 +2683,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2699,32 +2699,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2732,7 +2732,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2748,32 +2748,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 265000,
-              "headline_zat": 1235000,
+              "fee_zat": 50000,
+              "headline_zat": 1450000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1235000,
+              "kept_zat": 1450000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd",
-                  "amount_zat": 1235000,
+                  "amount_zat": 1450000,
                   "headline": true,
                   "kind": "transparent_change",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 265000
+              "total_leaving_zat": 50000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "manifest_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "operation_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "d010ca620530a55a25f712ca5c80ac85878f6c89bc5cce870daafc935f2b1016",
+            "projected_prefix_digest": "13ff93e5d5abffd93aba2d7ed81ed7a5e7869d732f29d34beb69dacce17851f6",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2781,7 +2781,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0f8b68a96dc34be2de55fd8bf705c06f10c6c6046b529fd576c7b08d3c79885a",
+            "review_binding": "cbf6d3fc53c65eb06ccf918f04ecb25e3cc02b3042e92d252dce26b460fc5331",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2790,30 +2790,30 @@
         }
       ],
       "family": "move_out",
-      "request_cbor_sha256": "a9c5c63f0735b2b23d564c85d49cb8553b4a34617ceb466237b07e7134ac06b6"
+      "request_cbor_sha256": "6e73b8640580d58ed73c5e81fd075d432a6acd00bb44b1f64eb4d46249651126"
     },
     {
       "binding_proof": {
         "account_commitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
         "action": "shielding",
-        "headline_zat": 1225000,
+        "headline_zat": 1440000,
         "input_zat": 1500000,
-        "kept_zat": 1225000,
+        "kept_zat": 1440000,
         "outputs": [
           {
             "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-            "amount_zat": 1225000,
+            "amount_zat": 1440000,
             "headline": true,
             "kind": "shielded",
             "role": "verified_return"
           }
         ],
         "recipient_count": 0,
-        "request_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+        "request_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
         "request_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
-        "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+        "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
         "review_hash_version": 2,
-        "total_leaving_zat": 275000
+        "total_leaving_zat": 60000
       },
       "cases": [
         {
@@ -2825,32 +2825,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2858,7 +2858,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2874,32 +2874,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2907,7 +2907,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 99
@@ -2923,32 +2923,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -2956,7 +2956,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "0181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "0305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -2972,33 +2972,33 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000,
+              "total_leaving_zat": 60000,
               "unrecognized": true
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3006,7 +3006,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3022,32 +3022,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 2,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3055,7 +3055,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3071,32 +3071,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "claimed_change"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3104,7 +3104,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3120,16 +3120,16 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return",
@@ -3137,16 +3137,16 @@
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3154,7 +3154,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3170,32 +3170,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275001
+              "total_leaving_zat": 60001
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3203,7 +3203,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3219,32 +3219,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225001,
+              "fee_zat": 60000,
+              "headline_zat": 1440001,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3252,7 +3252,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3269,31 +3269,31 @@
               "expiry_height": 5000100,
               "fee_above_standard": false,
               "fee_zat": "not-an-integer",
-              "headline_zat": 1225000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3301,7 +3301,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3317,144 +3317,144 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 },
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3462,7 +3462,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3478,32 +3478,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 41,
@@ -3511,7 +3511,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3527,32 +3527,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3560,7 +3560,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3576,32 +3576,32 @@
               "change_index_unusual": false,
               "expiry_height": 5000100,
               "fee_above_standard": false,
-              "fee_zat": 275000,
-              "headline_zat": 1225000,
+              "fee_zat": 60000,
+              "headline_zat": 1440000,
               "input_kind": "pq_transparent",
               "input_zat": 1500000,
-              "kept_zat": 1225000,
+              "kept_zat": 1440000,
               "network": "testnet",
               "outputs": [
                 {
                   "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
-                  "amount_zat": 1225000,
+                  "amount_zat": 1440000,
                   "headline": true,
                   "kind": "shielded",
                   "role": "verified_return"
                 }
               ],
               "recipient_count": 0,
-              "total_leaving_zat": 275000
+              "total_leaving_zat": 60000
             },
             "end_ordinal": 1,
             "expected_prefix_digest": null,
             "final_round": true,
             "first_ordinal": 0,
-            "manifest_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "manifest_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "operation_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
             "profile": "signing_round_v1",
-            "projected_prefix_digest": "7cfddb4d2d963020bc96d93b22c56d73db64fab1cccdfe25d2f836fd199cbf14",
+            "projected_prefix_digest": "3848b2394aefcc70e684633a20ea6bc3240a7966a64783f2dd8d635bd9b31a66",
             "projected_response_geometry": {
               "canonical_bytes": 7890,
               "fragment_count": 14,
@@ -3609,7 +3609,7 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "review_binding": "f181a7e81cd6ed097e43a2c4a7f06e05a0221e1d9e71ea958ecbdcccf7e806b0",
+            "review_binding": "7305f8249a49b5d9577bcbab98ac3c17d61285324ca1f4dc584252208c6cb8e1",
             "roundCount": 1,
             "round_index": 0,
             "schema_version": 2
@@ -3618,13 +3618,13 @@
         }
       ],
       "family": "shielding",
-      "request_cbor_sha256": "b24b7182e0b1ac1a32930e295e5783b1b1c69e0624b0b11a305e9a04de83d1fd"
+      "request_cbor_sha256": "c0b776bfda6c880b86bd605499bd38c2bde23ec116818c98a6ffa4987473d65b"
     }
   ],
   "normalized_fields": [],
   "provenance": {
     "builder": "vault_test_host::pq_wallet::PqWallet::public",
-    "builder_sha256": "9f1b64e58bf2726d19f8509bac7fda12e28d7ef0d1cc8a05a8c2d653750b23ae",
+    "builder_sha256": "8dbee3da6aa1940713bd97c48dd41573e01dc46308fa2d5c585b410e6a61922e",
     "families": [
       "send",
       "move_in",
