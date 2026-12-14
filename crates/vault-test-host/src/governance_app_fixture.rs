@@ -144,15 +144,16 @@ fn verify_source() -> Result<String> {
             );
             let material = material(f)?;
             let authenticated_pairing = material.account_export().map_err(debug_error)?;
+            let current = crate::current_account::encoded(f.pairing);
             let Message::AccountExport(captured_pairing) = Message::decode_for_ur_type(
                 vault_protocol::UrMessageType::Account.as_str(),
-                f.pairing,
+                &current,
             )?
             else {
                 anyhow::bail!("recoverable pairing has the wrong message kind")
             };
             ensure!(
-                Message::AccountExport(captured_pairing.clone()).encode()? == f.pairing,
+                Message::AccountExport(captured_pairing.clone()).encode()? == current,
                 "recoverable pairing is not canonical"
             );
             validate_captured_account_identity(
