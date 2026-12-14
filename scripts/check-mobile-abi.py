@@ -503,7 +503,7 @@ def main():
         finally:
             library.vault_mobile_free(response)
 
-    fixture = ROOT / "fixtures/native-vault"
+    fixture = ROOT / "fixtures/hash-domains-v1/native-vault"
     command = {"op": "open", "account": (fixture / "account-export.cbor").read_bytes().hex(),
                "request": (fixture / "request.cbor").read_bytes().hex()}
     assert call({"op": "reset"}) == {"ok": True}
@@ -628,14 +628,23 @@ def main():
         assert take(refused) == (1, b"")
     assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (7, b"")
     fixture_export = (fixture / "account-export.cbor").read_bytes()
-    # Both synced sources use the current O+S+T export for this public seed.
+    # Compare the live export with the independently packaged current account.
     assert hashlib.sha256(fixture_export).hexdigest() == (
-        "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+        "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
     )
     expected_mobile_export = (
-        ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor"
+        args.round_fixtures / "base-ordinary-ironwood/account-export.cbor"
     ).read_bytes()
     assert fixture_export == expected_mobile_export
+    # The public viewing-account source retains its original commitment.
+    retained = (ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()
+    assert hashlib.sha256(retained).hexdigest() == (
+        "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+    )
+    retained_fields, _ = decode_account_export(retained)
+    current_fields, _ = decode_account_export(expected_mobile_export)
+    assert retained_fields[6] != current_fields[6]
+    assert {**retained_fields, 6: current_fields[6]} == current_fields
     export_intent = bytes([0xA5]) * 32
     assert library.vault_custody_export_begin(3, None, 32).status == 1
     for invalid in (b"", bytes(31), bytes(32), bytes(33)):

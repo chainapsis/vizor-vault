@@ -13,7 +13,7 @@ import 'support/wallet_context_fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final corpus = jsonDecode(
-    File('../fixtures/adapter-contracts/pq-review.json').readAsStringSync(),
+    File('../fixtures/hash-domains-v1/adapter-contracts/pq-review.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   final families = (corpus['families'] as List).cast<Map<String, dynamic>>();
   test('PQ corpus retains four actual public camera captures without normalization', () {
@@ -36,7 +36,7 @@ void main() {
       'wrong_schema',
       'wrong_binding',
       'unknown_content_field',
-      'round_interval',
+      'member_count',
       'obsolete_role',
       'unknown_output_field',
       'total_leaving_conflict',
@@ -55,10 +55,12 @@ void main() {
           cases.singleWhere((value) => value['id'] == 'valid')['review'] as Map;
       expect(valid['review_binding'], proof['review_binding']);
       expect(valid['operation_id'], proof['request_id']);
-      expect(valid['manifest_digest'], proof['request_digest']);
-      expect(valid['projected_prefix_digest'], proof['request_digest']);
+      expect(valid['schema_version'], 3);
+      expect(valid['request_digest'], proof['request_digest']);
+      expect(valid.containsKey('manifest_digest'), isFalse);
+      expect(valid.containsKey('projected_prefix_digest'), isFalse);
       expect(valid['purpose'], 'pq_transparent');
-      expect(proof['review_hash_version'], 2);
+      expect(proof['review_hash_version'], 1);
       final content = valid['content'] as Map;
       for (final field in [
         'account_commitment',
