@@ -317,3 +317,37 @@ fn lock_waits_for_a_derivation_in_progress() {
     // Once the call has returned, nothing holds the seed and Lock finishes.
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
 }
+
+#[test]
+fn argument_refusals_consume_the_reveal_grant_once() {
+    use crate::pq_transparent_api::grant_reveal_for_test as grant;
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    enable(true);
+    let oversized = vec![0; selection.payload.len() + 1];
+    for (pointer, len) in [
+        (std::ptr::null(), selection.payload.len()),
+        (selection.payload.as_ptr(), 0),
+        (selection.payload.as_ptr(), selection.payload.len() - 1),
+        (oversized.as_ptr(), oversized.len()),
+    ] {
+        grant(5, &selection.payload);
+        // SAFETY: Invalid lengths and null are refused before dereferencing;
+        // the test-owned record remains readable for every accepted length.
+        let result = unsafe { crate::vault_custody_pq_receive_address(pointer, len) };
+        assert_eq!(result.status, VaultNativeStatus::InvalidInput);
+        assert!(result.response.data.is_null() && result.response.len == 0);
+        assert_eq!(
+            ungranted_address(&selection.payload).err(),
+            Some(VaultNativeStatus::BindingMismatch)
+        );
+    }
+    // A new protected read still authorizes exactly one valid call.
+    grant(5, &selection.payload);
+    assert!(ungranted_address(&selection.payload).is_ok());
+    assert_eq!(
+        ungranted_address(&selection.payload).err(),
+        Some(VaultNativeStatus::BindingMismatch)
+    );
+    assert_retired();
+}

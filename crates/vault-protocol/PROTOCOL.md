@@ -31,15 +31,16 @@ There is no encoded format-version field. In each top-level message body,
 key `1` is reserved and invalid.
 Keys `2..=19` are defined fields. Keys `20..=63` are optional non-authority
 information. Key `0`, keys `64..=255`, and unknown defined keys are invalid.
-An unknown information value may be skipped only after the complete original
-message has passed canonical and resource checks. Information keys never affect
-admission, review, policy, binding, signatures or hashes. Only key 23 of an
-account body has a defined value, which must be
-[valid](#quantum-storage-keys). Software-version
-metadata is never emitted. Its former key `20` is reserved and invalid on
-account and round-response bodies; other information keys follow the skip
-rule above. Round children and post-quantum messages admit only their defined
-keys; an information key there is invalid.
+Check the complete original message for canonical encoding and resource limits
+before skipping unknown information. On an account body, validate the display
+name (key `21`) and [Quantum storage keys](#quantum-storage-keys) (key `23`)
+when present. A malformed value rejects the message. After decoding,
+information fields confer no authority over review, policy, binding,
+signatures or hashes.
+
+Software-version metadata is never emitted. Its former key `20` is reserved
+and invalid on account and round-response bodies. Round children and
+post-quantum messages reject all information keys.
 
 The decoded body limit is 70 KiB and each PCZT is at most 64 KiB. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
@@ -48,14 +49,18 @@ map as depth 1. Each container inside an unknown information value has at most
 most 1024 bytes.
 
 An account body is at most 2 KiB. The current Orchard + Sapling + P2PKH
-account display uses exactly 2, 4 and 8 source frames for its primary and two
-coarser cycles, with piece-size limit `ceil(body_bytes / frame_count)`.
+account display generates exactly 2, 4 and 8 source frames for its primary and
+two coarser cycles, with piece-size limit `ceil(body_bytes / frame_count)`.
 Actual counts and capacity must pass before disclosure. The optical limit is
-117 modules at EC M and the native display limit remains 96 KiB.
+117 modules at EC M and the native display limit remains 96 KiB. The current
+Flutter screen selects only the 2-frame cycle and then the 4-frame cycle;
+the generated 8-frame cycle is not selectable.
 UR fragments are at most 4096 bytes of text. A QR code may hold one in uppercase,
 which takes fewer modules, and Vault draws its own that way. A scanner converts text
 that starts with `UR:` to lowercase first. Fragment
-payload is normally 800 bytes and never more than 1536 bytes. General messages
+data defaults to 800 bytes in the SDK; the protocol limit is 1536 bytes. The
+[Wallet send profiles](../../docs/QR_TRANSPORT.md#wallet-request-send-profiles)
+choose their own piece sizes and playback interval. General messages
 allow 128 source fragments, sequence number 1024, 256 unique fragments, 512
 receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,
 1024, 512, 2048, and 2 MiB respectively. One receive session admits exactly
@@ -71,12 +76,18 @@ Vault round responses start with 600-byte pieces. An ordinary round's response i
 12,800 bytes; a [post-quantum response](#vv-pq-request-and-vv-pq-response) is at most
 24,000 bytes and 40 frames.
 Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
-when both are present the 200-byte cycle has at most 64. A cycle that would
-exceed its frame cap is omitted.
+when both are present the 200-byte cycle has at most 64. A cycle with the same
+frame count as the preceding cycle is omitted; generation stops at the first
+cycle exceeding its frame cap. Flutter allows one density change, to the first
+generated coarser cycle. Any second coarser cycle remains generated and counted
+against the unique-fragment budget, but is not selectable.
 Projection of the original cycle must succeed before review. The original cycle, if it
 has several frames, also has repair frames: fountain parts with later sequence numbers,
-up to 1024, whose mixed pieces follow from the sequence number and CRC32 alone. A
-receiver can use one in place of a frame it missed and needs no schedule. The coarser
+up to 1024, whose mixed pieces follow from the sequence number, primary source
+count K and payload CRC32. Receivers use the fountain headers without knowing
+the display schedule; a repair frame does not guarantee recovery of any one
+missing primary frame. The display tail contains only complete groups of a
+primary repeat followed by repair frames. The coarser
 cycles have none. Every unique frame of a response, repair frames included, fits the
 receiver's 256 unique fragments; see the
 [display order](../../docs/QR_TRANSPORT.md#native-signed-response-qr-conversion).
@@ -102,18 +113,21 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 4 | ZIP 32 seed fingerprint `b32` | required, non-authority |
 | 5 | canonical Orchard + Sapling + P2PKH UFVK text | required, at most 1024 bytes |
 | 6 | account ID `b32` | required and recomputed by the receiver |
-| 21 | text | optional import display name, at most 64 bytes |
+| 21 | text | optional import display name, at most 64 UTF-8 bytes |
 | 23 | Quantum storage keys | optional, see [below](#quantum-storage-keys) |
 
 The current Vault export profile includes the complete 128-byte Sapling DFVK.
 Its inclusion changes the account ID because the canonical UFVK is in that
-preimage. This is viewing authority only: receive generation remains
-Orchard-only, no proof-generation key is disclosed, and Sapling spends follow
-the [pool policy](#pool-policy) and the
+preimage. The DFVK grants viewing authority only. Ordinary receive addresses
+use only Orchard. Account disclosure includes no proof-generation key.
+Sapling spends follow the [pool policy](#pool-policy) and the
 [current-contract policy](../../docs/SECURITY.md#current-contract).
 
-Key 22 was a wallet-start height. The Vault no longer sends it, and an importer
-treats it as unknown information, so an older account QR imports as the same account.
+Key 22 is unknown information, not an interpreted wallet-start height. It is
+skipped only after the original message passes canonical and resource checks.
+Vault emits neither key 21 nor key 22. A valid name (21) may be retained for
+import display, but changes neither the account ID nor semantic account
+equality. This identity rule does not bypass validation of its encoded value.
 
 The account QR has no capability word, TEX extension, P2PKH public key,
 pairing envelope, or QR-byte commitment. Transparent and TEX public context is
@@ -125,21 +139,28 @@ Key 23 carries the account's experimental post-quantum public keys, so that a
 wallet can receive at them; it cannot derive them from viewing data. Its value
 is `{1:scheme u8, 2:profile u8, 3:start_index u32, 4:[public_key b40]}`. Scheme
 is `1`, Bonsai, and profile `0`, regular, as in the key derivation; the start
-index is `0`. There are 1 to 10 keys of exactly 40 bytes, in index order, and
-they are the keys that signing accepts for account 0. Any other value, field or
-type refuses the account QR.
+index is `0`. The decoder checks the exact map shape, these constants and
+a list of 1 to 10 keys of 40 bytes each. Vault derives the keys for account 0 and
+exports them in index order. Decoding alone cannot establish which account
+or index a key belongs to. Signing independently derives each claimed key.
 
 The keys are information, outside the account ID and account equality: an
 account QR with them and the same one without import as the same account. An
 account QR without key 23 keeps its exact bytes. The Vault sends key 23 only on
 Testnet, with the Quantum-Safe
 [setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
-on, when the user chooses it, and then sends keys 0 and 1. Key 0 is the
-Quantum-Safe receive address. Two keys are enough because only key 0 is ever paid
-through the Vault: a move-in pays key 0, and signed change returns to a key no
-higher than one the payment spends. A wallet watches one key past the last paid
-one, so it needs key 1 once key 0 is paid and key 2 only if key 1 is paid. A
-wallet must therefore give out only key 0's address. Each key adds 42 bytes and the map 10: the current
+on, when the user chooses it, and then sends keys 0 and 1.
+
+A wallet must give out only key 0's Quantum-Safe receive address. It watches
+one key beyond the last paid index, so the two exported keys cover payments
+to key 0. Funding key 1 would require the wallet to watch key 2.
+
+Every post-quantum output of a move-in must pay key 0. For a payment, the
+highest post-quantum key index spent sets the upper bound for claimed change.
+Review treats a post-quantum output without an origin for this account as
+a recipient.
+
+Each key adds 42 bytes and the map adds 10. The current
 Testnet account body is 593 bytes, 687 with two keys and 813 with five. Its
 primary two-frame cycle is 81 modules a side, 89 with two keys and 93 with five;
 the 2/4/8 frame counts and every bound above are unchanged.
@@ -274,9 +295,10 @@ without inserting `nsk` into a Vault-local signing PCZT as an API workaround.
 verified scopes and fixed-width nonsecret placeholders, never a seed read or
 derived `nsk`. After approval, revalidate every member and the fresh full O/S/T
 identity before deriving exactly the required keys once from the authorized
-slot seed. Failure, refusal, cancellation, expiry or identity change yields
-neither signatures nor proof keys. Never export `ask`, seeds, expanded/extended
-spending keys or unused scopes; no spending-key cache spans operations.
+slot seed. Failure, refusal, cancellation, expiry or identity change releases
+neither signatures nor proof keys for that round. Never export `ask`, seeds,
+expanded or extended spending keys or unused scopes. No spending-key cache
+spans operations.
 
 Owned serialized keys have fixed-size zeroizing allocations. Moving/growing
 their container must not strand scalar bytes in superseded allocations.
@@ -307,11 +329,10 @@ trial-decrypt that scope's incoming Sapling notes and detect their spends.
 The account QR already discloses the full DFVK, so this is not an additional
 capability; the disclosure now occurs at every approved Sapling signing rather
 than only at pairing. A Sapling response QR needs the same viewing warning as
-the account QR. Its existing captured display-lifetime policy and concealment
-rules stay unchanged: untimed when automatic QR closing is OFF (the default),
-or the original 120-second request deadline when ON. Signing and protected
-access retain their separate finite budgets. This field introduces no timer
-extension or Sapling-specific lifetime override.
+the account QR. Like other response QRs, it stays open without a display
+timer until explicit exit, Lock, background, replacement or privacy revocation.
+The usual concealment and cleanup rules apply. Protected reads,
+authentication and signing keep their separate 120-second action cap.
 
 **Capacity.** With the native response's nine current fields, one entry adds
 exactly 70 canonical bytes; two add 138 (key 11, list and entry headers, scope
@@ -364,8 +385,11 @@ key 5 for a move-in, never both, and never carries the PCZT.
   24,000 bytes and 40 frames.
 - Key 5 has one entry per input, in input order, as a round response would: pool 1
   and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
-  bytes for one input and 1,453 bytes for 20, which take 3, 8 and 15 frames at the
-  round response's 600, 200 and 100-byte pieces.
+  bytes for one input and 1,453 bytes for 20. The 20-input response generates
+  3, 8 and 15 frames at the round response's 600, 200 and 100-byte pieces;
+  Flutter selects 3 then 8. The one-input response generates 1 then 2 frames:
+  the duplicate 1-frame 200-byte cycle is omitted, so its coarser cycle uses
+  100-byte pieces.
 
 Both families use the general message transport limits. A request keeps one
 fragment geometry for the entire scan.
@@ -404,9 +428,10 @@ Review refuses, without the seed, and signing refuses again:
 A post-quantum output's body, when present, establishes less than a key. Vault checks
 only that it is 42 bytes long. Upstream's parser checks that it matches the output's
 commitment and that the key of every origin on the output is in it. Review shows
-every output by the address of its commitment. Only an output that claims one of this
-account's keys must be the single-key output of that key, which signing re-derives;
-any other output's body is checked for size and commitment, not read as a key.
+each post-quantum output by the address of its commitment. Only an output
+that claims one of this account's keys must be the single-key output of that
+key, which signing re-derives. Vault checks any other output's body for size
+and commitment without interpreting it as a key.
 
 An Ironwood bundle must only shield value to the account. A payment is also refused
 for a bundle:
@@ -433,10 +458,11 @@ A move-in is also refused for:
 
 A key origin claims that the account owns the coin or output it is on. Signing
 also re-derives each claimed key and refuses if one does not own what it is on.
-Every output is reviewed with its address and amount, and a claimed or proven one
-as staying in the account; see
-[why](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing). A
-post-quantum or shielded output is shown as the unified address of its one receiver.
+Review omits only verified zero-value Ironwood padding. It shows every other
+output's address and amount and identifies
+[claimed or proven returns](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
+to the account. A post-quantum or shielded output is shown as the unified
+address of its one receiver.
 The fee is the spent value less every output.
 
 ### Refused message types
@@ -562,12 +588,17 @@ There is no fallback to an older namespace or decoder.
 
 Network and account binding, ownership, proprietary metadata and policy must all
 pass before review or authentication, except that post-quantum ownership is
-[proven at signing](#vv-pq-request-and-vv-pq-response). Refusal signs zero times and emits no
-response QR. Other existing local refusals remain `InvalidInput`,
+[proven at signing](#vv-pq-request-and-vv-pq-response). If preparation
+refuses a round, Vault signs zero times and emits no response QR for that
+round. The refusal cannot revoke signatures or responses from earlier
+rounds of the same request. Other existing local refusals remain `InvalidInput`,
 `ResourceLimit`, `BindingMismatch`, `NetworkMismatch`,
-`OneTimeAddressVerificationDisabled` (`21`), `UnsupportedSapling`,
-`ConsensusBranchExpiry`, `ExpiryOutOfRange` (`31`) and the [pool policy](#pool-policy) refusals. These are
-local UI statuses, not wire messages. `PqTransparentSigningDisabled` (`32`) is
+`OneTimeAddressVerificationDisabled` (`21`), `ConsensusBranchExpiry`,
+`ExpiryOutOfRange` (`31`) and the [pool policy](#pool-policy) refusals.
+Rust reserves status `19` as `UnsupportedSapling`. Both platforms map it to
+the unsupported-address error, which Flutter handles as `unsupported_address`.
+These statuses are local only.
+`PqTransparentSigningDisabled` (`32`) is
 the refusal of a post-quantum request while its
 [setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
 is off. `PqTransparentNotOwned` (`33`) is the refusal at signing when the seed
@@ -686,7 +717,8 @@ authorizations.
 Orchard, Ironwood or Sapling input contributes value, a TEX output is refused
 as `InvalidInput` (`1`); there is no direct shielded-to-TEX payment.
 
-Receive address generation remains Orchard-only. All note commitments, values,
+Ordinary receive addresses use only Orchard. The experimental Testnet
+Quantum-Safe address uses post-quantum key 0. All note commitments, values,
 nullifiers, randomized keys, required signature coordinates and the existing
 resource/fee/binding checks remain mandatory.
 

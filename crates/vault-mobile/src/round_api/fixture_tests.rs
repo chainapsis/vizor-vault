@@ -491,7 +491,7 @@ fn install_hidden_selection(first: &[u8], confirmation: &[u8]) -> InstalledSelec
     assert_eq!(
         unsafe {
             crate::vault_passphrase_context_submit(
-                begun.context,
+                begun.context.clone(),
                 first_ptr,
                 first.len(),
                 confirmation_ptr,
@@ -503,7 +503,7 @@ fn install_hidden_selection(first: &[u8], confirmation: &[u8]) -> InstalledSelec
     assert_eq!(
         unsafe {
             crate::vault_custody_passphrase_context_prepare(
-                begun.context,
+                begun.context.clone(),
                 payload.as_ptr(),
                 payload.len(),
             )
@@ -511,7 +511,7 @@ fn install_hidden_selection(first: &[u8], confirmation: &[u8]) -> InstalledSelec
         VaultNativeStatus::Ok
     );
     assert_eq!(
-        crate::vault_passphrase_context_commit(begun.context),
+        crate::vault_passphrase_context_commit(begun.context.clone()),
         VaultNativeStatus::Ok
     );
     let selected = crate::viewing_api::snapshot().unwrap();
