@@ -175,16 +175,17 @@ class SigningRoundReviewProjectionTest {
             assertFalse(key, valid(root))
         }
     }
-    @Test fun roundCountUsesTheNativeCamelCaseFieldAndExactRoundPosition() {
+    @Test fun roundCountExtractionKeepsItsTypeWhileRustOwnsRoundRelations() {
         assertTrue(valid(projection()))
         assertFalse(valid(projection().also { it.remove("roundCount") }))
         assertFalse(valid(projection().also { it["round_count"] = it.remove("roundCount") }))
         for (count in listOf<Any>(0, -1, 1.0, true, 0x1_0000_0000L)) {
             assertFalse(valid(projection().also { it["roundCount"] = count }))
         }
-        assertFalse(valid(projection().also { it["roundCount"] = 2 }))
-        assertFalse(valid(projection().also { it["final_round"] = false }))
-        assertFalse(valid(projection().also { it["round_index"] = 1; it["expected_prefix_digest"] = "12".repeat(32) }))
+        // producer_row_01_voting_round_relations rejects these before preparation returns.
+        assertTrue(valid(projection().also { it["roundCount"] = 2 }))
+        assertTrue(valid(projection().also { it["final_round"] = false }))
+        assertTrue(valid(projection().also { it["round_index"] = 1; it["expected_prefix_digest"] = "12".repeat(32) }))
         assertTrue(valid(projection().also { it["roundCount"] = 2; it["final_round"] = false }))
         assertTrue(valid(projection().also { it["roundCount"] = 41; it["final_round"] = false }))
         assertTrue(valid(projection().also { it["roundCount"] = 0xffff_ffffL; it["final_round"] = false }))
@@ -205,12 +206,12 @@ class SigningRoundReviewProjectionTest {
         review["network"] = "testnet"; members[1] = mapOf("global_ordinal" to 0, "review" to review)
         assertFalse(valid(root))
     }
-    @Test fun boundsResponseEnvelopeAndExpectedPrefixByRound() {
+    @Test fun boundsConsumedResponseEnvelopeWhileRustOwnsExpectedPrefixRelations() {
         fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null)
         assertTrue(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024) }))
         assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024 + 1) }))
-        assertFalse(valid(projection().also { it["expected_prefix_digest"] = "12".repeat(32) }))
-        assertFalse(valid(projection().also { it["round_index"] = 1 }))
+        assertTrue(valid(projection().also { it["expected_prefix_digest"] = "12".repeat(32) }))
+        assertTrue(valid(projection().also { it["round_index"] = 1 }))
         assertTrue(valid(projection().also { it["round_index"] = 1; it["roundCount"] = 2; it["expected_prefix_digest"] = "12".repeat(32) }))
     }
 
