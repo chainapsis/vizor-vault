@@ -2565,6 +2565,167 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testDecodeRejectKeepsPreviousOwnerAndResponse() {
+    for replacement in [false, true] {
+      assertPrecommitFailureRetainsPredecessor(replacement: replacement, failure: .decode)
+    }
+  }
+
+  func testReviewAliasAllocationRejectKeepsPreviousOwnerAndResponse() {
+    for replacement in [false, true] {
+      assertPrecommitFailureRetainsPredecessor(replacement: replacement, failure: .reviewAlias)
+    }
+  }
+
+  func testReplacementAliasAllocationRejectKeepsPreviousOwnerAndResponse() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .ownerAlias)
+  }
+
+  private enum PrecommitFailure { case decode, reviewAlias, ownerAlias }
+
+  // Observe the existing private owners without adding a production fault switch.
+  // Identity, open handles and frame fences matter here, not just equal reply fields.
+  private func roundStoredValue(_ object: Any, _ name: String) -> Any? {
+    guard let value = Mirror(reflecting: object).children.first(where: { $0.label == name })?.value else {
+      return nil
+    }
+    let mirror = Mirror(reflecting: value)
+    return mirror.displayStyle == .optional ? mirror.children.first?.value : value
+  }
+
+  private func assertPrecommitFailureRetainsPredecessor(
+    replacement: Bool, failure: PrecommitFailure,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      let nativeId = String(repeating: "ab", count: 32)
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      var alias = 0
+      var failAliasAt: Int?
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
+      var readCompletion: ((Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void)?
+      var reads = 0
+      var approvals = 0
+      var redisplays = 0
+      var cancelledIntakes: [VaultNativeToken] = []
+      var terminalCancels: [VaultNativeToken] = []
+      let response = self.roundReplay(70).response
+      let coordinator = IOSSigningRoundCoordinator(
+        workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, done in acknowledgement = done },
+        review: { _, _, storage, done in
+          XCTAssertTrue(storage === owner)
+          reads += 1
+          readCompletion = done
+        },
+        finish: { _, _, _, _, _, admit, done in
+          approvals += 1; admit(); done(.success(response))
+        },
+        redisplay: { actual, _, storage, _, done in
+          XCTAssertTrue(storage === owner)
+          XCTAssertEqual(withUnsafeBytes(of: actual) { Array($0) },
+                         withUnsafeBytes(of: response) { Array($0) })
+          redisplays += 1
+          done(.success(self.roundFrames(roundIndex: 0)))
+        },
+        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+        cancelIntake: { cancelledIntakes.append($0); return 0 },
+        concealRequest: { _ in XCTFail("No approval/review retirement before commit"); return 0 },
+        terminalCancel: { terminalCancels.append($0); return 0 },
+        clearCamera: { _ in },
+        makeAlias: {
+          alias += 1
+          return alias == failAliasAt ? nil : String(format: "%064llx", UInt64(alias))
+        }, event: { _ in }
+      )
+      defer { coordinator.interrupt() }
+
+      let first = try! coordinator.adopt(id: id, begin: self.roundScan(10), storageOwner: owner).get()
+      _ = coordinator.acceptFrame(self.roundScan(10, state: 3, unique: 1, expected: 1), handle: first.handle)
+      XCTAssertTrue(coordinator.cameraStopped(handle: first.handle, result: self.roundHidden(11), completeCamera: { true }))
+      var ready: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: first.handle) { ready = try? $0.get() }
+      acknowledgement?(self.roundReviewed(12))
+      readCompletion?(.success(self.roundReview(operationId: nativeId, roundIndex: 0)))
+      var signed: [String: Any]?
+      coordinator.finish(id: id, reviewId: ready!["reviewId"] as! String, binding: ready!["binding"] as! String) {
+        signed = try? $0.get()
+      }
+      XCTAssertNotNil(signed)
+      XCTAssertEqual(try! coordinator.concealResponse(id: id, displayId: signed!["displayId"] as! String).get()["status"] as? String, "hidden")
+
+      let current = self.roundStoredValue(coordinator, "operation")!
+      let oldResponse = self.roundStoredValue(current, "response")! as AnyObject
+      let oldTerminal = self.roundStoredValue(current, "terminalCancel") as! IOSNativeHandle<VaultNativeToken>
+      let oldPair = self.roundStoredValue(oldResponse, "handle") as! IOSNativeHandle<VaultRoundResponseHandle>
+      let oldFence = self.roundStoredValue(oldResponse, "frameFence") as! IOSSigningRoundFrameFence
+      // Conceal removes the decoded metadata; its exact identity remains on Response.
+      let oldMetadata = self.roundStoredValue(oldResponse, "metadataIdentity") as! IOSSigningRoundMetadata.Identity
+      let fenceWasCurrent = oldFence.isCurrent
+      let second = try! coordinator.adopt(
+        id: id, begin: self.roundScan(20, state: replacement ? 4 : 0), storageOwner: owner
+      ).get()
+      _ = coordinator.acceptFrame(self.roundScan(20, state: 3, unique: 1, expected: 1), handle: second.handle)
+      XCTAssertTrue(coordinator.cameraStopped(handle: second.handle, result: self.roundHidden(21), completeCamera: { true }))
+      var rejected: IOSVaultFailure?
+      coordinator.acknowledgeHidden(id: id, handle: second.handle) { rejected = $0.failure }
+      acknowledgement?(self.roundReviewed(22, outcome: replacement ? 3 : 1))
+      XCTAssertEqual(reads, 2)
+      XCTAssertNil(rejected)
+      // A successful hidden ACK alone must not transfer the predecessor's terminal capability.
+      XCTAssertTrue((self.roundStoredValue(current, "terminalCancel") as? IOSNativeHandle<VaultNativeToken>) === oldTerminal,
+                    "Candidate terminal token replaced the predecessor before native decode", file: file, line: line)
+      XCTAssertEqual(self.roundStoredValue(current, "id") as? String, id)
+      XCTAssertEqual(self.roundStoredValue(current, "nativeOperationId") as? String, nativeId)
+      XCTAssertTrue(self.roundStoredValue(current, "response").map { $0 as AnyObject } === oldResponse)
+
+      if failure == .decode {
+        let bytes = Array("{".utf8)
+        let invalid = bytes.withUnsafeBufferPointer {
+          IOSSigningRoundReview(bytes: $0, binding: [UInt8](repeating: 7, count: 32))
+        }
+        XCTAssertNil(invalid, "Exercise the real bounded JSON decoder")
+        readCompletion?(.failure(.native))
+      } else {
+        failAliasAt = alias + (failure == .ownerAlias ? 2 : 1)
+        readCompletion?(.success(self.roundReview(
+          operationId: replacement ? String(repeating: "cd", count: 32) : nativeId,
+          roundIndex: replacement ? 0 : 1
+        )))
+        XCTAssertEqual(alias, failAliasAt)
+      }
+
+      XCTAssertEqual(rejected, .native)
+      XCTAssertTrue(coordinator.hasOwner, "Precommit refusal retired the predecessor", file: file, line: line)
+      XCTAssertTrue(owner.isCurrent, file: file, line: line)
+      XCTAssertTrue(coordinator.canStart(id: id), file: file, line: line)
+      XCTAssertEqual(self.roundStoredValue(current, "id") as? String, id)
+      XCTAssertEqual(self.roundStoredValue(current, "nativeOperationId") as? String, nativeId)
+      XCTAssertTrue((self.roundStoredValue(current, "terminalCancel") as? IOSNativeHandle<VaultNativeToken>) === oldTerminal,
+                    file: file, line: line)
+      XCTAssertTrue(self.roundStoredValue(current, "response").map { $0 as AnyObject } === oldResponse, file: file, line: line)
+      XCTAssertEqual(withUnsafeBytes(of: oldPair.value) { Array($0) }, withUnsafeBytes(of: response) { Array($0) },
+                     "Predecessor response handle was erased", file: file, line: line)
+      XCTAssertEqual(oldFence.isCurrent, fenceWasCurrent)
+      XCTAssertTrue((self.roundStoredValue(oldResponse, "frameFence") as? IOSSigningRoundFrameFence) === oldFence)
+      XCTAssertEqual(self.roundStoredValue(oldResponse, "metadataIdentity") as? IOSSigningRoundMetadata.Identity, oldMetadata)
+      XCTAssertTrue(terminalCancels.isEmpty, "Decode/allocation refusal used terminal cancellation", file: file, line: line)
+      XCTAssertEqual(cancelledIntakes.count, 1, "Abort the exact candidate stage", file: file, line: line)
+      if let token = cancelledIntakes.first {
+        XCTAssertTrue(IOSSharedSpendBytes.sameToken(token, self.roundScan(20).scan))
+      }
+      var redisplayed: [String: Any]?
+      coordinator.redisplayResponse(id: id) { redisplayed = try? $0.get() }
+      XCTAssertEqual(redisplayed?["id"] as? String, id, file: file, line: line)
+      XCTAssertEqual(redisplays, 2, file: file, line: line)
+      XCTAssertEqual(approvals, 1, "No second protected read or approval", file: file, line: line)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+  }
+
   func testSigningRoundRejectedReplacementStagesRetainSignedPredecessorWithoutAnotherApproval() {
     onMain {
       let id = String(repeating: "a", count: 64)
