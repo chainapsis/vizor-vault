@@ -1173,7 +1173,10 @@ open class MainActivity : FlutterActivity() {
         }
         fun exact(vararg extras: String) = source?.keys == (setOf("version", "id") + extras)
         if (id == null) { invalid(); return true }
-        val cleanupScope = nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id }
+        val cleanupId = if (call.method == "cancelSigningScan") {
+            (source?.get("handle") as? String)?.let { sharedSpends.roundScanCleanupOwner(id, it) } ?: id
+        } else id
+        val cleanupScope = nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == cleanupId }
         fun finishClosed(delivery: () -> Unit) {
             if (cleanupScope != null) finishScope(cleanupScope, !sharedSpends.hasCleanupFault, delivery)
             else delivery()
@@ -1200,7 +1203,24 @@ open class MainActivity : FlutterActivity() {
                 val handle = source?.get("handle") as? String
                 if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle)) invalid()
                 else if (!retireDirectCapture(id, handle)) failed(VaultFailure(VaultFailureCode.STORAGE))
-                else sharedSpends.acknowledgeRoundHidden(id, handle) { it.fold(::reply, ::failed) }
+                else {
+                    val scope = cleanupScope
+                    if (scope == null) failed(VaultFailure(VaultFailureCode.CANCELLED))
+                    else {
+                        val acquired = runCatching { scope.owner.acquireUse() }
+                        val use = acquired.getOrNull()
+                        if (use == null) failed(checkNotNull(acquired.exceptionOrNull()))
+                        else try {
+                            sharedSpends.acknowledgeRoundHidden(id, handle,
+                                { nativeScope === scope && scope.owner.isCurrent && scope.id == id }) {
+                                try { it.fold(::reply, ::failed) } finally { use.close() }
+                            }
+                        } catch (error: Throwable) {
+                            use.close()
+                            throw error
+                        }
+                    }
+                }
             }
             "finishSharedSpend" -> {
                 val review = source?.get("reviewId") as? String
@@ -1239,7 +1259,7 @@ open class MainActivity : FlutterActivity() {
                     finishClosed { result.success(mapOf("version" to 1, "id" to id, "status" to "absent")) }
                 }
                 else if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle) ||
-                    (!round && !capturedRound && !sharedSpends.ownsUnifiedRound(id, handle))) invalid()
+                    (!round && !capturedRound && cleanupId == id && !sharedSpends.ownsUnifiedRound(id, handle))) invalid()
                 else if (cleanupScope != null && currentCapture?.let { it.source.rootGeneration == cleanupScope.captureRootGeneration &&
                     it.source.id == id && (it.selectedBinding?.handle ?: it.source.handle) != handle } == true &&
                     !sharedSpends.ownsUnifiedRound(id, handle)) {

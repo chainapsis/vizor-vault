@@ -61,7 +61,7 @@ class OrdinarySendAdapterContractTest {
         }
         assertEquals(0, protected.reads)
         assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
-        assertEquals(if (accepted) 0 else 1, native.cancellations)
+        assertEquals(if (accepted) 0 else 1, native.cancellations + native.aborts)
         assertEquals(if (accepted) 1 else 0, native.conceals)
         assertFalse(adapter.hasOwner)
         assertFalse(adapter.hasCleanupFault)

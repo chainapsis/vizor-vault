@@ -47,6 +47,11 @@ internal object NativeBridge {
     external fun roundCameraStopped(scan: ByteArray): ByteArray
     external fun roundAcknowledgeHidden(hidden: ByteArray): ByteArray
     external fun vaultRoundReview(review: ByteArray): ByteArray
+    external fun roundPrepareHidden(hidden: ByteArray): ByteArray?
+    external fun roundPreparedReview(candidate: ByteArray): ByteArray?
+    external fun roundCommitPrepared(candidate: ByteArray, observedBinding: ByteArray): ByteArray?
+    external fun roundPreparedState(candidate: ByteArray): ByteArray?
+    external fun roundAbortPrepared(candidate: ByteArray): ByteArray?
     external fun roundApproveObserved(
         review: ByteArray,
         observedBinding: ByteArray,

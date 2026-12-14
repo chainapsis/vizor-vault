@@ -14,6 +14,11 @@ internal interface SigningRoundNative {
     fun stopped(scan: ByteArray): ByteArray
     fun hidden(hidden: ByteArray): ByteArray
     fun review(review: ByteArray): ByteArray
+    fun prepareHidden(hidden: ByteArray): ByteArray?
+    fun preparedReview(candidate: ByteArray): ByteArray?
+    fun commitPrepared(candidate: ByteArray, binding: ByteArray): ByteArray?
+    fun preparedState(candidate: ByteArray): ByteArray?
+    fun abortPrepared(candidate: ByteArray): ByteArray?
     fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray): ByteArray
     fun rollback(lease: ByteArray): ByteArray
     fun redisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray
@@ -29,6 +34,15 @@ internal object DirectSigningRoundNative : SigningRoundNative {
     override fun stopped(scan: ByteArray) = NativeBridge.roundCameraStopped(scan)
     override fun hidden(hidden: ByteArray) = NativeBridge.roundAcknowledgeHidden(hidden)
     override fun review(review: ByteArray) = NativeBridge.vaultRoundReview(review)
+    override fun prepareHidden(hidden: ByteArray) = NativeBridge.roundPrepareHidden(hidden)
+    override fun preparedReview(candidate: ByteArray) = NativeBridge.roundPreparedReview(candidate)
+    override fun commitPrepared(candidate: ByteArray, binding: ByteArray) =
+        AndroidSessionSelection.process.admit(
+            { NativeBridge.roundCommitPrepared(candidate, binding) },
+            { it?.fill(0) },
+        )
+    override fun preparedState(candidate: ByteArray) = NativeBridge.roundPreparedState(candidate)
+    override fun abortPrepared(candidate: ByteArray) = NativeBridge.roundAbortPrepared(candidate)
     override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray) = NativeBridge.roundApproveObserved(review, binding, terminal)
     override fun rollback(lease: ByteArray) = NativeBridge.roundRollback(lease)
     override fun redisplay(display: ByteArray, acknowledgement: ByteArray) = NativeBridge.roundRedisplay(display, acknowledgement)
@@ -66,6 +80,7 @@ internal class AndroidSigningRoundAdapter(
     private val beginKeepAwake: (String) -> Boolean = { true },
     private val endKeepAwake: (String) -> Unit = {},
     private val approvalPresentationClear: (String) -> Boolean = { true },
+    private val preparationAdmission: () -> Unit = {},
 ) {
     private enum class Phase { SCANNING, STOPPING, STOPPED, PREPARING, REVIEW, AUTH, IDLE, CLOSING }
     private class Stage(
@@ -82,28 +97,17 @@ internal class AndroidSigningRoundAdapter(
         var workerRunning = false
         var nativeClosed = false
         var lateCleanup = false
+        @Volatile var candidate: ByteArray? = null
+        var commitStarted = false
+        var deferredPayload: PreparedReview? = null
+        var resumePreparation: (() -> Unit)? = null
+        var deferredCompletion: ((Result<Map<String, Any?>>) -> Unit)? = null
         val cancelWaiters = mutableListOf<() -> Unit>()
         val terminalWaiters = mutableListOf<(Result<Boolean>) -> Unit>()
-        fun erase() { scan.fill(0); hidden?.fill(0) }
-    }
-    /** The hidden reply lends these arrays to validation until the operation adopts them. */
-    private class PendingRoundHandles {
-        val handle = ByteArray(32)
-        val retire = ByteArray(32)
-        val terminal = ByteArray(32)
-        val pair = ByteArray(64)
-        val binding = ByteArray(32)
-
-        fun eraseUnclaimed(current: Operation) {
-            // The terminal can transfer before review construction completes.
-            if (current.terminal !== terminal) terminal.fill(0)
-            if (current.review?.handle !== handle) {
-                handle.fill(0)
-                retire.fill(0)
-                binding.fill(0)
-            }
-            // Replay only compares this pair with the retained response.
-            pair.fill(0)
+        fun erase() {
+            deferredPayload?.erase(); deferredPayload = null
+            resumePreparation = null; deferredCompletion = null
+            scan.fill(0); hidden?.fill(0); candidate?.fill(0)
         }
     }
     private class Review(
@@ -121,6 +125,28 @@ internal class AndroidSigningRoundAdapter(
         var metadata: RoundResponseMetadata? = null
         fun erase() { pair.fill(0); displayId = null; metadata = null }
     }
+    private class CommittedHandoff(
+        val originalId: String, val alias: String, val candidate: ByteArray,
+        val scan: ByteArray,
+    ) {
+        fun erase() { candidate.fill(0); scan.fill(0) }
+    }
+    private class PreparedReview(
+        val outcome: Int,
+        val candidate: ByteArray,
+        val terminal: ByteArray,
+        val pair: ByteArray,
+        val nativeId: String?,
+        val ownerId: String,
+        val review: Review?,
+        val reply: Map<String, Any?>?,
+        val handoff: CommittedHandoff?,
+    ) {
+        fun erase() {
+            candidate.fill(0); terminal.fill(0); pair.fill(0)
+            review?.erase(); handoff?.erase()
+        }
+    }
     private class Operation(var id: String) {
         var capture: ScanCaptureRecord? = null
         var captureAlias: String? = null
@@ -129,6 +155,8 @@ internal class AndroidSigningRoundAdapter(
         var stage: Stage? = null
         var review: Review? = null
         var response: Response? = null
+        var handoff: CommittedHandoff? = null
+        var exactCandidateCleanup: ByteArray? = null
         var terminal: ByteArray? = null
         var prior = false
         var phase = Phase.IDLE
@@ -139,10 +167,14 @@ internal class AndroidSigningRoundAdapter(
         val cleanup = mutableListOf<(Result<Boolean>) -> Unit>()
     }
     private var operation: Operation? = null
-    private var fault = false
+    @Volatile private var fault = false
     val hasOwner get() = synchronized(this) { operation != null }
     val hasCleanupFault get() = synchronized(this) { fault }
     fun owns(id: String) = synchronized(this) { operation?.id == id }
+    @Synchronized fun scanCleanupOwner(id: String, alias: String): String? = operation?.let { current ->
+        if ((current.id == id && current.stage?.alias == alias) ||
+            current.handoff?.let { it.originalId == id && it.alias == alias } == true) current.id else null
+    }
     @Synchronized fun ownsStage(id: String, alias: String) = operation?.let {
         it.id == id && it.phase != Phase.CLOSING && it.stage?.let { stage -> stage.alias == alias && stage.phase != Phase.CLOSING } == true
     } == true
@@ -181,6 +213,7 @@ internal class AndroidSigningRoundAdapter(
             if (current.terminal == null && current.response == null) operation = null
             fail(if (released) VaultFailureCode.NATIVE else VaultFailureCode.STORAGE)
         }
+        current.handoff?.erase(); current.handoff = null
         current.unifiedAlias = null
         val alias = randomId()
         val stage = Stage(alias, scan, stagedFinalCandidate)
@@ -263,10 +296,20 @@ internal class AndroidSigningRoundAdapter(
     } == true
 
     /** Reacquire keep-awake after transient inactivity for a still-live scanning stage only. */
-    @Synchronized fun restoreKeepAwake() {
-        val current = operation ?: return
-        val stage = current.stage ?: return
-        if (!fault && stage.phase == Phase.SCANNING && live(current)) beginKeepAwake(current.id)
+    fun restoreKeepAwake() {
+        val resume = synchronized(this) {
+            val current = operation ?: return
+            val stage = current.stage ?: return
+            if (!fault && stage.phase == Phase.SCANNING && live(current)) beginKeepAwake(current.id)
+            if (fault || !live(current)) null else stage.resumePreparation.also {
+                if (it != null) {
+                    stage.resumePreparation = null; stage.deferredPayload = null; stage.deferredCompletion = null
+                    stage.workerRunning = true
+                }
+            }
+        }
+        // Admission and worker exchanges must happen outside the owner monitor.
+        resume?.invoke()
     }
 
     @Synchronized fun scanFrame(alias: String, fragment: ByteArray): Result<SharedSpendScanProgress> = runCatching {
@@ -330,118 +373,319 @@ internal class AndroidSigningRoundAdapter(
         } finally { packet.fill(0) }
     }
 
-    @Synchronized fun acknowledgeHidden(id: String, alias: String, completion: (Result<Map<String, Any?>>) -> Unit) {
+    fun acknowledgeHidden(id: String, alias: String, completion: (Result<Map<String, Any?>>) -> Unit) =
+        acknowledgeHidden(id, alias, { true }, completion)
+
+    @Synchronized fun acknowledgeHidden(id: String, alias: String, ownerCurrent: () -> Boolean,
+        completion: (Result<Map<String, Any?>>) -> Unit) {
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id } ?: return completion(failure(VaultFailureCode.CANCELLED))
-        val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.STOPPED } ?: return completion(failure(VaultFailureCode.CANCELLED))
+        val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.STOPPED }
+            ?: return completion(failure(VaultFailureCode.CANCELLED))
         if (stage.capture?.closedAndDrained == false) return completion(failure(VaultFailureCode.STORAGE))
         if (!live(current)) return completion(failure(VaultFailureCode.EXPIRED))
-        // The scanner is rendered hidden; review and signing own no scan grant.
         endKeepAwake(id)
         stage.phase = Phase.PREPARING
         stage.workerRunning = true
+        val previousNativeId = current.nativeOperationId
         scheduler.worker {
-            val prepared = runCatching { native.hidden(stage.hidden!!) }
-            scheduler.main {
-                synchronized(this) {
-                    stage.workerRunning = false
-                    if (operation !== current || current.stage !== stage || current.phase == Phase.CLOSING || stage.phase == Phase.CLOSING) {
-                        retireLateHidden(current, stage, prepared.getOrNull(), current.terminating) {
-                            finishStageCancellation(current, stage)
-                            completion(failure(VaultFailureCode.CANCELLED))
-                        }
-                        return@synchronized
-                    }
-                    val result = prepared.mapCatching { packet ->
-                        val pending = PendingRoundHandles()
-                        try {
-                            requirePacket(packet, 168)
-                            val value = ByteBuffer.wrap(packet); value.int
-                            val outcome = value.int
-                            val handle = pending.handle.also(value::get)
-                            val retire = pending.retire.also(value::get)
-                            val terminal = pending.terminal.also(value::get)
-                            val pair = pending.pair.also(value::get)
-                            when (outcome) {
-                                1 -> if (stage.stagedFinalCandidate) fail(VaultFailureCode.NATIVE)
-                                2 -> if (!stage.stagedFinalCandidate || current.response == null) fail(VaultFailureCode.NATIVE)
-                                3 -> Unit
-                                else -> fail(VaultFailureCode.NATIVE)
-                            }
-                            if (outcome == 3 && !stage.stagedFinalCandidate) {
-                                fail(VaultFailureCode.NATIVE)
-                            }
-                            if (outcome == 1 || outcome == 3) {
-                                requireToken(handle); requireToken(retire); requireToken(terminal)
-                                if (pair.any { it != 0.toByte() }) fail(VaultFailureCode.NATIVE)
-                                val reviewPacket = native.review(handle)
-                                val facts = try {
-                                    if (reviewPacket.size !in 68..(ResponseLimits.maximumReviewBytes + 68)) fail(VaultFailureCode.NATIVE)
-                                    val reviewStatus = ByteBuffer.wrap(reviewPacket).int
-                                    if (reviewStatus != 0 &&
-                                        (reviewStatus != 33 || reviewPacket.size != 68 || (4 until reviewPacket.size).any { reviewPacket[it] != 0.toByte() })) fail(VaultFailureCode.NATIVE)
-                                    requireStatus(reviewPacket)
-                                    if (reviewPacket.size == 68) fail(VaultFailureCode.NATIVE)
-                                    val r = ByteBuffer.wrap(reviewPacket); r.int
-                                    val returned = ByteArray(32).also(r::get)
-                                    val exact = returned.contentEquals(handle); returned.fill(0)
-                                    if (!exact) fail(VaultFailureCode.NATIVE)
-                                    val binding = pending.binding.also(r::get)
-                                    val root = decodeObject(reviewPacket.copyOfRange(68, reviewPacket.size))
-                                    if (!validSigningRoundReview(root, binding.hex())) fail(VaultFailureCode.NATIVE)
-                                    binding to root
-                                } finally { reviewPacket.fill(0) }
-                                val nativeId = facts.second["operation_id"] as? String ?: fail(VaultFailureCode.NATIVE)
-                                if (nativeId.length != 64 || nativeId.any { it !in "0123456789abcdef" }) fail(VaultFailureCode.NATIVE)
-                                val priorNativeId = current.nativeOperationId
-                                val replacement = outcome == 3
-                                if (replacement != (priorNativeId != null && priorNativeId != nativeId)) {
-                                    fail(VaultFailureCode.NATIVE)
-                                }
-                                current.nativeOperationId = nativeId
-                                if (replacement) current.id = randomId()
-                                current.response?.erase(); current.response = null
-                                current.terminal?.fill(0); current.terminal = terminal
-                                val roundIndex = roundIndex(facts.second["round_index"])
-                                current.prior = roundIndex > 0
-                                val review = Review(
-                                    randomId(), handle, retire, facts.first, current.prior,
-                                    roundIndex,
-                                    facts.second["projected_prefix_digest"] as String,
-                                    ((facts.second["end_ordinal"] as Number).toLong() - (facts.second["first_ordinal"] as Number).toLong()).toInt(),
-                                    ((facts.second["projected_response_geometry"] as Map<*, *>)["canonical_bytes"] as Number).toInt(),
-                                    ((facts.second["projected_response_geometry"] as Map<*, *>)["fragment_count"] as Number).toInt(),
-                                )
-                                current.review = review
-                                current.phase = Phase.REVIEW
-                                mapOf("version" to 1, "outcome" to if (replacement) "replaced" else "reviewed", "id" to id, "ownerId" to current.id, "phase" to "reviewing",
-                                    "reviewId" to review.id, "binding" to review.binding.hex(), "review" to facts.second,
-                                )
-                            } else if (outcome == 2) {
-                                if (handle.any { it != 0.toByte() } || retire.any { it != 0.toByte() } || terminal.any { it != 0.toByte() }) fail(VaultFailureCode.NATIVE)
-                                requirePair(pair)
-                                val held = current.response ?: fail(VaultFailureCode.NATIVE)
-                                if (!held.pair.contentEquals(pair)) fail(VaultFailureCode.NATIVE)
-                                current.phase = Phase.IDLE
-                                responseReply(current) + mapOf("outcome" to "replay", "ownerId" to current.id)
-                            } else fail(VaultFailureCode.NATIVE)
-                        } finally {
-                            pending.eraseUnclaimed(current)
-                            packet.fill(0)
-                        }
-                    }
-                    if (result.isSuccess) {
-                        val queued = stage.terminalWaiters.toList()
-                        stage.erase(); current.stage = null; completion(result)
-                        queued.forEach { waiter ->
-                            if (current.id != id) waiter(Result.success(false)) else terminate(id, waiter)
-                        }
-                    } else cancelStage(current, stage) {
-                        completion(result)
-                        stage.terminalWaiters.toList().forEach { terminate(id, it) }
+            val prepared = runCatching { prepareReview(id, previousNativeId, stage) }
+            scheduler.main { preparedReadReady(current, stage, id, prepared, ownerCurrent, completion) }
+        }
+    }
+
+    private fun preparedReadReady(current: Operation, stage: Stage, id: String,
+        prepared: Result<PreparedReview>, ownerCurrent: () -> Boolean,
+        completion: (Result<Map<String, Any?>>) -> Unit) {
+        val admission = runCatching {
+            if (prepared.isSuccess && foreground()) preparationAdmission()
+        }
+        val owner = runCatching { ownerCurrent() }.getOrDefault(false)
+        synchronized(this) {
+            val ready = prepared.getOrNull()
+            if (prepared.isFailure || !owner || admission.isFailure || !preparationCurrent(current, stage)) {
+                if ((!owner || admission.isFailure) && operation === current && !current.terminating) terminateCurrent(current)
+                failPreparation(current, stage, ready,
+                    prepared.exceptionOrNull() ?: admission.exceptionOrNull() ?: VaultFailure(VaultFailureCode.CANCELLED),
+                    completion)
+            } else if (!foreground()) {
+                deferPreparation(stage, ready!!, completion) {
+                    preparedReadReady(current, stage, id, prepared, ownerCurrent, completion)
+                }
+            } else if (ready!!.outcome == 2) {
+                stage.workerRunning = false
+                val result = runCatching {
+                    val held = current.response ?: fail(VaultFailureCode.NATIVE)
+                    if (!held.pair.contentEquals(ready.pair)) fail(VaultFailureCode.NATIVE)
+                    current.phase = Phase.IDLE
+                    responseReply(current) + mapOf("outcome" to "replay", "ownerId" to current.id)
+                }
+                ready.erase()
+                if (result.isSuccess) finishPreparedDelivery(current, stage, id, result, completion)
+                else failPreparation(current, stage, null, result.exceptionOrNull()!!, completion)
+            } else {
+                stage.commitStarted = true
+                scheduler.worker {
+                    val committed = runCatching { commitReview(ready) }
+                    scheduler.main {
+                        preparedCommitReady(current, stage, id, ready, committed, ownerCurrent, completion)
                     }
                 }
             }
+        }
+    }
+
+    private fun preparedCommitReady(current: Operation, stage: Stage, id: String, ready: PreparedReview,
+        committed: Result<Unit>, ownerCurrent: () -> Boolean,
+        completion: (Result<Map<String, Any?>>) -> Unit) {
+        val admission = runCatching {
+            if (committed.isSuccess && foreground()) preparationAdmission()
+        }
+        val owner = runCatching { ownerCurrent() }.getOrDefault(false)
+        synchronized(this) {
+            if (committed.isFailure || !owner || admission.isFailure || !preparationCurrent(current, stage)) {
+                if ((!owner || admission.isFailure) && operation === current && !current.terminating) terminateCurrent(current)
+                failPreparation(current, stage, ready,
+                    committed.exceptionOrNull() ?: admission.exceptionOrNull() ?: VaultFailure(VaultFailureCode.CANCELLED),
+                    completion)
+            } else if (!foreground()) {
+                deferPreparation(stage, ready, completion) {
+                    preparedCommitReady(current, stage, id, ready, committed, ownerCurrent, completion)
+                }
+            } else {
+                // Every alias, review field and reply allocation already exists.
+                val review = checkNotNull(ready.review)
+                current.nativeOperationId = ready.nativeId
+                current.id = ready.ownerId
+                current.response?.erase(); current.response = null
+                current.terminal?.fill(0); current.terminal = ready.terminal
+                current.review = review
+                current.prior = review.prior
+                current.phase = Phase.REVIEW
+                current.handoff?.erase(); current.handoff = ready.handoff
+                ready.candidate.fill(0); ready.pair.fill(0)
+                stage.workerRunning = false
+                finishPreparedDelivery(current, stage, id, Result.success(checkNotNull(ready.reply)), completion)
+            }
+        }
+    }
+
+    private fun deferPreparation(stage: Stage, ready: PreparedReview,
+        completion: (Result<Map<String, Any?>>) -> Unit, resume: () -> Unit) {
+        stage.workerRunning = false
+        stage.deferredPayload = ready
+        stage.resumePreparation = resume
+        stage.deferredCompletion = completion
+    }
+
+    private fun preparationCurrent(current: Operation, stage: Stage) =
+        !fault && operation === current && current.stage === stage && retained(current) &&
+            stage.phase == Phase.PREPARING && !current.terminating
+
+    private fun prepareReview(id: String, previousNativeId: String?, stage: Stage): PreparedReview {
+        val candidate = ByteArray(32)
+        val retire = ByteArray(32)
+        val terminal = ByteArray(32)
+        val binding = ByteArray(32)
+        val pair = ByteArray(64)
+        var transferred = false
+        try {
+            val packet = native.prepareHidden(checkNotNull(stage.hidden)) ?: fail(VaultFailureCode.NATIVE)
+            val outcome: Int
+            val bytes: Int
+            try {
+                requireCanonicalPacket(packet, 204)
+                val input = ByteBuffer.wrap(packet)
+                input.int
+                outcome = input.int
+                input.get(candidate); input.get(retire); input.get(terminal)
+                input.get(binding); bytes = input.int; input.get(pair)
+                if (outcome == 2) {
+                    if (candidate.any { it != 0.toByte() } || retire.any { it != 0.toByte() } ||
+                        terminal.any { it != 0.toByte() } || binding.any { it != 0.toByte() } || bytes != 0) {
+                        fail(VaultFailureCode.NATIVE)
+                    }
+                    requirePair(pair)
+                    transferred = true
+                    return PreparedReview(outcome, candidate, terminal, pair, null, id, null, null, null)
+                }
+                if (outcome !in setOf(1, 3)) fail(VaultFailureCode.NATIVE)
+                requireToken(candidate)
+                // Keep the exact capability even if later descriptor validation fails.
+                stage.candidate = candidate
+                requireToken(retire); requireToken(terminal); requireToken(binding)
+                if (bytes !in 1..ResponseLimits.maximumReviewBytes || pair.any { it != 0.toByte() }) {
+                    fail(VaultFailureCode.NATIVE)
+                }
+            } finally { packet.fill(0) }
+            val snapshot = native.preparedReview(candidate) ?: fail(VaultFailureCode.NATIVE)
+            val root = try {
+                if (snapshot.size !in 68..(68 + ResponseLimits.maximumReviewBytes)) fail(VaultFailureCode.NATIVE)
+                val snapshotStatus = ByteBuffer.wrap(snapshot).int
+                if (snapshotStatus != 0 && (snapshotStatus != 33 || snapshot.size != 68 ||
+                    (4 until snapshot.size).any { snapshot[it] != 0.toByte() })) fail(VaultFailureCode.NATIVE)
+                requireStatus(snapshot)
+                if (snapshot.size != 68 + bytes) fail(VaultFailureCode.NATIVE)
+                if (!(0 until 32).all { snapshot[it + 4] == candidate[it] } ||
+                    !(0 until 32).all { snapshot[it + 36] == binding[it] }) fail(VaultFailureCode.NATIVE)
+                decodeObject(snapshot.copyOfRange(68, snapshot.size)).also {
+                    if (!validSigningRoundReview(it, binding.hex())) fail(VaultFailureCode.NATIVE)
+                }
+            } finally { snapshot.fill(0) }
+            val nativeId = root["operation_id"] as? String ?: fail(VaultFailureCode.NATIVE)
+            if (nativeId.length != 64 || nativeId.any { it !in "0123456789abcdef" }) fail(VaultFailureCode.NATIVE)
+            val replacement = outcome == 3
+            if (replacement != (previousNativeId != null && previousNativeId != nativeId)) fail(VaultFailureCode.NATIVE)
+            val nextId = if (replacement) randomId() else id
+            val roundIndex = roundIndex(root["round_index"])
+            val review = Review(
+                randomId(), ByteArray(32), retire, binding, roundIndex > 0, roundIndex,
+                root["projected_prefix_digest"] as String,
+                ((root["end_ordinal"] as Number).toLong() - (root["first_ordinal"] as Number).toLong()).toInt(),
+                ((root["projected_response_geometry"] as Map<*, *>)["canonical_bytes"] as Number).toInt(),
+                ((root["projected_response_geometry"] as Map<*, *>)["fragment_count"] as Number).toInt(),
+            )
+            val reply = mapOf("version" to 1, "outcome" to if (replacement) "replaced" else "reviewed",
+                "id" to id, "ownerId" to nextId, "phase" to "reviewing",
+                "reviewId" to review.id, "binding" to binding.hex(), "review" to root)
+            val handoff = CommittedHandoff(id, stage.alias, candidate.copyOf(), stage.scan.copyOf())
+            transferred = true
+            return PreparedReview(outcome, candidate, terminal, pair, nativeId, nextId, review, reply, handoff)
+        } finally {
+            if (!transferred) {
+                if (stage.candidate !== candidate) candidate.fill(0)
+                retire.fill(0); terminal.fill(0); binding.fill(0); pair.fill(0)
+            } else if (retire.all { it == 0.toByte() }) {
+                // Replay owns no review or binding.
+                retire.fill(0); binding.fill(0)
+            }
+        }
+    }
+
+    private fun commitReview(prepared: PreparedReview) {
+        val direct = runCatching { native.commitPrepared(prepared.candidate, checkNotNull(prepared.review).binding) }
+        var deliveryFailure = direct.exceptionOrNull()
+        var authoritativeFailure = direct.isFailure
+        if (direct.isSuccess) {
+            val packet = direct.getOrNull()
+            if (packet != null) {
+                try {
+                    val decoded = runCatching { readCommitted(packet, prepared) }
+                    if (decoded.isSuccess) return
+                    deliveryFailure = decoded.exceptionOrNull()
+                    authoritativeFailure = packet.size == 104 && ByteBuffer.wrap(packet).int != 0 &&
+                        (4 until packet.size).all { packet[it] == 0.toByte() }
+                } finally { packet.fill(0) }
+            }
+        }
+        // Query once after an ambiguous delivery; never resubmit the commit.
+        val query = native.preparedState(prepared.candidate) ?: fail(VaultFailureCode.NATIVE)
+        try {
+            readCommitted(query, prepared)
+            // An admission failure after native commit is cleanup, not adoption.
+            if (authoritativeFailure) throw checkNotNull(deliveryFailure)
+        } catch (error: Throwable) {
+            throw deliveryFailure ?: error
+        } finally { query.fill(0) }
+    }
+
+    private fun readCommitted(packet: ByteArray, prepared: PreparedReview) {
+        requireCanonicalPacket(packet, 104)
+        if (ByteBuffer.wrap(packet, 4, 4).int != 2) fail(VaultFailureCode.NATIVE)
+        requireTokenAt(packet, 8)
+        val review = checkNotNull(prepared.review)
+        if (!(0 until 32).all { packet[it + 40] == review.retire[it] } ||
+            !(0 until 32).all { packet[it + 72] == prepared.terminal[it] }) fail(VaultFailureCode.NATIVE)
+        packet.copyInto(review.handle, 0, 8, 40)
+    }
+
+    private fun requireCanonicalPacket(packet: ByteArray, size: Int) {
+        if (packet.size != size) fail(VaultFailureCode.NATIVE)
+        val status = ByteBuffer.wrap(packet).int
+        if (status != 0 && (4 until packet.size).any { packet[it] != 0.toByte() }) fail(VaultFailureCode.NATIVE)
+        requireStatus(packet)
+    }
+
+    private fun abortCandidate(candidate: ByteArray, completion: (Result<Boolean>) -> Unit) {
+        scheduler.worker {
+            val settled = runCatching {
+                val packet = native.abortPrepared(candidate) ?: fail(VaultFailureCode.NATIVE)
+                try {
+                    if (packet.size != 8) fail(VaultFailureCode.NATIVE)
+                    val input = ByteBuffer.wrap(packet)
+                    val status = input.int
+                    val retained = input.int
+                    if (status != 0 && retained != 0) fail(VaultFailureCode.NATIVE)
+                    if (status == 4) null else {
+                        requireStatus(packet)
+                        if (retained !in 0..1) fail(VaultFailureCode.NATIVE)
+                        retained == 1
+                    }
+                } finally { packet.fill(0) }
+            }
+            scheduler.main {
+                if (settled.isSuccess && settled.getOrNull() == null) {
+                    scheduler.timeout(20) { abortCandidate(candidate, completion) }
+                } else completion(settled.map { checkNotNull(it) })
+            }
+        }
+    }
+
+    private fun failPreparation(current: Operation, stage: Stage, prepared: PreparedReview?,
+        error: Throwable, completion: (Result<Map<String, Any?>>) -> Unit) {
+        val candidate = stage.candidate
+        if (candidate == null) {
+            prepared?.erase()
+            stage.workerRunning = false
+            if (current.phase == Phase.CLOSING || operation !== current) {
+                completion(failure(VaultFailureCode.CANCELLED))
+            } else cancelStage(current, stage) { completion(Result.failure(error)) }
+            return
+        }
+        abortCandidate(candidate) { aborted ->
+            synchronized(this) {
+                prepared?.erase()
+                stage.workerRunning = false
+                if (operation !== current || current.phase == Phase.CLOSING) {
+                    completion(failure(VaultFailureCode.CANCELLED))
+                    return@synchronized
+                }
+                if (aborted.isFailure) {
+                    fault = true
+                    terminateCurrent(current)
+                    completion(failure(VaultFailureCode.STORAGE))
+                } else if (aborted.getOrThrow()) {
+                    stage.nativeClosed = true
+                    finishStageCancellation(current, stage)
+                    completion(Result.failure(error))
+                } else if (stage.commitStarted || current.response == null) {
+                    // A committed-but-undelivered owner cannot be rolled back.
+                    erase(current); operation = null
+                    stage.cancelWaiters.toList().forEach { it() }
+                    stage.terminalWaiters.toList().forEach { it(Result.success(true)) }
+                    completion(Result.failure(error))
+                } else {
+                    fault = true
+                    terminateCurrent(current)
+                    completion(failure(VaultFailureCode.STORAGE))
+                }
+            }
+        }
+    }
+
+    private fun finishPreparedDelivery(current: Operation, stage: Stage, originalId: String,
+        result: Result<Map<String, Any?>>, completion: (Result<Map<String, Any?>>) -> Unit) {
+        val queued = stage.terminalWaiters
+        stage.erase(); current.stage = null
+        try { completion(result) } catch (error: Throwable) {
+            current.handoff?.let { current.exactCandidateCleanup = it.candidate }
+            terminateCurrent(current)
+            if (error !is Exception) throw error
+        }
+        var index = 0
+        while (index < queued.size) {
+            val waiter = queued[index++]
+            if (current.id != originalId) waiter(Result.success(false)) else terminate(originalId, waiter)
         }
     }
 
@@ -460,6 +704,8 @@ internal class AndroidSigningRoundAdapter(
             terminate(id) { completion(failure(VaultFailureCode.CANCELLED)) }
             return
         }
+        // Exact review authority in the next caller action confirms delivery.
+        current.handoff?.erase(); current.handoff = null
         val approved = runCatching {
             val packet = native.approve(review.handle, review.binding, current.terminal!!)
             try {
@@ -624,6 +870,14 @@ internal class AndroidSigningRoundAdapter(
     @Synchronized fun displayId(id: String): String? = operation?.takeIf { it.id == id }?.response?.displayId
 
     @Synchronized fun cancelScan(id: String, alias: String, completion: (Result<Boolean>) -> Unit) {
+        val held = operation
+        val handoff = held?.handoff?.takeIf { it.originalId == id && it.alias == alias }
+        if (held != null && handoff != null && held.stage == null) {
+            if (!held.terminating) held.exactCandidateCleanup = handoff.candidate
+            held.cleanup.add(completion)
+            terminateCurrent(held)
+            return
+        }
         val current = operation?.takeIf { it.id == id } ?: return completion(Result.success(false))
         val stage = current.stage?.takeIf { it.alias == alias } ?: return completion(Result.success(false))
         cancelStage(current, stage) { completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(operation === current)) }
@@ -632,6 +886,13 @@ internal class AndroidSigningRoundAdapter(
     /** Resolve the captured native owner first, including a lost review-preparation reply. */
     @Synchronized fun cancelCapturedScan(id: String, alias: String, capture: ScanCaptureRecord,
         completion: (Result<Boolean>) -> Unit) {
+        if (operation?.handoff?.let { it.originalId == id && it.alias == alias } == true &&
+            capture.source.id == id &&
+            (capture.source.admission.handle == alias || capture.selectedBinding?.handle == alias) &&
+            operation?.capture === capture) {
+            cancelScan(id, alias, completion)
+            return
+        }
         val current = operation?.takeIf { it.id == id && capture.source.id == id && it.capture === capture && it.captureAlias == alias }
             ?: return completion(Result.success(false))
         val stage = current.stage
@@ -695,6 +956,7 @@ internal class AndroidSigningRoundAdapter(
     }
 
     private fun terminateCurrent(current: Operation) {
+        if (current.terminating) return
         current.phase = Phase.CLOSING
         current.terminating = true
         scheduler.main { synchronized(this) {
@@ -708,7 +970,7 @@ internal class AndroidSigningRoundAdapter(
     private fun closeNativeOperation(current: Operation) {
         val terminal = current.terminal
         val scan = current.stage?.scan
-        drain({ when { terminal != null -> native.terminate(terminal); scan != null -> native.cancel(scan); else -> 0 } }) { nativeClosed ->
+        fun settled(nativeClosed: Boolean) {
             awaitStageWorker(current) { protected.cancel { protectedClosed ->
                 synchronized(this) {
                     if (operation !== current) return@synchronized
@@ -716,7 +978,9 @@ internal class AndroidSigningRoundAdapter(
                     val callbacks = current.cleanup.toList()
                     val stageCallbacks = current.stage?.cancelWaiters?.toList().orEmpty()
                     val terminalCallbacks = current.stage?.terminalWaiters?.toList().orEmpty()
+                    val deferred = current.stage?.deferredCompletion
                     erase(current); operation = null
+                    deferred?.invoke(failure(VaultFailureCode.CANCELLED))
                     stageCallbacks.forEach { it() }
                     terminalCallbacks.forEach { it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true)) }
                     callbacks.forEach { it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true)) }
@@ -725,6 +989,18 @@ internal class AndroidSigningRoundAdapter(
                         "result" to if (fault) mapOf("code" to "storage") else emptyMap<String, Any?>())) }
                 }
             } }
+        }
+        val candidate = current.exactCandidateCleanup
+        if (candidate != null) {
+            abortCandidate(candidate) { aborted -> settled(aborted.isSuccess && !aborted.getOrDefault(true)) }
+        } else {
+            // The exact intake alias also resolves commit-before-adoption. Then
+            // close a retained predecessor for lifecycle/terminal cancellation.
+            drain({ if (scan != null) native.cancel(scan) else 0 }) { intakeClosed ->
+                drain({ if (terminal != null) native.terminate(terminal) else 0 }) { terminalClosed ->
+                    settled(intakeClosed && terminalClosed)
+                }
+            }
         }
     }
     @Synchronized fun interrupt() { operation?.let {
@@ -740,31 +1016,13 @@ internal class AndroidSigningRoundAdapter(
         else done()
     }
 
-    private fun retireLateHidden(current: Operation, stage: Stage, packet: ByteArray?, terminal: Boolean, done: () -> Unit) {
-        if (packet == null) { done(); return }
-        val token = try {
-            if (packet.size == 168 && ByteBuffer.wrap(packet).int == 0 &&
-                ByteBuffer.wrap(packet, 4, 4).int in setOf(1, 3)) {
-                if (!terminal) {
-                    val nextTerminal = packet.copyOfRange(72, 104)
-                    val continuation = current.terminal?.contentEquals(nextTerminal) == true && current.response != null
-                    current.response?.erase(); current.response = null
-                    current.terminal?.fill(0); current.terminal = nextTerminal
-                    current.prior = continuation
-                }
-                packet.copyOfRange(if (terminal) 72 else 40, if (terminal) 104 else 72)
-            } else null
-        } finally { packet.fill(0) }
-        if (token == null) { done(); return }
-        stage.lateCleanup = true
-        drain({ if (terminal) native.terminate(token) else native.conceal(token) }) { closed ->
-            token.fill(0); if (!closed) fault = true
-            stage.lateCleanup = false
-            done()
-        }
-    }
-
     private fun cancelStage(current: Operation, stage: Stage, completion: () -> Unit) {
+        if (stage.commitStarted && stage.deferredPayload != null) {
+            if (!current.terminating) current.exactCandidateCleanup = stage.candidate
+            current.cleanup.add { completion() }
+            terminateCurrent(current)
+            return
+        }
         stage.cancelWaiters.add(completion)
         if (stage.phase == Phase.CLOSING) return
         stage.phase = Phase.CLOSING
@@ -786,12 +1044,21 @@ internal class AndroidSigningRoundAdapter(
     private fun finishStageCancellation(current: Operation, stage: Stage) {
         if (operation !== current || current.stage !== stage || current.phase == Phase.CLOSING ||
             stage.workerRunning || stage.lateCleanup || !stage.nativeClosed) return
+        val deferred = stage.deferredCompletion
+        val terminalCallbacks = stage.terminalWaiters.toList()
+        stage.terminalWaiters.clear()
         stage.erase(); current.stage = null; current.phase = Phase.IDLE
         if (current.response == null && !current.prior) {
             erase(current); operation = null
         }
         stage.cancelWaiters.toList().forEach { it() }
         stage.cancelWaiters.clear()
+        deferred?.invoke(failure(VaultFailureCode.CANCELLED))
+        // A refused preparation cannot strand a terminal request queued behind it.
+        terminalCallbacks.forEach {
+            if (operation === current) terminate(current.id, it)
+            else it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true))
+        }
     }
 
     private fun responseReply(current: Operation): Map<String, Any?> {
@@ -880,6 +1147,8 @@ internal class AndroidSigningRoundAdapter(
     private fun live(current: Operation) = retained(current) && foreground()
     private fun retained(current: Operation) = operation === current && current.phase != Phase.CLOSING
     private fun erase(current: Operation) {
+        current.handoff?.erase(); current.handoff = null
+        current.exactCandidateCleanup?.fill(0); current.exactCandidateCleanup = null
         current.stage?.erase(); current.review?.erase(); current.response?.erase()
         current.terminal?.fill(0); current.lease?.fill(0)
     }

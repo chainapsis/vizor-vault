@@ -70,7 +70,7 @@ class VotingReviewAdapterContractTest {
                 assertEquals(1, native.terminals)
             } else {
                 assertEquals(id, VaultFailureCode.NATIVE, (completed.exceptionOrNull() as VaultFailure).code)
-                assertEquals(1, native.cancellations)
+                assertEquals(1, native.cancellations + native.aborts)
                 assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
             }
             assertEquals(0, protected.reads)

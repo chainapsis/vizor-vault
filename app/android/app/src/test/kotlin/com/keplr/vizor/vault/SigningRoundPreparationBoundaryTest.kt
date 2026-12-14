@@ -54,10 +54,13 @@ class SigningRoundPreparationBoundaryTest {
         val decodeContexts = mutableListOf<String>()
         var foreground = true
         var reviewTransform: (Map<String, Any?>) -> Map<String, Any?> = { it }
+        var descriptorTransform: (ByteArray) -> ByteArray = { it }
+        var snapshotTransform: (ByteArray) -> ByteArray = { it }
         val native = object : SigningRoundNative by packets {
-            override fun review(review: ByteArray): ByteArray {
+            override fun prepareHidden(hidden: ByteArray) = descriptorTransform(packets.prepareHidden(hidden))
+            override fun preparedReview(candidate: ByteArray): ByteArray {
                 snapshotContexts.add(scheduler.context)
-                return packets.review(review)
+                return snapshotTransform(packets.preparedReview(candidate))
             }
         }
         val adapter = AndroidSigningRoundAdapter(
@@ -212,7 +215,7 @@ class SigningRoundPreparationBoundaryTest {
         assertEquals(VaultFailureCode.NATIVE,
             (checkNotNull(result).exceptionOrNull() as VaultFailure).code)
         assertTrue(f.adapter.owns(f.id))
-        assertArrayEquals(f.packets.scan, f.packets.cancelledScans.single())
+        assertArrayEquals(f.packets.candidate, f.packets.abortedCandidates.single())
         f.assertNoAdditionalAuthority()
         f.packets.nativeId = oldNativeId
         f.reviewTransform = { it }
@@ -252,5 +255,249 @@ class SigningRoundPreparationBoundaryTest {
         assertEquals(false, cancelled)
         assertTrue(f.adapter.ownsStage(f.id, currentAlias))
         f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun lostCommitReplyQueriesTheExactReceiptWithoutRepeatingCommit() {
+        val f = Fixture(); f.response()
+        f.packets.loseCommitReply = true
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain()
+        val owner = checkNotNull(result).getOrThrow()["ownerId"] as String
+        assertTrue(f.adapter.owns(owner))
+        assertEquals(2, f.packets.commits) // Predecessor plus exactly one replacement.
+        assertEquals(1, f.packets.stateQueries)
+        assertEquals(0, f.packets.aborts)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun unprovableCommitReceiptAbortsInsteadOfAdvertisingPredecessorRollback() {
+        val f = Fixture(); f.response()
+        f.packets.commitPacketOverride = byteArrayOf(0)
+        f.packets.statePacketOverride = byteArrayOf(0)
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain()
+        assertTrue(checkNotNull(result).isFailure)
+        assertFalse(f.adapter.hasOwner)
+        assertFalse(f.adapter.redisplay(f.id).isSuccess)
+        assertEquals(2, f.packets.commits)
+        assertEquals(1, f.packets.stateQueries)
+        assertArrayEquals(f.packets.candidate, f.packets.abortedCandidates.single())
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun malformedAbortReceiptLatchesCleanupFaultAndBlocksAnotherOwner() {
+        val f = Fixture(); f.response()
+        f.reviewTransform = { throw VaultFailure(VaultFailureCode.NATIVE) }
+        f.packets.abortPacketOverride = java.nio.ByteBuffer.allocate(8).putInt(0).putInt(2).array()
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE,
+            (checkNotNull(result).exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.adapter.hasCleanupFault)
+        assertTrue(f.adapter.start("cd".repeat(32)).isFailure)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun invalidDescriptorLengthAbortsTheKnownCandidateBeforeAnyCommit() {
+        val f = Fixture(); f.response()
+        f.descriptorTransform = { packet ->
+            java.nio.ByteBuffer.wrap(packet).putInt(136, ResponseLimits.maximumReviewBytes + 1)
+            packet
+        }
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain()
+        assertTrue(checkNotNull(result).isFailure)
+        assertTrue(f.adapter.owns(f.id))
+        assertEquals(1, f.packets.commits)
+        assertArrayEquals(f.packets.candidate, f.packets.abortedCandidates.single())
+        assertTrue(f.packets.hiddenPacket!!.all { it == 0.toByte() })
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun changedSnapshotBindingAbortsBeforeCommitAndDoesNotRotateScope() {
+        val f = Fixture(); f.response()
+        f.snapshotTransform = { packet -> packet[36] = (packet[36].toInt() xor 1).toByte(); packet }
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain()
+        assertTrue(checkNotNull(result).isFailure)
+        assertTrue(f.adapter.owns(f.id))
+        assertEquals(1, f.packets.commits)
+        assertArrayEquals(f.packets.candidate, f.packets.abortedCandidates.single())
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun lockBetweenCommitAndAdoptionCannotPublishOrReviveEitherOwner() {
+        val f = Fixture(); f.response()
+        f.packets.commitDelay = { f.foreground = false; f.adapter.interrupt() }
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain()
+        assertTrue(checkNotNull(result).isFailure)
+        assertFalse(f.adapter.hasOwner)
+        assertEquals(2, f.packets.commits)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun transientCoverDefersPreparedCommitUntilForegroundReturns() {
+        val f = Fixture(); f.response()
+        f.packets.reviewDelay = { f.foreground = false }
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain()
+        assertNull(result); assertTrue(f.adapter.owns(f.id)); assertEquals(1, f.packets.commits)
+        assertTrue(f.adapter.start(f.id).isFailure)
+        f.foreground = true
+        f.adapter.restoreKeepAwake(); f.scheduler.drain()
+        val owner = checkNotNull(result).getOrThrow()["ownerId"] as String
+        assertTrue(f.adapter.owns(owner)); assertNotEquals(f.id, owner)
+        assertEquals(2, f.packets.commits)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun transientCoverAfterCommitDefersOnlyAdoptionWithoutRepeatingCommit() {
+        val f = Fixture(); f.response()
+        f.packets.commitDelay = { f.foreground = false }
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain()
+        assertNull(result); assertTrue(f.adapter.owns(f.id)); assertEquals(2, f.packets.commits)
+        assertTrue(f.adapter.redisplay(f.id).isFailure)
+        f.foreground = true
+        f.adapter.restoreKeepAwake(); f.scheduler.drain()
+        assertTrue(checkNotNull(result).isSuccess)
+        assertEquals(2, f.packets.commits); assertEquals(0, f.packets.stateQueries)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun cancellingCoveredPreparedWorkSettlesItsReplyAndKeepsEligiblePredecessor() {
+        val f = Fixture(); f.response()
+        f.packets.reviewDelay = { f.foreground = false }
+        var result: Result<Map<String, Any?>>? = null
+        val alias = f.replacement()
+        f.adapter.acknowledgeHidden(f.id, alias) { result = it }
+        f.scheduler.drain(); assertNull(result)
+        var retained: Boolean? = null
+        f.adapter.cancelScan(f.id, alias) { retained = it.getOrThrow() }
+        f.scheduler.drain()
+        assertEquals(true, retained); assertTrue(checkNotNull(result).isFailure)
+        assertTrue(f.adapter.owns(f.id)); assertEquals(1, f.packets.commits)
+        f.foreground = true
+        f.adapter.restoreKeepAwake(); f.scheduler.drain()
+        assertEquals(1, f.packets.commits)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun cancellingCoveredCommittedWorkCannotAdvertisePredecessorRollback() {
+        val f = Fixture(); f.response()
+        f.packets.commitDelay = { f.foreground = false }
+        var result: Result<Map<String, Any?>>? = null
+        val alias = f.replacement()
+        f.adapter.acknowledgeHidden(f.id, alias) { result = it }
+        f.scheduler.drain(); assertNull(result)
+        f.adapter.cancelScan(f.id, alias) { assertTrue(it.isSuccess) }
+        f.scheduler.drain()
+        assertTrue(checkNotNull(result).isFailure); assertFalse(f.adapter.hasOwner)
+        assertArrayEquals(f.packets.candidate, f.packets.abortedCandidates.single())
+        f.foreground = true
+        f.adapter.restoreKeepAwake(); f.scheduler.drain()
+        assertFalse(f.adapter.hasOwner); assertEquals(2, f.packets.commits)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun backgroundDrainsCoveredPreparedPayloadAndItsPendingReply() {
+        val f = Fixture(); f.response()
+        f.packets.reviewDelay = { f.foreground = false }
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain(); assertNull(result)
+        f.adapter.interrupt(); f.scheduler.drain()
+        assertTrue(checkNotNull(result).isFailure); assertFalse(f.adapter.hasOwner)
+        f.foreground = true
+        f.adapter.restoreKeepAwake(); f.scheduler.drain()
+        assertFalse(f.adapter.hasOwner); assertEquals(1, f.packets.commits)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun replacedStorageOwnerBeforeCommitRetiresOldOwnerAndCandidate() {
+        val f = Fixture(); f.response()
+        var ownerCurrent = true
+        f.packets.reviewDelay = { ownerCurrent = false }
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement(), { ownerCurrent }) { result = it }
+        f.scheduler.drain()
+        assertTrue(checkNotNull(result).isFailure); assertFalse(f.adapter.hasOwner)
+        assertEquals(1, f.packets.commits)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun replacedStorageOwnerAfterCommitNeverPublishesLateReview() {
+        val f = Fixture(); f.response()
+        var ownerCurrent = true
+        f.packets.commitDelay = { ownerCurrent = false }
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement(), { ownerCurrent }) { result = it }
+        f.scheduler.drain()
+        assertTrue(checkNotNull(result).isFailure); assertFalse(f.adapter.hasOwner)
+        assertEquals(2, f.packets.commits)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun canonicalCommitFailureCannotBecomeAdoptionThroughAContradictoryReceipt() {
+        val f = Fixture(); f.response()
+        f.packets.commitPacketOverride = java.nio.ByteBuffer.allocate(104).putInt(8).array()
+        var result: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
+        f.scheduler.drain()
+        assertTrue(checkNotNull(result).isFailure); assertFalse(f.adapter.hasOwner)
+        assertEquals(1, f.packets.stateQueries)
+        assertArrayEquals(f.packets.candidate, f.packets.abortedCandidates.single())
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun repeatedCoveredCommitCancellationJoinsOneExactCleanup() {
+        val f = Fixture(); f.response()
+        f.packets.commitDelay = { f.foreground = false }
+        var hidden: Result<Map<String, Any?>>? = null
+        val alias = f.replacement()
+        f.adapter.acknowledgeHidden(f.id, alias) { hidden = it }
+        f.scheduler.drain(); assertNull(hidden)
+        f.packets.abortPendingReplies = 1
+        val cancellations = mutableListOf<Result<Boolean>>()
+        repeat(2) { f.adapter.cancelScan(f.id, alias) { cancellations.add(it) } }
+        f.scheduler.drain()
+        assertEquals(2, cancellations.size); assertTrue(cancellations.all { it.isSuccess })
+        assertTrue(checkNotNull(hidden).isFailure); assertFalse(f.adapter.hasOwner)
+        assertEquals(2, f.packets.aborts) // One pending reply and one settled reply.
+        f.packets.abortedCandidates.forEach { assertArrayEquals(f.packets.candidate, it) }
+        assertEquals(1, f.packets.terminals)
+        assertFalse(f.adapter.hasCleanupFault)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun queuedTerminationSettlesAfterRejectedPreparationAndRetiresThePredecessor() {
+        for (candidateKnown in listOf(false, true)) {
+            val f = Fixture(); f.response()
+            val oldTerminal = f.packets.terminal.copyOf()
+            val alias = f.replacement()
+            if (candidateKnown) f.reviewTransform = { throw VaultFailure(VaultFailureCode.NATIVE) }
+            else f.packets.hiddenStatus = 8
+            var hidden: Result<Map<String, Any?>>? = null
+            var terminal: Result<Boolean>? = null
+            f.adapter.acknowledgeHidden(f.id, alias) { hidden = it }
+            f.adapter.terminate(f.id) { terminal = it }
+            f.scheduler.drain()
+
+            assertTrue(checkNotNull(hidden).isFailure)
+            assertEquals("Queued termination must settle after a preparation refusal", true, terminal?.getOrThrow())
+            assertFalse(f.adapter.hasOwner)
+            assertArrayEquals(oldTerminal, f.packets.cancelledRounds.single())
+            assertFalse(f.adapter.hasCleanupFault)
+            f.assertNoAdditionalAuthority()
+        }
     }
 }
