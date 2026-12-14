@@ -16,6 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ACCOUNT_EVIDENCE = runpy.run_path(str(ROOT / "scripts/account-export-evidence.py"))
 LIMITS = json.loads((ROOT / "fixtures/mobile/response-limits.json").read_text())["platform"]
 CAPTURE_PREFLIGHT = runpy.run_path(str(ROOT / "scripts/capture-preflight.py"))
 PACKAGE = "com.keplr.vizor.vault.e2e"
@@ -708,7 +709,7 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     fixture_contract = apk_fixture_index(app_apk)
     fields = {
         "schema", "syntheticOnly", "network", "profile",
-        "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "cases",
+        "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "pairing", "cases",
         "badStageRejectedBeforeProtectedRead", "doneTerminallyRetiresOwner",
         "continuationUsesPrivateNativePrefix", "votingReviewValidated",
         "syntheticLogicalHandoffs", "finalNative",
@@ -727,13 +728,16 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
         raise AdapterError("Android signing-round aggregate evidence changed")
     # This is a synthetic transport witness tied to the selected APK, not
     # protocol identity or authority to sign/adopt an operation.
-    account_digests = {
-        fixture_contract["files"][f"{case}/account-export.cbor"]["sha256"]
-        for case, _ in EXPECTED_ROUNDS[invocation]
-    }
     require_sha(value.get("pairingSha256"), "captured account export digest")
-    if account_digests != {value["pairingSha256"]}:
-        raise AdapterError("captured account export differs from selected app fixtures")
+    with zipfile.ZipFile(app_apk) as apk:
+        identity_fixtures = [apk.read(f"assets/signing-round-v1/{case}/account-export.cbor")
+                             for case, _ in EXPECTED_ROUNDS[invocation]]
+    try:
+        ACCOUNT_EVIDENCE["verify_pairing_evidence"](
+            value.get("pairing"), identity_fixtures, value["pairingSha256"],
+        )
+    except (AssertionError, ValueError, KeyError) as error:
+        raise AdapterError("captured account identity/name evidence differs") from error
     cases = value.get("cases")
     expected = EXPECTED_ROUNDS[invocation]
     if not isinstance(cases, list) or len(cases) != len(expected):

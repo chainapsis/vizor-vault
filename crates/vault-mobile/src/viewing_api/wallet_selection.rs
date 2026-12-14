@@ -844,7 +844,7 @@ pub(crate) fn selected_wallet_summary(expected: &[u8]) -> Result<[u8; 2], MultiW
 pub(crate) fn selected_display_identity(
     expected: &[u8],
     generation: &[u8],
-) -> Result<[u8; 10], MultiWalletError> {
+) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     if expected != owner.wallet_epoch.to_le_bytes()
         || generation != owner.generation.to_le_bytes()
@@ -854,13 +854,37 @@ pub(crate) fn selected_display_identity(
         return Err(MultiWalletError::StaleSelection);
     }
     let identity = selected_identity(&owner).ok_or(MultiWalletError::StaleSelection)?;
-    Ok(display_identity(
-        identity
-            .signing_account()
-            .account_context()
-            .account_commitment()
-            .as_bytes(),
-    ))
+    let mut projection = Zeroizing::new(
+        display_identity(
+            identity
+                .signing_account()
+                .account_context()
+                .account_commitment()
+                .as_bytes(),
+        )
+        .to_vec(),
+    );
+    let origin = super::selected_origin(&owner).ok_or(MultiWalletError::StaleSelection)?;
+    let wallet = owner
+        .wallet
+        .as_ref()
+        .ok_or(MultiWalletError::StaleSelection)?;
+    // The only additional ABI value is a bounded display string. The purpose
+    // key, fingerprint and origin remain native; no presentation write occurs.
+    let name = if origin == super::SelectedOrigin::Base {
+        wallet
+            .account_display_name()
+            .map(|name| Zeroizing::new(name.to_owned()))
+    } else {
+        None
+    };
+    let name = match name {
+        Some(name) => name,
+        None => super::account_name_for_origin(&identity, origin, Some(wallet))
+            .map_err(|_| MultiWalletError::StaleSelection)?,
+    };
+    projection.extend_from_slice(name.as_bytes());
+    Ok(projection)
 }
 
 fn display_identity(commitment: &[u8; 32]) -> [u8; 10] {
@@ -1235,10 +1259,11 @@ mod tests {
         let other_generation = healthy_lock().unwrap().generation.to_le_bytes();
         assert_eq!(selected_wallet_summary(&other), Ok([2, 2]));
         // Both fixture slots restore the same public words: identity follows
-        // the key, not a slot, credential or selection generation.
+        // the key, not a slot, credential or selection generation. The name
+        // additionally depends on the device-local selected-slot key.
         assert_eq!(
-            selected_display_identity(&other, &other_generation).unwrap(),
-            first_display
+            &selected_display_identity(&other, &other_generation).unwrap()[..10],
+            &first_display[..10]
         );
         assert!(selected_display_identity(&first, &first_generation).is_err());
         assert!(selected_wallet_summary(&first).is_err());

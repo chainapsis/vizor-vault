@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'support/setup_test_steps.dart';
 
 import 'package:flutter/services.dart';
@@ -45,7 +47,8 @@ void main() {
             if (call.method == 'selectedWalletSummary') {
               return {'version': 2, 'number': 1, 'count': 1};
             }
-            throw MissingPluginException();
+            return accountDisplayNativeReply(call) ??
+                (throw MissingPluginException(call.method));
           });
           final signer = VaultController(CustodyObservationNative());
           final vault = MemoryVaultService();
@@ -129,7 +132,18 @@ void main() {
             findsNothing,
           );
           expect(find.byType(HomeScreen), findsOneWidget);
-          expect(controller.homeWalletName, 'Vault 1');
+          expect(controller.homeWalletName, defaultAccountDisplayName);
+          expect(controller.hasPassphraseWallet, isFalse);
+          expect(controller.walletDisplayIdentity?.shortId, 'ABCD EF01');
+          expect(controller.walletDisplayIdentity?.avatar, 2);
+          expect(
+            find.descendant(
+              of: vaultControl(VaultSemanticIds.homeWalletName),
+              matching: find.text(defaultAccountDisplayName),
+            ),
+            findsOneWidget,
+          );
+          expect(controller.homeAccessUnavailable, isFalse);
           expect(find.byType(StepProgress), findsNothing);
           expect(controller.selectedWalletNumber, 1);
           expect(controller.savedWalletCount, 1);

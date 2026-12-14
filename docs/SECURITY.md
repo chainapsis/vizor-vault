@@ -1042,11 +1042,20 @@ credential and, when selected in **Ask before signing**, its biometric second
 factor. This reveal-only authorization uses the shared attempt budget and binds
 the selected account, network, generations, activation, owner and original
 deadline. Cancellation or failure shows no QR.
+The stored name is included in either account QR as informational key 21 (at
+most 64 UTF-8 bytes at a valid original grapheme boundary); if no nonempty
+prefix fits, including a first grapheme over 64 bytes, the native persona is used.
+Hidden contexts use a stable, device-secret-derived persona name with the same
+distribution as generated base names.
+Empty stored base names use their own derived persona. Neither account identity nor
+key 23 includes this label. No birthday or start height is added.
 
-Generating the ordinary account QR uses only the selected viewing identity
-and reads no seed. For this QR, credential verification releases nothing,
-derives nothing from slot plaintext and issues no protected-read grant.
-It may authenticate/decrypt a slot inside
+Plain account QR generation needs both the selected viewing identity and its
+selected slot's name/derivation metadata, and reads no seed. The PQ account QR
+path separately requires its existing authorized protected read to derive the
+public Quantum storage keys; this is not authority held by plain reveal.
+Credential verification releases nothing, derives nothing from slot plaintext
+and issues no protected-read grant. It may authenticate/decrypt a slot inside
 Rust solely to verify the credential, immediately zeroizing every owned
 plaintext buffer on every exit. It derives no seed or key from that plaintext
 and reports success or failure to the reveal flow. When a successful check
@@ -1445,9 +1454,11 @@ It does not promise that an open hidden vault is indistinguishable in those
 conditions.
 
 - The return confirmation can show the base vault's actual name. Opening a
-  hidden vault retains that name for the `Return to ...?` title
-  ([app_controller.dart:3188](../app/lib/app/app_controller.dart#L3188),
-  [settings_screen.dart:337](../app/lib/features/settings/screens/settings_screen.dart#L337)).
+  hidden vault retains that name in memory for the `Return to ...?` title,
+  including a base-empty persona; it never captures the hidden persona and
+  clears this return destination when the hidden context ends
+  ([app_controller.dart:3273](../app/lib/app/app_controller.dart#L3273),
+  [settings_screen.dart:363](../app/lib/features/settings/screens/settings_screen.dart#L363)).
 - Six Settings entries remain visible but open the same `Not available in
   this vault` sheet: profile, Show secret passphrase, Unlock method, Ask before
   signing, Remove this vault and Testnet. The hidden-context selector and sheet
@@ -1455,8 +1466,25 @@ conditions.
   [settings_screen.dart:639](../app/lib/features/settings/screens/settings_screen.dart#L639)
   and [settings_screen.dart:317](../app/lib/features/settings/screens/settings_screen.dart#L317);
   the row guards are at lines 690, 724, 790, 807, 977 and 887 of that file.
-- A hidden vault uses the `Vault N` default name and an account-derived avatar,
-  rather than the base vault's saved name or picture. Someone who remembers a
+- A hidden vault uses its device-private derived `<Adjective> <Archetype>`
+  persona and an account-derived avatar, rather than the base vault's saved
+  name or picture. The same native persona labels its account QR and all live
+  context titles; a base slot with an empty stored name follows this rule too.
+  While a hidden projection is unavailable, name-bearing UI and reveal are
+  unavailable. Manual opening retries that exact projection once, with each
+  read bounded to five seconds inside its existing 15-second presentation
+  deadline. Foreground reloading uses the same two bounded reads. Both close
+  or refuse the hidden context if the reads still fail; no alternate title
+  admits it. An empty base name also requires its current native persona:
+  Home and the account/receive QR actions stay unavailable until it is confirmed.
+  Its required read retries once with the same bounds, then exposes a retry
+  instead of an indefinite loading profile. Hidden and base-empty Settings use
+  the same title-free pending card. A confirmed saved base alias remains usable
+  if its optional ID/avatar read fails; that pre-existing lookup is not a name
+  dependency. Privacy-cover release does not confirm a persona.
+  Only the resulting string reaches Dart, in the exact live display context:
+  no profile write, preference, cache file, retained-presentation store or log
+  is added. The name retires with the context. Someone who remembers a
   customized base presentation can notice the difference
   ([app_controller.dart:1605](../app/lib/app/app_controller.dart#L1605),
   [app_controller.dart:1493](../app/lib/app/app_controller.dart#L1493)).

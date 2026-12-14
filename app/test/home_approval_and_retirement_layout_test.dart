@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
     as foundation;
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
@@ -272,7 +274,8 @@ void main() {
           if (call.method == 'recommendedToastTimeout') {
             return {'version': 1, 'milliseconds': 4000};
           }
-          throw MissingPluginException();
+          return accountDisplayNativeReply(call) ??
+              (throw MissingPluginException(call.method));
         },
       );
       addTearDown(() {

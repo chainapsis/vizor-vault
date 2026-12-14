@@ -328,6 +328,9 @@ class CreationModeInstrumentation : Instrumentation() {
             check(account.size in 1..4096)
             sendStatus(1, Bundle().apply {
                 putString("creationAccountExport", Base64.encodeToString(account, Base64.NO_WRAP))
+                val name = checkNotNull(owned.pairingContextName)
+                check(AccountExportEvidence.parse(account).name == name)
+                putString("creationAccountName", Base64.encodeToString(name.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             })
         } finally { account.fill(0) }
         sendStatus(1, Bundle().apply { putInt("creationAccountQrFrameCount", accountQrFrameCount) })

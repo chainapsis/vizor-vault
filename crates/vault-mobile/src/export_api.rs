@@ -216,11 +216,7 @@ fn prepare_disclosure(
     let identity = viewing.identity();
     match kind {
         ExportKind::Account => {
-            let message = ZeroizingExportMessage(Message::AccountExport(
-                identity
-                    .account_export()
-                    .map_err(|_| VaultNativeStatus::BindingMismatch)?,
-            ));
+            let message = ZeroizingExportMessage(Message::AccountExport(viewing.account_export()?));
             message
                 .0
                 .encode()
@@ -452,13 +448,39 @@ mod tests {
         select_vault(material, SetupOrigin::Restored, Some("2026-11"));
     }
 
+    // Disclosure needs selected-slot metadata even though it still reads no
+    // seed. These tests therefore install a real native slot, not a bare view.
+    fn select_stored_payload(payload: &[u8]) {
+        let material =
+            vault_store::native_vault::VerifiedVaultCustody::from_protected_payload(payload)
+                .unwrap()
+                .derive_network_material(selected_network());
+        select_restored(material);
+    }
+
+    #[test]
+    fn account_disclosure_without_a_selected_slot_fails_instead_of_omitting_a_name() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = material(102).protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        let refused = export_for_test(ACCOUNT_EXPORT_KIND);
+        assert_eq!(refused.status, VaultNativeStatus::ViewingUnavailable);
+        assert!(refused.response.data.is_null());
+    }
+
     #[test]
     fn the_account_says_nothing_about_when_the_vault_was_set_up() {
         use vault_store::multi_wallet::SetupOrigin::*;
         let _guard = crate::global_c_abi_test_guard();
-        let expected = Message::AccountExport(material(102).account_export().unwrap())
-            .encode()
-            .unwrap();
+        let expected = Message::AccountExport(
+            material(102)
+                .account_export()
+                .unwrap()
+                .with_display_name(Some("Public fixture".to_owned()))
+                .unwrap(),
+        )
+        .encode()
+        .unwrap();
         for (origin, month) in [
             (Created, Some("2026-11")),
             (Restored, Some("2026-11")),
@@ -788,7 +810,7 @@ mod tests {
         );
         let vault = material(102);
         let payload = vault.protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
 
         let Message::AccountExport(base) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("kind 1 account export")
@@ -822,7 +844,7 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         let vault = material(102);
         let payload = vault.protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         let Message::AccountExport(base) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("base export")
         };
@@ -851,7 +873,7 @@ mod tests {
         assert_eq!(unavailable.status, VaultNativeStatus::ViewingUnavailable);
 
         let payload = material(102).protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         let begun = unsafe {
             vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
         };
@@ -886,7 +908,7 @@ mod tests {
     fn account_verification_cannot_follow_cancelled_or_hidden_successor_owner() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = material(102).protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         open_hidden(payload.as_slice(), b"first hidden", b"first hidden");
         let intent = [0x64; EXPORT_INTENT_BYTES];
         // SAFETY: The fixed public intent is readable for these synchronous calls.
@@ -927,7 +949,7 @@ mod tests {
     fn account_verification_keeps_original_lifetime_and_rejects_late_publication() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = material(102).protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         let intent = [0x65; EXPORT_INTENT_BYTES];
         // SAFETY: The fixed public intent is readable for this call.
         let begun = unsafe {
@@ -969,7 +991,7 @@ mod tests {
     fn finish_is_one_use_without_accepting_protected_material() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = material(102).protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         drop(payload);
         let intent = [0x44; EXPORT_INTENT_BYTES];
         let begun = unsafe {
@@ -990,7 +1012,7 @@ mod tests {
     fn hidden_export_cannot_fall_back_after_the_selected_context_closes() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = material(102).protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         open_hidden(payload.as_slice(), b"hidden", b"hidden");
         drop(payload);
         let intent = [0x45; EXPORT_INTENT_BYTES];
@@ -1013,7 +1035,7 @@ mod tests {
     fn a_pending_account_disclosure_blocks_network_activation() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = material(102).protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         let intent = [0x46; 32];
         let begun = unsafe { vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
         assert_eq!(begun.status, VaultNativeStatus::Ok);
@@ -1047,7 +1069,7 @@ mod tests {
     fn original_deadline_expires_without_refresh() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = material(102).protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         let intent = [0x55; EXPORT_INTENT_BYTES];
         let begun = unsafe {
             vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
@@ -1073,7 +1095,7 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         let vault = material(102);
         let payload = vault.protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         open_hidden(payload.as_slice(), b"hidden", b"hidden");
         let intent = [0x66; EXPORT_INTENT_BYTES];
         let begun = unsafe {
@@ -1113,7 +1135,7 @@ mod tests {
     fn full_invalidation_waits_for_base_export_worker_and_preserves_replacement() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = material(102).protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         let first_intent = [0x71; EXPORT_INTENT_BYTES];
         let first = unsafe {
             vault_custody_export_begin(
@@ -1136,7 +1158,7 @@ mod tests {
         drop(authorization);
         assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Ok);
 
-        crate::install_viewing_for_test(payload.as_slice());
+        select_stored_payload(payload.as_slice());
         let replacement_intent = [0x72; EXPORT_INTENT_BYTES];
         let replacement = unsafe {
             vault_custody_export_begin(

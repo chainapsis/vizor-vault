@@ -11,6 +11,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast_notice.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -46,14 +47,30 @@ mountSettings(
   SecurityLogClient? securityLogService,
   Future<Object?> Function(MethodCall)? native,
 }) async {
+  final passphrase = PassphraseFake();
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     PlatformCapabilityClient.channel,
     (call) async {
       if (call.method == 'recommendedToastTimeout') {
         return {'version': 1, 'milliseconds': 4000};
       }
-      if (native != null) return native(call);
-      throw MissingPluginException();
+      if (native != null) return await native(call);
+      return switch (call.method) {
+        'walletSelectionSession' => {
+          'version': 1,
+          'session': WalletSelectionController.latest ?? '0100000000000000',
+        },
+        'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
+        'selectedWalletDisplayIdentity' => {
+          'version': 2,
+          'shortId': 'ABCD EF01',
+          'avatar': 3,
+          'name': passphrase.selected == WalletContextKind.passphrase
+              ? 'Valiant Pioneer'
+              : profileName ?? 'Moonlit Envoy',
+        },
+        _ => throw MissingPluginException(call.method),
+      };
     },
   );
   addTearDown(() {
@@ -62,7 +79,6 @@ mountSettings(
       null,
     );
   });
-  final passphrase = PassphraseFake();
   final signer = VaultController(CustodyObservationNative());
   final vault = MemoryVaultService(
     state: VaultState.locked,

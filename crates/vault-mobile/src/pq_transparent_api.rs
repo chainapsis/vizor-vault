@@ -290,10 +290,7 @@ fn account_qr(
     still_authorized(&claim, &authorization)?;
     // The account export of the account QR without keys, from the same viewing
     // identity, with the keys as its information key 23.
-    let account = identity
-        .account_export()
-        .map_err(|_| VaultNativeStatus::BindingMismatch)?
-        .with_pq_keys(Some(keys));
+    let account = authorization.account_export()?.with_pq_keys(Some(keys));
     let canonical = Message::AccountExport(account)
         .encode_sensitive()
         .map_err(|_| VaultNativeStatus::ResponseLimit)?;

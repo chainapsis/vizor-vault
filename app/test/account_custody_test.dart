@@ -174,7 +174,12 @@ void main() {
             'session': '0100000000000000',
             'viewingGeneration': vault.sessions.current!.context.generation,
           });
-          return {'version': 2, 'shortId': 'A3B6 9B12', 'avatar': 6};
+          return {
+            'version': 2,
+            'shortId': 'A3B6 9B12',
+            'avatar': 6,
+            'name': 'Calm Owl',
+          };
         }
         if (call.method == 'vaultAvatarRead') {
           expect(call.arguments, {'version': 1});
@@ -226,6 +231,7 @@ void main() {
       expect(summaryMethods, [
         'walletSelectionSession',
         'selectedWalletDisplayIdentity',
+        'walletSelectionSession',
         'selectedWalletSummary',
       ]);
       expect(app.walletDisplayIdentity?.shortId, 'A3B6 9B12');

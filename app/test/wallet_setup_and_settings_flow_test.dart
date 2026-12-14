@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'support/setup_test_steps.dart';
 
 import 'dart:math' as math;
@@ -64,7 +66,9 @@ void main() {
             'build': '2026102124',
             'supportedNetworkUpgrade': 'NU7',
           },
-          _ => throw MissingPluginException(),
+          _ =>
+            accountDisplayNativeReply(call) ??
+                (throw MissingPluginException(call.method)),
         },
       );
       final signer = VaultController(CustodyObservationNative());
@@ -179,7 +183,8 @@ void main() {
       await tap(VaultSemanticIds.setupCreate);
       await continueSetupLockThroughUi(tester);
       expect(vaultControl(VaultSemanticIds.screenAccountExport), findsNothing);
-      expect(controller.accountDisplayName.customLabel, isNull);
+      expect(controller.accountNames.value.customLabel, isNull);
+      expect(controller.homeWalletName, defaultAccountDisplayName);
       expect(find.text('Scan request'), findsOneWidget);
       expect(find.text('Connect Vizor Wallet'), findsOneWidget);
       // The first Home enters after its bounded 700 ms lock wait.
@@ -195,7 +200,7 @@ void main() {
       await shot('home-connect');
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.settingsEntry);
-      expect(find.text('Name and picture'), findsOneWidget);
+      expect(find.text('ABCD EF01'), findsOneWidget);
       expect(controller.oneTimeAddressVerification.available, isTrue);
       expect(find.text('Vault'), findsOneWidget);
       expect(find.text('Security'), findsOneWidget);
@@ -218,7 +223,7 @@ void main() {
       expect(find.text('1 of 5'), findsOneWidget);
       final settingsScroll = find
           .ancestor(
-            of: find.text('Name and picture'),
+            of: find.text('ABCD EF01'),
             matching: find.byType(Scrollable),
           )
           .first;
@@ -247,6 +252,8 @@ void main() {
       expect(controller.accountDisplayName.customLabel, alias);
       await controller.accountNames.clear();
       await tester.pumpAndSettle();
+      expect(controller.accountNames.value.customLabel, isNull);
+      expect(controller.homeWalletName, defaultAccountDisplayName);
       await tap(VaultSemanticIds.settingsName);
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.settingsProtection);

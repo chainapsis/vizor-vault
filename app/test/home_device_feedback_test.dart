@@ -242,6 +242,7 @@ void main() {
           'selectedWalletDisplayIdentity' => {
             'version': 2,
             'shortId': '6A6D D350',
+            'name': 'Calm Owl',
             'avatar': 2,
           },
           _ => throw MissingPluginException(),
@@ -266,7 +267,7 @@ void main() {
       expect(find.text('Close now'), findsNothing);
       expect(find.textContaining('Closes when'), findsNothing);
       expect(find.text('Hidden vault'), findsNothing);
-      await tester.tap(find.text('Vault 1'));
+      await tester.tap(find.text('Calm Owl'));
       await tester.pumpAndSettle();
       expect(rig.passphrase.closures, isEmpty);
       expect(rig.app.hasPassphraseWallet, isTrue);

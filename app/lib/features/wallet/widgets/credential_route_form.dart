@@ -438,7 +438,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   String get _vaultName {
     final vault = frame.vault;
     if (vault == null) return 'this vault';
-    return vault.name.isEmpty ? 'Vault ${vault.number}' : vault.name;
+    return vault.name.isEmpty ? 'this vault' : vault.name;
   }
 
   String? get _detail => switch (frame.purpose) {

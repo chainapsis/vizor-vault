@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -97,6 +99,7 @@ Future<void> _selectNetwork(int network) async {
   await verifyNativeSignerNetwork();
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(_channel, null);
+  installDefaultAccountDisplayNativeFake();
 }
 
 typedef _Harness = ({AppController controller, _Account account});

@@ -1,6 +1,54 @@
 //! The single vault-name rule. Native code checks only transport bounds.
 
+use super::MultiWalletError;
+use sha2_secret::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
+use zeroize::Zeroizing;
+
+pub const VAULT_NAME_ADJECTIVES: [&str; 20] = [
+    "Windborne",
+    "Steadfast",
+    "Dutiful",
+    "Valiant",
+    "Clever",
+    "Radiant",
+    "Resolute",
+    "Gentle",
+    "Stalwart",
+    "Vigilant",
+    "Dawnlit",
+    "Moonlit",
+    "Trailwise",
+    "Silver",
+    "Emerald",
+    "Amber",
+    "Ivory",
+    "Mistbound",
+    "Loyal",
+    "Kindred",
+];
+pub const VAULT_NAME_ARCHETYPES: [&str; 20] = [
+    "Protector",
+    "Wardbearer",
+    "Defender",
+    "Banneret",
+    "Wayfinder",
+    "Pathfinder",
+    "Steward",
+    "Herald",
+    "Falconer",
+    "Castellan",
+    "Observer",
+    "Envoy",
+    "Voyager",
+    "Scholar",
+    "Artificer",
+    "Caretaker",
+    "Captain",
+    "Smith",
+    "Trailguard",
+    "Pioneer",
+];
 
 /// UTF-8 bytes in the fixed slot name field.
 pub const WALLET_NAME_MAX_BYTES: usize = 128;
@@ -67,6 +115,87 @@ pub(super) fn stored_wallet_name(name: &str) -> Option<&str> {
     Some(name[..end].trim_end())
 }
 
+/// The informational account QR field has a separate 64-byte wire bound.
+/// Retain an NFC prefix of complete graphemes only; never split UTF-8/ZWJ.
+pub(super) fn account_qr_name(name: &str) -> Option<&str> {
+    name.grapheme_indices(true)
+        .map(|(at, grapheme)| at + grapheme.len())
+        .take_while(|&end| end <= 64)
+        .map(|end| &name[..end])
+        .filter(|prefix| !prefix.is_empty() && valid_contents(prefix))
+        .last()
+}
+
+const NAME_KEY_DOMAIN: &[u8] = b"vizor-vault/hidden-account-qr-name/v1/key";
+const MAX_NAME_BLOCKS: u32 = 4;
+
+// Standard HMAC-SHA256 specialized to a fixed 32-byte key. The explicit pads
+// and intermediate avoid leaving key-derived temporary arrays unerased inside
+// a generic HMAC constructor. sha2_secret erases hash cores/buffers on drop.
+fn hmac_sha256(key: &[u8; 32], message: &[u8], output: &mut [u8; 32]) {
+    let mut ipad = Zeroizing::new([0x36u8; 64]);
+    let mut opad = Zeroizing::new([0x5cu8; 64]);
+    for i in 0..32 {
+        ipad[i] ^= key[i];
+        opad[i] ^= key[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad.as_slice());
+    inner.update(message);
+    let mut digest = Zeroizing::new([0u8; 32]);
+    inner.finalize_into((&mut *digest).into());
+    let mut outer = Sha256::new();
+    outer.update(opad.as_slice());
+    outer.update(digest.as_slice());
+    outer.finalize_into(output.into());
+}
+
+fn sample_name(mut draw: impl FnMut(u32, &mut [u8; 32])) -> Result<String, MultiWalletError> {
+    let mut indices = Zeroizing::new([0usize; 2]);
+    let mut chosen = 0;
+    for counter in 0..MAX_NAME_BLOCKS {
+        let mut block = Zeroizing::new([0u8; 32]);
+        draw(counter, &mut block);
+        for &value in block.iter() {
+            let upper = if chosen == 0 {
+                VAULT_NAME_ADJECTIVES.len()
+            } else {
+                VAULT_NAME_ARCHETYPES.len()
+            };
+            let value = usize::from(value);
+            if value < 256 - 256 % upper {
+                indices[chosen] = value % upper;
+                chosen += 1;
+                if chosen == 2 {
+                    return Ok(format!(
+                        "{} {}",
+                        VAULT_NAME_ADJECTIVES[indices[0]], VAULT_NAME_ARCHETYPES[indices[1]]
+                    ));
+                }
+            }
+        }
+    }
+    Err(MultiWalletError::Random)
+}
+
+pub(super) fn derived_account_qr_name(
+    activity_key: &[u8; 32],
+    fingerprint: &[u8; 32],
+) -> Result<String, MultiWalletError> {
+    // Derive a dedicated purpose key; never reuse the activity AEAD key for HMAC.
+    let mut hash = Sha256::new();
+    hash.update(NAME_KEY_DOMAIN);
+    hash.update(activity_key);
+    let mut name_key = Zeroizing::new([0u8; 32]);
+    hash.finalize_into((&mut *name_key).into());
+    sample_name(|counter, out| {
+        let mut message = Zeroizing::new([0u8; 36]);
+        message[..32].copy_from_slice(fingerprint);
+        message[32..].copy_from_slice(&counter.to_be_bytes());
+        hmac_sha256(&name_key, message.as_slice(), out);
+    })
+}
+
 fn valid_contents(name: &str) -> bool {
     name.len() <= WALLET_NAME_MAX_BYTES
         && name.trim() == name
@@ -90,6 +219,131 @@ fn hidden(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_qr_prefix_preserves_graphemes_and_the_64_byte_limit() {
+        for (input, expected) in [
+            ("😀".repeat(20), "😀".repeat(16)),
+            ("한".repeat(20), "한".repeat(20)),
+            ("🇰🇷".repeat(10), "🇰🇷".repeat(8)),
+            (
+                format!("{}{}", "a".repeat(15), "👨‍👩‍👧‍👦".repeat(2)),
+                format!("{}👨‍👩‍👧‍👦", "a".repeat(15)),
+            ),
+            (
+                format!("{}{}", "a".repeat(14), "👨‍👩‍👧‍👦".repeat(2)),
+                format!("{}{}", "a".repeat(14), "👨‍👩‍👧‍👦".repeat(2)),
+            ),
+        ] {
+            assert!(is_valid_wallet_name(&input));
+            assert_eq!(account_qr_name(&input), Some(expected.as_str()));
+            assert!(expected.len() <= 64);
+        }
+        assert_eq!(account_qr_name(""), None);
+        assert_eq!(account_qr_name("  "), None);
+        let long_grapheme = "👩‍".repeat(12) + "👩";
+        assert!(is_valid_wallet_name(&long_grapheme));
+        assert_eq!(long_grapheme.graphemes(true).count(), 1);
+        assert_eq!(account_qr_name(&long_grapheme), None);
+    }
+
+    #[test]
+    fn account_qr_cut_never_scalar_trims_inside_an_original_grapheme() {
+        let input = "😀".repeat(15) + "\u{0D4E} x";
+        assert!(is_valid_wallet_name(&input));
+        assert_eq!(input.len(), 65);
+        assert_eq!(input.graphemes(true).count(), 17);
+        let cut = account_qr_name(&input).unwrap();
+        assert_eq!(cut, "😀".repeat(15));
+        assert!(
+            input
+                .grapheme_indices(true)
+                .any(|(index, _)| index == cut.len())
+        );
+        assert!(is_valid_wallet_name(cut));
+    }
+
+    #[test]
+    fn account_qr_name_prf_matches_independent_python_hmac_vectors() {
+        let data: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/native-vault/account-qr-name-prf.json"
+        ))
+        .unwrap();
+        let bytes = |text: &str| -> Vec<u8> {
+            (0..text.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+                .collect()
+        };
+        for v in data["hmac_vectors"].as_array().unwrap() {
+            let key: [u8; 32] = bytes(v["key_hex"].as_str().unwrap()).try_into().unwrap();
+            let mut output = Zeroizing::new([0; 32]);
+            hmac_sha256(
+                &key,
+                &bytes(v["message_hex"].as_str().unwrap()),
+                &mut output,
+            );
+            assert_eq!(
+                output.as_slice(),
+                bytes(v["expected_hmac"].as_str().unwrap())
+            );
+        }
+        for v in data["name_vectors"].as_array().unwrap() {
+            let key: [u8; 32] = bytes(v["key_hex"].as_str().unwrap()).try_into().unwrap();
+            let fp: [u8; 32] = bytes(v["fingerprint_hex"].as_str().unwrap())
+                .try_into()
+                .unwrap();
+            assert_eq!(
+                derived_account_qr_name(&key, &fp).unwrap(),
+                v["expected_name"].as_str().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn persona_rejection_is_bounded_and_accepts_no_modulo_bias() {
+        let mut draws = 0;
+        assert!(matches!(
+            sample_name(|_, out| {
+                draws += 1;
+                out.fill(255);
+            }),
+            Err(MultiWalletError::Random)
+        ));
+        assert_eq!(draws, MAX_NAME_BLOCKS);
+        let name = sample_name(|_, out| {
+            out.fill(255);
+            out[..4].copy_from_slice(&[240, 255, 0, 19]);
+        })
+        .unwrap();
+        assert_eq!(
+            name,
+            format!("{} {}", VAULT_NAME_ADJECTIVES[0], VAULT_NAME_ARCHETYPES[19])
+        );
+    }
+
+    #[test]
+    fn synthetic_keys_reach_every_persona_with_distribution_within_chance() {
+        let mut counts = std::collections::BTreeMap::<String, u64>::new();
+        for i in 0u32..80_000 {
+            let mut key = [0u8; 32];
+            key[..4].copy_from_slice(&i.to_be_bytes());
+            let name = derived_account_qr_name(&key, &[7; 32]).unwrap();
+            *counts.entry(name).or_default() += 1;
+        }
+        assert_eq!(counts.len(), 400);
+        let chi2: f64 = counts
+            .values()
+            .map(|n| (*n as f64 - 200.0).powi(2) / 200.0)
+            .sum();
+        assert!(chi2 < 600.0, "distribution chi2 {chi2}");
+        // Names are not identifiers: independent fingerprints can collide among
+        // 400 choices. Compare many, rather than requiring uniqueness.
+        let names = (0u8..64)
+            .map(|i| derived_account_qr_name(&[8; 32], &[i; 32]).unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(names.len() > 45);
+    }
 
     // Generate Dart's preflight from the Rust predicate, including its ZWJ
     // exception. Unpaired UTF-16 surrogates cannot occur in a Rust str.

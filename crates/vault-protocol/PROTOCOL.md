@@ -113,7 +113,7 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 4 | ZIP 32 seed fingerprint `b32` | required, non-authority |
 | 5 | canonical Orchard + Sapling + P2PKH UFVK text | required, at most 1024 bytes |
 | 6 | account ID `b32` | required and recomputed by the receiver |
-| 21 | text | optional import display name, at most 64 UTF-8 bytes |
+| 21 | text | account name, at most 64 bytes; the Vault always sends it, an importer accepts its absence |
 | 23 | Quantum storage keys | optional, see [below](#quantum-storage-keys) |
 
 The current Vault export profile includes the complete 128-byte Sapling DFVK.
@@ -123,11 +123,20 @@ use only Orchard. Account disclosure includes no proof-generation key.
 Sapling spends follow the [pool policy](#pool-policy) and the
 [current-contract policy](../../docs/SECURITY.md#current-contract).
 
-Key 22 is unknown information, not an interpreted wallet-start height. It is
-skipped only after the original message passes canonical and resource checks.
-Vault emits neither key 21 nor key 22. A valid name (21) may be retained for
-import display, but changes neither the account ID nor semantic account
-equality. This identity rule does not bypass validation of its encoded value.
+Key 21 is the account name the Vault sends in every account QR, plain or with
+Quantum storage keys. It is the stored name, generated or user-set, cut to at
+most 64 UTF-8 bytes at a grapheme boundary. A hidden context, an empty stored
+name, or a first grapheme over 64 bytes gets a derived persona name instead
+(see [SECURITY.md](../../docs/SECURITY.md)). The name is a display label: it
+changes neither the account ID nor key 23.
+
+Key 22 was a wallet-start height. The Vault never sends it. An importer
+treats it as unknown information, not an interpreted wallet-start height,
+skipping it only after the original message passes canonical and resource
+checks, so an older account QR imports as the same account. A valid name (21)
+may be retained for import display, but changes neither the account ID nor
+semantic account equality. This identity rule does not bypass validation of
+its encoded value.
 
 The account QR has no capability word, TEX extension, P2PKH public key,
 pairing envelope, or QR-byte commitment. Transparent and TEX public context is

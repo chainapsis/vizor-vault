@@ -55,8 +55,9 @@ pub fn write_account_fixture(destination: &Path) -> Result<()> {
     )
 }
 
-/// Write the canonical capability-free account export produced by this
-/// build for the public synthetic vault identity.
+/// Write the canonical unnamed identity fixture for the public synthetic vault.
+/// This is not the runtime selected-slot export: native account QR evidence
+/// must independently check its selected name and exact six-key plain map.
 pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     fs::write(
@@ -663,7 +664,9 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
         anyhow::bail!("protected-vault fixture is not an account message");
     };
     ensure!(
-        compiled == frozen
+        compiled.display_name.is_none()
+            && compiled.pq_keys.is_none()
+            && compiled == frozen
             && Message::AccountExport(compiled.clone())
                 .encode()?
                 .as_slice()
