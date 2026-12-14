@@ -105,7 +105,7 @@ pub(super) fn open_hidden_vault(selection: &InstalledSelection) {
     unsafe {
         assert_eq!(
             crate::vault_passphrase_context_submit(
-                begun.context,
+                begun.context.clone(),
                 HIDDEN.as_ptr(),
                 HIDDEN.len(),
                 HIDDEN.as_ptr(),
@@ -115,7 +115,7 @@ pub(super) fn open_hidden_vault(selection: &InstalledSelection) {
         );
         assert_eq!(
             crate::vault_custody_passphrase_context_prepare(
-                begun.context,
+                begun.context.clone(),
                 selection.payload.as_ptr(),
                 selection.payload.len(),
             ),
@@ -185,7 +185,7 @@ fn scan(request: &PqTransparentRequest) -> Result<VaultNativeToken, Refusal> {
         return Err(adopted.status);
     }
     for fragment in &fragments[1..] {
-        frame(adopted.scan, fragment)?;
+        frame(adopted.scan.clone(), fragment)?;
     }
     Ok(adopted.scan)
 }
@@ -229,7 +229,7 @@ pub(super) fn take(buffer: VaultMobileBuffer) -> Vec<u8> {
 impl Reviewed {
     /// What native code hands to Flutter, and the binding it approves.
     fn shown(&self) -> Result<(Value, [u8; 32]), Refusal> {
-        let result = crate::vault_custody_round_review(self.review);
+        let result = crate::vault_custody_round_review(self.review.clone());
         check(result.status)?;
         Ok((
             serde_json::from_slice(&take(result.review_json)).unwrap(),
@@ -244,8 +244,9 @@ impl Reviewed {
 
     fn approve_observed(&self, binding: &[u8; 32]) -> Result<VaultNativeToken, Refusal> {
         // SAFETY: The binding remains readable for this call.
-        let result =
-            unsafe { crate::vault_round_approve(self.review, binding.as_ptr(), binding.len()) };
+        let result = unsafe {
+            crate::vault_round_approve(self.review.clone(), binding.as_ptr(), binding.len())
+        };
         check(result.status)?;
         Ok(result.lease)
     }
@@ -294,11 +295,11 @@ fn responded(handle: VaultRoundResponseHandle) -> (Value, Vec<u8>) {
 
 /// Reads one displayed frame, which must show exactly this fragment.
 fn assert_frame_shows(
-    handle: VaultRoundResponseHandle,
+    handle: &VaultRoundResponseHandle,
     (slot, count): (u32, usize),
     fragment: &str,
 ) {
-    let shown = crate::vault_round_response_frame(handle, slot);
+    let shown = crate::vault_round_response_frame(handle.clone(), slot);
     assert_eq!(shown.status, VaultNativeStatus::Ok);
     assert_eq!((shown.index, shown.frame_count), (slot, count as u32));
     // Frames are drawn in uppercase, which a QR code stores in fewer modules.
@@ -324,7 +325,7 @@ fn displayed_in(
     handle: VaultRoundResponseHandle,
     cycles: &[(usize, usize)],
 ) -> (Value, PqTransparentResponse) {
-    let (metadata, canonical) = responded(handle);
+    let (metadata, canonical) = responded(handle.clone());
     let response = PqTransparentResponse::decode(&canonical).unwrap();
     let mut slot = 0;
     for &(size, count) in cycles {
@@ -335,7 +336,7 @@ fn displayed_in(
         for _ in 0..count {
             let fragment = encoder.next_fragment().unwrap();
             assert!(fragment.starts_with("ur:vv-pq-response/"));
-            assert_frame_shows(handle, (slot, count), &fragment);
+            assert_frame_shows(&handle, (slot, count), &fragment);
             if let PqTransparentReceiveStatus::Complete(value) =
                 reassembler.receive(&fragment, Duration::ZERO).unwrap()
             {
@@ -347,7 +348,7 @@ fn displayed_in(
     }
     // The primary playback continues with its repair tail.
     let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, cycles[0].0).unwrap();
-    let slot = assert_repair_tail_shows(handle, slot, &encoder);
+    let slot = assert_repair_tail_shows(&handle, slot, &encoder);
     assert_ne!(
         crate::vault_round_response_frame(handle, slot).status,
         VaultNativeStatus::Ok
@@ -358,7 +359,7 @@ fn displayed_in(
 /// Reads the start and end of the repair tail that follows the cycles from `start`, which
 /// must show the encoder's scheduled fragments. Returns the slot after the tail.
 pub(super) fn assert_repair_tail_shows(
-    handle: VaultRoundResponseHandle,
+    handle: &VaultRoundResponseHandle,
     start: u32,
     encoder: &UrFragmentEncoder,
 ) -> u32 {
@@ -495,7 +496,7 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
         erased + 1
     );
     let handle = finish_with(lease, &selection).unwrap();
-    let (metadata, response) = displayed(handle);
+    let (metadata, response) = displayed(handle.clone());
     assert_eq!(metadata["kind"], "signingRoundResponse");
     assert_eq!(metadata["operationId"], shown["operation_id"]);
     assert_eq!(metadata["aggregateReviewHash"], shown["review_binding"]);
@@ -673,7 +674,7 @@ fn a_shown_response_is_replayed_and_then_replaced_like_a_round() {
         let begun = crate::vault_custody_round_scan_begin();
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         for fragment in fragments(request) {
-            frame(begun.scan, &fragment).unwrap();
+            frame(begun.scan.clone(), &fragment).unwrap();
         }
         acknowledge(begun.scan).unwrap()
     };
@@ -726,7 +727,7 @@ fn turning_the_setting_off_refuses_every_later_step() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
     let disabled = VaultNativeStatus::PqTransparentSigningDisabled;
-    let retire = |reviewed: &Reviewed| {
+    let retire = |reviewed: Reviewed| {
         assert_eq!(
             crate::vault_round_conceal_request(reviewed.request_retire),
             VaultNativeStatus::Ok
@@ -748,14 +749,14 @@ fn turning_the_setting_off_refuses_every_later_step() {
         assert_eq!(set_policy(0), VaultNativeStatus::Pending);
         POLICY.reset_for_test();
         assert_eq!(reviewed.approve_observed(&binding).err(), Some(disabled));
-        retire(&reviewed);
+        retire(reviewed);
         // Approved.
         enable(true);
         let reviewed = review(&request).unwrap();
         let lease = reviewed.approve().unwrap();
         POLICY.reset_for_test();
         assert!(matches!(finish_with(lease, &selection), Err(status) if status == disabled));
-        retire(&reviewed);
+        retire(reviewed);
     }
 }
 
@@ -980,7 +981,7 @@ fn refused_at_signing(selection: &InstalledSelection, unsigned: &Unsigned) -> Va
     let (shown, _) = reviewed.shown().unwrap();
     let lease = reviewed.approve().unwrap();
     assert!(matches!(
-        finish_with(lease, selection),
+        finish_with(lease.clone(), selection),
         Err(VaultNativeStatus::PqTransparentNotOwned)
     ));
     // The refusal itself ended the request: nothing to show, retry or cancel.
@@ -1116,7 +1117,7 @@ fn cancelling_at_each_step_leaves_nothing_behind() {
     let reviewed = review(&request).unwrap();
     let cancelled = reviewed.approve().unwrap();
     assert_eq!(
-        crate::vault_round_rollback(cancelled).status,
+        crate::vault_round_rollback(cancelled.clone()).status,
         VaultNativeStatus::Ok
     );
     let lease = reviewed.approve().unwrap();
@@ -1238,7 +1239,7 @@ fn one_scan_collects_one_kind_of_request() {
     enable(true);
     let fragments = fragments(&request(0x51, &unsigned()));
     let begun = crate::vault_custody_round_scan_begin();
-    frame(begun.scan, &fragments[0]).unwrap();
+    frame(begun.scan.clone(), &fragments[0]).unwrap();
     let round = fragments[1].replace("vv-pq-request", "vv-round-request");
     assert!(frame(begun.scan, &round).is_err());
     assert_retired();

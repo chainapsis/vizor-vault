@@ -14,6 +14,7 @@ use vault_core::{
     },
 };
 use vault_protocol::NetworkId;
+use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TransparentChildId {
@@ -223,8 +224,12 @@ struct TransparentInputWire {
     _script_pubkey: Vec<u8>,
     #[serde(rename = "redeem_script")]
     _redeem_script: Option<Vec<u8>>,
-    #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
-    partial_signatures: BTreeMap<[u8; 33], Vec<u8>>,
+    #[cfg_attr(not(test), serde(with = "As::<BTreeMap<[Same; 33], Same>>"))]
+    #[cfg_attr(
+        test,
+        serde(with = "As::<BTreeMap<[Same; 33], crate::zeroize_probe::SignatureOwner>>")
+    )]
+    partial_signatures: BTreeMap<[u8; 33], Zeroizing<Vec<u8>>>,
     #[serde(rename = "sighash_type")]
     _sighash_type: u8,
     #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
@@ -272,6 +277,13 @@ struct Zip32Wire {
 fn transparent_wire(pczt: &Pczt) -> Result<TransparentBundleWire, TransparentInputError> {
     let bytes = postcard::to_allocvec(pczt.transparent())
         .map_err(|error| TransparentInputError::Pczt(format!("transparent encoding: {error}")))?;
+    decode_transparent_wire(bytes)
+}
+
+fn decode_transparent_wire(bytes: Vec<u8>) -> Result<TransparentBundleWire, TransparentInputError> {
+    let bytes = Zeroizing::new(bytes);
+    #[cfg(test)]
+    crate::zeroize_probe::watch(crate::zeroize_probe::Kind::Postcard, &bytes);
     postcard::from_bytes(&bytes)
         .map_err(|error| TransparentInputError::Pczt(format!("transparent decoding: {error}")))
 }

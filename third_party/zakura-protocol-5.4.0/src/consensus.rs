@@ -499,6 +499,9 @@ pub struct MainNetwork;
 /// The production network.
 pub const MAIN_NETWORK: MainNetwork = MainNetwork;
 
+/// NU8 Mainnet activation proposed by ZIP 280 (zcash/zips#1569).
+pub const NU8_MAINNET_ACTIVATION_HEIGHT: BlockHeight = BlockHeight(3_685_000);
+
 impl Parameters for MainNetwork {
     fn network_type(&self) -> NetworkType {
         NetworkType::Main
@@ -517,7 +520,7 @@ impl Parameters for MainNetwork {
             NetworkUpgrade::Nu6_2 => Some(BlockHeight(3_364_600)),
             NetworkUpgrade::Nu6_3 => Some(BlockHeight(3_428_143)),
             NetworkUpgrade::Nu7 => Some(BlockHeight(3_543_405)),
-            NetworkUpgrade::Nu8 => None,
+            NetworkUpgrade::Nu8 => Some(NU8_MAINNET_ACTIVATION_HEIGHT),
         }
     }
 }
@@ -1014,8 +1017,8 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::{
-        BlockHeight, BranchId, MAIN_NETWORK, Network, NetworkUpgrade, Parameters, TEST_NETWORK,
-        UPGRADES_IN_ORDER,
+        BlockHeight, BranchId, MAIN_NETWORK, NU8_MAINNET_ACTIVATION_HEIGHT, Network,
+        NetworkUpgrade, Parameters, TEST_NETWORK, UPGRADES_IN_ORDER,
     };
 
     #[test]
@@ -1113,16 +1116,12 @@ mod tests {
             BranchId::Nu7,
         );
         assert_eq!(
-            BranchId::for_height(&MAIN_NETWORK, BlockHeight(u32::MAX)),
-            BranchId::Nu7,
-        );
-        assert_eq!(
             BranchId::Nu6_3.height_bounds(&MAIN_NETWORK),
             Some((BlockHeight(3_428_143), Some(BlockHeight(3_543_405)))),
         );
         assert_eq!(
             BranchId::Nu7.height_bounds(&MAIN_NETWORK),
-            Some((BlockHeight(3_543_405), None)),
+            Some((BlockHeight(3_543_405), Some(NU8_MAINNET_ACTIVATION_HEIGHT))),
         );
     }
 
@@ -1174,7 +1173,26 @@ mod tests {
             BranchId::Nu8.height_bounds(&TEST_NETWORK),
             Some((BlockHeight(4_726_000), None)),
         );
-        assert_eq!(MAIN_NETWORK.activation_height(NetworkUpgrade::Nu8), None);
+    }
+
+    #[test]
+    fn nu8_mainnet_activation_height() {
+        let activation = NU8_MAINNET_ACTIVATION_HEIGHT;
+        assert_eq!(
+            MAIN_NETWORK.activation_height(NetworkUpgrade::Nu8),
+            Some(activation)
+        );
+        assert_eq!(
+            BranchId::for_height(&MAIN_NETWORK, activation - 1),
+            BranchId::Nu7,
+        );
+        for height in [activation, activation + 1, BlockHeight(u32::MAX)] {
+            assert_eq!(BranchId::for_height(&MAIN_NETWORK, height), BranchId::Nu8);
+        }
+        assert_eq!(
+            BranchId::Nu8.height_bounds(&MAIN_NETWORK),
+            Some((activation, None))
+        );
     }
 
     #[test]
@@ -1271,8 +1289,8 @@ mod tests {
             BranchId::Nu7,
         );
         assert_eq!(
-            BranchId::for_height(&MAIN_NETWORK, BlockHeight(5_000_000)),
-            BranchId::Nu7,
+            BranchId::for_height(&MAIN_NETWORK, NU8_MAINNET_ACTIVATION_HEIGHT + 1),
+            BranchId::Nu8,
         );
     }
 }

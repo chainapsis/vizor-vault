@@ -159,20 +159,22 @@ display ticket, native modal or extra channel.
 
 #### Exact operation wire
 
-All messages use integer `version:1`. Existing purpose operation start/advance
-APIs return one of the following exact envelopes. They must register their
-terminal observer when admitting the operation; no presentation push starts an
-authentication flow. The Dart parser and synthetic interoperability fixtures are
+Credential step envelopes use integer `version:1`. The purpose request has its
+own version, listed below. Register the terminal observer when admitting the
+operation. A presentation push cannot start authentication.
+The Dart parser and synthetic interoperability fixtures are
 `app/lib/core/native/credential_operation_contract.dart` and
 `fixtures/app/credential_operation_v1.json`.
 
-Every credential-capable start/advance supplies a fresh child `operation` in
-addition to the existing arguments below. Parent IDs and immutable intent bindings
-retain their existing lifetime; read/cancel/await APIs retain their typed replies.
+Every credential-capable start/advance includes a fresh child `operation`
+alongside the purpose arguments. Native validates and removes `operation`
+before checking those arguments. Parent IDs and immutable intent bindings
+retain their existing lifetime. Read/cancel/await APIs retain their typed replies.
 
-| Start/advance | Existing arguments retained |
+| Start/advance | Purpose arguments in addition to `operation` |
 | --- | --- |
 | `vaultInspect` | `version:2` |
+| `networkSwitch` | `version:2,session,target` |
 | `configureVaultBiometrics` | `version:1` |
 | `configureVaultSigningSettings` | `version:1,policy` |
 | `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `revealQuantumSafeAddress`, `revealQuantumSafeAccount`, `launchVaultRetirement` | `version:1,id` |
@@ -623,7 +625,7 @@ Cancellation, Lock, background, expiry and replacement invalidate approval.
 | Structure/policy | Bounded parsing; supported pool, branch, version, flags and action set; opaque metadata only under the protocol policy |
 | Real spends | Required note fields, nullifier/rk verification with the local FVK and actual ownership |
 | Values/outputs | Value and note commitments, cross-address restrictions, checked totals/fee/value balance |
-| Review | Actual receiver and amount, derived change ownership, ordinary memo bound to signed ciphertext; auxiliary UA only after receiver match |
+| Review | Actual receiver and amount, verified change ownership, ordinary memo bound to signed ciphertext, auxiliary UA only after receiver match. Show seed-dependent post-quantum returns as claims and prove ownership of all such inputs and returns before the first signature. |
 | Dummy/padding | Verify zero value and version-specific dummy rules before excluding actions; no host dummy flag or ordinary-output verification bypass |
 
 Follow the pinned upstream rules for dummy signing principals and zero-value
@@ -634,12 +636,16 @@ Signing API success alone is not semantic validation.
 Admission selects exactly NU6.3, NU7 or NU8 from bounded PCZT data. Unknown or
 mixed round branches fail closed. Governance also binds the selected network's
 snapshot-height branch. Nonzero NU7 expiry before that network's activation is
-invalid; zero keeps its consensus no-expiry meaning. NU8 activates on Testnet
-at height 4,726,000 and has no Mainnet height. On Testnet its expiry must be at
-least that height. On Mainnet it cannot activate before NU7, so its expiry must be
-at least the NU7 activation height. Zero or a height above 499,999,999 is refused
-as out of range. Signer-side NU7 and NU8 support does not establish
-support in the pinned online voting producer.
+invalid; zero keeps its consensus no-expiry meaning. NU8 expiry must be at least
+the configured NU8 activation height for the selected network: 4,726,000 on
+Testnet, and the proposed 3,685,000 on Mainnet, pending
+[zcash/zips#1569](https://github.com/zcash/zips/pull/1569). The Mainnet height is
+owned by `NU8_MAINNET_ACTIVATION_HEIGHT` in the patched protocol schedule.
+Zero or a height above 499,999,999 is refused as out of range. Scheduling
+ordinary NU8 does not enable PQ/Bonsai on Mainnet; those flows remain
+[Testnet-only](SECURITY.md#experimental-post-quantum-transparent-signing).
+Signer-side NU7 and NU8 support does not establish support in the pinned online
+voting producer.
 
 Reference-vector shape does not limit the current validator to one input,
 recipient or change output. Ordinary self/Max and multiple-owned-output cases,

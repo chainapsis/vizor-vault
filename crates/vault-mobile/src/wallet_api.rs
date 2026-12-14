@@ -79,14 +79,18 @@ const VAULT_AVATAR_COUNT: usize = 15;
 static GATE: OnceLock<Mutex<Gate>> = OnceLock::new();
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
+// Moving an admission out of the gate must leave no inline token bytes behind.
+// The allocation stays with the claim through retries and is wiped at final drop.
+type GateToken = Box<VaultNativeToken>;
+
 #[derive(Default)]
 struct Gate {
     epoch: u64,
     busy: bool,
-    entry: Option<([u8; 32], Entry)>,
+    entry: Option<(GateToken, Entry)>,
     entry_deadline: Option<Instant>,
-    change: Option<([u8; 32], Authorization)>,
-    addition: Option<([u8; 32], AdditionAuthorization)>,
+    change: Option<(GateToken, Authorization)>,
+    addition: Option<(GateToken, AdditionAuthorization)>,
     read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
 }
 enum Entry {
@@ -134,7 +138,7 @@ struct Reserved {
     operation: Operation,
 }
 struct Proof {
-    draft: Option<crate::VaultNativeToken>,
+    draft: Option<Box<VaultNativeToken>>,
     pending: Option<PendingWrite>,
     committed: Option<CommittedDocument>,
 }
@@ -146,7 +150,7 @@ impl Proof {
             _ => Err(MultiWalletError::InvalidDocument),
         }?;
         if let Some(token) = self.draft {
-            crate::vault_api::commit_wallet_storage(token)
+            crate::vault_api::commit_wallet_storage(&token)
                 .map_err(|_| MultiWalletError::StaleSelection)?;
         }
         Ok(committed)
@@ -242,9 +246,9 @@ pub(crate) fn invalidate_pending() {
 pub(crate) struct WalletTransitionGate(std::sync::MutexGuard<'static, Gate>);
 
 pub(crate) struct RetiredWalletAdmissions {
-    entry: Option<([u8; 32], Entry)>,
-    change: Option<([u8; 32], Authorization)>,
-    addition: Option<([u8; 32], AdditionAuthorization)>,
+    entry: Option<(GateToken, Entry)>,
+    change: Option<(GateToken, Authorization)>,
+    addition: Option<(GateToken, AdditionAuthorization)>,
     read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
     draft: Option<crate::vault_api::RetiredDraft>,
     worker: Option<Worker>,
@@ -337,14 +341,21 @@ fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
         }
     }
 }
-fn token() -> Result<[u8; 32], MultiWalletError> {
-    let mut token = [0; 32];
-    getrandom::fill(&mut token).map_err(|_| MultiWalletError::Random)?;
-    if token == EMPTY_TOKEN {
+
+fn fill_token(bytes: &mut [u8; HANDLE_BYTES]) -> Result<(), MultiWalletError> {
+    getrandom::fill(bytes).map_err(|_| MultiWalletError::Random)?;
+    if *bytes == EMPTY_TOKEN {
         return Err(MultiWalletError::Random);
     }
+    Ok(())
+}
+
+fn token() -> Result<GateToken, MultiWalletError> {
+    let mut token = GateToken::default();
+    fill_token(&mut token.bytes)?;
     Ok(token)
 }
+
 fn random_index(upper: usize) -> Result<usize, MultiWalletError> {
     let accepted = 256 - (256 % upper);
     loop {
@@ -427,22 +438,22 @@ fn outcome(error: &MultiWalletError) -> (u32, u64) {
 fn response(
     code: u32,
     delay: u64,
-    handle: [u8; 32],
+    handle: &[u8; 32],
     counter: &[u8],
     document: &[u8],
     extra: &[u8],
 ) -> Vec<u8> {
-    let handle = Zeroizing::new(handle);
     let mut bytes = Vec::with_capacity(56 + counter.len() + document.len() + extra.len());
     bytes.extend_from_slice(&code.to_be_bytes());
     bytes.extend_from_slice(&delay.to_be_bytes());
-    bytes.extend_from_slice(handle.as_slice());
+    bytes.extend_from_slice(handle);
     for value in [counter, document, extra] {
         bytes.extend_from_slice(&(value.len() as u32).to_be_bytes());
         bytes.extend_from_slice(value);
     }
     bytes
 }
+
 /// Fewer wrong entries than this are not reported to the activity log.
 const FAILED_UNLOCK_THRESHOLD: u32 = 3;
 
@@ -463,9 +474,17 @@ fn cleared_extra(cleared_failures: u8) -> Vec<u8> {
     }
 }
 
+// The matching gate owner has already been transferred back to pending state.
+fn pending_reply(handle: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
+    let handle = handle
+        .try_into()
+        .map_err(|_| MultiWalletError::InvalidAttempt)?;
+    Ok(response(PENDING, 0, handle, &[], &[], &[]))
+}
+
 fn refused(error: MultiWalletError) -> Vec<u8> {
     let (code, delay) = outcome(&error);
-    response(code, delay, EMPTY_TOKEN, &[], &[], &[])
+    response(code, delay, &EMPTY_TOKEN, &[], &[], &[])
 }
 
 fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
@@ -498,7 +517,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         return Ok(response(
             DELAYED,
             vault_store::multi_wallet::FAILURE_DECAY_MS,
-            EMPTY_TOKEN,
+            &EMPTY_TOKEN,
             &budget.seal(&root)?,
             &[],
             &[],
@@ -530,7 +549,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             return Ok(response(
                 DELAYED,
                 remaining,
-                EMPTY_TOKEN,
+                &EMPTY_TOKEN,
                 &budget.seal(&root)?,
                 &[],
                 &[],
@@ -568,7 +587,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 .change
                 .as_ref()
                 .ok_or(MultiWalletError::StaleSelection)?;
-            if f[6] != handle || !selection::document_is_current(&auth.action, &document) {
+            if f[6] != handle.bytes || !selection::document_is_current(&auth.action, &document) {
                 return Err(MultiWalletError::StaleSelection);
             }
             let (_, auth) = gate.change.take().ok_or(MultiWalletError::StaleSelection)?;
@@ -615,7 +634,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         _ => return Err(MultiWalletError::InvalidDocument),
     };
     let handle = token()?;
-    let result = response(OK, 0, handle, reservation.checkpoint(), &[], &[]);
+    let result = response(OK, 0, &handle.bytes, reservation.checkpoint(), &[], &[]);
     gate.entry_deadline = Some(match &operation {
         Operation::Change(auth) => auth.deadline,
         Operation::VerifyAccountReveal(_, export) => export.deadline(),
@@ -634,7 +653,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     Ok(result)
 }
 
-fn claim(handle: &[u8]) -> Result<(Worker, u64, [u8; 32], Entry), MultiWalletError> {
+fn claim(handle: &[u8]) -> Result<(Worker, u64, GateToken, Entry), MultiWalletError> {
     // Declare first so Gate drops before a worker on any early exit/unwind.
     let worker;
     let mut gate = gate()?;
@@ -644,7 +663,7 @@ fn claim(handle: &[u8]) -> Result<(Worker, u64, [u8; 32], Entry), MultiWalletErr
     if !gate
         .entry
         .as_ref()
-        .is_some_and(|(token, _)| handle == token)
+        .is_some_and(|(token, _)| handle == token.bytes)
     {
         return Err(MultiWalletError::InvalidAttempt);
     }
@@ -655,7 +674,7 @@ fn claim(handle: &[u8]) -> Result<(Worker, u64, [u8; 32], Entry), MultiWalletErr
     gate.busy = true;
     Ok((worker, gate.epoch, token, entry))
 }
-fn publish(epoch: u64, token: [u8; 32], entry: Entry) -> Result<(), MultiWalletError> {
+fn publish(epoch: u64, token: GateToken, entry: Entry) -> Result<(), MultiWalletError> {
     let mut gate = gate()?;
     if gate.epoch != epoch
         || !gate.busy
@@ -685,6 +704,29 @@ fn publish(epoch: u64, token: [u8; 32], entry: Entry) -> Result<(), MultiWalletE
     gate.busy = false;
     Ok(())
 }
+
+fn publish_prepared(
+    epoch: u64,
+    handle: GateToken,
+    prepared: Prepared,
+) -> Result<Vec<u8>, MultiWalletError> {
+    let credential_identity = prepared.publication.credential_identity();
+    // Publication can still lose the gate. Keep the serialized handle owned
+    // until the gate accepts the matching admission.
+    let mut reply = Zeroizing::new(response(
+        PENDING,
+        prepared.remaining_delay_ms,
+        &handle.bytes,
+        &prepared.counter,
+        &prepared.document,
+        credential_identity
+            .as_ref()
+            .map_or(&[], |identity| identity.as_slice()),
+    ));
+    publish(epoch, handle, Entry::Prepared(prepared))?;
+    Ok(std::mem::take(&mut *reply))
+}
+
 fn clear_claim(epoch: u64) {
     if let Ok(mut gate) = gate()
         && gate.epoch == epoch
@@ -698,7 +740,7 @@ fn clear_claim(epoch: u64) {
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
 fn retire_claim(
     epoch: u64,
-    handle: [u8; 32],
+    handle: GateToken,
     entry: Entry,
     unchanged_document: Option<&[u8]>,
 ) -> Result<bool, MultiWalletError> {
@@ -827,7 +869,7 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let (_worker, epoch, handle, entry) = claim(f[6])?;
     let Entry::Reserved(mut reserved) = entry else {
         if retire_claim(epoch, handle, entry, None)? {
-            return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+            return pending_reply(f[6]);
         }
         return Err(MultiWalletError::InvalidAttempt);
     };
@@ -961,30 +1003,18 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             _ => reserved.snapshot,
         };
         let remaining_delay_ms = reserved.budget.remaining_delay_ms();
-        let credential_identity = publication.credential_identity();
-        let result = response(
-            PENDING,
-            remaining_delay_ms,
-            handle,
-            &counter,
-            &staged,
-            credential_identity
-                .as_ref()
-                .map_or(&[], |identity| identity.as_slice()),
-        );
-        publish(
+        publish_prepared(
             epoch,
             handle,
-            Entry::Prepared(Prepared {
+            Prepared {
                 remaining_delay_ms,
                 cleared_failures,
                 original_document,
                 document: staged,
                 counter,
                 publication,
-            }),
-        )?;
-        Ok(result)
+            },
+        )
     })();
     if result.is_err() {
         clear_claim(epoch);
@@ -996,7 +1026,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let (_worker, epoch, handle, entry) = claim(f[6])?;
     let Entry::Prepared(mut prepared) = entry else {
         if retire_claim(epoch, handle, entry, None)? {
-            return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+            return pending_reply(f[6]);
         }
         return Err(MultiWalletError::InvalidAttempt);
     };
@@ -1019,7 +1049,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let status = selection::poll_switch(ticket);
             if status == VaultNativeStatus::Pending {
                 publish(epoch, handle, Entry::Prepared(prepared))?;
-                return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+                return pending_reply(f[6]);
             }
             if status != VaultNativeStatus::Ok {
                 retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
@@ -1035,7 +1065,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if status == VaultNativeStatus::Pending {
                     prepared.publication = Publication::Opening(ticket, opened, committed);
                     publish(epoch, handle, Entry::Prepared(prepared))?;
-                    return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+                    return pending_reply(f[6]);
                 }
                 if status != VaultNativeStatus::Ok {
                     let _ = selection::cancel_switch(&ticket);
@@ -1066,6 +1096,14 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
+                let reply = response(
+                    OK,
+                    0,
+                    &token.bytes,
+                    &[],
+                    &[],
+                    &cleared_extra(cleared_failures),
+                );
                 gate.addition = Some((
                     token,
                     AdditionAuthorization {
@@ -1081,14 +1119,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 ));
                 gate.busy = false;
                 gate.entry_deadline = None;
-                return Ok(response(
-                    OK,
-                    0,
-                    token,
-                    &[],
-                    &[],
-                    &cleared_extra(cleared_failures),
-                ));
+                return Ok(reply);
             }
             Publication::AdditionRetry(error, ticket) => {
                 selection::return_addition_setup(ticket)
@@ -1098,7 +1129,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return Ok(response(
                     code,
                     wait.max(prepared.remaining_delay_ms),
-                    EMPTY_TOKEN,
+                    &EMPTY_TOKEN,
                     &[],
                     &[],
                     &[],
@@ -1113,28 +1144,30 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                gate.change = Some((token, auth));
-                gate.busy = false;
-                gate.entry_deadline = None;
-                return Ok(response(
+                let reply = response(
                     OK,
                     0,
-                    token,
+                    &token.bytes,
                     &[],
                     &[],
                     &cleared_extra(cleared_failures),
-                ));
+                );
+                gate.change = Some((token, auth));
+                gate.busy = false;
+                gate.entry_deadline = None;
+                return Ok(reply);
             }
             Publication::ReadAuthorization(auth) => {
                 if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let token = Zeroizing::new(token()?);
+                let mut token = Zeroizing::new(EMPTY_TOKEN);
+                fill_token(&mut token)?;
                 let mut gate = gate()?;
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let reply = response(OK, 0, *token, &[], &[], &cleared_extra(cleared_failures));
+                let reply = response(OK, 0, &token, &[], &[], &cleared_extra(cleared_failures));
                 gate.read = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
@@ -1172,27 +1205,24 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if error == MultiWalletError::Full {
                     crate::vault_api::reset_draft();
                 }
-                let mut token = EMPTY_TOKEN;
-                if let Some(auth) = retry
+                let (code, wait) = outcome(&error);
+                let delay = wait.max(prepared.remaining_delay_ms);
+                let reply = if let Some(auth) = retry
                     && selection::action_is_current(&auth.action)
                 {
-                    token = self::token()?;
+                    let token = token()?;
                     let mut gate = gate()?;
                     if gate.epoch != epoch || !gate.busy {
                         return Err(MultiWalletError::StaleSelection);
                     }
+                    let reply = response(code, delay, &token.bytes, &[], &[], &[]);
                     gate.change = Some((token, auth));
-                }
+                    reply
+                } else {
+                    response(code, delay, &EMPTY_TOKEN, &[], &[], &[])
+                };
                 clear_claim(epoch);
-                let (code, wait) = outcome(&error);
-                return Ok(response(
-                    code,
-                    wait.max(prepared.remaining_delay_ms),
-                    token,
-                    &[],
-                    &[],
-                    &[],
-                ));
+                return Ok(reply);
             }
             Publication::Removal(removal) => {
                 let mut removal = removal.acknowledge(f[1])?;
@@ -1200,7 +1230,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if status == VaultNativeStatus::Pending {
                     prepared.publication = Publication::RemovalDraining(removal);
                     publish(epoch, handle, Entry::Prepared(prepared))?;
-                    return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+                    return pending_reply(f[6]);
                 }
                 status
             }
@@ -1209,7 +1239,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if status == VaultNativeStatus::Pending {
                     prepared.publication = Publication::RemovalDraining(removal);
                     publish(epoch, handle, Entry::Prepared(prepared))?;
-                    return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+                    return pending_reply(f[6]);
                 }
                 status
             }
@@ -1221,7 +1251,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         Ok(response(
             OK,
             0,
-            EMPTY_TOKEN,
+            &EMPTY_TOKEN,
             &[],
             &[],
             &cleared_extra(cleared_failures),
@@ -1238,7 +1268,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
 
 fn finish_addition(
     f: [&[u8]; 8],
-    draft: Option<crate::VaultNativeToken>,
+    draft: Option<Box<VaultNativeToken>>,
 ) -> Result<Vec<u8>, MultiWalletError> {
     let _worker = Worker::begin();
     let (epoch, handle, mut auth) = {
@@ -1249,7 +1279,7 @@ fn finish_addition(
         if !gate
             .addition
             .as_ref()
-            .is_some_and(|(token, _)| f[6] == token)
+            .is_some_and(|(token, _)| f[6] == token.bytes)
         {
             return Err(MultiWalletError::StaleSelection);
         }
@@ -1289,7 +1319,7 @@ fn finish_addition(
             let (origin, month) = setup_metadata(f[7])?;
             plaintext.set_setup(origin, Some(month))?;
         }
-        if let Some(token) = draft {
+        if let Some(token) = &draft {
             crate::vault_api::wallet_storage_is_current(token)
                 .map_err(|_| MultiWalletError::StaleSelection)?;
         }
@@ -1297,21 +1327,10 @@ fn finish_addition(
         let ticket = auth.ticket;
         let write = document.prepare_write(&root)?;
         let bytes = write.bytes().to_vec();
-        let mut credential_identity = [0; 17];
-        credential_identity[0] = opened.credential_method() as u8;
-        credential_identity[1..].copy_from_slice(&opened.selection().wallet_id());
-        let result = response(
-            PENDING,
-            0,
-            handle,
-            &auth.counter,
-            &bytes,
-            &credential_identity,
-        );
-        publish(
+        publish_prepared(
             epoch,
             handle,
-            Entry::Prepared(Prepared {
+            Prepared {
                 remaining_delay_ms: 0,
                 cleared_failures: 0,
                 original_document: f[1].to_vec(),
@@ -1326,9 +1345,8 @@ fn finish_addition(
                         committed: None,
                     },
                 ),
-            }),
-        )?;
-        Ok(result)
+            },
+        )
     })();
     if result.is_err() {
         clear_claim(epoch);
@@ -1352,7 +1370,7 @@ fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWall
         if gate
             .change
             .as_ref()
-            .is_some_and(|(token, _)| handle == token)
+            .is_some_and(|(token, _)| handle == token.bytes)
         {
             gate.change = None;
         }
@@ -1366,14 +1384,14 @@ fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWall
         if gate
             .addition
             .as_ref()
-            .is_some_and(|(token, _)| handle == token)
+            .is_some_and(|(token, _)| handle == token.bytes)
         {
             gate.addition = None;
         }
         if gate
             .entry
             .as_ref()
-            .is_some_and(|(token, _)| handle == token)
+            .is_some_and(|(token, _)| handle == token.bytes)
         {
             worker = Worker::begin();
             let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
@@ -1383,17 +1401,17 @@ fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWall
             None
         }
     };
-    if let Some((_worker, epoch, handle, entry)) = entry
+    if let Some((_worker, epoch, claimed, entry)) = entry
         && retire_claim(
             epoch,
-            handle,
+            claimed,
             entry,
             (!unchanged_document.is_empty()).then_some(unchanged_document),
         )?
     {
-        return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+        return pending_reply(handle);
     }
-    Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+    Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
 }
 
 fn addition_entry(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
@@ -1424,7 +1442,7 @@ fn addition_entry(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletErr
         Ok((ready, attempt)) => Ok(response(
             if ready { OK } else { PENDING },
             0,
-            EMPTY_TOKEN,
+            &EMPTY_TOKEN,
             &[],
             &[],
             &attempt,
@@ -1478,7 +1496,7 @@ fn renew_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         if !capacity {
             return Err(MultiWalletError::Full);
         }
-        Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+        Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
     })();
     clear_claim(epoch);
     result
@@ -1515,7 +1533,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return Err(MultiWalletError::InvalidInput);
             }
             selection::activity_is_current(f[6], f[7])?;
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
         }
         // Security log: 28 append and 29 read the standard vault's sealed file bytes;
         // 30 append and 31 read the extra-word vault's log held only in memory, and 32
@@ -1529,7 +1547,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return Err(MultiWalletError::InvalidInput);
             }
             let binding = selection::hidden_activity_binding(f[6])?;
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &binding))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &binding))
         }
         28..=31 => {
             let hidden = command >= 30;
@@ -1565,7 +1583,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 }
                 (true, false) => selection::hidden_activity_read(f[6], f[7], day)?,
             };
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &value))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &value))
         }
         21 | 27 => {
             if f[6].len() != 8
@@ -1578,10 +1596,10 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             if command == 27 {
                 let display = selection::selected_display_identity(f[6], f[7])?;
-                Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &display))
+                Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &display))
             } else {
                 let summary = selection::selected_wallet_summary(f[6])?;
-                Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &summary))
+                Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &summary))
             }
         }
         0 => {
@@ -1589,7 +1607,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Ok(response(
                 OK,
                 0,
-                EMPTY_TOKEN,
+                &EMPTY_TOKEN,
                 &[],
                 &[],
                 root.protected_record()?.as_slice(),
@@ -1598,7 +1616,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         1 => {
             let root = RootRecord::from_protected_record(f[0])?;
             let doc = VaultDocument::empty(&root)?.seal(&root)?;
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &doc, &[]))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &doc, &[]))
         }
         2 => reserve(f),
         3 => probe(f),
@@ -1654,7 +1672,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 hook();
             }
             crate::pq_transparent_api::note_protected_read(granted, payload.as_slice());
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], payload.as_slice()))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], payload.as_slice()))
         }
         6 => {
             let status = selection::lock();
@@ -1667,7 +1685,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     STORAGE
                 },
                 0,
-                EMPTY_TOKEN,
+                &EMPTY_TOKEN,
                 &[],
                 &[],
                 &[],
@@ -1677,11 +1695,11 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let hint = VaultDocument::startup_hint(f[1])?;
             let occupied =
                 u8::from(hint.screen() == vault_store::multi_wallet::StartupScreen::Passcode);
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[occupied]))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[occupied]))
         }
         16 => {
             let full = u8::from(VaultDocument::capacity_reached_hint(f[1])?);
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[full]))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[full]))
         }
         #[cfg(test)]
         9 => finish_addition(f, None),
@@ -1691,13 +1709,14 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             // The original draft snapshot and its account derivation are secret work
             // too. Keep Lock/drain blocked until this entire operation-local copy drops.
             let _worker = Worker::begin();
-            let bytes: [u8; 32] = f[4]
-                .try_into()
-                .map_err(|_| MultiWalletError::InvalidDocument)?;
-            let token = crate::VaultNativeToken { bytes };
+            let token = Box::new(VaultNativeToken {
+                bytes: f[4]
+                    .try_into()
+                    .map_err(|_| MultiWalletError::InvalidDocument)?,
+            });
             let (origin, _) = setup_metadata(f[7])?;
             let restored = origin == SetupOrigin::Restored;
-            let payload = crate::vault_api::prepare_wallet_storage(token, restored, f[3])
+            let payload = crate::vault_api::prepare_wallet_storage(&token, restored, f[3])
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
             let mut fields = f;
             fields[3] = &[];
@@ -1708,7 +1727,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         13 => Ok(response(
             OK,
             0,
-            EMPTY_TOKEN,
+            &EMPTY_TOKEN,
             &[],
             &[],
             &selection::binding(network_read_token(f[6])?)?,
@@ -1716,7 +1735,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         15 => Ok(response(
             OK,
             0,
-            EMPTY_TOKEN,
+            &EMPTY_TOKEN,
             &[],
             &[],
             &selection::session()?,
@@ -1728,7 +1747,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Ok(response(
                 OK,
                 0,
-                EMPTY_TOKEN,
+                &EMPTY_TOKEN,
                 &[],
                 &[],
                 &selection::credential_identity()?,
@@ -1736,7 +1755,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         11 => {
             let value = selection::presentation()?;
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], value.as_slice()))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], value.as_slice()))
         }
         12 => {
             let _worker = Worker::begin();
@@ -1777,15 +1796,15 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     f[2].to_vec()
                 };
                 let handle = token()?;
-                publish(
+                publish_prepared(
                     epoch,
                     handle,
-                    Entry::Prepared(Prepared {
+                    Prepared {
                         remaining_delay_ms: 0,
                         cleared_failures: 0,
                         original_document: f[1].to_vec(),
-                        document: bytes.clone(),
-                        counter: counter.clone(),
+                        document: bytes,
+                        counter,
                         publication: Publication::Changed(
                             action,
                             replacement,
@@ -1795,9 +1814,8 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                                 committed: None,
                             },
                         ),
-                    }),
-                )?;
-                Ok(response(PENDING, 0, handle, &counter, &bytes, &[]))
+                    },
+                )
             })();
             if result.is_err() {
                 clear_claim(epoch);
@@ -1816,7 +1834,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 // reserve still returns the checkpoint that native must durably store.
                 AttemptBudget::restore(&root, Some(f[2]), occupied, clock(f[5])?)?;
             }
-            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
         }
         _ => Err(MultiWalletError::InvalidInput),
     }
@@ -2027,12 +2045,12 @@ mod tests {
         let doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
         let created = crate::vault_custody_create();
         assert_eq!(created.status, VaultNativeStatus::Ok);
-        let words = copied_native(crate::vault_custody_words(created.lease));
+        let words = copied_native(crate::vault_custody_words(created.lease.clone()));
         assert_eq!(
-            crate::vault_api::prepare_wallet_storage(created.lease, false, &[]).err(),
+            crate::vault_api::prepare_wallet_storage(&created.lease, false, &[]).err(),
             Some(VaultNativeStatus::BindingMismatch)
         );
-        let mut quiz = copied_native(crate::vault_custody_quiz_begin(created.lease));
+        let mut quiz = copied_native(crate::vault_custody_quiz_begin(created.lease.clone()));
         for (index, word) in words.chunks_exact(2).enumerate() {
             assert_eq!(usize::from(quiz[2]), index);
             let generation = u64::from_be_bytes(quiz[4..12].try_into().unwrap());
@@ -2041,14 +2059,14 @@ mod tests {
                 .position(|option| option == word)
                 .unwrap();
             quiz = copied_native(crate::vault_custody_quiz_choose(
-                created.lease,
+                created.lease.clone(),
                 generation,
                 option as u8,
             ));
         }
         assert_eq!(&quiz[..4], &[1, 4, 23, 3]);
         assert_eq!(
-            crate::vault_api::prepare_wallet_storage(created.lease, false, &[0; 6]).err(),
+            crate::vault_api::prepare_wallet_storage(&created.lease, false, &[0; 6]).err(),
             Some(VaultNativeStatus::BindingMismatch)
         );
 
@@ -2152,7 +2170,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 crate::vault_passphrase_context_submit(
-                    hidden.context,
+                    hidden.context.clone(),
                     passphrase.as_ptr(),
                     passphrase.len(),
                     passphrase.as_ptr(),
@@ -2166,7 +2184,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 crate::vault_custody_passphrase_context_prepare(
-                    hidden.context,
+                    hidden.context.clone(),
                     hidden_material.as_ptr(),
                     hidden_material.len(),
                 )
@@ -2431,7 +2449,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 crate::vault_passphrase_context_submit(
-                    hidden.context,
+                    hidden.context.clone(),
                     passphrase.as_ptr(),
                     passphrase.len(),
                     passphrase.as_ptr(),
@@ -2445,7 +2463,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 crate::vault_custody_passphrase_context_prepare(
-                    hidden.context,
+                    hidden.context.clone(),
                     hidden_material.as_ptr(),
                     hidden_material.len(),
                 )
@@ -2727,7 +2745,7 @@ mod tests {
                 assert_eq!(ack.code, OK);
                 assert!(ack.extra.is_empty());
                 assert_eq!(
-                    ack.token, EMPTY_TOKEN,
+                    ack.token, &EMPTY_TOKEN,
                     "verification must issue no read grant"
                 );
                 added.counter = prepared.counter.clone();
@@ -2774,7 +2792,7 @@ mod tests {
                     assert_eq!(
                         unsafe {
                             crate::vault_network_switch_prepare(
-                                pending.token,
+                                pending.token.clone(),
                                 payload.extra.as_ptr(),
                                 payload.extra.len(),
                             )
@@ -2970,7 +2988,7 @@ mod tests {
             let begun =
                 unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
             assert_eq!(begun.status, VaultNativeStatus::Ok);
-            let denied = crate::vault_custody_export_finish(begun.lease);
+            let denied = crate::vault_custody_export_finish(begun.lease.clone());
             assert_eq!(denied.status, VaultNativeStatus::InvalidLease);
             assert!(denied.response.data.is_null());
             let prepared = reveal_prepared(&root, &added, pin, &begun.lease.bytes);
@@ -2986,7 +3004,7 @@ mod tests {
                 assert!(read.extra.is_empty());
             }
             assert_eq!(reveal_ack(&prepared).code, STALE);
-            let finished = crate::vault_custody_export_finish(begun.lease);
+            let finished = crate::vault_custody_export_finish(begun.lease.clone());
             assert_eq!(finished.status, VaultNativeStatus::Ok);
             assert!(!finished.response.data.is_null());
             // SAFETY: Finish transfers its unique native buffer to the caller.
@@ -3051,7 +3069,7 @@ mod tests {
             let mut prepared = reveal_prepared(&root, &added, b"012345", &begun.lease.bytes);
             match failure {
                 2 => assert_eq!(
-                    crate::vault_custody_export_cancel(begun.lease),
+                    crate::vault_custody_export_cancel(begun.lease.clone()),
                     VaultNativeStatus::Ok
                 ),
                 3 => prepared.counter[0] ^= 1,
@@ -3070,7 +3088,7 @@ mod tests {
             assert_ne!(reveal_ack(&prepared).code, OK);
             assert!(gate().unwrap().read.is_none());
             assert_eq!(
-                crate::vault_custody_export_finish(begun.lease).status,
+                crate::vault_custody_export_finish(begun.lease.clone()).status,
                 VaultNativeStatus::InvalidLease
             );
             let _ = crate::vault_custody_export_cancel(begun.lease);
@@ -3409,7 +3427,11 @@ mod tests {
         // SAFETY: The test-owned record remains readable for this call.
         assert_eq!(
             unsafe {
-                crate::vault_network_switch_prepare(switch.token, record.as_ptr(), record.len())
+                crate::vault_network_switch_prepare(
+                    switch.token.clone(),
+                    record.as_ptr(),
+                    record.len(),
+                )
             },
             VaultNativeStatus::Ok
         );
@@ -3517,7 +3539,7 @@ mod tests {
             let word = "public extra word";
             assert_eq!(
                 crate::vault_passphrase_context_submit(
-                    begun.context,
+                    begun.context.clone(),
                     word.as_ptr(),
                     word.len(),
                     word.as_ptr(),
@@ -3527,7 +3549,7 @@ mod tests {
             );
             assert_eq!(
                 crate::vault_custody_passphrase_context_prepare(
-                    begun.context,
+                    begun.context.clone(),
                     record.as_ptr(),
                     record.len(),
                 ),
@@ -3834,7 +3856,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 crate::vault_passphrase_context_submit(
-                    begun.context,
+                    begun.context.clone(),
                     b"hidden".as_ptr(),
                     6,
                     b"hidden".as_ptr(),
@@ -3871,7 +3893,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 crate::vault_custody_passphrase_context_prepare(
-                    begun.context,
+                    begun.context.clone(),
                     selected.extra.as_ptr(),
                     selected.extra.len(),
                 )
@@ -3913,7 +3935,7 @@ mod tests {
             assert_eq!(
                 unsafe {
                     crate::vault_passphrase_context_submit(
-                        begun.context,
+                        begun.context.clone(),
                         b"hidden".as_ptr(),
                         6,
                         b"hidden".as_ptr(),
@@ -3925,13 +3947,14 @@ mod tests {
             let root = RootRecord::from_protected_record(&root_bytes).unwrap();
             let doc = VaultDocument::open(&root, &added.doc).unwrap();
             let read =
-                selection::read_selected_for_protected_intent(&doc, Some(begun.context)).unwrap();
+                selection::read_selected_for_protected_intent(&doc, Some(begun.context.clone()))
+                    .unwrap();
             assert!(read.canonical_payload().is_ok());
             if lock {
                 assert_eq!(call(6, [&[]; 8]).code, PENDING);
             } else {
                 assert_eq!(
-                    crate::vault_passphrase_context_cancel(begun.context),
+                    crate::vault_passphrase_context_cancel(begun.context.clone()),
                     VaultNativeStatus::Ok
                 );
             }
@@ -4023,7 +4046,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 crate::vault_network_switch_prepare(
-                    pending.token,
+                    pending.token.clone(),
                     selected.extra.as_ptr(),
                     selected.extra.len(),
                 )
@@ -4134,14 +4157,15 @@ mod tests {
             assert_eq!(pending.status, VaultNativeStatus::Ok);
             let root = RootRecord::from_protected_record(&root_bytes).unwrap();
             let doc = VaultDocument::open(&root, &added.doc).unwrap();
-            let read = selection::read_selected_for_network(&doc, Some(pending.token)).unwrap();
+            let read =
+                selection::read_selected_for_network(&doc, Some(pending.token.clone())).unwrap();
             assert!(read.canonical_payload().is_ok());
             if lock {
                 // An in-flight plaintext owner holds the drain, but loses authority immediately.
                 assert_eq!(call(6, [&[]; 8]).code, PENDING);
             } else {
                 assert_eq!(
-                    crate::vault_network_switch_cancel(pending.token),
+                    crate::vault_network_switch_cancel(pending.token.clone()),
                     VaultNativeStatus::Ok
                 );
             }
@@ -4487,7 +4511,7 @@ mod tests {
                 ],
             );
             assert_eq!(staged.code, PENDING);
-            let words = crate::vault_custody_words(draft.lease);
+            let words = crate::vault_custody_words(draft.lease.clone());
             assert_eq!(
                 words.status,
                 VaultNativeStatus::Ok,
@@ -4517,7 +4541,7 @@ mod tests {
                     ],
                 );
                 assert_ne!(refused.code, OK);
-                let words = crate::vault_custody_words(draft.lease);
+                let words = crate::vault_custody_words(draft.lease.clone());
                 assert_eq!(
                     words.status,
                     VaultNativeStatus::Ok,
@@ -4548,7 +4572,7 @@ mod tests {
                     &presentation.extra[141..],
                     call(15, [&[]; 8]).extra.as_slice()
                 );
-                let words = crate::vault_custody_words(draft.lease);
+                let words = crate::vault_custody_words(draft.lease.clone());
                 assert_ne!(
                     words.status,
                     VaultNativeStatus::Ok,
@@ -4668,7 +4692,7 @@ mod tests {
             transition(3, 120_005, original.ticket).status,
             VaultNativeStatus::ViewingStale
         );
-        let words = crate::vault_custody_words(fresh.lease);
+        let words = crate::vault_custody_words(fresh.lease.clone());
         let status = words.status;
         // SAFETY: Release this exact result once, without exposing the word packet.
         unsafe { crate::vault_mobile_free(words.response) };
@@ -5178,7 +5202,7 @@ mod tests {
         {
             let gate = gate().unwrap();
             assert_eq!(
-                &gate.addition.as_ref().unwrap().0[..],
+                &gate.addition.as_ref().unwrap().0.bytes[..],
                 grant.token.as_slice()
             );
             assert!(gate.entry.is_none());
@@ -5428,7 +5452,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 crate::vault_passphrase_context_submit(
-                    begun.context,
+                    begun.context.clone(),
                     b"hidden".as_ptr(),
                     6,
                     b"hidden".as_ptr(),
@@ -5456,7 +5480,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 crate::vault_custody_passphrase_context_prepare(
-                    begun.context,
+                    begun.context.clone(),
                     selected.extra.as_ptr(),
                     selected.extra.len(),
                 )

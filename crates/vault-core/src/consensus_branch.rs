@@ -46,7 +46,6 @@ impl SupportedConsensusBranch {
         if self == Self::Nu8 {
             // Zero (no expiry) and anything above the node's maximum are refused as
             // out of range. An expiry below NU8 activation expires before NU8 starts.
-            // Mainnet has no NU8 height, and NU8 cannot activate before NU7 there.
             if expiry == 0 || expiry > MAX_EXPIRY_HEIGHT {
                 return Err(Error::ExpiryOutOfRange);
             }

@@ -57,7 +57,7 @@ pub fn signer_view_bytes(original: &[u8]) -> Result<Vec<u8>> {
         .map_err(|error| anyhow::anyhow!("SDK signer view: {error:?}"))
 }
 
-/// The original synthetic target selects NU7 and is retained as an explicit-height case.
+/// The original synthetic target is retained as an explicit-height case.
 pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 4_600_000;
 const SYNTHETIC_NU6_3_ACTIVATION_OFFSET: u32 = 20;
 const SYNTHETIC_NU7_ACTIVATION_OFFSET: u32 = 20;
@@ -112,15 +112,27 @@ pub fn synthetic_nu7_target_height(network: vault_protocol::NetworkId) -> Result
     Ok(target_height)
 }
 
-/// Synthetic NU8 activation, above every explicit fixture height (the highest
-/// existing one, `ORIGINAL_POST_NU7_TARGET_HEIGHT`, must keep selecting NU7).
+/// NU8 activation in the standard network schedule, for admission boundary tests.
+/// This is separate from the synthetic Builder activation below.
+pub fn standard_nu8_activation_height(network: vault_protocol::NetworkId) -> Result<u32> {
+    let params = match network {
+        vault_protocol::NetworkId::Mainnet => Network::MainNetwork,
+        vault_protocol::NetworkId::Testnet => Network::TestNetwork,
+    };
+    params
+        .activation_height(NetworkUpgrade::Nu8)
+        .map(u32::from)
+        .context("standard NU8 activation")
+}
+
+/// Synthetic NU8 activation, independent of the published network schedules.
 const SYNTHETIC_NU8_ACTIVATION_HEIGHT: u32 = 20_000_000;
 const SYNTHETIC_NU8_ACTIVATION_OFFSET: u32 = 20;
 
 /// The standard network schedule plus a synthetic NU8 activation height.
 ///
-/// Mainnet has no NU8 height, so both networks use the same synthetic one.
-/// Below NU8's own height this schedule is identical to the standard one.
+/// Both networks use the same synthetic NU8 height; earlier upgrade heights stay
+/// standard. This deliberately overrides each network's published NU8 height.
 #[derive(Clone, Copy, Debug)]
 pub struct SyntheticNu8Schedule(pub Network);
 
@@ -1675,15 +1687,28 @@ mod tests {
     }
 
     #[test]
-    fn explicit_height_seam_builds_real_nu7_pczts_for_both_networks() {
+    fn explicit_height_seam_uses_the_synthetic_schedule_for_both_networks() {
         for (network, params) in [
             (vault_protocol::NetworkId::Mainnet, Network::MainNetwork),
             (vault_protocol::NetworkId::Testnet, Network::TestNetwork),
         ] {
+            let expected = if params
+                .activation_height(NetworkUpgrade::Nu8)
+                .is_some_and(|activation| u32::from(activation) <= ORIGINAL_POST_NU7_TARGET_HEIGHT)
+            {
+                BranchId::Nu8
+            } else {
+                BranchId::Nu7
+            };
             assert_eq!(
                 BranchId::for_height(&params, ORIGINAL_POST_NU7_TARGET_HEIGHT.into()),
-                BranchId::Nu7
+                expected
             );
+            let synthetic_branch = BranchId::for_height(
+                &synthetic_schedule(network),
+                ORIGINAL_POST_NU7_TARGET_HEIGHT.into(),
+            );
+            assert_eq!(synthetic_branch, BranchId::Nu7);
             let fixture = build_for_seed_at_height(
                 FixtureVariant::Normal,
                 false,
@@ -1705,7 +1730,7 @@ mod tests {
             assert_eq!(fixture.target_height, ORIGINAL_POST_NU7_TARGET_HEIGHT);
             assert_eq!(
                 *pczt.global().consensus_branch_id(),
-                u32::from(BranchId::Nu7)
+                u32::from(synthetic_branch)
             );
         }
     }
