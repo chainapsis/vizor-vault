@@ -53,6 +53,27 @@ NativeSigningRoundReview _currentSaplingTransparentReview({
   return review;
 }
 
+IndependentNativeReviewFixture _currentSaplingSelfCapture() {
+  final capture = independentNativeReview('sapling-self.json');
+  final review = NativeSigningRoundReview.fromNative(
+    capture.review,
+    expectedBinding: capture.binding,
+  );
+  expect(review.operationId, capture.ownerId);
+  expect(review.requestDigest, capture.review['request_digest']);
+  expect(review.reviewBinding, capture.binding);
+  expect(review.network.name, capture.network);
+  expect(review.network.name, 'testnet');
+  expect(review.memberCount, 1);
+  expect(review.members.single.ordinal, 0);
+  capture.verifyUnchanged();
+  addTearDown(() {
+    capture.verifyUnchanged();
+    independentNativeReview('sapling-self.json').verifyUnchanged();
+  });
+  return capture;
+}
+
 void main() {
   setUpAll(loadCaptureFonts);
   for (final (owned, filename, expected, bytes, request) in [
@@ -123,6 +144,63 @@ void main() {
       },
     );
   }
+
+  test('historical split-pool Sapling self fixture keeps provenance and is refused', () {
+    _currentSaplingSelfCapture();
+    const filename = 'sapling-self-only-native-review.json';
+    final file = File('../fixtures/app/$filename');
+    final source = file.readAsStringSync();
+    final provenanceFile = File(
+      '../fixtures/app/sapling-self-only-native-review.provenance.json',
+    );
+    final provenanceSource = provenanceFile.readAsStringSync();
+    final provenance = jsonDecode(provenanceSource) as Map<String, dynamic>;
+    String hashOf(File value) {
+      final result = Process.runSync('python3', [
+        '-c',
+        'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+        value.path,
+      ]);
+      expect(result.exitCode, 0);
+      return (result.stdout as String).trim();
+    }
+
+    const expected =
+        '12672e25dc8596d27b8f31ca7b903485ba744462dc84975c8c8eb33528548aca';
+    expect(hashOf(file), expected);
+    expect(file.lengthSync(), 9518);
+    expect(
+      hashOf(provenanceFile),
+      '01850019c70edc6d8d1a8ec500fa74f20e6e6f108eeec208361aae1b5749e94e',
+    );
+    expect(provenance['sha256'], expected);
+    expect(provenance['bytes'], 9518);
+    expect(provenance['publicSyntheticOnly'], isTrue);
+    expect(provenance['factsEdited'], isFalse);
+    expect(
+      provenance['producer'],
+      'vault-mobile::round_api::tests::self_only_sapling_round_projects_strict_native_review_before_approval',
+    );
+    expect(
+      provenance['original'],
+      'fixtures/sapling-self-only/ironwood/original.pczt',
+    );
+    expect(
+      provenance['request'],
+      'fixtures/sapling-self-only/ironwood/round-request.cbor',
+    );
+    final old = jsonDecode(source) as Map<String, dynamic>;
+    expect(old['schema_version'], 2);
+    expect(
+      () => NativeSigningRoundReview.fromNative(
+        old,
+        expectedBinding: old['review_binding'] as String,
+      ),
+      throwsFormatException,
+    );
+    expect(file.readAsStringSync(), source);
+    expect(provenanceFile.readAsStringSync(), provenanceSource);
+  });
 
   testWidgets(
     'review identity matches sibling values and Round details alignment',
@@ -411,10 +489,9 @@ void main() {
   testWidgets(
     'split pool move keeps public-amount warning and a non-empty message',
     (tester) async {
-      final raw = jsonDecode(
-        File('../fixtures/app/sapling-self-only-native-review.json')
-            .readAsStringSync(),
-      ) as Map<String, dynamic>;
+      final capture = _currentSaplingSelfCapture();
+      // Synthetic display-only pair and memo, not native signing evidence.
+      final raw = jsonDecode(capture.source) as Map<String, dynamic>;
       final source = repeatIndependentRoundMembers(raw, count: 2);
       final output =
           (source['content']['members'][0]['review']['outputs'] as List)
@@ -425,7 +502,17 @@ void main() {
         ...List<int>.filled(512 - 'Public fixture message'.length, 0),
       ].map((b) => b.toRadixString(16).padLeft(2, '0')).join();
       output['memo_kind'] = 'text';
-      final round = decode(source);
+      final round = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: capture.binding,
+      );
+      expect(round.operationId, capture.ownerId);
+      expect(round.requestDigest, capture.review['request_digest']);
+      expect(round.reviewBinding, capture.binding);
+      expect(round.network.name, capture.network);
+      expect(round.memberCount, 2);
+      expect(round.members.map((member) => member.ordinal), [0, 1]);
+      capture.verifyUnchanged();
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
