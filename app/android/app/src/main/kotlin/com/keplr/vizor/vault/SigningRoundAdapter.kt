@@ -1264,9 +1264,6 @@ internal fun validSigningRoundReview(
             }) return false
             if (content.keys != setOf("fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members")) return false
             val pools = objects(content["pools"], 4) ?: return false
-            if (pools.isEmpty() || pools.any { pool -> pool.keys != setOf("pool", "input_zat", "owned_output_zat", "external_output_zat", "net_zat") ||
-                pool["pool"] !in setOf("transparent", "sapling", "orchard", "ironwood") || listOf("input_zat", "owned_output_zat", "external_output_zat").any { uint(pool[it]) == null } || (pool["net_zat"] as? String)?.toLongOrNull() == null
-            }) return false
             val hasSapling = members.any { member ->
                 val inputs = obj(member["review"])?.get("inputs") as? List<*> ?: return false
                 inputs.any { (it as? Map<*, *>)?.get("pool") == "sapling" }
