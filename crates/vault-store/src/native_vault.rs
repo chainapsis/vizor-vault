@@ -20,9 +20,8 @@ type QuizRandomBytes = [u8; 2];
 use crate::spend::SaplingKeyScope;
 use crate::{
     FullViewingKey, native_operation::CompletedSigningRound,
-    native_operation::ComputedSigningPrefix, native_operation::NativeSigningRoundOperation,
-    native_operation::PreparedSigningRound, native_operation::SigningRoundFinishError,
-    transparent_inputs::TransparentChildId,
+    native_operation::NativeSigningRoundOperation, native_operation::PreparedSigningRound,
+    native_operation::SigningRoundFinishError, transparent_inputs::TransparentChildId,
 };
 use vault_core::{
     NetworkId,
@@ -492,32 +491,15 @@ impl VaultProcessViewingIdentity {
         self.binding.clone()
     }
 
-    /// Prepares a complete round-zero review from the selected process identity.
-    /// This grants no signing or prefix-publication authority.
-    pub fn prepare_signing_round_zero(
+    /// Prepares one independent review from the selected process identity.
+    /// This grants no signing or publication authority.
+    pub fn prepare_signing_request(
         &self,
         policy: vault_core::spend::SpendPolicy,
         request: vault_protocol::signing_round::SigningRoundRequest,
         limits: SigningRoundLimits,
     ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
-        crate::native_operation::prepare_signing_round_zero(self, policy, request, limits)
-    }
-
-    /// Prepares the exact next round from a native-owned computed candidate.
-    /// The caller's separate lifecycle owner is responsible for proving that
-    /// this exact candidate was accepted and retained. The digest carried by
-    /// the request is only compared with the opaque candidate and cannot
-    /// recreate or import continuation authority.
-    pub fn prepare_signing_round_continuation(
-        &self,
-        policy: vault_core::spend::SpendPolicy,
-        request: vault_protocol::signing_round::SigningRoundRequest,
-        prior: std::sync::Arc<ComputedSigningPrefix>,
-        limits: SigningRoundLimits,
-    ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
-        crate::native_operation::prepare_signing_round_continuation(
-            self, policy, request, prior, limits,
-        )
+        crate::native_operation::prepare_signing_request(self, policy, request, limits)
     }
 }
 

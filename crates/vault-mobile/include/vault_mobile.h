@@ -345,6 +345,41 @@ typedef struct VaultRoundReviewResult {
   VaultMobileBuffer review_json;
 } VaultRoundReviewResult;
 
+/* Intermediate handoff API: consumers switch together before release.
+ * Prepared tokens reserve aliases only. Keep the previous owner's terminal
+ * token until commit; use abort_prepared for candidate rollback. */
+typedef struct VaultRoundPreparedResult {
+  uint32_t status;
+  uint32_t outcome; /* 1 prepared, 2 replay, 3 prepared replacement */
+  VaultNativeToken candidate;
+  VaultNativeToken request_retire;
+  VaultNativeToken terminal_cancel;
+  uint8_t review_binding[32];
+  uint32_t review_bytes;
+  VaultRoundResponseHandle response;
+} VaultRoundPreparedResult;
+
+typedef struct VaultRoundCommitResult {
+  uint32_t status;
+  uint32_t state; /* 1 prepared, 2 committed, 3 aborted, 4 aborted with predecessor retained */
+  VaultNativeToken review; /* nonzero only for state 2 */
+  VaultNativeToken request_retire;
+  VaultNativeToken terminal_cancel;
+} VaultRoundCommitResult;
+
+typedef struct VaultRoundAbortResult {
+  uint32_t status;
+  uint32_t retained; /* authoritative only on success */
+} VaultRoundAbortResult;
+
+VaultRoundPreparedResult vault_round_prepare_hidden(VaultNativeToken hidden);
+/* review names the candidate in this read-only result; it is not approval authority. */
+VaultRoundReviewResult vault_round_prepared_review(VaultNativeToken candidate);
+VaultRoundCommitResult vault_round_commit_prepared(VaultNativeToken candidate,
+    const uint8_t *observed_binding, size_t observed_len);
+VaultRoundCommitResult vault_round_prepared_state(VaultNativeToken candidate);
+VaultRoundAbortResult vault_round_abort_prepared(VaultNativeToken candidate);
+
 typedef struct VaultRoundLeaseResult {
   uint32_t status;
   VaultNativeToken lease;

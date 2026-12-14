@@ -44,6 +44,8 @@ pub(crate) fn encode_pq_transparent_review_json(
     let account = request.account_commitment();
     let json = encode_single_round(
         request.request_id(),
+        request.network(),
+        &account,
         request.request_digest(),
         review.hash(),
         RoundResponseGeometryJson {
@@ -109,6 +111,8 @@ fn testnet(network: NetworkId) -> Result<&'static str, VaultNativeStatus> {
 /// Wraps one post-quantum request as the only round of its own operation.
 fn encode_single_round(
     request_id: RequestId,
+    network: NetworkId,
+    account_commitment: &vault_protocol::AccountCommitment,
     digest: RequestDigest,
     review: ReviewHash,
     projected_response_geometry: RoundResponseGeometryJson,
@@ -116,18 +120,14 @@ fn encode_single_round(
 ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     serialize_round_review_json(
         &RoundReviewJson {
-            schema_version: 2,
-            profile: "signing_round_v1",
+            schema_version: 3,
+            profile: "signing_request",
             purpose: "pq_transparent",
             operation_id: HexBytes(request_id.as_bytes()),
-            manifest_digest: HexBytes(digest.as_bytes()),
-            round_index: 0,
-            round_count: 1,
-            first_ordinal: 0,
-            end_ordinal: 1,
-            expected_prefix_digest: None,
-            projected_prefix_digest: HexBytes(digest.as_bytes()),
-            final_round: true,
+            request_digest: HexBytes(digest.as_bytes()),
+            network: testnet(network)?,
+            account_commitment: HexBytes(account_commitment.as_bytes()),
+            member_count: 1,
             review_binding: HexBytes(review.as_bytes()),
             projected_response_geometry,
             content,

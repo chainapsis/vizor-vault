@@ -6,56 +6,21 @@ impl RoundIntakeContext {
             && viewing_api::selected_origin(viewing) == Some(self.origin)
             && viewing_api::selected_identity(viewing)
                 .is_some_and(|current| Arc::ptr_eq(&current, &self.identity))
-            && self.lineage.is_current(viewing)
+            && independent_owner_is_current(viewing)
     }
 
     pub(super) fn validate_request(
         &self,
         request: RoundRequestIdentity,
     ) -> Result<(), VaultNativeStatus> {
-        match &self.lineage {
-            ActiveLineage::RoundZero => {
-                let account = self.identity.signing_account().account_context();
-                if request.network != account.network() {
-                    return Err(VaultNativeStatus::NetworkMismatch);
-                }
-                if request.account_commitment != account.account_commitment() {
-                    return Err(VaultNativeStatus::BindingMismatch);
-                }
-                if request.round_index != 0 {
-                    return Err(VaultNativeStatus::RoundContinuationUnavailable);
-                }
-                if request.expected_prefix.is_some() {
-                    return Err(VaultNativeStatus::BindingMismatch);
-                }
-            }
-            ActiveLineage::Continuation(anchor) => {
-                let prior = &anchor.accepted.binding.request;
-                if request.operation_id != prior.operation_id
-                    || request.network != prior.network
-                    || request.account_commitment != prior.account_commitment
-                    || request.manifest_digest != prior.manifest_digest
-                    || request.expected_prefix
-                        != Some(AcceptedPrefixDigest::new(anchor.accepted.prefix.digest()))
-                    || request.round_index
-                        != prior
-                            .round_index
-                            .checked_add(1)
-                            .ok_or(VaultNativeStatus::ResourceLimit)?
-                    || request.first_ordinal != prior.end_ordinal
-                {
-                    return Err(VaultNativeStatus::BindingMismatch);
-                }
-            }
+        let account = self.identity.signing_account().account_context();
+        if request.network != account.network() {
+            return Err(VaultNativeStatus::NetworkMismatch);
+        }
+        if request.account_commitment != account.account_commitment() {
+            return Err(VaultNativeStatus::BindingMismatch);
         }
         Ok(())
-    }
-
-    fn prior(&self) -> Option<Arc<ComputedSigningPrefix>> {
-        match &self.lineage {
-            ActiveLineage::RoundZero => None,
-            ActiveLineage::Continuation(anchor) => anchor.accepted.prefix.continuation(),
-        }
     }
 }
 
@@ -70,34 +35,12 @@ pub(super) fn classify_staged_request(
     if request == prior {
         return Ok(RoundRequestClassification::Replay);
     }
-    if predecessor.value.binding.final_round {
-        if request.operation_id == prior.operation_id
-            || request.account_commitment != prior.account_commitment
-            || request.round_index != 0
-            || request.expected_prefix.is_some()
-            || request.first_ordinal != 0
-        {
-            return Err(VaultNativeStatus::BindingMismatch);
-        }
-        return Ok(RoundRequestClassification::Replacement);
-    }
-    if request.operation_id != prior.operation_id
+    if request.operation_id == prior.operation_id
         || request.account_commitment != prior.account_commitment
-        || request.manifest_digest != prior.manifest_digest
-        || request.expected_prefix
-            != Some(AcceptedPrefixDigest::new(
-                predecessor.published.prefix.digest(),
-            ))
-        || request.round_index
-            != prior
-                .round_index
-                .checked_add(1)
-                .ok_or(VaultNativeStatus::ResourceLimit)?
-        || request.first_ordinal != prior.end_ordinal
     {
         return Err(VaultNativeStatus::BindingMismatch);
     }
-    Ok(RoundRequestClassification::Successor)
+    Ok(RoundRequestClassification::Replacement)
 }
 
 fn map_intake_transport(error: vault_protocol::Error) -> VaultNativeStatus {
@@ -144,7 +87,6 @@ struct IntakeReceiveWorker {
     terminal_cancel: VaultNativeToken,
     generation: u64,
     origin: viewing_api::SelectedOrigin,
-    preserves_eligible_prior: bool,
     progress: RoundScanProgress,
     context: Option<RoundIntakeContext>,
     reassembler: Option<RoundReassembler>,
@@ -166,7 +108,6 @@ impl IntakeReceiveWorker {
             terminal_cancel: context.terminal_cancel.clone(),
             generation: context.generation,
             origin: context.origin,
-            preserves_eligible_prior: matches!(&context.lineage, ActiveLineage::Continuation(_)),
             progress: context.progress,
             context: Some(context),
             reassembler: Some(reassembler),
@@ -216,7 +157,6 @@ impl IntakeReceiveWorker {
             && self.request_retire == receiving.request_retire
             && self.terminal_cancel == receiving.terminal_cancel
             && self.generation == receiving.generation
-            && self.preserves_eligible_prior == receiving.preserves_eligible_prior
             && self.progress == receiving.progress
     }
 
@@ -232,12 +172,7 @@ impl IntakeReceiveWorker {
                 viewing_api::selected_identity(viewing)
                     .is_some_and(|current| Arc::ptr_eq(&current, claim.identity()))
             })
-            && if self.preserves_eligible_prior {
-                !predecessor.value.binding.final_round
-                    && self.terminal_cancel == predecessor.value.terminal_cancel
-            } else {
-                predecessor.value.binding.final_round
-            }
+            && self.terminal_cancel != predecessor.value.terminal_cancel
     }
 
     fn exact_closing(&self) -> Option<RoundStageClosing> {
@@ -404,7 +339,7 @@ fn scan_begin_admission(
     let request_retire = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let fresh_terminal = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let opened_at = Instant::now();
-    let viewing = viewing_api::healthy_lock()?;
+    let mut viewing = viewing_api::healthy_lock()?;
     if viewing.round.closing.is_some() || viewing_api::selection_mutation_pending(&viewing) {
         return Err(VaultNativeStatus::Pending);
     }
@@ -416,34 +351,13 @@ fn scan_begin_admission(
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    let (lineage, has_predecessor, staged_final_candidate) = match &session.state {
-        SessionState::Idle => match viewing.round.accepted.as_ref() {
-            None => (ActiveLineage::RoundZero, false, false),
-            Some(accepted) => {
-                let selected = accepted
-                    .selected_identity
-                    .as_ref()
-                    .ok_or(VaultNativeStatus::ViewingStale)?;
-                if accepted.delivery != RoundDeliveryState::ContinuationEligible
-                    || accepted.generation != generation
-                    || accepted.origin != origin
-                    || !Arc::ptr_eq(selected, &identity)
-                {
-                    return Err(VaultNativeStatus::ViewingStale);
-                }
-                (
-                    ActiveLineage::Continuation(ContinuationAnchor {
-                        accepted: Arc::clone(&accepted.accepted),
-                        selected_identity: Arc::clone(selected),
-                        generation,
-                        origin,
-                        terminal_cancel: accepted.terminal_cancel.clone(),
-                    }),
-                    false,
-                    false,
-                )
+    let has_predecessor = match &session.state {
+        SessionState::Idle => {
+            if viewing.round.accepted.is_some() {
+                return Err(VaultNativeStatus::Pending);
             }
-        },
+            false
+        }
         SessionState::Round(round) => {
             let RoundSession::Responded(predecessor) = round.as_ref() else {
                 return Err(VaultNativeStatus::Pending);
@@ -466,23 +380,11 @@ fn scan_begin_admission(
             {
                 return Err(VaultNativeStatus::ViewingStale);
             }
-            let lineage = if predecessor.value.binding.final_round {
-                ActiveLineage::RoundZero
-            } else {
-                ActiveLineage::Continuation(ContinuationAnchor {
-                    accepted: Arc::clone(&accepted.accepted),
-                    selected_identity: Arc::clone(selected),
-                    generation,
-                    origin,
-                    terminal_cancel: accepted.terminal_cancel.clone(),
-                })
-            };
-            let staged_final_candidate = predecessor.value.binding.final_round;
-            (lineage, true, staged_final_candidate)
+            true
         }
         _ => return Err(VaultNativeStatus::Pending),
     };
-    let terminal_cancel = lineage.terminal_cancel(fresh_terminal);
+    let terminal_cancel = fresh_terminal;
     let reassembler = RoundReassembler::new();
     let collecting = RoundIntakePhase::Collecting(RoundIntakeCollecting {
         context: RoundIntakeContext {
@@ -493,13 +395,16 @@ fn scan_begin_admission(
             generation,
             origin,
             identity,
-            lineage,
             policy,
             limits,
             progress: RoundScanProgress::default(),
         },
         reassembler,
     });
+    // A later scan supersedes the earlier handoff association permanently,
+    // including when this new scan subsequently rolls back to its predecessor.
+    viewing.round.commit_receipt = None;
+    viewing.round.abort_receipt = None;
     if has_predecessor {
         let state = std::mem::replace(&mut session.state, SessionState::Idle);
         let SessionState::Round(round) = state else {
@@ -521,7 +426,7 @@ fn scan_begin_admission(
     }
     Ok(RoundScanBegin {
         scan: RoundScanHandle(scan),
-        staged_final_candidate,
+        replacement_candidate: has_predecessor,
     })
 }
 
@@ -540,6 +445,8 @@ pub(crate) fn adopt_unified_supported_locked(
     let terminal_cancel =
         unified_scan_api::fresh_handle_distinct_from(&[&neutral, &scan, &request_retire])?;
     let unified = unified_scan_api::take_transfer_locked(session, neutral);
+    viewing.round.commit_receipt = None;
+    viewing.round.abort_receipt = None;
     let reassembler = RoundReassembler::new();
     let selection = unified.selection;
     let collecting = RoundIntakePhase::Collecting(RoundIntakeCollecting {
@@ -551,7 +458,6 @@ pub(crate) fn adopt_unified_supported_locked(
             generation: selection.generation,
             origin: selection.origin,
             identity: selection.identity,
-            lineage: ActiveLineage::RoundZero,
             policy: crate::branch_admission::RoundAdmission::Supported(selection.network),
             limits,
             progress: RoundScanProgress::default(),
@@ -563,7 +469,7 @@ pub(crate) fn adopt_unified_supported_locked(
     ))));
     Ok(RoundScanBegin {
         scan: RoundScanHandle(scan),
-        staged_final_candidate: false,
+        replacement_candidate: false,
     })
 }
 
@@ -651,10 +557,6 @@ pub fn scan_frame(
             request_retire: collecting.context.request_retire.clone(),
             terminal_cancel: collecting.context.terminal_cancel.clone(),
             generation: collecting.context.generation,
-            preserves_eligible_prior: matches!(
-                &collecting.context.lineage,
-                ActiveLineage::Continuation(_)
-            ),
             progress: collecting.context.progress,
         };
         let phase = RoundIntakePhase::Receiving(receiving);
@@ -751,9 +653,6 @@ pub fn scan_frame(
             },
             _ => return Err(VaultNativeStatus::ViewingStale),
         };
-        if let Some(predecessor) = predecessor.as_ref()
-            && !predecessor.value.binding.final_round
-        {}
         let RoundIntakePhase::Receiving(receiving) = phase else {
             return Err(VaultNativeStatus::ViewingStale);
         };
@@ -953,6 +852,27 @@ pub fn camera_stopped(scan: &RoundScanHandle) -> Result<RoundHiddenResult, Vault
 pub fn acknowledge_hidden(
     hidden: &RoundHiddenHandle,
 ) -> Result<RoundHiddenOutcome, VaultNativeStatus> {
+    match acknowledge_hidden_mode(hidden, false)? {
+        HiddenCompletion::Committed(value, replacement) => Ok(if replacement {
+            RoundHiddenOutcome::ReviewedReplacement(value)
+        } else {
+            RoundHiddenOutcome::Reviewed(value)
+        }),
+        HiddenCompletion::Replay(value) => Ok(RoundHiddenOutcome::Replay(value)),
+        HiddenCompletion::Prepared(_) => unreachable!("automatic commit entry"),
+    }
+}
+
+pub(super) enum HiddenCompletion {
+    Committed(RoundBegin, bool),
+    Prepared(RoundPreparedBegin),
+    Replay(RoundReplayResult),
+}
+
+pub(super) fn acknowledge_hidden_mode(
+    hidden: &RoundHiddenHandle,
+    deferred: bool,
+) -> Result<HiddenCompletion, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
@@ -960,11 +880,7 @@ pub fn acknowledge_hidden(
     pause_cleanup_once_for_test(&REPLAY_FINAL_FENCE_PAUSE);
     let handle = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     enum HiddenWork {
-        Ordinary(
-            RoundIntakeDecoded,
-            RoundWorkerClaim,
-            Option<Arc<ComputedSigningPrefix>>,
-        ),
+        Ordinary(RoundIntakeDecoded, RoundWorkerClaim),
         Staged(RoundIntakeDecoded, RoundWorkerClaim),
     }
     let work = {
@@ -1025,7 +941,7 @@ pub fn acknowledge_hidden(
                 acknowledgement: predecessor.value.acknowledgement.clone(),
             };
             session.state = SessionState::Round(Box::new(RoundSession::Responded(predecessor)));
-            return Ok(RoundHiddenOutcome::Replay(RoundReplayResult { response }));
+            return Ok(HiddenCompletion::Replay(RoundReplayResult { response }));
         }
         let preparing = RoundPreparing {
             handle: handle.clone(),
@@ -1036,6 +952,7 @@ pub fn acknowledge_hidden(
             generation: decoded.context.generation,
             intake_scan: Some(hidden.0.clone()),
             intake_progress: decoded.context.progress,
+            candidate: None,
         };
         match predecessor {
             Some(predecessor) => {
@@ -1048,22 +965,17 @@ pub fn acknowledge_hidden(
                 HiddenWork::Staged(decoded, claim.expect("non-replay worker"))
             }
             None => {
-                let prior = decoded.context.prior();
                 session.state =
                     SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
-                        lineage: decoded.context.lineage.clone(),
                         phase: ActiveRoundPhase::Preparing(preparing),
                     })));
-                HiddenWork::Ordinary(decoded, claim.expect("ordinary worker"), prior)
+                HiddenWork::Ordinary(decoded, claim.expect("ordinary worker"))
             }
         }
     };
-    let (decoded, claim, prior, staged) = match work {
-        HiddenWork::Ordinary(decoded, claim, prior) => (decoded, claim, prior, false),
-        HiddenWork::Staged(decoded, claim) => {
-            let prior = decoded.context.prior();
-            (decoded, claim, prior, true)
-        }
+    let (decoded, claim, staged) = match work {
+        HiddenWork::Ordinary(decoded, claim) => (decoded, claim, false),
+        HiddenWork::Staged(decoded, claim) => (decoded, claim, true),
     };
     let RoundIntakeDecoded {
         context,
@@ -1079,13 +991,11 @@ pub fn acknowledge_hidden(
         generation,
         origin: _,
         identity,
-        lineage,
         policy,
         limits,
         progress: _,
     } = context;
     drop(identity);
-    drop(lineage);
     let preparation = PreparationWork {
         request,
         policy,
@@ -1096,168 +1006,186 @@ pub fn acknowledge_hidden(
         terminal_cancel,
         opened_at,
         generation,
-        prior,
         intake_scan: Some(hidden.0.clone()),
     };
+    if deferred {
+        return signing::complete_deferred_preparation(preparation, classification, staged, claim)
+            .map(HiddenCompletion::Prepared);
+    }
     let begin = if staged {
         complete_staged_preparation(preparation, classification, claim)?
     } else {
         complete_preparation(preparation, claim)?
     };
-    Ok(
-        if classification == RoundRequestClassification::Replacement {
-            RoundHiddenOutcome::ReviewedReplacement(begin)
-        } else {
-            RoundHiddenOutcome::Reviewed(begin)
-        },
-    )
+    Ok(HiddenCompletion::Committed(
+        begin,
+        classification == RoundRequestClassification::Replacement,
+    ))
+}
+
+enum IntakeCleanup {
+    Retirement(RoundRetirementTransaction),
+    Staged(StageRollbackCleanup, bool),
 }
 
 pub fn cancel_intake(scan: &RoundScanHandle) -> Result<(), VaultNativeStatus> {
-    let staged_cleanup = {
+    // Select and detach exactly one owner under one ordered lock pair. Commit
+    // cannot slip between a committed-alias probe and intake/stage selection.
+    let cleanup = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        let is_exact_stage = matches!(
-            &session.state,
-            SessionState::Round(round) if matches!(round.as_ref(), RoundSession::Staging(staging) if match &staging.phase {
-                RoundStagePhase::Intake(phase) => match phase.as_ref() {
-                    RoundIntakePhase::Collecting(value) => value.context.scan == scan.0,
-                    RoundIntakePhase::Receiving(value) => value.scan == scan.0,
-                    RoundIntakePhase::AwaitingCameraStop(value) | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.scan == scan.0,
-                },
-                RoundStagePhase::Preparing(value) => value.intake_scan.as_ref() == Some(&scan.0),
-                RoundStagePhase::Closing(value) => value.scan == scan.0,
-            })
-        );
-        if is_exact_stage {
-            let workers_pending = viewing.round.worker_count() != 0;
-            Some((
-                begin_stage_rollback_locked(&mut viewing, &mut session, scan.0.clone())?,
-                workers_pending,
-            ))
-        } else {
-            None
-        }
+        select_intake_cleanup(&mut viewing, &mut session, scan)?
     };
-    if let Some((cleanup, workers_pending)) = staged_cleanup {
-        match cleanup {
-            StageRollbackCleanup::Stage { payload, expected } => {
-                #[cfg(test)]
-                pause_cleanup_once_for_test(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
-                drop(payload);
-                if workers_pending {
-                    return Err(VaultNativeStatus::Pending);
-                }
-                #[cfg(test)]
-                pause_cleanup_once_for_test(&STAGE_ROLLBACK_DRAIN_PAUSE);
-                return if finalize_stage_cleanup(expected)? {
-                    Ok(())
-                } else {
-                    Err(VaultNativeStatus::Pending)
-                };
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&INTAKE_CLEANUP_SELECTION_PAUSE);
+    match cleanup {
+        IntakeCleanup::Retirement(retirement) => {
+            let receipt = retirement.release();
+            let mut viewing = viewing_api::healthy_lock()?;
+            if receipt.finish_exact(&mut viewing)? {
+                Ok(())
+            } else {
+                Err(VaultNativeStatus::Pending)
             }
-            StageRollbackCleanup::Finalizer { expected } => {
-                return if !workers_pending && finalize_stage_cleanup(expected)? {
-                    Ok(())
-                } else {
-                    Err(VaultNativeStatus::Pending)
-                };
-            }
-            StageRollbackCleanup::DetachedReplacement(staging) => {
-                #[cfg(test)]
-                pause_cleanup_once_for_test(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
-                drop(staging);
-                return if workers_pending {
-                    Err(VaultNativeStatus::Pending)
-                } else {
-                    Ok(())
-                };
-            }
-            StageRollbackCleanup::Retirement {
-                retirement,
-                expected,
-            } => {
-                drop(retirement);
-                let mut viewing = viewing_api::healthy_lock()?;
-                return if finish_exact_retirement(&mut viewing, expected)? {
-                    Ok(())
-                } else {
-                    Err(VaultNativeStatus::Pending)
-                };
-            }
+        }
+        IntakeCleanup::Staged(cleanup, workers_pending) => {
+            finish_intake_stage_cleanup(cleanup, workers_pending)
         }
     }
-    let retirement = {
-        let mut viewing = viewing_api::healthy_lock()?;
-        let mut session = OWNER
-            .get_or_init(|| Mutex::new(SessionOwner::default()))
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
-        let request_retire = match &session.state {
-            SessionState::Round(round) => match round.as_ref() {
-                RoundSession::Intake(intake) => match &intake.phase {
-                    RoundIntakePhase::Collecting(value) if value.context.scan == scan.0 => {
-                        &value.context.request_retire
-                    }
-                    RoundIntakePhase::Receiving(value) if value.scan == scan.0 => {
-                        &value.request_retire
-                    }
-                    RoundIntakePhase::AwaitingCameraStop(value)
-                    | RoundIntakePhase::AwaitingHiddenAcknowledgement(value)
-                        if value.context.scan == scan.0 =>
-                    {
-                        &value.context.request_retire
-                    }
-                    _ => return Err(VaultNativeStatus::InvalidHandle),
-                },
-                RoundSession::Active(active) => match &active.phase {
-                    ActiveRoundPhase::Preparing(value)
-                        if value.intake_scan.as_ref() == Some(&scan.0) =>
-                    {
-                        &value.request_retire
-                    }
-                    _ => return Err(VaultNativeStatus::InvalidHandle),
-                },
-                RoundSession::Staging(_) => return Err(VaultNativeStatus::InvalidHandle),
-                RoundSession::Responded(_) => return Err(VaultNativeStatus::InvalidHandle),
-            },
-            SessionState::Idle => {
-                let closing = viewing
-                    .round
-                    .closing
-                    .as_ref()
-                    .ok_or(VaultNativeStatus::InvalidHandle)?;
-                if !matches!(&closing.owner, ClosingRoundOwner::Intake(current) if current == &scan.0)
-                    || closing.intent != ClosingIntent::RequestLoss
-                {
-                    return Err(VaultNativeStatus::InvalidHandle);
+}
+
+fn select_intake_cleanup(
+    viewing: &mut viewing_api::ViewingOwner,
+    session: &mut SessionOwner,
+    scan: &RoundScanHandle,
+) -> Result<IntakeCleanup, VaultNativeStatus> {
+    if prepared::committed_scan_terminal(viewing, session, &scan.0).is_some() {
+        let retirement = if viewing.round.closing.is_some() {
+            None
+        } else {
+            retire_for_lifecycle(viewing, session)?
+        };
+        return Ok(IntakeCleanup::Retirement(
+            RoundRetirementTransaction::exact(&viewing.round, retirement)?,
+        ));
+    }
+    let exact_stage = matches!(&session.state, SessionState::Round(round)
+        if matches!(round.as_ref(), RoundSession::Staging(stage)
+            if stage_phase_scan(&stage.phase) == Some(&scan.0)));
+    if exact_stage {
+        let workers_pending = viewing.round.worker_count() != 0;
+        let cleanup = begin_stage_rollback_locked(viewing, session, scan.0.clone())?;
+        return Ok(IntakeCleanup::Staged(cleanup, workers_pending));
+    }
+    let request_retire = match &session.state {
+        SessionState::Round(round) => match round.as_ref() {
+            RoundSession::Intake(intake) => match &intake.phase {
+                RoundIntakePhase::Collecting(value) if value.context.scan == scan.0 => {
+                    &value.context.request_retire
                 }
-                &closing.request_retire
-            }
-            _ => return Err(VaultNativeStatus::InvalidHandle),
-        };
-        let retirement = match viewing.round.closing.as_ref() {
-            Some(closing)
-                if matches!(&closing.owner, ClosingRoundOwner::Intake(current) if current == &scan.0)
-                    && &closing.request_retire == request_retire
-                    && closing.intent == ClosingIntent::RequestLoss =>
+                RoundIntakePhase::Receiving(value) if value.scan == scan.0 => &value.request_retire,
+                RoundIntakePhase::AwaitingCameraStop(value)
+                | RoundIntakePhase::AwaitingHiddenAcknowledgement(value)
+                    if value.context.scan == scan.0 =>
+                {
+                    &value.context.request_retire
+                }
+                _ => return Err(VaultNativeStatus::InvalidHandle),
+            },
+            RoundSession::Active(active) => match &active.phase {
+                ActiveRoundPhase::Preparing(value)
+                    if value.intake_scan.as_ref() == Some(&scan.0) =>
+                {
+                    &value.request_retire
+                }
+                _ => return Err(VaultNativeStatus::InvalidHandle),
+            },
+            RoundSession::Staging(_) => return Err(VaultNativeStatus::InvalidHandle),
+            RoundSession::Responded(_) => return Err(VaultNativeStatus::InvalidHandle),
+        },
+        SessionState::Idle => {
+            let closing = viewing
+                .round
+                .closing
+                .as_ref()
+                .ok_or(VaultNativeStatus::InvalidHandle)?;
+            if !matches!(&closing.owner, ClosingRoundOwner::Intake(current) if current == &scan.0)
+                || closing.intent != ClosingIntent::RequestLoss
             {
-                None
+                return Err(VaultNativeStatus::InvalidHandle);
             }
-            Some(_) => return Err(VaultNativeStatus::InvalidHandle),
-            None => retire_for_request_loss(&mut viewing, &mut session)?,
-        };
-        RoundRetirementTransaction::exact(&viewing.round, retirement)?
+            &closing.request_retire
+        }
+        _ => return Err(VaultNativeStatus::InvalidHandle),
     };
-    let retirement = retirement.release();
-    let mut viewing = viewing_api::healthy_lock()?;
-    if retirement.finish_exact(&mut viewing)? {
-        Ok(())
-    } else {
-        Err(VaultNativeStatus::Pending)
+    let retirement = match viewing.round.closing.as_ref() {
+        Some(closing)
+            if matches!(&closing.owner, ClosingRoundOwner::Intake(current) if current == &scan.0)
+                && &closing.request_retire == request_retire
+                && closing.intent == ClosingIntent::RequestLoss =>
+        {
+            None
+        }
+        Some(_) => return Err(VaultNativeStatus::InvalidHandle),
+        None => retire_for_request_loss(viewing, session)?,
+    };
+    Ok(IntakeCleanup::Retirement(
+        RoundRetirementTransaction::exact(&viewing.round, retirement)?,
+    ))
+}
+
+fn finish_intake_stage_cleanup(
+    cleanup: StageRollbackCleanup,
+    workers_pending: bool,
+) -> Result<(), VaultNativeStatus> {
+    match cleanup {
+        StageRollbackCleanup::Stage { payload, expected } => {
+            #[cfg(test)]
+            pause_cleanup_once_for_test(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+            drop(payload);
+            if workers_pending {
+                return Err(VaultNativeStatus::Pending);
+            }
+            #[cfg(test)]
+            pause_cleanup_once_for_test(&STAGE_ROLLBACK_DRAIN_PAUSE);
+            if finalize_stage_cleanup(expected)? {
+                Ok(())
+            } else {
+                Err(VaultNativeStatus::Pending)
+            }
+        }
+        StageRollbackCleanup::Finalizer { expected } => {
+            if !workers_pending && finalize_stage_cleanup(expected)? {
+                Ok(())
+            } else {
+                Err(VaultNativeStatus::Pending)
+            }
+        }
+        StageRollbackCleanup::DetachedReplacement(staging) => {
+            #[cfg(test)]
+            pause_cleanup_once_for_test(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+            drop(staging);
+            if workers_pending {
+                Err(VaultNativeStatus::Pending)
+            } else {
+                Ok(())
+            }
+        }
+        StageRollbackCleanup::Retirement {
+            retirement,
+            expected,
+        } => {
+            drop(retirement);
+            let mut viewing = viewing_api::healthy_lock()?;
+            if finish_exact_retirement(&mut viewing, expected)? {
+                Ok(())
+            } else {
+                Err(VaultNativeStatus::Pending)
+            }
+        }
     }
 }
 

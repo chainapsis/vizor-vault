@@ -15,6 +15,8 @@ use std::{
 };
 use vault_store::native_vault::PAYLOAD_BYTES;
 
+mod prepared;
+
 static REMOVAL_FILES: crate::vault_files::VaultFileOwners =
     crate::vault_files::VaultFileOwners::new();
 

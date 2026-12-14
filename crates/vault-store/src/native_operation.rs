@@ -5,11 +5,11 @@
 //! obtain the borrowed bytes through the approved protected key-access operation.
 //! Neither this surface nor its lease is exposed through the Dart JSON bridge.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 use vault_protocol::ReviewHash;
 use vault_protocol::signing_round::{
-    AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
+    SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
 };
 use zeroize::Zeroize;
 use zeroize::Zeroizing;
@@ -45,7 +45,7 @@ impl Drop for NativeLease {
 
 use vault_core::{
     round_validation::{
-        ComputedPrefix, ValidatedRound, prepare as prepare_round,
+        ValidatedRound, prepare as prepare_round,
         recompute_candidate_review as compute_candidate_review,
     },
     signing_round_verification::{SigningMemberReview, SigningRoundLimits},
@@ -57,7 +57,6 @@ use vault_core::{
     signing_round_verification::SigningRoundReview,
     signing_round_verification::SigningRoundReviewBinding,
 };
-use vault_protocol::logical_manifest::LogicalSigningManifest;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundApprovalError {
@@ -76,43 +75,6 @@ pub enum SigningRoundFinishError {
     ResourceLimit,
 }
 
-pub struct ComputedSigningPrefix {
-    state: Arc<ComputedPrefix>,
-    manifest: Arc<LogicalSigningManifest>,
-}
-
-impl ComputedSigningPrefix {
-    #[cfg(test)]
-    fn coordinates_for_test(&self) -> (u32, u32) {
-        let mut decoder = minicbor::Decoder::new(self.state.canonical_cbor());
-        match decoder.array().unwrap().unwrap() {
-            12 => {
-                for _ in 0..4 {
-                    decoder.skip().unwrap();
-                }
-            }
-            9 => {
-                for _ in 0..2 {
-                    decoder.skip().unwrap();
-                }
-            }
-            _ => panic!("unexpected computed prefix schema"),
-        }
-        (decoder.u32().unwrap(), decoder.u32().unwrap())
-    }
-    pub fn digest(&self) -> [u8; 32] {
-        self.state.digest()
-    }
-    #[cfg(test)]
-    pub(crate) fn accepted_round_index(&self) -> u32 {
-        self.coordinates_for_test().0
-    }
-    #[cfg(test)]
-    pub(crate) fn next_ordinal(&self) -> u32 {
-        self.coordinates_for_test().1
-    }
-}
-
 pub struct PreparedSigningRound {
     state: ValidatedRound,
     limits: SigningRoundLimits,
@@ -121,21 +83,11 @@ pub struct PreparedSigningRound {
     #[cfg(test)]
     revalidation_failure: Option<usize>,
     identity: VaultViewingIdentityBinding,
-    prior: Option<Arc<ComputedSigningPrefix>>,
 }
 
 impl PreparedSigningRound {
     pub fn review(&self) -> &SigningRoundReview {
         self.state.review()
-    }
-    pub fn projected_prefix_digest(&self) -> [u8; 32] {
-        self.state.projected_prefix_digest()
-    }
-    pub fn final_round(&self) -> bool {
-        self.state.final_round()
-    }
-    pub fn round_count(&self) -> usize {
-        self.state.round_count()
     }
     pub fn member_reviews(&self) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>)> {
         self.state.member_reviews()
@@ -270,22 +222,15 @@ impl NativeSigningRoundOperation {
         let PreparedSigningRound {
             state,
             identity,
-            prior: native_prior,
             limits: _,
             #[cfg(test)]
                 request: _,
             #[cfg(test)]
             revalidation_failure,
         } = self.prepared;
-        let (request, members, prepared_candidate, prior, prepared_review, limits) =
-            state.into_parts();
+        let (request, members, prepared_review, limits) = state.into_parts();
         if identity != context.identity().binding() {
             return Err(SigningRoundFinishError::IdentityMismatch);
-        }
-        match (&native_prior, &prior) {
-            (None, None) => {}
-            (Some(native), Some(shared)) if Arc::ptr_eq(&native.state, shared) => {}
-            _ => return Err(SigningRoundFinishError::BindingMismatch),
         }
         let mut fresh = Vec::new();
         fresh
@@ -315,36 +260,11 @@ impl NativeSigningRoundOperation {
         refs.try_reserve_exact(fresh.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
         for (child, member) in request.children().iter().zip(&fresh) {
-            refs.push((child.global_ordinal(), member.as_ref()));
+            refs.push((child.ordinal(), member.as_ref()));
         }
-        let (candidate, review) = {
-            let manifest = match &native_prior {
-                Some(prefix) => prefix.manifest.as_ref(),
-                None => request
-                    .manifest()
-                    .ok_or(SigningRoundFinishError::BindingMismatch)?,
-            };
-            let round = manifest
-                .rounds()
-                .get(
-                    usize::try_from(request.round_index())
-                        .map_err(|_| SigningRoundFinishError::BindingMismatch)?,
-                )
-                .ok_or(SigningRoundFinishError::BindingMismatch)?;
-            let (candidate, review) = compute_candidate_review(
-                &request,
-                manifest,
-                round,
-                prior.as_deref(),
-                &refs,
-                &limits,
-            )
+        let review = compute_candidate_review(&request, &refs, &limits)
             .map_err(map_aggregate_finish_error)?;
-            (candidate, review)
-        };
-        if candidate.canonical_cbor() != prepared_candidate.canonical_cbor()
-            || review.binding() != prepared_review.binding()
-        {
+        if review != prepared_review {
             return Err(SigningRoundFinishError::BindingMismatch);
         }
         let mut expected = Vec::new();
@@ -363,7 +283,7 @@ impl NativeSigningRoundOperation {
                     location.action_index,
                 ));
             }
-            expected.push((child.global_ordinal(), coordinates));
+            expected.push((child.ordinal(), coordinates));
         }
         let mut transparent_children = BTreeSet::new();
         let mut sapling_scopes = BTreeSet::new();
@@ -406,7 +326,6 @@ impl NativeSigningRoundOperation {
         let typed_response = SigningRoundResponse::new_with_sapling_proof_keys(
             &request,
             ReviewHash::new(*review.binding().as_bytes()),
-            AcceptedPrefixDigest::new(candidate.digest()),
             items,
             sapling_proof_keys,
         )
@@ -414,16 +333,9 @@ impl NativeSigningRoundOperation {
         let canonical_response = typed_response
             .encode_sensitive()
             .map_err(|_| SigningRoundFinishError::Protocol)?;
-        let (candidate, manifest) = candidate
-            .into_prefix(request, prior)
-            .map_err(|_| SigningRoundFinishError::BindingMismatch)?;
         Ok(CompletedSigningRound {
             typed_response,
             canonical_response,
-            candidate: ComputedSigningPrefix {
-                state: Arc::new(candidate),
-                manifest,
-            },
         })
     }
 }
@@ -438,20 +350,11 @@ fn fail_next_signing_round_finish_with_resource_limit() {
     SIGNING_ROUND_FINISH_RESOURCE_FAULT.with(|fault| fault.set(true));
 }
 
-/// A completed response and an unaccepted computed prefix candidate. This type
-/// exposes no continuation or publication authority.
+/// A completed response without native publication authority.
 ///
-/// ```compile_fail
-/// fn cannot_accept_candidate(
-///     completed: vault_store::native_operation::CompletedSigningRound,
-/// ) {
-///     completed.candidate().accept();
-/// }
-/// ```
 pub struct CompletedSigningRound {
     typed_response: SigningRoundResponse,
     canonical_response: Zeroizing<Vec<u8>>,
-    candidate: ComputedSigningPrefix,
 }
 
 pub struct CompletedSigningRoundResponse {
@@ -476,20 +379,12 @@ impl CompletedSigningRound {
     pub fn canonical_response(&self) -> &[u8] {
         &self.canonical_response
     }
-    pub fn candidate(&self) -> &ComputedSigningPrefix {
-        &self.candidate
-    }
-
-    /// Splits a completed result into response ownership and an unaccepted
-    /// prefix candidate. Neither part grants continuation authority.
-    pub fn into_publication_parts(self) -> (CompletedSigningRoundResponse, ComputedSigningPrefix) {
-        (
-            CompletedSigningRoundResponse {
-                typed_response: self.typed_response,
-                canonical_response: self.canonical_response,
-            },
-            self.candidate,
-        )
+    /// Transfers only the completed response; no continuation authority exists.
+    pub fn into_response(self) -> CompletedSigningRoundResponse {
+        CompletedSigningRoundResponse {
+            typed_response: self.typed_response,
+            canonical_response: self.canonical_response,
+        }
     }
 
     #[cfg(feature = "test-authorization")]
@@ -503,7 +398,7 @@ impl CompletedSigningRound {
     }
 }
 
-pub(crate) fn prepare_signing_round_zero(
+pub(crate) fn prepare_signing_request(
     identity: &VaultProcessViewingIdentity,
     policy: SpendPolicy,
     request: SigningRoundRequest,
@@ -511,44 +406,15 @@ pub(crate) fn prepare_signing_round_zero(
 ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
     #[cfg(test)]
     let test_request = request.clone();
-    let state = prepare_round(identity.signing_account(), policy, request, None, limits)?;
+    let state = prepare_round(identity.signing_account(), policy, request, limits)?;
     Ok(PreparedSigningRound {
         state,
         limits,
+        identity: identity.binding(),
         #[cfg(test)]
         request: test_request,
         #[cfg(test)]
         revalidation_failure: None,
-        identity: identity.binding(),
-        prior: None,
-    })
-}
-
-pub(crate) fn prepare_signing_round_continuation(
-    identity: &VaultProcessViewingIdentity,
-    policy: SpendPolicy,
-    request: SigningRoundRequest,
-    prior: Arc<ComputedSigningPrefix>,
-    limits: SigningRoundLimits,
-) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
-    #[cfg(test)]
-    let test_request = request.clone();
-    let state = prepare_round(
-        identity.signing_account(),
-        policy,
-        request,
-        Some(Arc::clone(&prior.state)),
-        limits,
-    )?;
-    Ok(PreparedSigningRound {
-        state,
-        limits,
-        #[cfg(test)]
-        request: test_request,
-        #[cfg(test)]
-        revalidation_failure: None,
-        identity: identity.binding(),
-        prior: Some(prior),
     })
 }
 
