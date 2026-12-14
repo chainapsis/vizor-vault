@@ -16,6 +16,8 @@ const CURRENT_ACCOUNT: &[u8] =
     include_bytes!("../../../fixtures/sapling-viewing-account/testnet-account.cbor");
 const VAULT_REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
 const ACCOUNT_FRAGMENT_DATA_BYTES: usize = 400;
+const ACCOUNT_PRIMARY_FRAME_COUNT: usize = 2;
+const ACCOUNT_FRAME_INTERVAL_MS: usize = 500;
 const MAX_FRAGMENT_DATA_BYTES: usize = 250;
 const IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES: usize = 200;
 const IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS: usize = 200;
@@ -73,20 +75,22 @@ pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
 pub fn write_vault_account_context_fixture(destination: &Path) -> Result<()> {
     let bytes = synthetic_vault_account_context()?;
     let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?;
-    // Match display.rs's primary cycle using the product encoder and piece rule.
-    let piece_bytes = bytes.len().div_ceil(2);
-    let encoder = UrFragmentEncoder::for_account_multipart(&message, piece_bytes)?;
+    let fragment_bytes = bytes.len().div_ceil(ACCOUNT_PRIMARY_FRAME_COUNT);
+    let mut encoder = UrFragmentEncoder::for_account_multipart(&message, fragment_bytes)?;
     ensure!(
-        encoder.fragment_count() == 2,
-        "invalid primary account cycle"
+        encoder.fragment_count() == ACCOUNT_PRIMARY_FRAME_COUNT,
+        "protected account fixture must match the native primary cycle"
     );
-    write_encoded_message(
+    let mut frames = Vec::with_capacity(ACCOUNT_PRIMARY_FRAME_COUNT);
+    for _ in 0..ACCOUNT_PRIMARY_FRAME_COUNT {
+        frames.push(encoder.next_fragment()?.to_ascii_uppercase());
+    }
+    write_frames(
         destination,
-        encoder,
-        piece_bytes,
+        frames,
+        fragment_bytes,
         "AccountExport",
-        500,
-        true,
+        ACCOUNT_FRAME_INTERVAL_MS,
     )?;
     fs::write(destination.join("account-export.cbor"), bytes)?;
     Ok(())
@@ -746,37 +750,27 @@ fn write_message_with_cadence(
 ) -> Result<()> {
     let message = Message::decode_for_ur_type(ur_type.as_str(), bytes)
         .context("decode frozen synthetic message")?;
-    let encoder = UrFragmentEncoder::new(&message, fragment_bytes)?;
-    write_encoded_message(
-        destination,
-        encoder,
-        fragment_bytes,
-        kind,
-        frame_interval_ms,
-        false,
-    )
+    let mut encoder = UrFragmentEncoder::new(&message, fragment_bytes)?;
+    let count = encoder.fragment_count();
+    let mut frames = Vec::with_capacity(count);
+    for _ in 0..count {
+        frames.push(encoder.next_fragment()?);
+    }
+    write_frames(destination, frames, fragment_bytes, kind, frame_interval_ms)
 }
 
-fn write_encoded_message(
+fn write_frames(
     destination: &Path,
-    mut encoder: UrFragmentEncoder,
+    frames: Vec<String>,
     fragment_bytes: usize,
     kind: &str,
     frame_interval_ms: usize,
-    uppercase: bool,
 ) -> Result<()> {
-    let count = encoder.fragment_count();
-    let mut frames = Vec::with_capacity(count);
+    let count = frames.len();
     let mut images = Vec::with_capacity(count);
     fs::create_dir_all(destination)?;
-    for index in 0..count {
-        let fragment = encoder.next_fragment()?;
-        let raster_text = if uppercase {
-            fragment.to_ascii_uppercase()
-        } else {
-            fragment.clone()
-        };
-        let code = QrCode::with_error_correction_level(raster_text.as_bytes(), EcLevel::M)?;
+    for (index, fragment) in frames.iter().enumerate() {
+        let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
         let image = code
             .render::<svg::Color>()
             .dark_color(svg::Color("#000000"))
@@ -787,7 +781,6 @@ fn write_encoded_message(
         let file = format!("frame-{index:03}");
         fs::write(destination.join(format!("{file}.svg")), &image)?;
         fs::write(destination.join(format!("{file}.pgm")), raster(&code))?;
-        frames.push(fragment);
         images.push(image);
     }
     fs::write(
@@ -874,7 +867,11 @@ fn verify_frames(
     for (index, frame) in frames.iter().enumerate() {
         let frame = frame.as_str().context("invalid decoded fragment")?;
         ensure!(frame.len() <= 2048, "decoded fragment exceeds bound");
-        if let ReceiveStatus::Complete(message) = receiver.receive(frame, Duration::ZERO)? {
+        // Native matrices encode uppercase QR text. Raster verification checks
+        // that exact text; UR reassembly consumes its case-insensitive form.
+        if let ReceiveStatus::Complete(message) =
+            receiver.receive(&frame.to_ascii_lowercase(), Duration::ZERO)?
+        {
             ensure!(
                 index + 1 == frames.len(),
                 "unexpected frames after completion"
@@ -1550,6 +1547,49 @@ mod tests {
     }
 
     #[test]
+    fn protected_vault_account_fixture_matches_native_primary_cycle() {
+        let directory = tempfile::tempdir().unwrap();
+        write_vault_account_context_fixture(directory.path()).unwrap();
+        let expected = fs::read(directory.path().join("account-export.cbor")).unwrap();
+        let path = directory.path().join("frames.json");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let frames = manifest["frames"].as_array().unwrap();
+        assert_eq!(
+            frames.len(),
+            2,
+            "native account display starts with two primary frames"
+        );
+        let message =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &expected).unwrap();
+        let mut native =
+            UrFragmentEncoder::for_account_multipart(&message, expected.len().div_ceil(2)).unwrap();
+        for frame in frames {
+            assert_eq!(
+                frame.as_str().unwrap(),
+                native.next_fragment().unwrap().to_ascii_uppercase()
+            );
+        }
+        verify_vault_account_context_frames(&path, &expected).unwrap();
+    }
+
+    #[test]
+    fn protected_vault_account_fixture_uses_native_qr_case() {
+        let directory = tempfile::tempdir().unwrap();
+        write_vault_account_context_fixture(directory.path()).unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.path().join("frames.json")).unwrap())
+                .unwrap();
+        for frame in manifest["frames"].as_array().unwrap() {
+            let frame = frame.as_str().unwrap();
+            assert!(
+                frame == frame.to_ascii_uppercase(),
+                "native QR matrices encode uppercase UR text"
+            );
+        }
+    }
+
+    #[test]
     fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");
@@ -1560,13 +1600,6 @@ mod tests {
         assert_eq!(manifest["maxFragmentDataBytes"], expected.len().div_ceil(2));
         assert_eq!(manifest["frames"].as_array().unwrap().len(), 2);
         assert_eq!(manifest["cadenceMs"], 500);
-        assert!(
-            manifest["frames"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|frame| { frame.as_str().unwrap().starts_with("ur:vv-account/") })
-        );
         verify_vault_account_context_frames(&path, &expected).unwrap();
 
         assert_eq!(expected.as_slice(), CURRENT_ACCOUNT);
