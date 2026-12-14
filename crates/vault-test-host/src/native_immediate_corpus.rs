@@ -53,7 +53,7 @@ pub(crate) const CASES_BYTES: &[u8] =
     include_bytes!("../../../fixtures/native-immediate-producer/cases.json");
 
 macro_rules! corpus {
-    ($case:literal) => {{
+    ($case:literal, $bindings:literal) => {{
         CorpusBytes {
             original: include_bytes!(concat!(
                 "../../../fixtures/native-immediate-producer/",
@@ -61,12 +61,16 @@ macro_rules! corpus {
                 "/original.pczt"
             )),
             request: include_bytes!(concat!(
-                "../../../fixtures/native-immediate-producer/",
+                "../../../fixtures/",
+                $bindings,
+                "native-immediate-producer/",
                 $case,
                 "/request.cbor"
             )),
             response: include_bytes!(concat!(
-                "../../../fixtures/native-immediate-producer/",
+                "../../../fixtures/",
+                $bindings,
+                "native-immediate-producer/",
                 $case,
                 "/response.cbor"
             )),
@@ -143,10 +147,10 @@ impl NativeImmediateCase {
             return load_staged_corpus(Path::new(&root), self);
         }
         match self {
-            Self::MainnetThree => corpus!("main-immediate-3"),
-            Self::MainnetSeventeen => corpus!("main-immediate-17"),
-            Self::TestnetThree => corpus!("test-immediate-3"),
-            Self::TestnetSeventeen => corpus!("test-immediate-17"),
+            Self::MainnetThree => corpus!("main-immediate-3", "hash-domains-v1/"),
+            Self::MainnetSeventeen => corpus!("main-immediate-17", "hash-domains-v1/"),
+            Self::TestnetThree => corpus!("test-immediate-3", "hash-domains-v1/"),
+            Self::TestnetSeventeen => corpus!("test-immediate-17", "hash-domains-v1/"),
         }
     }
 
@@ -168,7 +172,13 @@ impl NativeImmediateCase {
 
     #[cfg(test)]
     fn indexed_files(self) -> [(&'static str, &'static [u8]); 5] {
-        let bytes = self.bytes();
+        // The producer index authenticates the original imported envelopes.
+        let bytes = match self {
+            Self::MainnetThree => corpus!("main-immediate-3", ""),
+            Self::MainnetSeventeen => corpus!("main-immediate-17", ""),
+            Self::TestnetThree => corpus!("test-immediate-3", ""),
+            Self::TestnetSeventeen => corpus!("test-immediate-17", ""),
+        };
         match self {
             Self::MainnetThree => [
                 ("main-immediate-3/original.pczt", bytes.original),
