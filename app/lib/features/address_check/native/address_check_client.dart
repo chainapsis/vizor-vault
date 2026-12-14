@@ -221,8 +221,7 @@ T? _enumValue<T extends Enum>(List<T> values, Object? raw) {
 }
 
 bool _legalKindMask(AddressKind kind, int mask) => switch (kind) {
-  AddressKind.ua =>
-    mask >= 1 && mask <= 0x1f && mask & 0x15 != 0 && mask & 0x0a != 0x0a,
+  AddressKind.ua => mask >= 1 && mask <= 0x1f && mask & 0x0a != 0x0a,
   AddressKind.p2pkh || AddressKind.tex => mask == 2,
   AddressKind.p2sh => mask == 8,
   AddressKind.sapling => mask == 4,

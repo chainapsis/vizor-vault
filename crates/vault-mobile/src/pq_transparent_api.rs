@@ -22,7 +22,7 @@ use std::{
     time::Instant,
 };
 use vault_protocol::{
-    ActionSignature, Message, NetworkId, PoolId, RequestDigest, ReviewHash,
+    ActionSignature, Message, NetworkId, PoolId, ReviewHash,
     pq_transparent::{
         PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest, PqTransparentResponse,
     },
@@ -379,10 +379,6 @@ pub(crate) struct PqApproved {
 impl PqApproved {
     pub(crate) fn lease_bytes(&self) -> &[u8; 32] {
         self.operation.lease_bytes()
-    }
-
-    pub(crate) fn request_digest(&self) -> RequestDigest {
-        self.operation.request_digest()
     }
 
     pub(crate) fn into_prepared(self) -> PqPrepared {

@@ -18,23 +18,20 @@ pub(super) enum RoundRequest {
     Pq(PqTransparentRequest),
 }
 
-/// A post-quantum request as the only round of its own operation.
-fn single_round(
+/// Independent identity for the separate post-quantum wire family.
+fn independent_pq_identity(
     id: RequestId,
     network: NetworkId,
     account_commitment: AccountCommitment,
     digest: RequestDigest,
 ) -> RoundRequestIdentity {
     RoundRequestIdentity {
+        family: UrMessageType::PqRequest,
         operation_id: LogicalOperationId::new(*id.as_bytes()),
         network,
         account_commitment,
-        manifest_digest: LogicalManifestDigest::new(*digest.as_bytes()),
-        round_index: 0,
-        expected_prefix: None,
-        round_digest: SigningRoundDigest::new(*digest.as_bytes()),
-        first_ordinal: 0,
-        end_ordinal: 1,
+        request_digest: SigningRoundDigest::new(*digest.as_bytes()),
+        member_count: 1,
     }
 }
 
@@ -42,7 +39,7 @@ impl RoundRequest {
     pub(super) fn identity(&self) -> Result<RoundRequestIdentity, VaultNativeStatus> {
         match self {
             Self::Round(request) => RoundRequestIdentity::from_request(request),
-            Self::Pq(request) => Ok(single_round(
+            Self::Pq(request) => Ok(independent_pq_identity(
                 request.request_id(),
                 request.network(),
                 request.account_commitment(),
@@ -237,7 +234,6 @@ pub(super) enum RoundOperation {
 /// A signed response, before it is published.
 pub(super) struct RoundCompleted {
     pub(super) response: RoundResponse,
-    pub(super) prefix: RoundPrefix,
 }
 
 impl RoundOperation {
@@ -259,7 +255,6 @@ impl RoundOperation {
         let operation = match self {
             Self::Round(operation) => *operation,
             Self::Pq(operation) => {
-                let digest = *operation.request_digest().as_bytes();
                 return Ok(RoundCompleted {
                     response: RoundResponse::Pq(operation.sign(
                         material,
@@ -267,7 +262,6 @@ impl RoundOperation {
                         authorization.passphrase(),
                         &identity,
                     )?),
-                    prefix: RoundPrefix::Pq(digest),
                 });
             }
         };
@@ -296,10 +290,9 @@ impl RoundOperation {
             return Err(VaultNativeStatus::ResponseLimit);
         }
         drop(canonical);
-        let (response, prefix) = completed.into_publication_parts();
+        let response = completed.into_response();
         Ok(RoundCompleted {
             response: RoundResponse::Round(response),
-            prefix: RoundPrefix::Round(Arc::new(prefix)),
         })
     }
 }
@@ -363,29 +356,6 @@ impl RoundResponse {
         match self {
             Self::Round(response) => response.response(),
             Self::Pq(_) => panic!("ordinary round response"),
-        }
-    }
-}
-
-/// What a later round would have to continue from. Nothing continues a
-/// post-quantum request; its digest only identifies it.
-pub(super) enum RoundPrefix {
-    Round(Arc<ComputedSigningPrefix>),
-    Pq([u8; 32]),
-}
-
-impl RoundPrefix {
-    pub(super) fn digest(&self) -> [u8; 32] {
-        match self {
-            Self::Round(prefix) => prefix.digest(),
-            Self::Pq(digest) => *digest,
-        }
-    }
-
-    pub(super) fn continuation(&self) -> Option<Arc<ComputedSigningPrefix>> {
-        match self {
-            Self::Round(prefix) => Some(Arc::clone(prefix)),
-            Self::Pq(_) => None,
         }
     }
 }

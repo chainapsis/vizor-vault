@@ -142,10 +142,8 @@ fn capture_voting_with_authority_faults(
     assert_eq!(bytes, snapshot.review_json());
     let projected: Value = serde_json::from_slice(bytes).unwrap();
     assert_eq!(projected["purpose"], "voting_delegation");
-    assert_eq!(projected["schema_version"], 2);
-    assert_eq!(projected["round_index"], 0);
-    assert_eq!(projected["roundCount"], 1);
-    assert_eq!(projected["final_round"], true);
+    assert_eq!(projected["schema_version"], 3);
+    assert_eq!(projected["member_count"], request.children().len());
     let proof = {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
@@ -174,16 +172,9 @@ fn capture_voting_with_authority_faults(
             hex::encode(identity.operation_id.as_bytes())
         );
         assert_eq!(
-            projected["manifest_digest"],
-            hex::encode(identity.manifest_digest.as_bytes())
+            projected["request_digest"],
+            hex::encode(identity.request_digest.as_bytes())
         );
-        assert_eq!(
-            projected["projected_prefix_digest"],
-            hex::encode(reviewing.binding.prefix.as_bytes())
-        );
-        assert_eq!(projected["first_ordinal"], 0);
-        assert_eq!(projected["end_ordinal"], request.children().len());
-        assert!(projected["expected_prefix_digest"].is_null());
         let content = &projected["content"];
         let voting = prepared.review().voting_delegation().unwrap();
         assert_eq!(content["round_id"], hex::encode(voting.round_id));
@@ -202,22 +193,21 @@ fn capture_voting_with_authority_faults(
         let commitments: Vec<_> = prepared.member_reviews_with_hashes().zip(request.children()).zip(members)
             .map(|(((ordinal, facts, hash), child), member)| {
                 let facts = facts.voting_delegation().unwrap();
-                assert_eq!(ordinal, child.global_ordinal());
+                assert_eq!(ordinal, child.ordinal());
                 assert_eq!(facts.request_id, *child.request().request_id.as_bytes());
                 assert_eq!(facts.request_digest, *child.request().request_digest.as_bytes());
-                assert_eq!(member["global_ordinal"], ordinal);
+                assert_eq!(member["ordinal"], ordinal);
                 assert_eq!(member["review"]["request_id"], hex::encode(facts.request_id));
                 assert_eq!(member["review"]["request_digest"], hex::encode(facts.request_digest));
                 assert_eq!(member["review"]["review_hash"], hex::encode(hash.as_bytes()));
                 assert_eq!(member["review"]["account_commitment"], hex::encode(identity.account_commitment.as_bytes()));
-                json!({"global_ordinal": ordinal, "request_id": hex::encode(facts.request_id),
+                json!({"ordinal": ordinal, "request_id": hex::encode(facts.request_id),
                     "request_digest": hex::encode(facts.request_digest), "review_hash": hex::encode(hash.as_bytes())})
             }).collect();
         json!({"review_binding": hex::encode(reviewing.binding.review.as_bytes()),
             "operation_id": hex::encode(identity.operation_id.as_bytes()),
-            "manifest_digest": hex::encode(identity.manifest_digest.as_bytes()),
-            "projected_prefix_digest": hex::encode(reviewing.binding.prefix.as_bytes()),
-            "round_index": 0, "members": commitments})
+            "request_digest": hex::encode(identity.request_digest.as_bytes()),
+            "member_count": identity.member_count, "members": commitments})
     };
     let binding = *snapshot.review_binding().as_bytes();
     drop(snapshot);
@@ -367,17 +357,18 @@ fn export_voting_adapter_contract() {
     let output =
         std::path::PathBuf::from(std::env::var_os("VAULT_VOTING_CONTRACT_EXPORT_PATH").unwrap());
     assert!(output.is_absolute());
-    std::fs::write(
-        output,
-        serde_json::to_vec_pretty(&voting_adapter_contract()).unwrap(),
-    )
-    .unwrap();
+    use std::io::Write;
+    let bytes = serde_json::to_vec_pretty(&voting_adapter_contract()).unwrap();
+    std::fs::File::create_new(output)
+        .unwrap()
+        .write_all(&bytes)
+        .unwrap();
 }
 
 #[test]
 fn voting_adapter_contract_matches_live_owner() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/adapter-contracts/voting-review.json");
+        .join("../../fixtures/hash-domains-v1/adapter-contracts/voting-review.json");
     let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(voting_adapter_contract(), expected);
 }

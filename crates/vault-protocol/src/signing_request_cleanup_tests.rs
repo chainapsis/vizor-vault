@@ -25,27 +25,17 @@ fn signing_request_clones_clear_owned_payload_and_explicit_transfer_keeps_owners
 }
 #[test]
 fn round_cbor_and_digest_rejections_drop_fully_owned_children() {
-    use crate::logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    };
+    use crate::logical_manifest::LogicalOperationId;
     use crate::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
     let child = request();
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new([1; 32]),
+    let operation_id = LogicalOperationId::new([1; 32]);
+    let round = SigningRoundRequest::new(
+        operation_id,
         child.network,
         child.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, child)],
     )
     .unwrap();
-    let round =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
-            .unwrap();
     let encoded = round.encode_sensitive().unwrap();
     SIGNING_REQUEST_DROPS.with(|count| count.set(0));
     let decoded = SigningRoundRequest::decode(&encoded).unwrap();
@@ -61,7 +51,7 @@ fn round_cbor_and_digest_rejections_drop_fully_owned_children() {
     *changed.last_mut().unwrap() ^= 1;
     assert!(matches!(
         SigningRoundRequest::decode(&changed),
-        Err(Error::InvalidSigningRound("round digest"))
+        Err(Error::RequestDigestMismatch)
     ));
     assert_eq!(SIGNING_REQUEST_DROPS.with(Cell::get), before_changed + 1);
     assert!(matches!(

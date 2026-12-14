@@ -1,9 +1,16 @@
+#[path = "support/retained_response_facts.rs"]
+mod retained_response_facts;
 use std::{fs, path::PathBuf, time::Duration};
 
 use vault_protocol::{
     Error, Message, ReceiveStatus, ReviewHash, UrFragmentEncoder, UrMessageType, UrReassembler,
     signing_round::{SigningRoundRequest, SigningRoundResponse},
 };
+
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+#[path = "support/retained_round_facts.rs"]
+mod retained;
 
 const CASES: &[(&str, usize)] = &[
     ("mainnet/base-ordinary-ironwood", 1),
@@ -27,19 +34,11 @@ fn fixture_rounds() -> Vec<(SigningRoundRequest, SigningRoundResponse)> {
             let root = fixture_root().join(case).join("rounds");
             let request = fs::read(root.join(format!("{round:03}-request.cbor"))).unwrap();
             let response = fs::read(root.join(format!("{round:03}-response.cbor"))).unwrap();
-            let Message::SigningRoundRequest(request) =
-                Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &request)
-                    .unwrap()
-            else {
-                panic!("request family")
-            };
-            let Message::SigningRoundResponse(response) =
-                Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &response)
-                    .unwrap()
-            else {
-                panic!("response family")
-            };
-            rounds.push((*request, *response));
+            let mut id = [0x91; 32];
+            id[0] = rounds.len() as u8;
+            let request = retained::request(&request, id);
+            let response = retained_response_facts::structural_response(&response, &request);
+            rounds.push((request, response));
         }
     }
     assert_eq!(rounds.len(), 14);
@@ -98,21 +97,13 @@ fn round_response_decoder_is_typed_and_does_not_fall_back_to_sign_response() {
 }
 
 #[test]
-fn fixture_responses_verify_all_request_review_and_prefix_bindings() {
+fn structural_responses_verify_request_and_review_bindings() {
     for (request, response) in fixture_rounds() {
         response
-            .verify_binding(
-                &request,
-                response.aggregate_review_hash(),
-                response.accepted_prefix_digest(),
-            )
+            .verify_binding(&request, response.aggregate_review_hash())
             .unwrap();
         assert_eq!(
-            response.verify_binding(
-                &request,
-                ReviewHash([0xff; 32]),
-                response.accepted_prefix_digest()
-            ),
+            response.verify_binding(&request, ReviewHash([0xff; 32])),
             Err(Error::InvalidSigningRound("review binding")),
         );
     }
@@ -211,7 +202,6 @@ fn a_single_frame_has_no_repair_frames_and_two_frames_have_no_low_degree_pool() 
 fn structural_completion_does_not_claim_signature_or_binding_verification() {
     let (request, response) = fixture_rounds().remove(0);
     let expected_aggregate = response.aggregate_review_hash();
-    let expected_prefix = response.accepted_prefix_digest();
 
     let mut changed_signature = response.encode().unwrap();
     *changed_signature.last_mut().unwrap() ^= 1;
@@ -223,7 +213,7 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
     };
     assert_eq!(decoded.encode().unwrap(), changed_signature,);
     decoded
-        .verify_binding(&request, expected_aggregate, expected_prefix)
+        .verify_binding(&request, expected_aggregate)
         .unwrap();
 
     let mut changed_binding = Message::SigningRoundResponse(Box::new(response))
@@ -242,7 +232,7 @@ fn structural_completion_does_not_claim_signature_or_binding_verification() {
     };
     assert!(
         decoded
-            .verify_binding(&request, expected_aggregate, expected_prefix)
+            .verify_binding(&request, expected_aggregate)
             .is_err()
     );
 }

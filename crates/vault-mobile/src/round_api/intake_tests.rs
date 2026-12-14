@@ -8,21 +8,16 @@ use sha2::Digest as _;
 use std::path::Path;
 use vault_protocol::{
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, RequestId, SigningRequest, UrFragmentEncoder,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
-    signing_round::SigningRoundRequestChild,
+    logical_manifest::LogicalOperationId, signing_round::SigningRoundRequestChild,
 };
 
 struct IndependentRounds {
     first: SigningRoundRequest,
-    operation: LogicalOperationId,
-    manifest: vault_protocol::logical_manifest::LogicalManifestDigest,
     second: SigningRequest,
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).unwrap()
 }
 
 fn fragments(request: &SigningRoundRequest) -> Vec<String> {
@@ -47,10 +42,9 @@ fn app_fixture_request(case: &str, round: u32) -> SigningRoundRequest {
         .join(network)
         .join(case);
     let read = |index| {
-        SigningRoundRequest::decode(
+        vault_test_host::round_fixture::retained_public_request(
             &std::fs::read(root.join(format!("rounds/{index:03}-request.cbor"))).unwrap(),
         )
-        .unwrap()
     };
     if case == "base-owned-transparent-two-round" {
         let current = current_public_round_pair(&read(0), &read(1));
@@ -96,22 +90,13 @@ pub(crate) fn abi_unified_single_fragment() -> String {
         vec![0],
     )
     .unwrap();
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0xa2; 32]),
         crate::selected_network(),
         selection.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, child)],
     )
     .unwrap();
-    let request =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
-            .unwrap();
     let fragments = fragments_with_size(&request, vault_protocol::MAX_FRAGMENT_DATA_BYTES);
     assert_eq!(fragments.len(), 1);
     fragments.into_iter().next().unwrap()
@@ -229,30 +214,8 @@ fn independent_rounds() -> IndependentRounds {
         .unwrap()
     });
     let [first, second] = requests;
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new([0xa0; 32]),
-        crate::selected_network(),
-        account,
-        vec![
-            LogicalManifestChild::new(0, first.request_id, first.request_digest),
-            LogicalManifestChild::new(1, second.request_id, second.request_digest),
-        ],
-        vec![
-            LogicalManifestRound::new(0, 0, 1),
-            LogicalManifestRound::new(1, 1, 2),
-        ],
-        vec![],
-    )
-    .unwrap();
-    let operation = manifest.operation_id();
-    let manifest_digest = manifest.digest();
-    let first =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, first)])
-            .unwrap();
     IndependentRounds {
-        first,
-        operation,
-        manifest: manifest_digest,
+        first: final_one_child_round(first),
         second,
     }
 }
@@ -278,30 +241,8 @@ fn nfkd_hidden_rounds(selection: &fixture_tests::InstalledSelection) -> Independ
         fixture.signer_pczt,
     )
     .unwrap();
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new([0xc8; 32]),
-        crate::selected_network(),
-        selection.account_commitment,
-        vec![
-            LogicalManifestChild::new(0, first.request_id, first.request_digest),
-            LogicalManifestChild::new(1, second.request_id, second.request_digest),
-        ],
-        vec![
-            LogicalManifestRound::new(0, 0, 1),
-            LogicalManifestRound::new(1, 1, 2),
-        ],
-        vec![],
-    )
-    .unwrap();
-    let operation = manifest.operation_id();
-    let manifest_digest = manifest.digest();
-    let first =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, first)])
-            .unwrap();
     IndependentRounds {
-        first,
-        operation,
-        manifest: manifest_digest,
+        first: final_one_child_round(first),
         second,
     }
 }
@@ -337,18 +278,7 @@ fn sign_response(
 }
 
 fn later_request(rounds: &IndependentRounds) -> SigningRoundRequest {
-    let viewing = viewing_api::owner().lock().unwrap();
-    let accepted = viewing.round.accepted.as_ref().unwrap();
-    SigningRoundRequest::later(
-        rounds.operation,
-        crate::selected_network(),
-        accepted.accepted.binding.request.account_commitment,
-        rounds.manifest,
-        1,
-        AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
-        vec![SigningRoundRequestChild::new(1, rounds.second.clone())],
-    )
-    .unwrap()
+    final_one_child_round(rounds.second.clone())
 }
 
 pub(super) fn feed(scan: &RoundScanHandle, request: &SigningRoundRequest) {
@@ -424,8 +354,9 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
         .join("../../fixtures/signing-round-v1")
         .join(other)
         .join("base-ordinary-ironwood/rounds/000-request.cbor");
-    let request =
-        current_public_round(&SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap());
+    let request = current_public_round(&vault_test_host::round_fixture::retained_public_request(
+        &std::fs::read(path).unwrap(),
+    ));
     let begun = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let frames = fragments_with_size(&request, 200);
     for frame in &frames[..frames.len() - 1] {
@@ -473,8 +404,9 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
         .join("../../fixtures/signing-round-v1")
         .join(other)
         .join("base-ordinary-ironwood/rounds/000-request.cbor");
-    let request =
-        current_public_round(&SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap());
+    let request = current_public_round(&vault_test_host::round_fixture::retained_public_request(
+        &std::fs::read(path).unwrap(),
+    ));
     let staged = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let frames = fragments(&request);
     for frame in &frames[..frames.len() - 1] {
@@ -591,7 +523,7 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
 
     let manifest: serde_json::Value = serde_json::from_slice(MANIFEST).unwrap();
     let frame_set: serde_json::Value = serde_json::from_slice(FRAMES).unwrap();
-    let frames = frame_set["frames"]
+    let frozen_frames = frame_set["frames"]
         .as_array()
         .unwrap()
         .iter()
@@ -618,12 +550,22 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
         u64::from(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS)
     );
     assert_eq!(
-        frames.len(),
+        frozen_frames.len(),
         MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
     );
 
-    let request = SigningRoundRequest::decode(REQUEST).unwrap();
-    assert_eq!(request.encode().unwrap(), REQUEST);
+    assert!(SigningRoundRequest::decode(REQUEST).is_err());
+    let request = vault_test_host::round_fixture::retained_public_request(REQUEST);
+    let bytes = request.encode().unwrap();
+    let fragment_bytes = bytes
+        .len()
+        .div_ceil(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize);
+    let frames = fragments_with_size(&request, fragment_bytes);
+    assert_eq!(
+        frames.len(),
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
+    );
+    assert_eq!(SigningRoundRequest::decode(&bytes).unwrap(), request);
     assert_eq!(
         manifest["accountCommitment"],
         hex::encode(request.account_commitment().as_bytes())
@@ -644,7 +586,7 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
     };
     assert_eq!(*completed, request);
 
-    let first_fragment = frames[0];
+    let first_fragment = frames[0].as_str();
     assert_eq!(
         manifest["cases"][0]["framesSha256"],
         hex::encode(sha2::Sha256::digest(FRAMES))
@@ -834,7 +776,7 @@ fn hidden_selection_uses_the_selected_identity_only_after_ack() {
 }
 
 #[test]
-fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
+fn nfkd_replacement_keeps_exact_predecessor_until_commit() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_nfkd_hidden_selection();
     let rounds = nfkd_hidden_rounds(&selection);
@@ -846,28 +788,18 @@ fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
     let first = complete_intake(first_scan.scan, &rounds.first);
     let first_terminal = first.terminal_cancel();
     let first_response = sign_response(&first, &selection);
-    let (prior, digest, origin, generation) = {
+    let (prior, origin, generation) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         (
             Arc::clone(&accepted.accepted),
-            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
             accepted.origin,
             accepted.generation,
         )
     };
     assert_eq!(origin, viewing_api::SelectedOrigin::Passphrase);
     assert_eq!(generation, selection.generation);
-    let second_request = SigningRoundRequest::later(
-        rounds.operation,
-        crate::selected_network(),
-        selection.account_commitment,
-        rounds.manifest,
-        1,
-        digest,
-        vec![SigningRoundRequestChild::new(1, rounds.second)],
-    )
-    .unwrap();
+    let second_request = later_request(&rounds);
     let second_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -881,15 +813,16 @@ fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
         assert_eq!(accepted.generation, generation);
     }
     let second = complete_intake(second_scan.scan, &second_request);
-    assert_eq!(second.terminal_cancel(), first_terminal);
+    assert_ne!(second.terminal_cancel(), first_terminal);
+    assert!(terminal_cancel(first_terminal).is_err());
     assert!(redisplay(&first_response).is_err());
     let second_response = sign_response(&second, &selection);
     assert!(redisplay(&second_response).is_ok());
-    terminal_cancel(first_terminal).unwrap();
+    terminal_cancel(second.terminal_cancel()).unwrap();
 }
 
 #[test]
-fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
+fn independent_replacement_rotates_to_fresh_terminal_authority() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -901,24 +834,12 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
     let first = complete_intake(first_scan.scan, &rounds.first);
     let first_terminal = first.terminal_cancel();
     let first_response = sign_response(&first, &selection);
-    let (prior, digest) = {
+    let prior = {
         let viewing = viewing_api::owner().lock().unwrap();
         let prior = viewing.round.accepted.as_ref().unwrap();
-        (
-            Arc::clone(&prior.accepted),
-            AcceptedPrefixDigest::new(prior.accepted.prefix.digest()),
-        )
+        Arc::clone(&prior.accepted)
     };
-    let second_request = SigningRoundRequest::later(
-        rounds.operation,
-        crate::selected_network(),
-        selection.account_commitment,
-        rounds.manifest,
-        1,
-        digest,
-        vec![SigningRoundRequestChild::new(1, rounds.second)],
-    )
-    .unwrap();
+    let second_request = later_request(&rounds);
     let second_scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -932,11 +853,12 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
         ));
     }
     let second = complete_intake(second_scan.scan, &second_request);
-    assert_eq!(second.terminal_cancel(), first_terminal);
+    assert_ne!(second.terminal_cancel(), first_terminal);
+    assert!(terminal_cancel(first_terminal).is_err());
     assert!(redisplay(&first_response).is_err());
     let second_response = sign_response(&second, &selection);
     assert!(redisplay(&second_response).is_ok());
-    terminal_cancel(first_terminal).unwrap();
+    terminal_cancel(second.terminal_cancel()).unwrap();
     assert!(
         viewing_api::owner()
             .lock()
@@ -952,7 +874,7 @@ fn typed_resource_failure_retires_only_the_linked_intake() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let constrained = SigningRoundLimits::new(1, 1, 1, 1, 1, 1).unwrap();
+    let constrained = SigningRoundLimits::new(1, 1, 1, 1, 1).unwrap();
     let begun = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         constrained,
@@ -1203,25 +1125,15 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
     let first = complete_intake(first_scan.scan, &rounds.first);
     let first_terminal = first.terminal_cancel();
     let first_response = sign_response(&first, &selection);
-    let (prior, terminal, digest) = {
+    let (prior, terminal) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         (
             Arc::clone(&accepted.accepted),
             accepted.terminal_cancel.clone(),
-            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
         )
     };
-    let later = SigningRoundRequest::later(
-        rounds.operation,
-        crate::selected_network(),
-        selection.account_commitment,
-        rounds.manifest,
-        1,
-        digest,
-        vec![SigningRoundRequestChild::new(1, rounds.second)],
-    )
-    .unwrap();
+    let later = later_request(&rounds);
     let next = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -1252,12 +1164,12 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
 }
 
 #[test]
-fn scan_reservation_keeps_explicit_policy_and_all_six_limits() {
+fn scan_reservation_keeps_explicit_policy_and_all_five_limits() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let mut policy = SpendPolicy::provisional(crate::selected_network());
     policy.max_review_cbor_bytes -= 1;
-    let explicit_limits = SigningRoundLimits::new(7, 701, 31, 900_001, 700_003, 29).unwrap();
+    let explicit_limits = SigningRoundLimits::new(7, 701, 31, 700_003, 29).unwrap();
     let begun = scan_begin(policy, explicit_limits).unwrap();
     {
         let owner = crate::OWNER.get().unwrap().lock().unwrap();
@@ -1322,7 +1234,7 @@ fn direct_preparation_has_no_scan_capability_link() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let round = prepare_round_zero(
+    let round = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2206,7 +2118,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
         limits(),
     )
     .unwrap();
-    assert!(staged.staged_final_candidate);
+    assert!(staged.replacement_candidate);
 
     feed(&staged.scan, &replacement);
     assert!(redisplay(&old_response).is_ok());
@@ -2230,7 +2142,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
 }
 
 #[test]
-fn next_request_nonfinal_promotion_counts_predecessor_until_off_lock_drop() {
+fn independent_promotion_counts_predecessor_until_off_lock_drop() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -2264,16 +2176,27 @@ fn next_request_nonfinal_promotion_counts_predecessor_until_off_lock_drop() {
     let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
     wait_for_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
     assert!(response_payload.upgrade().is_some());
-    assert_eq!(terminal_cancel(terminal), Err(VaultNativeStatus::Pending));
+    assert_eq!(
+        terminal_cancel(terminal),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
+    assert_eq!(
+        scan_begin(
+            SpendPolicy::provisional(crate::selected_network()),
+            limits()
+        )
+        .err(),
+        Some(VaultNativeStatus::Pending)
+    );
     release_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
-    let outcome = worker.join().unwrap().unwrap();
-    assert!(matches!(
-        outcome,
-        RoundHiddenOutcome::Reviewed(_) | RoundHiddenOutcome::ReviewedReplacement(_)
-    ));
+    let promoted = reviewed(worker.join().unwrap().unwrap());
     assert!(response_payload.upgrade().is_none());
-    assert_eq!(terminal_cancel(terminal), Ok(()));
+    assert_eq!(
+        terminal_cancel(terminal),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
     assert!(redisplay(&response).is_err());
+    terminal_cancel(promoted.terminal_cancel()).unwrap();
 }
 
 #[test]
@@ -2352,7 +2275,7 @@ fn final_replacement_promotes_only_after_hidden_ack() {
     )
     .unwrap();
 
-    assert!(staged.staged_final_candidate);
+    assert!(staged.replacement_candidate);
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
     feed_ready(&staged.scan, &replacement);
 
@@ -2385,7 +2308,7 @@ fn final_candidate_replay_preserves_the_exact_response() {
         limits(),
     )
     .unwrap();
-    assert!(staged.staged_final_candidate);
+    assert!(staged.replacement_candidate);
 
     feed(&staged.scan, &request);
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
@@ -2478,7 +2401,7 @@ fn final_replacement_scan_survives_elapsed_presentation_time() {
         limits(),
     )
     .unwrap();
-    assert!(staged.staged_final_candidate);
+    assert!(staged.replacement_candidate);
 
     let mut owner = OWNER.get().unwrap().lock().unwrap();
     let SessionState::Round(round) = &mut owner.state else {
@@ -2589,27 +2512,15 @@ fn next_request_full_identity_classification_rejects_every_partial_match() {
             ..prior
         },
         RoundRequestIdentity {
-            manifest_digest: vault_protocol::logical_manifest::LogicalManifestDigest::new([3; 32]),
+            family: vault_protocol::UrMessageType::PqRequest,
             ..prior
         },
         RoundRequestIdentity {
-            round_index: prior.round_index + 1,
+            request_digest: vault_protocol::signing_round::SigningRoundDigest::new([5; 32]),
             ..prior
         },
         RoundRequestIdentity {
-            expected_prefix: Some(AcceptedPrefixDigest::new([4; 32])),
-            ..prior
-        },
-        RoundRequestIdentity {
-            round_digest: vault_protocol::signing_round::SigningRoundDigest::new([5; 32]),
-            ..prior
-        },
-        RoundRequestIdentity {
-            first_ordinal: prior.first_ordinal + 1,
-            ..prior
-        },
-        RoundRequestIdentity {
-            end_ordinal: prior.end_ordinal + 1,
+            member_count: prior.member_count + 1,
             ..prior
         },
     ];
@@ -2655,21 +2566,10 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
         original_child.pczt().to_vec(),
     )
     .unwrap();
-    let same_operation_manifest = LogicalSigningManifest::new(
+    let same_operation = SigningRoundRequest::new(
         original.operation_id(),
         crate::selected_network(),
         selection.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            alternate.request_id,
-            alternate.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
-    )
-    .unwrap();
-    let same_operation = SigningRoundRequest::round_zero(
-        same_operation_manifest,
         vec![SigningRoundRequestChild::new(0, alternate.clone())],
     )
     .unwrap();
@@ -2687,21 +2587,10 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
         Err(VaultNativeStatus::BindingMismatch)
     ));
     assert!(redisplay(&old_response).is_ok());
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0xee; 32]),
         crate::selected_network(),
         selection.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            alternate.request_id,
-            alternate.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
-    )
-    .unwrap();
-    let request = SigningRoundRequest::round_zero(
-        manifest,
         vec![SigningRoundRequestChild::new(0, alternate)],
     )
     .unwrap();
@@ -2920,6 +2809,143 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     terminal_cancel(terminal).unwrap();
 }
 
+fn assert_decode_boundary_retains_predecessor(
+    fixture: fn() -> (
+        RoundScanBegin,
+        Vec<String>,
+        RoundResponseHandle,
+        RoundTerminalCancelToken,
+    ),
+) {
+    let _guard = crate::lock_process_owner_for_test();
+    let (staged, fragments, response, _) = fixture();
+    let original_metadata = Zeroizing::new(redisplay(&response).unwrap().metadata().to_vec());
+    let (payload, published, retire, terminal, generation, origin) = {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!("live round")
+        };
+        let RoundSession::Staging(staging) = round.as_ref() else {
+            panic!("staged fixture")
+        };
+        (
+            Arc::downgrade(&staging.predecessor.value.response),
+            Arc::downgrade(&accepted.accepted),
+            staging.predecessor.value.request_retire.clone(),
+            staging.predecessor.value.terminal_cancel.clone(),
+            accepted.generation,
+            accepted.origin,
+        )
+    };
+    for fragment in fragments {
+        scan_frame(&staged.scan, &fragment).unwrap();
+    }
+    let hidden = camera_stopped(&staged.scan).unwrap().hidden;
+    let candidate = prepared_candidate(prepare_hidden(&hidden).unwrap());
+    let review_handle = uncommitted_review_handle();
+    let mut violations = Vec::new();
+    if payload.upgrade().is_none() {
+        violations.push("predecessor response destroyed before decode acceptance");
+    }
+    let exact_predecessor = {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        match (&viewing.round.accepted, &owner.state) {
+            (Some(accepted), SessionState::Round(round)) => match round.as_ref() {
+                RoundSession::Staging(staging) => {
+                    published.ptr_eq(&Arc::downgrade(&accepted.accepted))
+                        && payload.ptr_eq(&Arc::downgrade(&staging.predecessor.value.response))
+                        && staging.predecessor.value.request_retire == retire
+                        && staging.predecessor.value.terminal_cancel == terminal
+                        && accepted.generation == generation
+                        && accepted.origin == origin
+                        && accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    };
+    if !exact_predecessor {
+        violations.push("exact predecessor owner or delivery state rotated before commit");
+    }
+    match redisplay(&response) {
+        Ok(snapshot) if snapshot.metadata() == original_metadata.as_slice() => {}
+        _ => violations.push("exact original response cannot redisplay before commit"),
+    }
+    let snapshot = prepared_review(&candidate.candidate).unwrap();
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    if review(&review_handle).is_ok() || approve(&review_handle, binding).is_ok() {
+        violations.push("approval lease issued before native decode commit");
+    }
+    assert!(
+        violations.is_empty(),
+        "decode boundary violations: {violations:?}"
+    );
+}
+
+#[test]
+fn prepared_successor_retains_predecessor_until_decode_commit() {
+    assert_decode_boundary_retains_predecessor(abi_next_request_successor);
+}
+
+#[test]
+fn prepared_replacement_retains_predecessor_until_decode_commit() {
+    assert_decode_boundary_retains_predecessor(abi_next_request_replacement);
+}
+
+#[test]
+fn prepared_initial_review_cannot_approve_before_decode_commit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, scan) = begin_base();
+    feed(&scan.scan, &request);
+    let hidden = camera_stopped(&scan.scan).unwrap().hidden;
+    let candidate = prepared_candidate(prepare_hidden(&hidden).unwrap());
+    let review_handle = uncommitted_review_handle();
+    let snapshot = prepared_review(&candidate.candidate).unwrap();
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    assert!(
+        review(&review_handle).is_err() && approve(&review_handle, binding).is_err(),
+        "approval lease issued before native decode commit"
+    );
+}
+
+fn prepared_candidate(outcome: RoundPreparationOutcome) -> RoundPreparedBegin {
+    match outcome {
+        RoundPreparationOutcome::Prepared(value) => value,
+        RoundPreparationOutcome::Replay(_) => panic!("candidate expected"),
+    }
+}
+
+fn uncommitted_review_handle() -> RoundReviewHandle {
+    let session = OWNER.get().unwrap().lock().unwrap();
+    let SessionState::Round(round) = &session.state else {
+        panic!("round owner");
+    };
+    let value = match round.as_ref() {
+        RoundSession::Active(active) => match &active.phase {
+            ActiveRoundPhase::Preparing(value) => value,
+            _ => panic!("preparing owner"),
+        },
+        RoundSession::Staging(stage) => match &stage.phase {
+            RoundStagePhase::Preparing(value) => value,
+            _ => panic!("preparing stage"),
+        },
+        _ => panic!("preparing owner"),
+    };
+    RoundReviewHandle(value.handle.clone())
+}
+
+#[path = "prepared_tests.rs"]
+mod prepared_tests;
+
+#[path = "producer_proof_tests.rs"]
+mod producer_proof_tests;
+
 pub(crate) fn abi_next_request_successor() -> (
     RoundScanBegin,
     Vec<String>,
@@ -3046,7 +3072,7 @@ fn unknown_round_request_family_is_distinct_from_malformed_known_family() {
 }
 
 #[test]
-fn closed_round_stream_refusal_checks_identity_before_continuation() {
+fn independent_stream_refuses_foreign_network_and_account() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let next = app_fixture_request("base-owned-transparent-two-round", 1);
@@ -3067,18 +3093,13 @@ fn closed_round_stream_refusal_checks_identity_before_continuation() {
             foreign_account,
             VaultNativeStatus::BindingMismatch,
         ),
-        (
-            next.network(),
-            next.account_commitment(),
-            VaultNativeStatus::RoundContinuationUnavailable,
-        ),
     ] {
         let children = next
             .children()
             .iter()
             .map(|child| {
                 SigningRoundRequestChild::new(
-                    child.global_ordinal(),
+                    child.ordinal(),
                     SigningRequest::new(
                         child.request().request_id,
                         network,
@@ -3089,16 +3110,8 @@ fn closed_round_stream_refusal_checks_identity_before_continuation() {
                 )
             })
             .collect();
-        let request = SigningRoundRequest::later(
-            next.operation_id(),
-            network,
-            account,
-            next.manifest_digest(),
-            next.round_index(),
-            next.expected_prefix_digest().unwrap(),
-            children,
-        )
-        .unwrap();
+        let request =
+            SigningRoundRequest::new(next.operation_id(), network, account, children).unwrap();
         let scan = scan_begin(
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -3585,8 +3598,9 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
                 .as_ref()
                 .unwrap()
                 .accepted
-                .prefix
-                .digest(),
+                .binding
+                .request
+                .request_digest,
         )
     };
     let original = redisplay(&response).unwrap().metadata().to_vec();
@@ -3628,8 +3642,9 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
             .as_ref()
             .unwrap()
             .accepted
-            .prefix
-            .digest(),
+            .binding
+            .request
+            .request_digest,
         prefix
     );
 }

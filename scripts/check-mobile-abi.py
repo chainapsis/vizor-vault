@@ -166,6 +166,22 @@ class RoundReviewResult(ctypes.Structure):
                 ("review_binding", ctypes.c_uint8 * 32), ("review_json", Buffer),]
 
 
+class RoundPreparedResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
+                ("candidate", Token), ("request_retire", Token), ("terminal_cancel", Token),
+                ("review_binding", ctypes.c_uint8 * 32), ("review_bytes", ctypes.c_uint32),
+                ("response", RoundResponseHandle)]
+
+
+class RoundCommitResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("state", ctypes.c_uint32),
+                ("review", Token), ("request_retire", Token), ("terminal_cancel", Token)]
+
+
+class RoundAbortResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("retained", ctypes.c_uint32)]
+
+
 class RoundResponseResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", RoundResponseHandle),]
 
@@ -411,6 +427,11 @@ def main():
         "vault_round_scan_frame": ([Token, pointer, ctypes.c_size_t], RoundScanResult),
         "vault_round_camera_stopped": ([Token], RoundHiddenResult),
         "vault_round_acknowledge_hidden": ([Token], RoundHiddenAckResult),
+        "vault_round_prepare_hidden": ([Token], RoundPreparedResult),
+        "vault_round_prepared_review": ([Token], RoundReviewResult),
+        "vault_round_commit_prepared": ([Token, pointer, ctypes.c_size_t], RoundCommitResult),
+        "vault_round_prepared_state": ([Token], RoundCommitResult),
+        "vault_round_abort_prepared": ([Token], RoundAbortResult),
         "vault_round_cancel_intake": ([Token], ctypes.c_uint32),
         "vault_custody_round_review": ([Token], RoundReviewResult),
         "vault_round_approve": ([Token, pointer, ctypes.c_size_t], RoundLeaseResult),
@@ -422,6 +443,13 @@ def main():
     for name, (arguments, result) in round_functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(RoundPreparedResult) == 204
+    assert RoundPreparedResult.review_binding.offset == 104
+    assert RoundPreparedResult.review_bytes.offset == 136
+    assert RoundPreparedResult.response.offset == 140
+    assert ctypes.sizeof(RoundCommitResult) == 104
+    assert RoundCommitResult.review.offset == 8
+    assert ctypes.sizeof(RoundAbortResult) == 8
     for retired in ("vault_native_begin", "vault_native_finish", "vault_spend_scan_begin",
                     "vault_custody_begin_review_scan", "vault_unified_scan_adopt_spend",
                     "vault_custody_pq_receive_address", "vault_pq_transparent_signing_policy_set"):
@@ -475,7 +503,7 @@ def main():
         finally:
             library.vault_mobile_free(response)
 
-    fixture = ROOT / "fixtures/native-vault"
+    fixture = ROOT / "fixtures/hash-domains-v1/native-vault"
     command = {"op": "open", "account": (fixture / "account-export.cbor").read_bytes().hex(),
                "request": (fixture / "request.cbor").read_bytes().hex()}
     assert call({"op": "reset"}) == {"ok": True}
@@ -600,14 +628,23 @@ def main():
         assert take(refused) == (1, b"")
     assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (7, b"")
     fixture_export = (fixture / "account-export.cbor").read_bytes()
-    # Both synced sources use the current O+S+T export for this public seed.
+    # Compare the live export with the independently packaged current account.
     assert hashlib.sha256(fixture_export).hexdigest() == (
-        "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+        "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
     )
     expected_mobile_export = (
-        ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor"
+        args.round_fixtures / "base-ordinary-ironwood/account-export.cbor"
     ).read_bytes()
     assert fixture_export == expected_mobile_export
+    # The public viewing-account source retains its original commitment.
+    retained = (ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()
+    assert hashlib.sha256(retained).hexdigest() == (
+        "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+    )
+    retained_fields, _ = decode_account_export(retained)
+    current_fields, _ = decode_account_export(expected_mobile_export)
+    assert retained_fields[6] != current_fields[6]
+    assert {**retained_fields, 6: current_fields[6]} == current_fields
     export_intent = bytes([0xA5]) * 32
     assert library.vault_custody_export_begin(3, None, 32).status == 1
     for invalid in (b"", bytes(31), bytes(32), bytes(33)):
@@ -971,6 +1008,54 @@ def main():
     assert second.status == 0 and bytes(second.scan.bytes) != bytes(first.scan.bytes)
     assert library.vault_round_cancel_intake(first.scan) == 2
     assert library.vault_round_cancel_intake(second.scan) == 0
+
+    def prepare_round_candidate():
+        scan = library.vault_custody_round_scan_begin()
+        assert scan.status == 0
+        assert feed_round(scan.scan).status == 0
+        stopped = library.vault_round_camera_stopped(scan.scan)
+        assert stopped.status == 0
+        candidate = library.vault_round_prepare_hidden(stopped.hidden)
+        assert candidate.status == 0 and candidate.outcome == 1
+        assert any(candidate.candidate.bytes) and 0 < candidate.review_bytes <= CAP
+        assert not any(candidate.response.display.bytes) and not any(candidate.response.acknowledgement.bytes)
+        copied = library.vault_round_prepared_review(candidate.candidate)
+        try:
+            assert copied.status == 0 and copied.review_json.data
+            assert bytes(copied.review.bytes) == bytes(candidate.candidate.bytes)
+            assert copied.review_json.len == candidate.review_bytes
+            assert bytes(copied.review_binding) == bytes(candidate.review_binding)
+            decoded = json.loads(ctypes.string_at(copied.review_json.data, copied.review_json.len))
+            assert decoded["review_binding"] == bytes(candidate.review_binding).hex()
+        finally:
+            library.vault_mobile_free(copied.review_json)
+        pending = library.vault_round_prepared_state(candidate.candidate)
+        assert (pending.status, pending.state) == (0, 1) and not any(pending.review.bytes)
+        denied = library.vault_round_approve(candidate.candidate, candidate.review_binding, 32)
+        assert denied.status != 0 and not any(denied.lease.bytes)
+        return scan, candidate
+
+    prepared_scan, candidate = prepare_round_candidate()
+    wrong = (ctypes.c_uint8 * 32).from_buffer_copy(candidate.review_binding)
+    wrong[0] ^= 1
+    refused = library.vault_round_commit_prepared(candidate.candidate, wrong, 32)
+    assert refused.status != 0 and refused.state == 0
+    assert not any(refused.review.bytes) and not any(refused.request_retire.bytes) and not any(refused.terminal_cancel.bytes)
+    committed = library.vault_round_commit_prepared(candidate.candidate, candidate.review_binding, 32)
+    duplicate = library.vault_round_commit_prepared(candidate.candidate, candidate.review_binding, 32)
+    queried = library.vault_round_prepared_state(candidate.candidate)
+    assert (committed.status, committed.state) == (0, 2)
+    assert (duplicate.status, duplicate.state) == (0, 2)
+    assert (queried.status, queried.state) == (0, 2)
+    assert bytes(committed) == bytes(duplicate) == bytes(queried)
+    assert library.vault_round_cancel_intake(prepared_scan.scan) == 0
+    retired = library.vault_round_prepared_state(candidate.candidate)
+    assert (retired.status, retired.state) == (0, 3) and not any(retired.review.bytes)
+    prepared_scan, candidate = prepare_round_candidate()
+    aborted = library.vault_round_abort_prepared(candidate.candidate)
+    assert (aborted.status, aborted.retained) == (0, 0)
+    repeated = library.vault_round_abort_prepared(candidate.candidate)
+    assert (repeated.status, repeated.retained) == (0, 0)
 
     def review_round():
         scan = library.vault_custody_round_scan_begin()

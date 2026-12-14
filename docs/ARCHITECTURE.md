@@ -12,7 +12,7 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
 | Flutter | Screen selection, transitions, copy, layout, errors, completion screens and verified review |
 | `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
-| `vault-pq` | Experimental post-quantum transparent review, signing, public keys for the account QR and the key-0 receive address over its own NU8 dependency family; no custody or storage |
+| `vault-pq` | Experimental post-quantum transparent review, signing, public keys for the account QR and the key-0 receive address over the shared Zakura 7.x dependency family; no custody or storage |
 | `vault-store` | Custody, protected storage, key material and secret signing; depends on core and pq |
 | `vault-mobile` | Shared Rust session policy, Auto-lock, Lock/hidden-close executors, privacy permission and context admission; native C/JNI boundary |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
@@ -642,7 +642,8 @@ invalid; zero keeps its consensus no-expiry meaning. NU8 expiry must be at least
 the configured NU8 activation height for the selected network: 4,726,000 on
 Testnet, and the proposed 3,685,000 on Mainnet, pending
 [zcash/zips#1569](https://github.com/zcash/zips/pull/1569). The Mainnet height is
-owned by `NU8_MAINNET_ACTIVATION_HEIGHT` in the patched protocol schedule.
+owned by `vault_core::consensus_parameters::NU8_MAINNET_ACTIVATION_HEIGHT`;
+the selected-network Parameters adapter delegates every other upgrade to Zakura.
 Zero or a height above 499,999,999 is refused as out of range. Scheduling
 ordinary NU8 does not enable PQ/Bonsai on Mainnet; those flows remain
 [Testnet-only](SECURITY.md#experimental-post-quantum-transparent-signing).
@@ -663,7 +664,7 @@ name metadata at key 21 remains deferred.
 ## QR messages
 
 Use the canonical [message schemas](../crates/vault-protocol/PROTOCOL.md#message-schemas)
-and [hash definitions](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
+and [Vault-owned v1 hash domains](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
 Do not redeclare preimages or invent compatibility formats here. Mobile signing
 intake admits `vv-round-request` and `vv-pq-request` on
 [Testnet](SECURITY.md#experimental-post-quantum-transparent-signing);

@@ -18,12 +18,9 @@ use vault_core::spend::{OutputRole, ReviewPool, SpendPolicy, SpendScope, Validat
 use vault_protocol::{
     ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, Message,
     PoolId, ReviewHash, SigningResponse, UrFragmentEncoder,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{
-        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+        SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
         SigningRoundResponseItem,
     },
 };
@@ -461,18 +458,10 @@ fn inspect_unified_fixture(
     let mut nodes = Vec::with_capacity(manifest.nodes.len());
     for node in &manifest.nodes {
         let request_bytes = verify_relative(root, &node.single_request, "single request")?;
-        let message = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::RoundRequest.as_str(),
-            &request_bytes,
-        )
-        .context("decode retained single request")?;
-        ensure!(
-            message.encode()? == request_bytes,
-            "non-canonical single request"
-        );
-        let Message::SigningRoundRequest(round) = message else {
-            anyhow::bail!("retained single request has the wrong message kind")
-        };
+        // Existing public producer PCZT facts are retained independently of
+        // their retired envelope; product decoders never admit that envelope.
+        let round = vault_test_host::round_fixture::retained_public_request(&request_bytes);
+        ensure!(round.children().len() == 1, "retained single member count");
         let request = round.children()[0].request();
         let compact = verify_relative(root, &node.compact, "compact PCZT")?;
         ensure!(
@@ -532,10 +521,14 @@ fn inspect_unified_fixture(
     );
 
     let operation_id = measurement_operation_id(manifest_descriptor, &manifest.fixture);
+    // Scoped to this immutable public operation. Keys compare the complete
+    // constructed request including PCZT bytes, not just a digest. Request
+    // owners erase their PCZTs on drop; responses are never reused.
+    let mut request_geometry = Vec::new();
     let mut partitions = (0..nodes.len())
         .map(|index| (index, index + 1))
         .collect::<Vec<_>>();
-    let singleton = build_candidate(operation_id, &nodes, &edges, &partitions)?;
+    let singleton = build_candidate(operation_id, &nodes, &partitions, &mut request_geometry)?;
     ensure!(
         singleton.iter().all(|geometry| geometry.fit),
         "an indivisible retained child exceeds the measured round limits"
@@ -546,7 +539,7 @@ fn inspect_unified_fixture(
         let mut candidate = partitions.clone();
         candidate[cursor].1 = candidate[cursor + 1].1;
         candidate.remove(cursor + 1);
-        match build_candidate(operation_id, &nodes, &edges, &candidate) {
+        match build_candidate(operation_id, &nodes, &candidate, &mut request_geometry) {
             Ok(geometry) if geometry.iter().all(|round| round.fit) => partitions = candidate,
             Ok(geometry) => {
                 let reasons = geometry
@@ -570,13 +563,11 @@ fn inspect_unified_fixture(
             }
         }
     }
-    let geometry = build_candidate(operation_id, &nodes, &edges, &partitions)?;
+    let geometry = build_candidate(operation_id, &nodes, &partitions, &mut request_geometry)?;
     ensure!(
         geometry.iter().all(|round| round.fit),
         "final candidate does not fit"
     );
-    let manifest_wire = build_logical_manifest(operation_id, &nodes, &edges, &partitions)?;
-    let manifest_bytes = manifest_wire.encode()?;
     let round_reports = partitions
         .iter()
         .zip(&geometry)
@@ -619,12 +610,7 @@ fn inspect_unified_fixture(
         "nodeCount": nodes.len(),
         "verifiedForwardEdgeCount": edges.len(),
         "expectedForwardEdgeCount": expected_edges,
-        "logicalManifest": {
-            "canonicalBytes": manifest_bytes.len(),
-            "canonicalSha256": sha256_hex(&manifest_bytes),
-            "digest": hex::encode(manifest_wire.digest().as_bytes()),
-            "roundCount": partitions.len(),
-        },
+        "independentRequests": { "requestCount": partitions.len(), "crossRequestAuthority": false },
         "rejectedAdjacentMergeCount": rejected_merges.len(),
         "rejectedAdjacentMerges": rejected_merges,
         "rounds": round_reports,
@@ -708,105 +694,61 @@ fn derive_edges(nodes: &[UnifiedNode]) -> Result<Vec<MeasuredEdge>> {
     Ok(edges)
 }
 
+type RequestGeometryCache = Vec<(SigningRoundRequest, (usize, usize))>;
+
 fn build_candidate(
     operation_id: LogicalOperationId,
     nodes: &[UnifiedNode],
-    edges: &[MeasuredEdge],
     partitions: &[(usize, usize)],
+    request_geometry: &mut RequestGeometryCache,
 ) -> Result<Vec<RoundGeometry>> {
-    let manifest = build_logical_manifest(operation_id, nodes, edges, partitions)?;
     partitions
         .iter()
         .enumerate()
-        .map(|(round_index, (start, end))| {
-            measure_round(&manifest, nodes, round_index, *start, *end)
+        .map(|(index, (start, end))| {
+            measure_round(operation_id, nodes, index, *start, *end, request_geometry)
         })
         .collect()
 }
 
-fn build_logical_manifest(
-    operation_id: LogicalOperationId,
-    nodes: &[UnifiedNode],
-    edges: &[MeasuredEdge],
-    partitions: &[(usize, usize)],
-) -> Result<LogicalSigningManifest> {
-    let first = nodes.first().context("empty logical operation")?;
-    let children = nodes
-        .iter()
-        .enumerate()
-        .map(|(ordinal, node)| {
-            LogicalManifestChild::new(
-                ordinal as u32,
-                node.request.request_id,
-                node.request.request_digest,
-            )
-        })
-        .collect();
-    let rounds = partitions
-        .iter()
-        .enumerate()
-        .map(|(index, (start, end))| {
-            LogicalManifestRound::new(index as u32, *start as u32, *end as u32)
-        })
-        .collect();
-    let edges = edges
-        .iter()
-        .map(|edge| {
-            LogicalManifestEdge::new(
-                edge.parent_ordinal,
-                edge.pool,
-                edge.parent_output_index,
-                edge.child_ordinal,
-                edge.pool,
-                edge.child_input_index,
-            )
-        })
-        .collect();
-    LogicalSigningManifest::new(
-        operation_id,
-        first.request.network,
-        first.request.account_commitment,
-        children,
-        rounds,
-        edges,
-    )
-    .context("construct logical manifest")
-}
-
 fn measure_round(
-    manifest: &LogicalSigningManifest,
+    operation_id: LogicalOperationId,
     nodes: &[UnifiedNode],
     round_index: usize,
     start: usize,
     end: usize,
+    request_geometry: &mut RequestGeometryCache,
 ) -> Result<RoundGeometry> {
-    let children = nodes[start..end]
-        .iter()
-        .enumerate()
-        .map(|(offset, node)| {
-            SigningRoundRequestChild::new((start + offset) as u32, node.request.clone())
-        })
-        .collect();
-    let prefix = placeholder_prefix_digest(manifest, round_index);
-    let request = if round_index == 0 {
-        SigningRoundRequest::round_zero(manifest.clone(), children)
-    } else {
-        SigningRoundRequest::later(
-            manifest.operation_id(),
-            manifest.network(),
-            manifest.account_commitment(),
-            manifest.digest(),
-            round_index as u32,
-            prefix,
-            children,
-        )
-    }
-    .context("construct signing round request")?;
-    request
-        .validate_against_manifest(manifest)
-        .context("validate round against manifest")?;
+    let first = nodes.get(start).context("empty independent request")?;
+    let mut hash = Sha256::new();
+    hash.update(b"measurement-only-independent-id-v1\0");
+    hash.update(operation_id.as_bytes());
+    hash.update((start as u64).to_be_bytes());
+    hash.update((end as u64).to_be_bytes());
+    let request = SigningRoundRequest::new(
+        LogicalOperationId::new(hash.finalize().into()),
+        first.request.network,
+        first.request.account_commitment,
+        nodes[start..end]
+            .iter()
+            .enumerate()
+            .map(|(ordinal, node)| {
+                SigningRoundRequestChild::new(ordinal as u32, node.request.clone())
+            })
+            .collect(),
+    )
+    .context("construct independent signing request")?;
     let request_bytes = request.encode()?;
-    let request_transport = round_request_transport(&request)?;
+    let request_transport = if let Some((_, geometry)) = request_geometry
+        .iter()
+        .find(|(current, _)| current == &request)
+    {
+        *geometry
+    } else {
+        let geometry = round_request_transport(&request)?;
+        request_geometry.push((request.clone(), geometry));
+        geometry
+    };
 
     let mut response_items = Vec::with_capacity(end - start);
     for node in &nodes[start..end] {
@@ -833,14 +775,13 @@ fn measure_round(
     }
     let response = SigningRoundResponse::new(
         &request,
-        placeholder_review_hash(manifest, round_index),
-        prefix,
+        placeholder_review_hash(&request, round_index),
         response_items,
     )?;
     let response_bytes = response.encode()?;
     let response_transport = round_response_transport(&response)?;
 
-    let policy = SpendPolicy::provisional(manifest.network());
+    let policy = SpendPolicy::provisional(request.network());
     let pczt_bytes = nodes[start..end]
         .iter()
         .map(|node| node.request.pczt().len())
@@ -923,8 +864,6 @@ fn classify_candidate_error(error: &anyhow::Error) -> &'static str {
         "ur-transport-bound"
     } else if message.contains("Envelope") || message.contains("envelope") {
         "envelope-bytes"
-    } else if message.contains("manifest") {
-        "manifest-binding-or-size"
     } else {
         "typed-codec-bound"
     }
@@ -956,35 +895,12 @@ fn measure_typed_encoder(mut encoder: UrFragmentEncoder) -> Result<(usize, usize
     Ok((count, maximum_modules))
 }
 
-fn placeholder_prefix_digest(
-    manifest: &LogicalSigningManifest,
-    round_index: usize,
-) -> AcceptedPrefixDigest {
-    AcceptedPrefixDigest::new(tagged_placeholder(
-        b"measurement-only-prefix-placeholder-v1\0",
-        manifest,
-        round_index,
-    ))
-}
-
-fn placeholder_review_hash(manifest: &LogicalSigningManifest, round_index: usize) -> ReviewHash {
-    ReviewHash::new(tagged_placeholder(
-        b"measurement-only-review-placeholder-v1\0",
-        manifest,
-        round_index,
-    ))
-}
-
-fn tagged_placeholder(
-    domain: &[u8],
-    manifest: &LogicalSigningManifest,
-    round_index: usize,
-) -> [u8; 32] {
+fn placeholder_review_hash(request: &SigningRoundRequest, index: usize) -> ReviewHash {
     let mut hash = Sha256::new();
-    hash.update(domain);
-    hash.update(manifest.digest().as_bytes());
-    hash.update((round_index as u64).to_be_bytes());
-    hash.finalize().into()
+    hash.update(b"measurement-only-review-placeholder-v1\0");
+    hash.update(request.round_digest().as_bytes());
+    hash.update((index as u64).to_be_bytes());
+    ReviewHash::new(hash.finalize().into())
 }
 
 fn measurement_operation_id(manifest: &FileDescriptor, fixture: &str) -> LogicalOperationId {
@@ -1106,8 +1022,7 @@ fn inspect_root(root: &Path) -> Result<Value> {
         },
         "fixtures": fixtures,
         "futureD10": {
-            "manifestBytes": "not_implemented",
-            "prefixBytes": "not_implemented",
+            "aggregateReviewBytes": "not_measured",
             "aggregateEnvelopeBytes": "not_implemented",
             "roundEnvelopeBytes": "not_implemented",
             "cumulativeMemoryBytes": "not_implemented",
@@ -1133,22 +1048,14 @@ fn inspect_node(root: &Path, node: &Node) -> Result<Value> {
         "original/compact/resolved action counts differ"
     );
 
-    let message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::RoundRequest.as_str(),
-        &request_bytes,
-    )
-    .context("decode retained single request")?;
-    let Message::SigningRoundRequest(round) = &message else {
-        anyhow::bail!("retained single request has the wrong message kind")
-    };
+    let round = vault_test_host::round_fixture::retained_public_request(&request_bytes);
+    ensure!(round.children().len() == 1, "retained single member count");
+    let message = Message::SigningRoundRequest(Box::new(round.clone()));
+    let current_request_bytes = message.encode()?;
     let request = round.children()[0].request();
     ensure!(
         request.pczt() == compact_bytes,
         "single request PCZT differs from compact view"
-    );
-    ensure!(
-        message.encode()? == request_bytes,
-        "single request is not canonical"
     );
     let native_required =
         unique_signature_locations(&node.single_review_diagnostic.required_signatures)?;
@@ -1179,8 +1086,9 @@ fn inspect_node(root: &Path, node: &Node) -> Result<Value> {
             "rawResolvedEqualsNativeRequired": resolved_unsigned == native_required,
         },
         "singleRequestTransport": {
-            "canonicalBytes": request_bytes.len(),
-            "canonicalSha256": sha256_hex(&request_bytes),
+            "requestEncoding": "independent",
+            "canonicalBytes": current_request_bytes.len(),
+            "canonicalSha256": sha256_hex(&current_request_bytes),
             "companion200BytePrimaryCycle": transport_report(
                 &message,
                 COMPANION_FRAGMENT_DATA_BYTES,
@@ -1445,8 +1353,13 @@ mod tests {
         let request = Path::new(env!("CARGO_MANIFEST_DIR")).join(
             "../../fixtures/approved-schedule-producer/direct-canonical/nodes/000/single-request.cbor",
         );
+        let bytes = fs::read(request).unwrap();
+        let independent = vault_test_host::round_fixture::retained_public_request(&bytes);
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("request.cbor");
+        fs::write(&path, independent.encode().unwrap()).unwrap();
         let report =
-            inspect_request_file(&request, vault_protocol::UrMessageType::RoundRequest).unwrap();
+            inspect_request_file(&path, vault_protocol::UrMessageType::RoundRequest).unwrap();
         assert_eq!(
             report["schema"],
             "vault.existing-request-resource-measurement.v1"
@@ -1556,7 +1469,7 @@ mod tests {
             .find(|fixture| fixture["fixture"] == "multi-stage")
             .unwrap();
         assert!(
-            multi_stage["logicalManifest"]["roundCount"]
+            multi_stage["independentRequests"]["requestCount"]
                 .as_u64()
                 .unwrap()
                 > 1

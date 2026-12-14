@@ -1,3 +1,4 @@
+use crate::current_account;
 use std::{fs, path::PathBuf};
 
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
@@ -12,9 +13,7 @@ use vault_core::{
 };
 use vault_protocol::{
     Message, NetworkId, UrMessageType,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 
@@ -91,9 +90,11 @@ pub fn account(network: NetworkId) -> SigningAccountContext {
         NetworkId::Testnet => root().join("testnet"),
     };
     let pairing = fs::read(root.join("account-export.cbor")).unwrap();
-    let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &pairing).unwrap()
-    else {
+    let Message::AccountExport(export) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        &current_account::encoded(&pairing),
+    )
+    .unwrap() else {
         panic!("synthetic Mainnet account export");
     };
     SigningAccountContext::from_account_export(&export).unwrap()
@@ -127,19 +128,11 @@ pub fn request(fixture: &Fixture) -> SigningRequest {
 
 pub fn round(fixture: &Fixture) -> SigningRoundRequest {
     let request = request(fixture);
-    let manifest = LogicalSigningManifest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new(Sha256::digest(fixture.original.as_slice()).into()),
         request.network,
         request.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            request.request_id,
-            request.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, request)],
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, request)])
-        .unwrap()
+    .unwrap()
 }

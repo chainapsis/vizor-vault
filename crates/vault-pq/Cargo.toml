@@ -6,10 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# Post-quantum transparent signing needs the NU8 crate family. It stays inside
-# this crate: the 5.4.0 family used by ordinary signing does not change, and no
-# type below may appear in another crate's public interface. The zakura-core/common
-# revision is the one the workspace patches in; a different one would not unify.
+# The workspace pins the same Zakura family for ordinary and PQ signing.
 [dependencies]
 # The account's Orchard viewing key, which opens Ironwood notes. zakura-core/common; MIT OR Apache-2.0.
 orchard = { package = "zakura-orchard", version = "=7.0.0-alpha.8", default-features = false, features = ["backend-halo2", "wallet"] }

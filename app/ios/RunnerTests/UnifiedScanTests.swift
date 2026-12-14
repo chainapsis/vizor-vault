@@ -1080,6 +1080,38 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(results[3]["detectedNetwork"] as? String, "testnet")
   }
 
+  func testTransparentOnlyUnifiedAddressPacketsPreserveSupportAndNetworkChecks() throws {
+    try Array("tutest1synthetic".utf8).withUnsafeBufferPointer { candidate in
+      for mask in [UInt32(2), 8] {
+        for network in [UInt32(1), 2] {
+          XCTAssertNotNil(IOSAddressClassification.accept(
+            status: 0, category: 1, detectedNetwork: network, addressKind: 1, receiverMask: mask))
+          let wrong = network != 2
+          var result = VaultAddressVerificationResult()
+          result.address_kind = 1
+          result.active_network = 2
+          result.detected_network = network
+          result.receiver_mask = mask
+          result.verdict = wrong ? 9 : (mask == 2 ? 1 : 8)
+          result.unsupported_mask = mask & 8
+          result.transparent_state = mask == 8 ? 0 : (wrong ? 5 : 1)
+          result.search_limit = mask == 2 && !wrong ? 256 : 0
+          result.address_len = UInt32(candidate.count)
+          withUnsafeMutableBytes(of: &result.original_address) { $0.copyBytes(from: candidate) }
+          try IOSAddressVerificationResult.accept(
+            &result, expected: candidate, expectedNetwork: 2).get().close()
+          result.verdict = wrong || mask == 8 ? 1 : 8
+          XCTAssertThrowsError(try IOSAddressVerificationResult.accept(
+            &result, expected: candidate, expectedNetwork: 2).get())
+        }
+      }
+    }
+    for mask in [UInt32(0), 10, 11, 32] {
+      XCTAssertNil(IOSAddressClassification.accept(
+        status: 0, category: 1, detectedNetwork: 2, addressKind: 1, receiverMask: mask))
+    }
+  }
+
   func testClassifierCategoryMustMatchCandidateLength() throws {
     let short = Rig(begin: begin())
     let shortResponse = try short.coordinator.start(id: id, purpose: .any).get()

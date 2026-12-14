@@ -9,32 +9,20 @@
 use std::{collections::BTreeMap, convert::Infallible};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
-use pq_keys::{
-    PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
-};
-use pq_orchard::{
+use orchard::{
     Address, Anchor, Note, Proof,
     keys::{Diversifier, FullViewingKey, SpendingKey},
     note::{NoteVersion, RandomSeed, Rho},
     tree::{MerkleHashOrchard, MerklePath},
     value::NoteValue,
 };
-use pq_pczt::v3::Pczt;
-use pq_primitives::transaction::{
-    Authorized, Transaction, TransactionData, TxVersion,
-    builder::{BuildConfig, Builder, BundlePadding, PcztParts},
-    fees::zip317::FeeRule,
-    pq::pczt::KeyOrigin,
-    v7::{PqTxOut, pq_outpoint},
+use pczt::v3::Pczt;
+use pq_keys::{
+    PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
 };
-use pq_protocol::{
-    consensus::{
-        BlockHeight, BranchId, MainNetwork, NetworkType, NetworkUpgrade, Parameters, TestNetwork,
-    },
-    memo::MemoBytes,
-    value::Zatoshis,
-};
-use pq_transparent::{
+use secp256k1::{PublicKey, SecretKey, ecdsa};
+use secrecy::{ExposeSecret as _, SecretVec};
+use transparent::{
     address::{Script, TransparentAddress},
     bundle::{self, OutPoint, TxIn, TxOut},
     keys::{AccountPrivKey, NonHardenedChildIndex, TransparentKeyScope},
@@ -42,8 +30,20 @@ use pq_transparent::{
     pq::{ParameterSet, single_key},
     sighash::SIGHASH_ALL,
 };
-use secp256k1::{PublicKey, SecretKey, ecdsa};
-use secrecy::{ExposeSecret as _, SecretVec};
+use zcash_primitives::transaction::{
+    Authorized, Transaction, TransactionData, TxVersion,
+    builder::{BuildConfig, Builder, BundlePadding, PcztParts},
+    fees::zip317::FeeRule,
+    pq::pczt::KeyOrigin,
+    v7::{PqTxOut, pq_outpoint},
+};
+use zcash_protocol::{
+    consensus::{
+        BlockHeight, BranchId, MainNetwork, NetworkType, NetworkUpgrade, Parameters, TestNetwork,
+    },
+    memo::MemoBytes,
+    value::Zatoshis,
+};
 use zip32::{AccountId, Scope, fingerprint::SeedFingerprint};
 
 /// Where this wallet assumes NU8. Any height after NU7 works.
@@ -481,11 +481,11 @@ impl PqWallet {
     pub fn build_with_fee(&self, payment: &Payment, fee: u64) -> Result<Unsigned> {
         self.build_with_rule(
             payment,
-            &pq_primitives::transaction::fees::fixed::FeeRule::non_standard(zatoshis(fee)?),
+            &zcash_primitives::transaction::fees::fixed::FeeRule::non_standard(zatoshis(fee)?),
         )
     }
 
-    fn build_with_rule<FR: pq_primitives::transaction::fees::FeeRule>(
+    fn build_with_rule<FR: zcash_primitives::transaction::fees::FeeRule>(
         &self,
         payment: &Payment,
         rule: &FR,
@@ -923,7 +923,7 @@ impl Unsigned {
     fn finish(
         &self,
         sign: impl FnMut(
-            &pq_primitives::transaction::builder::PqSigningRequest,
+            &zcash_primitives::transaction::builder::PqSigningRequest,
         ) -> Result<Option<Vec<u8>>, &'static str>,
     ) -> Result<Vec<u8>> {
         let funding = self

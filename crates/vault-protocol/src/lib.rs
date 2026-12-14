@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod hash_domains;
 pub mod logical_manifest;
 mod map_cbor;
 mod map_codec;
@@ -130,8 +131,6 @@ pub const MAX_UFVK_BYTES: usize = 1024;
 pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
 
-const ACCOUNT_DOMAIN: &[u8] = b"zcash-offline-signer/account/v1";
-const REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/request/v1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum NetworkId {
@@ -606,7 +605,7 @@ impl Message {
                     return Err(Error::AccountCommitmentMismatch);
                 }
             }
-            Self::SigningRoundRequest(r) => r.validate_against_embedded_manifest()?,
+            Self::SigningRoundRequest(r) => drop(r.encode_sensitive()?),
             Self::SigningRoundResponse(r) => signing_round::validate_response_shape(r)?,
         }
         Ok(())
@@ -648,7 +647,10 @@ pub fn compute_account_commitment(
         .into_writer()
         .finish()
         .map_err(|_| Error::CborEncode)?;
-    Ok(AccountCommitment(domain_hash(ACCOUNT_DOMAIN, &preimage)))
+    Ok(AccountCommitment(domain_hash(
+        hash_domains::ACCOUNT,
+        &preimage,
+    )))
 }
 
 fn encode_account_commitment_preimage<W: minicbor::encode::Write>(
@@ -690,13 +692,12 @@ pub fn compute_request_digest(
         .map_err(|_| Error::CborEncode)?
         .bytes(exact_pczt)
         .map_err(|_| Error::CborEncode)?;
-    Ok(RequestDigest(domain_hash(REQUEST_DOMAIN, &preimage)))
+    Ok(RequestDigest(domain_hash(hash_domains::REQUEST, &preimage)))
 }
 
 fn domain_hash(domain: &[u8], canonical_cbor: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(domain);
-    hasher.update([0]);
     hasher.update(canonical_cbor);
     hasher.finalize().into()
 }
@@ -1817,7 +1818,6 @@ fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidIndependentSpendBundle(&'static str),
-    InvalidLogicalManifest(&'static str),
     InvalidSigningRound(&'static str),
     InvalidTransparentOperation(&'static str),
     InvalidAccountIndex(u32),
@@ -2217,3 +2217,6 @@ mod boundary_tests {
         assert!(reassembler.inner.seen.is_empty());
     }
 }
+
+#[cfg(test)]
+mod qr_boundary_vectors;

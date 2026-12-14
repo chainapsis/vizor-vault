@@ -9,12 +9,15 @@ use vault_protocol::{AccountExport, Message, NetworkId, UrFragmentEncoder, UrMes
 use vault_store::native_vault::{VaultDraft, VaultMaterial};
 
 const REQUEST: &[u8] = include_bytes!(
-    "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+    "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
 );
-const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
-const CURRENT_ACCOUNT: &[u8] =
-    include_bytes!("../../../fixtures/sapling-viewing-account/testnet-account.cbor");
-const VAULT_REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
+const ACCOUNT: &[u8] =
+    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor");
+const CURRENT_ACCOUNT: &[u8] = include_bytes!(
+    "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+);
+const VAULT_REQUEST: &[u8] =
+    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.cbor");
 const ACCOUNT_FRAGMENT_DATA_BYTES: usize = 400;
 const ACCOUNT_PRIMARY_FRAME_COUNT: usize = 2;
 const ACCOUNT_FRAME_INTERVAL_MS: usize = 500;
@@ -39,7 +42,7 @@ pub fn write_signing_round_fixture(destination: &Path) -> Result<()> {
     write_message(
         destination,
         include_bytes!(
-            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+            "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
         ),
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
         UrMessageType::RoundRequest,
@@ -112,13 +115,13 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
         (
             "native-vault",
             "fixtures/native-vault/account-export.cbor",
-            ACCOUNT,
+            include_bytes!("../../../fixtures/native-vault/account-export.cbor").as_slice(),
         ),
     ] {
         let bytes = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
             fs::read(Path::new(&root).join(relative))?
         } else {
-            frozen.to_vec()
+            crate::current_account::encoded(frozen)
         };
         let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?;
         let Message::AccountExport(account) = &message else {
@@ -968,7 +971,7 @@ mod tests {
         assert_eq!(
             complete.unwrap().encode().unwrap(),
             include_bytes!(
-                "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+                "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
             )
         );
     }
@@ -981,7 +984,7 @@ mod tests {
         let actual = fs::read(&path).unwrap();
         assert_eq!(
             actual,
-            include_bytes!("../../../fixtures/companion-account/vectors.json")
+            include_bytes!("../../../fixtures/hash-domains-v1/companion-account/vectors.json")
         );
         let document: serde_json::Value = serde_json::from_slice(&actual).unwrap();
         assert_eq!(document["synthetic"], true);
@@ -989,7 +992,7 @@ mod tests {
         assert_eq!(cases.len(), 2);
         for (case, original) in cases.iter().zip([
             include_bytes!(
-                "../../../fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+                "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
             )
             .as_slice(),
             ACCOUNT,
@@ -1273,10 +1276,22 @@ mod tests {
             )
             .unwrap();
             let expected_primary_frames = match case.input_count() {
-                3 => 23,
-                17 => 106,
+                // Independent framing adds 152 bytes to the pinned single PCZT.
+                3 => 22,
+                17 => 105,
                 count => panic!("unexpected Immediate input count: {count}"),
             };
+            let expected_bytes = match case {
+                NativeImmediateCase::MainnetThree => 4_349,
+                NativeImmediateCase::TestnetThree => 4_348,
+                NativeImmediateCase::MainnetSeventeen => 20_827,
+                NativeImmediateCase::TestnetSeventeen => 20_826,
+            };
+            assert_eq!(case.request_bytes().len(), expected_bytes);
+            assert_eq!(
+                expected_bytes.div_ceil(IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES),
+                expected_primary_frames
+            );
             assert_eq!(
                 request_frames["maxFragmentDataBytes"],
                 IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES
@@ -1484,7 +1499,8 @@ mod tests {
 
     #[test]
     fn response_frames_require_exact_canonical_complete_response() {
-        let original = include_bytes!("../../../fixtures/native-vault/response.cbor");
+        let original =
+            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/response.cbor");
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");
         write_response_fixture(directory.path(), original).unwrap();
@@ -1493,11 +1509,14 @@ mod tests {
             verify_response_frames(
                 &path,
                 include_bytes!(
-                    "../../../fixtures/native-producer-roundtrip/testnet-ordinary/response.cbor"
+                    "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/response.cbor"
                 )
             )
             .is_err()
         );
+        assert!(verify_response_frames(&path, include_bytes!(
+            "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor"
+        )).is_err());
         assert!(verify_response_frames(&path, ACCOUNT).is_err());
         assert!(write_response_fixture(directory.path(), ACCOUNT).is_err());
         assert!(write_response_fixture(directory.path(), &vec![0; 1537]).is_err());

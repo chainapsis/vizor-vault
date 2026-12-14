@@ -20,9 +20,16 @@ pub mod signing_round_capacity_fixture;
 #[cfg(any(test, feature = "test-authorization"))]
 pub mod synthetic_account;
 
+#[cfg(test)]
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[cfg(test)]
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
+
 #[cfg(test)]
 #[path = "../../test-support/wire_binding_vectors.rs"]
 mod wire_binding_vectors;
@@ -31,15 +38,8 @@ mod wire_binding_vectors;
 pub(crate) use derivation::derive_matching_spending_key;
 pub(crate) use derivation::{derive_sapling_dfvk, derive_spending_key};
 use orchard::keys::FullViewingKey;
+use vault_core::consensus_parameters::network_parameters as network_params;
 use vault_core::{AccountContext, NetworkId};
-use zcash_protocol::consensus::Network;
-
-fn network_params(network: NetworkId) -> Network {
-    match network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    }
-}
 
 fn coin_type(network: NetworkId) -> u32 {
     match network {

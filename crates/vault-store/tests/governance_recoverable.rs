@@ -1,3 +1,7 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 use std::{fs, path::Path};
 
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
@@ -24,7 +28,7 @@ mod recoverable;
 mod support;
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
+    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap()
 }
 
 /// Restores the canonical Mainnet record and derives `network` from it, as the app does.
@@ -68,18 +72,16 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
     for (f, old) in recoverable::FIXTURES.iter().zip(&fixtures::FIXTURES) {
         let material = restore(f);
         let export = material.account_export().unwrap();
-        let Message::AccountExport(frozen_expected) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), f.pairing).unwrap()
+        let current = current_account::encoded(f.pairing);
+        let Message::AccountExport(captured) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &current).unwrap()
         else {
-            panic!("frozen recoverable account export")
+            panic!("current recoverable account export")
         };
-        assert_eq!(
-            Message::AccountExport(frozen_expected).encode().unwrap(),
-            f.pairing
-        );
+        assert_eq!(Message::AccountExport(captured).encode().unwrap(), current);
         let current_expected = fixtures::account(f).account_export().clone();
         assert_eq!(export, current_expected);
-        assert_eq!(Message::AccountExport(export).encode().unwrap(), f.pairing);
+        assert_eq!(Message::AccountExport(export).encode().unwrap(), current);
         assert_ne!(f.pairing, old.pairing);
     }
 }
@@ -95,7 +97,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
         let request = recoverable::request(f);
         let policy = SpendPolicy::provisional(request.network());
         let prepared = identity
-            .prepare_signing_round_zero(policy, request.clone(), limits())
+            .prepare_signing_request(policy, request.clone(), limits())
             .unwrap();
         assert_eq!(
             prepared.review().purpose(),
@@ -115,8 +117,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
             .finish_signing_round_authorized(operation, &lease, &identity)
             .unwrap();
         let verified =
-            rounds::prepare_round_zero(identity.signing_account(), policy, request, limits())
-                .unwrap();
+            rounds::prepare_request(identity.signing_account(), policy, request, limits()).unwrap();
         verified
             .verify_response(completed.canonical_response())
             .unwrap();
@@ -162,7 +163,7 @@ fn restored_voting_rejects_another_custody_identity_or_lease_without_a_response(
         let policy = SpendPolicy::provisional(request.network());
         for wrong_material in [false, true] {
             let prepared = identity
-                .prepare_signing_round_zero(policy, request.clone(), limits())
+                .prepare_signing_request(policy, request.clone(), limits())
                 .unwrap();
             let binding = prepared.review().binding();
             let operation = prepared.approve(binding).unwrap();

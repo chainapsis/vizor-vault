@@ -85,7 +85,7 @@ fn single_account_producers_match_the_receiver_data_limit() {
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/account-export")
+        .join("../../fixtures/hash-domains-v1/account-export")
         .join(format!("{name}.hex"));
     let text = fs::read_to_string(path).unwrap();
     let text = text.trim();

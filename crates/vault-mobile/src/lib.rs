@@ -8,6 +8,13 @@ compile_error!("native-test-isolation is restricted to the iOS Simulator test ho
 
 mod address_api;
 mod branch_admission;
+#[cfg(test)]
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[cfg(test)]
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+
 mod display;
 mod experimental_policy;
 mod export_api;
@@ -46,15 +53,18 @@ pub use phrase_api::{
 };
 pub use pq_transparent_api::vault_custody_pq_account_qr;
 pub use round_abi::{
-    VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
-    VaultRoundHiddenAcknowledgeResult, VaultRoundHiddenResult, VaultRoundLeaseResult,
+    VaultRoundAbortResult, VaultRoundCommitResult, VaultRoundDeliveryResult,
+    VaultRoundDisplayResult, VaultRoundFrameResult, VaultRoundHiddenAcknowledgeResult,
+    VaultRoundHiddenResult, VaultRoundLeaseResult, VaultRoundPreparedResult,
     VaultRoundResponseHandle, VaultRoundResponseResult, VaultRoundReviewResult,
     VaultRoundScanResult, VaultRoundScanStatusResult, vault_custody_round_finish,
-    vault_custody_round_review, vault_custody_round_scan_begin, vault_round_acknowledge_hidden,
-    vault_round_approve, vault_round_camera_stopped, vault_round_cancel_intake,
-    vault_round_conceal_request, vault_round_mark_delivery_lost, vault_round_redisplay,
-    vault_round_response_frame, vault_round_rollback, vault_round_scan_frame,
-    vault_round_scan_status, vault_round_terminal_cancel, vault_unified_scan_adopt_round,
+    vault_custody_round_review, vault_custody_round_scan_begin, vault_round_abort_prepared,
+    vault_round_acknowledge_hidden, vault_round_approve, vault_round_camera_stopped,
+    vault_round_cancel_intake, vault_round_commit_prepared, vault_round_conceal_request,
+    vault_round_mark_delivery_lost, vault_round_prepare_hidden, vault_round_prepared_review,
+    vault_round_prepared_state, vault_round_redisplay, vault_round_response_frame,
+    vault_round_rollback, vault_round_scan_frame, vault_round_scan_status,
+    vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
 pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_begin};
 pub use vault_api::{

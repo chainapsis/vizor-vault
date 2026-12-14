@@ -1843,8 +1843,7 @@ fn sum_outputs(outputs: &[SpendOutput], pool: ReviewPool) -> Result<u64, SpendEr
 fn hash_review(review: &SpendReview) -> Result<[u8; 32], SpendError> {
     let encoded = encode_review_cbor(review)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"zcash-offline-signer/spend-review/v3");
-    hasher.update([0]);
+    hasher.update(vault_protocol::hash_domains::SPEND_REVIEW);
     hasher.update(encoded);
     Ok(hasher.finalize().into())
 }
@@ -2258,13 +2257,19 @@ mod tests {
         let orchard: [u8; 43] = receiver.try_into().unwrap();
         let mut within = None;
         for unknown_bytes in 0..MAX_REVIEW_ADDRESS_BYTES {
-            let address = Address::try_from_items(vec![
-                Receiver::Orchard(orchard),
-                Receiver::Unknown {
-                    typecode: 16,
-                    data: vec![0x42; unknown_bytes],
-                },
-            ])
+            let address = Address::try_from_items(
+                zcash_address::unified::Revision::R0,
+                vec![
+                    Receiver::Orchard(orchard),
+                    Receiver::Unknown {
+                        typecode: 16,
+                        data: vec![0x42; unknown_bytes],
+                    },
+                ]
+                .into_iter()
+                .map(zcash_address::unified::Uitem::Data)
+                .collect(),
+            )
             .unwrap()
             .encode(&network_params(network).network_type());
             if address.len() <= MAX_REVIEW_ADDRESS_BYTES {
@@ -2350,6 +2355,22 @@ mod tests {
             "spend-review-hash",
             review.review_hash().as_bytes(),
         );
+        let frozen = include_bytes!("../../../fixtures/wire-binding-vectors/spend-review-cbor.bin");
+        assert_eq!(
+            Sha256::digest(frozen).as_slice(),
+            include_bytes!("../../../fixtures/wire-binding-vectors/spend-review-cbor-sha256.bin")
+        );
+        let domain = vault_protocol::hash_domains::SPEND_REVIEW;
+        assert_eq!(domain.last(), Some(&0));
+        assert_eq!(domain.iter().filter(|&&b| b == 0).count(), 1);
+        assert_eq!(
+            Sha256::new()
+                .chain_update(domain)
+                .chain_update(&encoded)
+                .finalize()
+                .as_slice(),
+            review.review_hash().as_bytes()
+        );
         let mut enriched = review.review().clone();
         let input = enriched
             .inputs
@@ -2370,6 +2391,14 @@ mod tests {
         assert_ne!(refund, one_time);
         enriched.inputs[input].address_source = AddressSource::Standard;
         assert_eq!(encode_review_cbor(&enriched).unwrap(), encoded);
+
+        let mut flag_only = review.review().clone();
+        flag_only.change_index_unusual = !flag_only.change_index_unusual;
+        assert_eq!(encode_review_cbor(&flag_only).unwrap(), encoded);
+        assert_eq!(
+            hash_review(&flag_only).unwrap(),
+            *review.review_hash().as_bytes()
+        );
 
         let mut display_only = review.review().clone();
         let mut zero_output = display_only.outputs[0].clone();

@@ -1,6 +1,11 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
+use vault_core::consensus_parameters::NU8_MAINNET_ACTIVATION_HEIGHT;
 use vault_core::{
     RequestId, SigningRequest, SupportedConsensusBranch,
     governance::{
@@ -142,12 +147,18 @@ fn delegation_with_payment(fixture: &fixture_support::Fixture, dummy: bool) -> V
     let parsed = Pczt::parse(fixture.pczts[1]).unwrap();
     let output = parsed.ironwood().actions()[0].output().recipient().unwrap();
     let network = account(fixture).account_export().network;
-    let address = Address::try_from_items(vec![Receiver::Orchard(output)])
-        .unwrap()
-        .encode(&match network {
-            vault_core::NetworkId::Mainnet => NetworkType::Main,
-            vault_core::NetworkId::Testnet => NetworkType::Test,
-        });
+    let address = Address::try_from_items(
+        zcash_address::unified::Revision::R0,
+        vec![Receiver::Orchard(output)]
+            .into_iter()
+            .map(zcash_address::unified::Uitem::Data)
+            .collect(),
+    )
+    .unwrap()
+    .encode(&match network {
+        vault_core::NetworkId::Mainnet => NetworkType::Main,
+        vault_core::NetworkId::Testnet => NetworkType::Test,
+    });
     action["cv_net"] = Value::Null;
     action["output"]["cmx"] = Value::Null;
     action["output"]["value"] = serde_json::json!(if dummy { 0 } else { 1 });
@@ -244,35 +255,21 @@ fn mixed_delegation_action_is_rejected_independently_of_payment_padding_and_expi
         ] {
             let request = request(&context, raw);
             use vault_core::signing_round_verification::{
-                SigningRoundLimits, SigningRoundPrepareError, prepare_round_zero,
+                SigningRoundLimits, SigningRoundPrepareError, prepare_request,
             };
             use vault_protocol::{
-                logical_manifest::{
-                    LogicalManifestChild, LogicalManifestRound, LogicalOperationId,
-                    LogicalSigningManifest,
-                },
+                logical_manifest::LogicalOperationId,
                 signing_round::{SigningRoundRequest, SigningRoundRequestChild},
             };
-            let manifest = LogicalSigningManifest::new(
+            let round = SigningRoundRequest::new(
                 LogicalOperationId::new([0x57; 32]),
                 request.network,
                 request.account_commitment,
-                vec![LogicalManifestChild::new(
-                    0,
-                    request.request_id,
-                    request.request_digest,
-                )],
-                vec![LogicalManifestRound::new(0, 0, 1)],
-                vec![],
-            )
-            .unwrap();
-            let round = SigningRoundRequest::round_zero(
-                manifest,
                 vec![SigningRoundRequestChild::new(0, request.clone())],
             )
             .unwrap();
-            let limits = SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap();
-            match prepare_round_zero(&context, policy, round, limits) {
+            let limits = SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap();
+            match prepare_request(&context, policy, round, limits) {
                 Ok(_) => accepted.push((context.account_export().network, "round")),
                 Err(error) => assert_eq!(error, SigningRoundPrepareError::Validation),
             }
@@ -484,9 +481,15 @@ fn governance_predicate_binds_full_hotkey_receiver_not_only_its_x_coordinate() {
     assert!(bool::from(
         Address::from_raw_address_bytes(&receiver).is_some()
     ));
-    let other = RawAddress::try_from_items(vec![Receiver::Orchard(receiver)])
-        .unwrap()
-        .encode(&NetworkType::Main);
+    let other = RawAddress::try_from_items(
+        zcash_address::unified::Revision::R0,
+        vec![Receiver::Orchard(receiver)]
+            .into_iter()
+            .map(zcash_address::unified::Uitem::Data)
+            .collect(),
+    )
+    .unwrap()
+    .encode(&NetworkType::Main);
     let mut changed = json_pczt(&decorate(f, 0));
     changed["ironwood"]["actions"][0]["output"]["user_address"] = Value::String(other);
     let result = validate_delegation(&paired, policy, &request(&paired, raw_pczt(changed)));
@@ -710,11 +713,11 @@ fn governance_exact_policy_keeps_the_fixed_tx1_profile_at_nu7_boundaries() {
             let validated = validate_delegation(&account, policy, &request).unwrap();
             assert_eq!(validated.review().snapshot_height, height);
             assert_eq!(validated.review().consensus_branch_id, 0x37a5_165b);
-            rounds::prepare_round_zero(
+            rounds::prepare_request(
                 &account,
                 policy,
                 tx1_fixtures::round(&fixture),
-                SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap(),
+                SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap(),
             )
             .unwrap();
             for wrong in [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8] {
@@ -793,12 +796,10 @@ fn synthetic_branch_edits_cannot_replace_the_sdk_tx1_signature_profile() {
 fn governance_fixed_tx1_profile_is_independent_of_nu8_snapshot_schedules() {
     use vault_core::governance::GovernanceValidationError;
     use vault_protocol::NetworkId;
-    use zcash_protocol::consensus::{
-        BranchId, NU8_MAINNET_ACTIVATION_HEIGHT, Network, NetworkUpgrade, Parameters as _,
-    };
+    use zcash_protocol::consensus::{BranchId, Network, NetworkUpgrade, Parameters as _};
 
     for (network, activation) in [
-        (NetworkId::Mainnet, u32::from(NU8_MAINNET_ACTIVATION_HEIGHT)),
+        (NetworkId::Mainnet, NU8_MAINNET_ACTIVATION_HEIGHT),
         (
             NetworkId::Testnet,
             u32::from(

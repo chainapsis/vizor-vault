@@ -16,6 +16,13 @@ impl Schema {
     const fn is_closed(self) -> bool {
         matches!(self, Self::RoundChild | Self::PqRequest | Self::PqResponse)
     }
+    fn accepts_authority_key(self, key: u8) -> bool {
+        match self {
+            Self::RoundRequest => matches!(key, 2 | 3 | 4 | 9),
+            Self::RoundResponse => matches!(key, 2 | 3 | 4 | 7 | 8 | 10 | 11),
+            _ => key <= self.last_key(),
+        }
+    }
     fn last_key(self) -> u8 {
         match self {
             Self::Account => 6,
@@ -123,7 +130,7 @@ impl<'a> Reader<'a> {
             previous = Some(key);
             if key == 0
                 || key >= 64
-                || (key > schema.last_key() && key < 20)
+                || (!schema.accepts_authority_key(key) && key < 20)
                 // Closed schemas have no information keys.
                 || (key >= 20 && schema.is_closed())
                 || (key == 1

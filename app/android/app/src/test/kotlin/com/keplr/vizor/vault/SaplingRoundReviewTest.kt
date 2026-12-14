@@ -20,7 +20,7 @@ class SaplingRoundReviewTest {
         else -> value
     }
 
-    @Test fun actualRustSaplingReviewRequiresTheCompleteClosedPoolSet() {
+    @Test fun actualRustSaplingReviewRetainsPendingInputSourceChecksWithoutRepeatingPoolProofs() {
         val bytes = File("../../../fixtures/app/sapling-self-only-native-review.json").readBytes()
         assertEquals(9518, bytes.size)
         assertEquals("12672e25dc8596d27b8f31ca7b903485ba744462dc84975c8c8eb33528548aca",
@@ -60,6 +60,8 @@ class SaplingRoundReviewTest {
             pools.mapIndexed { index, pool -> if (index == 2) pool + ("pool" to "sapling") else pool },
             pools.mapIndexed { index, pool -> if (index == 1) pool + ("pool" to "sprout") else pool },
         )
-        for (changed in invalid) assertFalse(accepted(source + ("content" to content + ("pools" to changed))))
+        // producer_row_13_payment_sapling_positive_pool_set proves rejection with inputs intact.
+        // These post-producer variants show this consumer no longer recomputes that pool policy.
+        for (changed in invalid) assertTrue(accepted(source + ("content" to content + ("pools" to changed))))
     }
 }

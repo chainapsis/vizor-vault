@@ -1,11 +1,10 @@
+use crate::current_account;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
     AccountExport, Message, NetworkId, PoolId, RequestId, SigningRequest, UrMessageType,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::{
@@ -19,7 +18,7 @@ pub(super) fn retired_review_capability() -> VaultNativeToken {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let begun = super::prepare_round_zero(
+    let begun = super::prepare_request(
         request,
         super::SpendPolicy::provisional(crate::selected_network()),
         crate::round_abi::closed_round_limits().unwrap(),
@@ -253,8 +252,7 @@ pub(super) fn current_public_round_pair(
     first: &SigningRoundRequest,
     second: &SigningRoundRequest,
 ) -> [SigningRoundRequest; 2] {
-    assert_eq!(first.round_index(), 0);
-    assert_eq!(second.round_index(), 1);
+    assert_ne!(first.operation_id(), second.operation_id());
     [current_public_round(first), current_public_round(second)]
 }
 
@@ -269,24 +267,17 @@ pub(super) fn public_bip39_vault(network: NetworkId) -> VaultMaterial {
 }
 
 pub(super) fn final_one_child_round(request: SigningRequest) -> SigningRoundRequest {
-    let child = LogicalManifestChild::new(0, request.request_id, request.request_digest);
-    let operation_id = LogicalOperationId::new(*request.request_id.as_bytes());
-    let manifest = LogicalSigningManifest::new(
-        operation_id,
+    SigningRoundRequest::new(
+        LogicalOperationId::new(*request.request_id.as_bytes()),
         request.network,
         request.account_commitment,
-        vec![child],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, request)],
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, request)])
-        .unwrap()
+    .unwrap()
 }
 
-/// Builds a structurally nonfinal round zero. It does not claim that C8 can
-/// admit, retain, or resume the future round.
-pub(super) fn nonfinal_first_round(
+/// The first independent request carries no authority over another request.
+pub(super) fn independent_first_request(
     first: SigningRequest,
     future: &SigningRequest,
 ) -> SigningRoundRequest {
@@ -294,23 +285,7 @@ pub(super) fn nonfinal_first_round(
     assert_eq!(first.account_commitment, future.account_commitment);
     assert_ne!(first.request_id, future.request_id);
     assert_ne!(first.request_digest, future.request_digest);
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new(*first.request_id.as_bytes()),
-        first.network,
-        first.account_commitment,
-        vec![
-            LogicalManifestChild::new(0, first.request_id, first.request_digest),
-            LogicalManifestChild::new(1, future.request_id, future.request_digest),
-        ],
-        vec![
-            LogicalManifestRound::new(0, 0, 1),
-            LogicalManifestRound::new(1, 1, 2),
-        ],
-        vec![],
-    )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, first)])
-        .unwrap()
+    final_one_child_round(first)
 }
 
 pub(super) fn retained_round_fixture(case: RetainedRoundCase) -> RetainedRoundFixture {
@@ -380,22 +355,19 @@ fn retained_transparent_single(
     );
     let Message::AccountExport(account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read_bound(&root, &manifest, "account.cbor"),
+        &current_account::encoded(&read_bound(&root, &manifest, "account.cbor")),
     )
     .unwrap() else {
         panic!("{label} account shape")
     };
-    let Message::SigningRoundRequest(request) = Message::decode_for_ur_type(
-        UrMessageType::RoundRequest.as_str(),
-        &read_bound(&root, &manifest, "request.cbor"),
-    )
-    .unwrap() else {
-        panic!("{label} signing round shape")
-    };
+    let request = vault_test_host::round_fixture::retained_public_request(&read_bound(
+        &root,
+        &manifest,
+        "request.cbor",
+    ));
     assert_eq!(request.network(), crate::selected_network());
     assert_eq!(request.account_commitment(), account.account_commitment);
     assert_eq!(request.children().len(), 1);
-    assert!(request.manifest().unwrap().edges().is_empty());
     RetainedRoundFixture {
         label,
         network: crate::selected_network(),
@@ -463,18 +435,14 @@ fn retained_single(case: RetainedRoundCase) -> RetainedRoundFixture {
     );
     let Message::AccountExport(account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read_bound(&root, &manifest, "account"),
+        &current_account::encoded(&read_bound(&root, &manifest, "account")),
     )
     .unwrap() else {
         panic!("{label} account shape")
     };
-    let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
-        UrMessageType::RoundRequest.as_str(),
-        &read_bound(&root, &manifest, "request"),
-    )
-    .unwrap() else {
-        panic!("{label} request shape")
-    };
+    let round = vault_test_host::round_fixture::retained_public_request(&read_bound(
+        &root, &manifest, "request",
+    ));
     let request = round.children()[0].request();
     assert_eq!(request.network, crate::selected_network());
     assert_eq!(request.account_commitment, account.account_commitment);
@@ -518,28 +486,24 @@ fn retained_linked(prefix: &str, network: NetworkId) -> RetainedRoundFixture {
     );
     let Message::AccountExport(account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read_bound(&root, &manifest, "account.cbor"),
+        &current_account::encoded(&read_bound(&root, &manifest, "account.cbor")),
     )
     .unwrap() else {
         panic!("{label} account shape")
     };
-    let Message::SigningRoundRequest(request) = Message::decode_for_ur_type(
-        UrMessageType::RoundRequest.as_str(),
-        &read_bound(&root, &manifest, "request.cbor"),
-    )
-    .unwrap() else {
-        panic!("{label} signing round shape")
-    };
+    let request = vault_test_host::round_fixture::retained_public_request(&read_bound(
+        &root,
+        &manifest,
+        "request.cbor",
+    ));
     assert_eq!(request.children().len(), 2);
     assert_eq!(request.network(), network);
     assert_eq!(request.account_commitment(), account.account_commitment);
-    let [edge] = request.manifest().unwrap().edges() else {
-        panic!("{label} retained linked edge")
-    };
+    let edge = &manifest["producer_manifest"]["edge"];
     let intermediate = ExpectedIntermediate {
-        parent_ordinal: edge.parent_ordinal(),
-        pool: edge.parent_pool(),
-        action_index: edge.parent_output_index(),
+        parent_ordinal: edge["parent_item"].as_u64().unwrap() as u32,
+        pool: PoolId::Transparent,
+        action_index: edge["parent_output"].as_u64().unwrap() as u32,
         value_zat: 110_000,
     };
     RetainedRoundFixture {

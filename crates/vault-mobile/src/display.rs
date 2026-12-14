@@ -103,10 +103,8 @@ struct SigningRoundResponseDisplay {
     kind: &'static str,
     protocol_version: u8,
     operation_id: String,
-    round_index: u32,
-    round_digest: String,
+    request_digest: String,
     aggregate_review_hash: String,
-    accepted_prefix_digest: String,
     item_count: usize,
     canonical_bytes: usize,
     frame_count: usize,
@@ -404,10 +402,8 @@ pub(crate) fn signing_round_response_display(
         kind: "signingRoundResponse",
         protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
         operation_id: hex::encode(response.operation_id().as_bytes()),
-        round_index: response.round_index(),
-        round_digest: hex::encode(response.round_digest().as_bytes()),
+        request_digest: hex::encode(response.round_digest().as_bytes()),
         aggregate_review_hash: hex::encode(response.aggregate_review_hash().as_bytes()),
-        accepted_prefix_digest: hex::encode(response.accepted_prefix_digest().as_bytes()),
         item_count: response.children().len(),
         canonical_bytes: geometry.canonical_bytes,
         frame_count: geometry.fragment_count,
@@ -433,10 +429,8 @@ pub(crate) fn pq_response_display(
         kind: "signingRoundResponse",
         protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
         operation_id: hex::encode(request_id.as_bytes()),
-        round_index: 0,
-        round_digest: request_digest.clone(),
+        request_digest,
         aggregate_review_hash: hex::encode(review.as_bytes()),
-        accepted_prefix_digest: request_digest,
         item_count: 1,
         canonical_bytes: geometry.canonical_bytes,
         frame_count: geometry.fragment_count,
@@ -1494,8 +1488,16 @@ mod tests {
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
             let message = public_account_message(network);
             let bytes = message.encode().unwrap();
+            let source: &[u8] = match network {
+                NetworkId::Mainnet => {
+                    include_bytes!("../../../fixtures/sapling-viewing-account/mainnet-account.cbor")
+                }
+                NetworkId::Testnet => {
+                    include_bytes!("../../../fixtures/sapling-viewing-account/testnet-account.cbor")
+                }
+            };
             assert_eq!(
-                hex::encode(Sha256::digest(&bytes)),
+                hex::encode(Sha256::digest(source)),
                 match network {
                     NetworkId::Mainnet => {
                         "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
@@ -1506,6 +1508,7 @@ mod tests {
                 },
                 "public Orchard+Sapling+transparent account vector changed",
             );
+            assert_eq!(bytes, crate::current_account::encoded(source));
             let levels = account_density_frames(&message, bytes.len()).unwrap();
             for ((frames, expected_count), expected_side_order) in
                 levels.iter().zip(ACCOUNT_DENSITY_FRAME_COUNTS).zip(0..)
@@ -1526,9 +1529,9 @@ mod tests {
     fn the_account_has_the_id_it_had_with_a_start_height() {
         let former = Message::decode_for_ur_type(
             UrMessageType::Account.as_str(),
-            include_bytes!(
+            &crate::current_account::encoded(include_bytes!(
                 "../../../fixtures/sapling-viewing-account/mainnet-wallet-start-419200-account.cbor"
-            ),
+            )),
         )
         .unwrap();
         let current = public_account_message(NetworkId::Mainnet);
@@ -1729,8 +1732,9 @@ mod tests {
         let _process_owner = crate::global_c_abi_test_guard();
         assert!(account_display("").is_err());
         assert!(account_display(&"00".repeat(MAX_ACCOUNT_BYTES + 1)).is_err());
+        let encoded = crate::current_account::encoded(ACCOUNT);
         let Message::AccountExport(account) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &encoded).unwrap()
         else {
             panic!()
         };
@@ -1766,11 +1770,11 @@ mod tests {
         }
         let request = include_bytes!("../../../fixtures/native-vault/request.cbor");
         assert!(account_display(&hex::encode(request)).is_err());
-        let mut trailing = ACCOUNT.to_vec();
+        let mut trailing = encoded.clone();
         trailing.push(0);
         assert!(account_display(&hex::encode(trailing)).is_err());
         assert!(matches!(
-            account_display(&hex::encode(ACCOUNT)),
+            account_display(&hex::encode(encoded)),
             Err(StableError::InvalidAccount) | Err(StableError::WrongNetwork)
         ));
     }

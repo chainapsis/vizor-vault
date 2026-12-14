@@ -2,9 +2,7 @@ use super::*;
 use vault_core::{RequestId, SigningRequest};
 use vault_protocol::{
     Message, UrMessageType,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 
@@ -37,21 +35,10 @@ fn mainnet_voting_admission_uses_the_original_tx1_header_after_upgrades() {
             std::fs::read(root.join(height.to_string()).join("original.pczt")).unwrap(),
         )
         .unwrap();
-        let manifest = LogicalSigningManifest::new(
+        let request = SigningRoundRequest::new(
             LogicalOperationId::new(id),
             export.network,
             export.account_commitment,
-            vec![LogicalManifestChild::new(
-                0,
-                child.request_id,
-                child.request_digest,
-            )],
-            vec![LogicalManifestRound::new(0, 0, 1)],
-            vec![],
-        )
-        .unwrap();
-        let request = SigningRoundRequest::round_zero(
-            manifest,
             vec![SigningRoundRequestChild::new(0, child)],
         )
         .unwrap();

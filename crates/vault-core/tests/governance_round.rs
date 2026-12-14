@@ -1,4 +1,9 @@
-use std::sync::Arc;
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+#[path = "../../test-support/domain_vector.rs"]
+mod domain_vector;
 use vault_core::{
     RequestId, SigningRequest,
     governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
@@ -10,12 +15,9 @@ use vault_core::{
 };
 use vault_protocol::{
     ActionSignature, PoolId, ReviewHash, SigningResponse,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{
-        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+        SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
         SigningRoundResponseItem,
     },
 };
@@ -25,7 +27,7 @@ mod fixtures;
 mod support;
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
+    SigningRoundLimits::new(40, 4096, 64, 256 * 1024, 40).unwrap()
 }
 fn requests(f: &fixtures::Fixture) -> Vec<SigningRequest> {
     let context = fixtures::account(f);
@@ -43,52 +45,18 @@ fn requests(f: &fixtures::Fixture) -> Vec<SigningRequest> {
         })
         .collect()
 }
-fn manifest(
-    requests: &[SigningRequest],
-    partitions: &[(u32, u32)],
-    edges: Vec<LogicalManifestEdge>,
-) -> LogicalSigningManifest {
-    LogicalSigningManifest::new(
-        LogicalOperationId::new([0x57; 32]),
+fn independent(requests: &[SigningRequest], id: u8) -> SigningRoundRequest {
+    SigningRoundRequest::new(
+        LogicalOperationId::new([id; 32]),
         requests[0].network,
         requests[0].account_commitment,
         requests
             .iter()
             .enumerate()
-            .map(|(i, r)| LogicalManifestChild::new(i as u32, r.request_id, r.request_digest))
+            .map(|(i, r)| SigningRoundRequestChild::new(i as u32, r.clone()))
             .collect(),
-        partitions
-            .iter()
-            .enumerate()
-            .map(|(i, (start, end))| LogicalManifestRound::new(i as u32, *start, *end))
-            .collect(),
-        edges,
     )
     .unwrap()
-}
-fn request_for(
-    manifest: &LogicalSigningManifest,
-    requests: &[SigningRequest],
-    index: usize,
-    prefix: Option<[u8; 32]>,
-) -> SigningRoundRequest {
-    let round = &manifest.rounds()[index];
-    let children = (round.start_ordinal()..round.end_ordinal_exclusive())
-        .map(|i| SigningRoundRequestChild::new(i, requests[i as usize].clone()))
-        .collect();
-    match prefix {
-        None => SigningRoundRequest::round_zero(manifest.clone(), children).unwrap(),
-        Some(prefix) => SigningRoundRequest::later(
-            manifest.operation_id(),
-            manifest.network(),
-            manifest.account_commitment(),
-            manifest.digest(),
-            index as u32,
-            AcceptedPrefixDigest::new(prefix),
-            children,
-        )
-        .unwrap(),
-    }
 }
 fn response(
     prepared: &rounds::PreparedCustodyFreeRound,
@@ -99,7 +67,6 @@ fn response(
     SigningRoundResponse::new(
         request,
         ReviewHash::new(*prepared.review().binding().as_bytes()),
-        AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
         request
             .children()
             .iter()
@@ -144,15 +111,10 @@ fn context_free_delegation_is_rejected_as_a_payment_round_member() {
                 )
                 .unwrap(),
             ];
-            let manifest = manifest(&requests, &[(0, 1)], vec![]);
+
             assert!(
-                rounds::prepare_round_zero(
-                    &context,
-                    policy,
-                    request_for(&manifest, &requests, 0, None),
-                    limits(),
-                )
-                .is_err()
+                rounds::prepare_request(&context, policy, independent(&requests, 0x57), limits(),)
+                    .is_err()
             );
             count += 1;
         }
@@ -166,10 +128,9 @@ fn governance_rounds_verify_all_original_sdk_signatures_and_quantized_authority(
         let context = fixtures::account(f);
         let policy = SpendPolicy::provisional(context.account_export().network);
         let requests = requests(f);
-        let manifest = manifest(&requests, &[(0, requests.len() as u32)], vec![]);
-        let request = request_for(&manifest, &requests, 0, None);
+        let request = independent(&requests, 0x57);
         let prepared =
-            rounds::prepare_round_zero(&context, policy, request.clone(), limits()).unwrap();
+            rounds::prepare_request(&context, policy, request.clone(), limits()).unwrap();
         assert_eq!(
             prepared.review().purpose(),
             SigningPurpose::VotingDelegation
@@ -202,48 +163,27 @@ fn governance_rounds_verify_all_original_sdk_signatures_and_quantized_authority(
 }
 
 #[test]
-fn governance_prefix_retains_prior_facts_and_rejects_duplicate_notes_in_current_or_later_round() {
+fn duplicate_notes_reject_within_request_but_no_cross_request_state_is_retained() {
     let f = &fixtures::FIXTURES[3];
     let context = fixtures::account(f);
     let policy = SpendPolicy::provisional(context.account_export().network);
-    for duplicate in [false, true] {
-        let mut requests = requests(f);
-        if duplicate {
-            requests[1] = SigningRequest::new(
-                requests[1].request_id,
-                requests[0].network,
-                requests[0].account_commitment,
-                requests[0].pczt().to_vec(),
-            )
-            .unwrap();
-            let combined = manifest(&requests, &[(0, 2)], vec![]);
-            assert!(matches!(
-                rounds::prepare_round_zero(
-                    &context,
-                    policy,
-                    request_for(&combined, &requests, 0, None),
-                    limits()
-                ),
-                Err(Error::Graph)
-            ));
-        }
-        let manifest = manifest(&requests, &[(0, 1), (1, 2)], vec![]);
-        let first = request_for(&manifest, &requests, 0, None);
-        let prepared =
-            rounds::prepare_round_zero(&context, policy, first.clone(), limits()).unwrap();
-        let encoded = response(&prepared, &first, f);
-        let prefix = Arc::new(prepared.verify_response(&encoded).unwrap().into_parts().1);
-        let next = request_for(&manifest, &requests, 1, Some(prefix.digest()));
-        let prepared =
-            rounds::prepare_round_continuation(&context, policy, next.clone(), prefix, limits());
-        if duplicate {
-            assert!(matches!(prepared, Err(Error::Graph)));
-        } else {
-            let prepared = prepared.unwrap();
-            assert!(prepared.final_round());
-            let encoded = response(&prepared, &next, f);
-            prepared.verify_response(&encoded).unwrap();
-        }
+    let mut rs = requests(f);
+    rs[1] = SigningRequest::new(
+        rs[1].request_id,
+        rs[0].network,
+        rs[0].account_commitment,
+        rs[0].pczt().to_vec(),
+    )
+    .unwrap();
+    assert!(matches!(
+        rounds::prepare_request(&context, policy, independent(&rs, 0x57), limits()),
+        Err(Error::Graph)
+    ));
+    for id in [0x58, 0x59] {
+        let req = independent(&rs[..1], id);
+        let p = rounds::prepare_request(&context, policy, req.clone(), limits()).unwrap();
+        let encoded = response(&p, &req, f);
+        p.verify_response(&encoded).unwrap();
     }
 }
 
@@ -275,96 +215,140 @@ fn replace_metadata(
 }
 
 #[test]
-fn governance_prefix_rejects_mixed_metadata_and_declared_payment_dependencies() {
+fn governance_request_rejects_mixed_metadata_including_address() {
     let f = &fixtures::FIXTURES[3];
     let context = fixtures::account(f);
     let policy = SpendPolicy::provisional(context.account_export().network);
-    for height in [false, true] {
-        let mut requests = requests(f);
-        requests[1] = replace_metadata(&requests[1], |w| {
-            if height {
-                w.snapshot_height += 1;
-            } else {
-                w.round_name.push('!');
-            }
+    for field in 0..2 {
+        let mut rs = requests(f);
+        rs[1] = replace_metadata(&rs[1], |w| match field {
+            0 => w.snapshot_height += 1,
+            1 => w.round_name.push('!'),
+            _ => unreachable!(),
         });
-        let manifest = manifest(&requests, &[(0, 2)], vec![]);
-        assert!(matches!(
-            rounds::prepare_round_zero(
-                &context,
-                policy,
-                request_for(&manifest, &requests, 0, None),
-                limits()
-            ),
-            Err(Error::Binding)
-        ));
+        assert!(
+            rounds::prepare_request(&context, policy, independent(&rs, 0x57), limits()).is_err()
+        );
     }
-    let requests = requests(f);
-    let manifest = manifest(
-        &requests,
-        &[(0, 2)],
-        vec![LogicalManifestEdge::new(
-            0,
-            PoolId::Ironwood,
-            0,
-            1,
-            PoolId::Ironwood,
-            0,
-        )],
-    );
-    assert!(matches!(
-        rounds::prepare_round_zero(
-            &context,
-            policy,
-            request_for(&manifest, &requests, 0, None),
-            limits()
-        ),
-        Err(Error::Graph)
-    ));
+    let mut rs = requests(f);
+    let pczt = pczt::Pczt::parse(rs[1].pczt()).unwrap();
+    let raw = pczt::roles::updater::Updater::new(pczt)
+        .update_ironwood_with(|mut bundle| {
+            bundle.update_action_with(0, |mut action| {
+                action.set_output_user_address("x".repeat(129));
+                Ok(())
+            })
+        })
+        .unwrap()
+        .finish()
+        .serialize()
+        .unwrap();
+    rs[1] = SigningRequest::new(
+        rs[1].request_id,
+        rs[1].network,
+        rs[1].account_commitment,
+        raw,
+    )
+    .unwrap();
+    assert!(rounds::prepare_request(&context, policy, independent(&rs, 0x57), limits()).is_err());
 }
 
 #[test]
-fn governance_prefix_charges_cumulative_member_and_note_fact_limits() {
+fn voting_independent_hashes_have_exact_frozen_preimages() {
+    use sha2::{Digest, Sha256};
+    let mut vectors = Vec::new();
+    for f in &fixtures::FIXTURES {
+        let c = fixtures::account(f);
+        let req = independent(&requests(f), 0x57);
+        let p = rounds::prepare_request(
+            &c,
+            SpendPolicy::provisional(req.network()),
+            req.clone(),
+            limits(),
+        )
+        .unwrap();
+        let mut e = minicbor::Encoder::new(Vec::new());
+        e.array(4)
+            .unwrap()
+            .bytes(req.round_digest().as_bytes())
+            .unwrap()
+            .u8(2)
+            .unwrap()
+            .array(req.children().len() as u64)
+            .unwrap();
+        for (child, (ordinal, hash)) in req.children().iter().zip(p.member_review_hashes()) {
+            e.array(4)
+                .unwrap()
+                .u32(ordinal)
+                .unwrap()
+                .bytes(child.request().request_id.as_bytes())
+                .unwrap()
+                .bytes(child.request().request_digest.as_bytes())
+                .unwrap()
+                .bytes(hash.as_bytes())
+                .unwrap();
+        }
+        let v = p.review().voting_delegation().unwrap();
+        e.array(8)
+            .unwrap()
+            .bytes(&v.round_id)
+            .unwrap()
+            .str(&v.round_name)
+            .unwrap()
+            .u32(v.snapshot_height)
+            .unwrap()
+            .str(&v.hotkey_address)
+            .unwrap()
+            .bytes(&v.hotkey_receiver)
+            .unwrap()
+            .u64(v.raw_amount_zat)
+            .unwrap()
+            .u64(v.delegated_amount_zat)
+            .unwrap()
+            .u64(v.ballot_count)
+            .unwrap();
+        let preimage = e.into_writer();
+        let mut h = Sha256::new();
+        h.update(vault_protocol::hash_domains::INDEPENDENT_REVIEW);
+        h.update(&preimage);
+        assert_eq!(
+            p.review().binding().as_bytes(),
+            &<[u8; 32]>::from(h.finalize())
+        );
+        let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        vectors.push(serde_json::json!({"hreq":hex(req.round_digest().as_bytes()),"preimage":hex(&preimage),"hreview":hex(p.review().binding().as_bytes())}));
+    }
+    domain_vector::assert_vector(
+        "independent-request-voting-hashes.json",
+        (serde_json::to_string_pretty(&vectors).unwrap() + "\n").as_bytes(),
+    );
+}
+
+#[test]
+fn governance_request_charges_member_note_signature_and_review_limits() {
     let f = &fixtures::FIXTURES[3];
     let context = fixtures::account(f);
     let policy = SpendPolicy::provisional(context.account_export().network);
-    let requests = requests(f);
-    let manifest = manifest(&requests, &[(0, 1), (1, 2)], vec![]);
-    let first = request_for(&manifest, &requests, 0, None);
-    let prepared = rounds::prepare_round_zero(&context, policy, first.clone(), limits()).unwrap();
-    let encoded = response(&prepared, &first, f);
-    let prefix = Arc::new(prepared.verify_response(&encoded).unwrap().into_parts().1);
-    let next = request_for(&manifest, &requests, 1, Some(prefix.digest()));
-    for (members, facts, pass) in [(2, 16, true), (1, 16, false), (2, 15, false)] {
-        let bounds =
-            SigningRoundLimits::new(members, facts, 64, 256 * 1024, 256 * 1024, 64).unwrap();
-        let result = rounds::prepare_round_continuation(
+    let req = independent(&requests(f), 0x57);
+    for (members, facts, signatures, bytes, items, pass) in [
+        (2, 16, 2, 262144, 2, true),
+        (1, 16, 2, 262144, 2, false),
+        (2, 15, 2, 262144, 2, false),
+        (2, 16, 1, 262144, 2, false),
+        (2, 16, 2, 1, 2, false),
+        (2, 16, 2, 262144, 1, false),
+    ] {
+        let result = rounds::prepare_request(
             &context,
             policy,
-            next.clone(),
-            Arc::clone(&prefix),
-            bounds,
+            req.clone(),
+            SigningRoundLimits::new(members, facts, signatures, bytes, items).unwrap(),
         );
         if pass {
             assert!(result.is_ok());
         } else {
             assert!(matches!(result, Err(Error::ResourceLimit)));
         }
-    }
-    for bounds in [
-        SigningRoundLimits::new(64, 4096, 64, 1, 256 * 1024, 64).unwrap(),
-        SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 1, 64).unwrap(),
-    ] {
-        assert!(matches!(
-            rounds::prepare_round_continuation(
-                &context,
-                policy,
-                next.clone(),
-                Arc::clone(&prefix),
-                bounds
-            ),
-            Err(Error::ResourceLimit)
-        ));
     }
 }
 
@@ -374,10 +358,9 @@ fn governance_request_bound_response_rejects_title_or_snapshot_rebinding_with_sa
     let context = fixtures::account(f);
     let policy = SpendPolicy::provisional(context.account_export().network);
     let original = requests(f);
-    let old_manifest = manifest(&original, &[(0, 1)], vec![]);
-    let old_request = request_for(&old_manifest, &original, 0, None);
+    let old_request = independent(&original, 0x57);
     let prepared =
-        rounds::prepare_round_zero(&context, policy, old_request.clone(), limits()).unwrap();
+        rounds::prepare_request(&context, policy, old_request.clone(), limits()).unwrap();
     let old_response = response(&prepared, &old_request, f);
     for height in [false, true] {
         let changed = vec![replace_metadata(&original[0], |w| {
@@ -387,10 +370,8 @@ fn governance_request_bound_response_rejects_title_or_snapshot_rebinding_with_sa
                 w.round_name.push('!');
             }
         })];
-        let manifest = manifest(&changed, &[(0, 1)], vec![]);
-        let request = request_for(&manifest, &changed, 0, None);
-        let changed =
-            rounds::prepare_round_zero(&context, policy, request.clone(), limits()).unwrap();
+        let request = independent(&changed, 0x57);
+        let changed = rounds::prepare_request(&context, policy, request.clone(), limits()).unwrap();
         assert!(matches!(
             changed.verify_response(&old_response),
             Err(rounds::SigningRoundVerificationError::Binding)

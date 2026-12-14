@@ -192,6 +192,36 @@ void main() {
           : 'mainnet';
       final cases = <(AddressVerdict, Map<String, dynamic>)>[
         (
+          AddressVerdict.ownedReceive,
+          {
+            'receiverMask': 2,
+            'orchardState': 'absent',
+            'transparentState': 'ownedReceive',
+            'searchLimit': 256,
+          },
+        ),
+        (
+          AddressVerdict.unsupported,
+          {
+            'verdict': 'unsupported',
+            'receiverMask': 8,
+            'orchardState': 'absent',
+            'unsupportedMask': 8,
+          },
+        ),
+        for (final mask in [2, 8])
+          (
+            AddressVerdict.wrongNetwork,
+            {
+              'verdict': 'wrongNetwork',
+              'detectedNetwork': foreignNetwork,
+              'receiverMask': mask,
+              'orchardState': 'absent',
+              'transparentState': mask == 2 ? 'notChecked' : 'absent',
+              'unsupportedMask': mask & 8,
+            },
+          ),
+        (
           AddressVerdict.ownedMixed,
           {
             'verdict': 'ownedMixed',
@@ -292,6 +322,20 @@ void main() {
       }
 
       for (final overrides in [
+        {
+          'verdict': 'unsupported',
+          'receiverMask': 8,
+          'orchardState': 'absent',
+          'unsupportedMask': 0,
+        },
+        {
+          'verdict': 'partial',
+          'receiverMask': 10,
+          'orchardState': 'absent',
+          'transparentState': 'ownedReceive',
+          'unsupportedMask': 8,
+          'searchLimit': 256,
+        },
         {
           'verdict': 'ownedReceive',
           'receiverMask': 5,

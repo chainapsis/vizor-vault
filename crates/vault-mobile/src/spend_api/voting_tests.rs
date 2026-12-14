@@ -5,9 +5,7 @@ use vault_core::signing_round_verification::{
 };
 use vault_protocol::{
     RequestId, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {
@@ -24,21 +22,10 @@ fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {
             .unwrap()
         })
         .collect();
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x67; 32]),
         account.network(),
         account.account_commitment(),
-        requests
-            .iter()
-            .enumerate()
-            .map(|(i, r)| LogicalManifestChild::new(i as u32, r.request_id, r.request_digest))
-            .collect(),
-        vec![LogicalManifestRound::new(0, 0, requests.len() as u32)],
-        vec![],
-    )
-    .unwrap();
-    let request = SigningRoundRequest::round_zero(
-        manifest,
         requests
             .into_iter()
             .enumerate()
@@ -46,35 +33,49 @@ fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {
             .collect(),
     )
     .unwrap();
-    rounds::prepare_round_zero(
+    rounds::prepare_request(
         &context,
         SpendPolicy::provisional(account.network()),
         request,
-        SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap(),
+        SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap(),
     )
     .unwrap()
 }
 
 fn facts<'a>(
     p: &'a rounds::PreparedCustodyFreeRound,
-    prefix: &'a [u8; 32],
+    request_digest: &'a [u8; 32],
     binding: &'a [u8; 32],
 ) -> RoundReviewProjectionFacts<'a> {
     static ID: [u8; 32] = [0x67; 32];
-    static MANIFEST: [u8; 32] = [0x68; 32];
     RoundReviewProjectionFacts {
         voting: p.review().voting_delegation(),
         operation_id: &ID,
-        manifest_digest: &MANIFEST,
-        round_index: 0,
-        round_count: p.round_count(),
-        first_ordinal: 0,
-        end_ordinal: p.member_reviews().len() as u32,
-        expected_prefix_digest: None,
-        projected_prefix_digest: prefix,
-        final_round: true,
+        request_digest,
+        network: match p
+            .member_reviews()
+            .next()
+            .unwrap()
+            .1
+            .voting_delegation()
+            .unwrap()
+            .network
+        {
+            vault_core::ReviewNetwork::Mainnet => NetworkId::Mainnet,
+            vault_core::ReviewNetwork::Testnet => NetworkId::Testnet,
+        },
+        account_commitment: &p
+            .member_reviews()
+            .next()
+            .unwrap()
+            .1
+            .voting_delegation()
+            .unwrap()
+            .account_commitment,
+        member_count: p.member_reviews().len() as u32,
         review_binding: binding,
         fee_zat: 0,
+        fee_above_standard: false,
         change_index_unusual: false,
         member_change_index_reviews: &[],
         total_leaving_zat: 0,
@@ -90,10 +91,10 @@ fn voting_projection_uses_verified_originals_without_openings_or_payment_facts()
     for f in &fixtures::FIXTURES {
         assert_eq!(f.signatures.len(), f.pczts.len());
         let prepared = prepared(f);
-        let prefix = prepared.projected_prefix_digest();
+        let request_digest = [0x68; 32];
         let binding = *prepared.review().binding().as_bytes();
         let bytes = encode_round_review_json(
-            facts(&prepared, &prefix, &binding),
+            facts(&prepared, &request_digest, &binding),
             prepared
                 .member_reviews()
                 .zip(prepared.member_review_hashes())
@@ -104,7 +105,7 @@ fn voting_projection_uses_verified_originals_without_openings_or_payment_facts()
         )
         .unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["schema_version"], 2);
+        assert_eq!(value["schema_version"], 3);
         assert_eq!(value["purpose"], "voting_delegation");
         let content = &value["content"];
         assert_eq!(content.as_object().unwrap().len(), 9);
@@ -135,7 +136,7 @@ fn voting_projection_uses_verified_originals_without_openings_or_payment_facts()
         }
         assert_eq!(
             encode_round_review_json_with_cap(
-                facts(&prepared, &prefix, &binding),
+                facts(&prepared, &request_digest, &binding),
                 prepared
                     .member_reviews()
                     .zip(prepared.member_review_hashes())
@@ -151,9 +152,9 @@ fn voting_projection_uses_verified_originals_without_openings_or_payment_facts()
 #[test]
 fn voting_projection_rejects_purpose_schema_private_fields_and_fact_mutations() {
     let prepared = prepared(&fixtures::FIXTURES[3]);
-    let prefix = prepared.projected_prefix_digest();
+    let request_digest = [0x68; 32];
     let binding = *prepared.review().binding().as_bytes();
-    let projection = facts(&prepared, &prefix, &binding);
+    let projection = facts(&prepared, &request_digest, &binding);
     let expected: Vec<_> = prepared
         .member_reviews()
         .zip(prepared.member_review_hashes())
@@ -162,7 +163,7 @@ fn voting_projection_rejects_purpose_schema_private_fields_and_fact_mutations() 
                 panic!("voting fixture")
             };
             super::VotingMemberEnvelope {
-                global_ordinal: ordinal,
+                ordinal,
                 review: super::VotingMemberJson::new(review, *hash.as_bytes()),
             }
         })
@@ -175,15 +176,13 @@ fn voting_projection_rejects_purpose_schema_private_fields_and_fact_mutations() 
             .map(|((o, r), (_, h))| (o, r, h)),
     )
     .unwrap();
-    let facts = facts(&prepared, &prefix, &binding);
+    let facts = facts(&prepared, &request_digest, &binding);
     for mutate in [
         |v: &mut serde_json::Value| v["schema_version"] = serde_json::json!(1),
         |v: &mut serde_json::Value| v["purpose"] = serde_json::json!("payment"),
         |v: &mut serde_json::Value| v["content"]["real_notes"] = serde_json::json!([]),
         |v: &mut serde_json::Value| v["content"]["ballot_count"] = serde_json::json!(999),
-        |v: &mut serde_json::Value| {
-            v["content"]["members"][1]["global_ordinal"] = serde_json::json!(0)
-        },
+        |v: &mut serde_json::Value| v["content"]["members"][1]["ordinal"] = serde_json::json!(0),
         |v: &mut serde_json::Value| {
             v["content"]["members"][0]["review"]["round_name"] = serde_json::json!("changed")
         },
@@ -246,16 +245,16 @@ fn encode_public_sources(
     let facts = RoundReviewProjectionFacts {
         voting: Some(voting),
         operation_id: &[0x71; 32],
-        manifest_digest: &[0x72; 32],
-        round_index: 0,
-        round_count: 1,
-        first_ordinal: 0,
-        end_ordinal: members.len() as u32,
-        expected_prefix_digest: None,
-        projected_prefix_digest: &[0x73; 32],
-        final_round: true,
+        request_digest: &[0x72; 32],
+        network: match members[0].network {
+            vault_core::ReviewNetwork::Mainnet => NetworkId::Mainnet,
+            vault_core::ReviewNetwork::Testnet => NetworkId::Testnet,
+        },
+        account_commitment: &members[0].account_commitment,
+        member_count: members.len() as u32,
         review_binding: &[0x74; 32],
         fee_zat: 0,
+        fee_above_standard: false,
         change_index_unusual: false,
         member_change_index_reviews: &[],
         total_leaving_zat: 0,

@@ -372,7 +372,7 @@ final class SharedSpendTests: XCTestCase {
         let id = try XCTUnwrap(item["id"] as? String)
         let review = try XCTUnwrap(item["review"] as? [String: Any])
         let parsed = parseRustSchemaTwoRound(review, binding: family.binding)
-        XCTAssertEqual(parsed != nil, id == "valid", "\(family.name):\(id)")
+        XCTAssertEqual(parsed != nil, ["valid", "member_order"].contains(id), "\(family.name):\(id)")
         if let parsed {
           XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review))
           XCTAssertEqual(parsed.binding, family.binding)
@@ -388,7 +388,7 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRustSchemaTwoRound(review, binding: corpus.binding)
-      let accepted = ["valid", "expected_prefix_mismatch", "projected_prefix_mismatch"].contains(id)
+      let accepted = ["valid", "wrong_member_schema", "member_count", "member_order", "expected_prefix_mismatch", "projected_prefix_mismatch", "conflicting_fee_flag"].contains(id)
       XCTAssertEqual(parsed != nil, accepted, id)
       if let parsed {
         // Rust owns prefix meaning; native forwards its bounded projection unchanged.
@@ -405,10 +405,10 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRustSchemaTwoRound(review, binding: corpus.binding)
-      let accepted = id == "valid" || id == "missing_ownership_claim"
+      let accepted = ["valid", "wrong_member_schema", "missing_ownership_claim", "conflicting_fee_flag"].contains(id)
       XCTAssertEqual(parsed != nil, accepted, id)
       if let parsed {
-        // Native forwards the missing output role unchanged; Dart refuses that projection.
+        // Parser-only mutations do not bypass Rust's precommit projection gate.
         XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
         XCTAssertEqual(parsed.binding, corpus.binding, id)
       }
@@ -1260,7 +1260,7 @@ final class SharedSpendTests: XCTestCase {
   }
 
 
-  func testSigningRoundActualSaplingReviewRequiresTheCompleteClosedPoolSet() throws {
+  func testSigningRoundActualSaplingReviewKeepsBoundFieldsAndInputSourceChecks() throws {
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "sapling-self-only-native-review", withExtension: "json"))
     let data = try Data(contentsOf: url)
     XCTAssertEqual(data.count, 9518)
@@ -1301,15 +1301,17 @@ final class SharedSpendTests: XCTestCase {
     unknownContent["pools"] = pools.filter { $0["pool"] as? String != "sapling" }
     var unknown = source; unknown["content"] = unknownContent
     XCTAssertNil(parseRustSchemaTwoRound(unknown, binding: binding))
-    for invalid in [
-      pools.filter { $0["pool"] as? String != "sapling" },
-      pools + [pools[1]],
-      pools.enumerated().map { index, pool in var p = pool; if index == 2 { p["pool"] = "sapling" }; return p },
-      pools.enumerated().map { index, pool in var p = pool; if index == 1 { p["pool"] = "sprout" }; return p },
+    // The Rust producer's row-13 tests reject semantic pool-set mutations.
+    // Native retains its generic four-entry cap and known pool extraction.
+    for (invalid, accepted) in [
+      (pools.filter { $0["pool"] as? String != "sapling" }, true),
+      (pools + [pools[1]], false),
+      (pools.enumerated().map { index, pool in var p = pool; if index == 2 { p["pool"] = "sapling" }; return p }, true),
+      (pools.enumerated().map { index, pool in var p = pool; if index == 1 { p["pool"] = "sprout" }; return p }, false),
     ] {
       content["pools"] = invalid
       var changed = source; changed["content"] = content
-      XCTAssertNil(parseRustSchemaTwoRound(changed, binding: binding))
+      XCTAssertEqual(parseRustSchemaTwoRound(changed, binding: binding) != nil, accepted)
     }
   }
 
@@ -1375,7 +1377,7 @@ final class SharedSpendTests: XCTestCase {
     for bad: Any in [NSNull(), "unknown", "oneTime", 0, true] { XCTAssertNil(parse(bad)) }
   }
 
-  func testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean() {
+  func testPaymentRoundFeeWarningExtractsBooleansWithoutRecomputingRustPolicy() {
     let fixture = rustSchemaTwoRoundFixture()
     func parse(_ top: Any?, _ memberFlag: Any?) -> IOSSigningRoundReview? {
       var value = fixture.review
@@ -1390,9 +1392,9 @@ final class SharedSpendTests: XCTestCase {
       value["content"] = content
       return parseRustSchemaTwoRound(value, binding: fixture.binding)
     }
-    // Parser controls only; native remains the authority for the fee policy.
+    // producer_row_09_payment_fee_warning rejects mismatched facts before prepare returns.
     for flag in [false, true] { XCTAssertNotNil(parse(flag, flag)) }
-    XCTAssertNil(parse(false, true)); XCTAssertNil(parse(true, false))
+    XCTAssertNotNil(parse(false, true)); XCTAssertNotNil(parse(true, false))
     XCTAssertNil(parse(nil, false)); XCTAssertNil(parse(false, nil))
     for bad: Any in [NSNull(), 0, 1, "false"] {
       XCTAssertNil(parse(bad, false)); XCTAssertNil(parse(false, bad))
@@ -1458,7 +1460,10 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNotNil(parse([["pool": "orchard", "count": 1], ["pool": "ironwood", "count": 1]]))
     XCTAssertNil(parse(nil))
     XCTAssertNil(parse([["pool": "orchard", "count": true]]))
-    XCTAssertNil(parse([["pool": "orchard", "count": 1], ["pool": "orchard", "count": 1]]))
+    // producer_row_08_payment_opaque_outputs owns pool/order/count semantics.
+    XCTAssertNotNil(parse([["pool": "orchard", "count": 1], ["pool": "orchard", "count": 1]]))
+    XCTAssertNotNil(parse([["pool": "ironwood", "count": 0], ["pool": "orchard", "count": 1]]))
+    XCTAssertNil(parse(Array(repeating: ["pool": "orchard", "count": 1], count: 3)))
     var review = fixture.review
     var content = review["content"] as! [String: Any]
     content["opaque_zero_outputs"] = [] as [Any]
@@ -2562,6 +2567,501 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertEqual(finishAttempts, 1, "A terminal parent cannot authorize again")
       }
       XCTAssertEqual(nativeTerminations, 1)
+    }
+  }
+
+  func testDecodeRejectKeepsPreviousOwnerAndResponse() {
+    for replacement in [false, true] {
+      assertPrecommitFailureRetainsPredecessor(replacement: replacement, failure: .decode)
+    }
+  }
+
+  func testReviewAliasAllocationRejectKeepsPreviousOwnerAndResponse() {
+    for replacement in [false, true] {
+      assertPrecommitFailureRetainsPredecessor(replacement: replacement, failure: .reviewAlias)
+    }
+  }
+
+  func testReplacementAliasAllocationRejectKeepsPreviousOwnerAndResponse() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .ownerAlias)
+  }
+
+  func testMalformedCommitReceiptQueriesOnceAndOldScanCleansTheCommittedReplacement() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .receiptCleanup)
+  }
+
+  func testPreparedReadCancellationJoinsAbortAndDoesNotPublishTheLateReview() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .readCancellation)
+  }
+
+  func testPreparedCommitCancellationJoinsAbortAndDoesNotAdoptTheLateReceipt() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .commitCancellation)
+  }
+
+  func testBackgroundBeforePreparedReviewRetiresAfterAbortWithoutLateAdoption() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .background)
+  }
+
+  func testPreparedCommitKeepsTheOriginalReadActionDeadline() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .expiredCommit)
+  }
+
+  func testPreparedAbortWaitsForTheNativeReadContinuationBeforeReopeningIntake() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .abortBeforeRead)
+  }
+
+  func testPreparedReceiptQueryAbortsWithoutResubmittingCommit() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .preparedReceipt)
+  }
+
+  func testMismatchedCommittedReceiptBlocksOwnerReplacementAndRedisplay() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .wrongReceipt)
+  }
+
+  func testTerminalCloseDuringPreparedReadWaitsForExactAbortAndTerminalDrain() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .pendingTerminate)
+  }
+
+  func testMalformedPrepareDescriptorAbortsTheOriginalScanWithoutRotatingTheOwner() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .malformedPrepare)
+  }
+
+  func testOriginalScanCannotCancelAfterTheCommittedReviewWasUsedForApproval() {
+    for replacement in [false, true] {
+      assertPrecommitFailureRetainsPredecessor(replacement: replacement, failure: .deliveredThenApproved)
+    }
+  }
+
+  func testReplayCancellationJoinsMetadataAndScanDrainInEitherOrder() {
+    for failure: PrecommitFailure in [.replayMetadataFirst, .replayDrainFirst,
+                                      .replayFailureFirst, .replayDrainBeforeFailure] {
+      assertPrecommitFailureRetainsPredecessor(replacement: true, failure: failure)
+    }
+  }
+
+  func testFailedPreparedAbortSettlesRepeatedCancelAndTerminateWithStorage() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .failedAbort)
+  }
+
+  func testDefinitiveCommitErrorCannotPublishAContradictoryCommittedState() {
+    assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .definitiveCommitError)
+  }
+
+  private enum PrecommitFailure {
+    case decode, reviewAlias, ownerAlias, receiptCleanup, readCancellation, commitCancellation,
+      background, expiredCommit, abortBeforeRead, preparedReceipt, wrongReceipt, pendingTerminate,
+      malformedPrepare, deliveredThenApproved, replayMetadataFirst, replayDrainFirst,
+      replayFailureFirst, replayDrainBeforeFailure, failedAbort, definitiveCommitError
+  }
+
+  // Observe the existing private owners without adding a production fault switch.
+  // Identity, open handles and frame fences matter here, not just equal reply fields.
+  private func roundStoredValue(_ object: Any, _ name: String) -> Any? {
+    guard let value = Mirror(reflecting: object).children.first(where: { $0.label == name })?.value else {
+      return nil
+    }
+    let mirror = Mirror(reflecting: value)
+    return mirror.displayStyle == .optional ? mirror.children.first?.value : value
+  }
+
+  private func assertPrecommitFailureRetainsPredecessor(
+    replacement: Bool, failure: PrecommitFailure,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      let nativeId = String(repeating: "ab", count: 32)
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      var alias = 0
+      var clock: TimeInterval = 100
+      var failAliasAt: Int?
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
+      var readCompletion: ((Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void)?
+      var reads = 0
+      var approvals = 0
+      var redisplays = 0
+      var cancelledIntakes: [VaultNativeToken] = []
+      var abortedCandidates: [VaultNativeToken] = []
+      var commits = 0
+      var commitCalls = 0
+      var queries = 0
+      var committedReceipt = VaultRoundCommitResult()
+      var heldCommit: (() -> Void)?
+      var heldAbort: (() -> Void)?
+      var heldFinish: ((IOSSigningRoundFinishOutcome) -> Void)?
+      var terminalCancels: [VaultNativeToken] = []
+      var metadataCompletion: ((Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void)?
+      var scanDrain: ((UInt32) -> Void)?
+      let replay = [PrecommitFailure.replayMetadataFirst, .replayDrainFirst,
+                    .replayFailureFirst, .replayDrainBeforeFailure].contains(failure)
+      let response = self.roundReplay(70).response
+      let coordinator = IOSSigningRoundCoordinator(
+        workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        now: { clock }, foreground: { true },
+        acknowledge: { _, done in acknowledgement = done },
+        review: { _, _, storage, done in
+          XCTAssertTrue(storage === owner)
+          reads += 1
+          readCompletion = done
+        },
+        finish: { _, _, _, _, _, admit, done in
+          approvals += 1; admit()
+          if approvals == 2 && failure == .deliveredThenApproved { heldFinish = done }
+          else { done(.success(response)) }
+        },
+        redisplay: { actual, _, storage, _, done in
+          XCTAssertTrue(storage === owner)
+          XCTAssertEqual(withUnsafeBytes(of: actual) { Array($0) },
+                         withUnsafeBytes(of: response) { Array($0) })
+          redisplays += 1
+          if replay && redisplays == 2 { metadataCompletion = done; return }
+          done(.success(self.roundFrames(roundIndex: 0)))
+        },
+        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+        cancelIntake: { cancelledIntakes.append($0); return 0 },
+        drainIntake: { _, _, done in scanDrain = done },
+        concealRequest: { _ in XCTFail("No approval/review retirement before commit"); return 0 },
+        terminalCancel: { terminalCancels.append($0); return 0 },
+        clearCamera: { _ in },
+        makeAlias: {
+          alias += 1
+          return alias == failAliasAt ? nil : String(format: "%064llx", UInt64(alias))
+        }, event: { _ in }, preparedHandoff: .init(
+          prepare: { _, done in
+            acknowledgement = { old in
+              var prepared = VaultRoundPreparedResult()
+              prepared.status = old.status; prepared.outcome = old.outcome
+              prepared.candidate = old.review; prepared.request_retire = old.request_retire
+              prepared.terminal_cancel = old.terminal_cancel; prepared.response = old.response
+              withUnsafeMutableBytes(of: &prepared.review_binding) { $0.initializeMemory(as: UInt8.self, repeating: 7) }
+              prepared.review_bytes = 1
+              if old.outcome == 2 {
+                prepared.review_binding = VaultRoundPreparedResult().review_binding
+                prepared.review_bytes = 0
+              }
+              if failure == .malformedPrepare, IOSSharedSpendBytes.sameToken(old.review, self.roundReviewed(22).review) {
+                prepared.candidate = VaultNativeToken()
+              }
+              done(prepared)
+            }
+          },
+          review: { _, _, storage, done in
+            XCTAssertTrue(storage === owner); reads += 1; readCompletion = done
+          },
+          commit: { candidate, _, _, storage, done in
+            XCTAssertTrue(storage === owner); commitCalls += 1
+            if commitCalls == 2 && failure == .preparedReceipt { done(VaultRoundCommitResult()); return }
+            commits += 1
+            var receipt = VaultRoundCommitResult()
+            receipt.status = 0; receipt.state = 2; receipt.review = candidate
+            let seed = withUnsafeBytes(of: candidate) { $0[0] }
+            receipt.request_retire = self.token(seed &+ 1)
+            receipt.terminal_cancel = self.token(seed &+ 2)
+            committedReceipt = receipt
+            if commits == 2 && failure == .definitiveCommitError {
+              var refused = VaultRoundCommitResult(); refused.status = 6
+              done(refused); return
+            }
+            if commits == 2 && failure == .commitCancellation { heldCommit = { done(receipt) } }
+            else if commits == 2 && (failure == .receiptCleanup || failure == .wrongReceipt) { done(VaultRoundCommitResult()) }
+            else { done(receipt) }
+          },
+          state: { candidate, _, done in
+            queries += 1
+            XCTAssertTrue(IOSSharedSpendBytes.sameToken(candidate, self.roundReviewed(22).review))
+            if failure == .preparedReceipt {
+              var pending = VaultRoundCommitResult(); pending.state = 1; done(pending)
+            } else if failure == .wrongReceipt {
+              var wrong = committedReceipt; wrong.terminal_cancel = self.token(99); done(wrong)
+            } else { done(committedReceipt) }
+          },
+          abort: { candidate, _, done in
+            abortedCandidates.append(candidate)
+            var result = VaultRoundAbortResult(); result.status = 0; result.retained = commits == 2 ? 0 : 1
+            if failure == .failedAbort { result.status = 9; result.retained = 0 }
+            if failure == .readCancellation || failure == .abortBeforeRead || failure == .commitCancellation ||
+                failure == .background || failure == .pendingTerminate {
+              heldAbort = { done(result) }
+            } else { done(result) }
+          },
+          retire: { candidate, previous, _, done in
+            terminalCancels.append(previous ?? candidate); done(0)
+          }
+        )
+      )
+      defer {
+        acknowledgement = nil; readCompletion = nil; heldCommit = nil; heldAbort = nil
+        metadataCompletion = nil; scanDrain = nil
+        coordinator.interrupt()
+        heldFinish?(.failure(.cancelled)); heldFinish = nil
+      }
+
+      let first = try! coordinator.adopt(id: id, begin: self.roundScan(10), storageOwner: owner).get()
+      _ = coordinator.acceptFrame(self.roundScan(10, state: 3, unique: 1, expected: 1), handle: first.handle)
+      XCTAssertTrue(coordinator.cameraStopped(handle: first.handle, result: self.roundHidden(11), completeCamera: { true }))
+      var ready: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: first.handle) { ready = try? $0.get() }
+      acknowledgement?(self.roundReviewed(12))
+      readCompletion?(.success(self.roundReview(operationId: nativeId, roundIndex: 0)))
+      var signed: [String: Any]?
+      coordinator.finish(id: id, reviewId: ready!["reviewId"] as! String, binding: ready!["binding"] as! String) {
+        signed = try? $0.get()
+      }
+      XCTAssertNotNil(signed)
+      XCTAssertEqual(try! coordinator.concealResponse(id: id, displayId: signed!["displayId"] as! String).get()["status"] as? String, "hidden")
+
+      let current = self.roundStoredValue(coordinator, "operation")!
+      let oldResponse = self.roundStoredValue(current, "response")! as AnyObject
+      let oldTerminal = self.roundStoredValue(current, "terminalCancel") as! IOSNativeHandle<VaultNativeToken>
+      let oldPair = self.roundStoredValue(oldResponse, "handle") as! IOSNativeHandle<VaultRoundResponseHandle>
+      let oldFence = self.roundStoredValue(oldResponse, "frameFence") as! IOSSigningRoundFrameFence
+      // Conceal removes the decoded metadata; its exact identity remains on Response.
+      let oldMetadata = self.roundStoredValue(oldResponse, "metadataIdentity") as! IOSSigningRoundMetadata.Identity
+      let fenceWasCurrent = oldFence.isCurrent
+      let second = try! coordinator.adopt(
+        id: id, begin: self.roundScan(20, state: replacement ? 4 : 0), storageOwner: owner
+      ).get()
+      _ = coordinator.acceptFrame(self.roundScan(20, state: 3, unique: 1, expected: 1), handle: second.handle)
+      XCTAssertTrue(coordinator.cameraStopped(handle: second.handle, result: self.roundHidden(21), completeCamera: { true }))
+      var rejected: IOSVaultFailure?
+      var candidateReply: [String: Any]?
+      var hiddenReplies = 0
+      coordinator.acknowledgeHidden(id: id, handle: second.handle) {
+        hiddenReplies += 1
+        rejected = $0.failure; candidateReply = try? $0.get()
+      }
+      acknowledgement?(replay ? self.roundReplay(70) : self.roundReviewed(22, outcome: replacement ? 3 : 1))
+      if replay {
+        XCTAssertNotNil(metadataCompletion)
+        var cancels = 0
+        var cancelled: [String: Any]?
+        coordinator.cancelScan(id: id, handle: second.handle) {
+          cancels += 1; cancelled = try? $0.get()
+        }
+        XCTAssertNotNil(scanDrain)
+        let drainFirst = failure == .replayDrainFirst || failure == .replayDrainBeforeFailure
+        if drainFirst {
+          scanDrain?(0); scanDrain = nil
+          XCTAssertEqual(cancels, 0, "Scan drain must still join the metadata callback")
+          XCTAssertEqual(hiddenReplies, 0)
+        }
+        let metadata = self.roundFrames(roundIndex: 0)
+        let succeeds = failure == .replayMetadataFirst || failure == .replayDrainFirst
+        metadataCompletion?(succeeds ? .success(metadata) : .failure(.cancelled))
+        metadataCompletion = nil
+        if !drainFirst {
+          XCTAssertEqual(cancels, 0); XCTAssertEqual(hiddenReplies, 0)
+          scanDrain?(0); scanDrain = nil
+        }
+        XCTAssertEqual(hiddenReplies, 1); XCTAssertEqual(rejected, .cancelled)
+        XCTAssertEqual(cancels, 1); XCTAssertEqual(cancelled?["status"] as? String, "revoked")
+        XCTAssertEqual(cancelled?["retained"] as? Bool, true)
+        XCTAssertNil(candidateReply); XCTAssertTrue(coordinator.hasOwner)
+        XCTAssertTrue(owner.isCurrent); XCTAssertTrue(coordinator.canStart(id: id))
+        XCTAssertTrue(terminalCancels.isEmpty); XCTAssertEqual(commits, 1)
+        XCTAssertFalse(coordinator.hasCleanupFault)
+        if succeeds { XCTAssertTrue(metadata.isClosed) }
+        return
+      }
+      XCTAssertEqual(reads, failure == .malformedPrepare ? 1 : 2)
+      if failure != .malformedPrepare { XCTAssertNil(rejected) }
+      // A successful hidden ACK alone must not transfer the predecessor's terminal capability.
+      XCTAssertTrue((self.roundStoredValue(current, "terminalCancel") as? IOSNativeHandle<VaultNativeToken>) === oldTerminal,
+                    "Candidate terminal token replaced the predecessor before native decode", file: file, line: line)
+      XCTAssertEqual(self.roundStoredValue(current, "id") as? String, id)
+      XCTAssertEqual(self.roundStoredValue(current, "nativeOperationId") as? String, nativeId)
+      XCTAssertTrue(self.roundStoredValue(current, "response").map { $0 as AnyObject } === oldResponse)
+      if failure != .malformedPrepare {
+        var approvalFailure: IOSVaultFailure?
+        coordinator.finish(id: id, reviewId: ready!["reviewId"] as! String, binding: ready!["binding"] as! String) {
+          approvalFailure = $0.failure
+        }
+        XCTAssertEqual(approvalFailure, .native)
+        XCTAssertEqual(approvals, 1, "A prepared candidate has no approval authority")
+      }
+
+      var cancelled: [String: Any]?
+      var terminalReply: [String: Any]?
+      if failure == .readCancellation || failure == .abortBeforeRead {
+        coordinator.cancelScan(id: id, handle: second.handle) { cancelled = try? $0.get() }
+        XCTAssertNil(cancelled); XCTAssertNil(rejected)
+        if failure == .abortBeforeRead {
+          heldAbort?(); heldAbort = nil
+          XCTAssertNil(cancelled, "Rust abort alone does not drain the native read callback")
+          XCTAssertNil(rejected)
+          XCTAssertFalse(coordinator.canStart(id: id), "No next intake before native continuation settles")
+        }
+      } else if failure == .background { coordinator.interrupt() }
+      else if failure == .pendingTerminate {
+        coordinator.terminate(id: id) { terminalReply = try? $0.get() }
+        XCTAssertNil(terminalReply)
+      }
+      if failure == .expiredCommit { clock = 220 }
+      if failure == .decode || failure == .failedAbort {
+        let bytes = Array("{".utf8)
+        let invalid = bytes.withUnsafeBufferPointer {
+          IOSSigningRoundReview(bytes: $0, binding: [UInt8](repeating: 7, count: 32))
+        }
+        XCTAssertNil(invalid, "Exercise the real bounded JSON decoder")
+        readCompletion?(.failure(.native))
+      } else if failure != .malformedPrepare {
+        if failure == .reviewAlias || failure == .ownerAlias {
+          failAliasAt = alias + (failure == .ownerAlias ? 2 : 1)
+        }
+        readCompletion?(.success(self.roundReview(
+          operationId: replacement ? String(repeating: "cd", count: 32) : nativeId,
+          roundIndex: replacement ? 0 : 1
+        )))
+        if let failAliasAt { XCTAssertEqual(alias, failAliasAt) }
+      }
+
+      if failure == .failedAbort {
+        XCTAssertEqual(rejected, .storage); XCTAssertTrue(coordinator.hasCleanupFault)
+        var repeated: IOSVaultFailure?
+        var terminal: IOSVaultFailure?
+        coordinator.cancelScan(id: id, handle: second.handle) { repeated = $0.failure }
+        coordinator.terminate(id: id) { terminal = $0.failure }
+        XCTAssertEqual(repeated, .storage, "A failed cleanup cannot leave a new cancel callback pending")
+        XCTAssertEqual(terminal, .storage, "A failed cleanup cannot leave terminal cleanup pending")
+        XCTAssertEqual(abortedCandidates.count, 1); XCTAssertFalse(owner.isCurrent)
+        return
+      }
+      if failure == .definitiveCommitError {
+        XCTAssertNil(candidateReply); XCTAssertEqual(rejected, .cancelled)
+        XCTAssertEqual(queries, 0, "Canonical rejection must not become a successful receipt query")
+        XCTAssertEqual(abortedCandidates.count, 1)
+        XCTAssertFalse(coordinator.hasOwner); XCTAssertFalse(coordinator.hasCleanupFault)
+        return
+      }
+
+      if failure == .receiptCleanup {
+        XCTAssertEqual(queries, 1); XCTAssertEqual(commits, 2)
+        XCTAssertEqual(candidateReply?["outcome"] as? String, "replaced")
+        XCTAssertNotEqual(candidateReply?["ownerId"] as? String, id)
+        XCTAssertTrue(abortedCandidates.isEmpty)
+        var staleClose: [String: Any]?
+        coordinator.terminate(id: id) { staleClose = try? $0.get() }
+        XCTAssertEqual(staleClose?["status"] as? String, "absent")
+        XCTAssertTrue(coordinator.hasOwner)
+        coordinator.cancelScan(id: id, handle: second.handle) { cancelled = try? $0.get() }
+        XCTAssertEqual(cancelled?["retained"] as? Bool, false)
+        XCTAssertEqual(cancelled?["status"] as? String, "revoked")
+        XCTAssertEqual(abortedCandidates.count, 1)
+        XCTAssertTrue(abortedCandidates.first.map {
+          IOSSharedSpendBytes.sameToken($0, self.roundReviewed(22).review)
+        } == true)
+        XCTAssertFalse(coordinator.hasOwner); XCTAssertFalse(owner.isCurrent)
+        XCTAssertTrue(terminalCancels.isEmpty)
+        XCTAssertEqual(approvals, 1)
+        return
+      }
+      if failure == .deliveredThenApproved {
+        let ready = candidateReply!
+        coordinator.finish(id: ready["ownerId"] as! String, reviewId: ready["reviewId"] as! String,
+                           binding: ready["binding"] as! String) { _ in }
+        XCTAssertEqual(approvals, 2)
+        coordinator.cancelScan(id: id, handle: second.handle) { cancelled = try? $0.get() }
+        XCTAssertEqual(cancelled?["status"] as? String, "absent")
+        XCTAssertEqual(cancelled?["retained"] as? Bool, false)
+        XCTAssertTrue(coordinator.hasOwner, "An old handoff alias cannot cancel later protected work")
+        XCTAssertTrue(abortedCandidates.isEmpty)
+        return
+      }
+      if failure == .wrongReceipt {
+        XCTAssertEqual(rejected, .storage); XCTAssertNil(candidateReply)
+        XCTAssertEqual(commitCalls, 2); XCTAssertEqual(queries, 1)
+        XCTAssertTrue(coordinator.hasOwner); XCTAssertTrue(coordinator.hasCleanupFault)
+        XCTAssertFalse(owner.isCurrent); XCTAssertFalse(coordinator.canStart(id: id))
+        XCTAssertEqual(self.roundStoredValue(current, "id") as? String, id)
+        XCTAssertTrue(self.roundStoredValue(current, "response").map { $0 as AnyObject } === oldResponse)
+        var redisplayFailure: IOSVaultFailure?
+        coordinator.redisplayResponse(id: id) { redisplayFailure = $0.failure }
+        XCTAssertEqual(redisplayFailure, .busy)
+        XCTAssertEqual(redisplays, 1, "A blocked owner must not reach the redisplay worker")
+        XCTAssertTrue(abortedCandidates.isEmpty); XCTAssertEqual(approvals, 1)
+        var terminalFailure: IOSVaultFailure?
+        coordinator.terminate(id: id) { terminalFailure = $0.failure }
+        XCTAssertEqual(terminalFailure, .storage, "The fault stays latched after exact terminal cleanup")
+        XCTAssertFalse(coordinator.hasOwner, "Unknown delivery must not leave native payload owners stuck on exit")
+        XCTAssertTrue(coordinator.hasCleanupFault)
+        return
+      }
+      if failure == .commitCancellation {
+        XCTAssertEqual(commits, 2); XCTAssertNil(candidateReply)
+        let pendingStage = self.roundStoredValue(current, "stage")!
+        let reservedReviewId = self.roundStoredValue(pendingStage, "reviewId") as! String
+        var approvalFailure: IOSVaultFailure?
+        coordinator.finish(id: id, reviewId: reservedReviewId, binding: ready!["binding"] as! String) {
+          approvalFailure = $0.failure
+        }
+        XCTAssertEqual(approvalFailure, .native)
+        XCTAssertEqual(approvals, 1, "Even a reserved alias cannot approve before confirmed commit")
+        coordinator.cancelScan(id: id, handle: second.handle) { cancelled = try? $0.get() }
+        XCTAssertNil(cancelled); XCTAssertNil(rejected)
+        heldCommit?()
+        XCTAssertNil(candidateReply); XCTAssertTrue(coordinator.hasOwner)
+        heldAbort?()
+        XCTAssertEqual(rejected, .cancelled)
+        XCTAssertEqual(cancelled?["retained"] as? Bool, false)
+        XCTAssertFalse(coordinator.hasOwner); XCTAssertFalse(owner.isCurrent)
+        XCTAssertEqual(abortedCandidates.count, 1)
+        XCTAssertEqual(queries, 0); XCTAssertEqual(approvals, 1)
+        return
+      }
+      if failure == .readCancellation || failure == .abortBeforeRead || failure == .background || failure == .pendingTerminate {
+        XCTAssertNil(candidateReply)
+        if failure != .abortBeforeRead { XCTAssertNil(rejected) }
+        XCTAssertTrue(coordinator.hasOwner); XCTAssertTrue(owner.isCurrent)
+        XCTAssertEqual(commits, 1)
+        heldAbort?()
+        if failure == .background || failure == .pendingTerminate {
+          XCTAssertEqual(rejected, .cancelled)
+          XCTAssertFalse(coordinator.hasOwner); XCTAssertFalse(owner.isCurrent)
+          XCTAssertEqual(abortedCandidates.count, 1)
+          XCTAssertEqual(terminalCancels.count, 1)
+          if failure == .pendingTerminate { XCTAssertEqual(terminalReply?["status"] as? String, "closed") }
+          return
+        }
+        XCTAssertEqual(cancelled?["retained"] as? Bool, true)
+        var repeated: [String: Any]?
+        coordinator.cancelScan(id: id, handle: second.handle) { repeated = try? $0.get() }
+        XCTAssertEqual(repeated?["status"] as? String, "absent")
+        XCTAssertEqual(repeated?["retained"] as? Bool, true)
+      }
+
+      XCTAssertEqual(rejected, failure == .readCancellation || failure == .abortBeforeRead ? .cancelled : failure == .expiredCommit ? .expired : .native)
+      XCTAssertTrue(coordinator.hasOwner, "Precommit refusal retired the predecessor", file: file, line: line)
+      XCTAssertTrue(owner.isCurrent, file: file, line: line)
+      XCTAssertTrue(coordinator.canStart(id: id), file: file, line: line)
+      XCTAssertEqual(self.roundStoredValue(current, "id") as? String, id)
+      XCTAssertEqual(self.roundStoredValue(current, "nativeOperationId") as? String, nativeId)
+      XCTAssertTrue((self.roundStoredValue(current, "terminalCancel") as? IOSNativeHandle<VaultNativeToken>) === oldTerminal,
+                    file: file, line: line)
+      XCTAssertTrue(self.roundStoredValue(current, "response").map { $0 as AnyObject } === oldResponse, file: file, line: line)
+      XCTAssertEqual(withUnsafeBytes(of: oldPair.value) { Array($0) }, withUnsafeBytes(of: response) { Array($0) },
+                     "Predecessor response handle was erased", file: file, line: line)
+      XCTAssertEqual(oldFence.isCurrent, fenceWasCurrent)
+      XCTAssertTrue((self.roundStoredValue(oldResponse, "frameFence") as? IOSSigningRoundFrameFence) === oldFence)
+      XCTAssertEqual(self.roundStoredValue(oldResponse, "metadataIdentity") as? IOSSigningRoundMetadata.Identity, oldMetadata)
+      XCTAssertTrue(terminalCancels.isEmpty, "Decode/allocation refusal used terminal cancellation", file: file, line: line)
+      XCTAssertEqual(cancelledIntakes.count, failure == .malformedPrepare ? 1 : 0)
+      if let token = cancelledIntakes.first {
+        XCTAssertTrue(IOSSharedSpendBytes.sameToken(token, self.roundScan(20).scan))
+      }
+      XCTAssertEqual(abortedCandidates.count, failure == .malformedPrepare ? 0 : 1, "Abort the exact candidate stage", file: file, line: line)
+      if let token = abortedCandidates.first {
+        XCTAssertTrue(IOSSharedSpendBytes.sameToken(token, self.roundReviewed(22).review))
+      }
+      XCTAssertEqual(commits, 1, "Only the predecessor committed; no commit for the refused candidate")
+      XCTAssertEqual(queries, failure == .preparedReceipt ? 1 : 0)
+      XCTAssertEqual(commitCalls, failure == .preparedReceipt ? 2 : 1)
+      var redisplayed: [String: Any]?
+      coordinator.redisplayResponse(id: id) { redisplayed = try? $0.get() }
+      XCTAssertEqual(redisplayed?["id"] as? String, id, file: file, line: line)
+      XCTAssertEqual(redisplays, 2, file: file, line: line)
+      XCTAssertEqual(approvals, 1, "No second protected read or approval", file: file, line: line)
+      XCTAssertFalse(coordinator.hasCleanupFault)
     }
   }
 

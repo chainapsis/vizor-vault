@@ -46,8 +46,20 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
         authority_faults.then(super::super::fixture_tests::retired_review_capability);
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    let raw = std::fs::read(input_root().join(format!("{family}.request.cbor"))).unwrap();
+    let name = format!("{family}.request.cbor");
+    let source = std::fs::read(input_root().join(&name)).unwrap();
+    let original = PqTransparentRequest::decode(&source).unwrap();
+    let raw = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs")
+            .join(name),
+    )
+    .unwrap();
     let request = PqTransparentRequest::decode(&raw).unwrap();
+    assert_eq!(request.request_id(), original.request_id());
+    assert_eq!(request.network(), original.network());
+    assert_eq!(request.pczt(), original.pczt());
+    assert!(request.funding().eq(original.funding()));
     assert_eq!(request.encode().unwrap().as_slice(), raw);
     assert_eq!(request.network(), NetworkId::Testnet);
     assert_eq!(request.account_commitment(), testnet_account(None));
@@ -72,14 +84,27 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
     let bytes = unsafe { std::slice::from_raw_parts(buffer.0.data, buffer.0.len) };
     assert_eq!(bytes, snapshot.review_json());
     let projected: Value = serde_json::from_slice(bytes).unwrap();
-    assert_eq!(projected["schema_version"], 2);
+    assert_eq!(projected["schema_version"], 3);
     assert_eq!(projected["purpose"], "pq_transparent");
-    assert_eq!(projected["round_index"], 0);
-    assert_eq!(projected["roundCount"], 1);
-    assert_eq!(projected["first_ordinal"], 0);
-    assert_eq!(projected["end_ordinal"], 1);
-    assert_eq!(projected["final_round"], true);
-    assert!(projected["expected_prefix_digest"].is_null());
+    assert_eq!(projected["profile"], "signing_request");
+    assert_eq!(projected["member_count"], 1);
+    assert_eq!(projected["network"], "testnet");
+    assert_eq!(
+        projected["account_commitment"],
+        hex::encode(request.account_commitment().as_bytes())
+    );
+    for removed in [
+        "manifest_digest",
+        "round_index",
+        "roundCount",
+        "first_ordinal",
+        "end_ordinal",
+        "final_round",
+        "expected_prefix_digest",
+        "projected_prefix_digest",
+    ] {
+        assert!(projected.get(removed).is_none());
+    }
     let proof = {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
@@ -98,12 +123,10 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
         assert!(prepared.request() == &request);
         let facts = prepared.review();
         assert_eq!(native.review_binding.as_slice(), facts.hash().as_bytes());
-        for field in ["manifest_digest", "projected_prefix_digest"] {
-            assert_eq!(
-                projected[field],
-                hex::encode(request.request_digest().as_bytes())
-            );
-        }
+        assert_eq!(
+            projected["request_digest"],
+            hex::encode(request.request_digest().as_bytes())
+        );
         assert_eq!(
             projected["operation_id"],
             hex::encode(request.request_id().as_bytes())
@@ -161,7 +184,7 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
         json!({"request_id": hex::encode(request.request_id().as_bytes()),
             "request_digest": hex::encode(request.request_digest().as_bytes()),
             "account_commitment": hex::encode(request.account_commitment().as_bytes()),
-            "review_binding": hex::encode(facts.hash().as_bytes()), "review_hash_version": 2,
+            "review_binding": hex::encode(facts.hash().as_bytes()), "review_hash_version": 1,
             "outputs": outputs, "action": action, "input_zat": facts.input_value(),
             "headline_zat": facts.headline_value(), "recipient_count": facts.recipient_count(),
             "kept_zat": facts.kept_value(), "total_leaving_zat": facts.total_leaving()})
@@ -247,8 +270,8 @@ fn family_contract(family: &str) -> Value {
     content["content"]["unrecognized"] = json!(true);
     add("unknown_content_field", content);
     let mut interval = original.clone();
-    interval["end_ordinal"] = json!(2);
-    add("round_interval", interval);
+    interval["member_count"] = json!(2);
+    add("member_count", interval);
     let mut role = original.clone();
     role["content"]["outputs"][0]["role"] = json!("claimed_change");
     add("obsolete_role", role);
@@ -324,17 +347,18 @@ fn export_pq_adapter_contract() {
     let output =
         std::path::PathBuf::from(std::env::var_os("VAULT_PQ_CONTRACT_EXPORT_PATH").unwrap());
     assert!(output.is_absolute());
-    std::fs::write(
-        output,
-        serde_json::to_vec_pretty(&pq_adapter_contract()).unwrap(),
-    )
-    .unwrap();
+    use std::io::Write;
+    let bytes = serde_json::to_vec_pretty(&pq_adapter_contract()).unwrap();
+    std::fs::File::create_new(output)
+        .unwrap()
+        .write_all(&bytes)
+        .unwrap();
 }
 
 #[test]
 fn pq_adapter_contract_matches_live_owner() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/adapter-contracts/pq-review.json");
+        .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-review.json");
     let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(pq_adapter_contract(), expected);
 }
