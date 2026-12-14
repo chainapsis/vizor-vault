@@ -57,7 +57,10 @@ fn preparing(round: &RoundSession) -> Result<&RoundPreparing, VaultNativeStatus>
     match round {
         RoundSession::Active(active) => match &active.phase {
             ActiveRoundPhase::Preparing(value) => Ok(value),
-            _ => Err(VaultNativeStatus::InvalidHandle),
+            ActiveRoundPhase::Reviewing(_)
+            | ActiveRoundPhase::Approving(_)
+            | ActiveRoundPhase::Authorizing(_)
+            | ActiveRoundPhase::Signing(_) => Err(VaultNativeStatus::InvalidHandle),
         },
         RoundSession::Staging(stage) => match &stage.phase {
             RoundStagePhase::Preparing(value) => Ok(value),

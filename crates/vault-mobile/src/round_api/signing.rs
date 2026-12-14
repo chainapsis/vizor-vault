@@ -697,41 +697,49 @@ impl DeferredGuard {
     }
 }
 
-// Test instrumentation owns the real request and prior prefix, rather than a
-// free-standing marker whose destructor can run before the payload it measures.
-#[cfg(test)]
-struct DeferredWorkProbe {
+// Payload ownership is established before guard construction or random-token
+// allocation. Every early exit destroys the actual request/prior first, then
+// the guard's payloads, and only then releases the counted worker.
+struct DeferredPreparationWorker {
     work: Option<PreparationWork>,
+    guard: Option<DeferredGuard>,
+    claim: Option<RoundWorkerClaim>,
     probe: Option<WorkerPayloadProbe>,
 }
 
-#[cfg(test)]
-impl DeferredWorkProbe {
-    fn new(work: PreparationWork) -> Self {
+impl DeferredPreparationWorker {
+    fn new(work: PreparationWork, claim: RoundWorkerClaim) -> Self {
         Self {
             work: Some(work),
+            guard: None,
+            claim: Some(claim),
             probe: Some(WorkerPayloadProbe::new()),
         }
     }
 
-    fn into_work(mut self) -> PreparationWork {
-        self.work.take().expect("instrumented preparation work")
+    fn claim(&self) -> &RoundWorkerClaim {
+        self.guard
+            .as_ref()
+            .expect("constructed preparation guard")
+            .claim()
+    }
+
+    fn disarm(mut self) -> RoundWorkerClaim {
+        drop(self.work.take());
+        drop(self.probe.take());
+        self.guard
+            .take()
+            .expect("constructed preparation guard")
+            .disarm()
     }
 }
 
-#[cfg(test)]
-impl std::ops::Deref for DeferredWorkProbe {
-    type Target = PreparationWork;
-    fn deref(&self) -> &PreparationWork {
-        self.work.as_ref().expect("instrumented preparation work")
-    }
-}
-
-#[cfg(test)]
-impl Drop for DeferredWorkProbe {
+impl Drop for DeferredPreparationWorker {
     fn drop(&mut self) {
         drop(self.work.take());
         drop(self.probe.take());
+        drop(self.guard.take());
+        drop(self.claim.take());
     }
 }
 
@@ -741,39 +749,37 @@ pub(super) fn complete_deferred_preparation(
     staged: bool,
     claim: RoundWorkerClaim,
 ) -> Result<RoundPreparedBegin, VaultNativeStatus> {
-    #[cfg(test)]
-    let work = DeferredWorkProbe::new(work);
-    let guard_handle = work.handle.clone();
-    #[cfg(test)]
-    let guard_handle = if take_deferred_preparation_fault(1) {
-        VaultNativeToken {
-            bytes: [0; HANDLE_BYTES],
-        }
-    } else {
-        guard_handle
-    };
+    let mut worker = DeferredPreparationWorker::new(work, claim);
+    let work = worker.work.as_ref().expect("owned preparation work");
     let guard = if staged {
-        DeferredGuard::Staged(Box::new(ExactStageGuard::new(
+        let guard_handle = work.handle.clone();
+        #[cfg(test)]
+        let guard_handle = if take_deferred_preparation_fault(1) {
+            VaultNativeToken {
+                bytes: [0; HANDLE_BYTES],
+            }
+        } else {
+            guard_handle
+        };
+        DeferredGuard::Staged(Box::new(ExactStageGuard::new_retaining_claim(
             work.intake_scan
                 .clone()
                 .ok_or(VaultNativeStatus::Internal)?,
             guard_handle,
-            claim,
+            &mut worker.claim,
         )?))
     } else {
         DeferredGuard::Initial(ExactPhaseGuard::new(
             GuardedPhase::Preparing(work.handle.clone()),
-            claim,
+            worker.claim.take().expect("owned preparation claim"),
         ))
     };
-    let payload_probe = WorkerPayloadProbe::new();
+    worker.guard = Some(guard);
     #[cfg(test)]
     if take_deferred_preparation_fault(2) {
         return Err(VaultNativeStatus::Unavailable);
     }
     let candidate_token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
-    #[cfg(test)]
-    let work = work.into_work();
     let PreparationWork {
         request,
         policy,
@@ -786,13 +792,13 @@ pub(super) fn complete_deferred_preparation(
         generation,
         prior,
         intake_scan,
-    } = work;
+    } = worker.work.take().expect("owned preparation work");
     let ReviewedRequest {
         prepared,
         review,
         binding,
     } = review_request(
-        guard.claim().identity(),
+        worker.claim().identity(),
         request,
         policy,
         limits,
@@ -814,7 +820,7 @@ pub(super) fn complete_deferred_preparation(
         let selected = viewing_api::selected_identity(&viewing)
             .ok_or(VaultNativeStatus::ViewingUnavailable)?;
         if viewing.generation != generation
-            || !Arc::ptr_eq(&selected, guard.claim().identity())
+            || !Arc::ptr_eq(&selected, worker.claim().identity())
             || viewing.round.closing.is_some()
             || viewing_api::selection_mutation_pending(&viewing)
         {
@@ -877,8 +883,7 @@ pub(super) fn complete_deferred_preparation(
     }
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_REPLY_PAUSE);
-    drop(payload_probe);
-    drop(guard.disarm());
+    drop(worker.disarm());
     Ok(result)
 }
 

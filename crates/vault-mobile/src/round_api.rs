@@ -1764,6 +1764,19 @@ impl ExactStageGuard {
         handle: VaultNativeToken,
         claim: RoundWorkerClaim,
     ) -> Result<Self, VaultNativeStatus> {
+        Self::new_retaining_claim(scan, handle, &mut Some(claim))
+    }
+
+    // The caller retains its counted claim through every fallible check. Only
+    // a successfully constructed guard takes custody of it.
+    fn new_retaining_claim(
+        scan: VaultNativeToken,
+        handle: VaultNativeToken,
+        claim: &mut Option<RoundWorkerClaim>,
+    ) -> Result<Self, VaultNativeStatus> {
+        if claim.is_none() {
+            return Err(VaultNativeStatus::Internal);
+        }
         let viewing = viewing_api::healthy_lock()?;
         let session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -1807,7 +1820,7 @@ impl ExactStageGuard {
             predecessor_response: Some(Arc::clone(&staging.predecessor.value.response)),
             selected_identity: Some(Arc::clone(selected_identity)),
             origin: accepted.origin,
-            claim: Some(claim),
+            claim: claim.take(),
             armed: true,
         })
     }
