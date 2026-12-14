@@ -152,14 +152,13 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   }
 
   @override
-  Future<void> cancel(String id, {String? handle}) async {
+  Future<SigningScanCancelOutcome> cancel(String id, {String? handle}) async {
     _recordCancel(id, handle: handle);
     if (onNativeCleanup != null) await onNativeCleanup!(id);
     if (onCancel != null) {
       await onCancel!(id);
-    } else {
-      await _platform.cancel(id, handle: handle);
     }
+    return _platform.cancel(id, handle: handle);
   }
 
   void _recordCancel(String id, {String? handle}) {
@@ -303,7 +302,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'handle': sharedSpendFixtureHandle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
       },
       'acknowledgeSigningScanHidden' =>
@@ -341,7 +340,12 @@ final class RecordingSharedSpendService implements SigningRoundClient {
               .codeUnits,
         ),
       },
-      'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
+      'cancelSigningScan' => {
+        'version': 1,
+        'id': id,
+        'status': 'revoked',
+        'retained': false,
+      },
       'acknowledgeSharedSpendHidden' => throw PlatformException(
         code: 'unimplemented',
       ),

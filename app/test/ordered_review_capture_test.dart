@@ -124,9 +124,7 @@ void main() {
             evidence: {
               'paymentZat': amount,
               'debitZat': round?.totalLeavingZat ?? spend.externalDebitZat,
-              'memberOrdinals': round?.members
-                  .map((m) => m.globalOrdinal)
-                  .toList(),
+              'memberOrdinals': round?.members.map((m) => m.ordinal).toList(),
               'nativeAdmission': false,
             },
           );
@@ -136,7 +134,7 @@ void main() {
             final details = find.byKey(
               ValueKey(
                 ordered
-                    ? 'review-transaction-details-${round!.members[index].globalOrdinal}'
+                    ? 'review-transaction-details-${round!.members[index].ordinal}'
                     : 'review-recipient-details-$index',
               ),
             );

@@ -460,9 +460,7 @@ void main() {
     await mount(t, SigningRoundReviewBody(review: round), captureViewports[1]);
     expect(find.text(ScreenCopy.signingWith), findsOneWidget);
     for (final member in round.members) {
-      final section = find.byKey(
-        ValueKey('round-member-${member.globalOrdinal}'),
-      );
+      final section = find.byKey(ValueKey('round-member-${member.ordinal}'));
       for (final payment in member.review.review.payments) {
         expect(
           find.descendant(of: section, matching: amount(payment.amountZat)),

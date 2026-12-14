@@ -1067,7 +1067,7 @@ void main() {
         service.transformReply = (method, value) {
           final reply = Map<String, dynamic>.from(value! as Map);
           if (method == 'startSigningScan') {
-            reply['stagedFinalCandidate'] = true;
+            reply['replacementCandidate'] = true;
             reply['handle'] = successorHandle;
           } else if (method == 'acknowledgeSigningScanHidden') {
             if (replay) {
@@ -1162,7 +1162,7 @@ void main() {
       service.transformReply = (method, value) => method == 'startSigningScan'
           ? {
               ...Map<String, dynamic>.from(value! as Map),
-              'stagedFinalCandidate': true,
+              'replacementCandidate': true,
             }
           : value;
       final controller = SharedRequestController(

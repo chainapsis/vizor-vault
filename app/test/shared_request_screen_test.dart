@@ -512,7 +512,7 @@ final class _ScreenRig {
         'id': operationId,
         'handle': _handle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
       },
       'acknowledgeSigningScanHidden' => _reviewReply.future,
@@ -2374,9 +2374,10 @@ void main() {
             );
             expect(
               vaultControl(VaultSemanticIds.actionScanNextRequest),
-              findsOneWidget,
+              findsNothing,
             );
-            expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+            expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+            expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
             expect(service.approvals, hasLength(1));
           }
 
@@ -2408,9 +2409,7 @@ void main() {
               boundaryKey: boundary,
               scenario: 'sapling-response-$scenario',
               viewport: viewport,
-              primaryControls: [
-                continued ? ScreenCopy.scanNextRequest : ScreenCopy.done,
-              ],
+              primaryControls: const [ScreenCopy.done],
               evidence: {
                 'nativeReviewFixture': fixture,
                 'syntheticPresentationOnly': true,
@@ -3820,7 +3819,7 @@ void main() {
           'handle': _handle,
           'phase': 'scanning',
 
-          'stagedFinalCandidate': false,
+          'replacementCandidate': false,
           'signingRound': true,
         }, value.id!);
         final adoption = value.controller.prepareUnifiedSelection(
@@ -4544,17 +4543,11 @@ void main() {
           expect(plate.bottom, lessThanOrEqualTo(scroll.bottom + 0.01));
           expect(plate.top, greaterThanOrEqualTo(scroll.top - 0.01));
         }
-        final exitLabel = more ? ScreenCopy.signNextRound : ScreenCopy.done;
+        const exitLabel = ScreenCopy.done;
         expect(find.text(exitLabel).hitTestable(), findsOneWidget);
         expect(find.text(ScreenCopy.done).hitTestable(), findsOneWidget);
-        expect(
-          vaultControl(VaultSemanticIds.actionClose),
-          more ? findsOneWidget : findsNothing,
-        );
-        expect(
-          find.text(ScreenCopy.signNextRound),
-          more ? findsOneWidget : findsNothing,
-        );
+        expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+        expect(find.text('Sign next round'), findsNothing);
 
         await captureDesignSurface(
           tester,

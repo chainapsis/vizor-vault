@@ -265,7 +265,7 @@ void main() {
       expect(controller.phase, RequestPhase.responded);
       expect(find.text(ScreenCopy.done), findsOneWidget);
       expect(
-        find.text(ScreenCopy.scanNextRequest),
+        find.text('Scan next request'),
         continuation ? findsOneWidget : findsNothing,
       );
       await _revealControl(tester, find.text(ScreenCopy.done));

@@ -341,7 +341,7 @@ void main() {
 
       for (final member in review.members) {
         final disclosure = find.byKey(
-          ValueKey('review-transaction-details-${member.globalOrdinal}'),
+          ValueKey('review-transaction-details-${member.ordinal}'),
         );
         final row = find.descendant(
           of: disclosure,
@@ -414,9 +414,7 @@ void main() {
         findsNWidgets(1 + review.members.length),
       );
       for (final member in review.members) {
-        final section = find.byKey(
-          ValueKey('round-member-${member.globalOrdinal}'),
-        );
+        final section = find.byKey(ValueKey('round-member-${member.ordinal}'));
         expect(section, findsOneWidget);
         final amounts = tester
             .widgetList<VaultAmountText>(
@@ -900,7 +898,7 @@ void main() {
         for (final output in member.review.review.payments) {
           final intermediate = round.intermediates.any(
             (link) =>
-                link.parentOrdinal == member.globalOrdinal &&
+                link.parentOrdinal == member.ordinal &&
                 link.pool == output.pool &&
                 link.actionIndex == output.actionIndex,
           );

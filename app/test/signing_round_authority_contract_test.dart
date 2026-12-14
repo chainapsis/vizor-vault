@@ -69,7 +69,7 @@ void main() {
               'id': id,
               'handle': handle,
               'phase': 'scanning',
-              'stagedFinalCandidate': false,
+              'replacementCandidate': false,
               'signingRound': true,
               'context': original.fields,
             };

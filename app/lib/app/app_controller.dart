@@ -3745,28 +3745,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> completeRequestResponse({
     Future<void> Function()? afterHidden,
-  }) async {
-    if (!requests.responseHasNextRound) {
-      await hideRequestResponse(afterHidden: afterHidden);
-      return;
-    }
-    if (_disposed || stage != AppStage.requestReview) return;
-    final route = _state.stamp;
-    final operationId = requests.operationId;
-    await requests.hideResponse(completedNormally: true);
-    bool isCurrent() =>
-        !_disposed &&
-        _state.stamp == route &&
-        stage == AppStage.requestReview &&
-        !requests.hasCleanupFault &&
-        requests.hasOwner &&
-        requests.operationId == operationId;
-    while (isCurrent() && !_active) {
-      await (_resume ??= Completer<void>()).future;
-    }
-    if (!isCurrent()) return;
-    await requests.start();
-  }
+  }) => hideRequestResponse(afterHidden: afterHidden);
 
   Future<void> redisplayRequestResponse() async {
     if (busy ||

@@ -84,12 +84,12 @@ final class SharedSpendScanSession {
   const SharedSpendScanSession._({
     required this.id,
     required this.handle,
-    required this.stagedFinalCandidate,
+    required this.replacementCandidate,
     required this.signingRound,
   });
   final String id;
   final String handle;
-  final bool stagedFinalCandidate;
+  final bool replacementCandidate;
   final bool signingRound;
 
   factory SharedSpendScanSession.fromUnifiedReply(Object? value, String id) {
@@ -100,14 +100,14 @@ final class SharedSpendScanSession {
         'handle',
         'phase',
 
-        'stagedFinalCandidate',
+        'replacementCandidate',
         'signingRound',
       });
       if (reply['version'] is! int ||
           reply['version'] != 1 ||
           reply['id'] != id ||
           reply['phase'] != 'scanning' ||
-          reply['stagedFinalCandidate'] != false ||
+          reply['replacementCandidate'] != false ||
           reply['signingRound'] != true) {
         throw const FormatException();
       }
@@ -115,7 +115,7 @@ final class SharedSpendScanSession {
         id: id,
         handle: _hex64(reply['handle']),
 
-        stagedFinalCandidate: false,
+        replacementCandidate: false,
         signingRound: true,
       );
     } catch (_) {
@@ -319,6 +319,18 @@ final class SharedSpendError extends SharedSpendEvent {
   String get code => failure.code;
 }
 
+enum SigningScanCancelStatus { revoked, absent }
+
+final class SigningScanCancelOutcome {
+  const SigningScanCancelOutcome({
+    required this.status,
+    required this.retained,
+  });
+
+  final SigningScanCancelStatus status;
+  final bool retained;
+}
+
 abstract interface class SigningRoundClient {
   Stream<SharedSpendEvent> get events;
   Future<SharedSpendScanSession> start(String id);
@@ -333,7 +345,7 @@ abstract interface class SigningRoundClient {
     SharedSpendResponse response,
     int index,
   );
-  Future<void> cancel(String id, {String? handle});
+  Future<SigningScanCancelOutcome> cancel(String id, {String? handle});
   Future<void> concealResponse(String id, String displayId);
   Future<SharedSpendResponse> redisplayResponse(
     String id, {
@@ -371,21 +383,21 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
       'handle',
       'phase',
 
-      'stagedFinalCandidate',
+      'replacementCandidate',
       'signingRound',
     }, 'invalid_shared_spend_session');
     if (reply['version'] is! int ||
         reply['version'] != 1 ||
         reply['id'] != id ||
         reply['phase'] != 'scanning' ||
-        reply['stagedFinalCandidate'] is! bool ||
+        reply['replacementCandidate'] is! bool ||
         reply['signingRound'] != true) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     final session = SharedSpendScanSession._(
       id: id,
       handle: _requireHex(reply['handle'], 'invalid_shared_spend_session'),
-      stagedFinalCandidate: reply['stagedFinalCandidate'] as bool,
+      replacementCandidate: reply['replacementCandidate'] as bool,
       signingRound: true,
     );
     _roundScanId = id;
@@ -396,7 +408,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
   void prepareAdoptedSession(SharedSpendScanSession session) {
     _requireId(session.id, 'invalid_shared_spend_session');
     _requireId(session.handle, 'invalid_shared_spend_session');
-    if (session.stagedFinalCandidate || !session.signingRound) {
+    if (session.replacementCandidate || !session.signingRound) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     _roundScanId = session.id;
@@ -573,7 +585,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
   }
 
   @override
-  Future<void> cancel(String id, {String? handle}) async {
+  Future<SigningScanCancelOutcome> cancel(String id, {String? handle}) async {
     _requireId(id, 'shared_spend_cleanup');
     if (handle != null && !isPrivateOperationId(handle)) {
       throw const NativeFailure('shared_spend_cleanup');
@@ -586,13 +598,22 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
       'version',
       'id',
       'status',
+      'retained',
     }, 'shared_spend_cleanup');
-    if (reply['version'] != 1 ||
+    if (reply['version'] is! int ||
+        reply['version'] != 1 ||
         reply['id'] != id ||
-        !const {'revoked', 'absent'}.contains(reply['status'])) {
+        !const {'revoked', 'absent'}.contains(reply['status']) ||
+        reply['retained'] is! bool) {
       throw const NativeFailure('shared_spend_cleanup');
     }
     if (_roundScanId == id) _roundScanId = null;
+    return SigningScanCancelOutcome(
+      status: reply['status'] == 'revoked'
+          ? SigningScanCancelStatus.revoked
+          : SigningScanCancelStatus.absent,
+      retained: reply['retained'] as bool,
+    );
   }
 
   @override

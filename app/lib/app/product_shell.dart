@@ -208,8 +208,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   late int _seenSetupSerial;
   int _entrySerial = 0;
   bool _showHomeIntroduction = false;
-  RemainingRoundExitFence? _remainingRoundExitFence;
-  BuildContext? _remainingRoundPromptContext;
   AppController get controller => widget.controller;
 
   @override
@@ -250,21 +248,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       if (prompt != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (prompt.mounted && ModalRoute.of(prompt)?.isCurrent == true) {
-            Navigator.of(prompt).pop(false);
-          }
-        });
-      }
-    }
-    final fence = _remainingRoundExitFence;
-    if (fence != null &&
-        (controller.stage != AppStage.requestReview ||
-            !controller.requests.acceptsRemainingRoundExitFence(fence))) {
-      final prompt = _remainingRoundPromptContext;
-      _remainingRoundExitFence = null;
-      _remainingRoundPromptContext = null;
-      if (prompt != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (prompt.mounted && Navigator.of(prompt).canPop()) {
             Navigator.of(prompt).pop(false);
           }
         });
@@ -459,10 +442,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   Future<void> _completeResponse() async {
     if (_closingResponse) return;
-    if (controller.requests.responseHasNextRound) {
-      await controller.completeRequestResponse();
-      return;
-    }
     if (controller.requests.response == null) return;
     setState(() {
       _responseExitPlateBounds = _visibleResponsePlateBounds();
@@ -507,68 +486,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       _scanCardKey.currentState?.close() ?? Future<void>.value();
 
   Future<bool> _requestRequestExit(Future<void> Function() directExit) async {
-    final fence = controller.requests.remainingRoundExitFence;
-    if (fence == null) {
-      await directExit();
-      return true;
-    }
-    if (_remainingRoundExitFence != null) return false;
-    _remainingRoundExitFence = fence;
-    bool? confirmed;
-    try {
-      confirmed = await showVaultDetailsSheet<bool>(
-        context,
-        title: ShellCopy.cancelRemainingRequests,
-        closeLabel: ShellCopy.keepSigning,
-        child: Builder(
-          builder: (promptContext) {
-            _remainingRoundPromptContext = promptContext;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  ShellCopy
-                      .theSignedResponseAlreadyShownCannotBeCancelledYourWallet,
-                ),
-                const SizedBox(height: 24),
-                VaultButton(
-                  label: ShellCopy.keepSigning,
-                  semanticsIdentifier: VaultSemanticIds.requestKeepSigning,
-                  onPressed: () => Navigator.of(promptContext).pop(false),
-                ),
-                const SizedBox(height: VaultSpacing.xs),
-                VaultIdentifiedSemantics(
-                  identifier: VaultSemanticIds.requestCancelRemaining,
-                  child: VaultTextLink(
-                    style: TextButton.styleFrom(
-                      foregroundColor: context.plumForeground,
-                    ),
-                    child: const Text(
-                      ShellCopy.cancelRemainingRequestsContinuation,
-                    ),
-                    onPressed: () => Navigator.of(promptContext).pop(true),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      );
-    } finally {
-      if (identical(_remainingRoundExitFence, fence)) {
-        _remainingRoundExitFence = null;
-        _remainingRoundPromptContext = null;
-      }
-    }
-    if (confirmed == true &&
-        mounted &&
-        controller.stage == AppStage.requestReview &&
-        controller.requests.acceptsRemainingRoundExitFence(fence)) {
-      await _closeRequestReview();
-      return true;
-    }
-    return false;
+    await directExit();
+    return true;
   }
 
   Future<void> _openRequestVaultSettings() async {
@@ -1071,10 +990,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 selectedController: controller.requests,
                 cameraBuilder: widget.cameraBuilder,
                 onExit: () => _requestRequestExit(_closeRequestReview),
-                cancelIdentifier:
-                    controller.requests.remainingRoundExitFence == null
-                    ? VaultSemanticIds.requestCancel
-                    : VaultSemanticIds.actionClose,
+                cancelIdentifier: VaultSemanticIds.requestCancel,
               ),
             AppStage.requestReview => SharedRequestScreen(
               connectionOnline:
@@ -1418,9 +1334,7 @@ class _HomeScreenState extends State<HomeScreen> {
         : controllerMessageText(attention.controllerMessage!);
     final requests = controller.requests;
     final beforeApproval =
-        requests.approvalAttempt == 0 &&
-        (requests.visibleRoundIndex ?? 0) == 0 &&
-        !requests.hasUnconfirmedResponse;
+        requests.approvalAttempt == 0 && !requests.hasUnconfirmedResponse;
     final refusal =
         beforeApproval && attention.kind == HomeAttentionKind.scanFailure
         ? requestRefusalPresentation(

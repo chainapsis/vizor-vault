@@ -28,7 +28,7 @@ void _prepareRoundSession(RecordingSharedSpendService service) {
       'handle': sharedSpendFixtureHandle,
       'phase': 'scanning',
 
-      'stagedFinalCandidate': false,
+      'replacementCandidate': false,
       'signingRound': true,
     }, _id),
   );
@@ -381,7 +381,7 @@ void main() {
           );
 
       final review = decode(source);
-      expect(review.members.map((item) => item.globalOrdinal), [0, 1]);
+      expect(review.members.map((item) => item.ordinal), [0, 1]);
       expect(
         review.members.map((item) => item.review.review.feeAboveStandard),
         [true, false],

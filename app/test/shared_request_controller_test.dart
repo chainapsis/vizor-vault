@@ -104,7 +104,7 @@ final class _Rig {
               'id': operationId,
               'handle': _handle,
               'phase': 'scanning',
-              'stagedFinalCandidate': false,
+              'replacementCandidate': false,
               'signingRound': true,
             },
       'acknowledgeSigningScanHidden' => _acknowledgeScanHidden(operationId),
@@ -266,7 +266,7 @@ void main() {
     'handle': _handle,
     'phase': 'scanning',
 
-    'stagedFinalCandidate': false,
+    'replacementCandidate': false,
     'signingRound': signingRound,
   }, id);
 
@@ -293,7 +293,7 @@ void main() {
         'handle': _handle,
         'phase': 'scanning',
 
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': signingRound,
       },
       'requestState': 'scanning',
@@ -374,7 +374,7 @@ void main() {
           'handle': _foreign,
           'phase': 'scanning',
 
-          'stagedFinalCandidate': false,
+          'replacementCandidate': false,
           'signingRound': true,
         }, startedId);
     await controller.start();
@@ -470,7 +470,7 @@ void main() {
             'handle': third,
             'phase': 'scanning',
 
-            'stagedFinalCandidate': false,
+            'replacementCandidate': false,
             'signingRound': true,
           }, startedId);
       await controller.start();
@@ -2263,7 +2263,7 @@ void main() {
         'id': value.id,
         'handle': _handle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
       });
       await opening;

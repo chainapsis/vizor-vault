@@ -69,7 +69,7 @@ final class _SharedRequestOperation {
   final String? selectedScanHandle;
   final cleanupStarted = Completer<void>();
   SharedSpendScanSession? session;
-  bool stagedFinalCandidate = false;
+  bool replacementCandidate = false;
   bool scanHiddenAcknowledgementStarted = false;
   Future<SharedSpendResponse>? finishRpc;
   SharedSpendResponse? finishResult;
@@ -124,17 +124,6 @@ enum ResponseFailureBoundary {
   const ResponseFailureBoundary(this.supportLabel);
 
   final String supportLabel;
-}
-
-/// Exact owner/generation snapshot for one remaining-round exit decision.
-///
-/// The UI must revalidate this after asynchronous confirmation. It grants no
-/// cleanup authority by itself and cannot be reused for a replacement owner.
-final class RemainingRoundExitFence {
-  const RemainingRoundExitFence._(this.operationId, this.generation);
-
-  final String operationId;
-  final int generation;
 }
 
 final class SharedRequestAdoption {
@@ -301,48 +290,6 @@ final class SharedRequestController extends ChangeNotifier {
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
   Object? get unconfirmedAttentionOccurrence =>
       _hasUnconfirmedResponse ? _unconfirmedAttentionOccurrence : null;
-  bool get _requiresRemainingRoundConfirmation {
-    final current = _operation;
-    final previous = current?.responseReview;
-    if (_disposed ||
-        !_active ||
-        current == null ||
-        current.cleanup != null ||
-        !current.canonicalRound ||
-        !current.retainedOwner) {
-      return false;
-    }
-    final retainedResponse = current.retainedResponseIsSigningRound != null;
-    final activePresentation = current.session != null || _review != null;
-    final previousHasMore =
-        previous is SharedRoundReviewReady && !previous.review.finalRound;
-    return switch (phase) {
-      RequestPhase.responded => previousHasMore && retainedResponse,
-      RequestPhase.permission ||
-      RequestPhase.authenticating => previousHasMore && retainedResponse,
-      RequestPhase.scanning || RequestPhase.verifying =>
-        previousHasMore && (activePresentation || retainedResponse),
-      RequestPhase.idle =>
-        previousHasMore && retainedResponse && message != null,
-      RequestPhase.reviewing =>
-        _review is SharedRoundReviewReady && activePresentation,
-      RequestPhase.authorizing => _review is SharedRoundReviewReady,
-      _ => false,
-    };
-  }
-
-  RemainingRoundExitFence? get remainingRoundExitFence {
-    final current = _operation;
-    return _requiresRemainingRoundConfirmation && current != null
-        ? RemainingRoundExitFence._(current.id, _generation)
-        : null;
-  }
-
-  bool acceptsRemainingRoundExitFence(RemainingRoundExitFence fence) =>
-      _requiresRemainingRoundConfirmation &&
-      _operation?.id == fence.operationId &&
-      _generation == fence.generation;
-
   bool get canRedisplayResponse =>
       !_disposed &&
       _active &&
@@ -416,55 +363,6 @@ final class SharedRequestController extends ChangeNotifier {
     _notify();
   }
 
-  bool get responseHasNextRound => switch (_operation?.responseReview) {
-    SharedRoundReviewReady(review: final review) =>
-      phase == RequestPhase.responded && !review.finalRound,
-    _ => false,
-  };
-  int? get visibleRoundIndex {
-    final current = _operation;
-    if (current == null || current.cleanup != null || !current.canonicalRound) {
-      return null;
-    }
-    final visible = _review;
-    if (visible is SharedRoundReviewReady &&
-        const {
-          RequestPhase.reviewing,
-          RequestPhase.authorizing,
-          RequestPhase.responded,
-        }.contains(phase) &&
-        visible.review.roundCount > 1) {
-      return visible.review.roundIndex;
-    }
-    final previous = current.responseReview;
-    final retainedRoundIsVisible =
-        const {
-          RequestPhase.permission,
-          RequestPhase.authenticating,
-          RequestPhase.scanning,
-          RequestPhase.verifying,
-        }.contains(phase) ||
-        (phase == RequestPhase.idle && message != null);
-    if (current.retainedOwner &&
-        previous is SharedRoundReviewReady &&
-        !previous.review.finalRound &&
-        previous.review.roundCount > 1 &&
-        retainedRoundIsVisible) {
-      return previous.review.roundIndex + 1;
-    }
-    return null;
-  }
-
-  int? get visibleRoundCount {
-    if (visibleRoundIndex == null) return null;
-    final visible = _review;
-    if (visible is SharedRoundReviewReady) return visible.review.roundCount;
-    final previous = _operation?.responseReview;
-    return previous is SharedRoundReviewReady
-        ? previous.review.roundCount
-        : null;
-  }
-
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -486,7 +384,7 @@ final class SharedRequestController extends ChangeNotifier {
         _custodyFault != null ||
         phase != RequestPhase.idle ||
         _operation != null ||
-        session.stagedFinalCandidate) {
+        session.replacementCandidate) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     ++_generation;
@@ -811,12 +709,12 @@ final class SharedRequestController extends ChangeNotifier {
       if (session.id != current.id || !session.signingRound) {
         throw const NativeFailure('invalid_shared_spend_session');
       }
-      if (session.stagedFinalCandidate) {
+      if (session.replacementCandidate) {
         if (!current.canonicalRound || !current.retainedOwner) {
           throw const NativeFailure('invalid_shared_spend_session');
         }
       }
-      current.stagedFinalCandidate = session.stagedFinalCandidate;
+      current.replacementCandidate = session.replacementCandidate;
 
       current.session = session;
       current.completingScanHandle = null;
@@ -1047,29 +945,29 @@ final class SharedRequestController extends ChangeNotifier {
       switch (outcome) {
         case SharedRoundReviewed(:final ready, :final replaced):
           if (replaced) {
-            if (!current.stagedFinalCandidate ||
+            if (!current.replacementCandidate ||
                 !current.canonicalRound ||
                 !current.retainedOwner ||
                 current.id == ready.id) {
               throw const NativeFailure('invalid_shared_spend_event');
             }
             // A native-validated round zero replaces the prior operation.
-          } else if (current.stagedFinalCandidate) {
+          } else if (current.replacementCandidate) {
             throw const NativeFailure('invalid_shared_spend_event');
           }
-          current.stagedFinalCandidate = false;
+          current.replacementCandidate = false;
           current.canonicalRound = true;
           current.id = ready.id;
           _acceptReview(current, ready);
         case SharedRoundReplay(:final response):
-          if (current.stagedFinalCandidate) {
+          if (current.replacementCandidate) {
             if (!current.retainedOwner ||
                 current.retainedResponseIsSigningRound == null ||
                 current.id != response.id) {
               throw const NativeFailure('invalid_shared_spend_response');
             }
           }
-          current.stagedFinalCandidate = false;
+          current.replacementCandidate = false;
           if (current.id != response.id) {
             current.unconfirmedMessage = unconfirmedResponseMessage;
           }
@@ -1523,8 +1421,11 @@ final class SharedRequestController extends ChangeNotifier {
         terminalAttempted = true;
         await _service.terminate(current.id);
       } else if (session != null) {
-        await _service.cancel(current.id, handle: session.handle);
-        retainOwner = current.canonicalRound && current.retainedOwner;
+        final outcome = await _service.cancel(
+          current.id,
+          handle: session.handle,
+        );
+        retainOwner = outcome.retained;
       } else if (current.canonicalRound &&
           !current.terminalCleanup &&
           roundBinding != null) {
@@ -1532,7 +1433,8 @@ final class SharedRequestController extends ChangeNotifier {
       } else if (current.canonicalRound) {
         await _service.terminate(current.id);
       } else {
-        await _service.cancel(current.id);
+        final outcome = await _service.cancel(current.id);
+        retainOwner = outcome.retained;
       }
     } catch (_) {
       failed = true;

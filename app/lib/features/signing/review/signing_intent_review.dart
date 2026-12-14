@@ -96,8 +96,7 @@ class SigningIntentReview extends StatelessWidget {
       if (round?.isPayment == true)
         for (final member in round!.members)
           for (final output in _primaryOutputs(member.review.review))
-            if (!round.isIntermediateOutput(member.globalOrdinal, output))
-              output,
+            if (!round.isIntermediateOutput(member.ordinal, output)) output,
       if (review != null) ..._primaryOutputs(review!),
     ];
     // Exclude only intermediates identified by the frozen native round. Final
@@ -106,8 +105,7 @@ class SigningIntentReview extends StatelessWidget {
       for (final member in round!.members) {
         outputs.addAll(
           member.review.review.internalOutputs.where(
-            (output) =>
-                !round.isIntermediateOutput(member.globalOrdinal, output),
+            (output) => !round.isIntermediateOutput(member.ordinal, output),
           ),
         );
       }
@@ -202,9 +200,6 @@ class SigningIntentReview extends StatelessWidget {
                 spends.single.hasSaplingSpends &&
                 recipients.single.public)) &&
         spends.length == 1 &&
-        (round == null ||
-            round.roundCount == 1 ||
-            (onOpenDetails != null && round.intermediates.isEmpty)) &&
         voting == null;
     final hasOneTimeInput =
         singlePayment &&
@@ -405,15 +400,6 @@ class SigningIntentReview extends StatelessWidget {
                     ? ScreenCopy.memoDataDetails
                     : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
               ),
-              if (round != null && round.roundCount > 1)
-                DetailRow(
-                  label: ScreenCopy.signingWith,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  valueContent: VaultIdentityValue(
-                    inheritNameStyle: true,
-                    fallbackName: selectedAlias,
-                  ),
-                ),
               ReviewFactWithWarning(
                 fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
@@ -577,9 +563,7 @@ class SigningIntentReview extends StatelessWidget {
         (round == null || round.intermediates.isEmpty);
     final shielding = spends.length == 1 && round?.allMembersShielding == true;
     final migration =
-        spends.length == 1 &&
-        (round == null || round.roundCount == 1) &&
-        spends.single.orchardToIronwoodOutput != null;
+        spends.length == 1 && spends.single.orchardToIronwoodOutput != null;
     final movement = shielding
         ? (ScreenCopy.transparent, ScreenCopy.shieldedOutput)
         : migration
@@ -1187,7 +1171,7 @@ class _RoundPaymentDetails extends StatelessWidget {
         for (final (index, member) in round.members.indexed) ...[
           if (index > 0) const Divider(height: 1),
           VaultDisclosureRow(
-            key: ValueKey('review-transaction-details-${member.globalOrdinal}'),
+            key: ValueKey('review-transaction-details-${member.ordinal}'),
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1208,10 +1192,7 @@ class _RoundPaymentDetails extends StatelessWidget {
             expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final output in member.review.review.outputs)
-                if (!round.isIntermediateOutput(
-                  member.globalOrdinal,
-                  output,
-                )) ...[
+                if (!round.isIntermediateOutput(member.ordinal, output)) ...[
                   IntentSummaryRow(
                     label: output.role == SpendOutputRole.ownedInternal
                         ? ScreenCopy.backToYou

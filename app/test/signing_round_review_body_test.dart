@@ -307,7 +307,7 @@ void main() {
       );
       final memberOutputs = find.descendant(
         of: find.byKey(
-          ValueKey('round-member-${review.members[index].globalOrdinal}'),
+          ValueKey('round-member-${review.members[index].ordinal}'),
         ),
         matching: find.byKey(const ValueKey('single-send-outputs')),
       );
