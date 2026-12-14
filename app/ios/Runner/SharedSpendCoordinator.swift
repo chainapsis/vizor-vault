@@ -804,6 +804,7 @@ final class IOSSigningRoundCoordinator {
     var cleanupDeadline: TimeInterval?
     var nativeCallbacks = 0
     var cleanupReady: (() -> Void)?
+    var cleanupFailed = false
     let stagedFinalCandidate: Bool
     init(alias: String, scan: VaultNativeToken,
          stagedFinalCandidate: Bool) {
@@ -1846,6 +1847,7 @@ final class IOSSigningRoundCoordinator {
         current.id == id && current.storageOwner.isCurrent && current.response != nil && current.stage == nil
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": retained])); return
     }
+    guard !stage.cleanupFailed else { completion(.failure(.storage)); return }
     guard stage.cancelCompletion == nil else { completion(.failure(.busy)); return }
     if stage.prepared == nil && ![.scanning, .awaitingCameraStop, .awaitingHidden, .preparing].contains(stage.phase) {
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": false])); return
@@ -1878,6 +1880,7 @@ final class IOSSigningRoundCoordinator {
     guard let current = operation, current.id == id else {
       completion(.success(["version": 1, "id": id, "status": "absent"])); return
     }
+    guard current.stage?.cleanupFailed != true else { completion(.failure(.storage)); return }
     if current.response?.framePending == true {
       guard current.pendingTermination == nil else { completion(.failure(.busy)); return }
       current.pendingTermination = (id, completion)
@@ -2026,6 +2029,7 @@ final class IOSSigningRoundCoordinator {
       }
       guard [UInt32(0), 2].contains(status) else {
         self.hasCleanupFault = true
+        stage.cleanupFailed = true
         current.storageOwner.block()
         let pending = current.pendingTermination
         current.pendingTermination = nil
