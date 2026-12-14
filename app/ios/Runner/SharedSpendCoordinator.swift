@@ -784,6 +784,7 @@ final class IOSSigningRoundCoordinator {
     var cleanupDeadline: TimeInterval?
     var nativeCallbacks = 0
     var cleanupReady: (() -> Void)?
+    var cleanupFailed = false
     let stagedFinalCandidate: Bool
     init(alias: String, scan: VaultNativeToken,
          stagedFinalCandidate: Bool) {
@@ -1260,10 +1261,18 @@ final class IOSSigningRoundCoordinator {
         guard let actionDeadline = IOSProtectedAction.deadline(now: self.now()) else {
           completion(.failure(.expired)); self.terminateCurrent(.expired); return
         }
+        stage.nativeCallbacks += 1
+        var redisplayPending = true
         self.redisplayProtected(
           native.response, actionDeadline, current.storageOwner, predecessor.diagnostics
         ) { result in
-          guard self.operation === current, current.stage === stage else {
+          guard redisplayPending else {
+            if case .success(let metadata) = result { metadata.close() }
+            return
+          }
+          redisplayPending = false
+          defer { self.finishPreparedCallback(stage) }
+          guard self.operation === current, current.stage === stage, stage.phase == .preparing else {
             if case .success(let metadata) = result { metadata.close() }
             return
           }
@@ -1505,6 +1514,20 @@ final class IOSSigningRoundCoordinator {
     }
     func resolve(_ receipt: VaultRoundCommitResult, queried: Bool) {
       guard self.operation === current, current.stage === stage, stage.phase == .committing else { return }
+      if !queried, receipt.status != 0, receipt.state == 0,
+         Self.zero(receipt.review), Self.zero(receipt.request_retire), Self.zero(receipt.terminal_cancel) {
+        // The ABI's canonical error establishes refusal. A later state query
+        // cannot turn that refusal into authority to publish or replace.
+        let failure: IOSVaultFailure
+        switch receipt.status {
+        case 2, 6: failure = .cancelled
+        case 5: failure = .expired
+        default: failure = IOSVaultFailure.ownerFailure(receipt.status) ?? .native
+        }
+        if failure == .storage { self.hasCleanupFault = true; current.storageOwner.block() }
+        self.rollbackStage(current, stage: stage, failure: failure)
+        return
+      }
       if valid(receipt) {
         stage.committed = true
         guard self.now() < deadline else {
@@ -1818,6 +1841,7 @@ final class IOSSigningRoundCoordinator {
         current.id == id && current.storageOwner.isCurrent && current.response != nil && current.stage == nil
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": retained])); return
     }
+    guard !stage.cleanupFailed else { completion(.failure(.storage)); return }
     guard stage.cancelCompletion == nil else { completion(.failure(.busy)); return }
     if stage.prepared == nil && ![.scanning, .awaitingCameraStop, .awaitingHidden, .preparing].contains(stage.phase) {
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": false])); return
@@ -1850,6 +1874,7 @@ final class IOSSigningRoundCoordinator {
     guard let current = operation, current.id == id else {
       completion(.success(["version": 1, "id": id, "status": "absent"])); return
     }
+    guard current.stage?.cleanupFailed != true else { completion(.failure(.storage)); return }
     if current.response?.framePending == true {
       guard current.pendingTermination == nil else { completion(.failure(.busy)); return }
       current.pendingTermination = (id, completion)
@@ -1998,6 +2023,7 @@ final class IOSSigningRoundCoordinator {
       }
       guard [UInt32(0), 2].contains(status) else {
         self.hasCleanupFault = true
+        stage.cleanupFailed = true
         current.storageOwner.block()
         let pending = current.pendingTermination
         current.pendingTermination = nil
