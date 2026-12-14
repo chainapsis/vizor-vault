@@ -103,8 +103,8 @@ fn carriers() -> Result<Carriers> {
 
     let recovery = primary_frames(&message, RECOVERY_FRAGMENT_DATA_BYTES)?;
     ensure!(
-        recovery.len() == 106,
-        "ordinary producer recovery no longer has 106 source parts"
+        recovery.len() == 105,
+        "ordinary producer recovery no longer has 105 source parts"
     );
     let unique = non_completing_fountain_frames(&ur_payload, RECOVERY_FRAGMENT_DATA_BYTES)?;
     let prefix = format!("ur:{}/", UrMessageType::RoundRequest.as_str());
@@ -181,8 +181,8 @@ fn non_completing_fountain_frames(
     );
     let expected_fragments = ur_encoder.fragment_count();
     ensure!(
-        expected_fragments == 106,
-        "unique-budget carrier no longer has 106 source parts"
+        expected_fragments == 105,
+        "unique-budget carrier no longer has 105 source parts"
     );
 
     let mut frames = Vec::with_capacity(MAX_UNIQUE_FRAGMENTS + 1);
@@ -403,7 +403,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
                 "frames": "recovery-request/frames.json",
                 "framesSha256": hashes["recovery-request"],
                 "freshReassembler": true,
-                "sourceParts": 106,
+                "sourceParts": 105,
                 "fragmentDataBytes": RECOVERY_FRAGMENT_DATA_BYTES,
                 "producerDerived": true,
                 "qrMRenderable": true,
@@ -558,7 +558,7 @@ fn verify_unique_limit(frames: &[String]) -> Result<()> {
         ensure!(
             matches!(
                 reassembler.receive(frame, Duration::ZERO)?,
-                ReceiveStatus::Incomplete { unique_fragments, expected_fragments: 106 }
+                ReceiveStatus::Incomplete { unique_fragments, expected_fragments: 105 }
                     if unique_fragments == index + 1
             ),
             "unique carrier did not remain incomplete at accepted frame {}",

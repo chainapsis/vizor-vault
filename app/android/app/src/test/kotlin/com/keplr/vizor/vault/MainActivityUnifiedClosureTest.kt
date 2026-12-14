@@ -25,7 +25,7 @@ class MainActivityUnifiedClosureTest {
         override fun error(code: String, message: String?, details: Any?) { error = code }
         override fun notImplemented() = fail("Unexpected method")
     }
-    private class Fixture(withSdk: Boolean = false) {
+    private class Fixture(withSdk: Boolean = false, wireEvents: Boolean = false) {
         val id = "ab".repeat(32); val source = "cd".repeat(32); val selected: String
         val scheduler = RoundScheduler()
         var rounds: AndroidSigningRoundAdapter? = null
@@ -52,7 +52,9 @@ class MainActivityUnifiedClosureTest {
                 val native = RoundNativeFake()
                 sdk = native
                 val adapter = AndroidSigningRoundAdapter(scheduler, native, RoundProtectedFake(native), { true },
-                    { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {}, native::decode)
+                    { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() },
+                    { value -> if (wireEvents) MainActivity::class.java.getDeclaredMethod("deliverSharedSpendEvent", Map::class.java)
+                        .apply { isAccessible = true }.invoke(activity, value) }, native::decode)
                 rounds = adapter
                 val packet = java.nio.ByteBuffer.allocate(48).putInt(0).put(native.scan).putInt(1).putInt(1)
                     .putInt(3).array()
@@ -98,6 +100,126 @@ class MainActivityUnifiedClosureTest {
             if (adapter != null) assertTrue(adapter.cameraStopped(selected))
             else assertTrue(record.selectedMailbox!!.ready(binding, 3, 3))
         }
+
+        fun scopeId(): String? {
+            val scope = MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }.get(activity)
+                ?: return null
+            return scope.javaClass.getDeclaredField("id").apply { isAccessible = true }.get(scope) as String
+        }
+
+        fun signedPredecessor() {
+            ready()
+            val value = call("handleUnifiedCall", "readSelectedScanState", selectedArgs()).value as Map<*, *>
+            call("handleUnifiedCall", "consumeSelectedScanState", selectedArgs() + ("revision" to value["revision"]))
+            val first = call("handleRoundCall", "acknowledgeSigningScanHidden", selectedArgs())
+            scheduler.drain()
+            val review = first.value as Map<*, *>
+            rounds!!.finish(id, review["reviewId"] as String, review["binding"] as String) { it.getOrThrow() }
+            scheduler.drain()
+            val hidden = call("handleScanPresentationCall", "acknowledgeScanPresentation", presentationArgs())
+            assertNull(hidden.error); assertTrue(record.presentationReleased)
+        }
+
+        fun replacementCapture(): String {
+            val native = checkNotNull(sdk)
+            val adapter = checkNotNull(rounds)
+            native.beginState = 4; native.outcome = 3; native.nativeId = "99".repeat(32)
+            native.scan.fill(10); native.review.fill(12); native.terminal = ByteArray(32) { 9 }
+            val alias = adapter.start(id).getOrThrow().handle
+            val camera = checkNotNull(cameras.reserve(10, alias))
+            val use = owner.acquireUse()
+            val next = ScanCaptureRecord(ScanCaptureSource(1, id, alias, 1, camera), object : ScanCaptureResources {
+                override fun stop(record: ScanCaptureRecord) = Unit
+                override fun appWorkDrained(record: ScanCaptureRecord) {
+                    record.observeChannelRetired(record.source); use.close(); record.observeCaptureUseClosed(record.source)
+                }
+                override fun releasePresentation(record: ScanCaptureRecord) = Unit
+            })
+            assertTrue(cameras.associateRecord(camera, next)); next.fence {}
+            assertTrue(adapter.attachCapture(id, alias, next))
+            field("currentCapture", next)
+            assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+            next.close {}
+            next.observeConcealed(next.source); next.observeEndpointRetired(next.source)
+            next.observeUnbound(next.source); next.observeCameraClosed(next.source)
+            assertTrue(adapter.cameraStopped(alias))
+            return alias
+        }
+    }
+
+    @Test fun replacementRebindsScopeOnlyAfterCommitAndOldScanCleanupClosesThatExactScope() {
+        val f = Fixture(withSdk = true); f.signedPredecessor()
+        val alias = f.replacementCapture()
+        val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
+        val replacement = f.call("handleRoundCall", "acknowledgeSigningScanHidden", args)
+        assertEquals(f.id, f.scopeId())
+        f.scheduler.workers.removeFirst()() // Prepare, snapshot and decode only.
+        while (f.scheduler.mains.isNotEmpty()) f.scheduler.mains.removeFirst()()
+        assertEquals(f.id, f.scopeId()); assertEquals(1, f.sdk!!.commits)
+        assertNull(replacement.value)
+        f.scheduler.workers.removeFirst()() // Commit, before native adoption/reply.
+        assertEquals(f.id, f.scopeId()); assertEquals(2, f.sdk!!.commits)
+        f.scheduler.drain()
+        assertNull(replacement.error)
+        val newId = (replacement.value as Map<*, *>)["ownerId"] as String
+        assertNotEquals(f.id, newId); assertEquals(newId, f.scopeId())
+        // The caller lost/rejected the reply and still has the original exact scan.
+        val cancelled = f.call("handleRoundCall", "cancelSigningScan", args)
+        f.scheduler.drain()
+        assertNull(cancelled.error); assertNotNull(cancelled.value)
+        assertFalse(f.rounds!!.hasOwner); assertNull(f.scopeId())
+        assertFalse(f.owner.isCurrent); assertNotNull(f.gate.observationTicket())
+        assertArrayEquals(f.sdk!!.candidate, f.sdk!!.abortedCandidates.single())
+        assertEquals(1, f.sdk!!.approvals)
+    }
+
+    @Test fun failedReplacementMethodDeliveryClosesTheReboundScopeWithoutAnotherCallerAction() {
+        val f = Fixture(withSdk = true, wireEvents = true); f.signedPredecessor()
+        val alias = f.replacementCapture()
+        val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
+        f.call("handleRoundCall", "acknowledgeSigningScanHidden", args, Reply(loseDelivery = true))
+        f.scheduler.drain()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertFalse(f.rounds!!.hasOwner)
+        assertNull(f.scopeId()); assertFalse(f.owner.isCurrent)
+        assertNotNull(f.gate.observationTicket())
+        assertArrayEquals(f.sdk!!.candidate, f.sdk!!.abortedCandidates.single())
+        assertEquals(1, f.sdk!!.approvals)
+    }
+
+    @Test fun revokedPreparationScopeCannotPublishAndKeepsStorageUseUntilItsReplySettles() {
+        val f = Fixture(withSdk = true); f.ready()
+        val ready = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
+        f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to ready["revision"]))
+        val pending = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        assertNull(pending.value); assertNull(pending.error)
+        f.owner.close()
+        assertNull("The captured use must outlive queued native preparation", f.gate.observationTicket())
+        f.scheduler.drain(); f.scheduler.advance(20)
+        assertNull(pending.value); assertEquals("vault_cancelled", pending.error)
+        assertEquals(0, f.sdk!!.commits + f.sdk!!.approvals)
+        assertFalse(f.rounds!!.hasOwner)
+        assertNotNull(f.gate.observationTicket())
+    }
+
+    @Test fun unprovableCommitTerminalCleanupReleasesCapturedScopeAndAllowsAbsentScanCleanup() {
+        val f = Fixture(withSdk = true); f.signedPredecessor()
+        val alias = f.replacementCapture()
+        f.sdk!!.commitPacketOverride = byteArrayOf(0)
+        f.sdk!!.statePacketOverride = byteArrayOf(0)
+        val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
+        val hidden = f.call("handleRoundCall", "acknowledgeSigningScanHidden", args)
+        f.scheduler.drain()
+        assertNotNull(hidden.error); assertFalse(f.rounds!!.hasOwner)
+        assertNull("Confirmed terminal cleanup must release the exact captured scope", f.scopeId())
+        assertFalse(f.owner.isCurrent); assertNotNull(f.gate.observationTicket())
+        val cleanup = f.call("handleRoundCall", "cancelSigningScan", args)
+        f.scheduler.drain()
+        assertNull(cleanup.error)
+        assertEquals("absent", (cleanup.value as Map<*, *>)["status"])
+        val foreign = f.call("handleRoundCall", "cancelSigningScan", args + ("handle" to "fe".repeat(32)))
+        assertEquals("invalid_argument", foreign.error)
+        assertEquals(1, f.sdk!!.approvals)
     }
 
     @Test fun unifiedStartRejectsOldOrAmbiguousInputBeforeNativeAdmission() {
@@ -264,7 +386,7 @@ class MainActivityUnifiedClosureTest {
         if (stop) {
             assertNull(pending.value)
             assertEquals("vault_cancelled", pending.error)
-            assertEquals(1, f.sdk!!.terminals)
+            assertEquals(1, f.sdk!!.terminals + f.sdk!!.aborts)
         } else {
             // The immutable review is retained behind the cover; approval still needs a fresh gesture.
             assertNull(pending.error)

@@ -50,12 +50,14 @@ internal class AndroidSharedSpendCoordinator(
         beginKeepAwake = beginKeepAwake,
         endKeepAwake = endKeepAwake,
         approvalPresentationClear = approvalPresentationClear,
+        preparationAdmission = AndroidSessionSelection.process::requireAdmission,
     )
 
     val hasOwner get() = rounds.hasOwner
     val hasCleanupFault get() = rounds.hasCleanupFault
 
     fun ownsRound(id: String) = rounds.owns(id)
+    fun roundScanCleanupOwner(id: String, alias: String) = rounds.scanCleanupOwner(id, alias)
     fun ownsUnifiedRound(id: String, handle: String) = rounds.ownsStage(id, handle)
     fun attachCapture(id: String, handle: String, capture: ScanCaptureRecord) =
         rounds.attachCapture(id, handle, capture)
@@ -70,8 +72,9 @@ internal class AndroidSharedSpendCoordinator(
     fun acknowledgeRoundHidden(
         id: String,
         handle: String,
+        ownerCurrent: () -> Boolean = { true },
         completion: (Result<Map<String, Any?>>) -> Unit,
-    ) = rounds.acknowledgeHidden(id, handle, completion)
+    ) = rounds.acknowledgeHidden(id, handle, ownerCurrent, completion)
     fun finishRound(
         id: String,
         reviewId: String,
