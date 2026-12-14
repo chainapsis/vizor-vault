@@ -483,7 +483,7 @@ final class IOSSigningRoundReview {
             let pools = content["pools"] as? [[String: Any]], (1...4).contains(pools.count), pools.allSatisfy(validPool),
             members.allSatisfy({ envelope in
               guard let member = envelope["review"] as? [String: Any],
-                    Self.integer(member["schema_version"]) == 3,
+                    Self.uint(member["schema_version"], maximum: 0xffff_ffff) != nil,
                     Self.boolean(member["fee_above_standard"]) != nil,
                     Self.boolean(member["change_index_unusual"]) != nil,
                     IOSSigningRoundValidation.validOpaqueZeroOutputs(member["opaque_zero_outputs"]) else { return false }

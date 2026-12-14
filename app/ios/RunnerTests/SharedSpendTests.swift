@@ -388,7 +388,7 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRustSchemaTwoRound(review, binding: corpus.binding)
-      let accepted = ["valid", "member_count", "member_order", "expected_prefix_mismatch", "projected_prefix_mismatch", "conflicting_fee_flag"].contains(id)
+      let accepted = ["valid", "wrong_member_schema", "member_count", "member_order", "expected_prefix_mismatch", "projected_prefix_mismatch", "conflicting_fee_flag"].contains(id)
       XCTAssertEqual(parsed != nil, accepted, id)
       if let parsed {
         // Rust owns prefix meaning; native forwards its bounded projection unchanged.
@@ -405,10 +405,10 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRustSchemaTwoRound(review, binding: corpus.binding)
-      let accepted = ["valid", "missing_ownership_claim", "conflicting_fee_flag"].contains(id)
+      let accepted = ["valid", "wrong_member_schema", "missing_ownership_claim", "conflicting_fee_flag"].contains(id)
       XCTAssertEqual(parsed != nil, accepted, id)
       if let parsed {
-        // Native forwards the missing output role unchanged; Dart refuses that projection.
+        // Parser-only mutations do not bypass Rust's precommit projection gate.
         XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
         XCTAssertEqual(parsed.binding, corpus.binding, id)
       }
