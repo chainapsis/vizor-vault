@@ -1263,15 +1263,6 @@ internal fun validSigningRoundReview(
                 inputs.any { !validateShieldedInputAddressSource(it) }
             }) return false
             if (content.keys != setOf("fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members")) return false
-            val pools = objects(content["pools"], 4) ?: return false
-            val hasSapling = members.any { member ->
-                val inputs = obj(member["review"])?.get("inputs") as? List<*> ?: return false
-                inputs.any { (it as? Map<*, *>)?.get("pool") == "sapling" }
-            }
-            val poolNames = pools.map { it["pool"] }
-            if (hasSapling) {
-                if (pools.size != 4 || poolNames.toSet() != setOf("transparent", "sapling", "orchard", "ironwood")) return false
-            } else if (pools.size > 3 || "sapling" in poolNames) return false
             val intermediates = objects(content["verified_intermediates"], 64) ?: return false
             return intermediates.all { it.keys == setOf("parent_ordinal", "pool", "action_index", "value_zat") &&
                 uint(it["parent_ordinal"], 0xffff_ffffL) != null && uint(it["action_index"], 0xffff_ffffL) != null && uint(it["value_zat"]) != null && it["pool"] in setOf("transparent", "sapling", "orchard", "ironwood") }
