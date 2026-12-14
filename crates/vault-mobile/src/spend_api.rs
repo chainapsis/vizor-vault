@@ -36,6 +36,35 @@ pub(super) fn fail_next_round_projection(fault: RoundProjectionTestFault) {
     ROUND_PROJECTION_TEST_FAULT.set(Some(fault));
 }
 
+// Mutate only the real serializer's output, immediately before its strict
+// read-back. This hook cannot replace request validation or return a review.
+#[cfg(test)]
+type RoundProjectionMutation = Box<dyn FnOnce(&mut Value)>;
+
+#[cfg(test)]
+thread_local! {
+    static ROUND_PROJECTION_MUTATION: std::cell::RefCell<Option<RoundProjectionMutation>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn mutate_next_round_projection(mutation: RoundProjectionMutation) {
+    ROUND_PROJECTION_MUTATION.with_borrow_mut(|slot| {
+        assert!(slot.is_none(), "unconsumed projection mutation");
+        *slot = Some(mutation);
+    });
+}
+
+#[cfg(test)]
+fn mutate_round_projection_for_test(mut bytes: Zeroizing<Vec<u8>>) -> Zeroizing<Vec<u8>> {
+    if let Some(mutation) = ROUND_PROJECTION_MUTATION.with_borrow_mut(Option::take) {
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        mutation(&mut value);
+        *bytes = serde_json::to_vec(&value).unwrap();
+    }
+    bytes
+}
+
 fn pool(value: ReviewPool) -> &'static str {
     match value {
         ReviewPool::Transparent => "transparent",
@@ -1033,6 +1062,8 @@ fn encode_round_review_json_with_cap<'a>(
         },
     };
     let bytes = serialize_round_review_json(&wrapper, output_cap)?;
+    #[cfg(test)]
+    let bytes = mutate_round_projection_for_test(bytes);
     strict_round_review_json(&bytes, &projected, &facts)?;
     Ok(bytes)
 }
@@ -1096,8 +1127,20 @@ struct StrictRoundMemberEnvelope {
 struct StrictRoundGeometry {
     canonical_bytes: usize,
     fragment_count: usize,
+    #[serde(deserialize_with = "required_nullable")]
     max_qr_side: Option<usize>,
+    #[serde(deserialize_with = "required_nullable")]
     qr_payload_bytes: Option<usize>,
+}
+
+// These keys belong to the closed producer schema even when their value is
+// null. Plain Option fields otherwise silently accept a missing key as None.
+fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
 }
 
 #[derive(Deserialize)]
@@ -1132,6 +1175,7 @@ struct StrictRoundEnvelope {
     round_count: usize,
     first_ordinal: u32,
     end_ordinal: u32,
+    #[serde(deserialize_with = "required_nullable")]
     expected_prefix_digest: Option<String>,
     projected_prefix_digest: String,
     final_round: bool,
