@@ -7,11 +7,26 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMON = "2f2ab0f3b9bc133db0ef0f9d9e93b286983718c9"
-LIBRARIES = "baf6b11fcaec46606827bd251d0d29fc4ee477a3"
-SOURCES = {
-    f"git+https://github.com/zakura-core/common.git?rev={COMMON}#{COMMON}",
-    f"git+https://github.com/zakura-core/wallet-libraries.git?rev={LIBRARIES}#{LIBRARIES}",
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+VERSIONS = {
+    "zakura-client-backend": "0.2.0-rc.2",
+    "zakura-client-sqlite": "0.2.0-rc.2",
+    "zakura-one-time-ivk": "0.2.0-rc.2",
+    "zakura-pczt": "0.2.0-rc.2",
+    "zakura-pir-protocol": "0.2.0-rc.2",
+    "zakura-pq-keys": "0.2.0-rc.2",
+    "zakura-zcash-script": "0.0.4",
+    "zpq-blake2-160": "0.4.0",
+    # Independently versioned transitive dependencies.
+    "zakura-bento": "0.1.0",
+    "zakura-bento-core": "0.1.0",
+    "zakura-bento-macros": "0.1.0",
+    "zakura-filters": "0.0.1-rc1",
+    "zakura-sensei": "0.2.0-rc.1",
+    "zakura-sensei-artifacts": "0.3.0-rc.1",
+    "zakura-sensei-macros": "0.1.2-rc.1",
+    "zakura-sensei-shared": "0.3.0-rc.1",
+    "zakura-udon": "0.4.0-rc.1",
 }
 
 
@@ -22,15 +37,15 @@ def violations(lock, third_party_exists):
     seen = set()
     for package in lock["packages"]:
         name = package["name"]
-        if not name.startswith("zakura-"):
+        if not name.startswith("zakura-") and name != "zpq-blake2-160":
             continue
         if name in seen:
             errors.append(f"duplicate family member: {name}")
         seen.add(name)
-        if package.get("source") not in SOURCES:
+        if package.get("source") != CRATES_IO:
             errors.append(f"uncoordinated source: {name} {package['version']}")
-        if package["version"].startswith("5.4.") or "rc9." in package["version"]:
-            errors.append(f"old family member: {name} {package['version']}")
+        if package["version"] != VERSIONS.get(name, "7.0.0"):
+            errors.append(f"unexpected version: {name} {package['version']}")
     for required in ("zakura-protocol", "zakura-primitives", "zakura-pczt", "zakura-keys"):
         if required not in seen:
             errors.append(f"missing family member: {required}")

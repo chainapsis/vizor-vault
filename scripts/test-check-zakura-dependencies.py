@@ -15,32 +15,38 @@ SPEC.loader.exec_module(CHECK)
 
 class DependencyFamilyTests(unittest.TestCase):
     def setUp(self):
-        common_source = next(source for source in CHECK.SOURCES if "/common.git" in source)
-        library_source = next(source for source in CHECK.SOURCES if "/wallet-libraries.git" in source)
         self.graph = {"packages": [
-            {"name": name, "version": "0.2.0-alpha.1" if name == "zakura-pczt" else "7.0.0-alpha.8",
-             "source": library_source if name == "zakura-pczt" else common_source}
-            for name in ("zakura-protocol", "zakura-primitives", "zakura-pczt", "zakura-keys")
+            {"name": name, "version": version, "source": CHECK.CRATES_IO}
+            for name, version in (
+                ("zakura-protocol", "7.0.0"),
+                ("zakura-primitives", "7.0.0"),
+                ("zakura-keys", "7.0.0"),
+                ("zakura-zcash-script", "0.0.4"),
+                ("zpq-blake2-160", "0.4.0"),
+                ("zakura-pczt", "0.2.0-rc.2"),
+            )
         ]}
 
     def test_coordinated_graph_is_accepted(self):
         self.assertEqual(CHECK.violations(self.graph, False), [])
 
-    def test_source_revision_drift_is_refused(self):
-        self.graph["packages"][0]["source"] += "-different"
+    def test_git_source_is_refused(self):
+        self.graph["packages"][0]["source"] = "git+https://github.com/zakura-core/common.git"
         self.assertTrue(CHECK.violations(self.graph, False))
 
-    def test_duplicate_family_is_refused_even_at_allowed_sources(self):
+    def test_duplicate_family_is_refused_on_crates_io(self):
         package = copy.deepcopy(self.graph["packages"][0])
-        package["source"] = sorted(CHECK.SOURCES)[1]
         self.graph["packages"].append(package)
         self.assertTrue(CHECK.violations(self.graph, False))
 
-    def test_old_versions_and_vendored_tree_are_refused(self):
-        for version in ("5.4.0", "0.1.0-rc9.1"):
-            with self.subTest(version=version):
-                self.graph["packages"][0]["version"] = version
-                self.assertTrue(CHECK.violations(self.graph, False))
+    def test_version_drift_is_refused(self):
+        for index, package in enumerate(self.graph["packages"]):
+            with self.subTest(name=package["name"]):
+                graph = copy.deepcopy(self.graph)
+                graph["packages"][index]["version"] = "0.0.0"
+                self.assertTrue(CHECK.violations(graph, False))
+
+    def test_vendored_tree_is_refused(self):
         self.assertTrue(CHECK.violations(self.graph, True))
 
     def test_missing_required_family_member_is_refused(self):

@@ -5,7 +5,6 @@ mod domain_capture;
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
-use vault_core::consensus_parameters::NU8_MAINNET_ACTIVATION_HEIGHT;
 use vault_core::{
     RequestId, SigningRequest, SupportedConsensusBranch,
     governance::{
@@ -799,7 +798,7 @@ fn governance_fixed_tx1_profile_is_independent_of_nu8_snapshot_schedules() {
     use zcash_protocol::consensus::{BranchId, Network, NetworkUpgrade, Parameters as _};
 
     for (network, activation) in [
-        (NetworkId::Mainnet, NU8_MAINNET_ACTIVATION_HEIGHT),
+        (NetworkId::Mainnet, 3_685_000),
         (
             NetworkId::Testnet,
             u32::from(

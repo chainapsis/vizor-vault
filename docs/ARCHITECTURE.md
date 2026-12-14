@@ -639,11 +639,8 @@ profile; its snapshot must be at or after the selected network's NU6.3 activatio
 The snapshot remains bound to the request and review, not the TX1 signature domain.
 Nonzero NU7 expiry before that network's activation is
 invalid; zero keeps its consensus no-expiry meaning. NU8 expiry must be at least
-the configured NU8 activation height for the selected network: 4,726,000 on
-Testnet, and the proposed 3,685,000 on Mainnet, pending
-[zcash/zips#1569](https://github.com/zcash/zips/pull/1569). The Mainnet height is
-owned by `vault_core::consensus_parameters::NU8_MAINNET_ACTIVATION_HEIGHT`;
-the selected-network Parameters adapter delegates every other upgrade to Zakura.
+the selected network's NU8 activation height from `zakura-protocol` 7.0.0:
+4,726,000 on Testnet and 3,685,000 on Mainnet.
 Zero or a height above 499,999,999 is refused as out of range. Scheduling
 ordinary NU8 does not enable PQ/Bonsai on Mainnet; those flows remain
 [Testnet-only](SECURITY.md#experimental-post-quantum-transparent-signing).

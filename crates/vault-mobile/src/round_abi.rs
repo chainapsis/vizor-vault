@@ -1920,7 +1920,7 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, fragments, record) =
             round_api::intake_tests::abi_begin_app_fragments_and_record();
-        assert_eq!(fragments.len(), 9);
+        assert_eq!(fragments.len(), 8);
         let scan = token_from_scan(begun.scan);
         feed_next_request(scan.clone(), &fragments);
         let hidden = vault_round_camera_stopped(scan);
