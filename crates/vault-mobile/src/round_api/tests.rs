@@ -603,6 +603,99 @@ fn assert_sapling_sources(member: &serde_json::Value, dummies: usize, zero_outpu
 }
 
 #[test]
+fn mainnet_plain_transparent_external_payment_projects_native_review() {
+    use sha2::{Digest as _, Sha256};
+
+    let retired = fixture_tests::retired_review_capability();
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    assert_eq!(crate::selected_network(), NetworkId::Mainnet);
+    let fixture = retained_round_fixture(RetainedRoundCase::OrdinaryTransparentInput);
+    assert_eq!(fixture.label, "ordinary-transparent-external-mainnet");
+    let request = fixture.request;
+    assert_eq!(request.network(), NetworkId::Mainnet);
+    assert!(request.account_commitment() == selection.account_commitment);
+
+    // The retained envelope supplies the signer PCZT and child facts. Its hash
+    // identifies the independent request. Only the live owner supplies the binding.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/transparent-operations")
+        .join(fixture.label);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["network"], "mainnet");
+    assert_eq!(manifest["synthetic_only"], true);
+    assert_eq!(manifest["tex_source_restriction"], false);
+    assert_eq!(manifest["producer_manifest"]["network"], "mainnet");
+    assert_eq!(manifest["producer_manifest"]["transparent_inputs"], 1);
+    assert_eq!(manifest["producer_manifest"]["transparent_outputs"], 1);
+    assert_eq!(
+        manifest["producer_manifest"]["transparent_input_scope"],
+        "external"
+    );
+    let files = &manifest["files"];
+    assert!(files["request.cbor"]["sha256"] == hex::encode(request.operation_id().as_bytes()));
+    let base = std::fs::read(root.join("base.pczt")).unwrap();
+    assert_eq!(files["base.pczt"]["bytes"], base.len() as u64);
+    assert!(files["base.pczt"]["sha256"] == hex::encode(Sha256::digest(&base)));
+    let original = std::fs::read(root.join("review.json")).unwrap();
+    assert_eq!(files["review.json"]["bytes"], original.len() as u64);
+    assert!(files["review.json"]["sha256"] == hex::encode(Sha256::digest(&original)));
+    let source: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    assert_eq!(source["network"], "mainnet");
+    assert_eq!(source["recipient"]["kind"], "transparent");
+    assert_eq!(source["amount_zat"], 100_000);
+    assert_eq!(source["total_fee_zat"], 15_000);
+    assert_eq!(source["total_debit_zat"], 115_000);
+    assert_eq!(source["owned_internal_outputs"][0]["pool"], "ironwood");
+    assert_eq!(source["owned_internal_outputs"][0]["amount_zat"], 135_000);
+
+    let begun = prepare_request(
+        request.clone(),
+        SpendPolicy::provisional(NetworkId::Mainnet),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let capture = capture_live_payment(&request, &snapshot);
+    let member = capture.single_payment("mainnet", 100_000, 15_000, 115_000);
+    assert_eq!(
+        member["expiry_height"],
+        source["transactions"][0]["expiry_height"]
+    );
+    assert_eq!(member["transparent_inputs"].as_array().unwrap().len(), 1);
+    assert_eq!(member["transparent_inputs"][0]["value_zat"], 250_000);
+    assert_eq!(member["transparent_inputs"][0]["scope"], "external");
+    assert_eq!(member["outputs"].as_array().unwrap().len(), 2);
+    assert_output(member, "transparent", "external_payment", 100_000);
+    assert_output(member, "ironwood", "owned_internal", 135_000);
+    let payment = member["outputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|output| output["role"] == "external_payment")
+        .unwrap();
+    assert_eq!(payment["address_kind"], "transparent");
+    assert_eq!(payment["receiver_kind"], "transparent");
+    assert!(payment["address"] == source["recipient"]["address"]);
+    let binding = *snapshot.review_binding().as_bytes();
+    drop(snapshot);
+    fixture_tests::assert_review_authority_faults(
+        begun.review().clone().into_token(),
+        retired,
+        &binding,
+    );
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    assert!(matches!(
+        review(begun.review()),
+        Err(VaultNativeStatus::InvalidHandle)
+    ));
+    if let Some(path) = std::env::var_os("VAULT_PLAIN_T_MAINNET_REVIEW_EXPORT_PATH") {
+        capture.write_new(path);
+    }
+}
+
+#[test]
 fn mainnet_owned_external_payment_projects_native_review() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
