@@ -7,12 +7,14 @@ use std::{cell::RefCell, rc::Rc};
 struct Mutation {
     path: String,
     replacement: Option<Value>,
+    expected_changes: Option<Vec<String>>,
 }
 
 fn set(path: &str, value: Value) -> Mutation {
     Mutation {
         path: path.into(),
         replacement: Some(value),
+        expected_changes: None,
     }
 }
 
@@ -20,6 +22,35 @@ fn remove(path: &str) -> Mutation {
     Mutation {
         path: path.into(),
         replacement: None,
+        expected_changes: None,
+    }
+}
+
+fn leaf(path: &str, value: Value) -> Mutation {
+    let mut mutation = set(path, value);
+    mutation.expected_changes = Some(vec![path.into()]);
+    mutation
+}
+
+fn changed_paths(before: &Value, after: &Value, path: &str, changes: &mut Vec<String>) {
+    match (before, after) {
+        (Value::Object(a), Value::Object(b)) => {
+            let keys: std::collections::BTreeSet<_> = a.keys().chain(b.keys()).collect();
+            for key in keys {
+                let child = format!("{path}/{key}");
+                match (a.get(key), b.get(key)) {
+                    (Some(a), Some(b)) => changed_paths(a, b, &child, changes),
+                    _ => changes.push(child),
+                }
+            }
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+            for (index, (a, b)) in a.iter().zip(b).enumerate() {
+                changed_paths(a, b, &format!("{path}/{index}"), changes);
+            }
+        }
+        _ if before != after => changes.push(path.into()),
+        _ => {}
     }
 }
 
@@ -61,6 +92,17 @@ impl Mutation {
             }
         }
         assert_ne!(*value, original, "mutation must change {}", self.path);
+        let mut actual = Vec::new();
+        changed_paths(&original, value, "", &mut actual);
+        if let Some(expected) = &self.expected_changes {
+            assert_eq!(&actual, expected, "exact changed paths");
+        } else {
+            assert!(
+                actual
+                    .iter()
+                    .all(|p| p == &self.path || p.starts_with(&format!("{}/", self.path)))
+            );
+        }
     }
 }
 
@@ -94,6 +136,12 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
                     Value::Null
                 },
             ));
+            if !value["expected_prefix_digest"].is_null() {
+                cases.push(leaf(
+                    "/expected_prefix_digest",
+                    changed(&value["expected_prefix_digest"]),
+                ));
+            }
             cases.push(set("/projected_prefix_digest", json!("00".repeat(32))));
         }
         2 => {
@@ -180,46 +228,85 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
             let inputs = value["content"]["members"][0]["review"]["inputs"]
                 .as_array()
                 .unwrap();
-            assert!(!inputs.is_empty());
-            for (key, wrong) in [
-                ("pool", json!("unknown")),
-                ("address_source", json!("unknown")),
-                ("authorization", json!("unknown")),
-                ("value_zat", json!(1)),
-            ] {
-                cases.push(set(&format!("{r}/inputs/0/{key}"), wrong));
+            if let Some((index, one_time)) = inputs
+                .iter()
+                .enumerate()
+                .find(|(_, i)| i["address_source"] == "one_time")
+            {
+                assert_eq!(one_time["pool"], "ironwood");
+                assert_eq!(one_time["authorization"], "required");
+                assert!(one_time["value_zat"].as_u64().unwrap() > 0);
+                let path = format!("{r}/inputs/{index}");
+                // Hold the valid one-time source fixed while independently
+                // breaking its pool and authorization relations.
+                cases.push(leaf(&format!("{path}/pool"), json!("orchard")));
+                cases.push(leaf(
+                    &format!("{path}/authorization"),
+                    json!("preauthorized_dummy"),
+                ));
+                cases.push(leaf(&format!("{path}/address_source"), json!("unknown")));
+            } else {
+                let (index, standard) = inputs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, i)| {
+                        i["pool"] == "orchard"
+                            && i["authorization"] == "required"
+                            && i["value_zat"].as_u64().unwrap() > 0
+                    })
+                    .expect("positive required Orchard input");
+                assert_eq!(standard["address_source"], "standard");
+                let path = format!("{r}/inputs/{index}");
+                for (key, wrong) in [
+                    ("pool", json!("unknown")),
+                    ("address_source", json!("unknown")),
+                    ("authorization", json!("unknown")),
+                    ("address_source", json!("one_time")),
+                ] {
+                    cases.push(leaf(&format!("{path}/{key}"), wrong));
+                }
+                let (index, dummy) = inputs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, i)| {
+                        i["pool"] == "ironwood" && i["authorization"] == "preauthorized_dummy"
+                    })
+                    .expect("preauthorized Ironwood dummy");
+                assert_eq!(dummy["value_zat"], 0);
+                assert_eq!(dummy["address_source"], "standard");
+                let path = format!("{r}/inputs/{index}");
+                cases.push(leaf(&format!("{path}/value_zat"), json!(1)));
+                cases.push(leaf(&format!("{path}/address_source"), json!("one_time")));
             }
-            let mut non_ironwood = inputs[0].clone();
-            non_ironwood["pool"] = json!("orchard");
-            non_ironwood["address_source"] = json!("one_time");
-            cases.push(set(&format!("{r}/inputs/0"), non_ironwood));
-            let mut dummy = inputs[0].clone();
-            dummy["authorization"] = json!("preauthorized_dummy");
-            dummy["value_zat"] = json!(1);
-            cases.push(set(&format!("{r}/inputs/0"), dummy.clone()));
-            dummy["value_zat"] = json!(0);
-            dummy["address_source"] = json!("one_time");
-            cases.push(set(&format!("{r}/inputs/0"), dummy));
         }
         8 => {
             let path = format!("{r}/opaque_zero_outputs");
             let actual = value.pointer(&path).unwrap().as_array().unwrap();
+            assert_eq!(actual.len(), 2, "valid two-pool producer control");
+            assert_eq!(actual[0], json!({"pool":"orchard","count":1}));
+            assert_eq!(actual[1], json!({"pool":"ironwood","count":1}));
             cases.push(remove(&path));
-            for wrong in [
-                json!([{"pool":"transparent","count":1}]),
-                json!([{"pool":"orchard","count":0}]),
-                json!([{"pool":"ironwood","count":-1}]),
-                json!([{"pool":"orchard","count":4294967296u64}]),
-                json!([{"pool":"orchard","count":1},{"pool":"orchard","count":1}]),
-                json!([{"pool":"ironwood","count":1},{"pool":"orchard","count":1}]),
-            ] {
-                if &wrong != value.pointer(&path).unwrap() {
-                    cases.push(set(&path, wrong));
-                }
+            cases.push(leaf(&format!("{path}/0/pool"), json!("transparent")));
+            for wrong in [json!(0), json!(-1), json!(4294967296u64)] {
+                cases.push(leaf(&format!("{path}/0/count"), wrong));
             }
-            if !actual.is_empty() {
-                cases.push(set(&path, json!([])));
-            }
+            // Counts and cardinality stay identical; neither a length mismatch
+            // nor an unrelated amount can mask order/duplicate rejection.
+            cases.push(leaf(&format!("{path}/1/pool"), json!("orchard")));
+            let mut reversed = actual.clone();
+            reversed.reverse();
+            assert_eq!(reversed.len(), actual.len());
+            assert_eq!(
+                reversed.iter().map(|v| &v["count"]).collect::<Vec<_>>(),
+                actual.iter().map(|v| &v["count"]).collect::<Vec<_>>()
+            );
+            let mut swap = set(&path, json!(reversed));
+            swap.expected_changes = Some(vec![format!("{path}/0/pool"), format!("{path}/1/pool")]);
+            cases.push(swap);
+            cases.push(set(&path, json!(&actual[..1])));
+            let mut extra = actual.clone();
+            extra.push(actual[1].clone());
+            cases.push(set(&path, json!(extra)));
         }
         9 => {
             alter(&mut cases, value, format!("{c}/fee_above_standard"));
@@ -274,15 +361,37 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
         }
         13 => {
             let pools = value["content"]["pools"].as_array().unwrap();
-            cases.push(set("/content/pools", json!(&pools[1..])));
-            let mut duplicate = pools.clone();
-            duplicate.push(pools[0].clone());
-            cases.push(set("/content/pools", json!(duplicate)));
-            let mut extra = pools.clone();
-            let mut sapling = pools[0].clone();
-            sapling["pool"] = json!("sapling");
-            extra.push(sapling);
-            cases.push(set("/content/pools", json!(extra)));
+            let has_sapling = value["content"]["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| {
+                    m["review"]["inputs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|i| i["pool"] == "sapling")
+                });
+            if has_sapling {
+                assert_eq!(pools.len(), 4);
+                let index = pools.iter().position(|p| p["pool"] == "sapling").unwrap();
+                let mut omitted = pools.clone();
+                omitted.remove(index);
+                // Only the pool list changes. Every Sapling input remains intact.
+                cases.push(set("/content/pools", json!(omitted)));
+                cases.push(leaf(
+                    &format!("/content/pools/{index}/pool"),
+                    json!("orchard"),
+                ));
+            } else {
+                assert_eq!(pools.len(), 3);
+                assert!(pools.iter().all(|p| p["pool"] != "sapling"));
+                cases.push(leaf("/content/pools/0/pool", json!("sapling")));
+                cases.push(set("/content/pools", json!(&pools[1..])));
+                let mut duplicate = pools.clone();
+                duplicate.push(pools[0].clone());
+                cases.push(set("/content/pools", json!(duplicate)));
+            }
         }
         14 => {
             let path = "/content/verified_intermediates/0";
@@ -456,9 +565,37 @@ fn prove(row: u8, voting: bool) {
     prove_candidate(row, voting, false);
 }
 
+#[derive(Clone, Copy, Debug)]
+enum PaymentControl {
+    Linked,
+    Ordinary,
+    Sapling,
+    OneTime,
+}
+
 fn prove_candidate(row: u8, voting: bool, successor: bool) {
+    let control = if matches!(row, 7 | 8) {
+        PaymentControl::Ordinary
+    } else {
+        PaymentControl::Linked
+    };
+    prove_control(row, voting, successor, control);
+}
+
+fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl) {
     let _guard = crate::lock_process_owner_for_test();
-    let selection = install_base_selection();
+    let selection = match control {
+        PaymentControl::Sapling | PaymentControl::OneTime => {
+            super::super::tests::install_one_time_testnet_selection()
+        }
+        PaymentControl::Linked | PaymentControl::Ordinary => install_base_selection(),
+    };
+    if matches!(control, PaymentControl::OneTime) {
+        assert_eq!(
+            crate::vault_one_time_address_verification_policy_set(1),
+            VaultNativeStatus::Ok
+        );
+    }
     let rounds = successor.then(independent_rounds);
     let request = rounds.as_ref().map_or_else(
         || retained_round_fixture(RetainedRoundCase::Ordinary).request,
@@ -503,7 +640,43 @@ fn prove_candidate(row: u8, voting: bool, successor: bool) {
             &crate::test_governance::recoverable::FIXTURES[index],
         )
     } else {
-        retained_round_fixture(RetainedRoundCase::LinkedTransparentParent).request
+        match control {
+            PaymentControl::Linked => {
+                retained_round_fixture(RetainedRoundCase::LinkedTransparentParent).request
+            }
+            PaymentControl::Ordinary => {
+                let source = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+                let original = source.manifest().unwrap();
+                let manifest = LogicalSigningManifest::new(
+                    LogicalOperationId::new([0xd4; 32]),
+                    source.network(),
+                    source.account_commitment(),
+                    original.children().to_vec(),
+                    original.rounds().to_vec(),
+                    original.edges().to_vec(),
+                )
+                .unwrap();
+                SigningRoundRequest::round_zero(manifest, source.children().to_vec()).unwrap()
+            }
+            PaymentControl::Sapling => SigningRoundRequest::decode(include_bytes!(
+                "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
+            ))
+            .unwrap(),
+            PaymentControl::OneTime => {
+                let vault_protocol::Message::SigningRoundRequest(round) =
+                    vault_protocol::Message::decode_for_ur_type(
+                        vault_protocol::UrMessageType::RoundRequest.as_str(),
+                        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.cbor"),
+                    )
+                    .unwrap()
+                else {
+                    panic!("public one-time fixture")
+                };
+                final_one_child_round(fixture_tests::current_public_request(
+                    round.children()[0].request(),
+                ))
+            }
+        }
     };
     let begin = || {
         let scan = scan_begin(
@@ -531,6 +704,13 @@ fn prove_candidate(row: u8, voting: bool, successor: bool) {
     assert_eq!(abort_prepared(&good.candidate), Ok(true));
     let cases = matrix(row, voting, &value);
     let count = cases.len();
+    // Deduplicate only within this exact request/control/test. Executions from
+    // different source requests are not claimed to be globally unique values.
+    let unique = cases
+        .iter()
+        .map(|m| (&m.path, m.replacement.as_ref().map(Value::to_string)))
+        .collect::<std::collections::HashSet<_>>()
+        .len();
     let mut accepted_mutations = Vec::new();
     for mutation in cases {
         let label = mutation.path.clone();
@@ -592,7 +772,7 @@ fn prove_candidate(row: u8, voting: bool, successor: bool) {
     // Counts and row IDs only: never log fixture review contents or hashes.
     let rejected = count - accepted_mutations.len();
     eprintln!(
-        "producer proof row {row}, voting={voting}, successor={successor}: {rejected}/{count} rejected mutations; 0 commits; exact predecessor retained"
+        "producer proof row {row}, voting={voting}, successor={successor}, control={control:?}: {rejected}/{count} rejected executions; {unique} unique cases within control; 0 commits; exact predecessor retained"
     );
     terminal_cancel(first.terminal_cancel()).unwrap();
     assert!(payload.upgrade().is_none());
@@ -624,12 +804,20 @@ row_test!(producer_row_03_voting_member_ordinals, 3, true);
 row_test!(producer_row_05_payment_schema_booleans, 5, false);
 row_test!(producer_row_06_payment_network, 6, false);
 row_test!(producer_row_07_payment_inputs, 7, false);
+#[test]
+fn producer_row_07_payment_one_time_input_relations() {
+    prove_control(7, false, false, PaymentControl::OneTime);
+}
 row_test!(producer_row_08_payment_opaque_outputs, 8, false);
 row_test!(producer_row_09_payment_fee_warning, 9, false);
 row_test!(producer_row_10_payment_change_index, 10, false);
 row_test!(producer_row_11_payment_amounts, 11, false);
 row_test!(producer_row_12_payment_pool_amounts, 12, false);
 row_test!(producer_row_13_payment_pool_set, 13, false);
+#[test]
+fn producer_row_13_payment_sapling_positive_pool_set() {
+    prove_control(13, false, false, PaymentControl::Sapling);
+}
 row_test!(producer_row_14_payment_intermediates, 14, false);
 row_test!(producer_row_15_voting_title, 15, true);
 row_test!(producer_row_16_voting_identity_address, 16, true);
