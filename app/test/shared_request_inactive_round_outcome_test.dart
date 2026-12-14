@@ -316,6 +316,13 @@ void main() {
       expect(review?.id, replacementId);
       expect(rig.controller.phase, RequestPhase.reviewing);
       expect(rig.native.approvals, isEmpty);
+      expect(rig.native.terminated, [oldId]);
+      expect(rig.native.frameRequests, isEmpty);
+      final retirement = rig.native.channelCalls.singleWhere(
+        (call) => call.method == 'terminateSigningOperation',
+      );
+      expect(retirement.arguments, {'version': 1, 'id': oldId});
+      expect(rig.native.roundScanAcknowledgements, [oldId, replacementId]);
     },
   );
 

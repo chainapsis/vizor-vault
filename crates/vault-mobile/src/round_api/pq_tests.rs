@@ -28,6 +28,9 @@ use vault_test_host::pq_wallet::{
     COIN_VALUE, Origin, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned,
 };
 
+#[path = "tests/pq_contract.rs"]
+mod adapter_contract;
+
 type Refusal = VaultNativeStatus;
 
 /// Already in NFKD, so the wallet and the vault derive the same seed from it.

@@ -237,7 +237,7 @@ Native generates and validates all three cycles. New disclosure starts at
 2 frames; **Scan not working?** selects the 4-frame cycle at frame 1 within
 the same lease. Flutter offers that change once. The generated 8-frame cycle
 is not selectable in the current screen.
-Playback is 500 ms with pause/play and next controls. Expiry, privacy, hidden ACK
+Playback is 500 ms with pause/play and next controls. Privacy, hidden ACK
 and owned-buffer cleanup apply at every density. Hiding cannot revoke a copy.
 Clear owned mutable module buffers without writing borrowed read-only engine
 views or promising erasure of codec copies and garbage-collected strings.

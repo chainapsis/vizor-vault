@@ -3606,6 +3606,130 @@ final class VaultTests: XCTestCase {
     } catch { XCTAssertEqual(error as? IOSVaultFailure, expected, file: file, line: line) }
   }
 
+  func testActualPqRefusalsPreserveExistingCodesWithoutPublishingReview() throws {
+    for corpus in try PqReviewAdapterContract.load() {
+      for item in corpus.cases where ["status_32", "status_33"].contains(item["id"] as? String ?? "") {
+        let status = try XCTUnwrap(item["status"] as? UInt32)
+        let expected: IOSVaultFailure = status == 32 ? .pqTransparentSigningDisabled : .pqTransparentNotOwned
+        let sessions = FaultVaultSessions()
+        sessions.roundReviewOverride = { _ in
+          var refused = VaultRoundReviewResult()
+          refused.status = status
+          return refused
+        }
+        let gate = IOSVaultStorageGate()
+        let coordinator = IOSVaultCoordinator(
+          testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+          storageGate: gate, sessions: sessions)
+        let delivered = expectation(description: "PQ refused before review publication")
+        var token = VaultNativeToken()
+        withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
+        onMain {
+          coordinator.didBecomeActive()
+          coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
+            XCTAssertEqual($0.failure, expected)
+            delivered.fulfill()
+          }
+        }
+        wait(for: [delivered], timeout: 8)
+        XCTAssertEqual(sessions.roundReviews, 1)
+        try gate.reserveRemoval().close()
+      }
+    }
+  }
+
+  func testActualVotingStatus30KeepsItsExistingRefusalWithoutPublishingReview() throws {
+    for corpus in try VotingReviewAdapterContract.load() {
+      let item = try XCTUnwrap(corpus.cases.first { $0["id"] as? String == "status_30" })
+      let status = try XCTUnwrap(item["status"] as? UInt32)
+      XCTAssertEqual(status, 30)
+      let sessions = FaultVaultSessions()
+      sessions.roundReviewOverride = { _ in
+        var refused = VaultRoundReviewResult()
+        refused.status = status
+        return refused
+      }
+      let gate = IOSVaultStorageGate()
+      let coordinator = IOSVaultCoordinator(
+        testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+        storageGate: gate, sessions: sessions)
+      let delivered = expectation(description: "voting refused before review publication")
+      var token = VaultNativeToken()
+      withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
+      onMain {
+        coordinator.didBecomeActive()
+        coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
+          XCTAssertEqual($0.failure, .mixedPurpose)
+          delivered.fulfill()
+        }
+      }
+      wait(for: [delivered], timeout: 8)
+      XCTAssertEqual(sessions.roundReviews, 1)
+      try gate.reserveRemoval().close()
+    }
+  }
+
+  func testActualBatchStatus26KeepsItsExistingRefusalWithoutPublishingReview() throws {
+    let corpus = try BatchReviewAdapterContract.load()
+    let item = try XCTUnwrap(corpus.cases.first { $0["id"] as? String == "status_26" })
+    let status = try XCTUnwrap(item["status"] as? UInt32)
+    XCTAssertEqual(status, 26)
+    let sessions = FaultVaultSessions()
+    sessions.roundReviewOverride = { _ in
+      var refused = VaultRoundReviewResult()
+      refused.status = status
+      return refused
+    }
+    let gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      storageGate: gate, sessions: sessions)
+    let delivered = expectation(description: "batch refused before review publication")
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
+        XCTAssertEqual($0.failure, .roundContinuationUnavailable)
+        delivered.fulfill()
+      }
+    }
+    wait(for: [delivered], timeout: 8)
+    XCTAssertEqual(sessions.roundReviews, 1)
+    try gate.reserveRemoval().close()
+  }
+
+  func testLiveOrdinarySendStatus33PreservesRefusalWithoutPublishingReview() throws {
+    let corpus = try OrdinarySendAdapterContract.load()
+    let item = try XCTUnwrap(corpus.cases.first { $0["id"] as? String == "status_33" })
+    let status = try XCTUnwrap(item["status"] as? UInt32)
+    XCTAssertEqual(status, 33)
+    let sessions = FaultVaultSessions()
+    sessions.roundReviewOverride = { _ in
+      // The actual ABI refusal has zero binding/handle and no Rust JSON allocation.
+      var refused = VaultRoundReviewResult()
+      refused.status = status
+      return refused
+    }
+    let gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      storageGate: gate, sessions: sessions)
+    let delivered = expectation(description: "ordinary send refused before review publication")
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
+        XCTAssertEqual($0.failure, .pqTransparentNotOwned)
+        delivered.fulfill()
+      }
+    }
+    wait(for: [delivered], timeout: 8)
+    XCTAssertEqual(sessions.roundReviews, 1)
+    try gate.reserveRemoval().close()
+  }
+
   func testRetiringReviewErasesTheIntentBeforeWorkerDelivery() {
     let sessions = FaultVaultSessions()
     sessions.roundReviewOverride = { _ in
