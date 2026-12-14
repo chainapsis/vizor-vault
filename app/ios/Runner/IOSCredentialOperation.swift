@@ -169,7 +169,7 @@ final class IOSCredentialOperationOwner {
     reply(["version": 1, "operation": operation.id, "next": "needCredential",
       "purpose": String(describing: prompt.purpose), "method": prompt.method == .pin ? "pin" : "password",
       "remainingDelayMs": delay, "feedback": feedback,
-      "token": FlutterStandardTypedData(bytes: Data(bytes: token.pointer, count: 32))])
+      "token": FlutterStandardTypedData(bytes: token.transportCopy())])
   }
 
   /// Packet bytes are synchronous borrows; adopt only the exact input before returning.

@@ -3612,6 +3612,30 @@ final class VaultTests: XCTestCase {
     } catch { XCTAssertEqual(error as? IOSVaultFailure, expected, file: file, line: line) }
   }
 
+  func testRetiringReviewErasesTheIntentBeforeWorkerDelivery() {
+    let sessions = FaultVaultSessions()
+    sessions.roundReviewOverride = { _ in
+      var refused = VaultRoundReviewResult()
+      refused.status = 2
+      return refused
+    }
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      storageGate: IOSVaultStorageGate(), sessions: sessions)
+    let drained = expectation(description: "review drained")
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
+        XCTAssertEqual($0.failure, .cancelled)
+      }
+      let wipes = observedWipes { coordinator.cancel { _ in drained.fulfill() } }
+      XCTAssertTrue(wipes.contains(MemoryLayout<VaultNativeToken>.size))
+    }
+    wait(for: [drained], timeout: 8)
+  }
+
   func testSigningRoundReviewHonorsExactStorageOwnerAndExclusiveAdmission() throws {
     var token = VaultNativeToken()
     withUnsafeMutableBytes(of: &token) { $0[0] = 1 }

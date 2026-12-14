@@ -39,11 +39,11 @@ pub(super) struct UnifiedScanSession {
 }
 
 pub(super) fn fresh_handle_distinct_from(
-    forbidden: &[[u8; HANDLE_BYTES]],
-) -> Result<[u8; HANDLE_BYTES], VaultNativeStatus> {
+    forbidden: &[&VaultNativeToken],
+) -> Result<VaultNativeToken, VaultNativeStatus> {
     for _ in 0..2 {
         let candidate = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
-        if forbidden.iter().all(|value| *value != candidate) {
+        if forbidden.iter().all(|value| *value != &candidate) {
             return Ok(candidate);
         }
     }
@@ -53,7 +53,7 @@ pub(super) fn fresh_handle_distinct_from(
 pub(super) fn validate_transfer_locked(
     viewing: &viewing_api::ViewingOwner,
     session: &mut SessionOwner,
-    neutral: VaultNativeToken,
+    neutral: &VaultNativeToken,
     now: Instant,
 ) -> Result<(), VaultNativeStatus> {
     let SessionState::UnifiedScan(current) = &session.state else {
@@ -108,7 +108,7 @@ pub(super) fn with_address_publication_fence<T>(
 /// lock order. No lock is retained across a derivation leaf.
 pub(super) fn address_compute_is_current(
     selection: &UnifiedSelection,
-    handle: VaultNativeToken,
+    handle: &VaultNativeToken,
 ) -> bool {
     let Ok(viewing) = viewing_api::healthy_lock() else {
         return false;
@@ -166,13 +166,13 @@ fn begin() -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeSta
         return Err(VaultNativeStatus::Pending);
     }
     session.state = SessionState::UnifiedScan(UnifiedScanSession {
-        token: Zeroizing::new(token),
+        token: Zeroizing::new(token.bytes),
         opened_at: now,
         intake_context_deadline,
         lifetime,
         selection,
     });
-    Ok((VaultNativeToken { bytes: token }, lifetime))
+    Ok((token, lifetime))
 }
 
 fn adopt_address(
@@ -186,8 +186,8 @@ fn adopt_address(
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    validate_transfer_locked(&viewing, &mut session, neutral, now)?;
-    let handle = fresh_handle_distinct_from(&[neutral.bytes])?;
+    validate_transfer_locked(&viewing, &mut session, &neutral, now)?;
+    let handle = fresh_handle_distinct_from(&[&neutral])?;
     address_api::adopt_unified_locked(&mut viewing, &mut session, neutral, handle)
 }
 
@@ -275,13 +275,18 @@ mod tests {
 
         let uri = format!("zcash:{}", own_address());
         // SAFETY: The owned string remains readable for this call.
-        let rejected =
-            unsafe { vault_unified_scan_adopt_address(neutral.lease, uri.as_ptr(), uri.len()) };
+        let rejected = unsafe {
+            vault_unified_scan_adopt_address(neutral.lease.clone(), uri.as_ptr(), uri.len())
+        };
         assert_eq!(rejected.status, VaultNativeStatus::InvalidInput);
         let over_limit = vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1];
         // SAFETY: The test-owned bytes remain readable for this call.
         let rejected = unsafe {
-            vault_unified_scan_adopt_address(neutral.lease, over_limit.as_ptr(), over_limit.len())
+            vault_unified_scan_adopt_address(
+                neutral.lease.clone(),
+                over_limit.as_ptr(),
+                over_limit.len(),
+            )
         };
         assert_eq!(rejected.status, VaultNativeStatus::ResourceLimit);
         assert_eq!(
@@ -293,7 +298,7 @@ mod tests {
         let address = own_address();
         // SAFETY: The owned string remains readable for this call.
         let adopted = unsafe {
-            vault_unified_scan_adopt_address(neutral.lease, address.as_ptr(), address.len())
+            vault_unified_scan_adopt_address(neutral.lease.clone(), address.as_ptr(), address.len())
         };
         assert_eq!(adopted.status, VaultNativeStatus::Ok);
         assert_ne!(adopted.lease.bytes, [0; HANDLE_BYTES]);
@@ -304,7 +309,11 @@ mod tests {
         );
         // SAFETY: The owned string remains readable for this call.
         let verified = unsafe {
-            crate::vault_custody_verify_address(adopted.lease, address.as_ptr(), address.len())
+            crate::vault_custody_verify_address(
+                adopted.lease.clone(),
+                address.as_ptr(),
+                address.len(),
+            )
         };
         assert_eq!(verified.status, VaultNativeStatus::Ok);
         assert_eq!(verified.verdict, 1);

@@ -26,12 +26,12 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
         owner.locked_hidden_close = None;
         owner.pending_hidden = Some(PendingHiddenContext {
             opened_at: Instant::now(),
-            token: Zeroizing::new(token),
+            token: Zeroizing::new(token.bytes),
             target_generation,
             authorization: None,
             staged: None,
         });
-        Ok(VaultNativeToken { bytes: token })
+        Ok(token)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal));
     match result {
@@ -376,12 +376,13 @@ pub(super) fn close_begin_for_request(expected: Option<u64>) -> VaultPassphraseC
             if closing.kind != ClosingKind::ContextCancel {
                 return Err(VaultNativeStatus::Pending);
             }
-            let token = *closing.token;
+            let token = VaultNativeToken {
+                bytes: *closing.token,
+            };
             closing.kind = ClosingKind::ContextClose;
             let retirement = round_api::begin_lifecycle_retirement(&mut owner, &mut session)?;
-            let expected = retirement.identity();
             if let Some(closing) = owner.closing_hidden.as_mut() {
-                closing.round_closing = expected;
+                closing.round_closing = retirement.identity();
             }
             if !retirement.has_detached_payload() {
                 session.state = SessionState::Idle;
@@ -391,7 +392,7 @@ pub(super) fn close_begin_for_request(expected: Option<u64>) -> VaultPassphraseC
             #[cfg(test)]
             round_api::pause_before_lifecycle_retirement_drop_for_test();
             let _ = retirement.release();
-            return Ok(VaultNativeToken { bytes: token });
+            return Ok(token);
         }
         let (token, authorization, identity, selected_changed) =
             if let Some(active) = owner.active_hidden.take() {
@@ -456,6 +457,7 @@ pub fn vault_passphrase_context_close_commit(close: VaultNativeToken) -> VaultNa
     }
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
+        let owner = &mut *owner;
         let Some(closing) = owner.closing_hidden.as_ref() else {
             if owner
                 .locked_hidden_close
@@ -477,10 +479,11 @@ pub fn vault_passphrase_context_close_commit(close: VaultNativeToken) -> VaultNa
         if closing.kind != ClosingKind::ContextClose {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let expected = closing.round_closing;
         if closing.has_claims()
             || owner.round.worker_count() != 0
-            || !round_api::finish_lifecycle_retirement(&mut owner, expected)
+            || !owner
+                .round
+                .finish_lifecycle(closing.round_closing.as_deref())
         {
             return Err(VaultNativeStatus::Pending);
         }

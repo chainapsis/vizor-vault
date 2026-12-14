@@ -61,12 +61,12 @@ pub extern "C" fn vault_viewing_install_begin() -> VaultViewingInstallResult {
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
         let target_generation = owner.generation.wrapping_add(1);
         owner.pending = Some(PendingInstall {
-            token: Zeroizing::new(token),
+            token: Zeroizing::new(token.bytes),
             opened_at: now,
             target_generation,
             staged: None,
         });
-        Ok(VaultNativeToken { bytes: token })
+        Ok(token)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal));
     match result {

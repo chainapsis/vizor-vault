@@ -12,6 +12,11 @@ use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_protocol::consensus::Parameters as _;
 use zeroize::{Zeroize, Zeroizing};
 
+#[cfg(test)]
+use crate::zeroize_probe::QuizRandomBytes;
+#[cfg(not(test))]
+type QuizRandomBytes = [u8; 2];
+
 use crate::spend::SaplingKeyScope;
 use crate::{
     FullViewingKey, native_operation::CompletedSigningRound,
@@ -682,9 +687,17 @@ impl VaultDraft {
     }
 
     fn quiz_random_sample() -> Result<u16, VaultError> {
-        let mut bytes = [0; 2];
-        getrandom::fill(&mut bytes).map_err(|_| VaultError::EntropyUnavailable)?;
-        Ok(u16::from_be_bytes(bytes))
+        let mut bytes = Zeroizing::new(QuizRandomBytes::default());
+        Self::fill_quiz_random(&mut bytes[..])?;
+        Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
+    }
+
+    fn fill_quiz_random(bytes: &mut [u8]) -> Result<(), VaultError> {
+        #[cfg(test)]
+        if let Some(result) = crate::zeroize_probe::fill_quiz(bytes) {
+            return result;
+        }
+        getrandom::fill(bytes).map_err(|_| VaultError::EntropyUnavailable)
     }
 
     pub fn prepare_restored_storage(&self) -> Result<VaultMaterial, VaultError> {
@@ -1084,6 +1097,27 @@ pub fn english_word(index: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiz_random_sample_clears_bytes_on_success() {
+        let probe = crate::zeroize_probe::Probe::begin(false);
+        assert_eq!(VaultDraft::quiz_random_sample(), Ok(0x1234));
+        probe
+            .finish()
+            .assert_cleared(crate::zeroize_probe::Kind::Quiz, 1);
+    }
+
+    #[test]
+    fn quiz_random_sample_clears_bytes_on_entropy_error() {
+        let probe = crate::zeroize_probe::Probe::begin(true);
+        assert_eq!(
+            VaultDraft::quiz_random_sample(),
+            Err(VaultError::EntropyUnavailable)
+        );
+        probe
+            .finish()
+            .assert_cleared(crate::zeroize_probe::Kind::Quiz, 1);
+    }
 
     fn verify_fixture_response(
         export: &AccountExport,
