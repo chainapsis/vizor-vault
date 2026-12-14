@@ -13,11 +13,8 @@ use vault_core::{
     spend::{SpendPolicy, SpendScope},
 };
 use vault_protocol::{
-    NetworkId, PoolId, RequestId, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
-    },
+    NetworkId, RequestId, SigningRequest,
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -187,30 +184,10 @@ fn limits() -> SigningRoundLimits {
 }
 
 fn round(members: [SigningRequest; 2]) -> SigningRoundRequest {
-    let manifest = LogicalSigningManifest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new([0x83; 32]),
         NetworkId::Testnet,
         members[0].account_commitment,
-        members
-            .iter()
-            .enumerate()
-            .map(|(index, member)| {
-                LogicalManifestChild::new(index as u32, member.request_id, member.request_digest)
-            })
-            .collect(),
-        vec![LogicalManifestRound::new(0, 0, 2)],
-        vec![LogicalManifestEdge::new(
-            0,
-            PoolId::Transparent,
-            0,
-            1,
-            PoolId::Transparent,
-            0,
-        )],
-    )
-    .unwrap();
-    SigningRoundRequest::round_zero(
-        manifest,
         members
             .into_iter()
             .enumerate()

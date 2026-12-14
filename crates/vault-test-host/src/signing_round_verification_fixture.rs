@@ -80,18 +80,6 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
         verifier: "canonical decode and account/network binding",
     },
     ComparisonRule {
-        artifact: "manifest.cbor",
-        field: "canonical shape, operation/network/account and round partition",
-        class: ComparisonClass::ExactBytes,
-        verifier: "fixed structural fields",
-    },
-    ComparisonRule {
-        artifact: "manifest.cbor",
-        field: "member request commitments and manifest digest",
-        class: ComparisonClass::RandomizedBoundAndVerified,
-        verifier: "exact capture-local child requests and canonical digest",
-    },
-    ComparisonRule {
         artifact: "members/*-original.pczt",
         field: "complete producer bytes",
         class: ComparisonClass::RandomizedBoundAndVerified,
@@ -107,7 +95,7 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
         artifact: "rounds/*-request.cbor",
         field: "complete canonical bytes and dependent digests",
         class: ComparisonClass::RandomizedBoundAndVerified,
-        verifier: "manifest, member order and exact capture bindings",
+        verifier: "independent identity, local member order and exact current capture bindings",
     },
     ComparisonRule {
         artifact: "rounds/*-response.cbor",
@@ -135,7 +123,7 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
     },
     ComparisonRule {
         artifact: "case.json",
-        field: "operation, account, manifest and round capture facts",
+        field: "independent operation, account and request capture facts",
         class: ComparisonClass::RandomizedBoundAndVerified,
         verifier: "exact bindings to this capture's canonical artifacts",
     },
@@ -143,7 +131,7 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
         artifact: "SHA256SUMS",
         field: "complete checksum index",
         class: ComparisonClass::RandomizedBoundAndVerified,
-        verifier: "sorted exact 108 case paths; excludes itself",
+        verifier: "sorted exact 100 case paths; excludes itself",
     },
 ];
 
@@ -1618,7 +1606,7 @@ mod tests {
     use super::*;
     #[test]
     fn comparison_contract_is_static_and_complete() {
-        assert_eq!(COMPARISON_RULES.len(), 12);
+        assert_eq!(COMPARISON_RULES.len(), 10);
         assert!(
             COMPARISON_RULES
                 .iter()
@@ -1668,7 +1656,9 @@ mod tests {
 
     #[test]
     fn captured_app_response_uses_original_bound_crypto_verification() {
-        let root = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
+        let capture = tempfile::tempdir().unwrap();
+        let root = capture.path().join("independent-capture");
+        generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
         let ordinary =
             fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor")).unwrap();
         let receipt = verify_captured_signing_round_response_at(
@@ -1807,7 +1797,9 @@ mod tests {
 
     #[test]
     fn projected_app_cases_use_current_account_and_preserve_signatures() {
-        let root = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
+        let capture = tempfile::tempdir().unwrap();
+        let root = capture.path().join("independent-capture");
+        generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
         for (case, rounds) in [
             ("base-ordinary-ironwood", 1),
             ("base-owned-transparent-two-round", 2),

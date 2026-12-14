@@ -21,9 +21,7 @@ use vault_core::{
 };
 use vault_protocol::{
     NetworkId, PoolId, RequestId, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse},
 };
 use vault_store::native_vault::VaultDraft;
@@ -467,21 +465,13 @@ fn encrypted_memo(pczt: &Pczt, memo: [u8; 512]) -> Pczt {
 }
 
 fn round_request(child: SigningRequest) -> SigningRoundRequest {
-    let manifest = LogicalSigningManifest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new([0x96; 32]),
         child.network,
         child.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, child)],
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
-        .unwrap()
+    .unwrap()
 }
 
 fn limits() -> SigningRoundLimits {

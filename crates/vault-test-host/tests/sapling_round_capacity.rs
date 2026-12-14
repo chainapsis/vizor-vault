@@ -16,9 +16,7 @@ use vault_core::{
 };
 use vault_protocol::{
     NetworkId, RequestId, SaplingProofKeyScope, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -153,21 +151,11 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         compact_bytes <= 64 * 1024,
         "actual combined Compact bytes {compact_bytes}"
     );
-    let manifest = LogicalSigningManifest::new(
+
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x61; 32]),
         network,
         export.account_commitment,
-        children
-            .iter()
-            .enumerate()
-            .map(|(i, c)| LogicalManifestChild::new(i as u32, c.request_id, c.request_digest))
-            .collect(),
-        vec![LogicalManifestRound::new(0, 0, 3)],
-        vec![],
-    )
-    .unwrap();
-    let request = SigningRoundRequest::round_zero(
-        manifest,
         children
             .into_iter()
             .enumerate()

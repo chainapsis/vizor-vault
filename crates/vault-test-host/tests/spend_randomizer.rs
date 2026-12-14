@@ -14,9 +14,7 @@ use vault_core::{
 };
 use vault_protocol::{NetworkId, RequestId, SigningRequest};
 use vault_protocol::{
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -126,22 +124,14 @@ fn zero_real_spend_randomizer_is_refused_even_when_rk_matches() {
         signer_view_bytes(&pczt.serialize().unwrap()).unwrap(),
     )
     .unwrap();
-    let manifest = LogicalSigningManifest::new(
+
+    let round = SigningRoundRequest::new(
         LogicalOperationId::new([0x78; 32]),
         NetworkId::Testnet,
         export.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            request.request_id,
-            request.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, request)],
     )
     .unwrap();
-    let round =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, request)])
-            .unwrap();
     let result = identity.prepare_signing_request(
         SpendPolicy::provisional(NetworkId::Testnet),
         round,

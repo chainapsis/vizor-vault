@@ -21,9 +21,7 @@ use vault_core::{
 };
 use vault_protocol::{
     NetworkId, RequestId, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -446,21 +444,14 @@ fn round(
         signer_view_bytes(&original.clone().serialize().unwrap()).unwrap(),
     )
     .unwrap();
-    let manifest = LogicalSigningManifest::new(
+
+    SigningRoundRequest::new(
         LogicalOperationId::new([0x78; 32]),
         network,
         commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, child)],
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
-        .unwrap()
+    .unwrap()
 }
 
 fn check_inflow(funding: Funding) {

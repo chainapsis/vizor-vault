@@ -108,7 +108,7 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
         "memberCount":1,"roundCount":1,"operationId":hex::encode(request.operation_id().as_bytes()),
         "accountCommitment":hex::encode(export.account_commitment.as_bytes()),
         "rounds":[{"requestIndex":0,"operationId":hex::encode(request.operation_id().as_bytes()),"requestDigest":hex::encode(request.round_digest().as_bytes())}],
-        "members":[audit],"edges":[],"limits":{"members":40,"facts":5120,"signatures":96,"prefixBytes":71680,"reviewBytes":2787347,"responseItems":40},
+        "members":[audit],"edges":[],"limits":{"members":40,"facts":5120,"signatures":96,"reviewBytes":2787347,"responseItems":40},
         "typedTransparentApplication":"not_applicable","originalAndSignerLabelsPreserved":true});
     let projected = prepared.response_projection(400).map_err(debug_error)?;
     let decoded = vault_protocol::signing_round::SigningRoundResponse::decode(&response)?;
@@ -547,7 +547,7 @@ fn measure_original(
     let export = material.account_export().map_err(debug_error)?;
     let identity = material.process_viewing_identity().map_err(debug_error)?;
     let account = SigningAccountContext::from_account_export(&export)?;
-    let base = json!({"limitProfile":"mobile-closed-40-96","limits":{"members":40,"facts":5120,"signatures":96,"prefixBytes":71680,"reviewBytes":2787347,"responseItems":40},"network":format!("{network:?}"),"destination":format!("{destination:?}"),
+    let base = json!({"limitProfile":"mobile-closed-40-96","limits":{"members":40,"facts":5120,"signatures":96,"reviewBytes":2787347,"responseItems":40},"network":format!("{network:?}"),"destination":format!("{destination:?}"),
         "spends":spends,"transactionVersion":original.global().tx_version(),"consensusBranchId":original.global().consensus_branch_id(),"saplingOutputs":original.sapling().outputs().len(),
         "orchardActions":original.orchard().actions().len(),"ironwoodActions":original.ironwood().actions().len(),
         "originalBytes":original_bytes.len(),"signerBytes":signer.len()});
@@ -928,9 +928,10 @@ fn apply_verified_original(
 fn product_limits() -> SigningRoundLimits {
     let members = 40;
     let facts = members * 128;
-    let prefix = vault_protocol::MAX_ENVELOPE_BYTES;
+    let review_headroom = vault_protocol::MAX_ENVELOPE_BYTES;
     let member = members * 65536 + vault_protocol::MAX_PCZT_BYTES + 164 * members + 5 * 96;
-    let aggregate = prefix + members * 65536 + 164 * members + 5 * 96 + 3 * 49 + facts * 17;
+    let aggregate =
+        review_headroom + members * 65536 + 164 * members + 5 * 96 + 3 * 49 + facts * 17;
     SigningRoundLimits::new(members, facts, 96, member.max(aggregate), members).unwrap()
 }
 
@@ -1529,13 +1530,7 @@ mod tests {
     }
 
     #[test]
-    fn sapling_parent_note_is_consumed_by_the_exact_continuation() {
-        use std::sync::Arc;
-        use vault_core::signing_round_verification::prepare_round_continuation;
-        use vault_protocol::{
-            logical_manifest::LogicalManifestEdge, signing_round::AcceptedPrefixDigest,
-        };
-
+    fn sapling_parent_note_is_consumed_only_within_the_current_request() {
         let network = NetworkId::Testnet;
         let parent = build_public(network, 1, Destination::Sapling).unwrap();
         let dfvk = zcash_keys::keys::sapling::spending_key(
@@ -1598,90 +1593,80 @@ mod tests {
                 .unwrap()
             })
             .collect();
-        let manifest = LogicalSigningManifest::new(
+        let current = SigningRoundRequest::new(
             LogicalOperationId::new([0x79; 32]),
             network,
             export.account_commitment,
             requests
                 .iter()
                 .enumerate()
-                .map(|(i, r)| LogicalManifestChild::new(i as u32, r.request_id, r.request_digest))
+                .map(|(i, r)| SigningRoundRequestChild::new(i as u32, r.clone()))
                 .collect(),
-            vec![
-                LogicalManifestRound::new(0, 0, 1),
-                LogicalManifestRound::new(1, 1, 2),
-            ],
-            vec![LogicalManifestEdge::new(
-                0,
-                PoolId::Sapling,
-                parent_index as u32,
-                1,
-                PoolId::Sapling,
-                0,
-            )],
-        )
-        .unwrap();
-        let first = SigningRoundRequest::round_zero(
-            manifest.clone(),
-            vec![SigningRoundRequestChild::new(0, requests[0].clone())],
         )
         .unwrap();
         let native = identity
             .prepare_signing_request(
                 SpendPolicy::provisional(network),
-                first.clone(),
+                current.clone(),
                 product_limits(),
             )
             .unwrap();
-        let binding = native.review().binding();
-        let operation = native.approve(binding).unwrap();
-        let lease = *operation.lease_bytes();
-        let completed = material().finish_signing_round(operation, &lease).unwrap();
-        let verified = prepare_request(
+        let pure = prepare_request(
             &account,
             SpendPolicy::provisional(network),
-            first,
-            product_limits(),
-        )
-        .unwrap()
-        .verify_response(completed.canonical_response())
-        .unwrap();
-        let (_, pure_prefix) = verified.into_parts();
-        let (_, native_prefix) = completed.into_publication_parts();
-        let next = SigningRoundRequest::later(
-            manifest.operation_id(),
-            network,
-            export.account_commitment,
-            manifest.digest(),
-            1,
-            AcceptedPrefixDigest::new(native_prefix.digest()),
-            vec![SigningRoundRequestChild::new(1, requests[1].clone())],
-        )
-        .unwrap();
-        let native = identity
-            .prepare_signing_round_continuation(
-                SpendPolicy::provisional(network),
-                next.clone(),
-                Arc::new(native_prefix),
-                product_limits(),
-            )
-            .unwrap();
-        let pure = prepare_round_continuation(
-            &account,
-            SpendPolicy::provisional(network),
-            next.clone(),
-            Arc::new(pure_prefix),
+            current.clone(),
             product_limits(),
         )
         .unwrap();
         assert_eq!(native.review(), pure.review());
+        let [intermediate] = native.review().verified_intermediates() else {
+            panic!("one current Sapling dependency")
+        };
+        assert_eq!(intermediate.parent_ordinal(), 0);
+        assert_eq!(intermediate.pool(), PoolId::Sapling);
+        assert_eq!(intermediate.action_index(), parent_index as u32);
+        let binding = native.review().binding();
+        let operation = native.approve(binding).unwrap();
+        let lease = *operation.lease_bytes();
+        let completed = material().finish_signing_round(operation, &lease).unwrap();
+        pure.verify_response(completed.canonical_response())
+            .unwrap();
+
+        let independent = SigningRoundRequest::new(
+            LogicalOperationId::new([0x7a; 32]),
+            network,
+            export.account_commitment,
+            vec![SigningRoundRequestChild::new(0, requests[1].clone())],
+        )
+        .unwrap();
+        let native = identity
+            .prepare_signing_request(
+                SpendPolicy::provisional(network),
+                independent.clone(),
+                product_limits(),
+            )
+            .unwrap();
+        let pure = prepare_request(
+            &account,
+            SpendPolicy::provisional(network),
+            independent.clone(),
+            product_limits(),
+        )
+        .unwrap();
+        assert_eq!(native.review(), pure.review());
+        assert!(native.review().verified_intermediates().is_empty());
+        assert_eq!(native.member_reviews().next().unwrap().0, 0);
         assert!(
-            native
-                .review()
-                .pools()
-                .iter()
-                .any(|p| p.pool() == PoolId::Sapling)
+            pure.verify_response(completed.canonical_response())
+                .is_err()
         );
+        let pure = prepare_request(
+            &account,
+            SpendPolicy::provisional(network),
+            independent.clone(),
+            product_limits(),
+        )
+        .unwrap();
         let binding = native.review().binding();
         let operation = native.approve(binding).unwrap();
         let lease = *operation.lease_bytes();
@@ -1689,16 +1674,9 @@ mod tests {
         let verified = pure
             .verify_response(completed.canonical_response())
             .unwrap();
-        assert_eq!(verified.response().round_index(), 1);
-        // A round-0 response cannot satisfy a continuation's exact bindings.
-        assert!(
-            prepare_request(
-                &account,
-                SpendPolicy::provisional(network),
-                next,
-                product_limits()
-            )
-            .is_err()
+        assert_eq!(
+            verified.response().round_digest(),
+            independent.round_digest()
         );
     }
 

@@ -105,7 +105,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         );
         let target = output.join(case);
         fs::create_dir(&target)?;
-        for name in ["account-export.cbor", "case.json", "manifest.cbor"] {
+        for name in ["account-export.cbor", "case.json"] {
             copy_checked(
                 root,
                 output,
@@ -118,7 +118,6 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             let current = match name {
                 "account-export.cbor" => &projected.account_export,
                 "case.json" => &projected.case_json,
-                "manifest.cbor" => &projected.manifest,
                 _ => unreachable!("closed projected case file set"),
             };
             fs::write(target.join(name), current)?;
