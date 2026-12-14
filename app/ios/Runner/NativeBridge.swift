@@ -2009,9 +2009,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     guard lifecycleGate.foregroundActive else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
-    sessionLockRequestGeneration &+= 1
-    sessionLockNeedsExplicitRetry = true
-    sessionLockForegroundRetryPending = false
     let root = storageGate.currentOwner
     let registeredRoot = root.map(privateWorkEffects.ownsRoot) ?? false
     // The existing Rust Lock fence is joinable/retryable; unrelated native
@@ -2045,6 +2042,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       privacyCover.require(republish: true)
       result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete.")); return
     }
+    // Only an admitted explicit request owns retry policy. A refusal must not
+    // supersede the generation captured by a queued lifecycle continuation.
+    sessionLockRequestGeneration &+= 1
+    sessionLockNeedsExplicitRetry = true
+    sessionLockForegroundRetryPending = false
     sessionLockTask = lease
     if !skipPlate { privacyCover.require(republish: true) }
     revokeQrKeepAwake()
