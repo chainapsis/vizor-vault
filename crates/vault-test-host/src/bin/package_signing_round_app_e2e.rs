@@ -1,5 +1,5 @@
 //! Packages current-account projections of accepted public signing-round captures.
-//! Frozen source bytes are checked before any account-dependent wrapper changes.
+//! Replay a coordinated stage or generate a private current capture for this invocation.
 
 use std::{
     collections::BTreeMap,
@@ -14,6 +14,9 @@ use sha2::{Digest as _, Sha256};
 use vault_protocol::{
     Message, UrFragmentEncoder, UrMessageType,
     signing_round::{SigningRoundRequest, SigningRoundRequestReassembler},
+};
+use vault_test_host::signing_round_verification_fixture::{
+    FIXTURE_RELATIVE_DESTINATION, InjectedFailure, generate_to_absent_destination,
 };
 
 const CASES: &[(&str, usize)] = &[
@@ -39,37 +42,135 @@ fn run() -> Result<()> {
         args.next()
             .context("usage: package_signing_round_app_e2e <destination>")?,
     );
+    let faults = args.next().map(PathBuf::from);
     ensure!(
         args.next().is_none(),
-        "usage: package_signing_round_app_e2e <destination>"
+        "expected destination and optional signer fault directory"
     );
-    ensure!(
-        fs::symlink_metadata(&destination).is_err(),
-        "destination already exists"
-    );
-    let root = if let Some(stage) = env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
-        PathBuf::from(stage)
-            .join(vault_test_host::signing_round_verification_fixture::FIXTURE_RELATIVE_DESTINATION)
-    } else {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1")
-    };
-    let expected = checksum_inventory(&root)?;
+    ensure!(!destination.try_exists()?, "destination already exists");
+    if let Some(path) = &faults {
+        ensure!(
+            path.parent() == destination.parent() && path != &destination && !path.try_exists()?,
+            "expected an absent sibling for signer faults"
+        );
+    }
     let parent = destination.parent().context("destination has no parent")?;
     fs::create_dir_all(parent).context("create destination parent")?;
     let stage = parent.join(format!(".signing-round-app-e2e-{}", std::process::id()));
     ensure!(fs::symlink_metadata(&stage).is_err(), "staging path exists");
     fs::create_dir(&stage).context("create staging directory")?;
-    let result = package(&root, &stage, &expected).and_then(|_| {
-        ensure!(
-            fs::symlink_metadata(&destination).is_err(),
-            "destination appeared during packaging"
-        );
-        fs::rename(&stage, &destination).context("publish fixture directory")
-    });
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&stage);
-    }
+    let result = (|| {
+        let root = match env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
+            Some(root) => {
+                ensure!(!root.is_empty(), "empty staged root");
+                PathBuf::from(root).join(FIXTURE_RELATIVE_DESTINATION)
+            }
+            None => {
+                let root = stage.join("capture");
+                generate_to_absent_destination(&root, InjectedFailure::None)?;
+                root
+            }
+        };
+        let output = stage.join("package");
+        fs::create_dir(&output)?;
+        package(&root, &output, &checksum_inventory(&root)?)?;
+        if let Some(path) = &faults {
+            let controls = stage.join("controls");
+            signer_faults(&root, &controls)?;
+            fs::rename(&controls, path)?;
+        }
+        fs::rename(&output, &destination).context("publish fixture directory")
+    })();
+    fs::remove_dir_all(&stage)?;
     result
+}
+
+fn signer_faults(root: &Path, output: &Path) -> Result<()> {
+    use vault_protocol::{NetworkId, signing_round::SigningRoundRequestReceiveStatus as Status};
+    // package() has replayed all eight cases, including the alternate identity and network.
+    let ordinary = "testnet/base-ordinary-ironwood";
+    let load = |case: &str| fs::read(root.join(case).join("rounds/000-request.cbor"));
+    let valid = load(ordinary)?;
+    let selected = SigningRoundRequest::decode(&valid)?;
+    ensure!(selected.network() == NetworkId::Testnet);
+    let mut malformed = valid.clone();
+    malformed[0] = 0xff; // Unexpected CBOR break. Keep the carrier size and recompute the UR checksum.
+    let mut cases = Vec::new();
+    for (name, payload, expected) in [
+        ("valid-current-request", valid, "accepted"),
+        (
+            "wrong-account-request",
+            load("testnet/nfkd-hidden-owned-transparent-two-round")?,
+            "binding_mismatch",
+        ),
+        (
+            "wrong-network-request",
+            load("mainnet/base-ordinary-ironwood")?,
+            "network_mismatch",
+        ),
+        ("malformed-envelope", malformed, "invalid_input"),
+    ] {
+        let kind = UrMessageType::RoundRequest.as_str();
+        let mut encoder = ur::Encoder::new(&payload, FRAGMENT_BYTES, kind)
+            .map_err(|_| anyhow::anyhow!("encode signer control"))?;
+        let count = encoder.fragment_count();
+        ensure!((2..=128).contains(&count));
+        let mut frames = Vec::new();
+        let mut replay = SigningRoundRequestReassembler::new();
+        for index in 0..count {
+            let frame = encoder
+                .next_part()
+                .map_err(|_| anyhow::anyhow!("encode control frame"))?;
+            ensure!(frame.is_ascii() && frame.len() <= 2048);
+            let result = replay.receive(&frame, std::time::Duration::from_millis(index as u64));
+            frames.push(frame);
+            if index + 1 != count {
+                ensure!(matches!(result?, Status::Pending { .. }));
+                continue;
+            }
+            let outcome = match result {
+                Ok(Status::Complete(request)) => {
+                    ensure!(request.encode()? == payload);
+                    if request.network() != selected.network() {
+                        "network_mismatch"
+                    } else if request.account_commitment() != selected.account_commitment() {
+                        "binding_mismatch"
+                    } else {
+                        "accepted"
+                    }
+                }
+                Err(vault_protocol::Error::IndefiniteCbor) => "invalid_input",
+                Err(_) => bail!("unexpected {name} refusal"),
+                _ => bail!("unexpected {name} terminal state"),
+            };
+            ensure!(
+                outcome == expected,
+                "unexpected signer control admission for {name}"
+            );
+        }
+        let dir = output.join("signer").join(name);
+        fs::create_dir_all(&dir)?;
+        let encoded = serde_json::to_vec(&frames)?;
+        fs::write(dir.join("frames.json"), &encoded)?;
+        fs::write(dir.join("payload.cbor"), &payload)?;
+        cases.push(json!({
+            "name": name, "expectation": expected, "urType": kind,
+            "wireType": if expected == "invalid_input" { "raw-envelope" } else { "SigningRoundRequest" },
+            "payloadBytes": payload.len(), "payloadSha256": sha256(&payload),
+            "frameCount": count, "maximumFrameBytes": frames.iter().map(String::len).max(),
+            "framesJsonBytes": encoded.len(), "framesSha256": sha256(&encoded),
+        }));
+    }
+    fs::write(
+        output.join("manifest.json"),
+        serde_json::to_vec_pretty(&json!({
+            "schema": "vizor.signer-fault-fixtures.v1", "synthetic": true, "publicTestMaterialOnly": true,
+            "requestUrType": UrMessageType::RoundRequest.as_str(),
+            "responseUrType": UrMessageType::RoundResponse.as_str(),
+            "fragmentDataBytes": FRAGMENT_BYTES, "cases": cases,
+        }))?,
+    )?;
+    Ok(())
 }
 
 fn checksum_inventory(root: &Path) -> Result<BTreeMap<String, String>> {
@@ -340,10 +441,29 @@ mod tests {
 
     #[test]
     fn packaged_native_accounts_preserve_canonical_bytes() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
+        let historical =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
+        assert!(checksum_inventory(&historical).is_err());
+        let source = tempfile::tempdir().unwrap();
+        let root = source.path().join("capture");
+        generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
         let output = tempfile::tempdir().unwrap();
         package(&root, output.path(), &checksum_inventory(&root).unwrap()).unwrap();
 
+        let controls = source.path().join("controls");
+        signer_faults(&root, &controls).unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(controls.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["cases"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            fs::read(controls.join("signer/valid-current-request/payload.cbor")).unwrap(),
+            fs::read(
+                output
+                    .path()
+                    .join("base-ordinary-ironwood/rounds/000-request.cbor")
+            )
+            .unwrap()
+        );
         let index: serde_json::Value =
             serde_json::from_slice(&fs::read(output.path().join("index.json")).unwrap()).unwrap();
         let account_paths = index["files"]

@@ -429,9 +429,9 @@ internal class AndroidUnifiedScanCoordinator(
     private fun code(failure: Exception) = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
     private fun validateSession(current: Operation, session: Map<String, Any?>, selection: String) {
         val fields = setOf("version", "id", "handle") +
-            if (selection == "request") setOf("phase", "stagedFinalCandidate", "signingRound") else emptySet()
+            if (selection == "request") setOf("phase", "replacementCandidate", "signingRound") else emptySet()
         if (session.keys != fields || session["version"] !is Int || session["version"] != 1 || session["id"] != current.key.id ||
-            selection == "request" && (session["phase"] != "scanning" || session["stagedFinalCandidate"] != false ||
+            selection == "request" && (session["phase"] != "scanning" || session["replacementCandidate"] != false ||
                 session["signingRound"] != (current.requestType == VaultUrMessageType.ROUND_REQUEST))) fail(VaultFailureCode.STORAGE)
 
     }

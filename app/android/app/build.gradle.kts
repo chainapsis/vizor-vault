@@ -82,6 +82,16 @@ android {
             it.forkEvery = 10
             // Verification must execute tests, not adopt stale XML from a hit.
             it.outputs.upToDateWhen { false }
+            val contracts = rootProject.file("../../fixtures/independent-adapter-contracts")
+            it.inputs.dir(contracts)
+            it.systemProperty("vault.independentAdapterContracts", contracts.absolutePath)
+            val nativeReviews = rootProject.file("../../fixtures/independent-native-reviews")
+            it.inputs.dir(nativeReviews)
+            it.systemProperty("vault.independentNativeReviews", nativeReviews.absolutePath)
+            it.inputs.files(
+                rootProject.file("../../fixtures/app/sapling-self-only-native-review.json"),
+                rootProject.file("../../fixtures/app/pq-transparent-reviews.json"),
+            )
             // Host Android SDK artifacts stay inside this worktree's build cache.
             it.systemProperty(
                 "maven.repo.local",
@@ -206,7 +216,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val retainedProducerSource: DirectoryProperty
     @get:InputDirectory abstract val nativeCorpusQrSource: DirectoryProperty
     @get:InputDirectory abstract val nativeImmediateQrSource: DirectoryProperty
-    @get:Optional @get:InputDirectory abstract val appFaultSource: DirectoryProperty
+    @get:InputDirectory abstract val appFaultSource: DirectoryProperty
     @get:InputDirectory abstract val signingRoundSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
@@ -286,73 +296,56 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 into(output.dir("native-immediate-producer/$case"))
             }
         }
-        appFaultSource.orNull?.let { faultSource ->
+        appFaultSource.get().let { faultSource ->
             val appFaultRoot = faultSource.asFile
-            val manifestFile = appFaultRoot.resolve("manifest.json")
-            check(manifestFile.isFile) { "Missing app-fault fixture manifest" }
-            @Suppress("UNCHECKED_CAST")
-            val manifest = JsonSlurper().parse(manifestFile) as Map<String, Any?>
-            check(manifest.keys == setOf(
-                "schema", "synthetic", "publicTestMaterialOnly", "protocol", "fieldSemantics", "source", "coverage",
-            )) { "Unknown app-fault manifest keys" }
-            check(manifest["schema"] == "vizor.app-fault-fixtures.v2")
+            val manifest = JsonSlurper().parse(appFaultRoot.resolve("manifest.json")) as Map<*, *>
+            check(manifest.keys == setOf("schema", "synthetic", "publicTestMaterialOnly",
+                "requestUrType", "responseUrType", "fragmentDataBytes", "cases"))
+            check(manifest["schema"] == "vizor.signer-fault-fixtures.v1")
             check(manifest["synthetic"] == true && manifest["publicTestMaterialOnly"] == true)
-            @Suppress("UNCHECKED_CAST")
-            val coverage = manifest["coverage"] as Map<String, Any?>
-            check(coverage.keys == setOf(
-                "signerBoundary", "companionBoundary", "duplicateSemantics",
-                "finalEffectSubstitutionCovered", "finalEffectSubstitutionReason",
-                "nativeOriginalPcztMutationCovered",
-            )) { "Unknown app-fault coverage keys" }
-            @Suppress("UNCHECKED_CAST")
-            val cases = coverage["signerBoundary"] as List<Map<String, Any?>>
-            val protocol = manifest["protocol"] as? Map<*, *> ?: error("Missing app-fault protocol")
-            check(protocol.keys == setOf("fragmentDataBytes", "maxCumulativeUrBytes", "maxEnvelopeBytes",
-                "maxFragmentCount", "maxFragmentDataBytes", "maxUrFragmentBytes", "requestUrType", "responseUrType")) {
-                "Unknown app-fault protocol keys"
-            }
-            val requestType = protocol["requestUrType"] as? String ?: error("Missing request UR type")
-            val namespace = requestType.removeSuffix("-sign-request")
-            check(namespace.matches(Regex("[a-z0-9-]{2,8}")) && requestType == "$namespace-sign-request")
-            check(protocol["responseUrType"] == "$namespace-sign-response")
-            check(protocol["maxFragmentCount"] == 128 && protocol["maxUrFragmentBytes"] == 4096)
+            val requestType = "vv-round-request"
+            val types = mapOf("account" to "vv-account", "roundRequest" to requestType,
+                "roundResponse" to "vv-round-response")
+            check(manifest["requestUrType"] == requestType && manifest["responseUrType"] == types["roundResponse"])
+            check(manifest["fragmentDataBytes"] == 200)
+            val signing = signingRoundSource.get().asFile
+            check((JsonSlurper().parse(signing.resolve("index.json")) as Map<*, *>)["urTypes"] == types)
             project.providers.environmentVariable("VAULT_PROTOCOL_V1_STAGED_ROOT").orNull?.let { staged ->
                 val published = JsonSlurper().parse(project.file(staged).resolve("protocol-v1-manifest.json")) as Map<*, *>
-                check(published["protocolNamespace"] == namespace)
-                check((published["urTypes"] as Map<*, *>)["signRequest"] == requestType)
+                check(published["protocolNamespace"] == "vv" && published["urTypes"] == types)
             }
-            val selected = linkedMapOf(
-                "valid-current-request" to requestType,
-                "wrong-account-request" to requestType,
-                "wrong-network-request" to requestType,
-                "malformed-envelope" to null,
+            val selected = mapOf(
+                "valid-current-request" to "accepted", "wrong-account-request" to "binding_mismatch",
+                "wrong-network-request" to "network_mismatch", "malformed-envelope" to "invalid_input",
             )
-            check(cases.map { it["name"] }.toSet().containsAll(selected.keys))
-            selected.forEach { (name, urType) ->
+            val cases = (manifest["cases"] as List<*>).map { it as Map<*, *> }
+            check(cases.size == selected.size && cases.map { it["name"] }.toSet() == selected.keys)
+            fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+            selected.forEach { (name, expected) ->
                 val item = cases.single { it["name"] == name }
-                check(item.keys == setOf(
-                    "name", "lane", "directory", "payload", "frames", "urType", "wireType",
-                    "expectation", "directNativeOnly", "appQrTransportEligible", "productAdmission",
-                    "payloadBytes", "payloadSha256", "frameCount", "maximumFrameBytes",
-                    "framesJsonBytes", "details",
-                )) { "Unknown app-fault case keys" }
-                check(item["lane"] == "signer" && item["urType"] == urType)
-                check(item["wireType"] == if (urType == null) "raw-envelope" else "SigningRequest")
-                check(item["directNativeOnly"] == false && item["appQrTransportEligible"] == true)
-                check(item["productAdmission"] == if (name == "valid-current-request") {
-                    "accepted-current-testnet-platform-e2e"
-                } else "rejected")
-                val directory = item["directory"] as String
-                check(directory == "signer/$name")
-                val frames = appFaultRoot.resolve("$directory/frames.json")
-                val payload = appFaultRoot.resolve("$directory/payload.cbor")
-                check(frames.isFile && payload.isFile)
-                val digest = MessageDigest.getInstance("SHA-256").digest(payload.readBytes())
-                    .joinToString("") { "%02x".format(it) }
-                check(digest == item["payloadSha256"])
-                check(frames.length() == (item["framesJsonBytes"] as Number).toLong())
-                check((item["frameCount"] as Number).toInt() in 1..128)
-                check((item["maximumFrameBytes"] as Number).toInt() in 1..(protocol["maxUrFragmentBytes"] as Number).toInt())
+                check(item.keys == setOf("name", "expectation", "urType", "wireType", "payloadBytes",
+                    "payloadSha256", "frameCount", "maximumFrameBytes", "framesJsonBytes", "framesSha256"))
+                check(item["expectation"] == expected && item["urType"] == requestType)
+                check(item["wireType"] == if (name == "malformed-envelope") "raw-envelope" else "SigningRoundRequest")
+                val dir = appFaultRoot.resolve("signer/$name")
+                val payload = dir.resolve("payload.cbor")
+                val frames = dir.resolve("frames.json")
+                check(payload.length() in 1..70L * 1024 && frames.length() in 1..256L * 1024)
+                val bytes = payload.readBytes()
+                check(item["payloadBytes"] == bytes.size && item["payloadSha256"] == digest(bytes))
+                if (name == "valid-current-request") {
+                    check(bytes.contentEquals(signing.resolve("base-ordinary-ironwood/rounds/000-request.cbor").readBytes()))
+                }
+                val encoded = frames.readBytes()
+                check(item["framesJsonBytes"] == encoded.size && item["framesSha256"] == digest(encoded))
+                val parts = (JsonSlurper().parse(encoded) as List<*>).map { it as String }
+                check(parts.size in 2..128 && parts.size == item["frameCount"])
+                check(parts.maxOf { it.length } == item["maximumFrameBytes"])
+                parts.forEachIndexed { index, part ->
+                    check(part.length <= 2048 && part.all { it.code in 33..126 })
+                    check(part.startsWith("ur:$requestType/${index + 1}-${parts.size}/"))
+                }
             }
             files.sync {
                 from(appFaultRoot) {
@@ -529,7 +522,7 @@ val generateE2eCompiledAccount by tasks.registering(Exec::class) {
     usePublishedProtocolInput("compiledAccount") { e2eCompiledAccount.get().asFile }
 }
 
-// The live SDK no longer generates the retired flat fault corpus.
+// A local package emits both families. A coordinated stage supplies them separately.
 val stageE2eAppFaults = protocolStagedRoot?.let {
     tasks.register("stageE2eAppFaults") {
         outputs.dir(e2eAppFaults)
@@ -539,20 +532,14 @@ val stageE2eAppFaults = protocolStagedRoot?.let {
 
 val generateE2eSigningRound by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    doFirst { project.delete(e2eSigningRound) }
+    doFirst { project.delete(e2eSigningRound, e2eAppFaults) }
     commandLine(
         "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--bin",
         "package_signing_round_app_e2e", "--", e2eSigningRound.get().asFile.absolutePath,
+        e2eAppFaults.get().asFile.absolutePath,
     )
-    inputs.files(
-        rootProject.file("../../crates/vault-test-host/src/bin/package_signing_round_app_e2e.rs"),
-        rootProject.file("../../crates/vault-test-host/src/governance_app_fixture.rs"),
-        rootProject.file("../../crates/vault-test-host/src/sapling_signing_measurement.rs"),
-        rootProject.file("../../fixtures/signing-round-v1/SHA256SUMS"),
-    )
-    inputs.dir(rootProject.file("../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood"))
-    inputs.dir(rootProject.file("../../fixtures/signing-round-v1/testnet/base-owned-transparent-two-round"))
-    inputs.dir(rootProject.file("../../fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round"))
+    if (protocolStagedRoot == null) outputs.dir(e2eAppFaults)
+    inputs.dir(rootProject.file("../../crates/vault-test-host/src"))
     inputs.dir(rootProject.file("../../fixtures/governance-bip39-v1"))
     inputs.dir(rootProject.file("../../fixtures/sapling-self-only"))
     outputs.dir(e2eSigningRound)
@@ -598,10 +585,8 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     retainedProducerSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
     nativeCorpusQrSource.set(e2eNativeCorpusQr)
     nativeImmediateQrSource.set(e2eNativeImmediateQr)
-    stageE2eAppFaults?.let { task ->
-        dependsOn(task)
-        appFaultSource.set(e2eAppFaults)
-    }
+    stageE2eAppFaults?.let { dependsOn(it) }
+    appFaultSource.set(e2eAppFaults)
     signingRoundSource.set(e2eSigningRound)
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))

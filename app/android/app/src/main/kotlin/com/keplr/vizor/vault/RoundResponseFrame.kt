@@ -7,9 +7,8 @@ internal fun signingRoundResponseFrameCountAllowed(count: Int): Boolean = count 
 
 /** Public response facts only; the retained native response pair stays in the adapter. */
 internal data class RoundResponseMetadata(
-    val roundDigest: String,
+    val requestDigest: String,
     val aggregateReviewHash: String,
-    val acceptedPrefixDigest: String,
     val itemCount: Int,
     val canonicalBytes: Int,
     val frameCount: Int,
@@ -35,7 +34,7 @@ internal data class RoundResponseMetadata(
         index in 0 until frameCount || index - repairSlot in 0 until repairFrameCount
 
     companion object {
-        fun parse(root: Map<String, Any?>, operation: String, round: Long): RoundResponseMetadata {
+        fun parse(root: Map<String, Any?>, operation: String): RoundResponseMetadata {
             fun invalid(): Nothing = throw VaultFailure(VaultFailureCode.NATIVE)
             fun integer(name: String, range: IntRange): Int {
                 val value = when (val raw = root[name]) { is Int -> raw.toLong(); is Long -> raw; else -> invalid() }
@@ -45,12 +44,11 @@ internal data class RoundResponseMetadata(
             fun digest(name: String): String = (root[name] as? String)?.takeIf {
                 it.length == 64 && it.all { char -> char in "0123456789abcdef" }
             } ?: invalid()
-            if (root.keys != setOf("ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
-                    "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "canonicalBytes", "frameCount", "maxSide",
+            if (root.keys != setOf("ok", "kind", "protocolVersion", "operationId", "requestDigest",
+                    "aggregateReviewHash", "itemCount", "canonicalBytes", "frameCount", "maxSide",
                     "coarserFrameCounts", "repairFrameCount") ||
                 root["ok"] != true || root["kind"] != "signingRoundResponse" ||
-                integer("protocolVersion", 1..1) != 1 || root["operationId"] != operation ||
-                (when (val index = root["roundIndex"]) { is Int -> index.toLong(); is Long -> index; else -> invalid() }) != round) invalid()
+                integer("protocolVersion", 1..1) != 1 || root["operationId"] != operation) invalid()
             val side = integer("maxSide", 21..ResponseLimits.maximumSide)
             if (side % 4 != 1) invalid()
             val frames = integer("frameCount", 1..ResponseLimits.maximumFrames)
@@ -70,7 +68,7 @@ internal data class RoundResponseMetadata(
             val budget = ResponseLimits.responseUniqueFragments - originals
             val repair = integer("repairFrameCount", 0..ResponseLimits.repairSlotsPerFragment * budget)
             if (repair > ResponseLimits.maximumResponseSlots - originals) invalid()
-            return RoundResponseMetadata(digest("roundDigest"), digest("aggregateReviewHash"), digest("acceptedPrefixDigest"),
+            return RoundResponseMetadata(digest("requestDigest"), digest("aggregateReviewHash"),
                 integer("itemCount", 1..ResponseLimits.maximumMembers), integer("canonicalBytes", 1..ResponseLimits.maximumEnvelopeBytes), frames, side,
                 counts, repair)
         }

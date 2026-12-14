@@ -212,7 +212,7 @@ class UnifiedScanCoordinatorTest {
                 capture.selectRequest(capture.source, selectedAlias, unique, expected, if (signingRound) SelectedScanTransportBounds.ROUND else SelectedScanTransportBounds.SPEND)
                 initialUnique = unique; initialExpected = expected
                 targetOwned = true
-                mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "phase" to "scanning", "stagedFinalCandidate" to false, "signingRound" to signingRound)
+                mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "phase" to "scanning", "replacementCandidate" to false, "signingRound" to signingRound)
             }.onFailure { rejectedSelected++ }
             override fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean) = request(id, first.unique, first.expected, true, capture, activate)

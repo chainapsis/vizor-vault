@@ -7,7 +7,7 @@ import org.junit.Test
 
 class RoundResponseFrameTest {
     private val operation = "44".repeat(32)
-    private val metadata = RoundResponseMetadata("11".repeat(32), "22".repeat(32), "33".repeat(32), 4, 4000, 12, 117,
+    private val metadata = RoundResponseMetadata("11".repeat(32), "22".repeat(32), 4, 4000, 12, 117,
         listOf(20, 40), 368)
     private fun packet(index: Int = 0, count: Int = 12, side: Int = 21) =
         ByteBuffer.allocate(16 + side * side).putInt(0).putInt(index).putInt(count).putInt(side)
@@ -17,37 +17,37 @@ class RoundResponseFrameTest {
         catch (failure: VaultFailure) { assertEquals(VaultFailureCode.NATIVE, failure.code) }
     }
     private fun facts() = mapOf<String, Any?>("ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
-        "operationId" to operation, "roundIndex" to 0, "roundDigest" to metadata.roundDigest,
-        "aggregateReviewHash" to metadata.aggregateReviewHash, "acceptedPrefixDigest" to metadata.acceptedPrefixDigest,
+        "operationId" to operation, "requestDigest" to metadata.requestDigest,
+        "aggregateReviewHash" to metadata.aggregateReviewHash,
         "itemCount" to 4, "canonicalBytes" to 4000, "frameCount" to 12, "maxSide" to 117,
         "coarserFrameCounts" to listOf(20, 40), "repairFrameCount" to 368)
 
     @Test fun metadataIsExactAndKeepsTheRoundOnlyFortyFrameLimit() {
         val facts = facts()
-        assertEquals(metadata, RoundResponseMetadata.parse(facts, operation, 0))
-        for (key in facts.keys) rejected { RoundResponseMetadata.parse(facts - key, operation, 0) }
+        assertEquals(metadata, RoundResponseMetadata.parse(facts, operation))
+        for (key in facts.keys) rejected { RoundResponseMetadata.parse(facts - key, operation) }
         for ((key, value) in listOf("frames" to emptyList<Any>(), "frameCount" to 0, "frameCount" to 41,
             "canonicalBytes" to 0, "canonicalBytes" to 70 * 1024 + 1, "maxSide" to 22, "maxSide" to 121,
-            "maxSide" to null, "itemCount" to 41, "roundDigest" to "private", "roundIndex" to 1)) {
-            rejected { RoundResponseMetadata.parse(facts + (key to value), operation, 0) }
+            "maxSide" to null, "itemCount" to 41, "requestDigest" to "private", "roundIndex" to 1)) {
+            rejected { RoundResponseMetadata.parse(facts + (key to value), operation) }
         }
-        rejected { RoundResponseMetadata.parse(facts, "55".repeat(32), 0) }
+        rejected { RoundResponseMetadata.parse(facts, "55".repeat(32)) }
     }
 
     @Test fun roundMetadataAcceptsUpToFortyFrames() {
         // No coarser cycle or repair tail, which every frame count admits.
         val unscheduled = facts() + mapOf("coarserFrameCounts" to emptyList<Int>(), "repairFrameCount" to 0)
         for (count in listOf(1, 12, 13, 32, 40)) {
-            val parsed = RoundResponseMetadata.parse(unscheduled + mapOf("frameCount" to count, "itemCount" to 40), operation, 0)
+            val parsed = RoundResponseMetadata.parse(unscheduled + mapOf("frameCount" to count, "itemCount" to 40), operation)
             assertEquals(count, parsed.frameCount)
             assertEquals(40, parsed.itemCount)
             assertTrue(signingRoundResponseFrameCountAllowed(count))
         }
         for (count in listOf(-1, 0, 41)) {
             assertFalse(signingRoundResponseFrameCountAllowed(count))
-            rejected { RoundResponseMetadata.parse(unscheduled + ("frameCount" to count), operation, 0) }
+            rejected { RoundResponseMetadata.parse(unscheduled + ("frameCount" to count), operation) }
         }
-        rejected { RoundResponseMetadata.parse(unscheduled + ("itemCount" to 41), operation, 0) }
+        rejected { RoundResponseMetadata.parse(unscheduled + ("itemCount" to 41), operation) }
     }
 
     @Test fun fortyFrameIndexAndCountRemainExactAtTheSideLimit() {
@@ -71,22 +71,22 @@ class RoundResponseFrameTest {
         // 12 frames with cycles of 20 and 40 leave 184 of a receiver's 256 unique fragments,
         // and a repair tail shows at most two slots for each.
         val limit = facts() + mapOf("coarserFrameCounts" to listOf(20, 40), "repairFrameCount" to 368)
-        assertEquals(368, RoundResponseMetadata.parse(limit, operation, 0).repairFrameCount)
+        assertEquals(368, RoundResponseMetadata.parse(limit, operation).repairFrameCount)
         for ((key, value) in listOf("coarserFrameCounts" to listOf(12), "coarserFrameCounts" to listOf(40, 20),
             "coarserFrameCounts" to listOf(20, 129), "coarserFrameCounts" to listOf(20, 40, 80),
             "coarserFrameCounts" to listOf(127, 128),
             "coarserFrameCounts" to listOf(20, "40"), "coarserFrameCounts" to null,
             "repairFrameCount" to -1, "repairFrameCount" to 369, "repairFrameCount" to null)) {
-            rejected { RoundResponseMetadata.parse(limit + (key to value), operation, 0) }
+            rejected { RoundResponseMetadata.parse(limit + (key to value), operation) }
         }
         // Only a pair has the tighter first-cycle limit. Large responses use one cycle.
         fun cycles(coarser: List<Int>) = limit + mapOf("canonicalBytes" to 24_000, "frameCount" to 40,
             "coarserFrameCounts" to coarser, "repairFrameCount" to 0)
-        assertEquals(0, RoundResponseMetadata.parse(cycles(listOf(120)), operation, 0).repairFrameCount)
-        assertEquals(0, RoundResponseMetadata.parse(cycles(listOf(64, 128)), operation, 0).repairFrameCount)
-        rejected { RoundResponseMetadata.parse(cycles(listOf(65, 128)), operation, 0) }
-        rejected { RoundResponseMetadata.parse(cycles(listOf(100, 117)), operation, 0) }
-        rejected { RoundResponseMetadata.parse(cycles(listOf(100, 128)), operation, 0) }
+        assertEquals(0, RoundResponseMetadata.parse(cycles(listOf(120)), operation).repairFrameCount)
+        assertEquals(0, RoundResponseMetadata.parse(cycles(listOf(64, 128)), operation).repairFrameCount)
+        rejected { RoundResponseMetadata.parse(cycles(listOf(65, 128)), operation) }
+        rejected { RoundResponseMetadata.parse(cycles(listOf(100, 117)), operation) }
+        rejected { RoundResponseMetadata.parse(cycles(listOf(100, 128)), operation) }
     }
 
     @Test fun coarseSlotsUseTheirOwnCycleCount() {
