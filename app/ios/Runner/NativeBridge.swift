@@ -437,6 +437,16 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   // One foreground request may wait behind an already running Rust executor.
   // Consumed when a new attempt starts; expiry alone never schedules a loop.
   private var sessionLockForegroundRetryPending = false
+  // Request policy only: Rust still owns the admission fence and exact drain.
+  private var sessionLockNeedsExplicitRetry = false
+  private var sessionLockRequestGeneration: UInt64 = 0
+  // Scheduling only; Rust remains the authority for pending Lock and receipts.
+  private var sessionLifecycleFenceQueued = false
+  private func userLockRetryIsRequired() -> Bool {
+    if !sessionLockNeedsExplicitRetry { return false }
+    if !sessionLockPending { sessionLockNeedsExplicitRetry = false }
+    return sessionLockNeedsExplicitRetry
+  }
   private var multiWalletCleanupFault = false
   private var storageGate: IOSVaultStorageGate { vault.storageGate }
   private lazy var nativeReset = IOSNativeResetWork(gate: storageGate)
@@ -858,7 +868,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var blocksPrivacyCoverRemoval: Bool {
     let guidance = privacyCover.isPublicGuidance
     return !protectedDataAvailable || wordDisplayCleanupFault ||
-      (!guidance && (autoLock.requiresCover || multiWalletCleanupFault || sessionLockPending ||
+      (!guidance && (autoLock.requiresCover || multiWalletCleanupFault || sessionLifecycleFenceQueued || sessionLockPending ||
         recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault)) ||
       biometricSettings?.requiresPrivacyCover == true ||
       // An admitted account display is private content, not pending cleanup.
@@ -943,7 +953,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   static let accountDisplayClosed = Notification.Name("com.keplr.vizor.vault.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.keplr.vizor.vault.accountDisplayRevoked")
   private var custodyUnavailable: Bool {
-    sessionLockPending || multiWalletCleanupFault || scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
+    sessionLifecycleFenceQueued || sessionLockPending || multiWalletCleanupFault || scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
       signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
   }
@@ -1167,6 +1177,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testMultiWalletBackgroundLock: (() throws -> Void)?
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   var testExplicitLockDeadlineCreated: ((DispatchWorkItem) -> Void)?
+  var testBeforeLifecycleLockFence: (() -> Void)?
+  var testSessionLockDidStep: ((VaultSessionTransitionResult) -> Void)?
+  var testLifecycleLockDidFence: (() -> Void)?
+  func testRequestLifecycleLock() { lockMultiWalletAfterBackground() }
   var testEntrySelectionSession: (() throws -> IOSWalletSelectionSession)?
 
   var testPrepareSetupBiometricEnrollment: ((
@@ -1951,14 +1965,36 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private func lockMultiWalletAfterBackground() {
     precondition(Thread.isMainThread)
-    let wasPending = sessionLockPending
-    guard sessionTransitions.call(.fence).status == 0 else {
-      privacyCover.require(republish: true)
-      return
+    guard !sessionLifecycleFenceQueued else { return }
+    #if DEBUG
+    testBeforeLifecycleLockFence?()
+    let didFence = testLifecycleLockDidFence
+    #endif
+    sessionLifecycleFenceQueued = true
+    let requestGeneration = sessionLockRequestGeneration
+    let transitions = sessionTransitions
+    rustQueue.async {
+      // Every Lock step uses this same serial worker. Its completion cannot
+      // split the pending observation from installing the lifecycle fence.
+      let wasPending = transitions.state().flags & IOSSessionTransitions.Flag.lockPending != 0
+      let fenced = transitions.call(.fence)
+      #if DEBUG
+      didFence?()
+      #endif
+      DispatchQueue.main.async {
+        self.sessionLifecycleFenceQueued = false
+        if !wasPending, self.sessionLockRequestGeneration == requestGeneration {
+          self.sessionLockNeedsExplicitRetry = false
+        }
+        guard fenced.status == 0 else {
+          self.privacyCover.require(republish: true)
+          return
+        }
+        self.privateWorkEffects.applyRetirements()
+        if !wasPending { self.publishMultiWalletRetirement() }
+        self.startMultiWalletBackgroundLockAttemptIfIdle()
+      }
     }
-    privateWorkEffects.applyRetirements()
-    if !wasPending { publishMultiWalletRetirement() }
-    startMultiWalletBackgroundLockAttemptIfIdle()
   }
 
   private func retireWalletCredentialWork() {
@@ -2015,6 +2051,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       privacyCover.require(republish: true)
       result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete.")); return
     }
+    // Only an admitted explicit request owns retry policy. A refusal must not
+    // supersede the generation captured by a queued lifecycle continuation.
+    sessionLockRequestGeneration &+= 1
+    sessionLockNeedsExplicitRetry = true
+    sessionLockForegroundRetryPending = false
     sessionLockTask = lease
     if !skipPlate { privacyCover.require(republish: true) }
     revokeQrKeepAwake()
@@ -2106,6 +2147,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         failure.ticket = lease
         closed = failure
       }
+      #if DEBUG
+      self.testSessionLockDidStep?(closed)
+      #endif
       DispatchQueue.main.async {
         self.sessionLockReply = (lease, closed)
         let callbacks = self.sessionLockWaiters.removeValue(forKey: lease) ?? []
@@ -2118,7 +2162,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// Foreground readiness may schedule a fresh exact executor to retry it.
   private func startMultiWalletBackgroundLockAttemptIfIdle() {
     precondition(Thread.isMainThread)
-    guard sessionLockPending else { return }
+    guard !sessionLifecycleFenceQueued, sessionLockPending, !userLockRetryIsRequired() else { return }
     let lease: UInt64
     do {
       guard let claimed = try sessionTransitions.claim() else { return }
@@ -2986,7 +3030,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   /// Every owner retired above stays pending until its exact cleanup receipt.
   private var backgroundRetirementPending: Bool {
-    sessionLockTask != nil || sessionLockInFlight || walletAttempt != nil ||
+    sessionLifecycleFenceQueued || sessionLockTask != nil || sessionLockInFlight || walletAttempt != nil ||
       walletPasscodeChange != nil || biometricSettings != nil || vault.isBusy ||
       recoveryAdmission.isBusy || setupFlow?.isTerminal == false ||
       phraseAdmission.isBusy || passphraseAdmission.isBusy ||
@@ -3121,7 +3165,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     credentialOperations.resume()
     recoveryPresenter?.resume()
     multiWalletForegroundResumePending = true
-    sessionLockForegroundRetryPending = sessionLockPending
+    sessionLockForegroundRetryPending = sessionLockPending && !userLockRetryIsRequired()
     startMultiWalletBackgroundLockAttemptIfIdle()
     resumeCustodyIfReady()
   }
@@ -3132,7 +3176,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     // Retain this foreground's wake-up until both are ready. Inactivity clears
     // it, so a late OS notification cannot reopen a retired foreground.
     guard multiWalletForegroundResumePending,
-          !sessionLockPending, !autoLock.requiresCover,
+          !sessionLifecycleFenceQueued, !sessionLockPending, !autoLock.requiresCover,
           lifecycleGate.ticketIfActive() != nil else { return }
     multiWalletForegroundResumePending = false
     resumeCustodyAfterBackgroundLock()
