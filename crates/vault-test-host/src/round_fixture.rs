@@ -20,7 +20,7 @@ pub fn retained_public_request(bytes: &[u8]) -> SigningRoundRequest {
 /// core golden. Its raw flag is true while the linked terminal flag is false.
 pub fn differing_flags_request() -> SigningRoundRequest {
     let vector: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/independent-request-differing-flags.json"
+        "../../../fixtures/hash-domains-v1/independent-request-differing-flags.json"
     ))
     .expect("public independent vector");
     SigningRoundRequest::decode(

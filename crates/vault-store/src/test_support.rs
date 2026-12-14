@@ -1,3 +1,5 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
 use crate::spend::validate_fixture_member;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -136,9 +138,11 @@ pub(crate) fn load_fixture(
     assert_eq!(fixture["source"], index["source"]);
 
     let account_bytes = read_verified(&root, &fixture["account_export"]);
-    let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &account_bytes).unwrap()
-    else {
+    let Message::AccountExport(export) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        &current_account::encoded(&account_bytes),
+    )
+    .unwrap() else {
         panic!("account export");
     };
     assert!(AccountContext::from_account_export(&export).is_ok());

@@ -1,5 +1,7 @@
 #![cfg(feature = "test-authorization")]
 //! Existing public signing-round corpus; no real wallet or native custody.
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
 use proptest::prelude::*;
 use std::path::{Path, PathBuf};
 use vault_core::{
@@ -27,7 +29,7 @@ fn case(network: bool, shape: &str) -> PathBuf {
 fn context(path: &Path) -> SigningAccountContext {
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &std::fs::read(path.join("account-export.cbor")).unwrap(),
+        &current_account::encoded(&std::fs::read(path.join("account-export.cbor")).unwrap()),
     )
     .unwrap() else {
         unreachable!()
