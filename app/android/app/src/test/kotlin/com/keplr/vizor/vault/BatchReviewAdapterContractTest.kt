@@ -74,6 +74,33 @@ class BatchReviewAdapterContractTest {
         assertFalse(adapter.hasCleanupFault)
     }
 
+    @Test fun status26KeepsTheExistingShortPacketFailure() {
+        // A synthetic transport fault. No current producer capture emits this status.
+        val native = RoundNativeFake().apply {
+            reviewPacketOverride = ByteBuffer.allocate(68).putInt(26).array()
+        }
+        val scheduler = RoundScheduler()
+        val events = mutableListOf<Map<String, Any?>>()
+        val protected = RoundProtectedFake(native)
+        val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add)
+        val operation = "ab".repeat(32)
+        val alias = adapter.start(operation).getOrThrow().handle
+        assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+        assertTrue(adapter.cameraStopped(alias))
+        var result: Result<Map<String, Any?>>? = null
+        adapter.acknowledgeHidden(operation, alias) { result = it }
+        scheduler.drain()
+        val failure = requireNotNull(result).exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.NATIVE, failure.code)
+        assertNull(failure.nativeStatus)
+        assertTrue(requireNotNull(native.returnedReviewPacket).all { it == 0.toByte() })
+        assertArrayEquals(native.candidate, native.abortedCandidates.single())
+        assertEquals(0, native.commits + native.approvals + protected.reads + native.displays)
+        assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
+        assertFalse(adapter.hasOwner)
+        assertFalse(adapter.hasCleanupFault)
+    }
+
     @Test fun actualIndependentTwoMemberRequestPasses() = runCase("valid", true)
     @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false, "producer_row_05_payment_schema_booleans")
     @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
