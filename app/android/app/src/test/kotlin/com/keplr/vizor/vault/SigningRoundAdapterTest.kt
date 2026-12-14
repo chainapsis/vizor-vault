@@ -514,14 +514,14 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.native.cancellations)
     }
 
-    @Test fun removingCredentialTitleProjectionPreservesNativeNetworkAndMoneyBounds() {
+    @Test fun nativeMoneyBoundsRemainWhileRustOwnsPaymentNetworkProjection() {
         val native = RoundNativeFake().apply { memberCount = 2 }
         fun valid() = validSigningRoundReview(native.decode(byteArrayOf(1)), native.binding.hex())
         assertTrue(valid())
         native.paymentNetworks = listOf("mainnet", "testnet")
-        assertFalse(valid())
+        assertTrue(valid()) // producer_row_06_payment_network owns this semantic refusal.
         native.paymentNetworks = listOf("unknown")
-        assertFalse(valid())
+        assertTrue(valid())
         native.paymentNetworks = listOf("mainnet")
         val root = native.decode(byteArrayOf(1))
         val content = root["content"] as Map<*, *>

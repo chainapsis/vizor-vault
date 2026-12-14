@@ -1280,9 +1280,6 @@ internal fun validSigningRoundReview(
     }) return false
     when (root["purpose"]) {
         "payment" -> {
-            // Preserve the native mixed/unknown-network refusal independently of UI titles.
-            if (members.map { obj(it["review"])?.get("network") }.toSet().singleOrNull()
-                !in setOf("mainnet", "testnet")) return false
             if (members.any { member ->
                 val review = obj(member["review"]) ?: return false
                 val inputs = objects(review["inputs"], 128) ?: return false
