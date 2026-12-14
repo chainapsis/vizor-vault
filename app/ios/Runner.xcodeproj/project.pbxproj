@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D20261214000000100000001 /* prepared-round-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = D20261214000000200000001 /* prepared-round-frames.json */; };
 		B26121200000000100000001 /* QrBoundaryVectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B26121200000000200000001 /* QrBoundaryVectorTests.swift */; };
 		B26121200000000100000002 /* qr-transport-boundaries.tsv in Resources */ = {isa = PBXBuildFile; fileRef = B26121200000000200000002 /* qr-transport-boundaries.tsv */; };
 		F20261212000000100000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000005 /* PrivacyInfo.xcprivacy */; };
@@ -152,6 +153,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D20261214000000200000001 /* prepared-round-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "Fixtures/prepared-round-frames.json"; sourceTree = "<group>"; };
 		B26121200000000200000001 /* QrBoundaryVectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrBoundaryVectorTests.swift; sourceTree = "<group>"; };
 		B26121200000000200000002 /* qr-transport-boundaries.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = "../../../fixtures/qr-transport-boundaries.tsv"; sourceTree = "<group>"; };
 		F20261212000000200000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -296,6 +298,7 @@
 		331C8082294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
+				D20261214000000200000001 /* prepared-round-frames.json */,
 				C02120000000000200000002 /* ConnectionPathMonitorTests.swift */,
 				4BC0906FA9EF978A8CB50AB8 /* AppThemePreferencesTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
@@ -618,6 +621,7 @@
 				7D5345414C00000100000055 /* testnet-manifest.json in Resources */,
 				7D5345414C00000100000093 /* round-review-schema2.json in Resources */,
 				19BE12D04B7E0ABF35DBE301 /* ordinary-send-review.json in Resources */,
+				D20261214000000100000001 /* prepared-round-frames.json in Resources */,
 				19BE12D04B7E0ABF35DBE401 /* batch-review.json in Resources */,
 				19BE12D04B7E0ABF35DBE501 /* voting-review.json in Resources */,
 				19BE12D04B7E0ABF35DBE601 /* pq-review.json in Resources */,
