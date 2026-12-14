@@ -340,6 +340,56 @@ void main() {
   });
 
   test(
+    'late retired frame erases only its own buffer and preserves the successor',
+    () async {
+      service.presentationFrame = {'size': 21, 'modules': '1' * 441};
+      final original = await response();
+      final late = await service.responseFrame(id, original, 1);
+      final oldSource = SharedResponseFrameSource(
+        service: service,
+        response: original,
+      );
+      final started = Completer<void>();
+      final held = Completer<SharedSpendResponseFrame>();
+      service.frameRequests.clear();
+      service.onResponseFrame = (owner, descriptor, index) {
+        expect(owner, id);
+        expect(identical(descriptor, original), isTrue);
+        expect(index, 1);
+        started.complete();
+        return held.future;
+      };
+      final pending = oldSource.load(1);
+      final rejected = expectLater(pending, throwsA(isA<NativeFailure>()));
+      await started.future;
+      oldSource.close();
+      service.onResponseFrame = null;
+      final successor = await response(owner: other);
+      final currentSource = SharedResponseFrameSource(
+        service: service,
+        response: successor,
+      );
+      final current = await currentSource.load(0);
+      held.complete(late);
+      await rejected;
+
+      expect(service.frameRequests, [
+        (id: id, displayId: original.displayId, index: 1),
+        (id: other, displayId: successor.displayId, index: 0),
+      ]);
+      expect(late.frame.isClosed, isTrue);
+      expect(late.frame.isDark(0, 0), isFalse);
+      expect(oldSource.isClosed, isTrue);
+      expect(currentSource.isClosed, isFalse);
+      expect(current.isClosed, isFalse);
+      expect(current.isDark(0, 0), isTrue);
+      currentSource.close();
+      expect(current.isClosed, isTrue);
+      expect(service.cancellations, isEmpty);
+    },
+  );
+
+  test(
     'round event decoding uses one bounded codec independently of registration',
     () async {
       final platform = PlatformSigningRoundClient(

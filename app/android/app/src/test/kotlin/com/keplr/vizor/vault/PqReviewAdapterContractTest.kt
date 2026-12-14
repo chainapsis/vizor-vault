@@ -1,0 +1,97 @@
+package com.keplr.vizor.vault
+
+import java.nio.ByteBuffer
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class PqReviewAdapterContractTest {
+    private fun runCase(id: String) {
+        val corpus = JSONObject(javaClass.getResourceAsStream("/pq-review.json")!!.use {
+            it.readBytes().toString(Charsets.UTF_8)
+        })
+        assertTrue(corpus.getBoolean("public_fixture"))
+        assertEquals(0, corpus.getJSONArray("normalized_fields").length())
+        val families = corpus.getJSONArray("families")
+        assertEquals(listOf("send", "move_in", "move_out", "shielding"), (0 until families.length()).map { families.getJSONObject(it).getString("family") })
+        for (familyIndex in 0 until families.length()) {
+            val family = families.getJSONObject(familyIndex)
+            val cases = family.getJSONArray("cases")
+            val values = (0 until cases.length()).map { cases.getJSONObject(it) }
+            val hasOwnPayment = family.getString("family") in setOf("send", "move_in")
+            val expectedIds = setOf("valid", "wrong_schema", "wrong_binding", "unknown_content_field", "round_interval",
+                "obsolete_role", "unknown_output_field", "total_leaving_conflict", "headline_conflict", "wrong_fee_type",
+                "oversized_outputs", "oversized_geometry", "status_32", "status_33") +
+                if (hasOwnPayment) setOf("own_role_conflict") else emptySet()
+            assertEquals(expectedIds, values.map { it.getString("id") }.toSet())
+            assertEquals(expectedIds.size, values.size)
+            if (id == "own_role_conflict" && !hasOwnPayment) continue
+            // PQ projection semantics remain with Rust; Kotlin forwards bounded envelope content.
+            val accepted = id in setOf("valid", "obsolete_role", "unknown_output_field", "total_leaving_conflict",
+                "headline_conflict", "own_role_conflict", "wrong_fee_type", "oversized_outputs")
+            val selected = values.single { it.getString("id") == id }
+            val proof = family.getJSONObject("binding_proof")
+            val bindingHex = proof.getString("review_binding")
+            val binding = bindingHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            val native = RoundNativeFake()
+            binding.copyInto(native.binding)
+            val body = selected.getJSONObject("review").toString().toByteArray()
+            val status = selected.getInt("status")
+            native.reviewPacketOverride = if (status == 0) ByteBuffer.allocate(68 + body.size)
+                .putInt(0).put(native.review).put(binding).put(body).array()
+                else ByteBuffer.allocate(68).putInt(status).array()
+            val scheduler = RoundScheduler()
+            val events = mutableListOf<Map<String, Any?>>()
+            val protected = RoundProtectedFake(native)
+            val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add)
+            val operation = "ab".repeat(32)
+            val alias = adapter.start(operation).getOrThrow().handle
+            assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+            assertTrue(adapter.cameraStopped(alias))
+            var result: Result<Map<String, Any?>>? = null
+            adapter.acknowledgeHidden(operation, alias) { result = it }
+            scheduler.drain()
+            val completed = requireNotNull(result)
+            assertEquals(id, accepted, completed.isSuccess)
+            if (accepted) {
+                val shown = completed.getOrThrow()
+                assertEquals(bindingHex, shown["binding"])
+                // Forward the actual Rust projection unchanged.
+                assertEquals(selected.getJSONObject("review").toString(), JSONObject(shown["review"] as Map<*, *>).toString())
+                adapter.terminate(operation) {}
+                scheduler.drain()
+                assertEquals(1, native.terminals)
+            } else {
+                val expectedFailure = if (id == "status_33") VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED else VaultFailureCode.NATIVE
+                assertEquals(id, expectedFailure, (completed.exceptionOrNull() as VaultFailure).code)
+                assertEquals(1, native.cancellations)
+                assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
+            }
+            assertEquals(0, protected.reads)
+            assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
+            assertFalse(adapter.hasOwner)
+            assertFalse(adapter.hasCleanupFault)
+        }
+    }
+
+    @Test fun actualFourActionCapturesPass() = runCase("valid")
+    @Test fun wrongSchemaIsRejected() = runCase("wrong_schema")
+    @Test fun wrongBindingIsRejected() = runCase("wrong_binding")
+    @Test fun unknownContentFieldIsRejected() = runCase("unknown_content_field")
+    @Test fun wrongSingleMemberIntervalIsRejected() = runCase("round_interval")
+    @Test fun obsoleteRoleIsForwardedForDartToReject() = runCase("obsolete_role")
+    @Test fun unknownOutputFieldIsForwardedForDartToReject() = runCase("unknown_output_field")
+    @Test fun totalMeaningRemainsWithRust() = runCase("total_leaving_conflict")
+    @Test fun headlineMeaningRemainsWithRust() = runCase("headline_conflict")
+    @Test fun ownRoleMeaningRemainsWithRust() = runCase("own_role_conflict")
+    @Test fun feeTypeIsForwardedForDartToReject() = runCase("wrong_fee_type")
+    @Test fun outputCountIsForwardedForDartToReject() = runCase("oversized_outputs")
+    @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry")
+    @Test fun status32KeepsItsExistingNativeFailure() = runCase("status_32")
+    @Test fun status33KeepsItsExistingTypedRefusal() = runCase("status_33")
+}

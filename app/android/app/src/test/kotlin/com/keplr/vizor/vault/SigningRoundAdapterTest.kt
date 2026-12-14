@@ -54,19 +54,28 @@ internal class RoundNativeFake : SigningRoundNative {
     var nativeId = "11".repeat(32)
     var roundIndex = 0
     var cancellations = 0
+    val cancelledScans = mutableListOf<ByteArray>()
     var cancellationCheck: () -> Unit = {}
     var cancellationStatus = 0
     var conceals = 0
+    val concealedRequests = mutableListOf<ByteArray>()
     var terminals = 0
+    val cancelledRounds = mutableListOf<ByteArray>()
     var terminalStatus = 0
     var approvals = 0
     var rollbacks = 0
     var displays = 0
+    val redisplayArguments = mutableListOf<Pair<ByteArray, ByteArray>>()
     var actionRemaining = 120_000
     var beginDelay: () -> Unit = {}
     var begins = 0
     var intakeFrames = 0
     var physicalStops = 0
+    val intakeArguments = mutableListOf<Pair<ByteArray, ByteArray>>()
+    val stoppedArguments = mutableListOf<ByteArray>()
+    val hiddenArguments = mutableListOf<ByteArray>()
+    val reviewArguments = mutableListOf<ByteArray>()
+    val approvalArguments = mutableListOf<Triple<ByteArray, ByteArray, ByteArray>>()
     var reviewDelay: () -> Unit = {}
     var reviewHandle: ByteArray? = null
     var approvalPacket: ByteArray? = null
@@ -83,26 +92,35 @@ internal class RoundNativeFake : SigningRoundNative {
         scan, number(0), number(0), number(beginState),
     ).also { begins++; beginDelay() }
     var frameDelay: () -> Unit = {}
-    override fun frame(scan: ByteArray, fragment: ByteArray) = (framePacketOverride?.copyOf() ?: packet(this.scan, number(uniqueOverride ?: 1),
+    override fun frame(scan: ByteArray, fragment: ByteArray): ByteArray {
+        intakeArguments.add(scan.copyOf() to fragment.copyOf())
+        return (framePacketOverride?.copyOf() ?: packet(this.scan, number(uniqueOverride ?: 1),
         number(expectedOverride ?: if (frameState == 3) 1 else 2), number(frameState)).also {
         ByteBuffer.wrap(it).putInt(frameStatusOverride ?: if (frameState == 3) 0 else 4)
     }).also { intakeFrames++; returnedScanPacket = it; frameDelay() }
-    override fun stopped(scan: ByteArray) = packet(this.scan).also { physicalStops++ }
+    }
+    override fun stopped(scan: ByteArray) = packet(this.scan).also { stoppedArguments.add(scan.copyOf()); physicalStops++ }
     override fun hidden(hidden: ByteArray): ByteArray {
+        hiddenArguments.add(hidden.copyOf())
         if (hiddenStatus != 0) return ByteBuffer.allocate(168).putInt(hiddenStatus).array()
         return packet(number(outcome), if (outcome in setOf(1, 3)) review else ByteArray(32),
             if (outcome in setOf(1, 3)) retire else ByteArray(32), if (outcome in setOf(1, 3)) terminal else ByteArray(32),
             if (outcome == 2) pair else ByteArray(64))
             .also { hiddenPacket = it }
     }
+    var reviewPacketOverride: ByteArray? = null
+    var returnedReviewPacket: ByteArray? = null
     var shortReviewPacket = false
     override fun review(review: ByteArray): ByteArray {
+        reviewArguments.add(review.copyOf())
         reviewHandle = review
         reviewDelay()
+        reviewPacketOverride?.let { return it.copyOf().also { packet -> returnedReviewPacket = packet } }
         if (shortReviewPacket) return ByteArray(67)
         return packet(this.review, binding, byteArrayOf(1))
     }
     override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray): ByteArray {
+        approvalArguments.add(Triple(review.copyOf(), binding.copyOf(), terminal.copyOf()))
         approvals++; assertArrayEquals(this.binding, binding); assertArrayEquals(this.terminal, terminal)
         return packet(ByteArray(32) { 8 }, number(actionRemaining)).also { approvalPacket = it }
     }
@@ -112,9 +130,15 @@ internal class RoundNativeFake : SigningRoundNative {
     }
     override fun redisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray {
         displays++; assertArrayEquals(pair.copyOfRange(0, 32), display); assertArrayEquals(pair.copyOfRange(32, 64), acknowledgement)
+        recordRedisplay(display, acknowledgement)
         return packet(byteArrayOf(2))
     }
+    private fun recordRedisplay(display: ByteArray, acknowledgement: ByteArray) {
+        redisplayArguments.add(display.copyOf() to acknowledgement.copyOf())
+    }
     var frameCalls = 0
+    val responseFrameArguments = mutableListOf<Triple<ByteArray, ByteArray, Int>>()
+    var responsePacketOverride: ByteArray? = null
     var lastPacket: ByteArray? = null
     var responseCount = 1
     var memberCount = 1
@@ -127,16 +151,29 @@ internal class RoundNativeFake : SigningRoundNative {
     var responseIndexOverride: Int? = null
     var responseDelay: () -> Unit = {}
     override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray {
+        responseFrameArguments.add(Triple(display.copyOf(), acknowledgement.copyOf(), index))
         frameCalls++; responseDelay()
         assertArrayEquals(pair.copyOfRange(0, 32), display)
         assertArrayEquals(pair.copyOfRange(32, 64), acknowledgement)
-        return packet(number(responseIndexOverride ?: index), number(responseCount), number(responseSide),
+        return (responsePacketOverride?.copyOf() ?: packet(number(responseIndexOverride ?: index), number(responseCount), number(responseSide),
             ByteArray(responseSide * responseSide) { if (it == 0) 0x31 else 0x30 })
-            .also { lastPacket = it }
+            ).also { lastPacket = it }
     }
-    override fun cancel(scan: ByteArray): Int { cancellationCheck(); cancellations++; return cancellationStatus }
-    override fun conceal(request: ByteArray): Int { conceals++; return 0 }
-    override fun terminate(terminal: ByteArray): Int { terminals++; return terminalStatus }
+    override fun cancel(scan: ByteArray): Int {
+        cancelledScans.add(scan.copyOf())
+        cancellationCheck(); cancellations++; return cancellationStatus
+    }
+    override fun conceal(request: ByteArray): Int {
+        concealedRequests.add(request.copyOf())
+        conceals++; return 0
+    }
+    override fun terminate(terminal: ByteArray): Int {
+        recordTermination(terminal)
+        terminals++; return terminalStatus
+    }
+    private fun recordTermination(terminal: ByteArray) {
+        cancelledRounds.add(terminal.copyOf())
+    }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
         "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "payment", "review_binding" to binding.hex(),
         "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex, "roundCount" to roundIndex + 2,
@@ -145,7 +182,7 @@ internal class RoundNativeFake : SigningRoundNative {
         "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to responseCount, "max_qr_side" to null, "qr_payload_bytes" to null),
         "content" to mapOf("fee_zat" to 10_000, "fee_above_standard" to false, "change_index_unusual" to false, "total_leaving_zat" to 10_001,
             "pools" to listOf(mapOf("pool" to "ironwood", "input_zat" to 10_001, "owned_output_zat" to 0, "external_output_zat" to 1, "net_zat" to "10001")),
-            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "change_index_unusual" to false, "review" to mapOf("network" to paymentNetworks[it % paymentNetworks.size], "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
+            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("global_ordinal" to roundIndex + it, "change_index_unusual" to false, "review" to mapOf("schema_version" to 3, "network" to paymentNetworks[it % paymentNetworks.size], "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
     ) else mapOf(
         "ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
         "operationId" to nativeId, "roundIndex" to roundIndex, "roundDigest" to "22".repeat(32),
@@ -156,6 +193,8 @@ internal class RoundNativeFake : SigningRoundNative {
 }
 
 internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedSpendProtectedAccess {
+    data class Call(val id: String, val lease: ByteArray, val retire: ByteArray, val terminal: ByteArray)
+    val arguments = mutableListOf<Call>()
     var reads = 0
     var deferCancellation = false
     var pendingCancellation: ((Result<Unit>) -> Unit)? = null
@@ -166,6 +205,7 @@ internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedS
     var observedTerminal: ByteArray? = null
     override fun finishRound(id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray,
         deadline: Long, completion: (Result<ByteArray>) -> Unit) {
+        arguments.add(Call(id, lease.copyOf(), requestRetire.copyOf(), terminal.copyOf()))
         reads++
         observedLease = lease
         observedRetire = requestRetire
@@ -645,6 +685,48 @@ class SigningRoundAdapterTest {
         }
     }
 
+    @Test fun `queued successor hidden reply drains exact scan before terminal escalation`() {
+        val f = Fixture()
+        f.response()
+        f.native.roundIndex = 1
+        val alias = f.capture()
+        f.scheduler.drain()
+        // Record the actual native cleanup argument, before the adapter erases it.
+        f.native.cancellationStatus = 4
+        var hidden: Result<Map<String, Any?>>? = null
+        var cancelled: Result<Boolean>? = null
+        f.coordinator.acknowledgeHidden(f.id, alias) { hidden = it }
+        f.coordinator.cancelScan(f.id, alias) { cancelled = it }
+        f.coordinator.interrupt()
+        f.scheduler.drain()
+        assertNull(cancelled)
+        assertEquals(VaultFailureCode.CANCELLED, (hidden!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasOwner)
+        assertTrue(f.coordinator.start("cd".repeat(32)).isFailure)
+        assertArrayEquals(f.native.scan, f.native.cancelledScans.single())
+        assertTrue(f.native.hiddenPacket!!.all { it == 0.toByte() })
+        assertArrayEquals(f.native.retire, f.native.concealedRequests.single())
+        assertEquals(0, f.native.terminals)
+
+        f.native.cancellationStatus = 0
+        f.scheduler.advance(20)
+        assertTrue(cancelled!!.isSuccess)
+        assertFalse(f.coordinator.hasOwner)
+        assertEquals(2, f.native.cancelledScans.size)
+        f.native.cancelledScans.forEach { assertArrayEquals(f.native.scan, it) }
+        assertArrayEquals(f.native.terminal, f.native.cancelledRounds.single())
+        assertEquals(1, f.native.approvals)
+        assertEquals(1, f.protected.reads)
+        assertFalse(f.coordinator.hasCleanupFault)
+        f.native.roundIndex = 0
+        val replacement = f.reviewed("cd".repeat(32))
+        assertEquals("reviewing", replacement["phase"])
+        assertEquals(1, f.native.approvals)
+        assertEquals(1, f.protected.reads)
+        f.coordinator.terminate("cd".repeat(32)) {}
+        f.scheduler.drain()
+    }
+
     @Test fun lateCapturedFramePreservesTheFirstTerminalWhileCancellationDrains() {
         for (stageClosing in listOf(true, false)) {
             for (firstCode in listOf(VaultFailureCode.CANCELLED, VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED)) {
@@ -1082,6 +1164,55 @@ class SigningRoundAdapterTest {
         }
     }
 
+    @Test fun `frame packet corruption never delivers modules and exact native arguments are retained`() {
+        for (fault in listOf("valid", "truncated", "oversized", "ascii")) {
+            val f = Fixture()
+            f.native.responseSide = 117
+            val packet = ByteBuffer.allocate(16 + 117 * 117).putInt(0).putInt(0).putInt(1).putInt(117)
+                .put(ByteArray(117 * 117) { 0x31 }).array()
+            f.native.responsePacketOverride = when (fault) {
+                "truncated" -> packet.copyOf(packet.size - 1)
+                "oversized" -> packet + byteArrayOf(0x31)
+                "ascii" -> packet.also { it[16 + 200] = 0x32 }
+                else -> packet
+            }
+            val display = f.response()["displayId"] as String
+            var delivered: ByteArray? = null
+            var successes = 0
+            val failures = mutableListOf<String>()
+            f.requestFrame(display, 0) { reply ->
+                deliverRoundResponseFrame(f.id, display, reply, object : io.flutter.plugin.common.MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        successes++
+                        val value = result as Map<*, *>
+                        assertEquals(setOf("version", "id", "displayId", "index", "count", "size", "modules"), value.keys)
+                        assertEquals(f.id, value["id"]); assertEquals(display, value["displayId"])
+                        assertEquals(0, value["index"]); assertEquals(1, value["count"])
+                        assertEquals(117, value["size"])
+                        delivered = value["modules"] as ByteArray
+                        assertTrue(delivered!!.all { it == 0x31.toByte() })
+                    }
+                    override fun error(code: String, message: String?, details: Any?) { failures += code }
+                    override fun notImplemented() = fail("Unexpected frame method")
+                })
+            }
+            f.scheduler.drain()
+            assertEquals(fault, if (fault == "valid") 1 else 0, successes)
+            assertEquals(fault, if (fault == "valid") emptyList<String>() else listOf("vault_native"), failures)
+            assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+            if (fault == "valid") assertTrue(delivered!!.all { it == 0.toByte() }) else assertNull(delivered)
+            val (nativeDisplay, acknowledgement, index) = f.native.responseFrameArguments.single()
+            assertArrayEquals(f.native.pair.copyOfRange(0, 32), nativeDisplay)
+            assertArrayEquals(f.native.pair.copyOfRange(32, 64), acknowledgement)
+            assertEquals(0, index)
+            assertEquals(1, f.native.approvals); assertEquals(1, f.protected.reads)
+            f.coordinator.terminate(f.id) {}; f.scheduler.drain()
+            assertArrayEquals(f.native.terminal, f.native.cancelledRounds.single())
+            assertTrue(f.native.cancelledScans.isEmpty())
+            assertFalse(f.coordinator.hasOwner); assertFalse(f.coordinator.hasCleanupFault)
+        }
+    }
+
     @Test fun `thirty two frame packets reject wrong count and side without leaking a child`() {
         val f = Fixture()
         f.native.memberCount = 40
@@ -1419,9 +1550,39 @@ class SigningRoundAdapterTest {
         }
     }
 
+    private fun assertInitialApprovalArguments(f: Fixture, review: ByteArray, terminal: ByteArray) {
+        val approval = f.native.approvalArguments.single()
+        assertArrayEquals(review, approval.first)
+        assertArrayEquals(f.native.binding, approval.second)
+        assertArrayEquals(terminal, approval.third)
+        val protected = f.protected.arguments.single()
+        assertEquals(f.id, protected.id)
+        assertArrayEquals(ByteArray(32) { 8 }, protected.lease)
+        assertArrayEquals(f.native.retire, protected.retire)
+        assertArrayEquals(terminal, protected.terminal)
+    }
+
+    private fun assertTwoIntakes(f: Fixture, original: ByteArray) {
+        assertEquals(2, f.native.begins)
+        assertEquals(2, f.native.intakeArguments.size)
+        assertArrayEquals(original, f.native.intakeArguments[0].first)
+        assertArrayEquals(f.native.scan, f.native.intakeArguments[1].first)
+        f.native.intakeArguments.forEach { assertArrayEquals(byteArrayOf(1), it.second) }
+        for (arguments in listOf(f.native.stoppedArguments, f.native.hiddenArguments)) {
+            assertEquals(2, arguments.size)
+            assertArrayEquals(original, arguments[0])
+            assertArrayEquals(f.native.scan, arguments[1])
+        }
+    }
+
     @Test fun `same request replay restores response without approval or protected read`() {
         val f = Fixture(); val old = f.response()
+        val originalScan = f.native.scan.copyOf()
+        val originalReview = f.native.review.copyOf()
+        val originalTerminal = f.native.terminal.copyOf()
+        val originalPair = f.native.pair.copyOf()
         f.conceal(old["displayId"] as String)
+        f.native.scan.fill(10)
         f.native.outcome = 2; f.native.beginState = 4
         val adoption = f.coordinator.start(f.id).getOrThrow()
         assertTrue(adoption.stagedFinalCandidate)
@@ -1435,6 +1596,27 @@ class SigningRoundAdapterTest {
         assertEquals(f.id, replay["ownerId"])
 
         assertEquals(1, f.protected.reads); assertEquals(1, f.native.approvals)
+        assertTwoIntakes(f, originalScan)
+        assertArrayEquals(originalReview, f.native.reviewArguments.single())
+        assertInitialApprovalArguments(f, originalReview, originalTerminal)
+        assertEquals(2, f.native.displays)
+        assertEquals(2, f.native.redisplayArguments.size)
+        f.native.redisplayArguments.forEach { (display, acknowledgement) ->
+            assertArrayEquals(originalPair.copyOfRange(0, 32), display)
+            assertArrayEquals(originalPair.copyOfRange(32, 64), acknowledgement)
+        }
+        assertNull(f.frame(old["displayId"] as String, 0))
+        assertEquals(0, f.native.frameCalls)
+        assertNotNull(f.frame(replay["displayId"] as String, 0))
+        val requested = f.native.responseFrameArguments.single()
+        assertArrayEquals(originalPair.copyOfRange(0, 32), requested.first)
+        assertArrayEquals(originalPair.copyOfRange(32, 64), requested.second)
+        assertEquals(0, requested.third)
+        f.coordinator.terminate(f.id) {}
+        f.scheduler.drain()
+        assertArrayEquals(f.native.terminal, f.native.cancelledRounds.single())
+        assertTrue(f.native.cancelledScans.isEmpty())
+        assertTrue(f.native.concealedRequests.isEmpty())
     }
 
     @Test fun `wrong successor and cancelled partial scan preserve original response`() {
@@ -1463,7 +1645,12 @@ class SigningRoundAdapterTest {
     }
 
     @Test fun `final replacement rotates opaque owner before a queued old terminate can run`() {
-        val f = Fixture(); f.response(); f.native.outcome = 3; f.native.beginState = 4
+        val f = Fixture(); val old = f.response(); f.native.outcome = 3; f.native.beginState = 4
+        val originalScan = f.native.scan.copyOf()
+        val originalReview = f.native.review.copyOf()
+        val originalTerminal = f.native.terminal.copyOf()
+        f.native.scan.fill(10)
+        f.native.review.fill(12)
         f.native.nativeId = "99".repeat(32); f.native.terminal = ByteArray(32) { 9 }
         val alias = f.capture()
         var next: Map<String, Any?>? = null; var closed: Boolean? = null
@@ -1475,6 +1662,27 @@ class SigningRoundAdapterTest {
         assertNotEquals(f.id, owner)
         assertTrue(f.coordinator.owns(owner)); assertFalse(f.coordinator.owns(f.id))
         assertEquals(0, f.native.terminals)
+        assertTrue(f.native.cancelledRounds.isEmpty())
+        assertNull(f.frame(old["displayId"] as String, 0))
+        assertEquals(0, f.native.frameCalls)
+        assertTrue(f.coordinator.owns(owner))
+        assertEquals(1, f.native.approvals)
+        assertEquals(1, f.protected.reads)
+        assertTwoIntakes(f, originalScan)
+        assertEquals(2, f.native.reviewArguments.size)
+        assertArrayEquals(originalReview, f.native.reviewArguments[0])
+        assertArrayEquals(f.native.review, f.native.reviewArguments[1])
+        assertInitialApprovalArguments(f, originalReview, originalTerminal)
+        var newClosed = false
+        f.coordinator.terminate(owner) { newClosed = it.getOrThrow() }
+        f.scheduler.drain()
+        assertTrue(newClosed)
+        assertEquals(1, f.native.terminals)
+        assertArrayEquals(f.native.terminal, f.native.cancelledRounds.single())
+        assertFalse(originalTerminal.contentEquals(f.native.cancelledRounds.single()))
+        assertTrue(f.native.cancelledScans.isEmpty())
+        assertTrue(f.native.concealedRequests.isEmpty())
+        assertFalse(f.coordinator.hasOwner)
     }
 
     @Test fun `final replacement publishes a fresh logical owner`() {

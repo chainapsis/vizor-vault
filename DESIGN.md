@@ -525,8 +525,9 @@ radius and a 3-point stroke.
   Approval appearance variants share the same binding and lifecycle logic.
   All signing responses use the canonical QR layout with one catalog title
   and caption. Mark them **Signed**, or **Signed n of N** for continuing
-  requests; voting keeps its native round label. Retain their native timer,
-  continuation action, help/playback row and applicable viewing-data warnings.
+  requests; voting keeps its native round label. Retain their continuation
+  action, help/playback row and applicable viewing-data warnings. QR
+  presentation has no countdown.
 - **Round details.** The shared read-only content groups native aggregate/member
   or voting facts with Section and DetailRow. It preserves selected-vault and
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
@@ -565,8 +566,9 @@ radius and a 3-point stroke.
   label ink within the highlight using even leading and measured, text-scaled
   SF/Roboto optical adjustments. A response that is still one part after help
   retains the slot without playback controls. Other multipart displays retain
-  their visible part and playback controls. Preserve applicable receipt and
-  time controls.
+  their visible part and playback controls. Receipt actions and closure or
+  expiry messages belong to the owning screen. Shared QR players and playback
+  chrome show no countdown.
 - **My address QR.** Check an address is the round action at the end of the
   top bar; the dock holds Done. Size the plate from the room left after the
   actual address/owner content and the Rotate row, capped at 312pt; the
@@ -1379,14 +1381,13 @@ design and keep their recovery presentation.
   existing coarser density and reveals playback for multipart responses.
   Keep response pacing and the complete native frame-count metadata. Below
   the row, retain **Screen stays awake. Scan this with Vizor Wallet to finish
-  this request.**, followed by the native timer and Sapling warning when
-  applicable. Signed labels use the existing positive ink in both themes.
-  When timer and Sapling warning appear together at ordinary text sizes,
-  measure all that chrome and let only the plate yield enough room to keep
-  it above Done without scrolling. Preserve the 272pt compact minimum (or
-  the available width when narrower); when the complete chrome cannot fit
-  above that minimum, scroll the heading and metadata instead of collapsing
-  the code.
+  this request.**, followed by the Sapling warning when applicable. Signed
+  labels use the existing positive ink in both themes. Size the plate from
+  the body height left after the rendered heading, capped at 327pt. Preserve
+  the 272pt compact minimum (or the available width when narrower). Reserve
+  the help/playback row below the plate and place the instruction and warning
+  after it; this footer does not shrink the plate. When the complete content
+  exceeds the available body height, scroll it above the fixed action Dock.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.
