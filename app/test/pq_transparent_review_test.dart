@@ -88,6 +88,7 @@ Map<String, dynamic> _review({
       'input_zat': kept + leaving,
       'headline_zat': headline,
       'recipient_count': recipients,
+      'fee_zat': _fee,
       'fee_above_standard': feeAboveStandard,
       'change_index_unusual': changeIndexUnusual,
       'total_leaving_zat': leaving,
@@ -205,10 +206,10 @@ void main() {
         reason: key,
       );
       final expected = {
-        'payment': (PqReviewAction.send, 1235000, 0, 1500000),
+        'payment': (PqReviewAction.send, 1450000, 0, 1500000),
         'move_in': (PqReviewAction.moveIn, 2485000, 500000, 2500000),
-        'move_out': (PqReviewAction.moveOut, 1235000, 1235000, 265000),
-        'shielding': (PqReviewAction.shielding, 1225000, 1225000, 275000),
+        'move_out': (PqReviewAction.moveOut, 1450000, 1450000, 50000),
+        'shielding': (PqReviewAction.shielding, 1440000, 1440000, 60000),
       }[key]!;
       expect(
         (
@@ -386,10 +387,10 @@ void main() {
   });
 
   for (final (name, verb, amount, total, first) in [
-    ('payment', ScreenCopy.youSend, 1235000, '0.015', 0),
+    ('payment', ScreenCopy.youSend, 1450000, '0.015', 0),
     ('move_in', ScreenCopy.youMove, 2485000, '0.025', 1),
-    ('move_out', ScreenCopy.youMove, 1235000, '0.00265', 0),
-    ('shielding', ScreenCopy.youShield, 1225000, '0.00275', 0),
+    ('move_out', ScreenCopy.youMove, 1450000, '0.0005', 0),
+    ('shielding', ScreenCopy.youShield, 1440000, '0.0006', 0),
   ]) {
     testWidgets(
       'the Rust $name review shows the bound amount and destination',
