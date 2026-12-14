@@ -1240,7 +1240,7 @@ fn prove_pq(family: &str) {
     };
     let raw = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../fixtures/adapter-contracts/pq-inputs/{family}.request.cbor"
+            "../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/{family}.request.cbor"
         )),
     )
     .unwrap();
