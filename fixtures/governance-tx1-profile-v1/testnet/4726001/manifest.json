@@ -1,0 +1,62 @@
+{
+  "consensus_branch_id": 933566043,
+  "delegated_weight_zatoshi": 12500000,
+  "effects_version": 1,
+  "hotkey_raw_address_hex": "b85c621fb5137dd0acfc1bc5c8a88cc1a9b801761585d47f8bbfdda189beb0251e4904bbb0fd15db52ec39",
+  "network": "testnet",
+  "omitted": [
+    "live-chain-funding",
+    "snapshot-membership-proof",
+    "PIR",
+    "delegation-proof",
+    "broadcast",
+    "device-runtime"
+  ],
+  "original_pczt_sha256": "d39d15564bcfc2e3502315505991d7ab4059219aebfcf166cd1a36a9e996434d",
+  "pczt_sighash_hex": "4caa2776af766725db2600f2ac053aeb01784a08c6ababc71f03efc9bdbdea61",
+  "producer": "zcash_voting::PreparedDelegationBundle::keystone_request",
+  "producer_binding": {
+    "padding_openings": [
+      {
+        "rho_hex": "9412927f30b9d1eaf7c3f8c94e976a19271c50983e9df93184bfd17046778423",
+        "rseed_hex": "da9826527cdd647d070df462812b47681c85ba263202625d7de9bc5d65b92922"
+      },
+      {
+        "rho_hex": "c8e26378fc388358923f1c84820fb1a77f8de909827fe5897d86fe76ed66e319",
+        "rseed_hex": "cfc297027338cef25e9395d6e8b0c3fe3834035abcdb6aee839c2e6fd0d0351b"
+      },
+      {
+        "rho_hex": "28bb36b110dc109ca31667de5250258d439b8d40072d87e2a7aadda474c14907",
+        "rseed_hex": "79c78c3e1105488d18ecaf0f197876dace80545eee25ad68ad7736caadcce0eb"
+      },
+      {
+        "rho_hex": "fab3e93fc9946f0eb74e93f70ac6116abea91581de7c0c99739bf63a177fc938",
+        "rseed_hex": "fbc741b37edb4ea225cba0f5fb7816f8ee68bdca1fe15ae329789e463af60e40"
+      }
+    ],
+    "real_notes": [
+      {
+        "commitment_hex": "f898ccb7772076544d753ebc53bf232951c27e522878462d998aba52b1bef928",
+        "diversifier_hex": "3dfd06375a67036265df9a",
+        "nullifier_hex": "2aa9db2e2e7bf1e66180cfa1dda387358e8de29c724436842bd1cf715edcc801",
+        "position": 7,
+        "rho_hex": "9e9fae72a4d6297658e8cd1ed3d3e619356bc46f57c10799fbfe16a9c62fff0c",
+        "rseed_hex": "b405a2c7b44c5f9217d9938d0c5e99b022b05481f65784c1e20b008ae2f29f0c",
+        "scope": 0,
+        "value_zatoshi": 13000000
+      }
+    ],
+    "van_blinding_hex": "b1cd2044cf23ab0e1a93090e0a26e83bffdf2283bfc73e89b40c8d491712872e"
+  },
+  "raw_bundle_weight_zatoshi": 13000000,
+  "repeat_request_exact": true,
+  "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
+  "round_name": "Testnet fixed TX1 profile fixture",
+  "schema": "vault.governance-tx1-profile.v1",
+  "sdk_revision": "d09147a20ff07b6dfbc21be63403558d67a0675a",
+  "sdk_version": "5.4.1",
+  "snapshot_height": 4726001,
+  "synthetic_only": true,
+  "transaction_version": 6,
+  "tx1_effects_sha256": "32e92e695fe828167b20701bf57ea93f3afe30aac530cdf8f6998dd722d8885c"
+}
