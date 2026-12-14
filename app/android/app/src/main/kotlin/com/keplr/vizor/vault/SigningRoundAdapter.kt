@@ -1205,29 +1205,6 @@ private fun validateShieldedInputAddressSource(input: Map<*, *>): Boolean =
         (input["address_source"] == "standard" ||
             (input["pool"] == "ironwood" && input["authorization"] == "required"))
 
-private fun validateOpaqueZeroOutputs(value: Any?): Boolean {
-    val outputs = value as? List<*> ?: return false
-    if (outputs.size > 2) return false
-    var previousPool = -1
-    for (raw in outputs) {
-        val item = raw as? Map<*, *> ?: return false
-        if (item.keys != setOf("pool", "count")) return false
-        val pool = when (item["pool"]) {
-            "orchard" -> 0
-            "ironwood" -> 1
-            else -> return false
-        }
-        val count = when (val count = item["count"]) {
-            is Int -> count.toLong()
-            is Long -> count
-            else -> return false
-        }
-        if (pool <= previousPool || count !in 1..0xffff_ffffL) return false
-        previousPool = pool
-    }
-    return true
-}
-
 internal fun validSigningRoundReview(
     root: Map<String, Any?>,
     expectedBinding: String,
@@ -1283,8 +1260,7 @@ internal fun validSigningRoundReview(
             if (members.any { member ->
                 val review = obj(member["review"]) ?: return false
                 val inputs = objects(review["inputs"], 128) ?: return false
-                member["change_index_unusual"] !is Boolean || !validateOpaqueZeroOutputs(review["opaque_zero_outputs"]) ||
-                    inputs.any { !validateShieldedInputAddressSource(it) }
+                member["change_index_unusual"] !is Boolean || inputs.any { !validateShieldedInputAddressSource(it) }
             }) return false
             if (content.keys != setOf("fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members") || uint(content["fee_zat"]) == null || uint(content["total_leaving_zat"]) == null) return false
             if (content["change_index_unusual"] !is Boolean) return false

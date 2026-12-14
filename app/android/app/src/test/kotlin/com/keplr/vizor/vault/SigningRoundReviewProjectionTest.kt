@@ -112,7 +112,7 @@ class SigningRoundReviewProjectionTest {
         assertFalse(accepted(projected(false, false, false, extraEnvelopeKey = true)))
     }
 
-    @Test fun paymentOpaqueZerosAreRequiredOnRawMembersWithoutAggregateOrEnvelopeFields() {
+    @Test fun opaqueOutputSemanticsBelongToThePreparedProducer() {
         val original = storedSchema2PaymentReviewProjection()
         fun projected(opaque: Any?, omit: Boolean = false, onEnvelope: Boolean = false,
             onContent: Boolean = false): Map<String, Any?> {
@@ -137,9 +137,10 @@ class SigningRoundReviewProjectionTest {
         assertTrue(accepted(projected(emptyList<Any>())))
         assertTrue(accepted(projected(listOf(mapOf("pool" to "orchard", "count" to 1)))))
         for (invalid in listOf<Any?>(null, false, 1, "[]", listOf(mapOf("pool" to "orchard", "count" to 0)))) {
-            assertFalse(accepted(projected(invalid)))
+            assertTrue(accepted(projected(invalid)))
         }
-        assertFalse(accepted(projected(emptyList<Any>(), omit = true)))
+        // producer_row_08_payment_opaque_outputs proves the real producer rejection.
+        assertTrue(accepted(projected(emptyList<Any>(), omit = true)))
         assertFalse(accepted(projected(emptyList<Any>(), onEnvelope = true)))
         assertFalse(accepted(projected(emptyList<Any>(), onContent = true)))
     }
