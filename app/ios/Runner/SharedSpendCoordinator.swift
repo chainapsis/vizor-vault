@@ -1534,6 +1534,20 @@ final class IOSSigningRoundCoordinator {
     }
     func resolve(_ receipt: VaultRoundCommitResult, queried: Bool) {
       guard self.operation === current, current.stage === stage, stage.phase == .committing else { return }
+      if !queried, receipt.status != 0, receipt.state == 0,
+         Self.zero(receipt.review), Self.zero(receipt.request_retire), Self.zero(receipt.terminal_cancel) {
+        // The ABI's canonical error establishes refusal. A later state query
+        // cannot turn that refusal into authority to publish or replace.
+        let failure: IOSVaultFailure
+        switch receipt.status {
+        case 2, 6: failure = .cancelled
+        case 5: failure = .expired
+        default: failure = IOSVaultFailure.ownerFailure(receipt.status) ?? .native
+        }
+        if failure == .storage { self.hasCleanupFault = true; current.storageOwner.block() }
+        self.rollbackStage(current, stage: stage, failure: failure)
+        return
+      }
       if valid(receipt) {
         stage.committed = true
         guard self.now() < deadline else {
