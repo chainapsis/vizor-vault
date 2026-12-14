@@ -671,6 +671,9 @@ fn bounded_output_with_limit(
 mod limits_tests;
 
 #[cfg(test)]
+mod producer_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
