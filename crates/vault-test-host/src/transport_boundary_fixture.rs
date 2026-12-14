@@ -226,6 +226,27 @@ fn verify_carriers(carriers: &Carriers) -> Result<()> {
             );
         }
     }
+    let mut ordinary = SigningRoundRequestReassembler::new();
+    ensure!(
+        !carriers.ordinary_cycle.is_empty(),
+        "empty default source cycle"
+    );
+    for (index, frame) in carriers.ordinary_cycle.iter().enumerate() {
+        let result = ordinary.receive(frame, Duration::from_millis(index as u64))?;
+        if index + 1 == carriers.ordinary_cycle.len() {
+            ensure!(
+                matches!(result, SigningRoundRequestReceiveStatus::Complete(ref request)
+                if request.as_ref() == &carriers.request && request.encode()? == carriers.payload),
+                "default source cycle does not recover the exact producer bytes"
+            );
+        } else {
+            ensure!(
+                matches!(result, SigningRoundRequestReceiveStatus::Pending { unique_fragments, expected_fragments }
+                if unique_fragments == index + 1 && expected_fragments as usize == carriers.ordinary_cycle.len()),
+                "default source cycle completion order changed"
+            );
+        }
+    }
     Ok(())
 }
 

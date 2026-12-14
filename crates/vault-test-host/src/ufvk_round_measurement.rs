@@ -1353,6 +1353,27 @@ mod tests {
             oracle["totalLeavingZat"],
             prepared.review().total_leaving_zat()
         );
+        let expected_pools = prepared.review().pools().iter().map(|pool| serde_json::json!({
+            "pool": pool_name(pool.pool()), "inputZat": pool.input_zat(),
+            "ownedOutputZat": pool.owned_output_zat(), "externalOutputZat": pool.external_output_zat(),
+            "netZat": pool.net_zat().to_string(),
+        })).collect::<Vec<_>>();
+        assert_eq!(oracle["pools"], serde_json::json!(expected_pools));
+        let expected_intermediates = prepared
+            .review()
+            .verified_intermediates()
+            .iter()
+            .map(|value| {
+                serde_json::json!({
+                    "parentOrdinal": value.parent_ordinal(), "pool": pool_name(value.pool()),
+                    "actionIndex": value.action_index(), "valueZat": value.value_zat(),
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            oracle["verifiedIntermediates"],
+            serde_json::json!(expected_intermediates)
+        );
         assert_eq!(source.request.encode().unwrap().len(), 66_025);
         let members = oracle["members"].as_array().unwrap();
         assert_eq!(members.len(), 39);

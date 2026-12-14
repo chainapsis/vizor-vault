@@ -26,10 +26,7 @@ use vault_core::{
 use vault_protocol::{ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest};
 use vault_store::native_vault::VaultDraft;
 
-use crate::fixture::txid_from_io_finalized_pczt;
-
-#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
-mod retained_response_facts;
+use crate::{fixture::txid_from_io_finalized_pczt, retained_response_facts};
 
 const VIZOR_OWNER_KEY: &str = "vizor:send-lock-owner-v1";
 
