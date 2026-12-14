@@ -1,26 +1,12 @@
-//! The Quantum-Safe receive address through the entry point that native code calls
-//! after a protected read.
+//! Viewing-only key-0 address disclosure; no protected record or read grant.
 
-use super::fixture_tests::{install_base_selection, public_bip39_vault};
-use super::pq_tests::{HIDDEN, assert_retired, enable, open_hidden_vault, take};
+use super::fixture_tests::{InstalledSelection, install_base_selection};
+use super::pq_tests::{assert_retired, open_hidden_vault, take};
 use super::tests::install_one_time_testnet_selection as install_testnet;
 use super::*;
-use crate::{
-    pq_transparent_api::AFTER_PQ_DERIVATION, pq_transparent_policy::POLICY,
-    vault_pq_transparent_signing_policy_set as set_policy,
-};
 use qrcode::{Color, EcLevel, QrCode};
 use serde_json::Value;
-use vault_store::{
-    native_vault::{
-        VaultDraft,
-        pq_transparent::{PqError, VaultPqError},
-    },
-    passphrase::NativePassphrase,
-};
 
-/// The address of the public test mnemonic without a passphrase, from the fixture
-/// that `vault-pq` pins against the test wallet.
 fn public_receive_address() -> String {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../fixtures/mobile/pq-public-vault-testnet.json"
@@ -29,17 +15,8 @@ fn public_receive_address() -> String {
     fixture["receiveAddress"].as_str().unwrap().to_owned()
 }
 
-/// The address after an unused protected read of the record for it, as native code
-/// calls it.
-fn address(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
-    crate::pq_transparent_api::grant_reveal_for_test(5, payload);
-    ungranted_address(payload)
-}
-
-fn ungranted_address(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
-    // SAFETY: The test-owned record remains readable for this call.
-    let result =
-        unsafe { crate::vault_custody_pq_receive_address(payload.as_ptr(), payload.len()) };
+fn address() -> Result<Value, VaultNativeStatus> {
+    let result = crate::export_api::export_for_test(3);
     if result.status != VaultNativeStatus::Ok {
         assert!(result.response.data.is_null() && result.response.len == 0);
         return Err(result.status);
@@ -47,47 +24,41 @@ fn ungranted_address(payload: &[u8]) -> Result<Value, VaultNativeStatus> {
     Ok(serde_json::from_slice(&take(result.response)).unwrap())
 }
 
-/// The address derived again from the same seed and passphrase, outside the entry point.
-fn derived(passphrase: Option<&str>) -> String {
-    let material = public_bip39_vault(NetworkId::Testnet);
-    let passphrase = passphrase.map(|value| {
-        NativePassphrase::from_utf8(Zeroizing::new(value.as_bytes().to_vec())).unwrap()
-    });
-    let identity = match &passphrase {
-        Some(passphrase) => material.process_viewing_identity_with_passphrase(passphrase),
-        None => material.process_viewing_identity(),
+fn switch(selection: &InstalledSelection, target: NetworkId) -> u32 {
+    let begun = crate::viewing_api::network::begin_with_verified_fixture(target as u32, &[1; 32]);
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    if begun.requires_read == 1 {
+        // SAFETY: The public fixture record is stable for this synchronous call.
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(
+                    begun.token.clone(),
+                    selection.payload.as_ptr(),
+                    selection.payload.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
     }
-    .unwrap();
-    material
-        .pq_receive_address(passphrase.as_ref(), &identity)
-        .unwrap()
-}
-
-/// A protected record is always the canonical Mainnet one; the network is derived later.
-fn other_vault() -> Zeroizing<Vec<u8>> {
-    let draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
-    let words = draft.word_indices().unwrap();
-    let material = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
-        .unwrap()
-        .complete_restore()
-        .unwrap();
-    Zeroizing::new(material.protected_payload().unwrap().to_vec())
+    assert_eq!(
+        crate::vault_network_switch_commit(begun.token),
+        VaultNativeStatus::Ok
+    );
+    begun.requires_read
 }
 
 #[test]
-fn the_address_of_key_zero_is_shown_and_nothing_is_kept() {
+fn key_zero_is_shown_repeatedly_without_any_read_grant() {
     let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    enable(true);
-    let shown = address(&selection.payload).unwrap();
+    let _selection = install_testnet();
+    // Explicitly clear every protected-read grant before both disclosures.
+    crate::pq_transparent_api::withdraw_reveal_grant();
+    let shown = address().unwrap();
     assert_eq!(shown["ok"], true);
     assert_eq!(shown["kind"], "pqReceiveAddress");
     assert_eq!(shown["network"], "testnet");
     let text = shown["address"].as_str().unwrap();
-    assert!(text.starts_with("tutest1"));
     assert_eq!(text, public_receive_address());
-    assert_eq!(text, derived(None));
-    // The QR is the address itself.
     let qr = QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
     assert_eq!(shown["frame"]["size"], qr.width());
     let modules: String = qr
@@ -96,258 +67,181 @@ fn the_address_of_key_zero_is_shown_and_nothing_is_kept() {
         .map(|color| if color == Color::Dark { '1' } else { '0' })
         .collect();
     assert_eq!(shown["frame"]["modules"], modules);
-    // Every call derives again and gives the same address.
-    assert_eq!(address(&selection.payload).unwrap(), shown);
+    crate::pq_transparent_api::withdraw_reveal_grant();
+    assert_eq!(address().unwrap(), shown);
     assert_retired();
 }
 
 #[test]
-fn the_record_alone_reveals_no_address() {
-    use crate::pq_transparent_api::{
-        grant_reveal_for_test as grant, note_protected_read, reveal_read_for_test as reveal_read,
-    };
+fn mainnet_viewing_remains_usable_but_has_no_pq_address() {
     let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    enable(true);
-    let refused = Err(VaultNativeStatus::BindingMismatch);
-    // Without an unused protected read for the address, a copy of the record
-    // reveals nothing.
-    note_protected_read(None, &[]);
-    assert_eq!(ungranted_address(&selection.payload), refused);
-    // A read reveals once: a copy kept after the reveal reveals nothing more.
-    grant(5, &selection.payload);
-    assert!(ungranted_address(&selection.payload).is_ok());
-    assert_eq!(ungranted_address(&selection.payload), refused);
-    // A read for the account QR reveals no address, and is used up by trying.
-    grant(6, &selection.payload);
-    assert_eq!(ungranted_address(&selection.payload), refused);
-    assert_eq!(ungranted_address(&selection.payload), refused);
-    // A read of another record, or any later read, withdraws the grant.
-    grant(5, &other_vault());
-    assert_eq!(ungranted_address(&selection.payload), refused);
-    grant(5, &selection.payload);
-    note_protected_read(
-        Some(reveal_read(
-            1,
-            std::time::Instant::now() + std::time::Duration::from_secs(60),
-        )),
-        &selection.payload,
+    let _selection = install_base_selection();
+    assert_eq!(address(), Err(VaultNativeStatus::Unavailable));
+    let ordinary = crate::export_api::export_for_test(2);
+    assert_eq!(ordinary.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&take(ordinary.response)).unwrap()["network"],
+        "mainnet"
     );
-    assert_eq!(ungranted_address(&selection.payload), refused);
-    // So does the read's deadline.
-    note_protected_read(
-        Some(reveal_read(5, std::time::Instant::now())),
-        &selection.payload,
-    );
-    assert_eq!(ungranted_address(&selection.payload), refused);
     assert_retired();
 }
 
 #[test]
-fn a_grant_is_used_up_by_any_refusal_and_ends_with_the_session() {
-    use crate::pq_transparent_api::grant_reveal_for_test as grant;
+fn hidden_address_is_distinct_and_closing_restores_the_base_pair() {
     let _guard = crate::lock_process_owner_for_test();
-    let refused = Err(VaultNativeStatus::BindingMismatch);
     let selection = install_testnet();
-    // The setting is refused first, as documented, whether or not a read left a grant.
-    assert_eq!(
-        ungranted_address(&selection.payload),
-        Err(VaultNativeStatus::PqTransparentSigningDisabled)
+    let base = address().unwrap();
+    open_hidden_vault(&selection);
+    let hidden = address().unwrap();
+    assert_ne!(hidden["address"], base["address"]);
+    assert_eq!(address().unwrap(), hidden);
+    let close = crate::vault_passphrase_context_close_begin();
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    assert!(
+        address().is_err(),
+        "closing cannot fall through to the base"
     );
-    // A reveal refused before its grant is checked, here for the setting, still uses it.
-    grant(5, &selection.payload);
     assert_eq!(
-        ungranted_address(&selection.payload),
-        Err(VaultNativeStatus::PqTransparentSigningDisabled)
-    );
-    enable(true);
-    assert_eq!(ungranted_address(&selection.payload), refused);
-    // A grant from before Lock reveals nothing once the same vault is unlocked again.
-    grant(5, &selection.payload);
-    assert_eq!(
-        crate::viewing_api::wallet_selection::lock(),
+        crate::vault_passphrase_context_close_commit(close.close),
         VaultNativeStatus::Ok
     );
-    crate::install_viewing_for_test(&selection.payload);
-    enable(true);
-    assert_eq!(ungranted_address(&selection.payload), refused);
-    // A read in the new session reveals.
-    grant(5, &selection.payload);
-    assert!(ungranted_address(&selection.payload).is_ok());
+    assert_eq!(address().unwrap(), base);
     assert_retired();
 }
 
 #[test]
-fn the_setting_off_refuses_before_the_record_is_read() {
+fn lock_revokes_a_prepared_address_and_its_pending_disclosure() {
     let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    let disabled = Err(VaultNativeStatus::PqTransparentSigningDisabled);
-    assert_eq!(address(&selection.payload), disabled);
-    assert_eq!(address(&[0; 80]), disabled);
-    // Also without the read that a reveal needs.
-    assert_eq!(ungranted_address(&selection.payload), disabled);
-    // Only a malformed buffer comes first.
-    assert_eq!(address(&[0; 79]), Err(VaultNativeStatus::InvalidInput));
-    // SAFETY: A null pointer is refused before it is read.
-    let null = unsafe { crate::vault_custody_pq_receive_address(std::ptr::null(), 80) };
-    assert_eq!(null.status, VaultNativeStatus::InvalidInput);
-}
-
-#[test]
-fn mainnet_is_refused() {
-    let _guard = crate::lock_process_owner_for_test();
-    // Mainnet selected, where every process starts.
-    let selection = install_base_selection();
-    assert_eq!(
-        address(&selection.payload),
-        Err(VaultNativeStatus::PqTransparentSigningDisabled)
-    );
-    enable(true);
-    // Not a custody signal: an ordinary read's 11 means its record is bound to
-    // another network, while this only means Mainnet is selected.
-    assert_eq!(
-        address(&selection.payload),
-        Err(VaultNativeStatus::Unavailable)
-    );
-    // The seed owner refuses Mainnet material too.
-    let identity = selection.material.process_viewing_identity().unwrap();
-    assert_eq!(
-        selection
-            .material
-            .pq_receive_address(None, &identity)
-            .unwrap_err(),
-        VaultPqError::Request(PqError::WrongNetwork)
-    );
-}
-
-#[test]
-fn the_record_of_another_vault_is_refused() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    enable(true);
-    assert_eq!(
-        address(&other_vault()),
-        Err(VaultNativeStatus::BindingMismatch)
-    );
-    assert_eq!(address(&[0; 80]), Err(VaultNativeStatus::InvalidInput));
-    // The seed owner refuses an identity that the seed does not give.
-    let material = public_bip39_vault(NetworkId::Testnet);
-    let identity = material.process_viewing_identity().unwrap();
-    let passphrase =
-        NativePassphrase::from_utf8(Zeroizing::new(HIDDEN.as_bytes().to_vec())).unwrap();
-    assert_eq!(
-        material
-            .pq_receive_address(Some(&passphrase), &identity)
-            .unwrap_err(),
-        VaultPqError::IdentityMismatch
-    );
-    assert_eq!(
-        address(&selection.payload).unwrap()["address"],
-        public_receive_address()
-    );
-}
-
-#[test]
-fn a_hidden_vault_shows_its_own_address() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    enable(true);
-    open_hidden_vault(&selection);
-    let shown = address(&selection.payload).unwrap();
-    let hidden = shown["address"].as_str().unwrap();
-    assert!(hidden.starts_with("tutest1"));
-    assert_ne!(hidden, public_receive_address());
-    assert_eq!(hidden, derived(Some(HIDDEN)));
-}
-
-/// The result of one call during which `hook` runs between derivation and the final checks.
-fn changed_during_derivation(payload: &[u8], hook: fn()) -> Result<Value, VaultNativeStatus> {
-    enable(true);
-    AFTER_PQ_DERIVATION.set(Some(hook));
-    let result = address(payload);
-    assert!(AFTER_PQ_DERIVATION.take().is_none());
-    result
-}
-
-#[test]
-fn a_change_during_derivation_refuses_the_address() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    let disabled = Err(VaultNativeStatus::PqTransparentSigningDisabled);
-    let off = || POLICY.reset_for_test();
-    assert_eq!(changed_during_derivation(&selection.payload, off), disabled);
-    // Off and on again is a different opt-in.
-    let toggled = || {
-        assert_eq!(set_policy(0), VaultNativeStatus::Ok);
-        assert_eq!(set_policy(1), VaultNativeStatus::Ok);
-    };
-    assert_eq!(
-        changed_during_derivation(&selection.payload, toggled),
-        disabled
-    );
-    // Lock comes last: it ends the selection.
-    let lock = || {
-        crate::vault_viewing_invalidate();
-    };
-    assert_eq!(
-        changed_during_derivation(&selection.payload, lock),
-        Err(VaultNativeStatus::ViewingStale)
-    );
-}
-
-thread_local! {
-    static LOCK_DURING_DERIVATION: std::cell::Cell<Option<VaultNativeStatus>> =
-        const { std::cell::Cell::new(None) };
-}
-
-#[test]
-fn lock_waits_for_a_derivation_in_progress() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    // The seed is live inside the derivation, so Lock cannot report it done yet.
-    let lock = || LOCK_DURING_DERIVATION.set(Some(crate::vault_viewing_invalidate()));
-    assert_eq!(
-        changed_during_derivation(&selection.payload, lock),
-        Err(VaultNativeStatus::ViewingStale)
-    );
-    assert_eq!(
-        LOCK_DURING_DERIVATION.take(),
-        Some(VaultNativeStatus::Pending)
-    );
-    // Once the call has returned, nothing holds the seed and Lock finishes.
+    let _selection = install_testnet();
+    let intent = [0x55; 32];
+    // SAFETY: The synthetic intent is stable for this synchronous call.
+    let begun = unsafe { crate::vault_custody_export_begin(3, intent.as_ptr(), intent.len()) };
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+    let late = crate::vault_custody_export_finish(begun.lease);
+    assert_ne!(late.status, VaultNativeStatus::Ok);
+    assert!(late.response.data.is_null());
+    assert!(address().is_err());
 }
 
 #[test]
-fn argument_refusals_consume_the_reveal_grant_once() {
-    use crate::pq_transparent_api::grant_reveal_for_test as grant;
+fn network_cache_keeps_its_own_address_and_mainnet_never_borrows_it() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
-    let oversized = vec![0; selection.payload.len() + 1];
-    for (pointer, len) in [
-        (std::ptr::null(), selection.payload.len()),
-        (selection.payload.as_ptr(), 0),
-        (selection.payload.as_ptr(), selection.payload.len() - 1),
-        (oversized.as_ptr(), oversized.len()),
-    ] {
-        grant(5, &selection.payload);
-        // SAFETY: Invalid lengths and null are refused before dereferencing;
-        // the test-owned record remains readable for every accepted length.
-        let result = unsafe { crate::vault_custody_pq_receive_address(pointer, len) };
-        assert_eq!(result.status, VaultNativeStatus::InvalidInput);
-        assert!(result.response.data.is_null() && result.response.len == 0);
-        assert_eq!(
-            ungranted_address(&selection.payload).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
-    }
-    // A new protected read still authorizes exactly one valid call.
-    grant(5, &selection.payload);
-    assert!(ungranted_address(&selection.payload).is_ok());
+    let testnet = address().unwrap();
+    switch(&selection, NetworkId::Mainnet);
+    assert_eq!(address(), Err(VaultNativeStatus::Unavailable));
     assert_eq!(
-        ungranted_address(&selection.payload).err(),
-        Some(VaultNativeStatus::BindingMismatch)
+        switch(&selection, NetworkId::Testnet),
+        0,
+        "cached return needs no protected read"
     );
+    assert_eq!(address().unwrap(), testnet);
     assert_retired();
+}
+
+#[test]
+fn cancelled_wallet_switch_drops_the_old_pair_and_refuses_its_late_export() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_testnet();
+    let snapshot = crate::viewing_api::snapshot().unwrap();
+    assert!(snapshot.identity.prepared_pq_receive_address().is_some());
+    let old = Arc::downgrade(&snapshot.identity);
+    drop(snapshot);
+    let intent = [0x56; 32];
+    // SAFETY: The bounded synthetic intent is stable for the synchronous begin.
+    let begun = unsafe { crate::vault_custody_export_begin(3, intent.as_ptr(), intent.len()) };
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    let switch = crate::viewing_api::wallet_selection::begin_switch().unwrap();
+    assert!(
+        address().is_err(),
+        "the switch fence revokes the source immediately"
+    );
+    let late = crate::vault_custody_export_finish(begun.lease);
+    assert_ne!(late.status, VaultNativeStatus::Ok);
+    assert!(late.response.data.is_null());
+    assert_eq!(
+        crate::viewing_api::wallet_selection::cancel_switch(&switch),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        old.strong_count(),
+        0,
+        "the address drops with every retained identity owner"
+    );
+    assert!(
+        address().is_err(),
+        "cancel cannot restore the retired selection"
+    );
+}
+
+#[test]
+fn cancelled_or_failed_install_never_replaces_the_live_prepared_pair() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    let original = address().unwrap();
+    for valid in [false, true] {
+        let begun = crate::vault_viewing_install_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        assert!(
+            address().is_err(),
+            "pending viewing data cannot be disclosed"
+        );
+        let mut payload = selection.payload.to_vec();
+        if !valid {
+            payload[0] ^= 1;
+        }
+        // SAFETY: This owned fixture record is readable and stable for the call.
+        let status = unsafe {
+            crate::vault_custody_viewing_install_prepare(
+                begun.install.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
+        };
+        assert_eq!(status == VaultNativeStatus::Ok, valid);
+        payload.fill(0);
+        assert_eq!(
+            crate::vault_viewing_install_cancel(begun.install.clone()),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_viewing_install_commit(begun.install),
+            VaultNativeStatus::ViewingStale
+        );
+        assert_eq!(address().unwrap(), original);
+    }
+    assert_retired();
+}
+
+#[test]
+fn terminal_fault_revokes_and_drops_both_prepared_address_owners() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    let base = {
+        let snapshot = crate::viewing_api::snapshot().unwrap();
+        assert!(snapshot.identity.prepared_pq_receive_address().is_some());
+        Arc::downgrade(&snapshot.identity)
+    };
+    open_hidden_vault(&selection);
+    let hidden = {
+        let snapshot = crate::viewing_api::snapshot().unwrap();
+        assert!(snapshot.identity.prepared_pq_receive_address().is_some());
+        Arc::downgrade(&snapshot.identity)
+    };
+    crate::vault_api::poison_with_draft_for_test();
+    assert!(
+        address().is_err(),
+        "a fault cannot publish a cached address"
+    );
+    assert_eq!(
+        crate::vault_viewing_invalidate(),
+        VaultNativeStatus::Internal
+    );
+    assert_eq!(base.strong_count(), 0);
+    assert_eq!(hidden.strong_count(), 0);
+    assert!(
+        address().is_err(),
+        "destructive retirement never recovers the cache"
+    );
 }

@@ -30,7 +30,6 @@ MINIMUM_SUITE_PASSES = {
     "NativeWorkTests": 13,
     "OneTimeAddressVerificationPreferenceTests": 14,
     "PassphraseTests": 5,
-    "PqTransparentSigningPreferenceTests": 3,
     "PresentationPreferencesTests": 11,
     "PrivacyCoverAppearanceTests": 10,
     "QrCameraTeardownTests": 6,
@@ -265,6 +264,28 @@ ADDRESS_TESTS = [
     "VaultTests/testUnavailableViewingContextRejectsAddressWithoutProtectedReadOrReset()",
 ]
 
+PQ_DISCLOSURE_TESTS = [
+    "MultiWalletTests/testRetiredPurposeFiveRejectsBeforeAuthorizationOrRootRead()",
+    "MultiWalletTests/testQuantumStorageAccountGrantFollowsSigningPolicyAndIsBoundToPurposeSix()",
+    "VaultTests/testQuantumSafeAddressUsesViewingExportWithoutAnotherCredentialOrRead()",
+    "VaultTests/testQuantumSafeAddressRefusalsKeepTheViewingExportContract()",
+    "VaultTests/testQuantumSafeBaseAndHiddenKeepBothAccountChoicesAndTheirPreparedAddress()",
+    "VaultTests/testQuantumSafeAddressCancelledDuringFinishCannotPublish()",
+    "VaultTests/testActualQuantumSafeAddressRefusesMainnetThenShowsPreparedTestnetKeyZero()",
+    "VaultTests/testQuantumSafeRevealsHandOffOpaqueRustBuffersAndRejectMalformedResults()",
+    "VaultTests/testQuantumSafeAccountAsksPurposeSixBoundToEachRevealIdAndReadsOnlyAfterIt()",
+    "VaultTests/testQuantumSafeAccountCredentialCancelReadsNoSeed()",
+    "VaultTests/testQuantumSafeAccountRefusalsKeepTheirCodesAndOnlyCustodySignalsEndViewing()",
+    "VaultTests/testActualQuantumSafeAccountRefusesMainnetThenShowsTheAccountQrWithKeys()",
+    "VaultTests/testShieldedAccountQrIsUnchangedAndReadsNoSeedAlongsideQuantumStorage()",
+    "VaultTests/testBridgeQuantumSafeAddressNeedsNoCredentialAndSharesThePreparedDisplay()",
+    "VaultTests/testBridgeQuantumSafeAddressMainnetRefusalNeedsNoPINAndLeavesNoDisplay()",
+    "VaultTests/testBridgeQuantumSafeAddressRefusalPublishesNoDisplay()",
+    "VaultTests/testBridgeQuantumSafeAccountAsksTheAccountCredentialAndSharesTheAccountDisplay()",
+    "VaultTests/testBridgeQuantumSafeAccountPINBackReadsNoSeedAndLeavesNoDisplay()",
+    "VaultTests/testBridgeQuantumSafeAccountRefusalPublishesNoDisplay()",
+]
+
 PHRASE_TESTS = [
     "VaultTests/testBridgePhrasePINActualBackgroundClosesPresentationAndOwnerTogether()",
     "VaultTests/testBridgePhraseAuthorizationRequiresObservedOneUseConsumeWithoutNativeRenderer()",
@@ -471,7 +492,7 @@ RECOVERY_TESTS = [
     "RecoveryTests/testUnconfirmedMalformedSuccessImmediatelyErasesAndPermanentlyClosesRestoreInput()",
 ]
 
-REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS))
+REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PQ_DISCLOSURE_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS))
 
 
 def attachment(bundle, test, pattern, maximum):

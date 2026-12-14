@@ -3,14 +3,12 @@
 //! round already requires of its totals, because every platform refuses to show more.
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{SigningRoundPrepareError, prepare_round_zero},
+    signing_round_verification::{SigningRoundPrepareError, prepare_request},
     spend::SpendPolicy,
 };
 use vault_protocol::{
     NetworkId, RequestId, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_test_host::{
@@ -45,23 +43,11 @@ fn prepare(inputs: [u64; 2]) -> Result<(), SigningRoundPrepareError> {
             .unwrap()
         })
         .collect();
-    let manifest = LogicalSigningManifest::new(
+
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x71; 32]),
         network,
         export.account_commitment,
-        children
-            .iter()
-            .zip(0..)
-            .map(|(child, index)| {
-                LogicalManifestChild::new(index, child.request_id, child.request_digest)
-            })
-            .collect(),
-        vec![LogicalManifestRound::new(0, 0, 2)],
-        vec![],
-    )
-    .unwrap();
-    let request = SigningRoundRequest::round_zero(
-        manifest,
         children
             .into_iter()
             .zip(0..)
@@ -69,7 +55,7 @@ fn prepare(inputs: [u64; 2]) -> Result<(), SigningRoundPrepareError> {
             .collect(),
     )
     .unwrap();
-    prepare_round_zero(
+    prepare_request(
         &context,
         SpendPolicy::provisional(network),
         request,

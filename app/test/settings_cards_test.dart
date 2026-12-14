@@ -98,16 +98,6 @@ class _Verification implements ExperimentalSettingClient {
       ExperimentalPreference(enabled: enabled);
 }
 
-class _PqTransparent implements ExperimentalSettingClient {
-  @override
-  Future<ExperimentalPreference> read() async =>
-      const ExperimentalPreference(enabled: false);
-
-  @override
-  Future<ExperimentalPreference> set({required bool enabled}) async =>
-      ExperimentalPreference(enabled: enabled);
-}
-
 class _HeldSecurityLog implements SecurityLogClient {
   final reply = Completer<List<SecurityLogEvent>>();
   @override
@@ -150,11 +140,6 @@ const _groups = <String, List<(String, String, IconData?)>>{
       'One-time address signing',
       VaultSemanticIds.settingsOneTimeAddressVerification,
       VaultIcons.oneTimeAddress,
-    ),
-    (
-      'Quantum-Safe signing',
-      VaultSemanticIds.settingsPqTransparentSigning,
-      VaultIcons.shield,
     ),
   ],
   'About': [
@@ -202,7 +187,6 @@ Future<GlobalKey> _mount(
           ? WalletContextKind.passphrase
           : WalletContextKind.base,
     oneTimeAddressVerificationService: _Verification(fail),
-    pqTransparentSigningService: _PqTransparent(),
   );
   addTearDown(() {
     app.dispose();

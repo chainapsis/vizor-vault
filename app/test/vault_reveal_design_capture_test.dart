@@ -104,7 +104,10 @@ void main() {
             ),
             findsOneWidget,
           );
-          expect(find.text('Show account QR').hitTestable(), findsOneWidget);
+          expect(
+            find.text('Show QR with Quantum storage').hitTestable(),
+            findsOneWidget,
+          );
           expect(find.byType(SlideToApprove), findsNothing);
           expect(
             app.accountDisplay,
@@ -143,7 +146,7 @@ void main() {
           viewport: viewport,
           primaryControls: [
             if (scene == 'account-consent')
-              'Show account QR'
+              'Show QR with Quantum storage'
             else
               ScreenCopy.done,
           ],
@@ -169,7 +172,7 @@ void main() {
             boundaryKey: boundary,
             scenario: 'reveal-$scene-guidance',
             viewport: viewport,
-            primaryControls: ["I'm ready, show my QR code"],
+            primaryControls: ['Show QR with Quantum storage'],
           );
         }
         if (presentation.pending case final pending?) pending.complete();

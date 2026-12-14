@@ -27,6 +27,11 @@ impl Eq for ExperimentalPolicy {}
 pub(crate) struct Claim(Option<(&'static ExperimentalPolicy, u64)>);
 
 impl Claim {
+    /// An operation that has no experimental setting gate.
+    pub(crate) const fn unrestricted() -> Self {
+        Self(None)
+    }
+
     pub(crate) fn check(self) -> Result<(), VaultNativeStatus> {
         let Some((policy, epoch)) = self.0 else {
             return Ok(());

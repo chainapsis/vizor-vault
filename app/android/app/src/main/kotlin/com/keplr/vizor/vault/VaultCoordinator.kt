@@ -14,7 +14,6 @@ internal sealed interface WalletPinAuthorizationDetail {
     data object Phrase : WalletPinAuthorizationDetail
     data object Sign : WalletPinAuthorizationDetail
     data object Account : WalletPinAuthorizationDetail
-    data object QuantumSafeAddress : WalletPinAuthorizationDetail
     data object Network : WalletPinAuthorizationDetail
 }
 
@@ -191,7 +190,6 @@ internal class VaultBeginRejection(status: Int) : Exception("native_begin_reject
         20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
         31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
         21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-        32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
         1 -> VaultFailureCode.INVALID_INPUT
         2 -> VaultFailureCode.NATIVE
         3 -> VaultFailureCode.BINDING_MISMATCH
@@ -293,12 +291,11 @@ internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
 internal enum class AndroidAccountExportKind(val nativeValue: Int) {
     ACCOUNT(1),
     RECEIVE_ADDRESS(2),
+    PQ_RECEIVE_ADDRESS(3),
 }
 
 /** A Quantum-Safe reveal derived from the seed, by the read purpose its one-use grant is bound to. */
 internal enum class AndroidPqReveal(val purpose: Byte) {
-    /** The Quantum-Safe receive address of key 0. */
-    ADDRESS(5),
     /** The account QR with Quantum storage keys 0 and 1. */
     ACCOUNT_QR(6),
 }
@@ -317,7 +314,7 @@ internal enum class AndroidPassphraseContextKind {
 }
 
 internal fun decodeAccountExportIntent(id: String): ByteArray {
-    if (id.length != 64 || id.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+    if (id.length != 64 || id.all { it == '0' } || id.any { it !in '0'..'9' && it !in 'a'..'f' }) {
         throw VaultFailure(VaultFailureCode.NATIVE)
     }
     return ByteArray(32) { index ->
@@ -466,7 +463,7 @@ internal class AndroidVaultCoordinator(
         }
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit,
             val whenDisplaySafe: (() -> Unit) -> Unit) : Intent
-        /** No Rust session: the purpose-5 or purpose-6 read grant is bound to [operation], the reveal id. */
+        /** No Rust session: the purpose-6 read grant is bound to [operation], the reveal id. */
         class PqReveal(val kind: AndroidPqReveal, val operation: ByteArray, val admissionTicket: Long) : Intent
         class PassphraseOpen(
             val id: String,
@@ -1040,12 +1037,12 @@ internal class AndroidVaultCoordinator(
 
     /**
      * The Quantum-Safe receive address: the account reveal's owner and id, with a
-     * fresh purpose-5 protected read under the signing credential policy. Nothing is stored.
+     * viewing-only export of the address prepared during viewing installation.
      */
     fun revealPqReceiveAddress(
         id: String,
         completion: (Result<ByteArray?>) -> Unit,
-    ) = revealPq(AndroidPqReveal.ADDRESS, id, completion)
+    ) = exportAccount(id, AndroidAccountExportKind.PQ_RECEIVE_ADDRESS, completion)
 
     /**
      * The account QR with Quantum storage keys: the account reveal's owner, id and
@@ -1533,6 +1530,8 @@ internal class AndroidVaultCoordinator(
                                 consumeNativeAccountDisplayPacket(sessions.renderAccount(raw))
                             AndroidAccountExportKind.RECEIVE_ADDRESS ->
                                 AccountReveal.validateOwnedDisplay(raw.copyOf(), "receiveAddress")
+                            AndroidAccountExportKind.PQ_RECEIVE_ADDRESS ->
+                                AccountReveal.validateOwnedDisplay(raw.copyOf(), "pqReceiveAddress")
                         }
                     }
                 } finally { raw.fill(0) }
@@ -1703,7 +1702,7 @@ internal class AndroidVaultCoordinator(
         current.timer = scheduler.timeout(maxOf(0, ticket.deadline - scheduler.now())) {
             expire(current)
         }
-        if (intent is Intent.AccountExport && intent.kind == AndroidAccountExportKind.RECEIVE_ADDRESS)
+        if (intent is Intent.AccountExport && intent.kind != AndroidAccountExportKind.ACCOUNT)
             runAccountDisclosure(current) else prepare(current)
         return true
     }
@@ -1787,7 +1786,6 @@ internal class AndroidVaultCoordinator(
                     }
                     is Intent.AccountExport -> store.prepareAccountDisclosureAuthorization(intent.token)
                     is Intent.PqReveal -> when (intent.kind) {
-                        AndroidPqReveal.ADDRESS -> store.preparePqReceiveAddress(intent.operation)
                         AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation)
                     }
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
@@ -1836,7 +1834,6 @@ internal class AndroidVaultCoordinator(
                 is Intent.RoundSign -> WalletPinAuthorizationDetail.Sign
                 is Intent.AccountExport -> WalletPinAuthorizationDetail.Account
                 is Intent.PqReveal -> when (current.intent.kind) {
-                    AndroidPqReveal.ADDRESS -> WalletPinAuthorizationDetail.QuantumSafeAddress
                     // The account QR, with or without keys, asks as the account QR does.
                     AndroidPqReveal.ACCOUNT_QR -> WalletPinAuthorizationDetail.Account
                 }

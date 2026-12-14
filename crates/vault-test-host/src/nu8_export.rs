@@ -16,14 +16,12 @@ use pczt::{
 use serde_json::json;
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{SigningRoundLimits, prepare_round_zero},
+    signing_round_verification::{SigningRoundLimits, prepare_request},
     spend::SpendPolicy,
 };
 use vault_protocol::{
     NetworkId, PoolId, RequestId, SaplingProofKeyScope, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -39,7 +37,7 @@ pub struct Nu8Signed {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(40, 5120, 96, 71680, 2_787_347, 40).unwrap()
+    SigningRoundLimits::new(40, 5120, 96, 2_787_347, 40).unwrap()
 }
 
 /// Signs `original` with the public BIP-39 test vault, verifies the response against
@@ -76,22 +74,14 @@ pub fn sign_prove_extract(
         export.account_commitment,
         signer_view_bytes(&original_bytes)?,
     )?;
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x89; 32]),
         network,
         export.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, child)],
     )?;
-    let request =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])?;
     let prepared = identity
-        .prepare_signing_round_zero(policy, request.clone(), limits())
+        .prepare_signing_request(policy, request.clone(), limits())
         .map_err(|e| anyhow!("review: {e:?}"))?;
     let binding = prepared.review().binding();
     let operation = prepared
@@ -101,7 +91,7 @@ pub fn sign_prove_extract(
     let completed = material
         .finish_signing_round(operation, &lease)
         .map_err(|e| anyhow!("sign: {e:?}"))?;
-    let verified = prepare_round_zero(&account, policy, request, limits())
+    let verified = prepare_request(&account, policy, request, limits())
         .map_err(|e| anyhow!("host prepare: {e:?}"))?
         .verify_response(completed.canonical_response())
         .map_err(|e| anyhow!("verify response against original: {e:?}"))?;

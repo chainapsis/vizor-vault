@@ -178,7 +178,7 @@ void main() {
     });
 
     for (final (scene, fullLabel, compactLabel, cancelLabel) in const [
-      ('account-consent', 'Show account QR', null, 'Back'),
+      ('account-consent', 'Show QR with Quantum storage', null, 'Back'),
       ('removal-consent', 'Slide to remove', 'Remove vault', 'Keep vault'),
     ]) {
       testWidgets('$scene approval ${viewport.name}', (tester) async {

@@ -5,6 +5,7 @@ enum AppMessage {
   nativeCapabilityInspectionUnavailable,
 
   accountQrExpired,
+  accountQrChoiceExpired,
   setupCompleted,
   appSettingsUnavailable,
   setupUnverified,

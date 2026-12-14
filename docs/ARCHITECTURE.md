@@ -193,7 +193,7 @@ authority. The secret channel continues to reject every error envelope.
 | Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
 | Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_screenshot_taken`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
 | Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
-| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_pq_transparent_signing_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled`, `pq_transparent_signing_disabled` |
+| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
 
 `finishSharedSpend` also retains its exact pre-admission sharedSpend error map
 in a success envelope; its existing closed purpose error decoder runs before
@@ -666,12 +666,34 @@ name metadata at key 21 remains deferred.
 Use the canonical [message schemas](../crates/vault-protocol/PROTOCOL.md#message-schemas)
 and [Vault-owned v1 hash domains](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
 Do not redeclare preimages or invent compatibility formats here. Mobile signing
-intake admits `vv-round-request` and, behind its
-[setting](SECURITY.md#experimental-post-quantum-transparent-signing),
-`vv-pq-request`; one round owner carries each. TEX dependencies travel inside
-rounds.
+intake admits `vv-round-request` and `vv-pq-request` on
+[Testnet](SECURITY.md#experimental-post-quantum-transparent-signing);
+one round owner carries each. TEX dependencies travel inside rounds.
 Account export uses `vv-account`. Plain address verification has its own native
 purpose and preserves complete receiver coverage.
+
+The existing Rust viewing identity owns its optional zeroizing PQ receive
+address. Consuming viewing derivation prepares Testnet key 0 from the same seed
+and erases seed/material before publication; ordinary Mainnet viewing carries
+no PQ address. Base, hidden, staged and retained network contexts keep that
+exact identity/address pair. Cache activation and base restoration rebind it to
+the current generation; cleanup drops it with its identity. There is no address
+persistence, second seed derivation, cached PQ key or cached QR.
+
+`revealQuantumSafeAddress` uses viewing export kind 3 and the existing private
+account operation envelope, completing without a credential step. Counted
+selected-context claims retain origin/network/activation/generation ownership
+through rendering and reject stale publication. The explicit seal, display
+concealment and hidden-frame ACK remain. The former purpose-5 read ABI and
+signing setting are removed; raw status 32 is unknown. See the
+[viewing lifetime contract](SECURITY.md#one-custody-record-and-derived-networks).
+
+On Testnet, Connect preserves both Quantum-storage and Shielded-only choices
+for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes
+purpose 6 on every reveal and emits optional key 23 (keys 0/1); ordinary
+`revealAccount` preserves verification-only kind 8 and omits key 23. Mainnet
+keeps the plain choice only. Neither account disclosure is authorized by
+having the prepared receive address. The one-time setting remains independent.
 
 Response action indices are untrusted selectors: the host matches its original
 PCZT and verifies each required signature against the actual rk/sighash.

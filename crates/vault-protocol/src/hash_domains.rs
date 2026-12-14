@@ -4,15 +4,11 @@
 
 pub const ACCOUNT: &[u8] = b"vizor-vault/account/v1\0";
 pub const REQUEST: &[u8] = b"vizor-vault/request/v1\0";
-pub const ROUND_REQUEST: &[u8] = b"vizor-vault/unified-spend-round/request/v1\0";
+pub const INDEPENDENT_REQUEST: &[u8] = b"vizor-vault/independent-request/v1\0";
 pub const PQ_REQUEST: &[u8] = b"vizor-vault/pq-transparent-request/v1\0";
 pub const PQ_REVIEW: &[u8] = b"vizor-vault/pq-transparent-review/v1\0";
 pub const SPEND_REVIEW: &[u8] = b"vizor-vault/spend-review/v1\0";
-pub const SIGNING_ROUND_REVIEW: &[u8] = b"vizor-vault/native-signing-round-review/v1\0";
-pub const VOTING_ROUND_REVIEW: &[u8] = b"vizor-vault/native-voting-round-review/v1\0";
-pub const SPEND_PREFIX: &[u8] = b"vizor-vault/unified-spend-prefix/v1\0";
-pub const LOGICAL_MANIFEST: &[u8] = b"vizor-vault/logical-spend-manifest/v1\0";
-pub const VOTING_PREFIX: &[u8] = b"vizor-vault/voting-delegation-prefix/v1\0";
+pub const INDEPENDENT_REVIEW: &[u8] = b"vizor-vault/independent-review/v1\0";
 pub const VOTING_REVIEW: &[u8] = b"vizor-vault/voting-delegation-review/v1\0";
 pub const TEX_ACCOUNT: &[u8] = b"vizor-vault/tex-account/v1\0";
 
@@ -57,15 +53,11 @@ mod tests {
         for (domain, purpose) in [
             (ACCOUNT, "account"),
             (REQUEST, "request"),
-            (ROUND_REQUEST, "unified-spend-round/request"),
+            (INDEPENDENT_REQUEST, "independent-request"),
             (PQ_REQUEST, "pq-transparent-request"),
             (PQ_REVIEW, "pq-transparent-review"),
             (SPEND_REVIEW, "spend-review"),
-            (SIGNING_ROUND_REVIEW, "native-signing-round-review"),
-            (VOTING_ROUND_REVIEW, "native-voting-round-review"),
-            (SPEND_PREFIX, "unified-spend-prefix"),
-            (LOGICAL_MANIFEST, "logical-spend-manifest"),
-            (VOTING_PREFIX, "voting-delegation-prefix"),
+            (INDEPENDENT_REVIEW, "independent-review"),
             (VOTING_REVIEW, "voting-delegation-review"),
             (TEX_ACCOUNT, "tex-account"),
         ] {

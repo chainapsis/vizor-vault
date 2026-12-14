@@ -24,7 +24,7 @@ mod recoverable;
 mod support;
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
+    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap()
 }
 
 /// Restores the canonical Mainnet record and derives `network` from it, as the app does.
@@ -95,7 +95,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
         let request = recoverable::request(f);
         let policy = SpendPolicy::provisional(request.network());
         let prepared = identity
-            .prepare_signing_round_zero(policy, request.clone(), limits())
+            .prepare_signing_request(policy, request.clone(), limits())
             .unwrap();
         assert_eq!(
             prepared.review().purpose(),
@@ -115,8 +115,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
             .finish_signing_round_authorized(operation, &lease, &identity)
             .unwrap();
         let verified =
-            rounds::prepare_round_zero(identity.signing_account(), policy, request, limits())
-                .unwrap();
+            rounds::prepare_request(identity.signing_account(), policy, request, limits()).unwrap();
         verified
             .verify_response(completed.canonical_response())
             .unwrap();
@@ -162,7 +161,7 @@ fn restored_voting_rejects_another_custody_identity_or_lease_without_a_response(
         let policy = SpendPolicy::provisional(request.network());
         for wrong_material in [false, true] {
             let prepared = identity
-                .prepare_signing_round_zero(policy, request.clone(), limits())
+                .prepare_signing_request(policy, request.clone(), limits())
                 .unwrap();
             let binding = prepared.review().binding();
             let operation = prepared.approve(binding).unwrap();

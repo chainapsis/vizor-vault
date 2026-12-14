@@ -15,7 +15,6 @@ import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
-import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
@@ -63,19 +62,6 @@ class _Account extends RecordingAccountService
   }
 }
 
-class _Setting implements ExperimentalSettingClient {
-  _Setting({required this.enabled});
-  bool enabled;
-
-  @override
-  Future<ExperimentalPreference> read() async =>
-      ExperimentalPreference(enabled: enabled);
-
-  @override
-  Future<ExperimentalPreference> set({required bool enabled}) async =>
-      ExperimentalPreference(enabled: this.enabled = enabled);
-}
-
 class _Presentation implements QrPresentationClient {
   @override
   Future<void> begin(String id, {bool boostBrightness = true}) async {}
@@ -105,7 +91,6 @@ typedef _Harness = ({AppController controller, _Account account});
 
 Future<_Harness> _open(
   WidgetTester tester, {
-  required bool enabled,
   GlobalKey? boundary,
   Brightness brightness = Brightness.light,
 }) async {
@@ -120,7 +105,6 @@ Future<_Harness> _open(
     signer,
     passphraseService: PassphraseFake(),
     accountService: account,
-    pqTransparentSigningService: _Setting(enabled: enabled),
     vaultService: MemoryVaultService(
       state: VaultState.locked,
       profile: RecoveryProfile.androidStrongBox.wireId,
@@ -208,14 +192,14 @@ void main() {
     );
   });
 
-  testWidgets('the switch stays hidden while Quantum-Safe signing is off', (
+  testWidgets('Testnet offers Quantum-Safe receive without a setting', (
     tester,
   ) async {
-    final h = await _open(tester, enabled: false);
-    expect(h.controller.quantumSafeReceiveAvailable, isFalse);
+    final h = await _open(tester);
+    expect(h.controller.quantumSafeReceiveAvailable, isTrue);
     expect(
       vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
-      findsNothing,
+      findsOneWidget,
     );
     expect(find.text(ScreenCopy.rotateAddress), findsOneWidget);
     expect(h.account.receiveAddressReveals, hasLength(1));
@@ -225,7 +209,7 @@ void main() {
 
   testWidgets('the switch stays hidden on Mainnet', (tester) async {
     await _selectNetwork(1);
-    final h = await _open(tester, enabled: true);
+    final h = await _open(tester);
     expect(h.controller.quantumSafeReceiveAvailable, isFalse);
     expect(
       vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
@@ -238,7 +222,7 @@ void main() {
     testWidgets('the seal label follows the ${brightness.name} theme', (
       tester,
     ) async {
-      await _open(tester, enabled: true, brightness: brightness);
+      await _open(tester, brightness: brightness);
       await tester.tap(
         vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
       );
@@ -258,7 +242,7 @@ void main() {
   testWidgets(
     'Quantum-Safe closes the shielded display, waits under its seal and has no rotation',
     (tester) async {
-      final h = await _open(tester, enabled: true);
+      final h = await _open(tester);
       expect(h.controller.quantumSafeReceiveAvailable, isTrue);
       expect(h.controller.receiveQuantumSafe, isFalse);
       expect(find.text(ScreenCopy.rotateAddress), findsOneWidget);
@@ -332,10 +316,10 @@ void main() {
     },
   );
 
-  testWidgets('a cancelled credential keeps My address open under the seal', (
+  testWidgets('a cancelled reveal keeps My address open under the seal', (
     tester,
   ) async {
-    final h = await _open(tester, enabled: true);
+    final h = await _open(tester);
     final pending = h.account.onQuantumSafeReveal;
     h.account.onQuantumSafeReveal = null;
     await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
@@ -370,7 +354,7 @@ void main() {
       // The setting, the read's grant or the selection refused it. Native code reports
       // that as unavailable (iOS) or denied; neither is a sign of damaged custody.
       for (final code in ['vault_unavailable', 'vault_denied']) {
-        final h = await _open(tester, enabled: true);
+        final h = await _open(tester);
         h.account.onQuantumSafeReveal = () async => throw NativeFailure(code);
         await tester.tap(
           vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
@@ -395,7 +379,7 @@ void main() {
   testWidgets('a shielded receipt is refused where Quantum-Safe was asked', (
     tester,
   ) async {
-    final h = await _open(tester, enabled: true);
+    final h = await _open(tester);
     h.account.onQuantumSafeReveal = () async =>
         AccountDisplay.fromReceiveAddress(_shieldedReceipt('z'));
     await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
@@ -419,7 +403,6 @@ void main() {
         final boundary = GlobalKey();
         final h = await _open(
           tester,
-          enabled: true,
           boundary: boundary,
           brightness: viewport.brightness,
         );

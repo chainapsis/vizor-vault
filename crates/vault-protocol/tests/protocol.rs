@@ -137,7 +137,7 @@ fn canonical_request_preserves_exact_pczt_and_detects_digest_tampering() {
     *tampered.last_mut().unwrap() ^= 1;
     assert_eq!(
         Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &tampered),
-        Err(Error::InvalidSigningRound("round digest")),
+        Err(Error::RequestDigestMismatch),
     );
 }
 

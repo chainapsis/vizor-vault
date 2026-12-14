@@ -524,7 +524,6 @@ NativeFailure _selectedNativeFailure(Object? value) {
         VaultNativeStatus.networkMismatch,
         VaultNativeStatus.resourceLimit,
         VaultNativeStatus.oneTimeAddressVerificationDisabled,
-        VaultNativeStatus.pqTransparentSigningDisabled,
       }.contains(failure.nativeStatus)) {
     return NativeFailure('native', nativeStatus: failure.nativeStatus);
   }

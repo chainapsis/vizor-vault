@@ -510,14 +510,25 @@ void main() {
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         await tester.pumpWidget(_host(rig));
         await tester.pumpAndSettle();
-        final button = vaultControl(VaultSemanticIds.accountExportApprove);
+        final button = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
         if (scale <= 1.05) {
           final warning = tester.getRect(find.text(_connectWarning));
           expect(warning.top, greaterThanOrEqualTo(47 + 74));
-          expect(warning.bottom, lessThanOrEqualTo(tester.getRect(button).top));
+          final primary = vaultControl(VaultSemanticIds.accountExportApprove);
+          expect(
+            warning.bottom,
+            lessThanOrEqualTo(tester.getRect(primary).top),
+          );
+          expect(
+            tester.getRect(primary).bottom,
+            lessThanOrEqualTo(tester.getRect(button).top),
+          );
         }
         rig.account.onReveal = () =>
             Future.error(const NativeFailure('vault_unavailable'));
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        expect(button.hitTestable(), findsOneWidget);
         await tester.tap(button);
         await tester.pumpAndSettle();
         expect(rig.account.reveals, hasLength(1));
@@ -547,7 +558,7 @@ void main() {
     );
   }
 
-  testWidgets('Connect offers one labelled account disclosure action', (
+  testWidgets('Connect offers a labelled shielded-only disclosure action', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -555,11 +566,11 @@ void main() {
       await tester.pumpWidget(_host(rig));
       await tester.pumpAndSettle();
       final node = tester.getSemantics(
-        find.bySemanticsIdentifier(VaultSemanticIds.accountExportApprove),
+        find.bySemanticsIdentifier(VaultSemanticIds.accountExportShieldedOnly),
       );
       final data = node.getSemanticsData();
-      expect(data.identifier, VaultSemanticIds.accountExportApprove);
-      expect(data.label, 'Show account QR');
+      expect(data.identifier, VaultSemanticIds.accountExportShieldedOnly);
+      expect(data.label, 'Shielded only');
       expect(data.flagsCollection.isButton, isTrue);
       expect(data.hasAction(SemanticsAction.tap), isTrue);
       expect(rig.account.reveals, isEmpty);
@@ -587,6 +598,10 @@ void main() {
         findsOneWidget,
       );
       expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.accountExportShieldedOnly),
+        findsOneWidget,
+      );
+      expect(
         find.bySemanticsIdentifier(VaultSemanticIds.reviewDetails),
         findsNothing,
       );
@@ -596,7 +611,7 @@ void main() {
       );
       for (final label in [
         'Go to Import account › Connect Vizor Vault.',
-        'Tap Show account QR below.',
+        'Choose a QR below, then confirm on this phone.',
         'Scan the QR.',
       ]) {
         final step = find.text(label);
@@ -631,10 +646,10 @@ void main() {
         findsOneWidget,
       );
     }
-    final step = find.text('Tap Show account QR below.');
+    final step = find.text('Choose a QR below, then confirm on this phone.');
     await tester.ensureVisible(step);
     expect(step.hitTestable(), findsOneWidget);
-    expect(find.text('Show account QR').hitTestable(), findsOneWidget);
+    expect(find.text('Shielded only').hitTestable(), findsOneWidget);
     expect(rig.account.reveals, isEmpty);
   });
 
@@ -663,14 +678,17 @@ void main() {
           }
           await tester.pumpWidget(_host(rig));
           await tester.pumpAndSettle();
-          final show = find.text('Show account QR');
+          final show = find.text('Shielded only');
           expect(show.hitTestable(), findsOneWidget);
           expect(find.text(_connectWarning), findsOneWidget);
           expect(
             find.text('Go to Import account › Connect Vizor Vault.'),
             findsOneWidget,
           );
-          expect(find.text('Tap Show account QR below.'), findsOneWidget);
+          expect(
+            find.text('Choose a QR below, then confirm on this phone.'),
+            findsOneWidget,
+          );
           expect(find.text('Scan the QR.'), findsOneWidget);
           final authenticatedReads = rig.vault.authenticatedInspections;
           expect(rig.account.reveals, isEmpty);
@@ -794,7 +812,7 @@ void main() {
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.presentation.begins, isEmpty);
       tester.semantics.tap(
-        vaultSemanticsControl(VaultSemanticIds.accountExportApprove),
+        vaultSemanticsControl(VaultSemanticIds.accountExportShieldedOnly),
       );
       await _pump(tester);
       expect(rig.app.accountDisplayId, isNull);

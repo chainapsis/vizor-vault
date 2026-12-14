@@ -371,7 +371,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     unawaited(controller.autoLock.load());
     unawaited(controller.oneTimeAddressVerification.load());
-    unawaited(controller.pqTransparentSigning.load());
     _loadUnlockSettingsWhenAvailable();
   }
 
@@ -985,15 +984,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     iconColor: c.warnInk,
                     recheckKey: 'one-time-address-verification-recheck',
                     onChanged: controller.setOneTimeAddressVerification,
-                  ),
-                  ..._experimentalRows(
-                    controller.pqTransparentSigning,
-                    title: ScreenCopy.pqTransparentSigningSetting,
-                    icon: VaultIcons.shield,
-                    identifier: VaultSemanticIds.settingsPqTransparentSigning,
-                    iconColor: c.warnInk,
-                    recheckKey: 'pq-transparent-signing-recheck',
-                    onChanged: controller.setPqTransparentSigning,
                   ),
                 ],
               ),

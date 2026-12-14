@@ -445,13 +445,13 @@ fn refused(error: MultiWalletError) -> Vec<u8> {
 
 fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     // Read purposes: 1 ordinary signing, 2 shared spend, 3 signing round, 4 recovery
-    // phrase, 5 post-quantum receive address, 6 account QR with post-quantum keys.
+    // phrase, 6 account QR with post-quantum keys. Purpose 5 is not accepted.
     // Each one-use grant is bound to its intent.
     let read_intent = if f[7] == [7] {
         let intent: [u8; 33] = f[4]
             .try_into()
             .map_err(|_| MultiWalletError::InvalidInput)?;
-        if !(1..=6).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
+        if !matches!(intent[0], 1 | 2 | 3 | 4 | 6) || intent[1..] == EMPTY_TOKEN {
             return Err(MultiWalletError::InvalidInput);
         }
         Some(intent)
@@ -3231,7 +3231,7 @@ mod tests {
         let (mut current, done) =
             round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
         assert_eq!(done.code, OK);
-        for purpose in 1..=6 {
+        for purpose in [1, 2, 3, 4, 6] {
             let mut intent = [42; 33];
             intent[0] = purpose;
             let session = call(15, [&[]; 8]).extra;
@@ -3363,8 +3363,7 @@ mod tests {
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 
-    /// A selected wallet on Testnet with the Quantum-Safe setting on, opened and
-    /// switched through the production commands.
+    /// A selected wallet opened and switched to Testnet through the production commands.
     fn open_quantum_safe_wallet() -> (Vec<u8>, Reply) {
         assert_eq!(call(6, [&[]; 8]).code, OK);
         let root = call(0, [&[]; 8]).extra.to_vec();
@@ -3396,10 +3395,6 @@ mod tests {
         );
         assert_eq!(
             crate::vault_network_switch_commit(switch.token),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(
-            crate::vault_pq_transparent_signing_policy_set(1),
             VaultNativeStatus::Ok
         );
         (root, current)
@@ -3688,7 +3683,7 @@ mod tests {
             ];
             call(2, fields).code
         };
-        for purpose in [0, 7, u8::MAX] {
+        for purpose in [0, 5, 7, u8::MAX] {
             assert_eq!(reserve(purpose), INVALID, "purpose {purpose}");
         }
         assert_eq!(reserve(6), OK);

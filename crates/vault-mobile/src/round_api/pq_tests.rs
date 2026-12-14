@@ -10,10 +10,7 @@ mod store_approval;
 use super::fixture_tests::{InstalledSelection, public_bip39_vault};
 use super::tests::install_one_time_testnet_selection as install_testnet;
 use super::*;
-use crate::{
-    VaultMobileBuffer, VaultNativeToken, VaultRoundResponseHandle, pq_transparent_policy::POLICY,
-    vault_pq_transparent_signing_policy_set as set_policy,
-};
+use crate::{VaultMobileBuffer, VaultNativeToken, VaultRoundResponseHandle};
 use qrcode::{Color, EcLevel, QrCode};
 use serde_json::Value;
 use vault_protocol::{
@@ -43,8 +40,15 @@ fn check(status: VaultNativeStatus) -> Result<(), Refusal> {
     }
 }
 
-pub(super) fn enable(enabled: bool) {
-    assert_eq!(set_policy(u32::from(enabled)), VaultNativeStatus::Ok);
+#[test]
+fn pq_scan_requires_no_signing_setting_and_keeps_one_time_off() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_testnet();
+    assert_eq!(crate::pq_transparent_api::admit_scan(), Ok(()));
+    assert_eq!(
+        crate::one_time_policy::POLICY.capture(true),
+        Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
+    );
 }
 
 pub(super) fn wallet() -> PqWallet {
@@ -451,7 +455,6 @@ pub(super) fn assert_retired() {
 fn a_scanned_payment_is_reviewed_signed_and_shown() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let unsigned = unsigned();
     let request = request(0x51, &unsigned);
     let reviewed = review(&request).unwrap();
@@ -460,13 +463,18 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
 
     // The carrier still owns the same lease, binding and geometry.
     let digest = hex::encode(request.request_digest().as_bytes());
-    assert_eq!(shown["schema_version"], 2);
-    assert_eq!(shown["profile"], "signing_round_v1");
+    assert_eq!(shown["schema_version"], 3);
+    assert_eq!(shown["profile"], "signing_request");
     assert_eq!(shown["purpose"], "pq_transparent");
     assert_eq!(shown["operation_id"], hex::encode([0x51; 32]));
-    assert_eq!(shown["projected_prefix_digest"], digest);
+    assert_eq!(shown["request_digest"], digest);
     assert_eq!(shown["review_binding"], hex::encode(binding));
-    assert_eq!(shown["final_round"], true);
+    assert_eq!(shown["member_count"], 1);
+    assert_eq!(shown["network"], "testnet");
+    assert_eq!(
+        shown["account_commitment"],
+        hex::encode(request.account_commitment().as_bytes())
+    );
     assert_eq!(
         shown["projected_response_geometry"]["canonical_bytes"],
         7_890
@@ -506,10 +514,9 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     assert_eq!(metadata["kind"], "signingRoundResponse");
     assert_eq!(metadata["operationId"], shown["operation_id"]);
     assert_eq!(metadata["aggregateReviewHash"], shown["review_binding"]);
-    assert_eq!(
-        metadata["acceptedPrefixDigest"],
-        shown["projected_prefix_digest"]
-    );
+    assert_eq!(metadata["requestDigest"], shown["request_digest"]);
+    assert!(metadata.get("acceptedPrefixDigest").is_none());
+    assert!(metadata.get("roundIndex").is_none());
     assert_eq!(metadata["itemCount"], 1);
     assert_eq!(metadata["canonicalBytes"], 7_890);
     assert_eq!(metadata["frameCount"], 14);
@@ -531,7 +538,6 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
 fn a_scanned_move_in_is_reviewed_signed_and_shown() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let unsigned = move_in(&wallet());
     let request = request(0x51, &unsigned);
     let reviewed = review(&request).unwrap();
@@ -579,7 +585,6 @@ fn a_scanned_move_in_is_reviewed_signed_and_shown() {
 fn a_scanned_move_out_is_reviewed_signed_and_shown() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let wallet = wallet();
     let unsigned = move_out(&wallet);
     let good = request(0x51, &unsigned);
@@ -627,7 +632,6 @@ fn a_scanned_move_out_is_reviewed_signed_and_shown() {
 fn a_scanned_shielding_is_reviewed_signed_and_shown() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let wallet = wallet();
     let unsigned = shielding(&wallet);
     let request = request(0x51, &unsigned);
@@ -672,7 +676,6 @@ fn a_scanned_shielding_is_reviewed_signed_and_shown() {
 fn a_shown_response_is_replayed_and_then_replaced_like_a_round() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let unsigned = unsigned();
     let first = request(0x51, &unsigned);
     let (_, response) = sign(&first, &selection).unwrap();
@@ -704,69 +707,6 @@ fn a_shown_response_is_replayed_and_then_replaced_like_a_round() {
 }
 
 #[test]
-fn the_setting_off_refuses_the_first_frame() {
-    let _guard = crate::lock_process_owner_for_test();
-    let _selection = install_testnet();
-    let disabled = VaultNativeStatus::PqTransparentSigningDisabled;
-    for unsigned in each_kind() {
-        let request = request(0x51, &unsigned);
-        assert_eq!(review(&request).err(), Some(disabled));
-        assert_retired();
-        // A direct request scan refuses the same way.
-        let begun = crate::vault_custody_round_scan_begin();
-        assert_eq!(frame(begun.scan, &fragments(&request)[0]), Err(disabled));
-        assert_retired();
-        // The request itself was good.
-        enable(true);
-        let reviewed = review(&request).unwrap();
-        assert_eq!(
-            crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
-            VaultNativeStatus::Ok
-        );
-        enable(false);
-        assert_eq!(review(&request).err(), Some(disabled));
-    }
-}
-
-#[test]
-fn turning_the_setting_off_refuses_every_later_step() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    let disabled = VaultNativeStatus::PqTransparentSigningDisabled;
-    let retire = |reviewed: Reviewed| {
-        assert_eq!(
-            crate::vault_round_conceal_request(reviewed.request_retire),
-            VaultNativeStatus::Ok
-        );
-        assert_retired();
-    };
-    for unsigned in each_kind() {
-        let request = request(0x51, &unsigned);
-        // The whole body was scanned before the setting changed.
-        enable(true);
-        let scanned = scan(&request).unwrap();
-        POLICY.reset_for_test();
-        assert_eq!(acknowledge(scanned).err(), Some(disabled));
-        assert_retired();
-        // Reviewed. Native code cannot change the setting under a live request.
-        enable(true);
-        let reviewed = review(&request).unwrap();
-        let (_, binding) = reviewed.shown().unwrap();
-        assert_eq!(set_policy(0), VaultNativeStatus::Pending);
-        POLICY.reset_for_test();
-        assert_eq!(reviewed.approve_observed(&binding).err(), Some(disabled));
-        retire(reviewed);
-        // Approved.
-        enable(true);
-        let reviewed = review(&request).unwrap();
-        let lease = reviewed.approve().unwrap();
-        POLICY.reset_for_test();
-        assert!(matches!(finish_with(lease, &selection), Err(status) if status == disabled));
-        retire(reviewed);
-    }
-}
-
-#[test]
 fn mainnet_is_refused_at_every_step() {
     let _guard = crate::lock_process_owner_for_test();
     let testnet = each_kind().map(|unsigned| request(0x51, &unsigned));
@@ -774,7 +714,6 @@ fn mainnet_is_refused_at_every_step() {
         .map(|unsigned| request_for(0x51, NetworkId::Mainnet, testnet_account(None), &unsigned));
     // Mainnet selected, where every process starts.
     let selection = super::fixture_tests::install_base_selection();
-    enable(true);
     // The review refuses a Mainnet identity, and the seed owner Mainnet material.
     let identity = selection.material.process_viewing_identity().unwrap();
     for request in testnet.iter().chain(&mainnet) {
@@ -795,7 +734,6 @@ fn mainnet_is_refused_at_every_step() {
 fn testnet_refuses_a_mainnet_request() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    enable(true);
     for unsigned in each_kind() {
         let mainnet = request_for(0x51, NetworkId::Mainnet, testnet_account(None), &unsigned);
         assert_eq!(
@@ -810,7 +748,6 @@ fn testnet_refuses_a_mainnet_request() {
 fn a_move_in_that_is_not_all_ours_is_refused_before_review() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    enable(true);
     let wallet = wallet();
     let good = move_in(&wallet);
     let of = |change: fn(&mut Payment)| {
@@ -870,7 +807,6 @@ fn a_move_in_that_is_not_all_ours_is_refused_before_review() {
 fn another_account_or_a_bad_request_is_refused_before_review() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    enable(true);
     let wallet = wallet();
     let good = unsigned();
     let mut ironwood = wallet.payment().unwrap();
@@ -928,7 +864,6 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
 fn two_and_three_coins_are_reviewed_signed_and_shown() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let wallet = wallet();
     for (inputs, bytes, cycles) in [
         (2, 15_707, [(600, 27), (200, 79)]),
@@ -997,7 +932,6 @@ fn refused_at_signing(selection: &InstalledSelection, unsigned: &Unsigned) -> Va
 fn a_false_change_claim_is_shown_in_full_and_never_signed() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let wallet = wallet();
     let stranger = PqWallet::public("other").unwrap();
     let mut forged = wallet.payment().unwrap();
@@ -1034,7 +968,6 @@ fn a_false_change_claim_is_shown_in_full_and_never_signed() {
 fn a_move_in_to_a_key_falsely_called_ours_is_never_signed() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let wallet = wallet();
     let mut forged = wallet.move_in(2).unwrap();
     let stranger = PqWallet::public("other").unwrap();
@@ -1054,7 +987,6 @@ fn a_move_in_to_a_key_falsely_called_ours_is_never_signed() {
 fn a_foreign_coin_under_our_key_origin_is_never_signed() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let stranger = PqWallet::public("other").unwrap();
     let mut payment = stranger.payment().unwrap();
     payment.inputs[0].origin = Some(wallet().origin(0).unwrap());
@@ -1067,7 +999,6 @@ fn a_foreign_coin_under_our_key_origin_is_never_signed() {
 fn only_the_observed_review_can_be_approved() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let unsigned = unsigned();
     let reviewed = review(&request(0x51, &unsigned)).unwrap();
     assert_eq!(
@@ -1088,7 +1019,6 @@ fn only_the_observed_review_can_be_approved() {
 fn cancelling_at_each_step_leaves_nothing_behind() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let unsigned = unsigned();
     let request = request(0x51, &unsigned);
 
@@ -1129,7 +1059,6 @@ fn cancelling_at_each_step_leaves_nothing_behind() {
 fn a_cancelled_pq_review_is_retired() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    enable(true);
     let reviewed = review(&request(0x51, &unsigned())).unwrap();
     let (_, binding) = reviewed.shown().unwrap();
     assert_eq!(
@@ -1148,7 +1077,6 @@ fn a_cancelled_pq_review_is_retired() {
 fn a_hidden_vault_signs_only_its_own_requests() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let base = request(0x51, &unsigned());
     let hidden_wallet = PqWallet::public(HIDDEN).unwrap();
     let hidden_unsigned = hidden_wallet
@@ -1174,7 +1102,6 @@ fn a_hidden_vault_signs_only_its_own_requests() {
 fn a_hidden_vault_moves_in_only_its_own_coins() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let hidden_wallet = PqWallet::public(HIDDEN).unwrap();
     let hidden_unsigned = move_in(&hidden_wallet);
     let of_hidden = |id, unsigned: &Unsigned| {
@@ -1200,7 +1127,6 @@ fn a_hidden_vault_moves_in_only_its_own_coins() {
 fn a_hidden_vault_shields_only_to_itself() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let hidden_wallet = PqWallet::public(HIDDEN).unwrap();
     let of_hidden = |id, unsigned: &Unsigned| {
         let account = testnet_account(Some(HIDDEN));
@@ -1227,7 +1153,6 @@ fn a_hidden_vault_shields_only_to_itself() {
 fn one_scan_collects_one_kind_of_request() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    enable(true);
     let fragments = fragments(&request(0x51, &unsigned()));
     let begun = crate::vault_custody_round_scan_begin();
     frame(begun.scan.clone(), &fragments[0]).unwrap();
@@ -1236,55 +1161,53 @@ fn one_scan_collects_one_kind_of_request() {
     assert_retired();
 }
 
-/// Hex fields that each build draws afresh: the request digests and the binding.
-const VOLATILE_REVIEW_FIELDS: [&str; 3] = [
-    "manifest_digest",
-    "projected_prefix_digest",
-    "review_binding",
-];
-
-/// The review JSON of one good request of each kind, as Rust shows it to native
-/// code and Flutter, with the fields each build draws afresh replaced by fixed hex.
-/// fixtures/app/pq-transparent-reviews.json pins it; native and Flutter tests read
-/// it instead of hand-written reviews. Rewrite it with
-/// VAULT_WRITE_PQ_REVIEW_FIXTURE=1 cargo test --locked -p vault-mobile --lib
-/// round_api::pq_tests::the_review_fixture_is_what_rust_shows -- --exact.
+/// Preserve the retained public PQ content and wire geometry while proving the
+/// new common header against the actual request/review, without rewriting the
+/// shared native/Flutter corpus before its coordinated consumer cutover.
 #[test]
 fn the_review_fixture_is_what_rust_shows() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    enable(true);
-    let mut cases = serde_json::Map::new();
+    let retained: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/app/pq-transparent-reviews.json"
+    ))
+    .unwrap();
     for ((name, unsigned), id) in ["payment", "move_in", "move_out", "shielding"]
         .into_iter()
         .zip(each_kind())
         .zip(0x61u8..)
     {
-        let reviewed = review(&request(id, &unsigned)).unwrap();
-        let (mut shown, _) = reviewed.shown().unwrap();
+        let request = request(id, &unsigned);
+        let reviewed = review(&request).unwrap();
+        let (shown, binding) = reviewed.shown().unwrap();
+        assert_eq!(shown.as_object().unwrap().len(), 11);
+        assert_eq!(shown["schema_version"], 3);
+        assert_eq!(shown["profile"], "signing_request");
+        assert_eq!(shown["purpose"], "pq_transparent");
         assert_eq!(
-            crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
+            shown["operation_id"],
+            hex::encode(request.request_id().as_bytes())
+        );
+        assert_eq!(
+            shown["request_digest"],
+            hex::encode(request.request_digest().as_bytes())
+        );
+        assert_eq!(shown["network"], "testnet");
+        assert_eq!(
+            shown["account_commitment"],
+            hex::encode(request.account_commitment().as_bytes())
+        );
+        assert_eq!(shown["member_count"], 1);
+        assert_eq!(shown["review_binding"], hex::encode(binding));
+        assert_eq!(shown["content"], retained["cases"][name]["content"]);
+        assert_eq!(
+            shown["projected_response_geometry"],
+            retained["cases"][name]["projected_response_geometry"]
+        );
+        assert_eq!(
+            crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
             VaultNativeStatus::Ok
         );
-        for (field, byte) in VOLATILE_REVIEW_FIELDS.into_iter().zip([0x52u8, 0x53, 0x54]) {
-            assert!(shown[field].is_string(), "{name} {field}");
-            shown[field] = Value::String(hex::encode([byte; 32]));
-        }
-        cases.insert(name.to_owned(), shown);
     }
-    let fixture = serde_json::json!({
-        "schema": "vizor.pq-transparent-reviews.v2",
-        "volatile": VOLATILE_REVIEW_FIELDS,
-        "cases": cases,
-    });
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/app/pq-transparent-reviews.json"
-    );
-    let text = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
-    if std::env::var_os("VAULT_WRITE_PQ_REVIEW_FIXTURE").is_some() {
-        std::fs::write(path, &text).unwrap();
-    }
-    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     assert_retired();
 }

@@ -35,7 +35,6 @@ fn review_arc() -> Arc<RoundReviewData> {
 fn pq_approval_rollback_keeps_the_review_and_rejects_old_authority() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     for (index, unsigned) in each_kind().into_iter().enumerate() {
         let reviewed = review(&request(0x71, &unsigned)).unwrap();
         let frozen = review_arc();
@@ -81,7 +80,6 @@ fn pq_approval_rollback_keeps_the_review_and_rejects_old_authority() {
 fn pq_approval_revoked_lease_cannot_consume_a_successor() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     for (index, unsigned) in each_kind().into_iter().enumerate() {
         let old = review(&request(0x71, &unsigned)).unwrap();
         let revoked = old.approve().unwrap();
@@ -160,7 +158,6 @@ fn finish_and_check_drain(lease: VaultNativeToken, payload: &[u8]) -> Option<Vau
 fn pq_approval_selection_change_after_record_validation_refuses_before_signing() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let reviewed = review(&request(0x71, &unsigned())).unwrap();
     let lease = reviewed.approve().unwrap();
     arm(&FINISH_AUTHORIZATION_PAUSE);
@@ -191,7 +188,6 @@ fn pq_approval_selection_change_after_record_validation_refuses_before_signing()
 fn pq_approval_cancel_before_publication_blocks_all_four_actions() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     for unsigned in each_kind() {
         let reviewed = review(&request(0x71, &unsigned)).unwrap();
         let lease = reviewed.approve().unwrap();
@@ -224,7 +220,6 @@ fn pq_approval_cancel_before_publication_blocks_all_four_actions() {
 fn pq_approval_selection_change_before_publication_discards_the_signed_response() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let reviewed = review(&request(0x71, &unsigned())).unwrap();
     let lease = reviewed.approve().unwrap();
     arm(&SIGNING_PAUSE);
@@ -250,7 +245,6 @@ fn pq_approval_selection_change_before_publication_discards_the_signed_response(
 fn pq_approval_changed_fresh_identity_or_account_never_returns_a_response() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    enable(true);
     let request = request(0x71, &unsigned());
     let material = public_bip39_vault(NetworkId::Testnet);
     let base = material.process_viewing_identity().unwrap();

@@ -15,6 +15,8 @@ use std::{
 };
 use vault_store::native_vault::PAYLOAD_BYTES;
 
+mod prepared;
+
 static REMOVAL_FILES: crate::vault_files::VaultFileOwners =
     crate::vault_files::VaultFileOwners::new();
 
@@ -84,19 +86,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_oneTimeAddressVer
         VaultNativeStatus::InvalidInput as jint
     } else {
         vault_one_time_address_verification_policy_set(enabled as u32) as jint
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_pqTransparentSigningPolicySet(
-    _env: JNIEnv<'_>,
-    _object: JObject<'_>,
-    enabled: jint,
-) -> jint {
-    if enabled < 0 {
-        VaultNativeStatus::InvalidInput as jint
-    } else {
-        vault_pq_transparent_signing_policy_set(enabled as u32) as jint
     }
 }
 
@@ -1458,27 +1447,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultNetworkStatu
         }
     }))
     .unwrap_or(VaultNativeStatus::Internal) as jint
-}
-
-/// Status, then on success the Quantum-Safe receive address display JSON. The
-/// protected record stays in its direct buffer, as for signing.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultPqReceiveAddress<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    authenticated: JByteBuffer<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let result = match direct_payload(&env, &authenticated) {
-            // SAFETY: The direct buffer remains readable through the call.
-            Ok(payload) => unsafe {
-                vault_custody_pq_receive_address(payload.as_ptr(), payload.len())
-            },
-            Err(status) => VaultNativeFinishResult::failure(status),
-        };
-        buffer_packet(&env, result)
-    }))
-    .unwrap_or(ptr::null_mut())
 }
 
 /// Status, then on success the display of the account QR with post-quantum keys.

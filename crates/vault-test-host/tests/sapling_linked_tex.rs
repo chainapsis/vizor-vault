@@ -9,15 +9,12 @@ use pczt::{
 use serde_json::{Value, json};
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{SigningRoundLimits, prepare_round_zero},
+    signing_round_verification::{SigningRoundLimits, prepare_request},
     spend::{SpendPolicy, SpendScope},
 };
 use vault_protocol::{
-    NetworkId, PoolId, RequestId, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
-    },
+    NetworkId, RequestId, SigningRequest,
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -183,42 +180,14 @@ fn pair() -> (Vec<u8>, Vec<u8>, String) {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(
-        2,
-        256,
-        64,
-        vault_protocol::MAX_ENVELOPE_BYTES,
-        128 * 1024,
-        2,
-    )
-    .unwrap()
+    SigningRoundLimits::new(2, 256, 64, 128 * 1024, 2).unwrap()
 }
 
 fn round(members: [SigningRequest; 2]) -> SigningRoundRequest {
-    let manifest = LogicalSigningManifest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new([0x83; 32]),
         NetworkId::Testnet,
         members[0].account_commitment,
-        members
-            .iter()
-            .enumerate()
-            .map(|(index, member)| {
-                LogicalManifestChild::new(index as u32, member.request_id, member.request_digest)
-            })
-            .collect(),
-        vec![LogicalManifestRound::new(0, 0, 2)],
-        vec![LogicalManifestEdge::new(
-            0,
-            PoolId::Transparent,
-            0,
-            1,
-            PoolId::Transparent,
-            0,
-        )],
-    )
-    .unwrap();
-    SigningRoundRequest::round_zero(
-        manifest,
         members
             .into_iter()
             .enumerate()
@@ -234,7 +203,7 @@ fn sapling_parent_to_owned_ephemeral_then_tex_is_a_verified_graph() {
     assert_eq!(Pczt::parse(&parent).unwrap().sapling().spends().len(), 2);
     assert!(Pczt::parse(&child).unwrap().sapling().spends().is_empty());
     let members = requests(parent, child);
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context(),
         SpendPolicy::provisional(NetworkId::Testnet),
         round(members),
@@ -272,7 +241,7 @@ fn sapling_linked_tex_rejects_wrong_edge_even_when_members_are_individually_vali
                 .expect("negative must reach graph verification, not fail member admission");
         }
         assert!(
-            prepare_round_zero(
+            prepare_request(
                 &context(),
                 SpendPolicy::provisional(NetworkId::Testnet),
                 round(members),

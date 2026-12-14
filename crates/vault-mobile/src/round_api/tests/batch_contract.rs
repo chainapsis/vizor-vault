@@ -30,34 +30,8 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
         })
         .collect();
     assert_ne!(requests[1].request_digest, requests[2].request_digest);
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new(*requests[0].request_id.as_bytes()),
-        crate::selected_network(),
-        selection.account_commitment,
-        requests
-            .iter()
-            .enumerate()
-            .map(|(ordinal, request)| {
-                LogicalManifestChild::new(
-                    ordinal as u32,
-                    request.request_id,
-                    request.request_digest,
-                )
-            })
-            .collect(),
-        vec![
-            LogicalManifestRound::new(0, 0, 1),
-            LogicalManifestRound::new(1, 1, 3),
-        ],
-        vec![],
-    )
-    .unwrap();
-    let zero_request = SigningRoundRequest::round_zero(
-        manifest.clone(),
-        vec![SigningRoundRequestChild::new(0, requests[0].clone())],
-    )
-    .unwrap();
-    let zero = prepare_round_zero(
+    let zero_request = final_one_child_round(requests[0].clone());
+    let zero = prepare_request(
         zero_request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -73,43 +47,33 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
     )
     .unwrap()
     .response;
-    let prior_prefix = {
+    {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
-        assert_eq!(accepted.accepted.binding.request.round_index, 0);
+        assert_eq!(
+            hex::encode(accepted.accepted.binding.request.request_digest.as_bytes()),
+            predecessor["request_digest"]
+        );
         assert_eq!(
             accepted.accepted.binding.review.as_bytes(),
             zero_binding.as_bytes()
         );
-        AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
-    };
-    assert_eq!(
-        predecessor["projected_prefix_digest"],
-        hex::encode(prior_prefix.as_bytes())
-    );
-    let request = SigningRoundRequest::later(
-        manifest.operation_id(),
-        manifest.network(),
-        manifest.account_commitment(),
-        manifest.digest(),
-        1,
-        prior_prefix,
+    }
+    let request = SigningRoundRequest::new(
+        LogicalOperationId::new(*requests[1].request_id.as_bytes()),
+        crate::selected_network(),
+        selection.account_commitment,
         vec![
-            SigningRoundRequestChild::new(1, requests[1].clone()),
-            SigningRoundRequestChild::new(2, requests[2].clone()),
+            SigningRoundRequestChild::new(0, requests[1].clone()),
+            SigningRoundRequestChild::new(1, requests[2].clone()),
         ],
     )
     .unwrap();
     let identity = RoundRequestIdentity::from_request(&request).unwrap();
-    let mut wrong_prefix = *prior_prefix.as_bytes();
-    wrong_prefix[0] ^= 1;
-    let wrong_request = SigningRoundRequest::later(
-        manifest.operation_id(),
-        manifest.network(),
-        manifest.account_commitment(),
-        manifest.digest(),
-        1,
-        AcceptedPrefixDigest::new(wrong_prefix),
+    let wrong_request = SigningRoundRequest::new(
+        LogicalOperationId::new(*requests[0].request_id.as_bytes()),
+        request.network(),
+        request.account_commitment(),
         request.children().to_vec(),
     )
     .unwrap();
@@ -128,7 +92,7 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
         }
     }
     assert!(redisplay(&response).is_ok());
-    // Actual QR continuation handoff promotes the retained native predecessor.
+    // The generic replacement handoff rotates only after its own verified review.
     let begun = prepare_next_request_through_intake(&request);
     assert!(redisplay(&response).is_err());
     let snapshot = review(begun.review()).unwrap();
@@ -148,22 +112,17 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
             panic!("payment")
         };
         let geometry = snapshot.projected_response_geometry();
-        let prefix = prepared.projected_prefix_digest();
-        spend_api::assert_continuation_projection_prefix_contract(
-            snapshot.review_json(),
-            &spend_api::RoundReviewProjectionFacts {
+        let projected_again = spend_api::encode_round_review_json(
+            spend_api::RoundReviewProjectionFacts {
                 voting: None,
                 operation_id: identity.operation_id.as_bytes(),
-                manifest_digest: identity.manifest_digest.as_bytes(),
-                round_index: identity.round_index,
-                round_count: prepared.round_count(),
-                first_ordinal: identity.first_ordinal,
-                end_ordinal: identity.end_ordinal,
-                expected_prefix_digest: Some(prior_prefix.as_bytes()),
-                projected_prefix_digest: &prefix,
-                final_round: prepared.final_round(),
+                request_digest: identity.request_digest.as_bytes(),
+                network: identity.network,
+                account_commitment: identity.account_commitment.as_bytes(),
+                member_count: identity.member_count,
                 review_binding: reviewing.binding.review.as_bytes(),
                 fee_zat: prepared.review().fee_zat(),
+                fee_above_standard: prepared.review().fee_above_standard(),
                 change_index_unusual: prepared.review().change_index_unusual(),
                 member_change_index_reviews: prepared.review().member_change_index_reviews(),
                 total_leaving_zat: prepared.review().total_leaving_zat(),
@@ -172,9 +131,11 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
                 pools: prepared.review().pools(),
                 verified_intermediates: prepared.review().verified_intermediates(),
             },
-        );
+            prepared.member_reviews_with_hashes(),
+        )
+        .unwrap();
+        assert_eq!(projected_again.as_slice(), snapshot.review_json());
         assert_eq!(reviewing.binding.request, identity);
-        assert_eq!(identity.expected_prefix, Some(prior_prefix));
         assert_eq!(
             snapshot.review_binding().as_bytes(),
             reviewing.binding.review.as_bytes()
@@ -188,48 +149,31 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
             hex::encode(identity.operation_id.as_bytes())
         );
         assert_eq!(
-            projected["manifest_digest"],
-            hex::encode(identity.manifest_digest.as_bytes())
+            projected["request_digest"],
+            hex::encode(identity.request_digest.as_bytes())
         );
-        assert_eq!(projected["round_index"], 1);
-        assert_eq!(projected["roundCount"], 2);
-        assert_eq!(projected["first_ordinal"], 1);
-        assert_eq!(projected["end_ordinal"], 3);
-        assert_eq!(
-            projected["expected_prefix_digest"],
-            hex::encode(prior_prefix.as_bytes())
-        );
-        assert_eq!(
-            projected["projected_prefix_digest"],
-            hex::encode(reviewing.binding.prefix.as_bytes())
-        );
-        assert_eq!(
-            prepared.projected_prefix_digest().as_slice(),
-            reviewing.binding.prefix.as_bytes()
-        );
+        assert_eq!(projected["member_count"], 2);
         let members = projected["content"]["members"].as_array().unwrap();
         assert_eq!(members.len(), 2);
         let commitments: Vec<_> = prepared.member_reviews_with_hashes().zip(request.children()).zip(members)
             .map(|(((ordinal, facts, hash), child), member)| {
                 let payment = facts.payment().unwrap();
-                assert_eq!(ordinal, child.global_ordinal());
+                assert_eq!(ordinal, child.ordinal());
                 assert_eq!(payment.request_id, *child.request().request_id.as_bytes());
                 assert_eq!(payment.request_digest, *child.request().request_digest.as_bytes());
-                assert_eq!(member["global_ordinal"], ordinal);
+                assert_eq!(member["ordinal"], ordinal);
                 assert_eq!(member["review"]["request_id"], hex::encode(payment.request_id));
                 assert_eq!(member["review"]["request_digest"], hex::encode(payment.request_digest));
                 assert_eq!(member["review"]["review_hash"], hex::encode(hash.as_bytes()));
                 assert_eq!(member["review"]["account_commitment"], hex::encode(identity.account_commitment.as_bytes()));
-                json!({"global_ordinal": ordinal, "request_id": hex::encode(payment.request_id),
+                json!({"ordinal": ordinal, "request_id": hex::encode(payment.request_id),
                     "request_digest": hex::encode(payment.request_digest), "review_hash": hex::encode(hash.as_bytes())})
             }).collect();
         json!({"review_binding": hex::encode(snapshot.review_binding().as_bytes()),
             "operation_id": hex::encode(identity.operation_id.as_bytes()),
-            "manifest_digest": hex::encode(identity.manifest_digest.as_bytes()),
-            "round_index": identity.round_index, "first_ordinal": identity.first_ordinal,
-            "end_ordinal": identity.end_ordinal,
-            "expected_prefix_digest": hex::encode(prior_prefix.as_bytes()),
-            "projected_prefix_digest": hex::encode(reviewing.binding.prefix.as_bytes()),
+            "request_digest": hex::encode(identity.request_digest.as_bytes()),
+            "account_commitment": hex::encode(identity.account_commitment.as_bytes()),
+            "network": projected["network"], "member_count": identity.member_count,
             "members": commitments})
     };
     let binding = *snapshot.review_binding().as_bytes();
@@ -244,10 +188,10 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
     terminal_cancel(begun.terminal_cancel()).unwrap();
     json!({"schema": "vault.batch-review-adapter-contract.v1", "public_fixture": true,
         "normalized_fields": [], "binding_proof": proof, "predecessor_review": predecessor,
-        "producer": "round_api::prepare_round_zero/finish/scan_begin/acknowledge_hidden/review",
+        "producer": "round_api::prepare_request/finish/scan_begin/acknowledge_hidden/review",
         "input_producer": "vault_test_host::fixture::build_independent_batch_item_for_seed_and_network; public SYNTHETIC_VAULT_SEED",
         "input_pczt_sha256": requests.iter().map(|request| hex::encode(Sha256::digest(request.pczt()))).collect::<Vec<_>>(),
-        "rust_semantics": {"expected_prefix_request_status": 3, "projected_prefix_projection_status": 3},
+        "rust_semantics": {"same_operation_changed_authority_status": 3},
         "review": projected})
 }
 
@@ -305,10 +249,9 @@ fn batch_adapter_contract() -> Value {
         .unwrap()
         .swap(0, 1);
     let mut expected = original.clone();
-    expected["expected_prefix_digest"] = json!(different_hex(&original["expected_prefix_digest"]));
+    expected["request_digest"] = json!(different_hex(&original["request_digest"]));
     let mut projected = original.clone();
-    projected["projected_prefix_digest"] =
-        json!(different_hex(&original["projected_prefix_digest"]));
+    projected["account_commitment"] = json!(different_hex(&original["account_commitment"]));
     let mut fee = original.clone();
     fee["content"]["fee_above_standard"] =
         json!(!original["content"]["fee_above_standard"].as_bool().unwrap());
@@ -325,12 +268,10 @@ fn batch_adapter_contract() -> Value {
         {"id": "wrong_binding", "status": 0, "review": binding},
         {"id": "member_count", "status": 0, "review": count},
         {"id": "member_order", "status": 0, "review": order},
-        {"id": "expected_prefix_mismatch", "status": 0, "review": expected},
-        {"id": "projected_prefix_mismatch", "status": 0, "review": projected},
+        {"id": "request_digest_mismatch", "status": 0, "review": expected},
+        {"id": "account_commitment_mismatch", "status": 0, "review": projected},
         {"id": "conflicting_fee_flag", "status": 0, "review": fee},
         {"id": "oversized_geometry", "status": 0, "review": geometry},
-        {"id": "status_26", "status": VaultNativeStatus::RoundContinuationUnavailable as u32,
-            "review": original}
     ]);
     capture
 }

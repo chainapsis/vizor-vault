@@ -4,9 +4,9 @@
 
 use vault_protocol::{
     AccountCommitment, ActionSignature, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest,
-    logical_manifest::{LogicalManifestDigest, LogicalOperationId},
+    logical_manifest::LogicalOperationId,
     signing_round::{
-        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+        SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
         SigningRoundResponseItem,
     },
 };
@@ -57,13 +57,10 @@ pub fn signing_round_capacity_fixture(
             )
         })
         .collect();
-    let request = SigningRoundRequest::later(
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x31; 32]),
         NetworkId::Testnet,
         account,
-        LogicalManifestDigest::new([0x32; 32]),
-        1,
-        AcceptedPrefixDigest::new([0x33; 32]),
         children,
     )
     .expect("capacity round request");
@@ -93,13 +90,8 @@ pub fn signing_round_capacity_fixture(
             SigningRoundResponseItem::new(signatures)
         })
         .collect();
-    let response = SigningRoundResponse::new(
-        &request,
-        ReviewHash::new([0x71; 32]),
-        AcceptedPrefixDigest::new([0x72; 32]),
-        items,
-    )
-    .expect("capacity round response");
+    let response = SigningRoundResponse::new(&request, ReviewHash::new([0x71; 32]), items)
+        .expect("capacity round response");
     SigningRoundCapacityFixture { request, response }
 }
 
