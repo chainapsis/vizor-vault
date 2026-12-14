@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
-import 'package:vizor_vault/features/address_check/state/address_controller.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -420,38 +419,25 @@ void main() {
 
   for (final kind in ['request', 'address']) {
     test(
-      '$kind prepareCommit refusal preserves scan route and same lease',
+      '$kind retired adoption refusal preserves scan route and same lease',
       () async {
         final rig = _Rig(selectionKind: kind);
         rigs.add(rig);
         await rig.ready();
         await rig.app.openUnifiedScan();
+        final scanId = rig.app.unified.operationId;
         final prepared = rig.app.unified.prepareSelection(rig.unified.selected);
-        // The merged contract has no Dart lifetime argument. A non-idle child
-        // still refuses preparation before transferring the scan lease.
-        if (kind == 'request') {
-          rig.app.requests.phase = RequestPhase.verifying;
-        } else {
-          rig.app.addresses.phase = AddressPhase.verifying;
-        }
+        // Retire the child adoption before commit. Refusal must precede the
+        // App route/lease transfer, while a fresh adoption can still proceed.
+        await prepared.cleanup();
         expect(prepared.commit, throwsA(isA<NativeFailure>()));
-        expect(
-          kind == 'request'
-              ? rig.app.requests.phase == RequestPhase.verifying
-              : rig.app.addresses.phase == AddressPhase.verifying,
-          isTrue,
-        );
-        // Restore the prepared child's readiness; the same public scan route
-        // and prepared delegate must still be able to transfer the same lease.
-        if (kind == 'request') {
-          rig.app.requests.phase = RequestPhase.idle;
-        } else {
-          rig.app.addresses.phase = AddressPhase.idle;
-        }
         expect(rig.app.stage, AppStage.unifiedScan);
         expect(rig.app.requests.phase, RequestPhase.idle);
         expect(prepared.acceptsSelectedState, isFalse);
-        prepared.commit();
+        expect(rig.app.unified.operationId, scanId);
+        expect(rig.app.unified.hasOwner, isTrue);
+        final fresh = rig.app.unified.prepareSelection(rig.unified.selected);
+        fresh.commit();
         expect(
           rig.app.stage,
           kind == 'request' ? AppStage.requestReview : AppStage.addressCheck,

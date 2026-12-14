@@ -45,7 +45,12 @@ class NameBoundary(unittest.TestCase):
         for assignment in re.findall(r'_homePresentationName = ([\s\S]*?);',controller):
             self.assertNotIn('accountDisplayName',assignment)
             self.assertNotIn('walletDisplayIdentity',assignment)
-        self.assertIn('_displayIdentity = null;',controller)
+        owner=(ROOT/'app/lib/features/wallet/state/wallet_display_owner.dart').read_text()
+        discard=owner.split('void discardIdentity() {',1)[1].split('\n  }',1)[0]
+        self.assertIn('_displayIdentity = null;',discard)
+        session=controller.split('void onNativeSessionState(SessionState state) {',1)[1].split('\n  }',1)[0]
+        changed_context=session.split('if (previous != null && previous.context != state.context) {',1)[1].split('\n    }',1)[0]
+        self.assertIn('displayOwner.discardIdentity();',changed_context)
         self.assertNotIn("? 'Wallet' : 'Vault $selectedWalletNumber'",controller)
         settings=(ROOT/'app/lib/features/settings/screens/settings_screen.dart').read_text()
         self.assertIn('_networkProfile = controller.accountNames.value.isDefault',settings)

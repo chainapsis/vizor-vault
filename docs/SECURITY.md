@@ -398,17 +398,22 @@ and slot checks, the three-mistake budget across all 24 rounds, completion
 proof, cleanup and lifecycle protection. No correct slot before answering,
 dictionary index, root, native token or read grant reaches Dart.
 
-Keep one route-local disposable choice owner and selected ordinal, clear them
-before advance/cancel/hide, and dispose late replies. On a wrong answer,
-immediately dispose the choices and clear the selected ordinal. Feedback shows
-only the current position and remaining mistakes; it retains no wrong option
-or earlier answer. No history, restoration,
-word-derived identifiers, clipboard or diagnostic words/hashes. Dropping Dart,
-layout, semantics or transport references is not erasure. Android options have
-ordinal-only accessibility; iOS keeps the native word-title label without an
-extra word value/hint/announcement. Feedback adds no option result, selection,
-enabled/disabled or checked semantics. Announce only public remaining tries
-after a wrong answer. Flutter sets no per-node Android data-sensitive flag. On
+Keep one route-local disposable choice owner and selected ordinal. After a
+wrong pick, keep the five options visible through the existing shake/haptic
+feedback and same-position reshuffle; show the remaining attempts, never an
+empty option frame or red/X answer mark. Retain wrong-picked words only in
+Dart for the current position, render them grey and reject their selection.
+Clear those references on position advance, exhausted-quiz restart, cancel,
+hide and dispose; retire the old choice owner when its replacement arrives,
+and dispose late replies. Keep correct-answer feedback unchanged. No history
+beyond that position, restoration, word-derived identifiers, clipboard or
+diagnostic words/hashes. Dropping Dart, layout, semantics or transport
+references is not erasure. Android options have ordinal-only accessibility;
+iOS keeps the native word-title label without an extra word value/hint or
+word announcement. Wrong-picked options append public unavailable state to
+that label, expose disabled state and have no button, tap or keyboard action.
+Feedback adds no selected or checked semantics. Announce only public remaining
+tries after a wrong answer. Flutter sets no per-node Android data-sensitive flag. On
 API 33 and lower that is the same accepted W delta: non-tool services can see
 ordinal-only nodes. On API 34 and higher the decor view's
 `filterTouchesWhenObscured` marks the tree data-sensitive, and non-tool
@@ -1185,9 +1190,13 @@ mid-request. The request still captures the native claim before review and
 rechecks it at approval, before the seed is used and before returning a
 response; these checks refuse with `32` only as defence in depth.
 
-All are limited to Testnet by the Vault's own checks, not upstream's: Rust
-refuses Mainnet at scan, at review and when the seed is used. NU8 has no Mainnet
-activation height yet. A ZIP 374 version 3 PCZT has no network byte, and Regtest
+All PQ/Bonsai flows remain limited to Testnet by the Vault's own checks, not
+upstream's: Rust refuses Mainnet at scan, at review and when the seed is used.
+The [configured per-network NU8 expiry floors](ARCHITECTURE.md#validation-and-signing)
+include a proposed Mainnet height pending
+[zcash/zips#1569](https://github.com/zcash/zips/pull/1569). Scheduling ordinary NU8
+is separate from enabling PQ/Bonsai and does not change these Testnet-only checks.
+A ZIP 374 version 3 PCZT has no network byte, and Regtest
 shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
 its coins are not Testnet coins. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
@@ -1315,7 +1324,7 @@ incoming notes and detecting spends. It never reveals `ask` or independently
 authorizes a spend. The full DFVK was disclosed at pairing, but a Sapling round
 repeats its scoped viewing/proving disclosure on every signing response. The
 existing response warning is "Anyone who scans this can see this vault's Sapling
-activity." ([copy](../app/lib/core/copy/screen_copy.dart#L650),
+activity." ([copy](../app/lib/core/copy/screen_copy.dart#L648),
 [response display](../app/lib/features/signing/screens/shared_request_screen.dart#L1085)).
 Preserve ordinary response ownership and concealment. Scope restriction does not
 make the disclosed key revocable or single-use.

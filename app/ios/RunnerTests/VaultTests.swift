@@ -960,14 +960,14 @@ func testSetupPrivateWork() -> IOSPrivateWorkRegistration {
 
 final class VaultTests: XCTestCase {
   func testApprovalExpiringBeforeProtectedAdmissionDoesNotFaultCustody() {
-    checkApprovalLifetimeBoundary(budgetMs: 1, expected: .expired, faulted: false)
+    checkApprovalActionBoundary(actionRemainingMs: 1, expected: .expired, faulted: false)
   }
 
   func testMalformedSuccessfulApprovalStillFaultsBeforeProtectedRead() {
-    checkApprovalLifetimeBoundary(budgetMs: 0, expected: .storage, faulted: true)
+    checkApprovalActionBoundary(actionRemainingMs: 0, expected: .storage, faulted: true)
   }
 
-  private func checkApprovalLifetimeBoundary(budgetMs: UInt32, expected: IOSVaultFailure, faulted: Bool) {
+  private func checkApprovalActionBoundary(actionRemainingMs: UInt32, expected: IOSVaultFailure, faulted: Bool) {
     onMain {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
       var approvalReturned = false, clockReads = 0
@@ -981,7 +981,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(binding.count, 32)
         var result = VaultRoundLeaseResult()
         result.status = 0
-        result.action_remaining_ms = budgetMs
+        result.action_remaining_ms = actionRemainingMs
         withUnsafeMutableBytes(of: &result.lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x34) }
         approvalReturned = true
         return result

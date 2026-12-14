@@ -69,3 +69,7 @@ impl RoundAdmission {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "branch_admission/tx1_profile_tests.rs"]
+mod tx1_profile_tests;
