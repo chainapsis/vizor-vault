@@ -2,8 +2,12 @@
 """Keep recovery's host commands bound to actual CLI match arms."""
 
 import ast
+import base64
+import json
 from pathlib import Path
 import re
+import runpy
+import tempfile
 import unittest
 
 
@@ -35,6 +39,26 @@ class RecoveryHostCommandTests(unittest.TestCase):
         for command in commands:
             with self.subTest(command=command):
                 self.assertIn(command, implemented)
+
+
+class AccountQrCaptureTests(unittest.TestCase):
+    def test_writes_both_native_primary_account_captures(self):
+        verifier = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))
+        captures = [b"\x89PNG\r\n\x1a\nfirst", b"\x89PNG\r\n\x1a\nsecond"]
+        raw = "\n".join(
+            f"INSTRUMENTATION_STATUS: accountQr{index}Part=0/1:{base64.b64encode(png).decode()}"
+            for index, png in enumerate(captures, 1)
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / "frames.json").write_text(json.dumps({
+                "frames": ["UR:VV-ACCOUNT/1-2/AAAA", "UR:VV-ACCOUNT/2-2/BBBB"],
+            }))
+            (output / "account-export.cbor").write_bytes(
+                (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes())
+            verifier["write_account_qr_captures"](raw, output)
+            for index, png in enumerate(captures):
+                self.assertEqual((output / f"frame-{index:03}.png").read_bytes(), png)
 
 
 if __name__ == "__main__":

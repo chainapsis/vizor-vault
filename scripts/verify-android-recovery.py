@@ -56,6 +56,16 @@ def decode_capture_packets(raw, index, prefix="accountQr"):
     return image
 
 
+def write_account_qr_captures(raw, qr_output):
+    account_cbor = qr_output / "account-export.cbor"
+    account_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
+    if not isinstance(account_frames, list) or len(account_frames) != 1 or \
+            not 1 <= account_cbor.stat().st_size <= 2048:
+        raise RuntimeError("Protected account-context fixture exceeds its source bounds")
+    for index in range(1, len(account_frames) + 1):
+        (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
+
+
 def verify_compiled_account_asset(apk, expected):
     historical = (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes()
     if not 1 <= len(expected) <= 2048 or expected == historical:
@@ -480,13 +490,7 @@ def main():
         qr_output = output / "account-context-qr"
         run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", qr_output], timeout=180)
         account_cbor = qr_output / "account-export.cbor"
-        account_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
-        if not isinstance(account_frames, list) or len(account_frames) != 1 or \
-                not 1 <= account_cbor.stat().st_size <= 2048:
-            raise RuntimeError("Protected account-context fixture exceeds its source bounds")
-        frame_count = len(account_frames)
-        for index in range(1, frame_count + 1):
-            (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
+        write_account_qr_captures(raw, qr_output)
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
         run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
              qr_output / "decoded-frames.json", account_cbor], timeout=180)

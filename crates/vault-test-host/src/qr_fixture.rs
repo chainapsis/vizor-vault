@@ -1515,6 +1515,48 @@ mod tests {
     }
 
     #[test]
+    fn protected_vault_account_fixture_matches_native_primary_cycle() {
+        let directory = tempfile::tempdir().unwrap();
+        write_vault_account_context_fixture(directory.path()).unwrap();
+        let expected = fs::read(directory.path().join("account-export.cbor")).unwrap();
+        let path = directory.path().join("frames.json");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let frames = manifest["frames"].as_array().unwrap();
+        assert_eq!(
+            frames.len(),
+            2,
+            "native account display starts with two primary frames"
+        );
+        let message =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &expected).unwrap();
+        let mut native =
+            UrFragmentEncoder::for_account_multipart(&message, expected.len().div_ceil(2)).unwrap();
+        for frame in frames {
+            assert_eq!(
+                frame.as_str().unwrap(),
+                native.next_fragment().unwrap().to_ascii_uppercase()
+            );
+        }
+        verify_vault_account_context_frames(&path, &expected).unwrap();
+    }
+
+    #[test]
+    fn protected_vault_account_fixture_uses_native_qr_case() {
+        let directory = tempfile::tempdir().unwrap();
+        write_vault_account_context_fixture(directory.path()).unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.path().join("frames.json")).unwrap()).unwrap();
+        for frame in manifest["frames"].as_array().unwrap() {
+            let frame = frame.as_str().unwrap();
+            assert!(
+                frame == frame.to_ascii_uppercase(),
+                "native QR matrices encode uppercase UR text"
+            );
+        }
+    }
+
+    #[test]
     fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");
