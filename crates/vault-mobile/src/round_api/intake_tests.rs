@@ -2954,9 +2954,8 @@ fn assert_decode_boundary_retains_predecessor(
         scan_frame(&staged.scan, &fragment).unwrap();
     }
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
-    // Baseline characterization: the existing entry commits before native
-    // decode. The new prepared entry must keep these exact resources instead.
-    let candidate = reviewed(acknowledge_hidden(&hidden).unwrap());
+    let candidate = prepared_candidate(prepare_hidden(&hidden).unwrap());
+    let review_handle = uncommitted_review_handle();
     let mut violations = Vec::new();
     if payload.upgrade().is_none() {
         violations.push("predecessor response destroyed before decode acceptance");
@@ -2987,10 +2986,10 @@ fn assert_decode_boundary_retains_predecessor(
         Ok(snapshot) if snapshot.metadata() == original_metadata.as_slice() => {}
         _ => violations.push("exact original response cannot redisplay before commit"),
     }
-    let snapshot = review(candidate.review()).unwrap();
+    let snapshot = prepared_review(&candidate.candidate).unwrap();
     let binding = snapshot.review_binding();
     drop(snapshot);
-    if approve(candidate.review(), binding).is_ok() {
+    if review(&review_handle).is_ok() || approve(&review_handle, binding).is_ok() {
         violations.push("approval lease issued before native decode commit");
     }
     assert!(
@@ -3015,15 +3014,45 @@ fn prepared_initial_review_cannot_approve_before_decode_commit() {
     let (_selection, request, scan) = begin_base();
     feed(&scan.scan, &request);
     let hidden = camera_stopped(&scan.scan).unwrap().hidden;
-    let candidate = reviewed(acknowledge_hidden(&hidden).unwrap());
-    let snapshot = review(candidate.review()).unwrap();
+    let candidate = prepared_candidate(prepare_hidden(&hidden).unwrap());
+    let review_handle = uncommitted_review_handle();
+    let snapshot = prepared_review(&candidate.candidate).unwrap();
     let binding = snapshot.review_binding();
     drop(snapshot);
     assert!(
-        approve(candidate.review(), binding).is_err(),
+        review(&review_handle).is_err() && approve(&review_handle, binding).is_err(),
         "approval lease issued before native decode commit"
     );
 }
+
+fn prepared_candidate(outcome: RoundPreparationOutcome) -> RoundPreparedBegin {
+    match outcome {
+        RoundPreparationOutcome::Prepared(value) => value,
+        RoundPreparationOutcome::Replay(_) => panic!("candidate expected"),
+    }
+}
+
+fn uncommitted_review_handle() -> RoundReviewHandle {
+    let session = OWNER.get().unwrap().lock().unwrap();
+    let SessionState::Round(round) = &session.state else {
+        panic!("round owner");
+    };
+    let value = match round.as_ref() {
+        RoundSession::Active(active) => match &active.phase {
+            ActiveRoundPhase::Preparing(value) => value,
+            _ => panic!("preparing owner"),
+        },
+        RoundSession::Staging(stage) => match &stage.phase {
+            RoundStagePhase::Preparing(value) => value,
+            _ => panic!("preparing stage"),
+        },
+        _ => panic!("preparing owner"),
+    };
+    RoundReviewHandle(value.handle.clone())
+}
+
+#[path = "prepared_tests.rs"]
+mod prepared_tests;
 
 pub(crate) fn abi_next_request_successor() -> (
     RoundScanBegin,

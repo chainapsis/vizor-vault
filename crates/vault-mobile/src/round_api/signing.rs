@@ -211,6 +211,8 @@ fn prepare_round(
         };
         let terminal_cancel = lineage.terminal_cancel(fresh_terminal);
         let claim = arm_worker(&mut viewing, Arc::clone(&identity), None)?;
+        viewing.round.commit_receipt = None;
+        viewing.round.abort_receipt = None;
         session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
             lineage,
             phase: ActiveRoundPhase::Preparing(RoundPreparing {
@@ -222,6 +224,7 @@ fn prepare_round(
                 generation,
                 intake_scan: None,
                 intake_progress: RoundScanProgress::default(),
+                candidate: None,
             }),
         })));
         (generation, terminal_cancel, claim, prior)
@@ -671,6 +674,157 @@ pub(super) fn complete_staged_preparation(
         request_retire: RoundRequestRetireToken(request_retire),
         terminal_cancel: RoundTerminalCancelToken(terminal_cancel),
     })
+}
+
+enum DeferredGuard {
+    Initial(ExactPhaseGuard),
+    Staged(Box<ExactStageGuard>),
+}
+
+impl DeferredGuard {
+    fn claim(&self) -> &RoundWorkerClaim {
+        match self {
+            Self::Initial(value) => value.claim(),
+            Self::Staged(value) => value.claim(),
+        }
+    }
+
+    fn disarm(self) -> RoundWorkerClaim {
+        match self {
+            Self::Initial(mut value) => value.disarm(),
+            Self::Staged(value) => value.disarm(),
+        }
+    }
+}
+
+pub(super) fn complete_deferred_preparation(
+    work: PreparationWork,
+    classification: RoundRequestClassification,
+    staged: bool,
+    claim: RoundWorkerClaim,
+) -> Result<RoundPreparedBegin, VaultNativeStatus> {
+    let guard = if staged {
+        DeferredGuard::Staged(Box::new(ExactStageGuard::new(
+            work.intake_scan
+                .clone()
+                .ok_or(VaultNativeStatus::Internal)?,
+            work.handle.clone(),
+            claim,
+        )?))
+    } else {
+        DeferredGuard::Initial(ExactPhaseGuard::new(
+            GuardedPhase::Preparing(work.handle.clone()),
+            claim,
+        ))
+    };
+    let payload_probe = WorkerPayloadProbe::new();
+    let candidate_token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+    let PreparationWork {
+        request,
+        policy,
+        limits,
+        request_identity,
+        handle,
+        request_retire,
+        terminal_cancel,
+        opened_at,
+        generation,
+        prior,
+        intake_scan,
+    } = work;
+    let ReviewedRequest {
+        prepared,
+        review,
+        binding,
+    } = review_request(
+        guard.claim().identity(),
+        request,
+        policy,
+        limits,
+        prior,
+        request_identity,
+    )?;
+    let result = RoundPreparedBegin {
+        candidate: RoundCandidateHandle(candidate_token.clone()),
+        request_retire: RoundRequestRetireToken(request_retire.clone()),
+        terminal_cancel: RoundTerminalCancelToken(terminal_cancel.clone()),
+        binding: binding.review,
+        review_bytes: review.review_json.len(),
+        replacement: classification == RoundRequestClassification::Replacement,
+    };
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
+    {
+        let viewing = viewing_api::healthy_lock()?;
+        let selected = viewing_api::selected_identity(&viewing)
+            .ok_or(VaultNativeStatus::ViewingUnavailable)?;
+        if viewing.generation != generation
+            || !Arc::ptr_eq(&selected, guard.claim().identity())
+            || viewing.round.closing.is_some()
+            || viewing_api::selection_mutation_pending(&viewing)
+        {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        binding.experimental.check()?;
+        let origin =
+            viewing_api::selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| VaultNativeStatus::Internal)?;
+        let SessionState::Round(round) = &mut session.state else {
+            return Err(VaultNativeStatus::ViewingStale);
+        };
+        let (current, predecessor) = match round.as_mut() {
+            RoundSession::Active(active) if !staged && active.is_current(&viewing) => {
+                let ActiveRoundPhase::Preparing(current) = &mut active.phase else {
+                    return Err(VaultNativeStatus::ViewingStale);
+                };
+                (current, None)
+            }
+            RoundSession::Staging(staging) if staged => {
+                prepared::check_predecessor(
+                    &viewing,
+                    staging,
+                    classification,
+                    &terminal_cancel,
+                    request_identity,
+                )?;
+                let anchor = RoundFramePredecessorAnchor::new(&staging.predecessor);
+                let RoundStagePhase::Preparing(current) = &mut staging.phase else {
+                    return Err(VaultNativeStatus::ViewingStale);
+                };
+                (current, Some(anchor))
+            }
+            _ => return Err(VaultNativeStatus::ViewingStale),
+        };
+        if current.handle != handle
+            || current.request != request_identity
+            || current.generation != generation
+            || current.opened_at != opened_at
+            || current.intake_scan != intake_scan
+            || current.request_retire != request_retire
+            || current.terminal_cancel != terminal_cancel
+            || current.candidate.is_some()
+        {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        current.candidate = Some(Box::new(RoundPreparedCandidate {
+            token: candidate_token,
+            prepared,
+            review,
+            binding,
+            classification,
+            identity: selected,
+            origin,
+            predecessor,
+        }));
+    }
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&PREPARE_REPLY_PAUSE);
+    drop(payload_probe);
+    drop(guard.disarm());
+    Ok(result)
 }
 
 pub fn review(handle: &RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNativeStatus> {

@@ -404,7 +404,7 @@ fn scan_begin_admission(
     let request_retire = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let fresh_terminal = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let opened_at = Instant::now();
-    let viewing = viewing_api::healthy_lock()?;
+    let mut viewing = viewing_api::healthy_lock()?;
     if viewing.round.closing.is_some() || viewing_api::selection_mutation_pending(&viewing) {
         return Err(VaultNativeStatus::Pending);
     }
@@ -500,6 +500,10 @@ fn scan_begin_admission(
         },
         reassembler,
     });
+    // A later scan supersedes the earlier handoff association permanently,
+    // including when this new scan subsequently rolls back to its predecessor.
+    viewing.round.commit_receipt = None;
+    viewing.round.abort_receipt = None;
     if has_predecessor {
         let state = std::mem::replace(&mut session.state, SessionState::Idle);
         let SessionState::Round(round) = state else {
@@ -540,6 +544,8 @@ pub(crate) fn adopt_unified_supported_locked(
     let terminal_cancel =
         unified_scan_api::fresh_handle_distinct_from(&[&neutral, &scan, &request_retire])?;
     let unified = unified_scan_api::take_transfer_locked(session, neutral);
+    viewing.round.commit_receipt = None;
+    viewing.round.abort_receipt = None;
     let reassembler = RoundReassembler::new();
     let selection = unified.selection;
     let collecting = RoundIntakePhase::Collecting(RoundIntakeCollecting {
@@ -953,6 +959,27 @@ pub fn camera_stopped(scan: &RoundScanHandle) -> Result<RoundHiddenResult, Vault
 pub fn acknowledge_hidden(
     hidden: &RoundHiddenHandle,
 ) -> Result<RoundHiddenOutcome, VaultNativeStatus> {
+    match acknowledge_hidden_mode(hidden, false)? {
+        HiddenCompletion::Committed(value, replacement) => Ok(if replacement {
+            RoundHiddenOutcome::ReviewedReplacement(value)
+        } else {
+            RoundHiddenOutcome::Reviewed(value)
+        }),
+        HiddenCompletion::Replay(value) => Ok(RoundHiddenOutcome::Replay(value)),
+        HiddenCompletion::Prepared(_) => unreachable!("automatic commit entry"),
+    }
+}
+
+pub(super) enum HiddenCompletion {
+    Committed(RoundBegin, bool),
+    Prepared(RoundPreparedBegin),
+    Replay(RoundReplayResult),
+}
+
+pub(super) fn acknowledge_hidden_mode(
+    hidden: &RoundHiddenHandle,
+    deferred: bool,
+) -> Result<HiddenCompletion, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
@@ -1025,7 +1052,7 @@ pub fn acknowledge_hidden(
                 acknowledgement: predecessor.value.acknowledgement.clone(),
             };
             session.state = SessionState::Round(Box::new(RoundSession::Responded(predecessor)));
-            return Ok(RoundHiddenOutcome::Replay(RoundReplayResult { response }));
+            return Ok(HiddenCompletion::Replay(RoundReplayResult { response }));
         }
         let preparing = RoundPreparing {
             handle: handle.clone(),
@@ -1036,6 +1063,7 @@ pub fn acknowledge_hidden(
             generation: decoded.context.generation,
             intake_scan: Some(hidden.0.clone()),
             intake_progress: decoded.context.progress,
+            candidate: None,
         };
         match predecessor {
             Some(predecessor) => {
@@ -1099,21 +1127,51 @@ pub fn acknowledge_hidden(
         prior,
         intake_scan: Some(hidden.0.clone()),
     };
+    if deferred {
+        return signing::complete_deferred_preparation(preparation, classification, staged, claim)
+            .map(HiddenCompletion::Prepared);
+    }
     let begin = if staged {
         complete_staged_preparation(preparation, classification, claim)?
     } else {
         complete_preparation(preparation, claim)?
     };
-    Ok(
-        if classification == RoundRequestClassification::Replacement {
-            RoundHiddenOutcome::ReviewedReplacement(begin)
-        } else {
-            RoundHiddenOutcome::Reviewed(begin)
-        },
-    )
+    Ok(HiddenCompletion::Committed(
+        begin,
+        classification == RoundRequestClassification::Replacement,
+    ))
 }
 
 pub fn cancel_intake(scan: &RoundScanHandle) -> Result<(), VaultNativeStatus> {
+    let committed_cleanup = {
+        let mut viewing = viewing_api::healthy_lock()?;
+        let mut session = OWNER
+            .get_or_init(|| Mutex::new(SessionOwner::default()))
+            .lock()
+            .map_err(|_| VaultNativeStatus::Internal)?;
+        if prepared::committed_scan_terminal(&viewing, &session, &scan.0).is_some() {
+            let retirement = if viewing.round.closing.is_some() {
+                None
+            } else {
+                retire_for_lifecycle(&mut viewing, &mut session)?
+            };
+            Some(RoundRetirementTransaction::exact(
+                &viewing.round,
+                retirement,
+            )?)
+        } else {
+            None
+        }
+    };
+    if let Some(cleanup) = committed_cleanup {
+        let receipt = cleanup.release();
+        let mut viewing = viewing_api::healthy_lock()?;
+        return if receipt.finish_exact(&mut viewing)? {
+            Ok(())
+        } else {
+            Err(VaultNativeStatus::Pending)
+        };
+    }
     let staged_cleanup = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER

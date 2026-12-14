@@ -160,6 +160,7 @@ impl RoundRuntime {
         if self.worker_faulted() {
             return Err(VaultNativeStatus::Internal);
         }
+        self.retire_prepared_receipt();
         let has_session = matches!(session.state, SessionState::Round(_));
         let has_accepted = self.accepted.is_some();
         if !has_session && !has_accepted {
@@ -197,6 +198,7 @@ impl RoundRuntime {
             return Ok(None);
         }
         RoundRetirement::preflight(self)?;
+        self.retire_prepared_receipt();
         let (request_retire, terminal_cancel, owner) = match &session.state {
             SessionState::Round(round) => (
                 round.request_retire().clone(),
