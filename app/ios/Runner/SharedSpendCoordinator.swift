@@ -718,12 +718,6 @@ final class IOSSigningRoundFrameBuffer {
       switch result.status {
       case 5: return .failure(.expired)
       case 9: return .failure(.storage)
-      case 11: return .failure(.networkMismatch)
-      case 13: return .failure(.resourceLimit)
-      case 20: return .failure(.consensusBranchExpiry)
-      case 21: return .failure(.oneTimeAddressVerificationDisabled)
-      case 22: return .failure(.unsupportedRequest)
-      case 23: return .failure(.unsupportedVersion)
       default: return .failure(IOSVaultFailure.requestRefusal(result.status) ?? .native)
       }
     }
@@ -1222,7 +1216,7 @@ final class IOSSigningRoundCoordinator {
         switch native.status {
         case 5: failure = .expired
         case 9: failure = .storage
-        case 11: failure = .networkMismatch
+        case 11: failure = .rustStatus(native.status)
         case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30, 31, 32:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
@@ -1232,7 +1226,7 @@ final class IOSSigningRoundCoordinator {
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
             Self.zero(native.response.display) && Self.zero(native.response.acknowledgement)
-          failure = canonical ? .oneTimeAddressVerificationDisabled : .native
+          failure = canonical ? .rustStatus(native.status) : .native
         default: failure = .native
         }
         if failure == .storage {
@@ -1721,7 +1715,7 @@ final class IOSSigningRoundCoordinator {
   private func terminateCurrent(_ failure: IOSVaultFailure) {
     guard let current = operation else { return }
     if failure != .cancelled {
-      event(envelope(current, phase: "error", result: ["code": errorCode(failure)]))
+      event(envelope(current, phase: "error", result: errorResult(failure)))
     }
     _ = terminateNow(current)
   }
@@ -1742,7 +1736,7 @@ final class IOSSigningRoundCoordinator {
     guard stage.phase != .cancelling else { return true }
     endKeepAwake(current.id)
     if failure != .cancelled {
-      event(envelope(current, phase: "error", result: ["code": errorCode(failure)]))
+      event(envelope(current, phase: "error", result: errorResult(failure)))
     }
     clearCamera(stage.alias)
     stage.phase = .cancelling
@@ -1859,6 +1853,10 @@ final class IOSSigningRoundCoordinator {
     case .pqTransparentNotOwned: return "pq_transparent_not_owned"
     default: return "native"
     }
+  }
+  private func errorResult(_ failure: IOSVaultFailure) -> [String: Any] {
+    if failure.nativeStatus != nil { return failure.signingErrorResult }
+    return ["code": errorCode(failure)]
   }
   private static func nonzero(_ token: VaultNativeToken) -> Bool {
     withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }

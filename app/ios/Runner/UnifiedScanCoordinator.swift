@@ -952,6 +952,11 @@ final class IOSUnifiedScanCoordinator {
         _ = mailbox.publishFailure(code: "native"); return
       }
     case "error":
+      if Set(result.keys) == ["nativeStatus"],
+         let status = Self.strictUInt32(result["nativeStatus"]), status != 0 {
+        _ = mailbox.publishFailure(code: "native", nativeStatus: status)
+        return
+      }
       let stable = ["inactive", "busy", "cancelled", "expired", "denied", "unavailable",
                     "camera_permission", "network_mismatch", "resource_limit", "storage", "native",
                     "one_time_address_verification_disabled", "pq_transparent_signing_disabled"]
@@ -1152,13 +1157,13 @@ final class IOSUnifiedScanCoordinator {
       if case .failure = capture { self.hasCleanupFault = true; current.storageOwner.block() }
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : capture
       if failure != .cancelled {
-        let code: String
+        let result: [String: Any]
         if let terminalCode {
-          code = self.hasCleanupFault ? Self.errorCode(.storage) : terminalCode
+          result = ["code": self.hasCleanupFault ? Self.errorCode(.storage) : terminalCode]
         } else {
-          code = Self.errorCode(failure)
+          result = failure.signingErrorResult
         }
-        self.event(self.envelope(current, phase: "error", result: ["code": code]))
+        self.event(self.envelope(current, phase: "error", result: result))
       }
       self.finishCleanup(current)
     }
@@ -1178,7 +1183,7 @@ final class IOSUnifiedScanCoordinator {
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : capture
       if failure != .cancelled {
         self.event(self.envelope(
-          current, phase: "error", result: ["code": Self.errorCode(failure)]))
+          current, phase: "error", result: failure.signingErrorResult))
       }
       self.finishCleanup(current)
     }
@@ -1342,17 +1347,6 @@ final class IOSUnifiedScanCoordinator {
     case 5: return .expired
     case 7, 14, 15: return .unavailable
     case 9: return .storage
-    case 11: return .networkMismatch
-    case 13: return .resourceLimit
-    case 19: return .unsupportedAddress
-    case 27: return .externalSaplingRecipient
-    case 28: return .orchardInflow
-    case 29: return .saplingNewFunds
-    case 20: return .consensusBranchExpiry
-    case 31: return .expiryOutOfRange
-    case 21: return .oneTimeAddressVerificationDisabled
-    case 22: return .unsupportedRequest
-    case 23: return .unsupportedVersion
     default: return IOSVaultFailure.requestRefusal(status) ?? .native
     }
   }

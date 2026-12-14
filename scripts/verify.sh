@@ -51,6 +51,8 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test-account-export-evidence.py
   python3 scripts/test-check-native-status-table.py
   python3 scripts/check-native-status-table.py
+  python3 scripts/test-generate-native-status.py
+  python3 scripts/generate-native-status.py --check
   python3 scripts/test-check-native-refusal-names.py
   python3 scripts/check-native-refusal-names.py
   python3 scripts/check-third-party-patches.py

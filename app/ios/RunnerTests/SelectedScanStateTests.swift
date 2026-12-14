@@ -171,6 +171,23 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertFalse(state.contractFault)
   }
 
+  func testNumericFailureRetainsTheFirstTerminalCauseAndRevision() {
+    let state = mailbox()
+    XCTAssertTrue(state.publishFailure(code: "native", nativeStatus: 21))
+    let revision = state.revision
+    XCTAssertTrue(state.publishFailure(code: "native", nativeStatus: 21))
+    XCTAssertEqual(state.revision, revision)
+    XCTAssertFalse(state.publishFailure(code: "native", nativeStatus: 32))
+    XCTAssertTrue(state.contractFault)
+    let snapshot = state.read(command("readSelectedScanState"))!
+    XCTAssertEqual(Set(snapshot.keys), ["version", "id", "handle", "status", "revision", "phase", "consumed", "nativeStatus"])
+    XCTAssertEqual(snapshot["nativeStatus"] as? UInt32, 21)
+    XCTAssertNil(snapshot["code"])
+    _ = state.consume(command("consumeSelectedScanState", revision: revision))
+    XCTAssertEqual(state.read(command("readSelectedScanState"))?["nativeStatus"] as? UInt32, 21)
+    XCTAssertEqual(state.revision, revision)
+  }
+
 
 
   func testRetiredMailboxRejectsLateProgress() {
