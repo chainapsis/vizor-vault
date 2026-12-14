@@ -26,8 +26,6 @@ use crate::{
     validate_action_signatures,
 };
 
-const ROUND_REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/unified-spend-round/request/v2\0";
-
 #[cfg(test)]
 #[path = "qr_boundary_vectors.rs"]
 mod qr_boundary_vectors;
@@ -883,7 +881,7 @@ fn compute_round_digest(parts: RequestParts<'_>) -> Result<SigningRoundDigest, E
         .finish()
         .map_err(|_| Error::CborEncode)?;
     let mut hash = Sha256::new();
-    hash.update(ROUND_REQUEST_DOMAIN);
+    hash.update(crate::hash_domains::ROUND_REQUEST);
     hash.update(&bytes);
     Ok(SigningRoundDigest(hash.finalize().into()))
 }

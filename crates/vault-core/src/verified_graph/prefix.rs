@@ -28,7 +28,6 @@ use super::{
     RetainedTransparentOutput, check_verified_round, pool_id,
 };
 
-const PREFIX_DOMAIN: &[u8] = b"zcash-offline-signer/unified-spend-prefix/v1\0";
 #[cfg(test)]
 const MEASUREMENT_ENCODING_BOUND: usize = 8 * 1024 * 1024;
 
@@ -156,7 +155,7 @@ pub(crate) fn compute_prefix_round(
     encode_prefix(&mut Encoder::new(&mut writer), &prefix)?;
     prefix.canonical_cbor = writer.finish()?;
     let mut hash = Sha256::new();
-    hash.update(PREFIX_DOMAIN);
+    hash.update(vault_protocol::hash_domains::SPEND_PREFIX);
     hash.update(&prefix.canonical_cbor);
     prefix.digest = hash.finalize().into();
     Ok(prefix)
@@ -720,7 +719,7 @@ fn retained_payload(prefix: &ComputedNativePrefix) -> Result<PrefixResourceUsage
     )?;
     Ok(PrefixResourceUsage {
         canonical_cbor_bytes: prefix.canonical_cbor.len(),
-        digest_input_bytes: PREFIX_DOMAIN
+        digest_input_bytes: vault_protocol::hash_domains::SPEND_PREFIX
             .len()
             .checked_add(prefix.canonical_cbor.len())
             .ok_or(PrefixError::GrowthOverflow)?,
@@ -1533,7 +1532,7 @@ mod tests {
 
     fn digest(canonical: &[u8]) -> [u8; 32] {
         let mut hash = Sha256::new();
-        hash.update(PREFIX_DOMAIN);
+        hash.update(vault_protocol::hash_domains::SPEND_PREFIX);
         hash.update(canonical);
         hash.finalize().into()
     }

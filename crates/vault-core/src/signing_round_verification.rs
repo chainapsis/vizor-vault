@@ -919,7 +919,7 @@ pub(crate) fn compute_candidate_review(
                     .ok_or(SigningRoundPrepareError::Arithmetic)?;
             }
             let mut hash = Sha256::new();
-            hash.update(b"zcash-offline-signer/native-voting-round-review/v1\0");
+            hash.update(vault_protocol::hash_domains::VOTING_ROUND_REVIEW);
             hash.update(request.operation_id().as_bytes());
             hash.update(request.round_digest().as_bytes());
             hash.update(candidate.digest());
@@ -1150,7 +1150,7 @@ pub(crate) fn aggregate_review(
         return Err(SigningRoundPrepareError::ResourceLimit);
     }
     let mut hash = Sha256::new();
-    hash.update(b"zcash-offline-signer/native-signing-round-review/v1\0");
+    hash.update(vault_protocol::hash_domains::SIGNING_ROUND_REVIEW);
     hash.update(request.operation_id().as_bytes());
     hash.update([request.network() as u8]);
     hash.update(request.account_commitment().as_bytes());
