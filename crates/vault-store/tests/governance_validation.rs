@@ -750,6 +750,17 @@ fn synthetic_branch_edits_cannot_replace_the_sdk_tx1_signature_profile() {
         ] {
             let raw = changed_branch_pczt(original.pczt(), raw_branch);
             let edited = request(&account, raw);
+            assert!(
+                matches!(
+                    validate_delegation(
+                        &account,
+                        SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu6_3),
+                        &edited
+                    ),
+                    Err(GovernanceValidationError::Snapshot)
+                ),
+                "{network:?} header {raw_branch:#x} must be refused with the fixed TX1 policy"
+            );
             let branch = SupportedConsensusBranch::try_from(raw_branch)
                 .unwrap_or(SupportedConsensusBranch::Nu6_3);
             assert!(matches!(
@@ -814,6 +825,17 @@ fn governance_fixed_tx1_profile_is_independent_of_nu8_snapshot_schedules() {
             let edited = request(
                 &account,
                 changed_branch_pczt(original.pczt(), u32::from(BranchId::Nu8)),
+            );
+            assert!(
+                matches!(
+                    validate_delegation(
+                        &account,
+                        SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu6_3),
+                        &edited
+                    ),
+                    Err(GovernanceValidationError::Snapshot)
+                ),
+                "{network:?} snapshot {height} NU8 header must be refused with the fixed TX1 policy"
             );
             assert!(matches!(
                 validate_delegation(

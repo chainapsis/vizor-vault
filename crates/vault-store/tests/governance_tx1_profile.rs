@@ -96,6 +96,13 @@ fn tx1_rejects_wrong_profile_branch_version_group_and_exact_policy() {
                 "consensus_branch_id",
                 u32::from(zcash_protocol::consensus::BranchId::from(branch)),
             );
+            assert!(
+                matches!(
+                    validate_delegation(&account, policy(), &request),
+                    Err(GovernanceValidationError::Snapshot)
+                ),
+                "Mainnet snapshot {height} {branch:?} header admitted with the fixed TX1 policy"
+            );
             let exact = SpendPolicy::provisional_exact(NetworkId::Mainnet, branch);
             match validate_delegation(&account, exact, &request) {
                 Err(GovernanceValidationError::Snapshot) => {}
