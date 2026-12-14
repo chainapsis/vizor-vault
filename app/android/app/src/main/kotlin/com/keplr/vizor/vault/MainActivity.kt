@@ -438,7 +438,9 @@ open class MainActivity : FlutterActivity() {
     private fun lockWalletForLifecycle() {
         requestKeepAwake.revokeAll()
         qrPresentation.revokeAll()
-        if (sessionSelection.requiresExplicitLockRetry()) return
+        // Native completion may precede its main-thread terminal callback.
+        // Join that still-owned task instead of claiming a second Lock in the gap.
+        if (sessionSelection.requiresExplicitLockRetry() || sessionLockTask != null) return
         val lease = try { sessionSelection.begin() } catch (_: Exception) {
             runOnUiThread(::showWalletLockFailureGuidance); return
         } ?: return
