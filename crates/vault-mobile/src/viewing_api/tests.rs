@@ -577,7 +577,7 @@ fn bare_hidden_identity_cannot_disclose_without_a_selected_slot() {
     // SAFETY: The public intent remains readable for this call.
     let begun = unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
     assert_eq!(begun.status, VaultNativeStatus::Ok);
-    crate::export_api::authorize_account_for_test(begun.lease);
+    crate::export_api::authorize_account_for_test(&begun.lease);
     let result = crate::vault_custody_export_finish(begun.lease);
     assert_eq!(result.status, VaultNativeStatus::ViewingUnavailable);
     assert_eq!(result.response.len, 0);

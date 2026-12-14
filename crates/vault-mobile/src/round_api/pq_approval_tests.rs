@@ -42,11 +42,11 @@ fn pq_approval_rollback_keeps_the_review_and_rejects_old_authority() {
         let first = reviewed.approve().unwrap();
         let foreign = VaultNativeToken { bytes: [7; 32] }; // RED: foreign rollback
         assert_eq!(
-            crate::vault_round_rollback(foreign),
+            crate::vault_round_rollback(foreign).status,
             VaultNativeStatus::InvalidLease
         );
         assert_eq!(
-            crate::vault_round_rollback(first.clone()),
+            crate::vault_round_rollback(first.clone()).status,
             VaultNativeStatus::Ok
         );
         assert!(Arc::ptr_eq(&frozen, &review_arc()));
