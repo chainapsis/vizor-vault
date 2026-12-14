@@ -1,0 +1,64 @@
+package com.keplr.vizor.vault
+
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.StandardMethodCodec
+import java.lang.reflect.Proxy
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [WorkFlutterActivity::class,
+    WorkFlutterEngine::class, WorkDartExecutor::class, WorkActivity::class,
+    WorkNativeBridge::class, WorkLogObserver::class])
+class AndroidAutoLockFenceRoutingTest {
+    @Test fun aRefusedActivityLockDoesNotAcquireTheRunningLifecycleRequestsRetryPolicy() {
+        WorkNativeBridge.__staticInitializer__()
+        WorkDartExecutor.messenger = WorkMessenger()
+        val activity = testMainActivityController().get()
+        val driver = TestSessionDriver()
+        activity.sessionSelection = driver.selection()
+        TestActivityPrivateWork(activity)
+        val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+            check(method.name == "sessionTransition")
+            driver.call(arguments!![0] as Int, arguments[1] as Long, arguments[2] as Long)
+        } as VaultNativeSessions
+        val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
+            RoundScheduler(), sessions, { error("No new custody") }, {})
+        ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(vault))
+        activity.setContentView(android.widget.FrameLayout(activity))
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+        shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+        activity.configureFlutterEngine(uninitialized(FlutterEngine::class.java))
+        val lifecycle = checkNotNull(activity.sessionSelection.begin())
+        assertFalse(activity.sessionSelection.requiresExplicitLockRetry())
+        val unregistered = AndroidVaultStorageGate.process.reserveOwner()
+        try {
+            val codec = StandardMethodCodec.INSTANCE
+            val replies = mutableListOf<Any?>()
+            WorkDartExecutor.messenger.handlers.getValue("com.keplr.vizor.vault/native").onMessage(
+                codec.encodeMethodCall(MethodCall("lockVaultWallet", mapOf("version" to 1))).apply { flip() },
+            ) { encoded ->
+                val packet = checkNotNull(encoded).duplicate().apply { flip() }
+                replies += try { codec.decodeEnvelope(packet) }
+                    catch (error: io.flutter.plugin.common.FlutterException) { error.code }
+            }
+            assertEquals(listOf("vault_busy"), replies)
+            assertTrue(activity.sessionSelection.isDraining())
+            assertFalse("A Lock refused before admission must not take over a lifecycle request's retry policy",
+                activity.sessionSelection.requiresExplicitLockRetry())
+        } finally {
+            unregistered.close()
+            activity.sessionSelection.abandon(lifecycle)
+            MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+                .apply { isAccessible = true }.invoke(activity)
+        }
+    }
+}
