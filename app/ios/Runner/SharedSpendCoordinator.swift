@@ -467,9 +467,10 @@ final class IOSSigningRoundReview {
     let memberFields: Set<String> = purpose == "payment"
       ? ["global_ordinal", "change_index_unusual", "review"]
       : ["global_ordinal", "review"]
-    guard let members = content["members"] as? [[String: Any]], members.count == end - first,
-          members.enumerated().allSatisfy({ index, member in
-            Set(member.keys) == memberFields && integer(member["global_ordinal"]) == first + index &&
+    guard let members = content["members"] as? [[String: Any]],
+          members.count <= IOSSigningRoundLimits.maximumMembers,
+          members.allSatisfy({ member in
+            Set(member.keys) == memberFields && uint(member["global_ordinal"], maximum: 0xffff_ffff) != nil &&
               member["review"] is [String: Any] &&
               (purpose != "payment" || boolean(member["change_index_unusual"]) != nil)
           }) else { return false }
