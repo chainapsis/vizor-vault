@@ -1754,6 +1754,49 @@ final class VaultTests: XCTestCase {
   #endif
 
   override func tearDown() {
+    if let allowed = paymentResetAllowed {
+      // Only the isolated payment case installs this guard. A failed prerequisite
+      // must not fall through to another process-wide reset.
+      defer { super.tearDown() }
+      guard allowed() else {
+        XCTFail("Isolate this process after an uncertain network transition")
+        return
+      }
+      func drained() -> Bool { onMainValue { NativeBridgeTestMessenger.backgroundWorkersDrained } }
+      if !drained() {
+        let predicate = NSPredicate { _, _ in drained() }
+        let completion = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        guard XCTWaiter.wait(for: [completion], timeout: 8) == .completed else {
+          XCTFail("Payment teardown drain did not complete")
+          return
+        }
+      }
+      guard allowed(), drained(), vault_viewing_invalidate() == 0 else {
+        XCTFail("Payment teardown stopped before owner reset")
+        return
+      }
+      guard allowed(), drained(), IOSNativeOwner.reset() else {
+        XCTFail("Payment teardown stopped before session reset")
+        return
+      }
+      #if targetEnvironment(simulator) && DEBUG
+      guard allowed(), drained(), vault_test_reset_session_state() == 0 else {
+        XCTFail("Payment teardown could not reset session state")
+        return
+      }
+      #endif
+      guard allowed(), drained() else { XCTFail("Payment teardown lost isolation"); return }
+      let active = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
+      guard active.status == 0, active.lock == 0, active.background == 0, allowed(), drained() else {
+        XCTFail("Payment teardown could not restore foreground state")
+        return
+      }
+      guard nativeJSON(["op": "reset"])["ok"] as? Bool == true else {
+        XCTFail("Payment teardown final reset failed")
+        return
+      }
+      return
+    }
     // A fixture's queued background Lock must not race the next test's Rust reset.
     if !onMainValue({ NativeBridgeTestMessenger.backgroundWorkersDrained }) {
       let drained = expectation(for: NSPredicate { _, _ in
@@ -8150,6 +8193,155 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keys.readPolicies.count, reads)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
+  // A failed or unfinished network transition must never race the shared native resets.
+  private var paymentResetAllowed: (() -> Bool)?
+
+  private final class PaymentTransition {
+    private let lock = NSLock()
+    private var open = true
+    private var confirmed = false
+    private var count = 0
+    private var outcome: Result<Void, IOSVaultFailure>?
+
+    var current: Bool {
+      lock.lock(); defer { lock.unlock() }
+      return open && count == 0
+    }
+
+    func record(_ result: Result<Void, IOSVaultFailure>) -> Bool {
+      lock.lock(); defer { lock.unlock() }
+      count += 1
+      guard open, count == 1 else { return false }
+      outcome = result
+      return true
+    }
+
+    func finish(_ wait: XCTWaiter.Result) -> Bool {
+      lock.lock(); defer { lock.unlock() }
+      guard open else { return false }
+      open = false
+      guard wait == .completed, count == 1, case .success? = outcome else { return false }
+      confirmed = true
+      return true
+    }
+
+    var settled: Bool {
+      lock.lock(); defer { lock.unlock() }
+      return confirmed && count == 1
+    }
+  }
+
+  func testIndependentNativePaymentsOnSelectedTestnet() throws {
+    typealias Failure = NativePaymentFixtures.Failure
+    paymentResetAllowed = { false }
+    #if !targetEnvironment(simulator) || !DEBUG || VAULT_APP_E2E
+    throw Failure.network
+    #else
+    guard testRun?.failureCount == 0, IOSVaultNetwork.selected == .mainnet else { throw Failure.network }
+
+    func accepted(_ completed: Bool, selected: IOSVaultNetwork, target: IOSVaultNetwork,
+                  ready: Bool) -> Bool {
+      completed && selected == target && ready
+    }
+
+    func dispatchWithSession<Session>(_ session: Session?, _ dispatch: (Session) -> Void) -> Bool {
+      guard let session else { return false }
+      dispatch(session)
+      return true
+    }
+
+    // Exercise the decision without changing the native selection.
+    var dispatched = false
+    let unavailable: IOSWalletSelectionSession? = nil
+    guard !dispatchWithSession(unavailable, { _ in dispatched = true }), !dispatched else {
+      throw Failure.control
+    }
+    for wait in [XCTWaiter.Result.timedOut, .interrupted] {
+      let attempt = PaymentTransition()
+      guard attempt.record(.success(())), !attempt.finish(wait), !attempt.settled,
+            !attempt.current else { throw Failure.control }
+    }
+    let timedOut = PaymentTransition()
+    let failed = PaymentTransition()
+    let repeated = PaymentTransition()
+    guard !timedOut.finish(.timedOut), !timedOut.record(.success(())), !timedOut.settled,
+          failed.record(.failure(.cancelled)), !failed.finish(.completed),
+          repeated.record(.success(())), !repeated.record(.success(())), !repeated.finish(.completed),
+          !accepted(false, selected: .testnet, target: .testnet, ready: true),
+          !accepted(true, selected: .mainnet, target: .testnet, ready: true),
+          !accepted(true, selected: .testnet, target: .testnet, ready: false)
+    else { throw Failure.control }
+
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
+
+    func idle() -> Bool {
+      onMainValue {
+        !coordinator.isBusy && !coordinator.hasCleanupFault &&
+          NativeBridgeTestMessenger.backgroundWorkersDrained
+      }
+    }
+
+    func ready(_ network: IOSVaultNetwork) -> Bool {
+      idle() && sessions.viewingStatus() == 0 && IOSVaultNetwork.selected == network
+    }
+
+    let entry = PaymentTransition()
+    let restoration = PaymentTransition()
+    func transition(_ attempt: PaymentTransition, from source: IOSVaultNetwork,
+                    to target: IOSVaultNetwork, prior: PaymentTransition? = nil) throws {
+      guard prior?.settled != false, ready(source) else { throw Failure.network }
+      let done = XCTestExpectation(description: "selected network transition")
+      let started = dispatchWithSession(try? store.selectionSession()) { session in
+        onMain {
+          coordinator.switchNetwork(target, expectedSelectionSession: session,
+            current: { attempt.current && prior?.settled != false }) { result in
+              guard attempt.record(result) else {
+                XCTFail("Unexpected network transition completion")
+                return
+              }
+              done.fulfill()
+            }
+        }
+      }
+      guard started else { throw Failure.network }
+      let wait = XCTWaiter.wait(for: [done], timeout: 8)
+      let completed = attempt.finish(wait)
+      guard completed, prior?.settled != false, attempt.settled,
+            accepted(completed, selected: IOSVaultNetwork.selected, target: target,
+                     ready: idle() && sessions.viewingStatus() == 0)
+      else { throw Failure.network }
+    }
+
+    var entered = false
+    defer {
+      if entered {
+        do {
+          try transition(restoration, from: .testnet, to: .mainnet, prior: entry)
+          guard entry.settled, restoration.settled, ready(.mainnet),
+                IOSWalletNative.lock() == IOSWalletOutcome.ok.rawValue,
+                entry.settled, restoration.settled, idle(), IOSVaultNetwork.selected == .mainnet
+          else { throw Failure.network }
+          try FileManager.default.removeItem(at: directory)
+          paymentResetAllowed = {
+            entry.settled && restoration.settled && IOSVaultNetwork.selected == .mainnet
+          }
+        } catch {
+          XCTFail("Mainnet restoration or isolated wallet cleanup failed")
+        }
+      }
+    }
+    guard testRun?.failureCount == 0 else { throw Failure.network }
+    try transition(entry, from: .mainnet, to: .testnet)
+    entered = true
+    // The reader records a path and stage before this scope restores Mainnet.
+    try NativePaymentFixtures.checkPayments(on: .testnet) {
+      entry.settled && ready(.testnet)
+    }
+    #endif
   }
 
   func testActualQuantumSafeAddressShowsPreparedKeyZeroOnBothNetworks() throws {

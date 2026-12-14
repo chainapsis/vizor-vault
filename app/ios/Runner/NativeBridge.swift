@@ -1116,10 +1116,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       unifiedCleanupFault: unifiedScans.hasCleanupFault)
   }
 
-  func appE2ERetainsSigningRoundResponse(nativeOperationId: String, roundIndex: Int) -> Bool {
+  func appE2ERetainsSigningRoundResponse(nativeOperationId: String) -> Bool {
     precondition(Thread.isMainThread)
     return signingRounds.e2eRetainsResponse(
-      nativeOperationId: nativeOperationId, roundIndex: roundIndex)
+      nativeOperationId: nativeOperationId)
   }
 
   #endif
@@ -2667,7 +2667,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if admission.purpose == .requestReview, cameraAdmissions.isActive(admission),
        lifecycleGate.ticketIfActive() != nil, signingRounds.ownsHandle(admission.handle),
        let id = signingRounds.id(for: admission.handle) {
-      _ = signingRounds.cancelScan(id: id, handle: admission.handle)
+      signingRounds.cancelHandle(id: id, handle: admission.handle)
       return true
     }
     return false
@@ -2683,7 +2683,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       unifiedScans.cancelHandle(admission.handle)
     } else if signingRounds.ownsHandle(admission.handle) {
       if let id = signingRounds.id(for: admission.handle) {
-        _ = signingRounds.cancelScan(id: id, handle: admission.handle)
+        signingRounds.cancelHandle(id: id, handle: admission.handle)
       }
     } else if addressScans.ownsHandle(admission.handle) { addressScans.cancelHandle(admission.handle) }
   }
@@ -2705,7 +2705,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           cameraAdmissions.isActive(admission),
           unifiedScans.ownsSelectedCapture(handle: admission.handle),
           let id = signingRounds.id(for: admission.handle) else { return false }
-    _ = signingRounds.cancelScan(id: id, handle: admission.handle)
+    signingRounds.cancelHandle(id: id, handle: admission.handle)
     return true
   }
 
@@ -4212,19 +4212,19 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.sharedSpendError(id: id, failure: failure))
       case .success(let accepted):
         guard rustAdmission.transition({ cameraAdmissions.beginScan(accepted.handle, purpose: .requestReview) }) else {
-          _ = signingRounds.cancelScan(id: id, handle: accepted.handle)
+          signingRounds.cancelHandle(id: id, handle: accepted.handle)
           result(Self.sharedSpendError(id: id, code: "busy")); return
         }
         guard signingRounds.activateKeepAwake(
           id: id, begin: { self.requestKeepAwake.begin(id: $0) }
         ) else {
-          _ = signingRounds.cancelScan(id: id, handle: accepted.handle)
+          signingRounds.cancelHandle(id: id, handle: accepted.handle)
           result(Self.sharedSpendError(id: id, code: "busy")); return
         }
         result([
           "version": 1, "id": id, "handle": accepted.handle,
           "phase": "scanning",
-          "stagedFinalCandidate": accepted.stagedFinalCandidate,
+          "replacementCandidate": accepted.replacementCandidate,
           "signingRound": true,
         ])
       }
@@ -4296,21 +4296,32 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard let request = IOSSigningRoundRequest.cancelScan(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid signing cancellation.")); return
       }
-      let currentScan = signingRounds.id(for: request.handle) == request.id
+      let currentScan = signingRounds.ownsScanCancellation(id: request.id, handle: request.handle)
       let ownsPresentation = scanPreviewPresentation.ownsRequestAssociation(
         id: request.id, selectedHandle: request.handle)
-      let ownsUnifiedCapture = unifiedScans.ownsSelectedCapture(handle: request.handle)
+      let ownsUnifiedCapture = unifiedScans.ownsSelectedCapture(handle: request.handle) &&
+        unifiedScans.hasSelectedCleanup(.request, id: request.id)
       signingRounds.cancelScan(id: request.id, handle: request.handle) { cancelled in
         switch cancelled {
         case .success(let value):
+          let deliver = {
+            guard !self.storageGate.hasCleanupFault else {
+              result(Self.sharedSpendError(id: request.id, failure: .storage)); return
+            }
+            switch self.signingRounds.reconcileScanCancellation(
+              id: request.id, handle: request.handle, value: value) {
+            case .success(let settled): result(settled)
+            case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
+            }
+          }
           if ownsUnifiedCapture {
             self.completeUnifiedSelectedCleanup(.request, id: request.id) { closed in
-              if closed { result(value) }
+              if closed { deliver() }
               else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
             }
           } else if currentScan || ownsPresentation {
-            self.scanPreviewPresentation.clearAndDrain(id: request.id, handle: request.handle) { result(value) }
-          } else { result(value) }
+            self.scanPreviewPresentation.clearAndDrain(id: request.id, handle: request.handle, completion: deliver)
+          } else { deliver() }
         case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
         }
       }

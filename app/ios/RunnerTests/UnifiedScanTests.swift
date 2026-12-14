@@ -480,7 +480,7 @@ final class UnifiedScanTests: XCTestCase {
       rig.roundNative = roundScan(unique: 1, expected: 3)
       rig.roundSelected = (session: [
         "version": 1, "id": id, "handle": selected, "phase": "scanning",
-        "stagedFinalCandidate": false, "signingRound": true,
+        "replacementCandidate": false, "signingRound": true,
       ], requestState: "scanning")
       let started = try rig.coordinator.start(id: id, purpose: .any).get()
       let admission = rig.installCapture(started)
@@ -536,7 +536,7 @@ final class UnifiedScanTests: XCTestCase {
     rig.roundNative = roundScan(unique: 1, expected: 3)
     rig.roundSelected = (session: [
       "version": 1, "id": id, "handle": selected, "phase": "scanning",
-      "stagedFinalCandidate": false, "signingRound": true,
+      "replacementCandidate": false, "signingRound": true,
     ], requestState: "scanning")
     let started = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = started["handle"] as! String
@@ -575,7 +575,7 @@ final class UnifiedScanTests: XCTestCase {
     rig.roundNative = roundScan(unique: 1, expected: 3)
     rig.roundSelected = (session: [
       "version": 1, "id": id, "handle": selected, "phase": "scanning",
-      "stagedFinalCandidate": false, "signingRound": true,
+      "replacementCandidate": false, "signingRound": true,
     ], requestState: "scanning")
     let started = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = started["handle"] as! String
@@ -650,7 +650,7 @@ final class UnifiedScanTests: XCTestCase {
     rig.roundNative = roundScan(unique: 1, expected: 3)
     rig.roundSelected = (session: [
       "version": 1, "id": id, "handle": selected, "phase": "scanning",
-      "stagedFinalCandidate": false, "signingRound": true,
+      "replacementCandidate": false, "signingRound": true,
     ], requestState: "scanning")
     let started = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = started["handle"] as! String
@@ -698,7 +698,7 @@ final class UnifiedScanTests: XCTestCase {
     rig.roundNative = roundScan(unique: 1, expected: 3)
     rig.roundSelected = (session: [
       "version": 1, "id": id, "handle": selected, "phase": "scanning",
-      "stagedFinalCandidate": false, "signingRound": true,
+      "replacementCandidate": false, "signingRound": true,
     ], requestState: "scanning")
     let started = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = started["handle"] as! String
