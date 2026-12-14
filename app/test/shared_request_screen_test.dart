@@ -3779,14 +3779,19 @@ void main() {
       File('../fixtures/app/output-roles/self-mainnet.native-review.json')
           .readAsStringSync(),
     ) as Map<String, dynamic>;
+    // Public member facts for a synthetic current presentation DTO only.
+    // The historical envelope remains unchanged and is not parsed as a round.
+    final member =
+        source['content']['members'][0]['review'] as Map<String, dynamic>;
+    final originalSource = jsonEncode(source);
+    expect(source['schema_version'], 2);
+    expect(member['schema_version'], 3);
+    expect(member['opaque_zero_outputs'], isEmpty);
+    addTearDown(() => expect(jsonEncode(source), originalSource));
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
       canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...source,
-        'operation_id': id,
-        'review_binding': sharedSpendFixtureHandle,
-      },
+      roundReviewBuilder: (id) => signingRoundReviewFixture(id, member),
     )..installChannel();
     final controller = SharedRequestController(
       service,
