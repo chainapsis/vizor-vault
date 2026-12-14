@@ -455,10 +455,9 @@ fn ordinary_review_rejects_foreign_owner_context_and_binding_without_consumption
 fn self_only_sapling_round_projects_strict_native_review_before_approval() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_one_time_testnet_selection();
-    let request = SigningRoundRequest::decode(include_bytes!(
+    let request = vault_test_host::round_fixture::retained_public_request(include_bytes!(
         "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
-    ))
-    .unwrap();
+    ));
     let begun = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
@@ -479,7 +478,7 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
             .iter()
             .all(|s| s["pool"] == "sapling")
     );
-    assert_eq!(value["projected_response_geometry"]["canonical_bytes"], 494);
+    assert_eq!(value["projected_response_geometry"]["canonical_bytes"], 422);
     assert_eq!(value["projected_response_geometry"]["fragment_count"], 1);
     assert!(!value.to_string().contains("sapling_proof_keys"));
     if let Some(path) = std::env::var_os("VAULT_SAPLING_NATIVE_REVIEW_EXPORT_PATH") {
@@ -493,10 +492,9 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
 fn sapling_consolidation_projects_owned_nonzero_outputs() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_one_time_testnet_selection();
-    let request = SigningRoundRequest::decode(include_bytes!(
+    let request = vault_test_host::round_fixture::retained_public_request(include_bytes!(
         "../../../../fixtures/sapling-self-only/sapling/round-request.cbor"
-    ))
-    .unwrap();
+    ));
     let begun = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
@@ -558,7 +556,7 @@ fn sapling_payments_project_native_destination_and_debit() {
             .as_slice(),
         ),
     ] {
-        let request = SigningRoundRequest::decode(bytes).unwrap();
+        let request = vault_test_host::round_fixture::retained_public_request(bytes);
         let begun = prepare_request(
             request,
             SpendPolicy::provisional_exact(
@@ -1123,19 +1121,8 @@ fn run_owned_dependent_positive(
     assert_ne!(second.terminal_cancel(), first.terminal_cancel());
     assert!(redisplay(&first_response).is_err());
     let second_review = review(second.review()).unwrap();
-    let [intermediate] = second_review.verified_intermediates() else {
-        panic!("one owned dependency")
-    };
-    assert_eq!(intermediate.parent_ordinal(), 0);
-    assert_eq!(intermediate.pool(), PoolId::Transparent);
-    assert_eq!(
-        intermediate.action_index(),
-        requests.fixture.ephemeral_output_index
-    );
-    assert_eq!(
-        intermediate.value_zat(),
-        requests.fixture.ephemeral_value_zat
-    );
+    // A previous response supplies no graph facts to this independent child.
+    assert!(second_review.verified_intermediates().is_empty());
     if let Some(path) = std::env::var_os("VAULT_OWNED_TRANSPARENT_ROUND_REVIEW_EXPORT_PATH") {
         let path = std::path::PathBuf::from(path);
         std::fs::write(&path, second_review.review_json()).unwrap();
@@ -1167,7 +1154,7 @@ fn run_owned_dependent_positive(
     assert_response_locations(
         &second_request,
         second_approved,
-        1,
+        0,
         &requests.child,
         &requests.fixture.payment_signature_locations,
     );
@@ -3315,7 +3302,7 @@ fn owned_transparent_dependency_completes_two_nfkd_hidden_rounds() {
 }
 
 #[test]
-fn owned_dependency_rejects_foreign_selection_and_stripped_parent() {
+fn owned_requests_reject_foreign_selection_and_review_stripped_parent_independently() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_nfkd_hidden_selection();
     let base_seed = vault_test_host::fixture::SYNTHETIC_VAULT_SEED;
@@ -3352,133 +3339,126 @@ fn owned_dependency_rejects_foreign_selection_and_stripped_parent() {
     let child = stripped_parent.payment_pczt.clone();
     let stripped =
         owned_dependent_rounds(stripped_parent, selection.account_commitment, &child, 0x97);
-    assert_eq!(
-        prepare_request(
-            stripped.round_zero,
-            SpendPolicy::provisional(crate::selected_network()),
-            limits(),
-        )
-        .err(),
-        Some(VaultNativeStatus::InvalidInput)
-    );
+    let independent = prepare_request(
+        stripped.round_zero,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(independent.review()).unwrap();
+    assert!(snapshot.verified_intermediates().is_empty());
+    drop(snapshot);
+    terminal_cancel(independent.terminal_cancel()).unwrap();
     let viewing = viewing_api::owner().lock().unwrap();
     assert!(viewing.round.accepted.is_none());
     assert!(viewing.round.closing.is_none());
 }
 
 #[test]
-fn next_request_committed_dependent_child_substitution_preserves_predecessor() {
+fn next_independent_child_revalidates_source_and_keeps_predecessor_until_commit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let fixture = build_owned_round_tex_fixture_for_seed_and_network(
+        &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
+        crate::selected_network(),
+    )
+    .unwrap();
+    let stripped_child = fixture.stripped_child_pczt.clone();
+    let correct_child = fixture.payment_pczt.clone();
+    let requests =
+        owned_dependent_rounds(fixture, selection.account_commitment, &stripped_child, 0x99);
+    let (first, response) = publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+    let prior = exact_predecessor_snapshot();
+    let activity = test_activity::counts();
+    assert_eq!(
+        try_next_request_through_intake(&requests.later()).err(),
+        // Missing transparent input derivation is an ownership binding error.
+        Some(VaultNativeStatus::BindingMismatch)
+    );
+    assert_exact_predecessor(&prior);
+    let corrected = SigningRequest::new(
+        requests.child.request_id,
+        crate::selected_network(),
+        selection.account_commitment,
+        correct_child,
+    )
+    .unwrap();
+    let second_request = requests.later_with(corrected.clone());
+    let scan = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    intake_tests::feed(&scan.scan, &second_request);
+    let hidden = camera_stopped(&scan.scan).unwrap().hidden;
+    let RoundPreparationOutcome::Prepared(candidate) = prepare_hidden(&hidden).unwrap() else {
+        panic!("fresh independent candidate")
+    };
+    assert!(candidate.replacement);
+    let snapshot = prepared_review(&candidate.candidate).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    assert!(
+        value["content"]["verified_intermediates"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    assert_exact_accepted_owner(&prior);
     {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
-        let fixture = build_owned_round_tex_fixture_for_seed_and_network(
-            &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
-            crate::selected_network(),
-        )
-        .unwrap();
-        let stripped_child = fixture.stripped_child_pczt.clone();
-        let correct_child = fixture.payment_pczt.clone();
-        let requests =
-            owned_dependent_rounds(fixture, selection.account_commitment, &stripped_child, 0x99);
-        let (first, _response) =
-            publish_round_zero_predecessor(&selection, requests.round_zero.clone());
-        let prior = exact_predecessor_snapshot();
-
-        assert_eq!(
-            try_next_request_through_intake(&requests.later()).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
-        assert_exact_predecessor(&prior);
-
-        let substituted = SigningRequest::new(
-            requests.child.request_id,
-            crate::selected_network(),
-            selection.account_commitment,
-            correct_child,
-        )
-        .unwrap();
-        assert_eq!(
-            try_next_request_through_intake(&requests.later_with(substituted)).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
-        assert_exact_predecessor(&prior);
-
-        let accepted = Arc::downgrade(&prior.accepted);
-        let response = Arc::downgrade(&prior.response);
-        terminal_cancel(first.terminal_cancel()).unwrap();
-        drop(prior);
-        assert!(accepted.upgrade().is_none());
-        assert!(response.upgrade().is_none());
-    }
-
-    {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
-        let fixture = build_owned_round_tex_fixture_for_seed_and_network(
-            &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
-            crate::selected_network(),
-        )
-        .unwrap();
-        let correct_child = fixture.payment_pczt.clone();
-        let alternate_child = fixture.stripped_child_pczt.clone();
-        let requests =
-            owned_dependent_rounds(fixture, selection.account_commitment, &correct_child, 0x9b);
-        let (first, _response) =
-            publish_round_zero_predecessor(&selection, requests.round_zero.clone());
-        let prior = exact_predecessor_snapshot();
-        let alternate = SigningRequest::new(
-            requests.child.request_id,
-            crate::selected_network(),
-            selection.account_commitment,
-            alternate_child,
-        )
-        .unwrap();
-        assert_eq!(
-            try_next_request_through_intake(&requests.later_with(alternate)).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
-        assert_exact_predecessor(&prior);
-
-        let second_request = requests.later();
-        let RoundHiddenOutcome::Reviewed(second) =
-            try_next_request_through_intake(&second_request).unwrap()
-        else {
-            panic!("committed child must prepare a successor")
+        let session = crate::OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &session.state else {
+            panic!("round")
         };
-        let snapshot = review(second.review()).unwrap();
-        let [intermediate] = snapshot.verified_intermediates() else {
-            panic!("one owned transparent parent")
+        let RoundSession::Staging(stage) = round.as_ref() else {
+            panic!("prepared stage")
         };
-        assert_eq!(intermediate.parent_ordinal(), 0);
-        assert_eq!(intermediate.pool(), PoolId::Transparent);
+        assert!(matches!(stage.phase, RoundStagePhase::Preparing(_)));
+        assert!(Arc::ptr_eq(&stage.predecessor.published, &prior.accepted));
+        assert!(Arc::ptr_eq(
+            &stage.predecessor.value.response,
+            &prior.response
+        ));
+        assert_eq!(stage.predecessor.value.binding, prior.binding);
         assert_eq!(
-            intermediate.action_index(),
-            requests.fixture.ephemeral_output_index
+            stage.predecessor.value.acknowledgement,
+            prior.acknowledgement
         );
-        assert_eq!(
-            intermediate.value_zat(),
-            requests.fixture.ephemeral_value_zat
-        );
-        let binding = snapshot.review_binding();
-        let approved = reviewing_owner_binding(second.review());
-        drop(snapshot);
-        let response = finish(
-            approve(second.review(), binding).unwrap().lease,
-            selection.payload.as_slice(),
-        )
-        .unwrap()
-        .response;
-        assert_response_locations(
-            &second_request,
-            approved,
-            1,
-            &requests.child,
-            &requests.fixture.payment_signature_locations,
-        );
-        assert!(redisplay(&response).is_ok());
-        drop(prior);
-        terminal_cancel(first.terminal_cancel()).unwrap();
     }
+    assert!(redisplay(&response).is_ok());
+    assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
+    assert_exact_predecessor(&prior);
+    assert_eq!(test_activity::counts(), activity);
+    // The prior request never committed the bytes of an independent future
+    // child. The corrected, independently verified child is admissible.
+    let second = prepare_next_request_through_intake(&second_request);
+    assert_ne!(second.terminal_cancel(), first.terminal_cancel());
+    let snapshot = review(second.review()).unwrap();
+    assert!(snapshot.verified_intermediates().is_empty());
+    assert_eq!(snapshot.review_binding(), binding);
+    let approved = reviewing_owner_binding(second.review());
+    drop(snapshot);
+    let response = finish(
+        approve(second.review(), binding).unwrap().lease,
+        selection.payload.as_slice(),
+    )
+    .unwrap()
+    .response;
+    assert_response_locations(
+        &second_request,
+        approved,
+        0,
+        &corrected,
+        &requests.fixture.payment_signature_locations,
+    );
+    assert!(redisplay(&response).is_ok());
+    assert_eq!(
+        terminal_cancel(first.terminal_cancel()),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
+    drop(prior);
+    terminal_cancel(second.terminal_cancel()).unwrap();
 }
 
 #[test]
@@ -4240,7 +4220,7 @@ fn published_successor_remains_counted_until_finish_releases_its_worker() {
 }
 
 #[test]
-fn next_request_successor_swap_counts_old_anchor_until_off_lock_drop() {
+fn response_publication_counts_active_identity_after_predecessor_retirement() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let requests = independent_two_round_requests();
@@ -4270,6 +4250,7 @@ fn next_request_successor_swap_counts_old_anchor_until_off_lock_drop() {
     let next = requests.later();
     let second = prepare_next_request_through_intake(&next);
     assert!(redisplay(&first_response).is_err());
+    assert!(old_prefix.upgrade().is_none());
     let review_snapshot = review(second.review()).unwrap();
     let binding = review_snapshot.review_binding();
     drop(review_snapshot);
@@ -4279,13 +4260,13 @@ fn next_request_successor_swap_counts_old_anchor_until_off_lock_drop() {
     let worker = std::thread::spawn(move || finish(lease, &payload));
     wait_for_cleanup_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
 
-    assert!(old_prefix.upgrade().is_some());
+    assert!(old_prefix.upgrade().is_none());
     assert!(selected_identity.upgrade().is_some());
     assert_eq!(
         crate::vault_viewing_invalidate(),
         VaultNativeStatus::Pending
     );
-    assert!(old_prefix.upgrade().is_some());
+    assert!(old_prefix.upgrade().is_none());
     release_cleanup_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
     let _response = worker.join().unwrap().unwrap();
     assert!(old_prefix.upgrade().is_none());

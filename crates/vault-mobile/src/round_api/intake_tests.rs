@@ -354,8 +354,9 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
         .join("../../fixtures/signing-round-v1")
         .join(other)
         .join("base-ordinary-ironwood/rounds/000-request.cbor");
-    let request =
-        current_public_round(&SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap());
+    let request = current_public_round(&vault_test_host::round_fixture::retained_public_request(
+        &std::fs::read(path).unwrap(),
+    ));
     let begun = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let frames = fragments_with_size(&request, 200);
     for frame in &frames[..frames.len() - 1] {
@@ -403,8 +404,9 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
         .join("../../fixtures/signing-round-v1")
         .join(other)
         .join("base-ordinary-ironwood/rounds/000-request.cbor");
-    let request =
-        current_public_round(&SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap());
+    let request = current_public_round(&vault_test_host::round_fixture::retained_public_request(
+        &std::fs::read(path).unwrap(),
+    ));
     let staged = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let frames = fragments(&request);
     for frame in &frames[..frames.len() - 1] {
@@ -521,7 +523,7 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
 
     let manifest: serde_json::Value = serde_json::from_slice(MANIFEST).unwrap();
     let frame_set: serde_json::Value = serde_json::from_slice(FRAMES).unwrap();
-    let frames = frame_set["frames"]
+    let frozen_frames = frame_set["frames"]
         .as_array()
         .unwrap()
         .iter()
@@ -548,12 +550,22 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
         u64::from(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS)
     );
     assert_eq!(
-        frames.len(),
+        frozen_frames.len(),
         MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
     );
 
-    let request = SigningRoundRequest::decode(REQUEST).unwrap();
-    assert_eq!(request.encode().unwrap(), REQUEST);
+    assert!(SigningRoundRequest::decode(REQUEST).is_err());
+    let request = vault_test_host::round_fixture::retained_public_request(REQUEST);
+    let bytes = request.encode().unwrap();
+    let fragment_bytes = bytes
+        .len()
+        .div_ceil(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize);
+    let frames = fragments_with_size(&request, fragment_bytes);
+    assert_eq!(
+        frames.len(),
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
+    );
+    assert_eq!(SigningRoundRequest::decode(&bytes).unwrap(), request);
     assert_eq!(
         manifest["accountCommitment"],
         hex::encode(request.account_commitment().as_bytes())
@@ -574,7 +586,7 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
     };
     assert_eq!(*completed, request);
 
-    let first_fragment = frames[0];
+    let first_fragment = frames[0].as_str();
     assert_eq!(
         manifest["cases"][0]["framesSha256"],
         hex::encode(sha2::Sha256::digest(FRAMES))
@@ -2130,7 +2142,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
 }
 
 #[test]
-fn next_request_nonfinal_promotion_counts_predecessor_until_off_lock_drop() {
+fn independent_promotion_counts_predecessor_until_off_lock_drop() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -2164,16 +2176,27 @@ fn next_request_nonfinal_promotion_counts_predecessor_until_off_lock_drop() {
     let worker = std::thread::spawn(move || acknowledge_hidden(&hidden));
     wait_for_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
     assert!(response_payload.upgrade().is_some());
-    assert_eq!(terminal_cancel(terminal), Err(VaultNativeStatus::Pending));
+    assert_eq!(
+        terminal_cancel(terminal),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
+    assert_eq!(
+        scan_begin(
+            SpendPolicy::provisional(crate::selected_network()),
+            limits()
+        )
+        .err(),
+        Some(VaultNativeStatus::Pending)
+    );
     release_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
-    let outcome = worker.join().unwrap().unwrap();
-    assert!(matches!(
-        outcome,
-        RoundHiddenOutcome::Reviewed(_) | RoundHiddenOutcome::ReviewedReplacement(_)
-    ));
+    let promoted = reviewed(worker.join().unwrap().unwrap());
     assert!(response_payload.upgrade().is_none());
-    assert_eq!(terminal_cancel(terminal), Ok(()));
+    assert_eq!(
+        terminal_cancel(terminal),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
     assert!(redisplay(&response).is_err());
+    terminal_cancel(promoted.terminal_cancel()).unwrap();
 }
 
 #[test]
