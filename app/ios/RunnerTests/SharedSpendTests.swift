@@ -872,7 +872,7 @@ final class SharedSpendTests: XCTestCase {
     check(0,mutate:{$0.modules.len-=1},expect:.native)
     check(0,mutate:{$0.modules.data![0]=1},expect:.native)
     check(0,mutate:{$0.status=5},expect:.native)
-    for (status,error):(UInt32,IOSVaultFailure) in [(5,.expired),(9,.storage),(11,.networkMismatch),(13,.resourceLimit),(20,.consensusBranchExpiry),(21,.oneTimeAddressVerificationDisabled)] {
+    for (status,error):(UInt32,IOSVaultFailure) in [(5,.expired),(9,.storage),(11,.rustStatus(11)),(13,.rustStatus(13)),(20,.rustStatus(20)),(21,.rustStatus(21))] {
       var failure=VaultRoundFrameResult();failure.status=status
       let buffer=IOSSigningRoundFrameBuffer(failure,free:{XCTAssertNil($0.data);XCTAssertEqual($0.len,0)})
       XCTAssertEqual(buffer.copy(index:0, metadata:metadata).failure,error)
@@ -1539,9 +1539,10 @@ final class SharedSpendTests: XCTestCase {
       coordinator.finish(id: id, reviewId: reviewed!["reviewId"] as! String,
         binding: reviewed!["binding"] as! String) { failure = $0.failure }
       finishCompletion?(.failure(IOSVaultFailure.ownerFailure(33)!))
-      XCTAssertEqual(failure, .pqTransparentNotOwned)
+      XCTAssertEqual(failure, .rustStatus(33))
       XCTAssertEqual(
-        (events.last?["result"] as? [String: Any])?["code"] as? String, "pq_transparent_not_owned")
+        (events.last?["result"] as? [String: Any])?["nativeStatus"] as? UInt32, 33)
+      XCTAssertNil((events.last?["result"] as? [String: Any])?["code"])
       XCTAssertFalse(events.contains { $0["phase"] as? String == "response" })
     }
   }
@@ -1549,16 +1550,16 @@ final class SharedSpendTests: XCTestCase {
   func testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup() {
     onMain {
       for (status, expected, malformed): (UInt32, IOSVaultFailure, Bool) in [
-        (5, .expired, false), (11, .networkMismatch, false),
-        (21, .oneTimeAddressVerificationDisabled, false), (21, .native, true),
-        (26, .roundContinuationUnavailable, false), (26, .native, true),
-        (27, .externalSaplingRecipient, false), (27, .native, true),
-        (28, .orchardInflow, false), (28, .native, true),
-        (29, .saplingNewFunds, false), (29, .native, true),
-        (31, .expiryOutOfRange, false), (31, .native, true),
-        (32, .pqTransparentSigningDisabled, false), (32, .native, true),
-        (30, .mixedPurpose, false), (30, .native, true),
-        (3, .bindingMismatch, false), (9, .storage, false), (99, .native, false)
+        (5, .expired, false), (11, .rustStatus(11), false),
+        (21, .rustStatus(21), false), (21, .native, true),
+        (26, .rustStatus(26), false), (26, .native, true),
+        (27, .rustStatus(27), false), (27, .native, true),
+        (28, .rustStatus(28), false), (28, .native, true),
+        (29, .rustStatus(29), false), (29, .native, true),
+        (31, .rustStatus(31), false), (31, .native, true),
+        (32, .rustStatus(32), false), (32, .native, true),
+        (30, .rustStatus(30), false), (30, .native, true),
+        (3, .rustStatus(3), false), (9, .storage, false), (99, .native, false)
       ] {
         let id = String(repeating: "a", count: 64)
         let gate = IOSVaultStorageGate()
@@ -1596,8 +1597,15 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertFalse(coordinator.hasOwner)
         XCTAssertEqual(coordinator.hasCleanupFault, expected == .storage)
         XCTAssertFalse(owner.isCurrent)
-        let code = expected.channelCode.replacingOccurrences(of: "vault_", with: "")
-        XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, code)
+        let payload = events.last?["result"] as? [String: Any]
+        if let nativeStatus = expected.nativeStatus {
+          XCTAssertEqual(payload?["nativeStatus"] as? UInt32, nativeStatus)
+          XCTAssertNil(payload?["code"])
+        } else {
+          let code = expected.channelCode.replacingOccurrences(of: "vault_", with: "")
+          XCTAssertEqual(payload?["code"] as? String, code)
+          XCTAssertNil(payload?["nativeStatus"])
+        }
         if expected == .storage {
           XCTAssertTrue(gate.hasCleanupFault)
           do {
@@ -2662,8 +2670,8 @@ final class SharedSpendTests: XCTestCase {
         id: id, begin: roundScan(27), storageOwner: owner
       ).get()
       XCTAssertNil(coordinator.acceptFrame(roundScanFailure(21), handle: disabledStage.handle))
-      XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String,
-                     "one_time_address_verification_disabled")
+      XCTAssertEqual((events.last?["result"] as? [String: Any])?["nativeStatus"] as? UInt32, 21)
+      XCTAssertNil((events.last?["result"] as? [String: Any])?["code"])
       XCTAssertEqual(reviewCalls, 1)
       XCTAssertEqual(finishCalls, 1)
       XCTAssertTrue(owner.isCurrent)
@@ -2700,10 +2708,13 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(redisplayCalls, 5)
       XCTAssertEqual(redisplayDeadlines, [220, 220, 220, 220, 220])
       XCTAssertFalse(coordinator.hasCleanupFault)
-      XCTAssertEqual(
-        events.compactMap { ($0["result"] as? [String: Any])?["code"] as? String },
-        ["resource_limit", "consensus_branch_expiry", "one_time_address_verification_disabled", "native"]
-      )
+      let errors = events.filter { $0["phase"] as? String == "error" }.map {
+        $0["result"] as? NSDictionary ?? NSDictionary()
+      }
+      XCTAssertEqual(errors, [
+        ["nativeStatus": UInt32(13)], ["nativeStatus": UInt32(20)],
+        ["nativeStatus": UInt32(21)], ["code": "native"],
+      ] as [NSDictionary])
     }
   }
 
@@ -2742,15 +2753,7 @@ final class SharedSpendTests: XCTestCase {
 
   func testSigningRoundPreservesOnlyCanonicalTypedRequestRefusals() {
     onMain {
-      for (status, expectedCode): (UInt32, String) in [
-        (1, "invalid_input"), (3, "binding_mismatch"), (8, "signing_failed"),
-        (11, "network_mismatch"), (13, "resource_limit"), (19, "unsupported_address"),
-        (20, "consensus_branch_expiry"), (31, "expiry_out_of_range"), (21, "one_time_address_verification_disabled"),
-        (22, "unsupported_request"), (23, "unsupported_version"),
-        (26, "round_continuation_unavailable"), (27, "external_sapling_recipient"), (28, "orchard_inflow"), (29, "sapling_new_funds"),
-        (32, "pq_transparent_signing_disabled"),
-        (30, "mixed_purpose"),
-      ] {
+      for status: UInt32 in [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33] {
         let id = String(repeating: status == 22 ? "2" : "3", count: 64)
         let gate = IOSVaultStorageGate()
         var alias = 0
@@ -2778,9 +2781,10 @@ final class SharedSpendTests: XCTestCase {
           roundScanFailure(status), handle: canonical.handle
         ))
         XCTAssertEqual(
-          (events.last?["result"] as? [String: Any])?["code"] as? String,
-          expectedCode
+          (events.last?["result"] as? [String: Any])?["nativeStatus"] as? UInt32,
+          status
         )
+        XCTAssertNil((events.last?["result"] as? [String: Any])?["code"])
         XCTAssertFalse(events.contains { $0["phase"] as? String == "response" })
         XCTAssertFalse(coordinator.hasOwner)
 

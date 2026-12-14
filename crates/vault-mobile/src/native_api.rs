@@ -77,11 +77,10 @@ pub enum VaultNativeStatus {
 }
 
 impl VaultNativeStatus {
-    /// The name that Kotlin, Swift and Flutter use for a request refusal, the
-    /// status a signing request or round can end with for a reason of its own.
-    /// Other statuses are folded by each caller and cross no channel by name.
-    /// scripts/check-native-refusal-names.py checks every platform table
-    /// against this list.
+    /// The generated Dart presentation name for a request refusal. Platform
+    /// adapters retain numeric statuses and their native action policies.
+    /// scripts/generate-native-status.py owns the generated enum; the refusal
+    /// contract check also verifies the native numeric action groups.
     pub const fn refusal_name(self) -> Option<&'static str> {
         Some(match self {
             Self::InvalidInput => "invalid_input",

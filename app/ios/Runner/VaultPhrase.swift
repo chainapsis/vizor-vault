@@ -93,6 +93,8 @@ extension IOSVaultFailure {
 
   var diagnosticReason: String {
     switch self {
+    case .rustStatus(1): return "invalid-input"
+    case .rustStatus(11): return "network-mismatch"
     case .cancelled: return "cancelled"
     case .expired: return "expired"
     case .denied: return "denied"

@@ -53,8 +53,10 @@ class OrdinarySendAdapterContractTest {
             adapter.cancelReview(operation, shown["reviewId"] as String) {}
             scheduler.drain()
         } else {
-            val expected = expectedFailure ?: if (id == "status_33") VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED else VaultFailureCode.NATIVE
+            val expected = expectedFailure ?: VaultFailureCode.NATIVE
             assertEquals(id, expected, (completed.exceptionOrNull() as VaultFailure).code)
+            assertEquals(id, if (id == "status_33" && expectedFailure == null) 33L else null,
+                (completed.exceptionOrNull() as VaultFailure).nativeStatus)
             assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
         }
         assertEquals(0, protected.reads)

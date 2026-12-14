@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'spend_review.dart';
+import 'review_projection_failure.dart';
 
 const int _maximumReviewJsonBytes = 128 * 1024;
 final RegExp _lowerHex = RegExp(r'^[0-9a-f]+$');
@@ -93,6 +94,11 @@ final class NativeSpendReview {
         expectedSchemaVersion == 3 ? _roundMemberTopLevelKeys : _topLevelKeys,
       );
       if (native['schema_version'] != expectedSchemaVersion) {
+        if (expectedSchemaVersion == 3) {
+          throw const ReviewProjectionFailure(
+            ReviewProjectionFailureReason.memberSchema,
+          );
+        }
         throw const FormatException();
       }
 
@@ -181,6 +187,8 @@ final class NativeSpendReview {
         reviewHash: List<int>.unmodifiable(reviewHash),
         identity: identity,
       );
+    } on ReviewProjectionFailure {
+      rethrow;
     } catch (_) {
       throw const FormatException('Invalid native spend review');
     }

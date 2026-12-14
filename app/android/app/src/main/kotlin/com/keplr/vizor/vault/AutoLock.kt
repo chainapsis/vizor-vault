@@ -22,7 +22,8 @@ internal class AndroidAutoLockOwner(
     private val readDelay: () -> Int,
     private val deviceSafe: () -> Boolean,
     private val scheduler: VaultScheduler,
-    private val fence: () -> Unit,
+    private val prepareFence: () -> (() -> Unit),
+    private val withoutHost: () -> Unit = {},
     private val machine: (event: Int, nowMs: Long, deviceSafe: Boolean, delay: Int, epoch: Long) -> AutoLockDecision,
 ) {
     private val activities = linkedMapOf<Any, () -> Unit>()
@@ -37,7 +38,7 @@ internal class AndroidAutoLockOwner(
         checkBeforeAdmission(AutoLockEvent.ACTIVE)
         if (!started.add(activity)) return
         cancelTimer()
-        lockRequested = false
+        if (delivery == null) lockRequested = false
     }
 
     @Synchronized fun pause() { report(AutoLockEvent.INACTIVE) }
@@ -52,13 +53,24 @@ internal class AndroidAutoLockOwner(
     @Synchronized fun detach(activity: Any): Boolean {
         stop(activity)
         activities.remove(activity)
-        return activities.isEmpty().also { if (it) lockImmediately() }
+        return activities.isEmpty().also {
+            if (it) {
+                lockImmediately()
+                if (delivery == null) scheduler.main {
+                    // onDestroy releases the outgoing Activity lease before this
+                    // main-loop handoff can offer it to the process worker.
+                    synchronized(this) {
+                        if (activities.isEmpty()) scheduler.worker(withoutHost)
+                    }
+                }
+            }
+        }
     }
 
     @Synchronized fun checkBeforeAdmission(event: Int = AutoLockEvent.ADMISSION): Boolean {
         if (report(event).lock) return false
         if (started.isNotEmpty() && delivery == null) lockRequested = false
-        return started.isNotEmpty()
+        return started.isNotEmpty() && delivery == null
     }
 
     @Synchronized fun lockImmediately() { report(AutoLockEvent.LOCK_NOW) }
@@ -76,14 +88,17 @@ internal class AndroidAutoLockOwner(
         if (lockRequested) return
         lockRequested = true
         cancelTimer()
-        // Close native admission synchronously, even if the main loop or OS was suspended.
-        fence()
+        // Close local admission before queueing behind any long Rust step.
         val request = Any().also { delivery = it }
-        scheduler.main {
-            synchronized(this) {
-                if (delivery === request) {
-                    delivery = null
-                    activities.values.lastOrNull()?.invoke()
+        val fence = prepareFence()
+        scheduler.worker {
+            fence()
+            scheduler.main {
+                synchronized(this) {
+                    if (delivery === request) {
+                        activities.values.lastOrNull()?.invoke() ?: scheduler.worker(withoutHost)
+                        delivery = null
+                    }
                 }
             }
         }
@@ -94,12 +109,18 @@ internal class AndroidAutoLockOwner(
 
 internal object AndroidAutoLock {
     @Volatile private var owner: AndroidAutoLockOwner? = null
+    // Lock drains can wait for cleanup on the ordinary protected-work queue.
+    // Keep their process-lived executor separate from that queue and Activities.
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    @Synchronized fun process(context: Context, fence: () -> Unit = AndroidSessionSelection.process::fence): AndroidAutoLockOwner = owner ?: run {
+    @Synchronized fun process(context: Context, selection: SessionSelection = AndroidSessionSelection.process): AndroidAutoLockOwner = owner ?: run {
         val app = context.applicationContext
         val store = AndroidVaultPresentationStore(VaultNamespace.directory(app.noBackupFilesDir.toPath(), "vault-presentation-v1"))
-        AndroidAutoLockOwner({ read(store) }, { deviceSafe(app) }, SystemVaultScheduler(),
-            fence, this::rust).also { owner = it }
+        val scheduler = object : VaultScheduler by SystemVaultScheduler() {
+            override fun worker(body: () -> Unit) { worker.execute(body) }
+        }
+        AndroidAutoLockOwner({ read(store) }, { deviceSafe(app) }, scheduler,
+            selection::prepareFence, selection::drainWithoutHost, this::rust).also { owner = it }
     }
 
     fun checkBeforeAdmission(): Boolean = owner?.checkBeforeAdmission() ?: true

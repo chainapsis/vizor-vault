@@ -51,6 +51,7 @@ final class IOSSelectedScanMailbox {
   private(set) var contractFault = false
   private var progress: Progress
   private var code: String?
+  private var nativeStatus: UInt32?
   private var retired = false
   private let changed: ([String: Any]) -> Void
   var currentProgress: Progress { progress }
@@ -91,13 +92,14 @@ final class IOSSelectedScanMailbox {
   }
 
   @discardableResult
-  func publishFailure(code value: String, revoked: Bool = false) -> Bool {
+  func publishFailure(code value: String, revoked: Bool = false, nativeStatus: UInt32? = nil) -> Bool {
     precondition(Thread.isMainThread)
     guard !retired, !value.isEmpty, value.utf8.count <= 96,
           value.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }) else { return false }
+    guard nativeStatus == nil || (!revoked && nativeStatus != 0 && value == "native") else { return false }
     let next: Phase = revoked ? .revoked : .error
     if phase == .error || phase == .revoked {
-      if phase == next && code == value { return true }
+      if phase == next && code == value && self.nativeStatus == nativeStatus { return true }
       contractFault = true; return false
     }
     if phase == .scanReady && consumed {
@@ -105,7 +107,7 @@ final class IOSSelectedScanMailbox {
       return false
     }
     guard phase == .scanning || (phase == .scanReady && !consumed), advance() else { return false }
-    phase = next; code = value; notify(); return true
+    phase = next; code = value; self.nativeStatus = nativeStatus; notify(); return true
   }
 
   func read(_ command: IOSSelectedScanCommand) -> [String: Any]? {
@@ -114,7 +116,10 @@ final class IOSSelectedScanMailbox {
     if retired { return envelope(status: "retired") }
     var reply = envelope(status: "snapshot")
     reply["revision"] = revision; reply["phase"] = phase.rawValue; reply["consumed"] = consumed
-    if phase == .error || phase == .revoked { reply["code"] = code! }
+    if phase == .error || phase == .revoked {
+      if let nativeStatus { reply["nativeStatus"] = nativeStatus }
+      else { reply["code"] = code! }
+    }
     else {
       reply["progress"] = progress.wire
     }
