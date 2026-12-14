@@ -1212,8 +1212,13 @@ open class MainActivity : FlutterActivity() {
                         if (use == null) failed(checkNotNull(acquired.exceptionOrNull()))
                         else try {
                             sharedSpends.acknowledgeRoundHidden(id, handle,
-                                { nativeScope === scope && scope.owner.isCurrent && scope.id == id }) {
-                                try { it.fold(::reply, ::failed) } finally { use.close() }
+                                { nativeScope === scope && scope.owner.isCurrent && scope.id == id }) { outcome ->
+                                if (outcome.isFailure && !sharedSpends.hasOwner && nativeScope === scope) {
+                                    // Native terminal cleanup is confirmed. Release this use before
+                                    // closing its exact root, whose drain may wait for the use.
+                                    use.close()
+                                    finishScope(scope, !sharedSpends.hasCleanupFault) { outcome.fold(::reply, ::failed) }
+                                } else try { outcome.fold(::reply, ::failed) } finally { use.close() }
                             }
                         } catch (error: Throwable) {
                             use.close()
@@ -1257,6 +1262,10 @@ open class MainActivity : FlutterActivity() {
                 val handle = source?.get("handle") as? String
                 if (exact() && !round && !capturedRound) {
                     finishClosed { result.success(mapOf("version" to 1, "id" to id, "status" to "absent")) }
+                }
+                else if (exact("handle") && handle != null && CameraFramePolicy.isValidHandle(handle) &&
+                    !round && !capturedRound && nativeScope == null && !sharedSpends.hasOwner) {
+                    result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
                 }
                 else if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle) ||
                     (!round && !capturedRound && cleanupId == id && !sharedSpends.ownsUnifiedRound(id, handle))) invalid()
