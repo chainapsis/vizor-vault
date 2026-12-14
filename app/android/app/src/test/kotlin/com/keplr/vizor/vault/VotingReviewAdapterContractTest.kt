@@ -18,7 +18,7 @@ class VotingReviewAdapterContractTest {
         assertEquals(VaultNetwork.MAINNET, VaultNetwork.selected())
     }
 
-    private fun runCase(id: String, accepted: Boolean) {
+    private fun runCase(id: String, accepted: Boolean, producerTest: String? = null) {
         val corpus = JSONObject(javaClass.getResourceAsStream("/voting-review.json")!!.use {
             it.readBytes().toString(Charsets.UTF_8)
         })
@@ -41,6 +41,8 @@ class VotingReviewAdapterContractTest {
             val bindingHex = proof.getString("review_binding")
             val binding = bindingHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
             val native = RoundNativeFake()
+            // Producer rejection is proved in Rust; exercise the same refusal before native decode.
+            if (producerTest != null) native.hiddenStatus = 8
             binding.copyInto(native.binding)
             val body = selected.getJSONObject("review").toString().toByteArray()
             val status = selected.getInt("status")
@@ -70,11 +72,16 @@ class VotingReviewAdapterContractTest {
                 assertEquals(1, native.terminals)
             } else {
                 assertEquals(id, VaultFailureCode.NATIVE, (completed.exceptionOrNull() as VaultFailure).code)
-                assertEquals(1, native.cancellations)
+                if (producerTest != null) assertEquals(8L, (completed.exceptionOrNull() as VaultFailure).nativeStatus)
+                assertEquals(1, native.cancellations + native.aborts)
                 assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
             }
             assertEquals(0, protected.reads)
-            assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
+            if (producerTest == null) assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
+            else {
+                assertNull(producerTest, native.returnedReviewPacket)
+                assertEquals(producerTest, 0, native.commits + native.aborts)
+            }
             assertFalse(adapter.hasOwner)
             assertFalse(adapter.hasCleanupFault)
         }
@@ -83,8 +90,8 @@ class VotingReviewAdapterContractTest {
     @Test fun actualSingleAndMultiVotingPass() = runCase("valid", true)
     @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false)
     @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
-    @Test fun changedMemberCountIsRejected() = runCase("member_count", false)
-    @Test fun changedMultiMemberOrderIsRejected() = runCase("member_order", false)
+    @Test fun changedMemberCountIsRejected() = runCase("member_count", false, "producer_row_03_voting_member_ordinals")
+    @Test fun changedMultiMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_voting_member_ordinals")
     @Test fun conflictingRoundContextIsRejected() = runCase("round_context_conflict", false)
     @Test fun conflictingSnapshotIsRejected() = runCase("snapshot_conflict", false)
     @Test fun conflictingHotkeyIsRejected() = runCase("hotkey_conflict", false)

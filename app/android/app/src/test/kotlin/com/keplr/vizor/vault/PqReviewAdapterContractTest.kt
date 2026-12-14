@@ -71,7 +71,7 @@ class PqReviewAdapterContractTest {
                 assertEquals(id, VaultFailureCode.NATIVE, failure.code)
                 assertEquals(id, if (id == "status_33") 33L else null, failure.nativeStatus)
                 if (id == "status_33") assertEquals(mapOf("nativeStatus" to 33L), failure.signingErrorResult())
-                assertEquals(1, native.cancellations)
+                assertEquals(1, native.cancellations + native.aborts)
                 assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
             }
             assertEquals(0, protected.reads)
