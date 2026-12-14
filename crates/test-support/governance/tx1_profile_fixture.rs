@@ -1,5 +1,4 @@
-#[path = "../current_account.rs"]
-mod current_account;
+use crate::current_account;
 use std::{fs, path::PathBuf};
 
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};

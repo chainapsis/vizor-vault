@@ -242,14 +242,58 @@ fn json_memo_kind_name(value: JsonMemoKind) -> &'static str {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+// Serde's derived struct decoder also accepts positional arrays. These closed
+// JSON records require an object at every boundary. Feed the unchanged derived
+// field decoder only MapAccess, preserving duplicate/missing/unknown checks and
+// each field's existing ownership and erasure on partial failure. No Value tree
+// or additional private-string copy is introduced.
+macro_rules! closed_json_object {
+    (struct $name:ident $(<$content:ident>)? {
+        $( $(#[$attribute:meta])* $field:ident: $ty:ty, )*
+    }) => {
+        struct $name $(<$content>)? {
+            $( $field: $ty, )*
+        }
+
+        impl<'de $(, $content: Deserialize<'de>)?> Deserialize<'de> for $name $(<$content>)? {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                struct ObjectVisitor $(<$content>)? (std::marker::PhantomData<$name $(<$content>)?>);
+
+                impl<'de $(, $content: Deserialize<'de>)?> serde::de::Visitor<'de>
+                    for ObjectVisitor $(<$content>)?
+                {
+                    type Value = $name $(<$content>)?;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        formatter.write_str("a JSON object")
+                    }
+
+                    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                        #[derive(Deserialize)]
+                        #[serde(deny_unknown_fields)]
+                        struct Fields $(<$content>)? {
+                            $( $(#[$attribute])* $field: $ty, )*
+                        }
+                        let fields: Fields $(<$content>)? = Deserialize::deserialize(
+                            serde::de::value::MapAccessDeserializer::new(map)
+                        )?;
+                        Ok($name { $( $field: fields.$field, )* })
+                    }
+                }
+
+                deserializer.deserialize_map(ObjectVisitor(std::marker::PhantomData))
+            }
+        }
+    };
+}
+
+closed_json_object! {
 struct JsonScope {
     kind: JsonScopeKind,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonInput {
     pool: JsonPool,
     action_index: u32,
@@ -259,9 +303,9 @@ struct JsonInput {
     authorization: JsonAuthorization,
     address_source: vault_core::spend::AddressSource,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonOutput {
     pool: JsonPool,
     action_index: u32,
@@ -271,47 +315,49 @@ struct JsonOutput {
     address: String,
     receiver_hex: String,
     amount_zat: u64,
+    #[serde(deserialize_with = "required_nullable")]
     memo_hex: Option<String>,
     memo_kind: JsonMemoKind,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonOpaqueZeroOutputCount {
     pool: JsonPool,
     count: u32,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonPoolBalance {
     pool: JsonPool,
     input_zat: u64,
     output_zat: u64,
     net_zat: i128,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonSignature {
     pool: JsonPool,
     action_index: u32,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonActionCount {
     pool: JsonPool,
     actions: u32,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct JsonResourceUsage {
     signer_pczt_bytes: u32,
     total_actions: u32,
     required_signatures: u32,
     review_cbor_bytes: u32,
+}
 }
 struct HexBytes<'a>(&'a [u8]);
 
@@ -1065,8 +1111,7 @@ fn encode_round_review_json_with_cap<'a>(
     Ok(bytes)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictRoundTransparentInput {
     action_index: u32,
     prevout_txid: String,
@@ -1078,9 +1123,9 @@ struct StrictRoundTransparentInput {
     sighash_type: u8,
     sighash: String,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictRoundMember {
     schema_version: u8,
     request_id: String,
@@ -1110,17 +1155,17 @@ struct StrictRoundMember {
     action_counts: Vec<JsonActionCount>,
     resource_usage: JsonResourceUsage,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictRoundMemberEnvelope {
     ordinal: u32,
     change_index_unusual: bool,
     review: StrictRoundMember,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictRoundGeometry {
     canonical_bytes: usize,
     fragment_count: usize,
@@ -1128,6 +1173,7 @@ struct StrictRoundGeometry {
     max_qr_side: Option<usize>,
     #[serde(deserialize_with = "required_nullable")]
     qr_payload_bytes: Option<usize>,
+}
 }
 
 // These keys belong to the closed producer schema even when their value is
@@ -1140,8 +1186,7 @@ where
     Option::<T>::deserialize(deserializer)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictRoundPool {
     pool: JsonPool,
     input_zat: u64,
@@ -1149,19 +1194,19 @@ struct StrictRoundPool {
     external_output_zat: u64,
     net_zat: String,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictRoundIntermediate {
     parent_ordinal: u32,
     pool: JsonPool,
     action_index: u32,
     value_zat: u64,
 }
+}
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StrictRoundEnvelope {
+closed_json_object! {
+struct StrictRoundEnvelope<Content> {
     schema_version: u8,
     profile: String,
     purpose: String,
@@ -1172,11 +1217,11 @@ struct StrictRoundEnvelope {
     member_count: u32,
     review_binding: String,
     projected_response_geometry: StrictRoundGeometry,
-    content: serde_json::Value,
+    content: Content,
+}
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictPaymentContent {
     fee_zat: u64,
     fee_above_standard: bool,
@@ -1186,13 +1231,14 @@ struct StrictPaymentContent {
     verified_intermediates: Vec<StrictRoundIntermediate>,
     members: Vec<StrictRoundMemberEnvelope>,
 }
+}
 
-fn decode_round_envelope(
+fn decode_round_envelope<Content: serde::de::DeserializeOwned>(
     bytes: &[u8],
     facts: &RoundReviewProjectionFacts<'_>,
     purpose: &str,
-) -> Result<StrictRoundEnvelope, VaultNativeStatus> {
-    let value: StrictRoundEnvelope =
+) -> Result<StrictRoundEnvelope<Content>, VaultNativeStatus> {
+    let value: StrictRoundEnvelope<Content> =
         serde_json::from_slice(bytes).map_err(|_| VaultNativeStatus::BindingMismatch)?;
     let network = match facts.network {
         vault_protocol::NetworkId::Mainnet => JsonNetwork::Mainnet,
@@ -1238,9 +1284,8 @@ fn strict_round_review_json(
     expected_members: &[RoundMemberEnvelope<'_>],
     facts: &RoundReviewProjectionFacts<'_>,
 ) -> Result<(), VaultNativeStatus> {
-    let mut value = decode_round_envelope(bytes, facts, "payment")?;
-    let content: StrictPaymentContent = serde_json::from_value(std::mem::take(&mut value.content))
-        .map_err(|_| VaultNativeStatus::BindingMismatch)?;
+    let value = decode_round_envelope::<StrictPaymentContent>(bytes, facts, "payment")?;
+    let content = value.content;
     if content.members.len() != expected_members.len()
         || content.members.len() != value.member_count as usize
         || content.pools.len() != facts.pools.len()

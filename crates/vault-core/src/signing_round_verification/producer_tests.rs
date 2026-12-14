@@ -1,6 +1,5 @@
 //! Public synthetic producer facts, never production custody material.
-#[path = "../../../test-support/current_account.rs"]
-mod current_account;
+use crate::current_account;
 #[path = "../../../test-support/domain_vector.rs"]
 mod domain_vector;
 use super::*;

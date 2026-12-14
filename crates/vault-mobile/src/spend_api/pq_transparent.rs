@@ -140,8 +140,7 @@ fn encode_single_round(
     Ok(bytes)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictPqEnvelope {
     schema_version: u8,
     profile: String,
@@ -155,6 +154,7 @@ struct StrictPqEnvelope {
     projected_response_geometry: StrictRoundGeometry,
     content: StrictPqContent,
 }
+}
 
 // Each private allocation erases independently, including a partially decoded
 // object that fails a later field or duplicate/unknown-key check.
@@ -166,8 +166,7 @@ impl<'de> Deserialize<'de> for PrivateText {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictPqContent {
     network: String,
     account_commitment: PrivateText,
@@ -184,6 +183,7 @@ struct StrictPqContent {
     kept_zat: u64,
     outputs: Vec<StrictPqOutput>,
 }
+}
 
 impl Drop for StrictPqContent {
     fn drop(&mut self) {
@@ -195,14 +195,14 @@ impl Drop for StrictPqContent {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictPqOutput {
     kind: String,
     address: PrivateText,
     amount_zat: u64,
     role: String,
     headline: bool,
+}
 }
 
 impl Drop for StrictPqOutput {

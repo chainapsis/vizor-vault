@@ -1,6 +1,5 @@
-#[path = "../../../test-support/current_account.rs"]
-mod current_account;
 use super::*;
+use crate::current_account;
 
 use std::path::{Path, PathBuf};
 

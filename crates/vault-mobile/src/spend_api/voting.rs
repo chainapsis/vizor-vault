@@ -145,8 +145,7 @@ pub(super) fn encode_voting_round_review_json<'a>(
     Ok(bytes)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictVotingMember {
     schema_version: u8,
     request_id: String,
@@ -168,14 +167,14 @@ struct StrictVotingMember {
     context_digest: String,
     required_signatures: Vec<JsonSignature>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+}
+closed_json_object! {
 struct StrictVotingEnvelope {
     ordinal: u32,
     review: StrictVotingMember,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+}
+closed_json_object! {
 struct StrictVotingContent {
     round_id: String,
     round_name: String,
@@ -186,6 +185,7 @@ struct StrictVotingContent {
     delegated_amount_zat: u64,
     ballot_count: u64,
     members: Vec<StrictVotingEnvelope>,
+}
 }
 
 fn valid_voting_amounts(raw: u64, delegated: u64, ballots: u64) -> bool {
@@ -201,9 +201,8 @@ fn strict_voting_review(
     facts: &RoundReviewProjectionFacts<'_>,
     voting: &SigningRoundVotingReview,
 ) -> Result<(), VaultNativeStatus> {
-    let envelope = decode_round_envelope(bytes, facts, "voting_delegation")?;
-    let content: StrictVotingContent =
-        serde_json::from_value(envelope.content).map_err(|_| VaultNativeStatus::BindingMismatch)?;
+    let envelope = decode_round_envelope::<StrictVotingContent>(bytes, facts, "voting_delegation")?;
+    let content = envelope.content;
     if content.hotkey_address.is_empty()
         || content.hotkey_address.len() > MAX_VOTING_ADDRESS_BYTES
         || !valid_voting_amounts(

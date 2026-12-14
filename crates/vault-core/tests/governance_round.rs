@@ -1,3 +1,7 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 #[path = "../../test-support/domain_vector.rs"]
 mod domain_vector;
 use vault_core::{
