@@ -450,7 +450,7 @@ enum IOSCanonicalPairedE2E {
         !snapshot.vaultBusy && !snapshot.storageCleanupFault && !snapshot.canonicalCleanupFault &&
         !snapshot.unifiedCleanupFault)
       precondition(!bridge.appE2ERetainsSigningRoundResponse(
-        nativeOperationId: request.logicalOperationId, roundIndex: 0))
+        nativeOperationId: request.logicalOperationId))
     }
 
     private func publishComplete() {

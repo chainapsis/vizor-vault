@@ -667,7 +667,7 @@ final class IOSUnifiedScanCoordinator {
       }
       let sessionKeys: Set<String> = selected.selection == .address
         ? ["version", "id", "handle"]
-        : ["version", "id", "handle", "phase", "stagedFinalCandidate", "signingRound"]
+        : ["version", "id", "handle", "phase", "replacementCandidate", "signingRound"]
       guard Set(selected.session.keys) == sessionKeys,
         selected.session["version"] as? Int == 1,
         selected.session["id"] as? String == current.id,

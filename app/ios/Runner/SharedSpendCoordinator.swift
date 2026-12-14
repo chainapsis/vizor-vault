@@ -312,36 +312,30 @@ final class IOSSigningRoundReviewBuffer {
 /// canonical signing-round ABI.
 final class IOSSigningRoundReview {
   private static let fields: Set<String> = [
-    "schema_version", "profile", "purpose", "operation_id", "manifest_digest",
-    "round_index", "roundCount", "first_ordinal", "end_ordinal", "expected_prefix_digest",
-    "projected_prefix_digest", "final_round", "review_binding", "projected_response_geometry", "content",
+    "schema_version", "profile", "purpose", "operation_id", "request_digest", "network",
+    "account_commitment", "member_count", "review_binding", "projected_response_geometry", "content",
   ]
 
 
   let review: [String: Any]
   private(set) var binding: [UInt8]
-  let finalRound: Bool
   let operationId: String
-  let roundIndex: Int
+  let requestDigest: String
+  let memberCount: Int
 
   init?(bytes: UnsafeBufferPointer<UInt8>, binding: [UInt8]) {
     guard binding.count == 32, !bytes.isEmpty, bytes.count <= IOSSigningRoundLimits.maximumReviewBytes,
           Self.hasOnlyIntegerNumberTokens(bytes),
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
           let review = object as? [String: Any], Set(review.keys) == Self.fields,
-          Self.integer(review["schema_version"]) == 2,
-          review["profile"] as? String == "signing_round_v1",
-          Self.digest(review["operation_id"]), Self.digest(review["manifest_digest"]),
-          Self.digest(review["projected_prefix_digest"]),
+          Self.integer(review["schema_version"]) == 3,
+          review["profile"] as? String == "signing_request",
+          Self.digest(review["operation_id"]), Self.digest(review["request_digest"]),
+          Self.digest(review["account_commitment"]),
+          review["network"] as? String == IOSVaultNetwork.selected.label,
           Self.digest(review["review_binding"]),
           review["review_binding"] as? String == IOSSharedSpendBytes.hex(binding),
-          let round = Self.uint(review["round_index"], maximum: 0xffff_ffff),
-          let roundCount = Self.uint(review["roundCount"], maximum: 0xffff_ffff), roundCount > 0, round < roundCount,
-          let first = Self.uint(review["first_ordinal"], maximum: 0xffff_ffff),
-          let end = Self.uint(review["end_ordinal"], maximum: 0xffff_ffff),
-          end > first, end - first <= IOSSigningRoundLimits.maximumMembers,
-          Self.optionalDigest(review["expected_prefix_digest"], required: round > 0),
-          Self.boolean(review["final_round"]) == (round + 1 == roundCount),
+          let count = Self.uint(review["member_count"], maximum: IOSSigningRoundLimits.maximumMembers), count > 0,
           let geometry = review["projected_response_geometry"] as? [String: Any],
           Set(geometry.keys) == ["canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes"],
           Self.uint(geometry["canonical_bytes"], maximum: IOSSigningRoundLimits.maximumEnvelopeBytes)
@@ -350,13 +344,14 @@ final class IOSSigningRoundReview {
           geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull,
           let purpose = review["purpose"] as? String,
           let content = review["content"] as? [String: Any],
-          Self.validContent(content, purpose: purpose, roundCount: roundCount, first: first, end: end)
+          Self.validContent(content, purpose: purpose, count: count,
+            network: review["network"] as! String, account: review["account_commitment"] as! String)
     else { return nil }
     self.review = review
     self.binding = binding
-    self.finalRound = Self.boolean(review["final_round"])!
     self.operationId = review["operation_id"] as! String
-    self.roundIndex = round
+    self.requestDigest = review["request_digest"] as! String
+    self.memberCount = count
   }
 
   /// Foundation may normalize an integral JSON decimal such as `1.0` to an
@@ -431,11 +426,6 @@ final class IOSSigningRoundReview {
     return IOSSharedSpendBytes.isDigest(value)
   }
 
-  private static func optionalDigest(_ value: Any?, required: Bool) -> Bool {
-    if value is NSNull { return !required }
-    return required && digest(value)
-  }
-
   private static func boolean(_ value: Any?) -> Bool? {
     guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
     return value.boolValue
@@ -452,23 +442,25 @@ final class IOSSigningRoundReview {
   }
 
   private static func validContent(
-    _ content: [String: Any], purpose: String, roundCount: Int, first: Int, end: Int
+    _ content: [String: Any], purpose: String, count: Int, network: String, account: String
   ) -> Bool {
     if purpose == "pq_transparent" {
-      return roundCount == 1 && first == 0 && end == 1 && Set(content.keys) == [
+      return count == 1 && content["network"] as? String == network &&
+        content["account_commitment"] as? String == account && Set(content.keys) == [
         "network", "account_commitment", "expiry_height", "input_kind", "input_zat",
         "action", "headline_zat", "recipient_count", "fee_zat", "fee_above_standard",
         "change_index_unusual", "total_leaving_zat", "kept_zat", "outputs",
       ] && uint(content["fee_zat"]) != nil && uint(content["total_leaving_zat"]) != nil
     }
     let memberFields: Set<String> = purpose == "payment"
-      ? ["global_ordinal", "change_index_unusual", "review"]
-      : ["global_ordinal", "review"]
+      ? ["ordinal", "change_index_unusual", "review"]
+      : ["ordinal", "review"]
     guard let members = content["members"] as? [[String: Any]],
-          members.count <= IOSSigningRoundLimits.maximumMembers,
-          members.allSatisfy({ member in
-            Set(member.keys) == memberFields && uint(member["global_ordinal"], maximum: 0xffff_ffff) != nil &&
-              member["review"] is [String: Any] &&
+          members.count == count,
+          members.enumerated().allSatisfy({ index, member in
+            Set(member.keys) == memberFields && uint(member["ordinal"], maximum: 0xffff_ffff) == index &&
+              (member["review"] as? [String: Any])?["network"] as? String == network &&
+              (member["review"] as? [String: Any])?["account_commitment"] as? String == account &&
               (purpose != "payment" || boolean(member["change_index_unusual"]) != nil)
           }) else { return false }
     switch purpose {
@@ -555,10 +547,8 @@ final class IOSSigningRoundReview {
 final class IOSSigningRoundMetadata {
   struct Identity: Equatable {
     let operationId: String
-    let roundIndex: Int
-    let roundDigest: String
+    let requestDigest: String
     let aggregateReviewHash: String
-    let acceptedPrefixDigest: String
     let itemCount: Int
     let canonicalBytes: Int
     let frameCount: Int
@@ -586,14 +576,13 @@ final class IOSSigningRoundMetadata {
 
   }
   private static let fields: Set<String> = [
-    "ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
-    "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "canonicalBytes", "frameCount", "maxSide",
+    "ok", "kind", "protocolVersion", "operationId", "requestDigest",
+    "aggregateReviewHash", "itemCount", "canonicalBytes", "frameCount", "maxSide",
     "coarserFrameCounts", "repairFrameCount",
   ]
   let identity: Identity
   private(set) var isClosed = false
   var operationId: String { identity.operationId }
-  var roundIndex: Int { identity.roundIndex }
   var count: Int { identity.frameCount }
 
   init?(bytes: UnsafeBufferPointer<UInt8>) {
@@ -603,11 +592,10 @@ final class IOSSigningRoundMetadata {
           let ok = value["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
           value["kind"] as? String == "signingRoundResponse",
           Self.integer(value["protocolVersion"]) == 1,
-          ["operationId", "roundDigest", "aggregateReviewHash", "acceptedPrefixDigest"].allSatisfy({
+          ["operationId", "requestDigest", "aggregateReviewHash"].allSatisfy({
             guard let digest = value[$0] as? String else { return false }
             return IOSSharedSpendBytes.isDigest(digest)
           }),
-          let round = Self.integer(value["roundIndex"]), (0...Int(UInt32.max)).contains(round),
           let items = Self.integer(value["itemCount"]),
           (1...IOSSigningRoundLimits.maximumMembers).contains(items),
           let bytes = Self.integer(value["canonicalBytes"]), (1...IOSSigningRoundLimits.maximumEnvelopeBytes).contains(bytes),
@@ -619,19 +607,17 @@ final class IOSSigningRoundMetadata {
           case let budget = IOSSigningRoundLimits.responseUniqueFragments - count - coarser.reduce(0, +),
           budget >= 0, repair >= 0, repair <= IOSSigningRoundLimits.repairSlotsPerFragment * budget
     else { return nil }
-    identity = Identity(operationId: value["operationId"] as! String, roundIndex: round,
-      roundDigest: value["roundDigest"] as! String, aggregateReviewHash: value["aggregateReviewHash"] as! String,
-      acceptedPrefixDigest: value["acceptedPrefixDigest"] as! String, itemCount: items,
+    identity = Identity(operationId: value["operationId"] as! String,
+      requestDigest: value["requestDigest"] as! String, aggregateReviewHash: value["aggregateReviewHash"] as! String,
+      itemCount: items,
       canonicalBytes: bytes, frameCount: count, maxSide: side,
       coarserFrameCounts: coarser, repairFrameCount: repair)
   }
 
   func matches(_ review: IOSSigningRoundReview) -> Bool {
-    guard !isClosed, operationId == review.operationId, roundIndex == review.roundIndex,
+    guard !isClosed, operationId == review.operationId, identity.requestDigest == review.requestDigest,
       identity.aggregateReviewHash == review.bindingHex,
-      identity.acceptedPrefixDigest == review.review["projected_prefix_digest"] as? String,
-      let first = Self.integer(review.review["first_ordinal"]), let end = Self.integer(review.review["end_ordinal"]),
-      end - first == identity.itemCount,
+      review.memberCount == identity.itemCount,
       let geometry = review.review["projected_response_geometry"] as? [String: Any],
       Self.integer(geometry["canonical_bytes"]) == identity.canonicalBytes,
       Self.integer(geometry["fragment_count"]) == count else { return false }
@@ -725,10 +711,10 @@ enum IOSSigningRoundFinishOutcome {
 final class IOSSigningRoundCoordinator {
   struct Adoption {
     let handle: String
-    let stagedFinalCandidate: Bool
-    init(handle: String, stagedFinalCandidate: Bool = false) {
+    let replacementCandidate: Bool
+    init(handle: String, replacementCandidate: Bool = false) {
       self.handle = handle
-      self.stagedFinalCandidate = stagedFinalCandidate
+      self.replacementCandidate = replacementCandidate
     }
   }
   struct UnifiedAdoption {
@@ -785,11 +771,12 @@ final class IOSSigningRoundCoordinator {
     var nativeCallbacks = 0
     var cleanupReady: (() -> Void)?
     var cleanupFailed = false
-    let stagedFinalCandidate: Bool
+    var lateAbortRetained: Bool?
+    let replacementCandidate: Bool
     init(alias: String, scan: VaultNativeToken,
-         stagedFinalCandidate: Bool) {
+         replacementCandidate: Bool) {
       self.alias = alias; self.scan = IOSNativeHandle(scan)
-      self.stagedFinalCandidate = stagedFinalCandidate
+      self.replacementCandidate = replacementCandidate
     }
     func closeHandles() {
       scan.close(); hidden?.close(); reviewToken?.close(); requestRetire?.close(); prepared?.close()
@@ -803,13 +790,11 @@ final class IOSSigningRoundCoordinator {
     var frameFence = IOSSigningRoundFrameFence()
     var framePending = false
     var displayId: String?
-    let roundIndex: Int
     let diagnostics: IOSPhraseDiagnosticTrace
     init(handle: IOSNativeHandle<VaultRoundResponseHandle>, metadata: IOSSigningRoundMetadata, displayId: String?,
-         roundIndex: Int, diagnostics: IOSPhraseDiagnosticTrace) {
+         diagnostics: IOSPhraseDiagnosticTrace) {
       self.handle = handle; self.metadata = metadata; self.displayId = displayId
       self.metadataIdentity = metadata.identity
-      self.roundIndex = roundIndex
       self.diagnostics = diagnostics
     }
   }
@@ -823,11 +808,10 @@ final class IOSSigningRoundCoordinator {
     var response: Response? {
       didSet { if oldValue !== response { oldValue?.handle.close() } }
     }
-    var retainedPrefix = false
     var terminalCancel: IOSNativeHandle<VaultNativeToken>?
     var lifecycleTerminating = false
     var pendingTermination: (requestedId: String, completion: (Result<[String: Any], IOSVaultFailure>) -> Void)?
-    var abortedScan: (id: String, alias: String)?
+    var abortedScan: (id: String, alias: String, response: Response)?
     init(id: String, storageOwner: IOSVaultStorageGate.Owner) {
       self.id = id; self.storageOwner = storageOwner
     }
@@ -903,22 +887,22 @@ final class IOSSigningRoundCoordinator {
   }
   var requiresPrivacyCover: Bool { hasCleanupFault }
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-  func e2eRetainsResponse(nativeOperationId: String, roundIndex: Int) -> Bool {
+  func e2eRetainsResponse(nativeOperationId: String) -> Bool {
     precondition(Thread.isMainThread)
     guard let current = operation, current.nativeOperationId == nativeOperationId,
           current.stage == nil, let response = current.response else { return false }
-    return response.roundIndex == roundIndex && response.metadata == nil && response.displayId == nil
+    return response.metadata == nil && response.displayId == nil
   }
   #endif
   func canStart(id: String) -> Bool {
     guard let current = operation else { return true }
     guard current.storageOwner.privateWork?.live == true else { return false }
     return current.response?.framePending != true && current.id == id && current.stage == nil &&
-      (current.response != nil || current.retainedPrefix)
+      current.response != nil
   }
   func reusableStorageOwner(id: String) -> IOSVaultStorageGate.Owner? {
     guard let current = operation, current.id == id, current.stage == nil,
-          (current.response != nil || current.retainedPrefix),
+          current.response != nil,
           current.storageOwner.isCurrent else { return nil }
     return current.storageOwner
   }
@@ -939,8 +923,8 @@ final class IOSSigningRoundCoordinator {
       if operation == nil { storageOwner.close() }
       return .failure(begin.status == 4 ? .busy : begin.status == 7 ? .unavailable : .native)
     }
-    let stagedFinalCandidate = begin.frame_state == 4
-    if stagedFinalCandidate && operation?.response == nil {
+    let replacementCandidate = begin.frame_state == 4
+    if replacementCandidate && operation?.response == nil {
       let released = [UInt32(0), 2, 5].contains(cancelIntake(begin.scan))
       if !released {
         hasCleanupFault = true
@@ -968,7 +952,8 @@ final class IOSSigningRoundCoordinator {
     }
     current.stage = Stage(
       alias: alias, scan: begin.scan,
-      stagedFinalCandidate: stagedFinalCandidate)
+      replacementCandidate: replacementCandidate)
+    current.stage?.originalId = id
     current.abortedScan = nil
     if storageOwner.privateWork == nil && workEffects.bind(VAULT_WORK_SIGNING_ROUND, root: storageOwner,
       protect: { [weak self, weak storageOwner] in
@@ -980,7 +965,7 @@ final class IOSSigningRoundCoordinator {
       return .failure(hasCleanupFault ? .storage : .busy)
     }
     return .success(Adoption(
-      handle: alias, stagedFinalCandidate: stagedFinalCandidate))
+      handle: alias, replacementCandidate: replacementCandidate))
   }
 
   func adoptUnified(
@@ -1018,7 +1003,8 @@ final class IOSSigningRoundCoordinator {
     let current = Operation(id: id, storageOwner: storageOwner)
     let stage = Stage(
       alias: alias, scan: result.scan,
-      stagedFinalCandidate: false)
+      replacementCandidate: false)
+    stage.originalId = id
     current.stage = stage
     operation = current
     let state: String
@@ -1049,7 +1035,7 @@ final class IOSSigningRoundCoordinator {
       session: [
         "version": 1, "id": id, "handle": alias, "phase": "scanning",
         "signingRound": true,
-        "stagedFinalCandidate": false,
+        "replacementCandidate": false,
       ],
       requestState: state))
   }
@@ -1062,6 +1048,10 @@ final class IOSSigningRoundCoordinator {
   }
 
   func ownsHandle(_ alias: String) -> Bool { operation?.stage?.alias == alias }
+  func ownsScanCancellation(id: String, handle alias: String) -> Bool {
+    guard let current = operation, let stage = current.stage else { return false }
+    return stage.alias == alias && (stage.originalId ?? current.id) == id
+  }
   func id(for alias: String) -> String? { operation?.stage?.alias == alias ? operation?.id : nil }
   func token(for alias: String) -> VaultNativeToken? { operation?.stage?.alias == alias ? operation?.stage?.scan.value : nil }
   func storageOwner(for alias: String) -> IOSVaultStorageGate.Owner? {
@@ -1226,7 +1216,7 @@ final class IOSSigningRoundCoordinator {
         case 5: failure = .expired
         case 9: failure = .storage
         case 11: failure = .rustStatus(native.status)
-        case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30, 31, 32:
+        case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
             Self.zero(native.response.display) && Self.zero(native.response.acknowledgement)
@@ -1245,9 +1235,9 @@ final class IOSSigningRoundCoordinator {
         else { self.rollbackStage(current, stage: stage, failure: failure) }
         return
       }
-      guard native.outcome == 1 && !stage.stagedFinalCandidate ||
-        native.outcome == 2 && stage.stagedFinalCandidate && current.response != nil ||
-        native.outcome == 3 && stage.stagedFinalCandidate else {
+      guard native.outcome == 1 && !stage.replacementCandidate ||
+        native.outcome == 2 && stage.replacementCandidate && current.response != nil ||
+        native.outcome == 3 && stage.replacementCandidate else {
         self.rollbackStage(current, stage: stage, failure: .native)
         return
       }
@@ -1295,12 +1285,11 @@ final class IOSSigningRoundCoordinator {
               metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
             current.nativeOperationId = metadata.operationId
-            current.retainedPrefix = metadata.roundIndex > 0
             if let display = current.response?.displayId { self.concealDisplay(display) }
             current.response?.frameFence.close(); current.response?.metadata?.close()
             current.response = Response(
               handle: IOSNativeHandle(predecessor.handle.value), metadata: metadata, displayId: displayId,
-              roundIndex: metadata.roundIndex, diagnostics: predecessor.diagnostics)
+              diagnostics: predecessor.diagnostics)
             current.stage = nil
             if let pending = current.pendingTermination {
               current.pendingTermination = nil
@@ -1381,7 +1370,6 @@ final class IOSSigningRoundCoordinator {
           if let display = current.response?.displayId { self.concealDisplay(display) }
           current.response?.frameFence.close(); current.response?.metadata?.close()
           current.response = nil
-          current.retainedPrefix = review.roundIndex > 0
           stage.review = review; stage.reviewId = reviewId
           if let pending = current.pendingTermination {
             current.pendingTermination = nil
@@ -1421,7 +1409,24 @@ final class IOSSigningRoundCoordinator {
           if prepared.status == 0, Self.nonzero(prepared.candidate) {
             stage.nativeCallbacks += 1
             if stage.cleanupDeadline == nil { stage.cleanupDeadline = self.now() + IOSProtectedAction.seconds }
-            handoff.abort(prepared.candidate, stage.cleanupDeadline!) { _ in self.finishPreparedCallback(stage) }
+            var abortPending = true
+            handoff.abort(prepared.candidate, stage.cleanupDeadline!) { result in
+              guard abortPending else { return }; abortPending = false
+              // A late candidate still owns cleanup. Do not discard its receipt
+              // while a camera/refusal cancellation is waiting for the worker.
+              if result.status == 0, result.retained <= 1,
+                 result.retained == 0 || (!stage.committed && current.response != nil) {
+                stage.lateAbortRetained = result.retained == 1
+              } else if (current.lifecycleTerminating || current.pendingTermination != nil),
+                        [UInt32(2), 5, 15].contains(result.status), result.retained == 0 {
+                stage.lateAbortRetained = false
+              } else {
+                stage.cleanupFailed = true
+                self.hasCleanupFault = true
+                current.storageOwner.block()
+              }
+              self.finishPreparedCallback(stage)
+            }
           }
           return
         }
@@ -1545,7 +1550,6 @@ final class IOSSigningRoundCoordinator {
         if let display = current.response?.displayId { self.concealDisplay(display) }
         current.response?.frameFence.close(); current.response?.metadata?.close()
         current.response = nil
-        current.retainedPrefix = review.roundIndex > 0
         stage.phase = .reviewing
         let completion = stage.preparationCompletion
         stage.preparationCompletion = nil
@@ -1678,14 +1682,6 @@ final class IOSSigningRoundCoordinator {
               #endif
               metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
-            guard metadata.roundIndex == review.roundIndex else {
-              diagnostics.mark("signing-round-match")
-              diagnostics.fail("native", nativeStatus: 0)
-              #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-              IOSAppE2E.recordSigningRoundCoordinatorReject("roundMismatch")
-              #endif
-              metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
-            }
             guard let displayId = self.makeAlias() else {
               diagnostics.mark("signing-admission")
               diagnostics.fail("native", nativeStatus: 0)
@@ -1694,7 +1690,7 @@ final class IOSSigningRoundCoordinator {
             stage.review?.close(); stage.review = nil
             current.stage = nil
             current.response = Response(handle: responseOwner, metadata: metadata, displayId: displayId,
-                                        roundIndex: review.roundIndex, diagnostics: diagnostics)
+                                        diagnostics: diagnostics)
             let descriptor = self.responseDescriptor(
               current, displayId: displayId, metadata: metadata.identity)
             completion(.success(descriptor))
@@ -1817,32 +1813,61 @@ final class IOSSigningRoundCoordinator {
     return current.stage?.diagnostics?.wire ?? current.response?.diagnostics.wire
   }
 
-  func cancelScan(id: String, handle alias: String) -> Result<[String: Any], IOSVaultFailure> {
+  func cancelHandle(id: String, handle alias: String) {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.id == id, let stage = current.stage,
-          stage.alias == alias, [.scanning, .awaitingCameraStop, .awaitingHidden, .preparing].contains(stage.phase)
-    else { return .success(["version": 1, "id": id, "status": "absent"])}
-    guard rollbackStage(current, stage: stage, failure: .cancelled,
-                        drainAsynchronously: stage.phase == .preparing) else {
-      return .failure(.storage)
+    guard let current = operation, let stage = current.stage,
+          (stage.originalId ?? current.id) == id, stage.alias == alias,
+          [.scanning, .awaitingCameraStop, .awaitingHidden, .preparing].contains(stage.phase) else { return }
+    _ = rollbackStage(current, stage: stage, failure: .cancelled,
+      drainAsynchronously: stage.phase == .preparing)
+  }
+
+  private func retainedAbortAssociation(_ current: Operation, id: String, alias: String) -> Bool {
+    guard operation === current, current.id == id, let aborted = current.abortedScan,
+          aborted.id == id, aborted.alias == alias else { return false }
+    guard current.stage == nil, !current.lifecycleTerminating, current.pendingTermination == nil,
+          !hasCleanupFault, current.storageOwner.isCurrent,
+          current.response === aborted.response else {
+      current.abortedScan = nil
+      return false
     }
-    return .success(["version": 1, "id": id, "status": "revoked"])
+    return true
+  }
+
+  /// Called on the main thread after the exact camera/presentation drain.
+  /// A saved native success may only lose retention, never acquire it later.
+  func reconcileScanCancellation(id: String, handle alias: String, value: [String: Any])
+    -> Result<[String: Any], IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    guard !hasCleanupFault else { return .failure(.storage) }
+    let retained = value["retained"] as? Bool == true && operation.map {
+      retainedAbortAssociation($0, id: id, alias: alias)
+    } == true
+    var reply = value
+    reply["retained"] = retained
+    return .success(reply)
   }
 
   func cancelScan(id: String, handle alias: String,
                   completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
+    guard !hasCleanupFault else { completion(.failure(.storage)); return }
     guard let current = operation else {
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": false])); return
     }
     guard let stage = current.stage, stage.alias == alias,
-          stage.originalId == id || current.id == id else {
-      let retained = current.abortedScan?.id == id && current.abortedScan?.alias == alias &&
-        current.id == id && current.storageOwner.isCurrent && current.response != nil && current.stage == nil
+          (stage.originalId ?? current.id) == id else {
+      let retained = retainedAbortAssociation(current, id: id, alias: alias)
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": retained])); return
     }
     guard !stage.cleanupFailed else { completion(.failure(.storage)); return }
     guard stage.cancelCompletion == nil else { completion(.failure(.busy)); return }
+    if stage.phase == .cancelling {
+      // Autonomous camera/refusal cleanup already owns the worker. Join its
+      // exact pending receipt rather than reporting absence before it settles.
+      stage.cancelCompletion = completion
+      return
+    }
     if stage.prepared == nil && ![.scanning, .awaitingCameraStop, .awaitingHidden, .preparing].contains(stage.phase) {
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": false])); return
     }
@@ -1855,7 +1880,7 @@ final class IOSSigningRoundCoordinator {
     guard let current = operation, current.id == id, let stage = current.stage,
           stage.phase == .reviewing, stage.reviewId == reviewId,
           let token = stage.requestRetire else {
-      let retained = operation.map { $0.response != nil || $0.retainedPrefix } ?? false
+      let retained = operation.map { $0.id == id && $0.storageOwner.isCurrent && $0.response != nil } ?? false
       return .success(["version": 1, "id": id, "status": "absent", "retained": retained])
     }
     let status = concealRequest(token.value)
@@ -1863,7 +1888,7 @@ final class IOSSigningRoundCoordinator {
       hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
     }
     stage.review?.close(); current.stage = nil
-    let retained = current.retainedPrefix
+    let retained = false
     closeIfEmpty(current)
     return .success(["version": 1, "id": id, "status": "cancelled", "retained": retained])
   }
@@ -1874,6 +1899,7 @@ final class IOSSigningRoundCoordinator {
     guard let current = operation, current.id == id else {
       completion(.success(["version": 1, "id": id, "status": "absent"])); return
     }
+    current.abortedScan = nil
     guard current.stage?.cleanupFailed != true else { completion(.failure(.storage)); return }
     if current.response?.framePending == true {
       guard current.pendingTermination == nil else { completion(.failure(.busy)); return }
@@ -1925,6 +1951,7 @@ final class IOSSigningRoundCoordinator {
   func interrupt() {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
+    current.abortedScan = nil
     if current.response?.framePending == true {
       current.lifecycleTerminating = true
       if let display = current.response?.displayId { concealDisplay(display) }
@@ -1992,8 +2019,10 @@ final class IOSSigningRoundCoordinator {
         stage.cleanupReady = { finish(status) }
         return
       }
+      let status: UInt32 = stage.cleanupFailed ? 9 : status
+      if stage.lateAbortRetained == false { retainedOutcome = false }
       if [UInt32(0), 2].contains(status),
-         let handoff = self.preparedHandoff, stage.originalId != nil, !terminalExitSettled,
+         let handoff = self.preparedHandoff, !terminalExitSettled,
          current.lifecycleTerminating || current.pendingTermination != nil,
          let terminal = stage.prepared?.value.terminal_cancel ?? current.terminalCancel?.value {
         // Either exact terminal may own an unadopted replacement's closing
@@ -2060,11 +2089,11 @@ final class IOSSigningRoundCoordinator {
       }
       current.stage = nil
       self.closeIfEmpty(current)
-      if current.response != nil, self.operation === current {
-        current.abortedScan = (requestedId, stage.alias)
+      if let response = current.response, self.operation === current, current.storageOwner.isCurrent {
+        current.abortedScan = (requestedId, stage.alias, response)
       }
       completion?(.failure(failure))
-      cancelledReply(current.response != nil && self.operation === current)
+      cancelledReply(self.retainedAbortAssociation(current, id: requestedId, alias: stage.alias))
     }
     if let prepared = stage.prepared, let handoff = preparedHandoff {
       handoff.abort(prepared.value.candidate, cleanupDeadline) { result in
@@ -2096,7 +2125,7 @@ final class IOSSigningRoundCoordinator {
   }
 
   private func closeIfEmpty(_ current: Operation) {
-    if current.stage == nil && current.response == nil && !current.retainedPrefix { close(current) }
+    if current.stage == nil && current.response == nil { close(current) }
   }
 
   private func close(_ current: Operation) {
@@ -2107,6 +2136,7 @@ final class IOSSigningRoundCoordinator {
     current.pendingTermination = nil
     current.stage?.review?.close(); current.response?.frameFence.close(); current.response?.metadata?.close()
     current.stage = nil; current.response = nil; current.terminalCancel = nil
+    current.abortedScan = nil
     operation = nil
     endKeepAwake(current.id)
     current.storageOwner.close()

@@ -3126,7 +3126,7 @@ enum IOSAppE2E {
           "pool": signature["pool"]!, "actionIndex": signature["action_index"]!,
         ] }
         return [
-          "globalOrdinal": member["global_ordinal"]!, "requestId": value["request_id"]!,
+          "ordinal": member["ordinal"]!, "requestId": value["request_id"]!,
           "requestDigest": value["request_digest"]!, "reviewHash": value["review_hash"]!,
           "network": value["network"]!, "accountCommitment": value["account_commitment"]!,
           "effectHash": value["effect_hash"]!, "shieldedSighash": value["shielded_sighash"]!,
@@ -3136,12 +3136,9 @@ enum IOSAppE2E {
       return [
         "schema": "seal.signing-round-review-oracle.v1", "profile": review["profile"]!,
         "purpose": review["purpose"]!, "operationId": review["operation_id"]!,
-        "manifestDigest": review["manifest_digest"]!, "roundIndex": review["round_index"]!,
-        "roundCount": review["roundCount"]!, "firstOrdinal": review["first_ordinal"]!,
-        "endOrdinal": review["end_ordinal"]!,
-        "expectedPrefixDigest": review["expected_prefix_digest"]!,
-        "projectedPrefixDigest": review["projected_prefix_digest"]!,
-        "finalRound": review["final_round"]!, "reviewBinding": review["review_binding"]!,
+        "requestDigest": review["request_digest"]!, "network": review["network"]!,
+        "accountCommitment": review["account_commitment"]!, "memberCount": review["member_count"]!,
+        "reviewBinding": review["review_binding"]!,
         "projectedResponse": [
           "canonicalBytes": geometry["canonical_bytes"]!, "fragmentCount": geometry["fragment_count"]!,
         ],
