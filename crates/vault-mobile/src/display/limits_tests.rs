@@ -25,7 +25,7 @@ fn response_limits_fixture_matches_rust() {
     let mut first_of_pair = 0;
     let mut slots_per_fragment = 0;
     for bytes in 1..=ordinary.bytes.max(pq.bytes) {
-        let schedule = ResponseSchedule::new(bytes);
+        let schedule = ResponseSchedule::new(bytes).unwrap();
         if schedule.coarser_len == 2 {
             first_of_pair = first_of_pair.max(schedule.coarser[0].1);
         }

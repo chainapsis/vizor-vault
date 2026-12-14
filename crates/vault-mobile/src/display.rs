@@ -368,7 +368,7 @@ fn response_geometry(
     // A repair frame's text grows only with its sequence number, so the one with the largest
     // is the widest that playback shows.
     let widest = encoder
-        .repair_tail(ResponseSchedule::new(canonical_bytes).repair_budget())
+        .repair_tail(ResponseSchedule::new(canonical_bytes)?.repair_budget())
         .map_err(|_| StableError::TransportLimit)?
         .into_iter()
         .max()
@@ -396,7 +396,7 @@ pub(crate) fn signing_round_response_display(
     response: &SigningRoundResponse,
     geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
-    let schedule = ResponseSchedule::new(geometry.canonical_bytes);
+    let schedule = ResponseSchedule::new(geometry.canonical_bytes)?;
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
@@ -423,7 +423,7 @@ pub(crate) fn pq_response_display(
     geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
     let request_digest = hex::encode(request_digest.as_bytes());
-    let schedule = ResponseSchedule::new(geometry.canonical_bytes);
+    let schedule = ResponseSchedule::new(geometry.canonical_bytes)?;
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
@@ -457,10 +457,9 @@ pub(crate) struct ResponseSchedule {
 }
 
 impl ResponseSchedule {
-    /// Equal-sized cycles are omitted, and so is any beyond the fragment cap. The repair
-    /// budget is the fragments that one receiver admits less every frame of the cycles, so
-    /// all of a response's frames fit one scan, even across a density change.
-    pub(crate) fn new(canonical_bytes: usize) -> Self {
+    /// Charge every offered cycle, even when only the primary plays. The
+    /// protocol accounts for repeated originals and unique repairs together.
+    pub(crate) fn new(canonical_bytes: usize) -> Result<Self, StableError> {
         let primary = canonical_bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
         let (mut coarser, mut coarser_len, mut previous) =
             ([(0, 0); COARSER_PIECE_BYTES.len()], 0, primary);
@@ -475,21 +474,17 @@ impl ResponseSchedule {
                 previous = count;
             }
         }
-        // A primary cycle past the fragment cap is not shown, so it takes no budget.
-        let shown = if primary <= vault_protocol::MAX_FRAGMENT_COUNT as usize {
-            primary
-        } else {
-            0
-        };
-        let cycles = shown + coarser[..coarser_len].iter().map(|(_, n)| n).sum::<usize>();
-        let repair_budget = vault_protocol::MAX_UNIQUE_FRAGMENTS.saturating_sub(cycles);
-        Self {
+        let counts = coarser.map(|(_, count)| count);
+        let repair_budget =
+            vault_protocol::signing_response_repair_budget(primary, &counts[..coarser_len])
+                .map_err(|_| StableError::TransportLimit)?;
+        Ok(Self {
             primary,
             coarser,
             coarser_len,
             repair_budget,
             repair_frames: vault_protocol::repair_tail_len(primary, repair_budget),
-        }
+        })
     }
 
     pub(crate) fn coarser_frame_counts(&self) -> impl Iterator<Item = usize> + '_ {
@@ -513,7 +508,6 @@ impl ResponseSchedule {
     /// repair tail, at positions from the primary frame count; the coarser cycles have none.
     pub(crate) fn slot(&self, mut index: usize) -> Option<(usize, usize, usize)> {
         let cycles = std::iter::once((SPEND_RESPONSE_FRAGMENT_BYTES, self.primary))
-            .filter(|(_, count)| *count <= vault_protocol::MAX_FRAGMENT_COUNT as usize)
             .chain(self.coarser[..self.coarser_len].iter().copied());
         for (piece_size, count) in cycles {
             if index < count {
@@ -533,7 +527,7 @@ pub(crate) fn signing_round_response_slot(
     canonical_bytes: usize,
     index: usize,
 ) -> Option<(usize, usize, usize)> {
-    ResponseSchedule::new(canonical_bytes).slot(index)
+    ResponseSchedule::new(canonical_bytes).ok()?.slot(index)
 }
 
 pub(crate) fn signing_round_response_frame(
@@ -561,7 +555,7 @@ fn response_frame(
     index: usize,
     encoder: ResponseEncoder<'_>,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    let schedule = ResponseSchedule::new(expected.canonical_bytes);
+    let schedule = ResponseSchedule::new(expected.canonical_bytes)?;
     let (piece_size, count, position) = schedule.slot(index).ok_or(StableError::InvalidInput)?;
     let encoder = encoder(piece_size).map_err(|_| StableError::TransportLimit)?;
     if encoder.fragment_count() != count {
@@ -844,7 +838,7 @@ mod tests {
         }
         // Then the primary playback continues: one primary frame in every three, with 42
         // repair frames between them.
-        assert_eq!(ResponseSchedule::new(bytes).repair_budget(), 42);
+        assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 42);
         for index in 0..63 {
             assert_eq!(
                 signing_round_response_slot(bytes, 214 + index),
@@ -865,7 +859,7 @@ mod tests {
                 Some((size, count, count - 1))
             );
         }
-        assert_eq!(ResponseSchedule::new(bytes).repair_budget(), 96);
+        assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 96);
         assert_eq!(signing_round_response_slot(bytes, 160), Some((600, 40, 40)));
         assert_eq!(
             signing_round_response_slot(bytes, 273),
@@ -875,9 +869,19 @@ mod tests {
         // A receiver admits every unique frame of any response in one scan.
         for bytes in 1..=PQ_TRANSPARENT_RESPONSE_LIMIT.bytes {
             let primary = bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
-            let schedule = ResponseSchedule::new(bytes);
+            let schedule = ResponseSchedule::new(bytes).unwrap();
             let cycles: usize = primary + schedule.coarser_frame_counts().sum::<usize>();
             let tail = schedule.repair_frame_count();
+            // Preserve the qualified schedule, including repeats, at every
+            // currently admitted byte length.
+            let previous_budget = 256 - cycles;
+            assert_eq!(
+                tail,
+                vault_protocol::repair_tail_len(primary, previous_budget)
+            );
+            if primary > 1 {
+                assert_eq!(schedule.repair_budget(), previous_budget);
+            }
             let repairs = tail - tail / vault_protocol::repair_interval(primary);
             assert!(cycles + repairs <= vault_protocol::MAX_UNIQUE_FRAGMENTS);
         }
@@ -958,7 +962,7 @@ mod tests {
         let cases: Vec<_> = shapes
             .into_iter()
             .map(|bytes| {
-                let schedule = ResponseSchedule::new(bytes);
+                let schedule = ResponseSchedule::new(bytes).unwrap();
                 let slots = (0..)
                     .take_while(|index| schedule.slot(*index).is_some())
                     .count();
