@@ -406,6 +406,25 @@ class ReviewRegressions(unittest.TestCase):
                 baseline = {"requestedSha": "base", "scope": "full", "format": "rust", "variant": "host", "result": result}
                 self.assertEqual(checks.compare_inventory(baseline, checks.parse_rust(first), "base", "rust", "host")["status"], "NOT_RUN")
 
+    def test_rustdoc_split_compile_groups_each_require_their_own_summary(self):
+        # Observed with the pinned toolchain: one Doc-tests header, separate
+        # compile and compile-fail groups, then the rustdoc completion footer.
+        first = ('Doc-tests example\nrunning 1 test\n'
+                 'test crates/example/src/lib.rs - Example (line 10) - compile ... ok\n'
+                 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n')
+        second = ('running 1 test\n'
+                  'test crates/example/src/lib.rs - Example (line 20) - compile fail ... ok\n'
+                  'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n'
+                  'all doctests ran in 0.53s; merged doctests compilation took 0.15s\n')
+        result = checks.parse_rust(first + second)
+        self.assertTrue(result["complete"], result["gaps"])
+        self.assertEqual(len(result["outcomes"]), 2)
+        self.assertFalse(checks.parse_rust(first + 'running 6 tests\n')["complete"])
+        self.assertFalse(checks.parse_rust(first + second.split('test result:')[0])["complete"])
+        # Ordinary test binaries still need their own Running header.
+        ordinary = first.replace('Doc-tests example', 'Running unittests src/lib.rs (target/debug/deps/example)')
+        self.assertFalse(checks.parse_rust(ordinary + second)["complete"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

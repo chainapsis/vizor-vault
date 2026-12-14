@@ -472,6 +472,10 @@ def parse_rust(raw):
             binary = stripped.split(" (", 1)[0]
         count = re.fullmatch(r"running (\d+) tests?", stripped)
         if count:
+            # rustdoc may run compile and compile-fail groups under one
+            # Doc-tests header. Each group still needs its own summary.
+            if not opened and binary.startswith("Doc-tests "):
+                opened = True
             if not opened:
                 gaps.append("count_without_binary:" + binary)
             if declared is not None:
