@@ -21,8 +21,10 @@ enum IndependentAdapterCaptures {
       "pq-review": "020a3cc28c6cd83ee085f010d8c643ba98c53b6ec856cb9dec7ff3bfe338b33b",
     ]
     let expected = try XCTUnwrap(hashes[name])
-    let root = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_ADAPTER_CONTRACT_ROOT"])
-    let data = try Data(contentsOf: URL(fileURLWithPath: root).appendingPathComponent(name + ".json"))
+    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: name, withExtension: "json"
+    ))
+    let data = try Data(contentsOf: url)
     let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     guard actual == expected else {
       XCTFail("Current public adapter capture hash mismatch: \(name)")
