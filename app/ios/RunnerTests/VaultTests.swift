@@ -4933,18 +4933,20 @@ final class VaultTests: XCTestCase {
     wait(for: [entered], timeout: 8)
     let locked = expectation(description: "a live bridge completes the real Rust Lock")
     var competingWon = false
+    var notificationFences: Set<ObjectIdentifier> = []
     let observers = onMainValue { NativeBridgeTestMessenger.backgroundLockObservers }
     let originalHooks = onMainValue {
       observers.map { ($0, $0.testSessionLockDidClaim, $0.testSessionLockDidStep,
-        $0.testMultiWalletBackgroundLock, $0.testDeferSessionLockStep) }
+        $0.testMultiWalletBackgroundLock, $0.testDeferSessionLockStep, $0.testLifecycleLockDidFence) }
     }
     defer {
       onMain {
-        for (observer, claimed, stepped, beforeStep, deferredStep) in originalHooks {
+        for (observer, claimed, stepped, beforeStep, deferredStep, didFence) in originalHooks {
           observer.testSessionLockDidClaim = claimed
           observer.testSessionLockDidStep = stepped
           observer.testMultiWalletBackgroundLock = beforeStep
           observer.testDeferSessionLockStep = deferredStep
+          observer.testLifecycleLockDidFence = didFence
         }
       }
     }
@@ -4971,15 +4973,28 @@ final class VaultTests: XCTestCase {
       competing.testDeferSessionLockStep = { resumeStep in
         // The third fixture already owns the real lease. Join every device
         // notification fence before scheduling its step, without parking workers.
+        for observer in observers {
+          let identity = ObjectIdentifier(observer)
+          observer.testLifecycleLockDidFence = {
+            observationLock.lock(); defer { observationLock.unlock() }
+            notificationFences.insert(identity)
+          }
+        }
         NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification,
                                         object: nil)
-        bridge.didEnterBackground()
         let fenced = DispatchGroup()
         for observer in observers {
           fenced.enter()
           observer.testEnqueueRustWork { fenced.leave() }
         }
-        fenced.notify(queue: .main, execute: resumeStep)
+        fenced.notify(queue: .main) {
+          observationLock.lock()
+          XCTAssertTrue(notificationFences.contains(ObjectIdentifier(bridge)))
+          XCTAssertTrue(notificationFences.contains(ObjectIdentifier(competing)))
+          observationLock.unlock()
+          bridge.didEnterBackground()
+          resumeStep()
+        }
       }
       competing.testRequestLifecycleLock()
     }
