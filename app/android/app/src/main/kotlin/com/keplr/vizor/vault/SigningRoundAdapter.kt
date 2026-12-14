@@ -1229,13 +1229,10 @@ internal fun validSigningRoundReview(
         listOf("operation_id", "manifest_digest", "projected_prefix_digest", "review_binding").any { !digest(root[it]) } || root["final_round"] !is Boolean) return false
     val round = uint(root["round_index"], 0xffff_ffffL) ?: return false
     val roundCount = uint(root["roundCount"], 0xffff_ffffL) ?: return false
-    if (roundCount == 0L || root["purpose"] == "pq_transparent" &&
-        (round >= roundCount || root["final_round"] != (round + 1L == roundCount))) return false
+    if (roundCount == 0L || round >= roundCount || root["final_round"] != (round + 1L == roundCount)) return false
     val first = uint(root["first_ordinal"], 0xffff_ffffL) ?: return false
     val end = uint(root["end_ordinal"], 0xffff_ffffL) ?: return false
-    if (end - first !in 1..ResponseLimits.maximumMembers.toLong()) return false
-    if (root["purpose"] == "pq_transparent" &&
-        (if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"]))) return false
+    if (end - first !in 1..ResponseLimits.maximumMembers.toLong() || if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"])) return false
     val geometry = obj(root["projected_response_geometry"]) ?: return false
     if (geometry.keys != setOf("canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes") ||
         uint(geometry["canonical_bytes"], ResponseLimits.maximumEnvelopeBytes.toLong()) !in 1..ResponseLimits.maximumEnvelopeBytes.toLong() ||
