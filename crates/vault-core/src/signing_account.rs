@@ -14,8 +14,6 @@ use crate::{
     transparent_inputs::TransparentAccountContext,
 };
 
-const TEX_CONTEXT_DOMAIN: &[u8] = b"zcash-offline-signer/tex-account/v1";
-
 /// Computes the retained semantic TEX account hash from authoritative account
 /// fields. This value is not a wire message or an admission credential.
 pub fn compute_tex_context_commitment(
@@ -49,8 +47,7 @@ pub fn compute_tex_context_commitment(
         .bytes(transparent_account_pubkey)
         .map_err(|_| Error::Internal("TEX context encoding".to_owned()))?;
     let mut hash = Sha256::new();
-    hash.update(TEX_CONTEXT_DOMAIN);
-    hash.update([0]);
+    hash.update(vault_protocol::hash_domains::TEX_ACCOUNT);
     hash.update(encoder.into_writer());
     Ok(hash.finalize().into())
 }

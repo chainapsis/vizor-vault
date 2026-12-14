@@ -30,7 +30,6 @@ use crate::{
     transaction_effect_hash,
 };
 
-const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/voting-delegation-review/v1\0";
 // TX1 effects v1 fixes this signature domain because vote-chain verifiers
 // reconstruct the V6 sighash from effects without a snapshot branch ID.
 const TX1_EFFECTS_V1_BRANCH: BranchId = BranchId::Nu6_3;
@@ -430,7 +429,7 @@ pub fn validate_delegation(
     };
     let encoded = encode_review(&review, policy.max_review_cbor_bytes)?;
     let mut hash = Sha256::new();
-    hash.update(REVIEW_DOMAIN);
+    hash.update(vault_protocol::hash_domains::VOTING_REVIEW);
     hash.update(encoded.as_slice());
     let review_hash = ReviewHash::new(hash.finalize().into());
     let (synthetic_commitment, synthetic_nullifier) =

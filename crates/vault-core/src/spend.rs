@@ -1843,8 +1843,7 @@ fn sum_outputs(outputs: &[SpendOutput], pool: ReviewPool) -> Result<u64, SpendEr
 fn hash_review(review: &SpendReview) -> Result<[u8; 32], SpendError> {
     let encoded = encode_review_cbor(review)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"zcash-offline-signer/spend-review/v3");
-    hasher.update([0]);
+    hasher.update(vault_protocol::hash_domains::SPEND_REVIEW);
     hasher.update(encoded);
     Ok(hasher.finalize().into())
 }

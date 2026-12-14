@@ -88,6 +88,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-check-native-refusal-names python3 scripts/test-check-native-refusal-names.py
   run_check host.check-native-refusal-names python3 scripts/check-native-refusal-names.py
   run_check host.check-third-party-patches python3 scripts/check-third-party-patches.py
+  run_check host.check-hash-domains python3 scripts/check-hash-domains.py
   run_check host.test-verify-signing-ui-gate python3 scripts/test-verify-signing-ui-gate.py
   run_check host.test-capture-preflight python3 scripts/test-capture-preflight.py
   run_check host.test-native-build-rustc python3 scripts/test-native-build-rustc.py

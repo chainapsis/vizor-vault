@@ -7,7 +7,6 @@ use minicbor::{Encoder, encode::Write};
 use sha2::{Digest, Sha256};
 use vault_protocol::logical_manifest::{LogicalManifestRound, LogicalSigningManifest};
 
-const DOMAIN: &[u8] = b"zcash-offline-signer/voting-delegation-prefix/v1\0";
 const FACTS_PER_MEMBER: usize = NOTE_SLOTS + 3;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -246,7 +245,7 @@ pub(crate) fn compute_voting_prefix(
         return Err(Error::Binding);
     }
     let mut hash = Sha256::new();
-    hash.update(DOMAIN);
+    hash.update(vault_protocol::hash_domains::VOTING_PREFIX);
     hash.update(&canonical);
     Ok(ComputedVotingPrefix {
         manifest: manifest_bytes,

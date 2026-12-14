@@ -14,7 +14,6 @@ use crate::{
     read_fixed,
 };
 
-const MANIFEST_DOMAIN: &[u8] = b"zcash-offline-signer/logical-spend-manifest/v1\0";
 const CHILD_MIN_ENCODED_BYTES: usize = 70;
 const ROUND_MIN_ENCODED_BYTES: usize = 4;
 const EDGE_MIN_ENCODED_BYTES: usize = 7;
@@ -584,7 +583,7 @@ impl Write for &mut ManifestBoundedWriter {
 
 fn digest(bytes: &[u8]) -> LogicalManifestDigest {
     let mut hash = Sha256::new();
-    hash.update(MANIFEST_DOMAIN);
+    hash.update(crate::hash_domains::LOGICAL_MANIFEST);
     hash.update(bytes);
     LogicalManifestDigest(hash.finalize().into())
 }
