@@ -115,6 +115,7 @@ const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits 
 struct SigningLimits {
     request: UrAdmissionLimits,
     response_and_pq: UrAdmissionLimits,
+    response_passes: usize,
     members: usize,
     signatures: usize,
     total_pczt: usize,
@@ -126,6 +127,7 @@ struct SigningLimits {
 const PRODUCT_SIGNING: SigningLimits = SigningLimits {
     request: SIGNING_ROUND_REQUEST_UR_ADMISSION,
     response_and_pq: STANDARD_UR_ADMISSION,
+    response_passes: 1,
     members: MAX_SIGNING_ROUND_MEMBERS,
     signatures: MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
     total_pczt: MAX_PCZT_BYTES,
@@ -138,6 +140,43 @@ fn signing_limits() -> SigningLimits {
         return limits;
     }
     PRODUCT_SIGNING
+}
+
+/// Unique repair allowance for one signing response. Charge all coarser
+/// originals, including any unselected cycle. Pass the returned budget to
+/// both [repair_tail_len] and [UrFragmentEncoder::repair_tail].
+///
+/// Every complete group adds a repeated primary to the attempt count.
+/// Only the other slots in the group consume new sequence numbers.
+pub fn signing_response_repair_budget(primary: usize, coarser: &[usize]) -> Result<usize, Error> {
+    let policy = signing_limits();
+    let limits = policy.response_and_pq;
+    if primary == 0 || primary > limits.source_parts as usize || coarser.len() > 2 {
+        return Err(Error::ResourceLimit);
+    }
+    let mut originals = primary;
+    let mut previous = primary;
+    for &count in coarser {
+        if count <= previous || count > MAX_FRAGMENT_COUNT as usize {
+            return Err(Error::ResourceLimit);
+        }
+        originals += count;
+        previous = count;
+    }
+    let unique = limits
+        .unique_fragments
+        .checked_sub(originals)
+        .ok_or(Error::UniqueFragmentLimit)?;
+    let slots = (limits.ingest_attempts / policy.response_passes)
+        .checked_sub(originals)
+        .ok_or(Error::IngestAttemptLimit)?;
+    if primary == 1 {
+        return Ok(0);
+    }
+    let interval = repair_interval(primary);
+    Ok(unique
+        .min(MAX_SEQUENCE_NUMBER as usize - primary)
+        .min(slots / interval * (interval - 1)))
 }
 
 impl UrMessageType {

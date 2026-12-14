@@ -29,6 +29,7 @@ fn measure() -> Measurement {
     MEASUREMENT.set(Some(SigningLimits {
         request: SIGNING,
         response_and_pq: SIGNING,
+        response_passes: 2,
         members: 1683,
         signatures: 1896,
         total_pczt: 130843,
@@ -421,6 +422,207 @@ fn oversized_pq_arrays_and_indices_fail_before_transport() {
     }
     assert!(matches!(
         PqTransparentResponse::decode(&e.into_writer()),
+        Err(Error::ResourceLimit)
+    ));
+}
+
+#[test]
+fn indexed_repair_frames_fit_two_complete_passes() {
+    use std::collections::HashSet;
+    let _policy = measure();
+    for (bytes, coarse, slots, distinct) in [
+        (601, vec![200, 100], 511, 262),
+        (12800, vec![200, 100], 511, 412),
+        (125145, vec![], 509, 499),
+        (131072, vec![], 498, 489),
+    ] {
+        let kind = if bytes == 125145 {
+            UrMessageType::PqResponse
+        } else {
+            UrMessageType::RoundResponse
+        };
+        let make = |piece| {
+            UrFragmentEncoder::from_sensitive_envelope(
+                Zeroizing::new(vec![0x42; bytes]),
+                piece,
+                kind.as_str(),
+            )
+            .unwrap()
+        };
+        let primary = make(600);
+        let k = primary.fragment_count();
+        let mut seen = HashSet::new();
+        let mut text = 0;
+        let mut total = 0;
+        let mut charge = |sender: &UrFragmentEncoder, seq: u32| {
+            let frame = Zeroizing::new(sender.fragment_with_sequence(seq).unwrap());
+            let part = preflight(&frame, kind.admission()).unwrap();
+            assert_eq!(part.sequence, seq);
+            assert_eq!(
+                part.metadata.unwrap().sequence_count as usize,
+                sender.fragment_count()
+            );
+            assert!((1..=1024).contains(&seq));
+            seen.insert((sender.fragment_count(), seq));
+            text += frame.len();
+            total += 1;
+        };
+        for seq in 1..=k as u32 {
+            charge(&primary, seq);
+        }
+        let mut counts = Vec::new();
+        for piece in coarse {
+            let sender = make(piece);
+            assert!(sender.fragment_count() <= 128);
+            counts.push(sender.fragment_count());
+            for seq in 1..=sender.fragment_count() as u32 {
+                charge(&sender, seq);
+            }
+        }
+        let budget = signing_response_repair_budget(k, &counts).unwrap();
+        let tail = primary.repair_tail(budget).unwrap();
+        assert_eq!(tail.len(), repair_tail_len(k, budget));
+        for (i, seq) in tail.into_iter().enumerate() {
+            if i % repair_interval(k) == 0 {
+                assert_eq!(seq as usize, i / repair_interval(k) % k + 1);
+            } else {
+                assert!(seq as usize > k);
+            }
+            charge(&primary, seq);
+        }
+        assert_eq!((total, seen.len()), (slots, distinct));
+        assert!(total * 2 <= 1024);
+        assert!(text * 2 <= 1572864);
+        if bytes == 125145 {
+            assert!(text * 2 <= 1293878);
+        }
+    }
+}
+
+#[test]
+fn response_groups_are_maximal_at_every_length() {
+    assert_eq!(signing_response_repair_budget(22, &[64, 128]), Ok(42));
+    assert_eq!(signing_response_repair_budget(40, &[120]), Ok(96));
+    let _policy = measure();
+    assert!(signing_response_repair_budget(257, &[]).is_err());
+    assert!(signing_response_repair_budget(22, &[64, 129]).is_err());
+    assert!(signing_response_repair_budget(22, &[22]).is_err());
+    assert!(signing_response_repair_budget(22, &[64, 128, 200]).is_err());
+    let mut violations = 0;
+    for size in 1usize..=131072 {
+        let k = size.div_ceil(600);
+        let mut coarse = Vec::new();
+        for width in [200, 100] {
+            let count = size.div_ceil(width);
+            if count > 128 {
+                break;
+            }
+            if count > coarse.last().copied().unwrap_or(k) {
+                coarse.push(count);
+            }
+        }
+        let originals = k + coarse.iter().sum::<usize>();
+        let budget = signing_response_repair_budget(k, &coarse).unwrap();
+        let m = repair_interval(k);
+        let length = repair_tail_len(k, budget);
+        let slots = originals + length;
+        assert_eq!(length % m, 0);
+        assert!(slots * 2 <= 1024 && slots - length / m <= 512);
+        assert!(k == 1 || (slots + m) * 2 > 1024);
+        if (originals + repair_tail_len(k, 512 - originals)) * 2 > 1024 {
+            violations += 1;
+        }
+    }
+    assert_eq!(violations, 109200);
+}
+
+#[test]
+fn typed_round_receivers_complete_at_directional_limits() {
+    use signing_round::{
+        SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
+        SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
+    };
+    let _policy = measure();
+    let request = ordinary(&[38285, 38286]).unwrap();
+    let mut tx = UrFragmentEncoder::for_signing_round_request(&request, 300).unwrap();
+    let mut rx = SigningRoundRequestReassembler::new();
+    for part in 1..=256 {
+        let frame = Zeroizing::new(tx.next_fragment().unwrap());
+        let result = rx
+            .receive(&frame, Duration::from_millis(part * 167))
+            .unwrap();
+        if part < 256 {
+            assert!(matches!(
+                result,
+                SigningRoundRequestReceiveStatus::Pending {
+                    expected_fragments: 256,
+                    ..
+                }
+            ));
+        } else {
+            assert!(
+                matches!(result, SigningRoundRequestReceiveStatus::Complete(decoded) if *decoded == request)
+            );
+        }
+    }
+
+    // Independent shape control. The maximum response has a different member set.
+    let value = response(1896, 42).unwrap();
+    let tx = UrFragmentEncoder::for_signing_round_response(&value, 600).unwrap();
+    let mut rx = SigningRoundResponseReassembler::new();
+    for seq in (1..=219).rev() {
+        let frame = Zeroizing::new(tx.fragment_with_sequence(seq).unwrap());
+        let result = rx.receive(&frame, Duration::ZERO).unwrap();
+        if seq == 1 {
+            assert!(
+                matches!(result, SigningRoundResponseReceiveStatus::Complete(decoded) if *decoded == value)
+            );
+        } else {
+            assert!(matches!(
+                result,
+                SigningRoundResponseReceiveStatus::Pending {
+                    expected_fragments: 219,
+                    ..
+                }
+            ));
+        }
+    }
+}
+
+#[test]
+fn full_map_bound_includes_skipped_information_and_rejects_malformed_claims() {
+    let _policy = measure();
+    let request = ordinary(&[65535, 65306]).unwrap();
+    let mut body = request.encode_sensitive().unwrap();
+    assert_eq!(body.len(), 131070);
+    assert_eq!(body[0], 0xa4);
+    body[0] = 0xa5;
+    body.extend_from_slice(&[21, 0x40]);
+    assert!(SigningRoundRequest::decode(&body).unwrap() == request);
+    body[131071] = 0x41;
+    body.push(0);
+    assert!(matches!(
+        SigningRoundRequest::decode(&body),
+        Err(Error::EnvelopeTooLarge(131073))
+    ));
+    for key in [9, 10] {
+        let truncated = [0xa1, key, 0x99, 0x06, 0x93];
+        let kind = if key == 9 {
+            UrMessageType::RoundRequest
+        } else {
+            UrMessageType::RoundResponse
+        };
+        assert!(matches!(
+            Message::decode_for_ur_type(kind.as_str(), &truncated),
+            Err(Error::ResourceLimit)
+        ));
+    }
+    let mut body = ordinary(&[1]).unwrap().encode_sensitive().unwrap();
+    body[0] = 0xa5;
+    body.extend_from_slice(&[21, 0x98, 65]);
+    body.extend_from_slice(&[0; 65]);
+    assert!(matches!(
+        SigningRoundRequest::decode(&body),
         Err(Error::ResourceLimit)
     ));
 }
