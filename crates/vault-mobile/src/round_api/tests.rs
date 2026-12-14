@@ -303,7 +303,10 @@ fn capture_live_payment(
             panic!("ordinary round")
         };
         assert_eq!(reviewing.generation, selected.generation);
-        assert!(Arc::ptr_eq(review.data.as_ref().unwrap(), &reviewing.review));
+        assert!(Arc::ptr_eq(
+            review.data.as_ref().unwrap(),
+            &reviewing.review
+        ));
         assert_eq!(reviewing.binding.request, request_identity);
         let aggregate = prepared.review();
         assert!(review.review_binding().as_bytes() == aggregate.binding().as_bytes());
@@ -316,7 +319,10 @@ fn capture_live_payment(
         );
         let content = &parsed["content"];
         assert_eq!(content["fee_zat"], aggregate.fee_zat());
-        assert_eq!(content["fee_above_standard"], aggregate.fee_above_standard());
+        assert_eq!(
+            content["fee_above_standard"],
+            aggregate.fee_above_standard()
+        );
         assert_eq!(
             content["change_index_unusual"],
             aggregate.change_index_unusual()
