@@ -82,7 +82,7 @@ class BatchReviewAdapterContractTest {
     @Test fun changedMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_payment_member_ordinals")
     @Test fun expectedPrefixSemanticsAreLeftWithRust() = runCase("expected_prefix_mismatch", true)
     @Test fun projectedPrefixSemanticsAreLeftWithRust() = runCase("projected_prefix_mismatch", true)
-    @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false)
+    @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false, "producer_row_09_payment_fee_warning")
     @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
     @Test fun status26KeepsTheExistingShortPacketFailure() = runCase("status_26", false)
 }

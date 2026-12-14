@@ -46,7 +46,7 @@ class SigningRoundReviewProjectionTest {
         assertTrue(validSigningRoundReview(projection, projection["review_binding"] as String) { "mainnet" })
     }
 
-    @Test fun paymentFeeWarningsRequireNativeBooleansAndAnyMemberAgreement() {
+    @Test fun paymentFeeWarningSemanticsBelongToThePreparedProducer() {
         val original = storedSchema2PaymentReviewProjection()
         fun projected(top: Any?, memberFlag: Any?, omitMember: Boolean = false): Map<String, Any?> {
             @Suppress("UNCHECKED_CAST")
@@ -65,11 +65,12 @@ class SigningRoundReviewProjectionTest {
         fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value,
             original["review_binding"] as String) { "mainnet" }
         assertTrue(accepted(projected(false, false)))
-        // Android checks the native boolean contract, not a second fee policy.
+        // producer_row_09_payment_fee_warning owns aggregate/member agreement.
         assertTrue(accepted(projected(true, true)))
-        for ((top, member) in listOf(false to true, true to false, 1 to false, null to false)) {
-            assertFalse(accepted(projected(top, member)))
+        for ((top, member) in listOf(false to true, true to false, 1 to false)) {
+            assertTrue(accepted(projected(top, member)))
         }
+        assertFalse(accepted(projected(null, false))) // Closed envelope extraction is still retained.
         // producer_row_05_payment_schema_booleans owns nested schema/Boolean semantics.
         assertTrue(accepted(projected(false, "false")))
         assertTrue(accepted(projected(false, false, omitMember = true)))

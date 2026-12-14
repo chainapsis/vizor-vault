@@ -78,7 +78,8 @@ class OrdinarySendAdapterContractTest {
         producerTest = "producer_row_05_payment_schema_booleans")
     @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
     @Test fun missingOwnershipClaimIsForwardedForDartToReject() = runCase("missing_ownership_claim", true)
-    @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false)
+    @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false,
+        producerTest = "producer_row_09_payment_fee_warning")
     @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
     @Test fun status33KeepsItsRefusalAndNeverPublishesReview() = runCase("status_33", false)
     @Test fun refusalWithNonzeroBindingIsMalformed() = runCase("status_33", false,
