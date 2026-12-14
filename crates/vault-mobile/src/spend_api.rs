@@ -1018,7 +1018,7 @@ fn encode_round_review_json_with_cap<'a>(
             return Err(VaultNativeStatus::BindingMismatch);
         }
         let member = RoundMemberEnvelope {
-            ordinal: ordinal,
+            ordinal,
             change_index_unusual: terminal_fact.unusual(),
             review: RoundMemberJson::new(review, *hash.as_bytes()),
         };
@@ -1541,10 +1541,10 @@ mod tests {
 
     fn projection_facts<'a>(
         aggregate: &'a [u8; 32],
-        prefix: &'a [u8; 32],
+        request_digest: &'a [u8; 32],
     ) -> RoundReviewProjectionFacts<'a> {
         static OPERATION: [u8; 32] = [0x01; 32];
-        static MANIFEST: [u8; 32] = [0x02; 32];
+        static ACCOUNT: [u8; 32] = [0x02; 32];
         static MEMBER_CHANGE_INDEX_REVIEWS: [SigningRoundMemberChangeIndexReview; 8] = [
             SigningRoundMemberChangeIndexReview::new(0, false),
             SigningRoundMemberChangeIndexReview::new(1, false),
@@ -1558,16 +1558,13 @@ mod tests {
         RoundReviewProjectionFacts {
             voting: None,
             operation_id: &OPERATION,
-            manifest_digest: &MANIFEST,
-            round_index: 0,
-            round_count: 1,
-            first_ordinal: 0,
-            end_ordinal: 1,
-            expected_prefix_digest: None,
-            projected_prefix_digest: prefix,
-            final_round: true,
+            request_digest,
+            network: selected_network(),
+            account_commitment: &ACCOUNT,
+            member_count: 1,
             review_binding: aggregate,
             fee_zat: 20_000,
+            fee_above_standard: false,
             change_index_unusual: false,
             member_change_index_reviews: &MEMBER_CHANGE_INDEX_REVIEWS,
             total_leaving_zat: 30_000,
@@ -1582,9 +1579,9 @@ mod tests {
     fn round_projection_schema3_preserves_empty_transparent_inputs() {
         let (review, hash) = schema3_review();
         let aggregate = [0x11; 32];
-        let prefix = [0x12; 32];
+        let request_digest = [0x12; 32];
         let bytes = encode_round_review_json(
-            projection_facts(&aggregate, &prefix),
+            projection_facts(&aggregate, &request_digest),
             std::iter::once((
                 0,
                 vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
@@ -1610,10 +1607,10 @@ mod tests {
         let (mut review, hash) = schema3_review();
         review.change_index_unusual = true;
         let aggregate = [0x11; 32];
-        let prefix = [0x12; 32];
+        let request_digest = [0x12; 32];
 
         let bytes = encode_round_review_json(
-            projection_facts(&aggregate, &prefix),
+            projection_facts(&aggregate, &request_digest),
             std::iter::once((
                 0,
                 vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
@@ -1633,7 +1630,7 @@ mod tests {
         assert_eq!(value["content"]["change_index_unusual"], false);
 
         review.change_index_unusual = false;
-        let mut facts = projection_facts(&aggregate, &prefix);
+        let mut facts = projection_facts(&aggregate, &request_digest);
         facts.change_index_unusual = true;
         let terminal = [SigningRoundMemberChangeIndexReview::new(0, true)];
         facts.member_change_index_reviews = &terminal;
@@ -1670,14 +1667,12 @@ mod tests {
             sighash: [0x22; 32],
         });
         let aggregate = [0x11; 32];
-        let prefix = [0x12; 32];
-        let mut facts = projection_facts(&aggregate, &prefix);
-        facts.first_ordinal = 4;
-        facts.end_ordinal = 5;
+        let request_digest = [0x12; 32];
+        let facts = projection_facts(&aggregate, &request_digest);
         let bytes = encode_round_review_json(
             facts,
             std::iter::once((
-                4,
+                0,
                 vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
                 hash,
             )),
@@ -1733,7 +1728,7 @@ mod tests {
 
         let member_len = |review: &SpendReview, ordinal, hash: ReviewHash| {
             serde_json::to_vec(&RoundMemberEnvelope {
-                ordinal: ordinal,
+                ordinal,
                 change_index_unusual: false,
                 review: RoundMemberJson::new(review, *hash.as_bytes()),
             })
@@ -1791,9 +1786,9 @@ mod tests {
         let first = review.clone();
         let mut second = review;
         let aggregate = [0x11; 32];
-        let prefix = [0x12; 32];
-        let mut two_member_facts = projection_facts(&aggregate, &prefix);
-        two_member_facts.end_ordinal = 2;
+        let request_digest = [0x12; 32];
+        let mut two_member_facts = projection_facts(&aggregate, &request_digest);
+        two_member_facts.member_count = 2;
         let oversized_wrapper = encode_round_review_json_with_cap(
             two_member_facts,
             [(0, &first, hash), (1, &second, hash)]
@@ -1820,8 +1815,8 @@ mod tests {
         }
         assert_eq!(wrapper_padding, 0);
 
-        let mut two_member_facts = projection_facts(&aggregate, &prefix);
-        two_member_facts.end_ordinal = 2;
+        let mut two_member_facts = projection_facts(&aggregate, &request_digest);
+        two_member_facts.member_count = 2;
         let exact_wrapper = encode_round_review_json_with_cap(
             two_member_facts,
             [(0, &first, hash), (1, &second, hash)]
@@ -1841,8 +1836,8 @@ mod tests {
         assert_eq!(exact_wrapper.len(), MAX_OUTPUT_BYTES);
 
         second.outputs[0].address.push('x');
-        let mut two_member_facts = projection_facts(&aggregate, &prefix);
-        two_member_facts.end_ordinal = 2;
+        let mut two_member_facts = projection_facts(&aggregate, &request_digest);
+        two_member_facts.member_count = 2;
         assert_eq!(
             encode_round_review_json_with_cap(
                 two_member_facts,
@@ -1877,24 +1872,20 @@ mod tests {
             sighash: [0x32; 32],
         });
         let aggregate = [0x41; 32];
-        let prefix = [0x42; 32];
-        let mut facts = projection_facts(&aggregate, &prefix);
-        facts.first_ordinal = 7;
-        facts.end_ordinal = 8;
-        let mut encode_facts = projection_facts(&aggregate, &prefix);
-        encode_facts.first_ordinal = 7;
-        encode_facts.end_ordinal = 8;
+        let request_digest = [0x42; 32];
+        let facts = projection_facts(&aggregate, &request_digest);
+        let encode_facts = projection_facts(&aggregate, &request_digest);
         let bytes = encode_round_review_json(
             encode_facts,
             std::iter::once((
-                7,
+                0,
                 vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
                 hash,
             )),
         )
         .unwrap();
         let expected = [RoundMemberEnvelope {
-            ordinal: 7,
+            ordinal: 0,
             change_index_unusual: false,
             review: RoundMemberJson::new(&review, *hash.as_bytes()),
         }];
@@ -2030,9 +2021,9 @@ mod tests {
         assert_eq!(positive_required_orchard_inputs, 2);
 
         let aggregate = [0x71; 32];
-        let prefix = [0x72; 32];
+        let request_digest = [0x72; 32];
         let bytes = encode_round_review_json(
-            projection_facts(&aggregate, &prefix),
+            projection_facts(&aggregate, &request_digest),
             std::iter::once((
                 0,
                 vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
@@ -2040,7 +2031,7 @@ mod tests {
             )),
         )
         .unwrap();
-        let facts = projection_facts(&aggregate, &prefix);
+        let facts = projection_facts(&aggregate, &request_digest);
         let expected = [RoundMemberEnvelope {
             ordinal: 0,
             change_index_unusual: false,
@@ -2114,9 +2105,9 @@ mod tests {
 
         let (review, hash) = schema3_review();
         let aggregate = [0x61; 32];
-        let prefix = [0x62; 32];
+        let request_digest = [0x62; 32];
         let exact = encode_round_review_json_with_cap(
-            projection_facts(&aggregate, &prefix),
+            projection_facts(&aggregate, &request_digest),
             std::iter::once((
                 0,
                 vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
@@ -2127,7 +2118,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             encode_round_review_json_with_cap(
-                projection_facts(&aggregate, &prefix),
+                projection_facts(&aggregate, &request_digest),
                 std::iter::once((
                     0,
                     vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
@@ -2141,7 +2132,7 @@ mod tests {
         );
         assert_eq!(
             encode_round_review_json_with_cap(
-                projection_facts(&aggregate, &prefix),
+                projection_facts(&aggregate, &request_digest),
                 std::iter::once((
                     0,
                     vault_core::signing_round_verification::SigningMemberReview::Payment(&review),

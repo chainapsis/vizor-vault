@@ -35,7 +35,7 @@ fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
     )
     .unwrap();
     let prepared = identity
-        .prepare_signing_round_zero(
+        .prepare_signing_request(
             SpendPolicy::provisional(NetworkId::Testnet),
             one_member_round(request),
             limits(),
@@ -113,7 +113,7 @@ fn public_vault(network: NetworkId) -> VaultMaterial {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).unwrap()
 }
 
 fn pool(
@@ -201,7 +201,7 @@ fn assert_complete_response(
         .members()
         .map(|(_, member)| member)
         .zip(request.children())
-        .map(|(member, child)| (child.global_ordinal(), *member.review_hash()))
+        .map(|(member, child)| (child.ordinal(), *member.review_hash()))
         .collect::<Vec<_>>();
     let accessor_reviews = prepared
         .member_reviews_with_hashes()
@@ -384,7 +384,7 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
         );
 
         let prepared = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(case.network),
                 one_member_round(request),
                 limits(),
@@ -408,7 +408,7 @@ fn public_bip39_vault_preserves_finish_resource_classification() {
     let material = public_vault(NetworkId::Testnet);
     let identity = material.process_viewing_identity().unwrap();
     let prepared = identity
-        .prepare_signing_round_zero(
+        .prepare_signing_request(
             SpendPolicy::provisional(NetworkId::Testnet),
             one_member_round(request),
             limits(),
@@ -473,7 +473,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     );
     let edge = request.manifest().unwrap().edges()[0].clone();
     let prepared = identity
-        .prepare_signing_round_zero(
+        .prepare_signing_request(
             SpendPolicy::provisional(NetworkId::Testnet),
             request.clone(),
             limits(),
@@ -505,7 +505,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
 
     for failing in 0..2 {
         let mut prepared = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request.clone(),
                 limits(),
@@ -582,7 +582,7 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
         .iter()
         .map(|child| {
             LogicalManifestChild::new(
-                child.global_ordinal(),
+                child.ordinal(),
                 child.request().request_id,
                 child.request().request_digest,
             )
@@ -614,7 +614,7 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
     reset_bundle_sign_observer();
     assert!(
         identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 limits(),
@@ -686,7 +686,7 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
         .unwrap();
         let material = public_vault(linked.network());
         let identity = material.process_viewing_identity().unwrap();
-        let result = identity.prepare_signing_round_zero(
+        let result = identity.prepare_signing_request(
             SpendPolicy::provisional(linked.network()),
             round_zero,
             limits(),
@@ -731,7 +731,7 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
             .unwrap();
             reset_bundle_sign_observer();
             assert!(matches!(
-                identity.prepare_signing_round_zero(
+                identity.prepare_signing_request(
                     SpendPolicy::provisional(linked.network()),
                     round_zero,
                     limits(),

@@ -280,6 +280,8 @@ pub fn commit_prepared(
             .clone()
             .ok_or(VaultNativeStatus::Internal)?;
         let claim = arm_worker(&mut viewing, Arc::clone(&identity), None)?;
+        #[cfg(test)]
+        test_activity::commit();
         let state = std::mem::replace(&mut session.state, SessionState::Idle);
         let SessionState::Round(round) = state else {
             unreachable!("validated candidate owner");

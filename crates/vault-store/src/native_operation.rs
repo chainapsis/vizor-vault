@@ -478,7 +478,7 @@ mod tests {
     };
 
     fn round_limits() -> SigningRoundLimits {
-        SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+        SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).unwrap()
     }
 
     fn fixture_round(
@@ -599,9 +599,9 @@ mod tests {
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let policy = SpendPolicy::provisional(NetworkId::Testnet);
         let native = identity
-            .prepare_signing_round_zero(policy, request.clone(), round_limits())
+            .prepare_signing_request(policy, request.clone(), round_limits())
             .unwrap();
-        let pure = vault_core::signing_round_verification::prepare_round_zero(
+        let pure = vault_core::signing_round_verification::prepare_request(
             identity.signing_account(),
             policy,
             request,
@@ -620,9 +620,9 @@ mod tests {
         let policy = SpendPolicy::provisional(NetworkId::Testnet);
         let first_request = request_for_round(&fixture, &manifest, 0, None);
         let native_prepared = identity
-            .prepare_signing_round_zero(policy, first_request.clone(), round_limits())
+            .prepare_signing_request(policy, first_request.clone(), round_limits())
             .unwrap();
-        let pure_prepared = vault_core::signing_round_verification::prepare_round_zero(
+        let pure_prepared = vault_core::signing_round_verification::prepare_request(
             identity.signing_account(),
             policy,
             first_request,
@@ -689,7 +689,7 @@ mod tests {
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let prepared = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 round_limits(),
@@ -770,7 +770,7 @@ mod tests {
                     .unwrap()
             } else {
                 identity
-                    .prepare_signing_round_zero(policy, request, round_limits())
+                    .prepare_signing_request(policy, request, round_limits())
                     .unwrap()
             };
             assert_eq!(prepared.final_round(), round_index + 1 == partitions.len());
@@ -872,7 +872,7 @@ mod tests {
         let policy = SpendPolicy::provisional(NetworkId::Testnet);
         let first = request_for_round(&fixture, &manifest, 0, None);
         let prepared = identity
-            .prepare_signing_round_zero(policy, first, round_limits())
+            .prepare_signing_request(policy, first, round_limits())
             .unwrap();
         let prior = Arc::new(prepared_prefix_for_graph_test(prepared));
         let prior_digest = prior.digest();
@@ -960,7 +960,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            identity.prepare_signing_round_zero(
+            identity.prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 later,
                 round_limits(),
@@ -969,9 +969,9 @@ mod tests {
         ));
 
         let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
-        let too_small = SigningRoundLimits::new(1, 4096, 1, 1, 8 * 1024 * 1024, 1).unwrap();
+        let too_small = SigningRoundLimits::new(1, 4096, 1, 8 * 1024 * 1024, 1).unwrap();
         assert!(matches!(
-            identity.prepare_signing_round_zero(
+            identity.prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 too_small,
@@ -986,7 +986,7 @@ mod tests {
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let prepared = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request.clone(),
                 round_limits(),
@@ -1049,20 +1049,11 @@ mod tests {
                 })
                 .sum(),
         );
-        let exact = || {
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures,
-                prefix_bytes,
-                review_bytes,
-                members,
-            )
-            .unwrap()
-        };
+        let exact =
+            || SigningRoundLimits::new(members, facts, signatures, review_bytes, members).unwrap();
         assert!(
             identity
-                .prepare_signing_round_zero(
+                .prepare_signing_request(
                     SpendPolicy::provisional(NetworkId::Testnet),
                     request.clone(),
                     exact(),
@@ -1070,63 +1061,15 @@ mod tests {
                 .is_ok()
         );
         for limits in [
-            SigningRoundLimits::new(
-                members - 1,
-                facts,
-                signatures,
-                prefix_bytes,
-                review_bytes,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts - 1,
-                signatures,
-                prefix_bytes,
-                review_bytes,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures - 1,
-                prefix_bytes,
-                review_bytes,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures,
-                prefix_bytes - 1,
-                review_bytes,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures,
-                prefix_bytes,
-                review_bytes - 1,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures,
-                prefix_bytes,
-                review_bytes,
-                members - 1,
-            )
-            .unwrap(),
+            SigningRoundLimits::new(members - 1, facts, signatures, review_bytes, members).unwrap(),
+            SigningRoundLimits::new(members, facts - 1, signatures, review_bytes, members).unwrap(),
+            SigningRoundLimits::new(members, facts, signatures - 1, review_bytes, members).unwrap(),
+            SigningRoundLimits::new(members, facts, signatures, review_bytes, members).unwrap(),
+            SigningRoundLimits::new(members, facts, signatures, review_bytes - 1, members).unwrap(),
+            SigningRoundLimits::new(members, facts, signatures, review_bytes, members - 1).unwrap(),
         ] {
             assert!(matches!(
-                identity.prepare_signing_round_zero(
+                identity.prepare_signing_request(
                     SpendPolicy::provisional(NetworkId::Testnet),
                     request.clone(),
                     limits,
@@ -1142,7 +1085,7 @@ mod tests {
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let prepared = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 round_limits(),
@@ -1150,7 +1093,7 @@ mod tests {
             .unwrap();
         let (_, different) = fixture_round("consolidation", 3, 2);
         let wrong = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 different,
                 round_limits(),

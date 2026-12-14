@@ -1108,7 +1108,7 @@ mod tests {
         response: &vault_protocol::SigningResponse,
         proof_keys: &[vault_protocol::ScopedSaplingProofKey],
     ) -> Result<(), vault_core::signing_round_verification::SigningRoundVerificationError> {
-        use vault_core::signing_round_verification::{SigningRoundLimits, prepare_round_zero};
+        use vault_core::signing_round_verification::{SigningRoundLimits, prepare_request};
         use vault_protocol::{
             ReviewHash,
             logical_manifest::{
@@ -1146,11 +1146,11 @@ mod tests {
         )
         .unwrap();
         let context = SigningAccountContext::from_account_export(export).unwrap();
-        let prepared = prepare_round_zero(
+        let prepared = prepare_request(
             &context,
             vault_core::spend::SpendPolicy::provisional(request.network),
             round.clone(),
-            SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap(),
+            SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 64).unwrap(),
         )
         .unwrap();
         let response = SigningRoundResponse::new_with_sapling_proof_keys(

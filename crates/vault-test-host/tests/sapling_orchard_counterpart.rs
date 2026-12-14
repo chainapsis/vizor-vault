@@ -13,9 +13,7 @@ use serde_json::{Value, json};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{
-        SigningRoundLimits, SigningRoundPrepareError, prepare_round_zero,
-    },
+    signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError, prepare_request},
     spend::{
         InputAuthorization, ReviewPool, SpendError, SpendMemoKind, SpendPolicy, SpendScope,
         ValidatedSpend,
@@ -487,15 +485,7 @@ fn round_request(child: SigningRequest) -> SigningRoundRequest {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(
-        2,
-        256,
-        64,
-        vault_protocol::MAX_ENVELOPE_BYTES,
-        128 * 1024,
-        2,
-    )
-    .unwrap()
+    SigningRoundLimits::new(2, 256, 64, 128 * 1024, 2).unwrap()
 }
 
 // Verify the native response before applying its signatures to a separate copy
@@ -524,7 +514,7 @@ fn assert_native_original_signatures(original: &Pczt, compact: bool) {
     let identity = material.process_viewing_identity().unwrap();
     let policy = SpendPolicy::provisional(NetworkId::Testnet);
     let prepared = identity
-        .prepare_signing_round_zero(policy, request.clone(), limits())
+        .prepare_signing_request(policy, request.clone(), limits())
         .unwrap();
     let expected_signatures = prepared
         .member_reviews()
@@ -539,7 +529,7 @@ fn assert_native_original_signatures(original: &Pczt, compact: bool) {
     let operation = prepared.approve(binding).unwrap();
     let lease = *operation.lease_bytes();
     let completed = material.finish_signing_round(operation, &lease).unwrap();
-    let verified = prepare_round_zero(&account, policy, request.clone(), limits())
+    let verified = prepare_request(&account, policy, request.clone(), limits())
         .unwrap()
         .verify_response(completed.canonical_response())
         .unwrap();
@@ -1187,7 +1177,7 @@ fn assert_native_prepare_refusal(pczt: &Pczt, expected: SigningRoundPrepareError
     let (_, child) = request(pczt);
     assert_eq!(
         identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 round_request(child),
                 limits()

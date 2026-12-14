@@ -12,7 +12,7 @@ use transparent::{
 };
 use vault_core::{
     signing_account::SigningAccountContext, signing_round_verification::SigningRoundLimits,
-    signing_round_verification::prepare_round_zero, spend::SpendPolicy,
+    signing_round_verification::prepare_request, spend::SpendPolicy,
 };
 use vault_protocol::{
     NetworkId, RequestId, SaplingProofKeyScope, SigningRequest,
@@ -179,9 +179,9 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         SigningRoundRequest::decode(&request.encode().unwrap()).unwrap(),
         request
     );
-    let limits = SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap();
+    let limits = SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap();
     let prepared = identity
-        .prepare_signing_round_zero(SpendPolicy::provisional(network), request.clone(), limits)
+        .prepare_signing_request(SpendPolicy::provisional(network), request.clone(), limits)
         .unwrap();
     assert_eq!(prepared.review().fee_zat(), 510_000);
     assert_eq!(prepared.review().total_leaving_zat(), 510_000);
@@ -223,7 +223,7 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         assert_eq!(projection.fragment_count(), encoder.fragment_count());
         assert!(encoder.fragment_count() <= cap);
     }
-    let verified = prepare_round_zero(&account, SpendPolicy::provisional(network), request, limits)
+    let verified = prepare_request(&account, SpendPolicy::provisional(network), request, limits)
         .unwrap()
         .verify_response(completed.canonical_response())
         .unwrap();

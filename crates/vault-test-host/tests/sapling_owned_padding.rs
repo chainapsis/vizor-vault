@@ -829,10 +829,10 @@ fn canonical_native_entry_refuses_direct_tex_and_external_sapling() {
                 )
                 .unwrap();
                 let identity = material.process_viewing_identity().unwrap();
-                let result = identity.prepare_signing_round_zero(
+                let result = identity.prepare_signing_request(
                     SpendPolicy::provisional(network),
                     request,
-                    SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                    SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
                 );
                 assert_eq!(result.err().unwrap(), expected);
             }
@@ -993,7 +993,7 @@ fn sapling_user_address_must_be_canonical_and_match_the_actual_receiver() {
 fn native_round_projects_and_signs_exact_scoped_responses_before_key_application() {
     use vault_core::{
         signing_account::SigningAccountContext, signing_round_verification::SigningRoundLimits,
-        signing_round_verification::prepare_round_zero,
+        signing_round_verification::prepare_request,
     };
     use vault_protocol::{
         SaplingProofKeyScope, ScopedSaplingProofKey,
@@ -1070,15 +1070,9 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
                     .collect(),
             )
             .unwrap();
-            let limits =
-                SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 40)
-                    .unwrap();
+            let limits = SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 40).unwrap();
             let prepared = identity
-                .prepare_signing_round_zero(
-                    SpendPolicy::provisional(network),
-                    request.clone(),
-                    limits,
-                )
+                .prepare_signing_request(SpendPolicy::provisional(network), request.clone(), limits)
                 .unwrap();
             assert_eq!(prepared.review().fee_zat(), FEE * requests.len() as u64);
             assert_eq!(
@@ -1115,7 +1109,7 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
                 assert!(encoder.fragment_count() <= expected_count);
             }
             let verify = |bytes: &[u8]| {
-                prepare_round_zero(
+                prepare_request(
                     &account,
                     SpendPolicy::provisional(network),
                     request.clone(),

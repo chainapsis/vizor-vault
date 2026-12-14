@@ -14,7 +14,7 @@ use vault_core::{
     signing_account::SigningAccountContext,
     signing_round_verification::{
         CustodyFreeVerifiedPrefix, SigningRoundLimits, SigningRoundPrepareError,
-        SigningRoundVerificationError, prepare_round_continuation, prepare_round_zero,
+        SigningRoundVerificationError, prepare_request, prepare_round_continuation,
     },
     spend::SpendPolicy,
 };
@@ -92,7 +92,6 @@ fn limits(case: &Path) -> SigningRoundLimits {
         limits["members"].as_u64().unwrap() as usize,
         limits["facts"].as_u64().unwrap() as usize,
         limits["signatures"].as_u64().unwrap() as usize,
-        limits["prefixBytes"].as_u64().unwrap() as usize,
         limits["reviewBytes"].as_u64().unwrap() as usize,
         limits["responseItems"].as_u64().unwrap() as usize,
     )
@@ -128,7 +127,7 @@ fn load_case(case_name: &str) -> ProjectedCase {
     let mut prior = None;
     for (i, request) in requests.iter().enumerate() {
         let prepared = match prior.take() {
-            None => prepare_round_zero(
+            None => prepare_request(
                 &context,
                 SpendPolicy::provisional(account.network),
                 request.clone(),
@@ -209,7 +208,7 @@ fn verify_case(case_name: &str) -> CaseResult {
         ))
         .unwrap();
         let prepared = match prior.take() {
-            None => prepare_round_zero(&context, policy, request.clone(), limits).unwrap(),
+            None => prepare_request(&context, policy, request.clone(), limits).unwrap(),
             Some(prior) => {
                 prepare_round_continuation(&context, policy, request.clone(), prior, limits)
                     .unwrap()
@@ -307,7 +306,7 @@ fn captured_member_reviews_follow_request_order_and_verify_compact_responses() {
             let response_bytes = &projected.responses[round];
             let response = SigningRoundResponse::decode(response_bytes).unwrap();
             let prepared = match prior.as_ref() {
-                None => prepare_round_zero(&context, policy, request.clone(), limits).unwrap(),
+                None => prepare_request(&context, policy, request.clone(), limits).unwrap(),
                 Some(prior) => prepare_round_continuation(
                     &context,
                     policy,
@@ -321,7 +320,7 @@ fn captured_member_reviews_follow_request_order_and_verify_compact_responses() {
             let expected_ordinals = request
                 .children()
                 .iter()
-                .map(|child| child.global_ordinal())
+                .map(|child| child.ordinal())
                 .collect::<Vec<_>>();
             assert_eq!(
                 actual
@@ -378,7 +377,7 @@ fn captured_request_facts_are_descriptive_and_request_bound() {
         assert!(SigningAccountContext::from_account_export(&pairing).is_ok());
         let projected = load_case(case_name);
         let request = projected.requests[0].clone();
-        let prepared = prepare_round_zero(
+        let prepared = prepare_request(
             &projected.context,
             SpendPolicy::provisional(pairing.network),
             request,
@@ -421,7 +420,7 @@ fn compact_response_binds_child_count_and_cryptographic_request_order() {
     )
     .unwrap();
     let prepare = || {
-        prepare_round_zero(
+        prepare_request(
             &context,
             SpendPolicy::provisional(context.account_export().network),
             request.clone(),
@@ -470,7 +469,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     let projected = load_case("testnet/base-ordinary-ironwood");
     let context = projected.context;
     let request = projected.requests[0].clone();
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -495,7 +494,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         prepared.verify_response(&wrong_pool),
         Err(SigningRoundVerificationError::Coordinates)
     ));
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -515,7 +514,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         prepared.verify_response(&wrong_prefix),
         Err(SigningRoundVerificationError::Binding)
     ));
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -538,7 +537,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         Err(SigningRoundVerificationError::Signature)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -561,7 +560,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         Err(SigningRoundVerificationError::Coordinates)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -631,7 +630,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         Err(vault_protocol::Error::ActionSignatureCount(0))
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -652,7 +651,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         Err(SigningRoundVerificationError::Binding)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -679,7 +678,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         Err(SigningRoundVerificationError::Signature)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -708,7 +707,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         Err(SigningRoundVerificationError::Signature)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request,
@@ -727,7 +726,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     let transparent_context = projected_transparent.context;
     let policy = SpendPolicy::provisional(NetworkId::Testnet);
     let first_request = projected_transparent.requests[0].clone();
-    let first = prepare_round_zero(
+    let first = prepare_request(
         &transparent_context,
         policy,
         first_request,
@@ -815,7 +814,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     let context = projected.context;
     let policy = SpendPolicy::provisional(NetworkId::Testnet);
     let first = projected.requests[0].clone();
-    let prepared = prepare_round_zero(&context, policy, first, limits(&case)).unwrap();
+    let prepared = prepare_request(&context, policy, first, limits(&case)).unwrap();
     let verified = prepared.verify_response(&projected.responses[0]).unwrap();
     let prior = Arc::new(verified.into_parts().1);
     let second = projected.requests[1].clone();
@@ -859,7 +858,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     let foreign_projected = load_case("testnet/nfkd-hidden-owned-transparent-two-round");
     let foreign_context = foreign_projected.context;
     let foreign_first = foreign_projected.requests[0].clone();
-    let foreign_verified = prepare_round_zero(
+    let foreign_verified = prepare_request(
         &foreign_context,
         policy,
         foreign_first,
@@ -926,10 +925,10 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     ));
     assert!(Arc::ptr_eq(&successor, &successor_identity));
 
-    let one_byte_prefix = SigningRoundLimits::new(64, 4096, 64, 1, 8 * 1024 * 1024, 64).unwrap();
+    let one_byte_prefix = SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).unwrap();
     let first = projected.requests[0].clone();
     assert!(matches!(
-        prepare_round_zero(&context, policy, first, one_byte_prefix),
+        prepare_request(&context, policy, first, one_byte_prefix),
         Err(SigningRoundPrepareError::ResourceLimit)
     ));
 
@@ -967,7 +966,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     )
     .unwrap();
     assert!(matches!(
-        prepare_round_zero(
+        prepare_request(
             &ordinary_context,
             policy,
             duplicate_spend,
@@ -1005,7 +1004,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     )
     .unwrap();
     assert!(matches!(
-        prepare_round_zero(&context, policy, unproven_future, limits(&dependent),),
+        prepare_request(&context, policy, unproven_future, limits(&dependent),),
         Err(SigningRoundPrepareError::Graph)
     ));
 
@@ -1046,7 +1045,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     )
     .unwrap();
     assert!(matches!(
-        prepare_round_zero(&context, policy, external_future_parent, limits(&dependent),),
+        prepare_request(&context, policy, external_future_parent, limits(&dependent),),
         Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
     ));
     let missing_edge_manifest = LogicalSigningManifest::new(
@@ -1064,7 +1063,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     )
     .unwrap();
     let prepared =
-        prepare_round_zero(&context, policy, bad_first.clone(), limits(&dependent)).unwrap();
+        prepare_request(&context, policy, bad_first.clone(), limits(&dependent)).unwrap();
     let review = ReviewHash::new(*prepared.review().binding().as_bytes());
     let prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
     let stored =
@@ -1136,7 +1135,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
         assert!(*value > 1, "fixture must exercise an exact-minus-one bound");
     }
     let exact_limits = round_limits_from(exact);
-    prepare_round_zero(
+    prepare_request(
         &independent_context,
         policy,
         two_member_request.clone(),
@@ -1148,7 +1147,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
         too_small[index] = value - 1;
         assert!(
             matches!(
-                prepare_round_zero(
+                prepare_request(
                     &independent_context,
                     policy,
                     two_member_request.clone(),
@@ -1162,10 +1161,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
 }
 
 fn round_limits_from(values: [usize; 6]) -> SigningRoundLimits {
-    SigningRoundLimits::new(
-        values[0], values[1], values[2], values[3], values[4], values[5],
-    )
-    .unwrap()
+    SigningRoundLimits::new(values[0], values[1], values[2], values[4], values[5]).unwrap()
 }
 
 fn minimum_accepted_limit(
@@ -1181,7 +1177,7 @@ fn minimum_accepted_limit(
         let middle = low + (high - low) / 2;
         let mut candidate = generous;
         candidate[index] = middle;
-        if prepare_round_zero(
+        if prepare_request(
             context,
             policy,
             request.clone(),

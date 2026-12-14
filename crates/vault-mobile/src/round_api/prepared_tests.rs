@@ -198,7 +198,7 @@ fn initial_commit_publishes_exact_immutable_review_and_one_receipt() {
 fn staged_commit_destroys_response_only_after_commit_and_preserves_delivery_rules() {
     let _guard = crate::lock_process_owner_for_test();
     for (fixture, replacement) in [
-        (abi_next_request_successor as StagedFixture, false),
+        (abi_next_request_successor as StagedFixture, true),
         (abi_next_request_replacement, true),
     ] {
         let (_, candidate, response, payload) = stage(fixture);
@@ -209,10 +209,7 @@ fn staged_commit_destroys_response_only_after_commit_and_preserves_delivery_rule
         assert!(payload.upgrade().is_none());
         assert!(redisplay(&response).is_err());
         let viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.round.accepted.is_none(), replacement);
-        if let Some(accepted) = &viewing.round.accepted {
-            assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
-        }
+        assert!(viewing.round.accepted.is_none());
         drop(viewing);
         assert_eq!(abort_prepared(&candidate.candidate), Ok(false));
         assert!(review(committed.review()).is_err());
@@ -499,8 +496,7 @@ fn commit_rechecks_selected_generation_and_accepted_delivery_before_rotation() {
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
         viewing.generation = generation;
-        viewing.round.accepted.as_mut().unwrap().delivery =
-            RoundDeliveryState::ContinuationEligible;
+        viewing.round.accepted.as_mut().unwrap().delivery = RoundDeliveryState::DeliveryLost;
     }
     assert!(matches!(
         commit_prepared(&candidate.candidate, candidate.binding.as_bytes()),
@@ -576,4 +572,67 @@ fn review_regression_guard_construction_error_drops_payload_before_worker_claim(
 #[test]
 fn review_regression_candidate_handle_error_drops_payload_before_worker_claim() {
     assert_early_preparation_error_keeps_payload_counted(2, VaultNativeStatus::Unavailable);
+}
+
+#[test]
+fn canonical_information_replay_reuses_exact_response_without_material_sign_or_commit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let scan = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(scan.scan, &request);
+    let response = sign_response(&first, &selection);
+    let metadata = redisplay(&response).unwrap().metadata().to_vec();
+    let predecessor = {
+        let viewing = viewing_api::owner().lock().unwrap();
+        Arc::downgrade(&viewing.round.accepted.as_ref().unwrap().accepted)
+    };
+    let activity = test_activity::counts();
+    for malformed in [true, false, false] {
+        let scan = scan_begin(
+            SpendPolicy::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        let frames =
+            vault_test_host::round_fixture::information_variant_frames(&request, malformed);
+        let count = frames.len();
+        for (index, frame) in frames.iter().enumerate() {
+            let result = scan_frame(&scan.scan, frame);
+            if malformed && index + 1 == count {
+                assert!(result.is_err());
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+        if malformed {
+            assert!(scan_status(&scan.scan).is_err());
+        } else {
+            let hidden = camera_stopped(&scan.scan).unwrap().hidden;
+            let RoundPreparationOutcome::Replay(replayed) = prepare_hidden(&hidden).unwrap() else {
+                panic!("canonical information must replay")
+            };
+            assert_eq!(replayed.response.handle, response.handle);
+            assert_eq!(replayed.response.acknowledgement, response.acknowledgement);
+            assert!(
+                viewing_api::owner()
+                    .lock()
+                    .unwrap()
+                    .round
+                    .commit_receipt
+                    .is_none()
+            );
+        }
+        assert_eq!(test_activity::counts(), activity);
+        assert_eq!(redisplay(&response).unwrap().metadata(), metadata);
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(predecessor.ptr_eq(&Arc::downgrade(
+            &viewing.round.accepted.as_ref().unwrap().accepted
+        )));
+    }
+    terminal_cancel(first.terminal_cancel()).unwrap();
 }

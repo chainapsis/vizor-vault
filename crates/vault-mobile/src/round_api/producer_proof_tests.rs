@@ -120,29 +120,40 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
     match row {
         1 => {
             for key in [
-                "roundCount",
-                "round_index",
-                "first_ordinal",
-                "end_ordinal",
-                "final_round",
+                "operation_id",
+                "request_digest",
+                "account_commitment",
+                "member_count",
+                "review_binding",
             ] {
                 alter(&mut cases, value, format!("/{key}"));
             }
-            cases.push(set(
-                "/expected_prefix_digest",
-                if value["expected_prefix_digest"].is_null() {
-                    json!("00".repeat(32))
+            cases.push(leaf(
+                "/network",
+                json!(if value["network"] == "mainnet" {
+                    "testnet"
                 } else {
-                    Value::Null
-                },
+                    "mainnet"
+                }),
             ));
-            if !value["expected_prefix_digest"].is_null() {
-                cases.push(leaf(
-                    "/expected_prefix_digest",
-                    changed(&value["expected_prefix_digest"]),
-                ));
+            for key in [
+                "manifest_digest",
+                "round_index",
+                "roundCount",
+                "first_ordinal",
+                "end_ordinal",
+                "final_round",
+                "expected_prefix_digest",
+                "projected_prefix_digest",
+            ] {
+                for removed in [Value::Null, json!(0)] {
+                    let mut extra = value.clone();
+                    extra.as_object_mut().unwrap().insert(key.into(), removed);
+                    let mut mutation = set("", extra);
+                    mutation.expected_changes = Some(vec![format!("/{key}")]);
+                    cases.push(mutation);
+                }
             }
-            cases.push(set("/projected_prefix_digest", json!("00".repeat(32))));
         }
         2 => {
             for path in ["", "/projected_response_geometry", c, m, r] {
@@ -194,10 +205,10 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
             let mut swapped = members.clone();
             swapped.swap(0, 1);
             cases.push(set(&path, json!(swapped)));
-            cases.push(set(&format!("{m}/global_ordinal"), json!(9)));
+            cases.push(set(&format!("{m}/ordinal"), json!(9)));
             cases.push(set(
-                "/content/members/1/global_ordinal",
-                value["content"]["members"][0]["global_ordinal"].clone(),
+                "/content/members/1/ordinal",
+                value["content"]["members"][0]["ordinal"].clone(),
             ));
         }
         5 => {
@@ -318,7 +329,7 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
                 format!("{m}/change_index_unusual"),
                 format!("{r}/change_index_unusual"),
             ] {
-                alter(&mut cases, value, path);
+                cases.push(leaf(&path, changed(value.pointer(&path).unwrap())));
             }
             for wrong in [Value::Null, json!(0), json!("true")] {
                 cases.push(set(&format!("{m}/change_index_unusual"), wrong));
@@ -412,6 +423,21 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
                 "/content/verified_intermediates",
                 json!([value.pointer(path).unwrap(), value.pointer(path).unwrap()]),
             ));
+            let edges = value["content"]["verified_intermediates"]
+                .as_array()
+                .unwrap();
+            if edges.len() == 2 {
+                assert_eq!(edges[0]["parent_ordinal"], 0);
+                assert_eq!(edges[1]["parent_ordinal"], 2);
+                let mut swapped = edges.clone();
+                swapped.swap(0, 1);
+                let mut mutation = set("/content/verified_intermediates", json!(swapped));
+                mutation.expected_changes = Some(vec![
+                    "/content/verified_intermediates/0/parent_ordinal".into(),
+                    "/content/verified_intermediates/1/parent_ordinal".into(),
+                ]);
+                cases.push(mutation);
+            }
         }
         15 => {
             for path in [format!("{c}/round_name"), format!("{r}/round_name")] {
@@ -571,6 +597,8 @@ enum PaymentControl {
     Ordinary,
     Sapling,
     OneTime,
+    DifferingFlags,
+    TwoEdges,
 }
 
 fn prove_candidate(row: u8, voting: bool, successor: bool) {
@@ -585,9 +613,10 @@ fn prove_candidate(row: u8, voting: bool, successor: bool) {
 fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl) {
     let _guard = crate::lock_process_owner_for_test();
     let selection = match control {
-        PaymentControl::Sapling | PaymentControl::OneTime => {
-            super::super::tests::install_one_time_testnet_selection()
-        }
+        PaymentControl::Sapling
+        | PaymentControl::OneTime
+        | PaymentControl::DifferingFlags
+        | PaymentControl::TwoEdges => super::super::tests::install_one_time_testnet_selection(),
         PaymentControl::Linked | PaymentControl::Ordinary => install_base_selection(),
     };
     if matches!(control, PaymentControl::OneTime) {
@@ -646,36 +675,31 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
             }
             PaymentControl::Ordinary => {
                 let source = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-                let original = source.manifest().unwrap();
-                let manifest = LogicalSigningManifest::new(
+                SigningRoundRequest::new(
                     LogicalOperationId::new([0xd4; 32]),
                     source.network(),
                     source.account_commitment(),
-                    original.children().to_vec(),
-                    original.rounds().to_vec(),
-                    original.edges().to_vec(),
+                    source.children().to_vec(),
                 )
-                .unwrap();
-                SigningRoundRequest::round_zero(manifest, source.children().to_vec()).unwrap()
+                .unwrap()
             }
-            PaymentControl::Sapling => SigningRoundRequest::decode(include_bytes!(
-                "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
-            ))
-            .unwrap(),
+            PaymentControl::Sapling => {
+                vault_test_host::round_fixture::retained_public_request(include_bytes!(
+                    "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
+                ))
+            }
             PaymentControl::OneTime => {
-                let vault_protocol::Message::SigningRoundRequest(round) =
-                    vault_protocol::Message::decode_for_ur_type(
-                        vault_protocol::UrMessageType::RoundRequest.as_str(),
-                        include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.cbor"),
-                    )
-                    .unwrap()
-                else {
-                    panic!("public one-time fixture")
-                };
+                let round = vault_test_host::round_fixture::retained_public_request(
+                    include_bytes!("../../../../fixtures/mobile/one-time-mixed-request.cbor"),
+                );
                 final_one_child_round(fixture_tests::current_public_request(
                     round.children()[0].request(),
                 ))
             }
+            PaymentControl::DifferingFlags => {
+                vault_test_host::round_fixture::differing_flags_request()
+            }
+            PaymentControl::TwoEdges => vault_test_host::round_fixture::two_edge_request(),
         }
     };
     let begin = || {
@@ -687,12 +711,24 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
         feed(&scan.scan, &next);
         (camera_stopped(&scan.scan).unwrap().hidden, scan)
     };
+    let activity_before = test_activity::counts();
     // Unmodified producer control: the same request reaches a pending candidate,
     // has no signing authority, and can be rolled back without rotating owners.
     let (hidden, _) = begin();
     let good = prepared_candidate(prepare_hidden(&hidden).unwrap());
     let snapshot = prepared_review(&good.candidate).unwrap();
     let value: Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    if matches!(control, PaymentControl::DifferingFlags) {
+        assert_eq!(
+            value["content"]["members"][0]["review"]["change_index_unusual"],
+            true
+        );
+        assert_eq!(
+            value["content"]["members"][0]["change_index_unusual"],
+            false
+        );
+        assert_eq!(value["content"]["change_index_unusual"], false);
+    }
     let binding = snapshot.review_binding();
     drop(snapshot);
     let uncommitted = uncommitted_review_handle();
@@ -702,6 +738,7 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
         Ok(RoundPreparedState::Prepared)
     ));
     assert_eq!(abort_prepared(&good.candidate), Ok(true));
+    assert_eq!(test_activity::counts(), activity_before);
     let cases = matrix(row, voting, &value);
     let count = cases.len();
     // Deduplicate only within this exact request/control/test. Executions from
@@ -768,6 +805,11 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
             redisplay(&response).unwrap().metadata(),
             metadata.as_slice()
         );
+        assert_eq!(
+            test_activity::counts(),
+            activity_before,
+            "read/sign/commit must not run"
+        );
     }
     // Counts and row IDs only: never log fixture review contents or hashes.
     let rejected = count - accepted_mutations.len();
@@ -794,7 +836,7 @@ macro_rules! row_test {
 row_test!(producer_row_01_payment_round_relations, 1, false);
 row_test!(producer_row_01_voting_round_relations, 1, true);
 #[test]
-fn producer_row_01_payment_successor_prefix() {
+fn producer_row_01_payment_independent_identity() {
     prove_candidate(1, false, true);
 }
 row_test!(producer_row_02_payment_closed_schema, 2, false);
@@ -828,3 +870,211 @@ row_test!(producer_row_20_voting_aggregate_identity, 20, true);
 row_test!(producer_row_21_voting_quantization, 21, true);
 row_test!(producer_row_22_voting_signature_shape, 22, true);
 row_test!(producer_row_23_voting_totals, 23, true);
+
+#[test]
+fn producer_row_10_raw_unusual_flag_remains_true_when_linked_terminal_is_false() {
+    prove_control(10, false, false, PaymentControl::DifferingFlags);
+}
+
+#[test]
+fn producer_row_14_two_distinct_edges_reject_fixed_cardinality_order_swap() {
+    prove_control(14, false, false, PaymentControl::TwoEdges);
+}
+
+fn replace_member_pczt(
+    request: &SigningRoundRequest,
+    changed: usize,
+    pczt: Vec<u8>,
+) -> SigningRoundRequest {
+    let children = request
+        .children()
+        .iter()
+        .enumerate()
+        .map(|(index, child)| {
+            let member = if index == changed {
+                SigningRequest::new(
+                    child.request().request_id,
+                    request.network(),
+                    request.account_commitment(),
+                    pczt.clone(),
+                )
+                .unwrap()
+            } else {
+                child.request().clone()
+            };
+            SigningRoundRequestChild::new(index as u32, member)
+        })
+        .collect();
+    SigningRoundRequest::new(
+        request.operation_id(),
+        request.network(),
+        request.account_commitment(),
+        children,
+    )
+    .unwrap()
+}
+
+fn changed_voting_context(
+    request: &SigningRoundRequest,
+    member: usize,
+    change: impl FnOnce(&mut vault_core::governance::GovernanceContext),
+) -> SigningRoundRequest {
+    use vault_core::governance::{GovernanceContext, context_key};
+    let source = pczt::Pczt::parse(request.children()[member].request().pczt()).unwrap();
+    let mut context =
+        GovernanceContext::decode(source.global().proprietary().get(context_key()).unwrap())
+            .unwrap();
+    change(&mut context);
+    let encoded = context.encode().unwrap();
+    let updated = pczt::roles::updater::Updater::new(source)
+        .update_global_with(|mut global| {
+            global.set_proprietary(context_key().into(), encoded);
+        })
+        .finish()
+        .serialize()
+        .unwrap();
+    replace_member_pczt(request, member, updated)
+}
+
+fn prove_source_rejection(
+    control: SigningRoundRequest,
+    changed: SigningRoundRequest,
+    expected: VaultNativeStatus,
+) {
+    let _selection_guard = crate::lock_process_owner_for_test();
+    let selection = super::super::tests::install_one_time_testnet_selection();
+    let predecessor = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let initial = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = complete_intake(initial.scan, &predecessor);
+    let response = sign_response(&first, &selection);
+    let metadata = redisplay(&response).unwrap().metadata().to_vec();
+    let (published, identity, generation, origin, delivery) = {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
+        (
+            Arc::downgrade(&accepted.accepted),
+            Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
+            accepted.generation,
+            accepted.origin,
+            accepted.delivery,
+        )
+    };
+    let activity = test_activity::counts();
+    let begin = |request: &SigningRoundRequest| {
+        let scan = scan_begin(
+            SpendPolicy::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        feed(&scan.scan, request);
+        (camera_stopped(&scan.scan).unwrap().hidden, scan)
+    };
+    let (hidden, _) = begin(&control);
+    let candidate = prepared_candidate(prepare_hidden(&hidden).unwrap());
+    assert!(prepared_review(&candidate.candidate).is_ok());
+    assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
+    assert_ne!(control.round_digest(), changed.round_digest());
+    let (hidden, scan) = begin(&changed);
+    assert_eq!(prepare_hidden(&hidden).err(), Some(expected));
+    assert!(scan_status(&scan.scan).is_err());
+    assert_eq!(test_activity::counts(), activity);
+    assert_eq!(redisplay(&response).unwrap().metadata(), metadata);
+    {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
+        assert!(published.ptr_eq(&Arc::downgrade(&accepted.accepted)));
+        assert!(identity.ptr_eq(&Arc::downgrade(
+            accepted.selected_identity.as_ref().unwrap()
+        )));
+        assert_eq!(
+            (accepted.generation, accepted.origin, accepted.delivery),
+            (generation, origin, delivery)
+        );
+        assert_eq!(accepted.request_retire, first.request_retire.0);
+        assert_eq!(accepted.terminal_cancel, first.terminal_cancel.0);
+        assert!(viewing.round.commit_receipt.is_none());
+        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
+    }
+    terminal_cancel(first.terminal_cancel()).unwrap();
+}
+
+#[test]
+fn producer_row_07_malformed_pczt_rejects_before_projection_and_keeps_predecessor() {
+    let control = vault_test_host::round_fixture::differing_flags_request();
+    let changed = replace_member_pczt(&control, 0, vec![0]);
+    prove_source_rejection(control, changed, VaultNativeStatus::InvalidInput);
+}
+
+#[test]
+fn producer_row_15_exact_384_byte_multibyte_title_reaches_real_prepare_hidden() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = super::super::tests::install_one_time_testnet_selection();
+    let original = crate::test_governance::recoverable::request(
+        &crate::test_governance::recoverable::FIXTURES[6],
+    );
+    let title = "é".repeat(192);
+    assert_eq!(title.len(), 384);
+    let mut request = original;
+    for member in 0..request.children().len() {
+        request = changed_voting_context(&request, member, |c| c.round_name = title.clone());
+    }
+    assert!(
+        request
+            .children()
+            .iter()
+            .map(|c| c.request().pczt().len())
+            .sum::<usize>()
+            <= vault_protocol::MAX_PCZT_BYTES
+    );
+    assert!(request.encode().unwrap().len() <= vault_protocol::MAX_ENVELOPE_BYTES);
+    let activity = test_activity::counts();
+    let scan = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    feed(&scan.scan, &request);
+    let hidden = camera_stopped(&scan.scan).unwrap().hidden;
+    let candidate = prepared_candidate(prepare_hidden(&hidden).unwrap());
+    let snapshot = prepared_review(&candidate.candidate).unwrap();
+    let value: Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    assert_eq!(value["content"]["round_name"], title);
+    for member in value["content"]["members"].as_array().unwrap() {
+        assert_eq!(member["review"]["round_name"], title);
+    }
+    drop(snapshot);
+    assert_eq!(abort_prepared(&candidate.candidate), Ok(false));
+    assert_eq!(test_activity::counts(), activity);
+}
+
+#[test]
+fn producer_row_20_source_title_disagreement_keeps_predecessor() {
+    let control = crate::test_governance::recoverable::request(
+        &crate::test_governance::recoverable::FIXTURES[6],
+    );
+    let changed = changed_voting_context(&control, 1, |context| context.round_name.push('x'));
+    prove_source_rejection(control, changed, VaultNativeStatus::BindingMismatch);
+}
+
+#[test]
+fn producer_row_20_source_election_disagreement_keeps_predecessor() {
+    let control = crate::test_governance::recoverable::request(
+        &crate::test_governance::recoverable::FIXTURES[6],
+    );
+    let changed = changed_voting_context(&control, 1, |context| context.round_id[0] ^= 1);
+    prove_source_rejection(control, changed, VaultNativeStatus::InvalidInput);
+}
+
+#[test]
+fn producer_row_20_source_snapshot_disagreement_keeps_predecessor() {
+    let control = crate::test_governance::recoverable::request(
+        &crate::test_governance::recoverable::FIXTURES[6],
+    );
+    let changed = changed_voting_context(&control, 1, |context| context.snapshot_height += 1);
+    prove_source_rejection(control, changed, VaultNativeStatus::BindingMismatch);
+}

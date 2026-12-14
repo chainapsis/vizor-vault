@@ -459,9 +459,9 @@ fn native_one_time_direct_requests_keep_real_transparent_input() {
             pczt,
         )
         .unwrap();
-        let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
+        let limits = SigningRoundLimits::new(40, 5120, 96, 2_787_347, 40).unwrap();
         identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 vault_core::spend::SpendPolicy::provisional(child.network),
                 selected_round(vec![request]),
                 limits,
@@ -472,7 +472,7 @@ fn native_one_time_direct_requests_keep_real_transparent_input() {
 
 #[test]
 fn native_one_time_round_signs_selected_base_and_hidden_accounts() {
-    use vault_core::signing_round_verification::{SigningRoundLimits, prepare_round_zero};
+    use vault_core::signing_round_verification::{SigningRoundLimits, prepare_request};
     use vault_core::spend::{AddressSource, SpendPolicy};
     for (purposes, hidden) in [
         ([Some(1); 3], false),
@@ -494,11 +494,11 @@ fn native_one_time_round_signs_selected_base_and_hidden_accounts() {
         let request = selected_request(&identity, purposes);
         let round = selected_round(vec![request.clone()]);
         let policy = SpendPolicy::provisional(request.network);
-        let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
+        let limits = SigningRoundLimits::new(40, 5120, 96, 2_787_347, 40).unwrap();
         let peer =
-            prepare_round_zero(identity.signing_account(), policy, round.clone(), limits).unwrap();
+            prepare_request(identity.signing_account(), policy, round.clone(), limits).unwrap();
         let prepared = identity
-            .prepare_signing_round_zero(policy, round.clone(), limits)
+            .prepare_signing_request(policy, round.clone(), limits)
             .unwrap();
         let (_, review, _) = prepared.member_reviews_with_hashes().next().unwrap();
         let review = review.payment().unwrap();
@@ -557,9 +557,9 @@ fn native_one_time_round_rejects_changed_identity_and_invalid_later_member() {
     let identity = material.process_viewing_identity().unwrap();
     let request = selected_request(&identity, [Some(0), Some(1), None]);
     let policy = SpendPolicy::provisional(request.network);
-    let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
+    let limits = SigningRoundLimits::new(40, 5120, 96, 2_787_347, 40).unwrap();
     let prepared = identity
-        .prepare_signing_round_zero(policy, selected_round(vec![request.clone()]), limits)
+        .prepare_signing_request(policy, selected_round(vec![request.clone()]), limits)
         .unwrap();
     let binding = prepared.review().binding();
     let operation = prepared.approve(binding).unwrap();
@@ -592,7 +592,7 @@ fn native_one_time_round_rejects_changed_identity_and_invalid_later_member() {
     )
     .unwrap();
     assert!(matches!(
-        identity.prepare_signing_round_zero(policy, selected_round(vec![request, invalid]), limits),
+        identity.prepare_signing_request(policy, selected_round(vec![request, invalid]), limits),
         Err(SigningRoundPrepareError::Validation)
     ));
     assert_eq!(bundle_sign_observer(), 0);

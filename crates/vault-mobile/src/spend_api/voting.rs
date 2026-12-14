@@ -106,7 +106,7 @@ pub(super) fn encode_voting_round_review_json<'a>(
             return Err(VaultNativeStatus::BindingMismatch);
         };
         projected.push(VotingMemberEnvelope {
-            ordinal: ordinal,
+            ordinal,
             review: VotingMemberJson::new(review, *hash.as_bytes()),
         });
     }

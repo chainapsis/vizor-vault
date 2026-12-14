@@ -9,7 +9,7 @@ use pczt::{
 use serde_json::{Value, json};
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{SigningRoundLimits, prepare_round_zero},
+    signing_round_verification::{SigningRoundLimits, prepare_request},
     spend::{SpendPolicy, SpendScope},
 };
 use vault_protocol::{
@@ -183,15 +183,7 @@ fn pair() -> (Vec<u8>, Vec<u8>, String) {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(
-        2,
-        256,
-        64,
-        vault_protocol::MAX_ENVELOPE_BYTES,
-        128 * 1024,
-        2,
-    )
-    .unwrap()
+    SigningRoundLimits::new(2, 256, 64, 128 * 1024, 2).unwrap()
 }
 
 fn round(members: [SigningRequest; 2]) -> SigningRoundRequest {
@@ -234,7 +226,7 @@ fn sapling_parent_to_owned_ephemeral_then_tex_is_a_verified_graph() {
     assert_eq!(Pczt::parse(&parent).unwrap().sapling().spends().len(), 2);
     assert!(Pczt::parse(&child).unwrap().sapling().spends().is_empty());
     let members = requests(parent, child);
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context(),
         SpendPolicy::provisional(NetworkId::Testnet),
         round(members),
@@ -272,7 +264,7 @@ fn sapling_linked_tex_rejects_wrong_edge_even_when_members_are_individually_vali
                 .expect("negative must reach graph verification, not fail member admission");
         }
         assert!(
-            prepare_round_zero(
+            prepare_request(
                 &context(),
                 SpendPolicy::provisional(NetworkId::Testnet),
                 round(members),

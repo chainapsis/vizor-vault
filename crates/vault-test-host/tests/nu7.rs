@@ -123,7 +123,7 @@ fn sign_current(
     let round = vault_test_host::round_fixture::single_request(request.clone()).unwrap();
     let identity = material.process_viewing_identity().unwrap();
     let prepared = identity
-        .prepare_signing_round_zero(
+        .prepare_signing_request(
             SpendPolicy::provisional_exact(request.network, SupportedConsensusBranch::Nu7),
             round,
             vault_test_host::round_fixture::limits(),

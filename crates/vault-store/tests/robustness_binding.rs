@@ -7,9 +7,7 @@ use std::{
 };
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{
-        SigningRoundLimits, prepare_round_continuation, prepare_round_zero,
-    },
+    signing_round_verification::{SigningRoundLimits, prepare_request, prepare_round_continuation},
     spend::{SpendPolicy, SpendScope},
 };
 use vault_protocol::{
@@ -79,7 +77,7 @@ fn project_continuation(
     request.clone()
 }
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+    SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 64).unwrap()
 }
 fn replace_field(body: &[u8], target: u8, replacement: &[u8]) -> Vec<u8> {
     let mut d = minicbor::Decoder::new(body);
@@ -188,7 +186,7 @@ proptest! {
             vec![SigningRoundRequestChild::new(0, zero_child)],
         )
         .unwrap();
-        let prepared = prepare_round_zero(&context, policy, zero.clone(), limits()).unwrap();
+        let prepared = prepare_request(&context, policy, zero.clone(), limits()).unwrap();
         let response = current_response(&path, &zero, &prepared, 0);
         let accepted = prepared.verify_response(&response).unwrap();
         let (_, prefix) = accepted.into_parts();
@@ -258,18 +256,18 @@ proptest! {
                 vec![LogicalManifestChild::new(0, request.request_id, request.request_digest)],
                 vec![LogicalManifestRound::new(0, 0, 1)], vec![]).unwrap();
             let new_round = SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, request)]).unwrap();
-            let prepared = prepare_round_zero(&context, policy, new_round.clone(), limits()).unwrap();
+            let prepared = prepare_request(&context, policy, new_round.clone(), limits()).unwrap();
             // Exercise the production native round owner with the public entropy-zero fixture.
             let mut words=[0u16;24]; words[23]=102;
             let material=vault_store::native_vault::VaultDraft::restore_for_network(&words,context.account_export().network).unwrap().complete_restore().unwrap();
             let identity=material.process_viewing_identity().unwrap();
-            let native=identity.prepare_signing_round_zero(policy,new_round.clone(),limits()).unwrap();
+            let native=identity.prepare_signing_request(policy,new_round.clone(),limits()).unwrap();
             let observed=native.review().binding();
             let operation=native.approve(observed).unwrap(); let lease=*operation.lease_bytes();
             let completed=material.finish_signing_round(operation,&lease).unwrap();
             let response=completed.canonical_response();
             prop_assert!(prepared.verify_response(response).is_ok());
-            let original = prepare_round_zero(&context, policy, round, limits()).unwrap();
+            let original = prepare_request(&context, policy, round, limits()).unwrap();
             prop_assert!(original.verify_response(response).is_err());
         }
     }
@@ -285,7 +283,7 @@ proptest! {
         let context = context(&path);
         let policy = SpendPolicy::provisional(context.account_export().network);
         let original = read_round(&path, 0);
-        let baseline = prepare_round_zero(&context, policy, original.clone(), limits()).unwrap();
+        let baseline = prepare_request(&context, policy, original.clone(), limits()).unwrap();
         let mut operation = *original.operation_id().as_bytes();
         let mut account = original.account_commitment();
         let mut network = original.network();
@@ -312,7 +310,7 @@ proptest! {
             SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0,child)]).unwrap()
         };
         let decoded = SigningRoundRequest::decode(&request.encode().unwrap()).unwrap();
-        let prepared = prepare_round_zero(&context, policy, decoded, limits());
+        let prepared = prepare_request(&context, policy, decoded, limits());
         if matches!(field, 1 | 2 | 4) {
             prop_assert!(prepared.is_err());
         } else {

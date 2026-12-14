@@ -167,7 +167,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         .process_viewing_identity()
         .map_err(|_| anyhow::anyhow!("{label}: derive process viewing identity"))?;
     let prepared = identity
-        .prepare_signing_round_zero(
+        .prepare_signing_request(
             SpendPolicy::provisional(network),
             request.clone(),
             round_limits()?,
@@ -258,7 +258,7 @@ fn public_vault(network: NetworkId) -> Result<VaultMaterial> {
 }
 
 fn round_limits() -> Result<SigningRoundLimits> {
-    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64)
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64)
         .map_err(|error| anyhow::anyhow!("construct fixture limits: {error:?}"))
 }
 

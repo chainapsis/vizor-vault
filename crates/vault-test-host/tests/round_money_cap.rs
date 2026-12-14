@@ -3,7 +3,7 @@
 //! round already requires of its totals, because every platform refuses to show more.
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{SigningRoundPrepareError, prepare_round_zero},
+    signing_round_verification::{SigningRoundPrepareError, prepare_request},
     spend::SpendPolicy,
 };
 use vault_protocol::{
@@ -69,7 +69,7 @@ fn prepare(inputs: [u64; 2]) -> Result<(), SigningRoundPrepareError> {
             .collect(),
     )
     .unwrap();
-    prepare_round_zero(
+    prepare_request(
         &context,
         SpendPolicy::provisional(network),
         request,

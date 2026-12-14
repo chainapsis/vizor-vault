@@ -43,7 +43,7 @@ mod recoverable {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
+    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap()
 }
 fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
     let account = fixtures::account(f);
@@ -71,7 +71,7 @@ fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
             .iter()
             .map(|child| {
                 LogicalManifestChild::new(
-                    child.global_ordinal(),
+                    child.ordinal(),
                     child.request().request_id,
                     child.request().request_digest,
                 )
@@ -106,7 +106,7 @@ fn member_review_payload_keeps_its_initial_allocation_for_multiple_members() {
     let identity = identity(f);
     let request = request(f);
     let prepared = identity
-        .prepare_signing_round_zero(
+        .prepare_signing_request(
             SpendPolicy::provisional(request.network()),
             request,
             limits(),
@@ -124,7 +124,7 @@ fn voting_round_prepares_original_raw_sdk_pczt_mapping() {
         let request = request(f);
         let policy = SpendPolicy::provisional(request.network());
         let prepared = identity
-            .prepare_signing_round_zero(policy, request.clone(), limits())
+            .prepare_signing_request(policy, request.clone(), limits())
             .unwrap();
         assert_eq!(
             prepared.review().purpose(),
@@ -133,7 +133,7 @@ fn voting_round_prepares_original_raw_sdk_pczt_mapping() {
         let payload = prepared.encode_member_review_payload().unwrap();
         assert!(payload.starts_with(b"SRVW\x02"));
         assert_eq!(payload[13], 1);
-        let pure = rounds::prepare_round_zero(
+        let pure = rounds::prepare_request(
             identity.signing_account(),
             policy,
             request.clone(),
@@ -163,10 +163,10 @@ fn voting_round_rejects_an_unobserved_review_binding() {
     let request = request(f);
     let policy = SpendPolicy::provisional(request.network());
     let prepared = identity
-        .prepare_signing_round_zero(policy, request.clone(), limits())
+        .prepare_signing_request(policy, request.clone(), limits())
         .unwrap();
     let wrong = identity
-        .prepare_signing_round_zero(
+        .prepare_signing_request(
             policy,
             crate::test_support::different_round_request(&request),
             limits(),
@@ -191,7 +191,7 @@ fn voting_round_revalidates_every_member_before_the_first_signature() {
         let material = public_vault(f);
         let identity = material.process_viewing_identity().unwrap();
         let mut prepared = identity
-            .prepare_signing_round_zero(policy, request.clone(), limits())
+            .prepare_signing_request(policy, request.clone(), limits())
             .unwrap();
         prepared.revalidation_failure = Some(changed);
         let binding = prepared.review().binding();
@@ -216,13 +216,13 @@ fn voting_round_prefix_byte_limit_accepts_exact_and_rejects_one_less() {
     let request = request(f);
     let policy = SpendPolicy::provisional(request.network());
     let prepared = identity
-        .prepare_signing_round_zero(policy, request.clone(), limits())
+        .prepare_signing_request(policy, request.clone(), limits())
         .unwrap();
     let (_, _, candidate, _, _, _) = prepared.state.into_parts();
     let bytes = candidate.canonical_cbor().len();
     for (bound, pass) in [(bytes, true), (bytes - 1, false)] {
-        let limits = SigningRoundLimits::new(64, 4096, 64, bound, 256 * 1024, 64).unwrap();
-        let result = identity.prepare_signing_round_zero(policy, request.clone(), limits);
+        let limits = SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap();
+        let result = identity.prepare_signing_request(policy, request.clone(), limits);
         if pass {
             assert!(result.is_ok());
         } else {
