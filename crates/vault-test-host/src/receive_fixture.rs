@@ -91,8 +91,8 @@ fn fixture_for(
 fn fixture() -> Result<serde_json::Value> {
     fixture_for(
         NetworkId::Testnet,
-        include_bytes!("../../../fixtures/native-vault/account-export.cbor"),
-        include_bytes!("../../../fixtures/native-vault/review.json"),
+        include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor"),
+        include_bytes!("../../../fixtures/hash-domains-v1/native-vault/review.json"),
     )
 }
 
@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn frozen_receive_vectors_reproduce_from_the_original_account() {
         let expected: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../../../fixtures/native-vault/receive-addresses.json"
+            "../../../fixtures/hash-domains-v1/native-vault/receive-addresses.json"
         ))
         .unwrap();
         assert_eq!(super::fixture().unwrap(), expected);
