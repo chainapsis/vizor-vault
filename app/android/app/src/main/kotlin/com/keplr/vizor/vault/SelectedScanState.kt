@@ -31,7 +31,10 @@ internal enum class SelectedScanTransportBounds(
     val maxSourceParts: Int,
 ) {
     SPEND(maxUniqueFragments = 256, maxSourceParts = 128),
-    ROUND(maxUniqueFragments = 512, maxSourceParts = 180),
+    ROUND(
+        maxUniqueFragments = ResponseLimits.requestUniqueFragments,
+        maxSourceParts = ResponseLimits.requestSourceParts,
+    ),
 }
 
 /** One retained camera-state snapshot. Transport replies never discard its terminal. */

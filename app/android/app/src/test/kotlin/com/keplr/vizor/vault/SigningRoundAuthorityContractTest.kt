@@ -3,29 +3,22 @@ package com.keplr.vizor.vault
 import java.nio.ByteBuffer
 import org.json.JSONObject
 import org.junit.Assert.*
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35], shadows = [NetworkChannelNativeBridge::class])
+@Config(manifest = Config.NONE, sdk = [35])
 class SigningRoundAuthorityContractTest {
-    @Before fun selectPublicVotingNetwork() {
-        // Reuse the existing JNI query shadow; production still validates each voting member.
-        NetworkChannelNativeBridge.__staticInitializer__()
-        assertEquals(VaultNetwork.MAINNET, VaultNetwork.selected())
-    }
-
-    private data class PublicReview(val name: String, val review: JSONObject, val binding: ByteArray)
+    private data class PublicReview(
+        val name: String, val review: JSONObject, val binding: ByteArray, val selectedNetwork: Int,
+    )
 
     private fun reviews(): List<PublicReview> = listOf("ordinary-send", "batch", "voting", "pq").flatMap { name ->
-        val root = JSONObject(javaClass.getResourceAsStream("/$name-review.json")!!.use {
-            it.readBytes().toString(Charsets.UTF_8)
-        })
-        assertTrue(root.getBoolean("public_fixture"))
-        assertEquals(0, root.getJSONArray("normalized_fields").length())
+        val root = IndependentAdapterCaptures.load("$name-review.json")
+        // Pin the fake signer independently of the review supplied to the adapter.
+        val selectedNetwork = if (name == "pq") 2 else 1
         val families = root.optJSONArray("families")?.let { values ->
             (0 until values.length()).map(values::getJSONObject)
         } ?: listOf(root)
@@ -34,13 +27,13 @@ class SigningRoundAuthorityContractTest {
             val valid = (0 until cases.length()).map(cases::getJSONObject).single { it.getString("id") == "valid" }
             val binding = family.getJSONObject("binding_proof").getString("review_binding")
                 .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-            PublicReview("$name/${family.optString("family", "single")}", valid.getJSONObject("review"), binding)
+            PublicReview("$name/${family.optString("family", "single")}", valid.getJSONObject("review"), binding, selectedNetwork)
         }
     }
 
     @Test fun foreignReviewCapabilityAndBindingCannotPublishAnyFamily() {
         for (family in reviews()) for (fault in listOf("capability", "binding")) {
-            val native = RoundNativeFake()
+            val native = RoundNativeFake().apply { network = family.selectedNetwork }
             family.binding.copyInto(native.binding)
             val body = family.review.toString().toByteArray()
             val returned = if (fault == "capability") native.terminal else native.review
@@ -72,7 +65,7 @@ class SigningRoundAuthorityContractTest {
 
     @Test fun foreignApprovalAuthorityDoesNotConsumeAnyFamilyReview() {
         for (family in reviews()) {
-            val native = RoundNativeFake()
+            val native = RoundNativeFake().apply { network = family.selectedNetwork }
             family.binding.copyInto(native.binding)
             val body = family.review.toString().toByteArray()
             native.reviewPacketOverride = ByteBuffer.allocate(68 + body.size)

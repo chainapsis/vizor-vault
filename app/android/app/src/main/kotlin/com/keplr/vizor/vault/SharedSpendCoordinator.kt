@@ -46,10 +46,11 @@ internal class AndroidSharedSpendCoordinator(
     beginKeepAwake: (String) -> Boolean = { true },
     endKeepAwake: (String) -> Unit = {},
     approvalPresentationClear: (String) -> Boolean = { true },
+    native: SigningRoundNative = DirectSigningRoundNative,
 ) {
     private val rounds = AndroidSigningRoundAdapter(
         scheduler,
-        DirectSigningRoundNative,
+        native,
         protected,
         foreground,
         registerCamera,

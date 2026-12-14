@@ -53,7 +53,7 @@ fn fixture_for(
         .orchard()
         .context("missing public Orchard FVK")?
         .address_at(DiversifierIndex::from([1; 11]), Scope::Internal);
-    let internal = UnifiedAddress::from_receivers(Some(internal), None, None)
+    let internal = UnifiedAddress::from_receivers(Some(internal), None, None, None, None)
         .context("invalid internal fixture")?
         .encode(&network);
     cases.push(json!({"name":"internal_change","address":internal,"ownership":"internal"}));
@@ -91,8 +91,8 @@ fn fixture_for(
 fn fixture() -> Result<serde_json::Value> {
     fixture_for(
         NetworkId::Testnet,
-        include_bytes!("../../../fixtures/native-vault/account-export.cbor"),
-        include_bytes!("../../../fixtures/native-vault/review.json"),
+        include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor"),
+        include_bytes!("../../../fixtures/hash-domains-v1/native-vault/review.json"),
     )
 }
 
@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn frozen_receive_vectors_reproduce_from_the_original_account() {
         let expected: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../../../fixtures/native-vault/receive-addresses.json"
+            "../../../fixtures/hash-domains-v1/native-vault/receive-addresses.json"
         ))
         .unwrap();
         assert_eq!(super::fixture().unwrap(), expected);

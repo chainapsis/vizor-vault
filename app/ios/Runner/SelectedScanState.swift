@@ -35,8 +35,8 @@ final class IOSSelectedScanMailbox {
     let unique: UInt32
     let expected: UInt32
     func valid(signingRound: Bool) -> Bool {
-      (1...(signingRound ? 512 : 256)).contains(unique) &&
-        (1...(signingRound ? 180 : 128)).contains(expected)
+      (1...(signingRound ? UInt32(IOSSigningRoundLimits.requestUniqueFragments) : 256)).contains(unique) &&
+        (1...(signingRound ? UInt32(IOSSigningRoundLimits.requestSourceParts) : 128)).contains(expected)
     }
     var wire: [String: Any] { ["uniqueFragments": unique, "expectedFragments": expected] }
   }

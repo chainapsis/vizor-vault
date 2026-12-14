@@ -89,7 +89,7 @@ pub(super) fn encode_voting_round_review_json<'a>(
 ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     let voting = facts.voting.ok_or(VaultNativeStatus::BindingMismatch)?;
     if members.len() == 0
-        || members.len() > 40
+        || members.len() > vault_protocol::MAX_SIGNING_ROUND_MEMBERS
         || facts.fee_zat != 0
         || facts.total_leaving_zat != 0
         || !facts.pools.is_empty()

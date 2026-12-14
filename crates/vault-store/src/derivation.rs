@@ -121,9 +121,12 @@ mod receive_issuance_tests {
                 use zcash_address::unified::{Address, Encoding, Receiver};
                 use zcash_protocol::consensus::Parameters as _;
                 assert_eq!(
-                    Address::try_from_items(vec![Receiver::Orchard(
-                        recipient.to_raw_address_bytes()
-                    )])
+                    Address::try_from_items(
+                        zcash_address::unified::Revision::R0,
+                        vec![zcash_address::unified::Uitem::Data(Receiver::Orchard(
+                            recipient.to_raw_address_bytes()
+                        ))]
+                    )
                     .unwrap()
                     .encode(&network_params(network).network_type()),
                     *address

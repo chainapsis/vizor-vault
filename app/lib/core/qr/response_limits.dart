@@ -7,9 +7,13 @@ abstract final class ResponseLimits {
   static const maximumFrames = 40;
   static const maximumMembers = 40;
   static const maximumMetadataBytes = 4096;
+  static const maximumPlaybackFrames = 128;
+  static const maximumResponseSlots = 512;
   static const maximumReviewBytes = 262144;
   static const maximumSequenceNumber = 1024;
   static const maximumSide = 117;
   static const repairSlotsPerFragment = 2;
+  static const requestSourceParts = 180;
+  static const requestUniqueFragments = 512;
   static const responseUniqueFragments = 256;
 }

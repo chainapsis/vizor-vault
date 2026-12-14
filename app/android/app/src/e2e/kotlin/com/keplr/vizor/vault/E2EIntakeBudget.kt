@@ -50,7 +50,7 @@ internal class E2EIntakeBudgetInput private constructor(
                 seeds.getString(index).also { frame ->
                     check(frame.isNotEmpty() && frame.all { it.code < 128 })
                     if (!recovery && failureId == "decoded-ascii-limit") {
-                        val prefix = "ur:vv-sign-request/"
+                        val prefix = "ur:vv-round-request/"
                         check(frame == prefix + "x".repeat(4097 - prefix.length))
                     } else check(frame.length <= 4096 && CameraFramePolicy.fragmentError(frame) == null)
                 }

@@ -22,11 +22,26 @@ class PqRoundReviewTest {
         else -> value
     }
 
-    @Test fun rustPqReviewsHaveOneClosedRoundOfTheirOwn() {
+    @Test fun rejectsHistoricalPqRoundsWithoutConvertingThem() {
         val fixture = File("../../../fixtures/app/pq-transparent-reviews.json")
         val cases = JSONObject(fixture.readText()).getJSONObject("cases")
         for (name in listOf("payment", "move_in", "move_out", "shielding")) {
             val source = cases.getJSONObject(name)
+            assertEquals(2, source.getInt("schema_version"))
+            assertFalse(name, validSigningRoundReview(fields(source), source.getString("review_binding")) { "testnet" })
+        }
+    }
+
+    @Test fun rustPqReviewsHaveOneClosedIndependentRequestOfTheirOwn() {
+        val families = IndependentAdapterCaptures.load("pq-review.json").getJSONArray("families")
+        assertEquals(listOf("send", "move_in", "move_out", "shielding"),
+            (0 until families.length()).map { families.getJSONObject(it).getString("family") })
+        for (index in 0 until families.length()) {
+            val family = families.getJSONObject(index)
+            val name = family.getString("family")
+            val cases = family.getJSONArray("cases")
+            val source = (0 until cases.length()).map(cases::getJSONObject)
+                .single { it.getString("id") == "valid" }.getJSONObject("review")
             val review = fields(source)
             val content = fields(source.getJSONObject("content"))
             fun accepted(change: Pair<String, Any?>) =
@@ -34,7 +49,9 @@ class PqRoundReviewTest {
             assertEquals(name, "pq_transparent", review["purpose"])
             assertTrue(name, accepted("content" to content))
             assertFalse(accepted("purpose" to "payment"))
+            assertFalse(accepted("member_count" to 2))
             assertFalse(accepted("end_ordinal" to 2))
+            assertFalse(accepted("end_ordinal" to null))
             assertFalse(accepted("content" to content - "action"))
             assertFalse(accepted("content" to content + ("members" to emptyList<Any>())))
             assertFalse(accepted("review_binding" to "00".repeat(32)))

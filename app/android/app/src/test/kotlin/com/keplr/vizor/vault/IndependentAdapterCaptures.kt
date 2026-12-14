@@ -14,9 +14,7 @@ internal object IndependentAdapterCaptures {
     )
 
     fun load(name: String): JSONObject {
-        val root = checkNotNull(System.getenv("VAULT_ADAPTER_CONTRACT_ROOT")) {
-            "Set VAULT_ADAPTER_CONTRACT_ROOT to the verified independent-request public exports"
-        }
+        val root = checkNotNull(System.getProperty("vault.independentAdapterContracts"))
         val bytes = File(root, name).readBytes()
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         check(hash == hashes.getValue(name)) { "Independent-request capture hash mismatch: $name" }

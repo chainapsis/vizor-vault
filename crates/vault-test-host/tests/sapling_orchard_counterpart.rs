@@ -775,9 +775,10 @@ fn present_user_address_does_not_receive_opaque_exception() {
             .unwrap(),
     )
     .unwrap();
-    let encoded = zcash_keys::address::UnifiedAddress::from_receivers(Some(address), None, None)
-        .unwrap()
-        .encode(&Network::TestNetwork);
+    let encoded =
+        zcash_keys::address::UnifiedAddress::from_receivers(Some(address), None, None, None, None)
+            .unwrap()
+            .encode(&Network::TestNetwork);
     let mut w = wire(&pczt);
     w["orchard"]["actions"][index]["output"]["user_address"] = json!(encoded);
     assert_padding_refusal(&parse(w));

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -6,11 +9,13 @@ import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
 import 'support/credential_terminal_fixture.dart';
 import 'support/wallet_context_fixture.dart';
-import 'support/independent_adapter_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final corpus = independentAdapterCorpus('pq-review.json');
+  final corpus = jsonDecode(
+    File('../fixtures/hash-domains-v1/adapter-contracts/pq-review.json')
+        .readAsStringSync(),
+  ) as Map<String, dynamic>;
   final families = (corpus['families'] as List).cast<Map<String, dynamic>>();
   test('PQ corpus retains four actual public camera captures without normalization', () {
     expect(corpus['schema'], 'vault.pq-review-adapter-contract.v1');
@@ -51,12 +56,14 @@ void main() {
           cases.singleWhere((value) => value['id'] == 'valid')['review'] as Map;
       expect(valid['review_binding'], proof['review_binding']);
       expect(valid['operation_id'], proof['request_id']);
-      expect(valid['request_digest'], proof['request_digest']);
-      expect(valid['member_count'], 1);
       expect(valid['schema_version'], 3);
+      expect(valid['member_count'], 1);
       expect(valid['network'], 'testnet');
+      expect(valid['request_digest'], proof['request_digest']);
+      expect(valid.containsKey('manifest_digest'), isFalse);
+      expect(valid.containsKey('projected_prefix_digest'), isFalse);
       expect(valid['purpose'], 'pq_transparent');
-      expect(proof['review_hash_version'], 2);
+      expect(proof['review_hash_version'], 1);
       final content = valid['content'] as Map;
       for (final field in [
         'account_commitment',

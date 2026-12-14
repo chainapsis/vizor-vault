@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _frozen_inputs(root_value):
+    if not root_value.strip():
+        raise RuntimeError("Protocol-v1 staged root is empty")
     root = Path(root_value)
     root_info = root.lstat()
     if not stat.S_ISDIR(root_info.st_mode) or root.is_symlink():
@@ -37,12 +39,8 @@ def _frozen_inputs(root_value):
             or not isinstance(ur_types, dict)
             or ur_types != {
                 "account": f"{namespace}-account",
-                "signRequest": f"{namespace}-sign-request",
-                "signResponse": f"{namespace}-sign-response",
                 "roundRequest": f"{namespace}-round-request",
                 "roundResponse": f"{namespace}-round-response",
-                "batchRequest": f"{namespace}-batch-request",
-                "batchResponse": f"{namespace}-batch-response",
             }):
         raise RuntimeError("Protocol-v1 staged manifest identity changed")
     files = manifest.get("files")
@@ -120,11 +118,11 @@ if enabled:
         raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "vault-app-e2e-qr"
     frozen = (_frozen_inputs(os.environ["VAULT_PROTOCOL_V1_STAGED_ROOT"])
-              if os.environ.get("VAULT_PROTOCOL_V1_STAGED_ROOT") else None)
+              if "VAULT_PROTOCOL_V1_STAGED_ROOT" in os.environ else None)
     if frozen:
         frozen_root, runtime_inputs, frozen_index = frozen
     else:
-        subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
                         "vault-request-qr-fixture", str(generated)], cwd=ROOT, check=True)
         host_sdk = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
                                   check=True, capture_output=True, text=True).stdout.strip()
