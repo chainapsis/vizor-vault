@@ -3363,8 +3363,7 @@ mod tests {
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 
-    /// A selected wallet on Testnet with the Quantum-Safe setting on, opened and
-    /// switched through the production commands.
+    /// A selected wallet opened and switched to Testnet through the production commands.
     fn open_quantum_safe_wallet() -> (Vec<u8>, Reply) {
         assert_eq!(call(6, [&[]; 8]).code, OK);
         let root = call(0, [&[]; 8]).extra.to_vec();

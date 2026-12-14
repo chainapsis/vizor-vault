@@ -3975,7 +3975,7 @@ class AppController extends ChangeNotifier {
             ? biometricPolicyChangeAppMessage(policyChange)
             : switch (failure.code) {
                 'vault_expired' => _accountExpiredMessage,
-                // A Quantum-Safe reveal refused for its setting, its read or the
+                // A Quantum-Safe reveal refused for its viewing context or
                 // selection is unavailable now, not a sign of damaged custody.
                 'vault_unavailable' || 'vault_denied' when quantumSafeReveal =>
                   AppMessage.accountRevealActive,

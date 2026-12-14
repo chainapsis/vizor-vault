@@ -12,7 +12,7 @@ starting and ending with a letter or digit. The current UR types are:
   [post-quantum transparent messages](#vv-pq-request-and-vv-pq-response)
 
 The families above are the SDK codecs. The Vault accepts `vv-round-request` for
-signing intake, and `vv-pq-request` while its setting is on. The retired flat
+signing intake, and `vv-pq-request` on Testnet without a signing setting. The retired flat
 `vv-sign-*` and `vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
