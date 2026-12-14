@@ -404,7 +404,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testPrivacyPeerAttached: Bool { credentialChannel?.peerAttached == true }
   var testScreenshotBlocked: (() -> Void)?
   func testEnqueueRustWork(_ work: @escaping () -> Void) { rustQueue.async(execute: work) }
-  var testBackgroundLockIsInFlight: Bool { sessionLockTask != nil || sessionLockInFlight }
+  var testBackgroundLockIsInFlight: Bool { sessionLifecycleFenceQueued || sessionLockTask != nil || sessionLockInFlight }
   #endif
   private lazy var selectedAuthorizationPresenter = IOSSelectedWalletAuthorizationPresenter(
     host: self, store: multiWallet, worker: rustQueue)
@@ -1178,6 +1178,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   var testExplicitLockDeadlineCreated: ((DispatchWorkItem) -> Void)?
   var testBeforeLifecycleLockFence: (() -> Void)?
+  var testSessionLockDidClaim: ((UInt64) -> Void)?
   var testSessionLockDidStep: ((VaultSessionTransitionResult) -> Void)?
   var testLifecycleLockDidFence: (() -> Void)?
   func testRequestLifecycleLock() { lockMultiWalletAfterBackground() }
@@ -2167,6 +2168,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     do {
       guard let claimed = try sessionTransitions.claim() else { return }
       lease = claimed
+      #if DEBUG
+      testSessionLockDidClaim?(lease)
+      #endif
     } catch {
       privacyCover.require(republish: true)
       return
