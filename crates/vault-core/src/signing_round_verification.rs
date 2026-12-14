@@ -1028,3 +1028,31 @@ mod budget_tests {
 
 #[cfg(test)]
 mod producer_tests;
+
+#[cfg(test)]
+mod member_error_mapping_tests {
+    use super::*;
+    #[test]
+    fn member_resource_errors_keep_resource_classification() {
+        for error in [
+            SpendError::ResourceBytes("bounded synthetic test".into()),
+            SpendError::ResourceCollections,
+            SpendError::ResourceActions,
+            SpendError::ResourceSignatures,
+            SpendError::ResourceReviewItems,
+            SpendError::ResourceReviewBytes,
+            SpendError::ResourceAddress,
+        ] {
+            assert_eq!(
+                map_member_prepare_error(MemberError::Spend(error)),
+                SigningRoundPrepareError::ResourceLimit
+            );
+        }
+        assert_eq!(
+            map_member_prepare_error(MemberError::Voting(
+                crate::governance::GovernanceValidationError::Resource
+            )),
+            SigningRoundPrepareError::ResourceLimit
+        );
+    }
+}

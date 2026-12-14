@@ -67,6 +67,43 @@ fn all_retained_payment_facts_verify_independently_with_new_review_and_original_
                     limits(),
                 )
                 .unwrap();
+                let old: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(path.join(format!("rounds/{index:03}-review.json"))).unwrap(),
+                )
+                .unwrap();
+                let old_pools = old["pools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|pool| {
+                        (
+                            match pool["pool"].as_str().unwrap() {
+                                "transparent" => 1,
+                                "orchard" => 3,
+                                "ironwood" => 4,
+                                _ => panic!("retained fixture pool"),
+                            },
+                            pool["inputZat"].as_u64().unwrap(),
+                            pool["ownedOutputZat"].as_u64().unwrap(),
+                            pool["externalOutputZat"].as_u64().unwrap(),
+                            pool["netZat"].as_str().unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    review_snapshot(p.review()),
+                    expected_snapshot(
+                        &old_pools,
+                        old["feeZat"].as_u64().unwrap(),
+                        old["totalLeavingZat"].as_u64().unwrap(),
+                        false,
+                        &[false],
+                        &[]
+                    )
+                );
+                if case.contains("owned-transparent") && index == 1 {
+                    assert!(!old["verifiedIntermediates"].as_array().unwrap().is_empty());
+                }
                 let resp = rebind(
                     &p,
                     &req,
@@ -316,6 +353,59 @@ fn real_linked_producer_retains_raw_true_and_binds_terminal_false() {
     assert!(alone.review().member_change_index_reviews()[0].unusual());
     assert!(alone.review().change_index_unusual());
     assert!(alone.review().verified_intermediates().is_empty());
+    assert_eq!(
+        review_snapshot(p.review()),
+        expected_snapshot(
+            &[
+                (1, 360000, 110000, 100000, "250000"),
+                (3, 0, 0, 0, "0"),
+                (4, 0, 0, 0, "0")
+            ],
+            150000,
+            250000,
+            true,
+            &[false, false],
+            &[(0, 1, 0, 110000)]
+        )
+    );
+    assert_eq!(
+        review_snapshot(alone.review()),
+        expected_snapshot(
+            &[
+                (1, 250000, 110000, 0, "140000"),
+                (3, 0, 0, 0, "0"),
+                (4, 0, 0, 0, "0")
+            ],
+            140000,
+            140000,
+            true,
+            &[true],
+            &[]
+        )
+    );
+    let child_only = prepare_request(
+        &c,
+        SpendPolicy::provisional(req.network()),
+        independent_children(&req, &req.children()[1..], 0x94),
+        limits(),
+    )
+    .unwrap();
+    assert_eq!(
+        review_snapshot(child_only.review()),
+        expected_snapshot(
+            &[
+                (1, 110000, 0, 100000, "110000"),
+                (3, 0, 0, 0, "0"),
+                (4, 0, 0, 0, "0")
+            ],
+            10000,
+            110000,
+            false,
+            &[false],
+            &[]
+        )
+    );
+
     let refs = p
         .state
         .members
@@ -381,4 +471,317 @@ fn real_linked_producer_retains_raw_true_and_binds_terminal_false() {
 }
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn independent_children(
+    request: &SigningRoundRequest,
+    children: &[SigningRoundRequestChild],
+    id: u8,
+) -> SigningRoundRequest {
+    SigningRoundRequest::new(
+        LogicalOperationId::new([id; 32]),
+        request.network(),
+        request.account_commitment(),
+        children
+            .iter()
+            .enumerate()
+            .map(|(i, c)| SigningRoundRequestChild::new(i as u32, c.request().clone()))
+            .collect(),
+    )
+    .unwrap()
+}
+fn review_snapshot(r: &SigningRoundReview) -> serde_json::Value {
+    serde_json::json!({
+        "pools":r.pools().iter().map(|p|(p.pool() as u8,p.input_zat(),p.owned_output_zat(),p.external_output_zat(),p.net_zat().to_string())).collect::<Vec<_>>(),
+        "fee":r.fee_zat(),"fee_warning":r.fee_above_standard(),"leaving":r.total_leaving_zat(),"change":r.change_index_unusual(),
+        "flags":r.member_change_index_reviews().iter().map(|f|(f.ordinal(),f.unusual())).collect::<Vec<_>>(),
+        "edges":r.verified_intermediates().iter().map(|e|(e.parent_ordinal(),e.pool() as u8,e.action_index(),e.value_zat())).collect::<Vec<_>>()
+    })
+}
+#[test]
+fn migration_and_tex_linked_and_split_expected_review_comparison() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    for (network, parent) in [
+        ("mainnet", "transparent"),
+        ("testnet", "transparent"),
+        ("testnet", "shielded"),
+    ] {
+        let path = root
+            .join("transparent-tex-operations")
+            .join(format!("linked-ordinary-{parent}-parent-{network}"));
+        let context = account(&path.join("account.cbor"));
+        let request = retained::request(
+            &std::fs::read(path.join("request.cbor")).unwrap(),
+            [0xa1; 32],
+        );
+        let combined = prepare_request(
+            &context,
+            SpendPolicy::provisional(request.network()),
+            request.clone(),
+            limits(),
+        )
+        .unwrap();
+        let split = request
+            .children()
+            .iter()
+            .enumerate()
+            .map(|(i, child)| {
+                prepare_request(
+                    &context,
+                    SpendPolicy::provisional(request.network()),
+                    independent_children(&request, std::slice::from_ref(child), 0xa2 + i as u8),
+                    limits(),
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let linked_pools = if parent == "transparent" {
+            vec![
+                (1, 360000, 110000, 100000, "250000"),
+                (3, 0, 0, 0, "0"),
+                (4, 0, 125000, 0, "-125000"),
+            ]
+        } else {
+            vec![
+                (1, 110000, 110000, 100000, "0"),
+                (3, 0, 0, 0, "0"),
+                (4, 250000, 125000, 0, "125000"),
+            ]
+        };
+        let parent_pools = if parent == "transparent" {
+            vec![
+                (1, 250000, 0, 110000, "250000"),
+                (3, 0, 0, 0, "0"),
+                (4, 0, 125000, 0, "-125000"),
+            ]
+        } else {
+            vec![
+                (1, 0, 0, 110000, "0"),
+                (3, 0, 0, 0, "0"),
+                (4, 250000, 125000, 0, "125000"),
+            ]
+        };
+        assert_eq!(
+            review_snapshot(combined.review()),
+            expected_snapshot(
+                &linked_pools,
+                25000,
+                125000,
+                false,
+                &[false, false],
+                &[(0, 1, 0, 110000)]
+            )
+        );
+        assert_eq!(
+            review_snapshot(split[0].review()),
+            expected_snapshot(&parent_pools, 15000, 125000, false, &[false], &[])
+        );
+        assert_eq!(
+            review_snapshot(split[1].review()),
+            expected_snapshot(
+                &[
+                    (1, 110000, 0, 100000, "110000"),
+                    (3, 0, 0, 0, "0"),
+                    (4, 0, 0, 0, "0")
+                ],
+                10000,
+                110000,
+                false,
+                &[false],
+                &[]
+            )
+        );
+        // Before/same-request: the verified 110000 intermediate is owned.
+        // After splitting: it is a displayed external parent output, with no
+        // claim that this Vault has approved any future consumption. Adding
+        // separately displayed leaving amounts therefore counts that transfer.
+        assert_eq!(
+            split
+                .iter()
+                .map(|p| p.review().total_leaving_zat())
+                .sum::<u64>(),
+            235000
+        );
+        assert_eq!(combined.review().total_leaving_zat(), 125000);
+    }
+    for case in ["consolidation", "direct-canonical"] {
+        let path = root.join("approved-schedule-producer").join(case);
+        let context = account(&path.join("account-export.cbor"));
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path.join("manifest.json")).unwrap()).unwrap();
+        let children = manifest["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                SigningRoundRequestChild::new(
+                    i as u32,
+                    SigningRequest::new(
+                        RequestId::new([i as u8 + 1; 32]),
+                        context.account_export().network,
+                        context.account_export().account_commitment,
+                        std::fs::read(path.join(n["compact"]["path"].as_str().unwrap())).unwrap(),
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect();
+        let request = SigningRoundRequest::new(
+            LogicalOperationId::new([0xb1; 32]),
+            context.account_export().network,
+            context.account_export().account_commitment,
+            children,
+        )
+        .unwrap();
+        let combined = prepare_request(
+            &context,
+            SpendPolicy::provisional(request.network()),
+            request.clone(),
+            limits(),
+        )
+        .unwrap();
+        let split = request
+            .children()
+            .iter()
+            .enumerate()
+            .map(|(i, child)| {
+                prepare_request(
+                    &context,
+                    SpendPolicy::provisional(request.network()),
+                    independent_children(&request, std::slice::from_ref(child), 0xb2 + i as u8),
+                    limits(),
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let final_migration = expected_snapshot(
+            &[
+                (1, 0, 0, 0, "0"),
+                (3, 1015000, 0, 0, "1015000"),
+                (4, 0, 1000000, 0, "-1000000"),
+            ],
+            15000,
+            15000,
+            false,
+            &[false],
+            &[],
+        );
+        if case == "consolidation" {
+            assert_eq!(
+                review_snapshot(combined.review()),
+                expected_snapshot(
+                    &[
+                        (1, 0, 0, 0, "0"),
+                        (3, 3935000, 2760000, 0, "1175000"),
+                        (4, 0, 1000000, 0, "-1000000")
+                    ],
+                    175000,
+                    175000,
+                    false,
+                    &[false, false, false],
+                    &[(0, 3, 15, 1420000), (1, 3, 8, 1015000)]
+                )
+            );
+            assert_eq!(
+                review_snapshot(split[0].review()),
+                expected_snapshot(
+                    &[
+                        (1, 0, 0, 0, "0"),
+                        (3, 1500000, 1420000, 0, "80000"),
+                        (4, 0, 0, 0, "0")
+                    ],
+                    80000,
+                    80000,
+                    false,
+                    &[false],
+                    &[]
+                )
+            );
+            assert_eq!(
+                review_snapshot(split[1].review()),
+                expected_snapshot(
+                    &[
+                        (1, 0, 0, 0, "0"),
+                        (3, 1420000, 1340000, 0, "80000"),
+                        (4, 0, 0, 0, "0")
+                    ],
+                    80000,
+                    80000,
+                    false,
+                    &[false],
+                    &[]
+                )
+            );
+            assert_eq!(review_snapshot(split[2].review()), final_migration);
+            assert_eq!(
+                split
+                    .iter()
+                    .map(|p| p.review().total_leaving_zat())
+                    .sum::<u64>(),
+                175000
+            );
+        } else {
+            assert_eq!(review_snapshot(combined.review()), final_migration);
+            assert_eq!(review_snapshot(split[0].review()), final_migration);
+        }
+        // Independent source oracle: parse producer PCZTs through the upstream
+        // typed verifier, without using this candidate's aggregate/Hreview.
+        for (index, child) in request.children().iter().enumerate() {
+            let expected = if case == "consolidation" {
+                [
+                    (1500000, 1420000, 0),
+                    (1420000, 1340000, 0),
+                    (1015000, 0, 1000000),
+                ][index]
+            } else {
+                (1015000, 0, 1000000)
+            };
+            pczt::roles::verifier::Verifier::new(Pczt::parse(child.request().pczt()).unwrap())
+                .with_orchard::<String, _>(|bundle| {
+                    assert_eq!(
+                        bundle
+                            .actions()
+                            .iter()
+                            .map(|a| a.spend().value().unwrap().inner())
+                            .sum::<u64>(),
+                        expected.0
+                    );
+                    assert_eq!(
+                        bundle
+                            .actions()
+                            .iter()
+                            .map(|a| a.output().value().unwrap().inner())
+                            .sum::<u64>(),
+                        expected.1
+                    );
+                    Ok(())
+                })
+                .unwrap()
+                .with_ironwood::<String, _>(|bundle| {
+                    assert_eq!(
+                        bundle
+                            .actions()
+                            .iter()
+                            .map(|a| a.output().value().unwrap().inner())
+                            .sum::<u64>(),
+                        expected.2
+                    );
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
+}
+
+type PoolSnapshot<'a> = (u8, u64, u64, u64, &'a str);
+fn expected_snapshot(
+    pools: &[PoolSnapshot<'_>],
+    fee: u64,
+    leaving: u64,
+    fee_warning: bool,
+    flags: &[bool],
+    edges: &[(u32, u8, u32, u64)],
+) -> serde_json::Value {
+    serde_json::json!({"pools":pools,"fee":fee,"leaving":leaving,"fee_warning":fee_warning,"change":flags.iter().any(|f|*f),"flags":flags.iter().enumerate().map(|(i,f)|(i as u32,*f)).collect::<Vec<_>>(),"edges":edges})
 }

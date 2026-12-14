@@ -251,6 +251,12 @@ fn request_hash_matches_exact_domain_and_deterministic_preimage_and_binds_author
     )
     .unwrap();
     assert_ne!(r.round_digest(), reversed.round_digest());
+    assert_eq!(r.operation_id(), reversed.operation_id());
+    assert!(
+        response(&r)
+            .verify_binding(&reversed, ReviewHash::new([5; 32]))
+            .is_err()
+    );
     let response = response(&r);
     assert!(
         response
@@ -281,4 +287,40 @@ fn response_signature_counts_coordinates_and_request_count_are_exact() {
     assert!(make(items(64, 32)).is_ok());
     assert!(make(items(64, 33)).is_err());
     assert!(make(items(65, 1)).is_err());
+}
+
+#[test]
+fn each_response_authority_header_rejects_an_isolated_substitution() {
+    let request = request();
+    let original = response(&request).encode().unwrap();
+    for key in [2, 3, 4, 7] {
+        let mut changed = fields(&original);
+        let field = changed.iter_mut().find(|(k, _)| *k == key).unwrap();
+        if key == 3 {
+            field.1 = vec![NetworkId::Mainnet as u8];
+        } else {
+            let last = field.1.len() - 1;
+            field.1[last] ^= 1;
+        }
+        let changed = map(changed);
+        let before = fields(&original);
+        let after = fields(&changed);
+        assert_eq!(
+            before
+                .iter()
+                .zip(&after)
+                .filter(|(a, b)| a != b)
+                .map(|(a, _)| a.0)
+                .collect::<Vec<_>>(),
+            vec![key]
+        );
+        let response = SigningRoundResponse::decode(&changed)
+            .expect("isolated header mutation stays well formed");
+        assert!(
+            response
+                .verify_binding(&request, ReviewHash::new([5; 32]))
+                .is_err(),
+            "key {key}"
+        );
+    }
 }

@@ -646,3 +646,46 @@ pub(crate) fn encode_response_parts<W: minicbor::encode::Write>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod constructor_cleanup_tests {
+    use super::*;
+    #[test]
+    fn rejected_sapling_constructor_drops_both_sensitive_response_items() {
+        let account = AccountCommitment::new([0x22; 32]);
+        let children = (0..2)
+            .map(|i| {
+                SigningRoundRequestChild::new(
+                    i,
+                    SigningRequest::new(
+                        crate::RequestId::new([i as u8 + 1; 32]),
+                        NetworkId::Testnet,
+                        account,
+                        vec![i as u8 + 1; 3],
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect();
+        let request = SigningRoundRequest::new(
+            LogicalOperationId::new([0x33; 32]),
+            NetworkId::Testnet,
+            account,
+            children,
+        )
+        .unwrap();
+        let items = [PoolId::Sapling, PoolId::Ironwood]
+            .into_iter()
+            .map(|pool| {
+                SigningRoundResponseItem::new(vec![ActionSignature {
+                    pool,
+                    action_index: 0,
+                    signature: [0x55; 64],
+                }])
+            })
+            .collect();
+        RESPONSE_ITEM_DROPS.with(|count| count.set(0));
+        assert!(SigningRoundResponse::new(&request, ReviewHash::new([0x66; 32]), items).is_err());
+        RESPONSE_ITEM_DROPS.with(|count| assert_eq!(count.get(), 2));
+    }
+}
