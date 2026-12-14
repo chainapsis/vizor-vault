@@ -782,14 +782,23 @@ fn synthetic_branch_edits_cannot_replace_the_sdk_tx1_signature_profile() {
 fn governance_fixed_tx1_profile_is_independent_of_nu8_snapshot_schedules() {
     use vault_core::governance::GovernanceValidationError;
     use vault_protocol::NetworkId;
-    use zcash_protocol::consensus::BranchId;
+    use zcash_protocol::consensus::{
+        BranchId, NU8_MAINNET_ACTIVATION_HEIGHT, Network, NetworkUpgrade, Parameters as _,
+    };
 
-    for (network, heights) in [
-        (NetworkId::Mainnet, &tx1_fixtures::HEIGHTS[3..]),
-        (NetworkId::Testnet, &[4_725_999, 4_726_000, 4_726_001][..]),
+    for (network, activation) in [
+        (NetworkId::Mainnet, u32::from(NU8_MAINNET_ACTIVATION_HEIGHT)),
+        (
+            NetworkId::Testnet,
+            u32::from(
+                Network::TestNetwork
+                    .activation_height(NetworkUpgrade::Nu8)
+                    .unwrap(),
+            ),
+        ),
     ] {
         let account = tx1_fixtures::account(network);
-        for &height in heights {
+        for height in [activation - 1, activation, activation + 1] {
             let original = tx1_fixtures::request(&tx1_fixtures::load(height));
             let valid = validate_delegation(
                 &account,
