@@ -135,7 +135,7 @@ internal class VaultAddressVerification private constructor(
 }
 
 private fun legalKindMask(kind: Int, mask: Int): Boolean = when (kind) {
-    1 -> mask in 1..0x1f && mask and 0x15 != 0 && mask and 0x0a != 0x0a
+    1 -> mask in 1..0x1f && mask and 0x0a != 0x0a
     2, 4 -> mask == 2
     3 -> mask == 8
     5 -> mask == 4

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bip39::{Language, Mnemonic};
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{AccountExport, SeedFingerprint};
-use zcash_address::unified::{Encoding, Fvk, Ufvk};
+use zcash_address::unified::{Encoding, Fvk, Revision, Ufvk, Uitem};
 use zcash_protocol::consensus::Parameters as _;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -459,11 +459,14 @@ impl VaultProcessViewingIdentity {
     /// No seed or passphrase is retained or re-derived for account connection.
     fn viewing_export(&self) -> Result<AccountExport, VaultError> {
         let binding = &self.binding;
-        let canonical = Ufvk::try_from_items(vec![
-            Fvk::Orchard(binding.orchard_fvk),
-            Fvk::Sapling(binding.sapling_dfvk),
-            Fvk::P2pkh(binding.transparent_account_pubkey),
-        ])
+        let canonical = Ufvk::try_from_items(
+            Revision::R0,
+            vec![
+                Uitem::Data(Fvk::Orchard(binding.orchard_fvk)),
+                Uitem::Data(Fvk::Sapling(binding.sapling_dfvk)),
+                Uitem::Data(Fvk::P2pkh(binding.transparent_account_pubkey)),
+            ],
+        )
         .map_err(|_| VaultError::DerivationFailed)?
         .encode(&crate::network_params(binding.network).network_type());
         let mut export = AccountExport::new(
@@ -785,9 +788,12 @@ impl VaultMaterial {
         let key = crate::derive_spending_key(self.network, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
         let params = crate::network_params(self.network);
-        let ufvk = Ufvk::try_from_items(vec![Fvk::Orchard(
-            FullViewingKey::from(key.as_ref()).to_bytes(),
-        )])
+        let ufvk = Ufvk::try_from_items(
+            Revision::R0,
+            vec![Uitem::Data(Fvk::Orchard(
+                FullViewingKey::from(key.as_ref()).to_bytes(),
+            ))],
+        )
         .map_err(|_| VaultError::DerivationFailed)?
         .encode(&params.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
@@ -820,11 +826,14 @@ impl VaultMaterial {
             .map_err(|_| VaultError::DerivationFailed)?;
         let sapling = crate::derive_sapling_dfvk(self.network, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
-        let ufvk = Ufvk::try_from_items(vec![
-            Fvk::Orchard(FullViewingKey::from(key).to_bytes()),
-            Fvk::Sapling(sapling.to_bytes()),
-            Fvk::P2pkh(transparent_account_pubkey),
-        ])
+        let ufvk = Ufvk::try_from_items(
+            Revision::R0,
+            vec![
+                Uitem::Data(Fvk::Orchard(FullViewingKey::from(key).to_bytes())),
+                Uitem::Data(Fvk::Sapling(sapling.to_bytes())),
+                Uitem::Data(Fvk::P2pkh(transparent_account_pubkey)),
+            ],
+        )
         .map_err(|_| VaultError::DerivationFailed)?
         .encode(&params.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
@@ -1682,7 +1691,7 @@ mod tests {
             assert_eq!(
                 vault_core::address_check::verify_address(
                     &parsed,
-                    &Address::Unified(all_receivers).encode(&params),
+                    &Address::Unified(Box::new(all_receivers)).encode(&params),
                     |_| true
                 )
                 .unwrap()
@@ -1714,14 +1723,7 @@ mod tests {
                     .unwrap();
             let orchard = Fvk::Orchard(decoded.orchard().unwrap().to_bytes());
             let sapling = Fvk::Sapling(decoded.sapling().unwrap().to_bytes());
-            let transparent = Fvk::P2pkh(
-                decoded
-                    .transparent()
-                    .unwrap()
-                    .serialize()
-                    .try_into()
-                    .unwrap(),
-            );
+            let transparent = Fvk::P2pkh(decoded.p2pkh().unwrap().serialize().try_into().unwrap());
             assert!(crate::AccountContext::from_account_export(&export).is_ok());
             for items in [
                 vec![orchard.clone(), transparent.clone()],
@@ -1738,9 +1740,12 @@ mod tests {
                     },
                 ],
             ] {
-                let canonical = Ufvk::try_from_items(items)
-                    .unwrap()
-                    .encode(&params.network_type());
+                let canonical = Ufvk::try_from_items(
+                    Revision::R0,
+                    items.into_iter().map(Uitem::Data).collect(),
+                )
+                .unwrap()
+                .encode(&params.network_type());
                 let invalid =
                     AccountExport::new(network, 0, export.seed_fingerprint, canonical).unwrap();
                 assert!(crate::AccountContext::from_account_export(&invalid).is_err());
@@ -1796,11 +1801,17 @@ mod tests {
             // Fresh identity comparison must still reject that substitution.
             let mut changed = expected.to_bytes();
             changed[96] ^= 1;
-            let changed_ufvk = Ufvk::try_from_items(vec![
-                Fvk::Orchard(context.orchard_fvk_bytes()),
-                Fvk::Sapling(changed),
-                Fvk::P2pkh(context.transparent_account_pubkey()),
-            ])
+            let changed_ufvk = Ufvk::try_from_items(
+                zcash_address::unified::Revision::R0,
+                vec![
+                    Fvk::Orchard(context.orchard_fvk_bytes()),
+                    Fvk::Sapling(changed),
+                    Fvk::P2pkh(context.transparent_account_pubkey()),
+                ]
+                .into_iter()
+                .map(zcash_address::unified::Uitem::Data)
+                .collect(),
+            )
             .unwrap()
             .encode(&crate::network_params(network).network_type());
             let commitment =

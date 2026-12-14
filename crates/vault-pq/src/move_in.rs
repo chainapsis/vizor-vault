@@ -177,7 +177,7 @@ fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
 
 // zakura-transparent 7.0.0-alpha.8 AccountPrivKey wraps bip32 0.6.0
 // ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>, the same inline layout that
-// vault-store's InlineKeySlot audits for 5.4.0: no allocation, reference or
+// vault-store's InlineKeySlot audits for 7.0.0-alpha.8: no allocation, reference or
 // nested destructor. A dependency that adds one must fail compilation here,
 // because the slot below never runs the key's destructor. Re-audit both slots
 // together.

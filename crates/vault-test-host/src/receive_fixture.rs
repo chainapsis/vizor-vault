@@ -53,7 +53,7 @@ fn fixture_for(
         .orchard()
         .context("missing public Orchard FVK")?
         .address_at(DiversifierIndex::from([1; 11]), Scope::Internal);
-    let internal = UnifiedAddress::from_receivers(Some(internal), None, None)
+    let internal = UnifiedAddress::from_receivers(Some(internal), None, None, None, None)
         .context("invalid internal fixture")?
         .encode(&network);
     cases.push(json!({"name":"internal_change","address":internal,"ownership":"internal"}));

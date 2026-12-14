@@ -37,7 +37,7 @@ fn transparent_child(ufvk: &str, tag: u8) -> Pczt {
     let params = Network::TestNetwork;
     let full = UnifiedFullViewingKey::decode(&params, ufvk).unwrap();
     let public = full
-        .transparent()
+        .p2pkh()
         .unwrap()
         .derive_address_pubkey(TransparentKeyScope::EXTERNAL, NonHardenedChildIndex::ZERO)
         .unwrap();

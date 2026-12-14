@@ -238,9 +238,6 @@ def match_argv(template, argv, root, directory):
         elif expected == "@target":
             if actual != str(root / "target"):
                 return False
-        elif expected == "@third-party-target":
-            if actual != str(root / "target/third-party"):
-                return False
         elif expected == "@flutter-reporter":
             if actual != "json:" + str(directory / "flutter-events.jsonl"):
                 return False
@@ -311,8 +308,6 @@ def run_registered(root, directory, check_id, argv, cwd):
     specification = manifest["expected"][check_id]
     expected_cwd = specification.get("cwd", ".")
     correct_cwd = cwd.resolve() == (root / expected_cwd).resolve()
-    if expected_cwd == "@third-party":
-        correct_cwd = cwd.resolve().is_relative_to((root / "artifacts").resolve()) and cwd.name == "zakura-protocol-5.4.0"
     if not correct_cwd or not match_argv(specification["argv"], argv, root, directory):
         raise ValueError("command/cwd differs from registry: " + check_id)
     for prerequisite in specification.get("prerequisites", []):
