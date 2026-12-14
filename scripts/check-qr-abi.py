@@ -75,10 +75,6 @@ def select_public_testnet_fixture(library):
             ctypes.memset(payload, 0, len(payload))
 
 
-def native_lifetime(value):
-    assert value.lifetime_kind == 2 and value.remaining_ms == 0
-
-
 def check_round_frame(value):
     # Exact round_abi.rs / vault_mobile.h values, not UI phase ordinals.
     assert (value.status == 4 and value.frame_state in (1, 2)) or (
@@ -121,26 +117,26 @@ def main():
             begun = library.vault_custody_round_scan_begin()
             assert begun.status == 0
             active_scan = begun.scan
-            native_lifetime(begun)
+
             assert library.vault_custody_round_scan_begin().status == 4
             sequence = list(reversed(frames)) if order == "reversed" else list(frames)
             if order == "duplicates": sequence.insert(1, sequence[0])
             for fragment in sequence:
                 result = feed(begun.scan, fragment)
                 check_round_frame(result)
-                native_lifetime(result)
+
                 assert 0 < result.unique_fragments <= result.expected_fragments <= 180
             assert result.status == 0 and result.frame_state == 3
             stopped = library.vault_round_camera_stopped(begun.scan)
             assert stopped.status == 0
-            native_lifetime(stopped)
+
             admitted = library.vault_round_acknowledge_hidden(stopped.hidden)
             assert admitted.status == 0 and admitted.outcome == 1
             terminal = admitted.terminal_cancel
-            native_lifetime(admitted)
+
             reviewed = library.vault_custody_round_review(admitted.review)
             assert reviewed.status == 0
-            native_lifetime(reviewed)
+
             try:
                 value = json.loads(ctypes.string_at(reviewed.review_json.data, reviewed.review_json.len))
             finally:
@@ -177,7 +173,7 @@ def main():
               "librarySha256": hashlib.sha256(library_path.read_bytes()).hexdigest(),
               "scope": "public host raster frames -> actual round C ABI -> frozen binding/member hashes and fee facts; no physical camera or signing"}
     (ROOT / "artifacts/qr-abi.json").write_text(json.dumps(record, indent=2) + "\n")
-    print("QR round ABI: frozen facts/bindings, order, duplicates, untimed display and exact retirement passed.")
+    print("QR round ABI: frozen facts/bindings, order, duplicates, retained display and exact retirement passed.")
 
 
 if __name__ == "__main__":

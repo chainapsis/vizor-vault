@@ -886,7 +886,7 @@ internal class AndroidVaultStore(
                             // Publish before checking the post-call lifetime: cleanup must
                             // close the exact terminal if native signing already succeeded.
                             if (packet.size >= 4 && ByteBuffer.wrap(packet).int == 0) roundPublished?.invoke()
-                            nativePayload(packet, maximumSize = 72, viewingStaleIsUnavailable = true)
+                            nativePayload(packet, maximumSize = 64, viewingStaleIsUnavailable = true)
                         }
                         ReadPurpose.NETWORK_ENTRY -> {
                             when (native.networkPrepare(lease!!, payload)) {

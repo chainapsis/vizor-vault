@@ -19,11 +19,11 @@ LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-intake-budgets.py"))
 
 def response_progress(handle, unique, expected):
     return {"ok": True, "handle": handle, "status": "incomplete",
-            "uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+            "uniqueFragments": unique, "expectedFragments": expected}
 
 
 def event_progress(unique, expected):
-    return {"uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+    return {"uniqueFragments": unique, "expectedFragments": expected}
 
 
 def review_owner(case, handle, identifier, review):
@@ -33,8 +33,8 @@ def review_owner(case, handle, identifier, review):
         "case": case, "phase": "recovery", "handle": handle, "id": identifier,
         "eventCount": 106, "phaseCounts": {"scanProgress": 103, "scanReady": 1, "review": 1, "revoked": 1},
         "firstProgress": event_progress(1, 104), "lastProgress": event_progress(103, 104),
-        "scanReady": {"handle": handle, "remainingMs": 80_000},
-        "review": {"review": copy.deepcopy(review), "binding": binding, "remainingMs": 70_000},
+        "scanReady": {"handle": handle},
+        "review": {"review": copy.deepcopy(review), "binding": binding},
         "error": None, "revoked": {}, "nativeCompletions": 104, "cameraEmissions": 104,
         "firstResponse": response_progress(handle, 1, 104),
         "lastResponse": {"ok": True, "handle": handle, "status": "sharedSpendAccepted"},

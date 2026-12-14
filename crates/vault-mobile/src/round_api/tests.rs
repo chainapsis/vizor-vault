@@ -32,7 +32,6 @@ fn age_neutral_round_metadata_past_timeout() {
     value.opened_at = now
         .checked_sub(SESSION_TIMEOUT + Duration::from_millis(1))
         .unwrap();
-    value.intake_context_deadline = now.checked_sub(Duration::from_millis(1)).unwrap();
 }
 
 fn with_round_zero_intake_context<T>(
@@ -71,18 +70,15 @@ fn assert_fresh_neutral_admission() {
 }
 
 #[test]
-fn untimed_ordinary_and_unified_collecting_ignore_round_metadata_deadline() {
+fn ordinary_and_unified_collecting_survive_elapsed_presentation_time() {
     let _guard = crate::lock_process_owner_for_test();
     let fragments = intake_tests::abi_unified_fragments(80);
     assert!(fragments.len() > 1);
-    qr_lifetime::finite_captures_for_test(false);
 
     let ordinary = crate::vault_custody_round_scan_begin();
     assert_eq!(ordinary.status, VaultNativeStatus::Ok);
     with_round_zero_intake_context(ordinary.scan.clone(), |context| {
         context.opened_at = Instant::now().checked_sub(SESSION_TIMEOUT).unwrap();
-        context.deadline = Instant::now();
-        assert_eq!(context.lifetime.kind(), qr_lifetime::QR_LIFETIME_UNTIMED);
     });
     let mut ordinary_result = None;
     for fragment in &fragments {
@@ -99,11 +95,11 @@ fn untimed_ordinary_and_unified_collecting_ignore_round_metadata_deadline() {
 
     let neutral = crate::vault_unified_scan_begin();
     assert_eq!(neutral.status, VaultNativeStatus::Ok);
-    assert_eq!(neutral.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+
     age_neutral_round_metadata_past_timeout();
     let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
     assert_eq!(adopted.status, VaultNativeStatus::Pending);
-    assert_eq!(adopted.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+
     for fragment in &fragments[1..] {
         // SAFETY: Each owned fragment remains readable for this call.
         let _ = unsafe {
@@ -123,10 +119,9 @@ fn untimed_ordinary_and_unified_collecting_ignore_round_metadata_deadline() {
 }
 
 #[test]
-fn untimed_unified_camera_and_hidden_barriers_do_not_add_a_deadline() {
+fn unified_camera_and_hidden_barriers_do_not_add_a_deadline() {
     let _guard = crate::lock_process_owner_for_test();
     let fragments = intake_tests::abi_unified_fragments(80);
-    qr_lifetime::finite_captures_for_test(false);
     let neutral = crate::vault_unified_scan_begin();
     age_neutral_round_metadata_past_timeout();
     let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
@@ -153,61 +148,55 @@ fn untimed_unified_camera_and_hidden_barriers_do_not_add_a_deadline() {
 }
 
 #[test]
-fn timed_unified_collecting_uses_the_original_lifetime_without_renewal() {
+fn cancelled_unified_collecting_cannot_accept_another_fragment() {
     let _guard = crate::lock_process_owner_for_test();
     let fragments = intake_tests::abi_unified_fragments(80);
     assert!(fragments.len() > 1);
-    qr_lifetime::finite_captures_for_test(true);
     let neutral = crate::vault_unified_scan_begin();
-    let captured = {
-        let owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::UnifiedScan(value) = &owner.state else {
-            panic!("neutral owner must be active")
-        };
-        value.lifetime
-    };
+
     let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
     assert_eq!(adopted.status, VaultNativeStatus::Pending);
-    assert!(adopted.remaining_ms <= neutral.remaining_ms);
-    with_round_zero_intake_context(adopted.scan.clone(), |context| {
-        assert_eq!(context.lifetime, captured);
-        context.lifetime.set_deadline_for_test(Instant::now());
-    });
+
+    assert_eq!(
+        crate::vault_round_cancel_intake(adopted.scan.clone()),
+        VaultNativeStatus::Ok
+    );
     // SAFETY: The owned fragment remains readable for this call.
     let expired = unsafe {
         crate::vault_round_scan_frame(adopted.scan, fragments[1].as_ptr(), fragments[1].len())
     };
-    assert_eq!(expired.status, VaultNativeStatus::Expired);
+    assert_eq!(expired.status, VaultNativeStatus::InvalidHandle);
     assert_fresh_neutral_admission();
 }
 
 #[test]
-fn timed_unified_camera_and_hidden_barriers_expire_the_selected_owner() {
+fn cancelled_unified_camera_and_hidden_barriers_reject_the_selected_owner() {
     for expire_hidden in [false, true] {
         let _guard = crate::lock_process_owner_for_test();
         let fragment = intake_tests::abi_unified_single_fragment();
-        qr_lifetime::finite_captures_for_test(true);
         let neutral = crate::vault_unified_scan_begin();
         let adopted = adopt_unified_first(neutral.lease, &fragment);
         assert_eq!(adopted.status, VaultNativeStatus::Ok);
-        assert!(adopted.remaining_ms <= neutral.remaining_ms);
+
         if expire_hidden {
             let hidden = crate::vault_round_camera_stopped(adopted.scan.clone());
             assert_eq!(hidden.status, VaultNativeStatus::Ok);
-            with_round_zero_intake_context(adopted.scan, |context| {
-                context.lifetime.set_deadline_for_test(Instant::now());
-            });
+            assert_eq!(
+                crate::vault_round_cancel_intake(adopted.scan),
+                VaultNativeStatus::Ok
+            );
             assert_eq!(
                 crate::vault_round_acknowledge_hidden(hidden.hidden).status,
-                VaultNativeStatus::Expired
+                VaultNativeStatus::InvalidHandle
             );
         } else {
-            with_round_zero_intake_context(adopted.scan.clone(), |context| {
-                context.lifetime.set_deadline_for_test(Instant::now());
-            });
+            assert_eq!(
+                crate::vault_round_cancel_intake(adopted.scan.clone()),
+                VaultNativeStatus::Ok
+            );
             assert_eq!(
                 crate::vault_round_camera_stopped(adopted.scan).status,
-                VaultNativeStatus::Expired
+                VaultNativeStatus::InvalidHandle
             );
         }
         assert_fresh_neutral_admission();
@@ -1220,7 +1209,6 @@ struct ExactPredecessorSnapshot {
     request_retire: VaultNativeToken,
     terminal_cancel: VaultNativeToken,
     acknowledgement: VaultNativeToken,
-    deadline: Instant,
     generation: u64,
     origin: viewing_api::SelectedOrigin,
     delivery: RoundDeliveryState,
@@ -1246,7 +1234,6 @@ fn exact_predecessor_snapshot() -> ExactPredecessorSnapshot {
         request_retire: responded.value.request_retire.clone(),
         terminal_cancel: responded.value.terminal_cancel.clone(),
         acknowledgement: responded.value.acknowledgement.clone(),
-        deadline: responded.value.deadline,
         generation: accepted.generation,
         origin: accepted.origin,
         delivery: accepted.delivery,
@@ -1286,7 +1273,6 @@ fn assert_exact_predecessor(snapshot: &ExactPredecessorSnapshot) {
     assert_eq!(responded.value.request_retire, snapshot.request_retire);
     assert_eq!(responded.value.terminal_cancel, snapshot.terminal_cancel);
     assert_eq!(responded.value.acknowledgement, snapshot.acknowledgement);
-    assert_eq!(responded.value.deadline, snapshot.deadline);
     assert_eq!(responded.value.generation, snapshot.generation);
     assert_eq!(responded.value.binding, snapshot.binding);
 }
@@ -1545,9 +1531,7 @@ fn authorization_rollback_restores_round_review_with_a_fresh_lease() {
     let first = approve(begun.review(), binding).unwrap().lease;
     let stale = RoundLease(first.0.clone());
 
-    let (kind, remaining_ms) = rollback_authorization(first).unwrap();
-    assert_eq!(kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-    assert_eq!(remaining_ms, 0);
+    rollback_authorization(first).unwrap();
     let second = approve(begun.review(), binding).unwrap().lease;
     assert_ne!(second.0, stale.0);
     assert_eq!(
@@ -2247,7 +2231,7 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
             assert_eq!(denied.terminal_cancel.bytes, [0; 32]);
             assert_eq!(denied.response.display.bytes, [0; 32]);
             assert_eq!(denied.response.acknowledgement.bytes, [0; 32]);
-            assert_eq!((denied.lifetime_kind, denied.remaining_ms), (0, 0));
+
             assert!(matches!(
                 OWNER.get().unwrap().lock().unwrap().state,
                 SessionState::Idle
@@ -2885,7 +2869,7 @@ fn conceal_revokes_inflight_review_and_preserves_published_prefix_as_lost() {
 }
 
 #[test]
-fn expired_review_is_retired_and_cannot_be_reused() {
+fn cancelled_review_is_retired_and_cannot_be_reused() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
@@ -2895,28 +2879,20 @@ fn expired_review_is_retired_and_cannot_be_reused() {
         limits(),
     )
     .unwrap();
-    {
-        let mut owner = crate::OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("round owner")
-        };
-        let RoundSession::Active(round) = round.as_mut() else {
-            panic!("active round")
-        };
-        let ActiveRoundPhase::Reviewing(value) = &mut round.phase else {
-            panic!("reviewing phase")
-        };
-        value.lifetime.set_deadline_for_test(Instant::now());
-    }
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+
     assert!(matches!(
         review(begun.review()),
-        Err(VaultNativeStatus::Expired)
+        Err(VaultNativeStatus::InvalidHandle)
     ));
     assert!(matches!(
         crate::OWNER.get().unwrap().lock().unwrap().state,
         SessionState::Idle
     ));
-    terminal_cancel(begun.terminal_cancel()).unwrap();
+    assert_eq!(
+        terminal_cancel(begun.terminal_cancel()),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
 }
 
 #[test]
@@ -3554,7 +3530,7 @@ fn next_request_committed_dependent_child_substitution_preserves_predecessor() {
 
 #[test]
 fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
-    for action in 0..4 {
+    for action in 0..2 {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let requests = independent_two_round_requests();
@@ -3626,64 +3602,6 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
                 worker.join().unwrap().unwrap();
             }
             1 => conceal_request(&request_retire).unwrap(),
-            2 | 3 => {
-                assert_eq!(
-                    scan_status(&scan.scan).unwrap().phase,
-                    RoundScanPhase::Collecting
-                );
-                assert!(old_wrapper.upgrade().is_some());
-                assert!(old_response.upgrade().is_some());
-                {
-                    let viewing = viewing_api::owner().lock().unwrap();
-                    let accepted = viewing.round.accepted.as_ref().unwrap();
-                    assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
-                    assert!(
-                        accepted
-                            .selected_identity
-                            .as_ref()
-                            .is_some_and(|selected| Arc::ptr_eq(selected, &identity))
-                    );
-                    assert_eq!(accepted.generation, generation);
-                    assert_eq!(accepted.origin, origin);
-                    assert_eq!(accepted.request_retire, first.request_retire().0);
-                    assert_eq!(accepted.terminal_cancel, terminal);
-                    assert_eq!(accepted.delivery, delivery);
-                    assert!(viewing.round.closing.is_none());
-                }
-                {
-                    let mut session = crate::OWNER.get().unwrap().lock().unwrap();
-                    let SessionState::Round(round) = &mut session.state else {
-                        panic!("staged predecessor")
-                    };
-                    let RoundSession::Staging(staging) = round.as_mut() else {
-                        panic!("staged predecessor")
-                    };
-                    if action == 2 {
-                        let RoundStagePhase::Intake(phase) = &mut staging.phase else {
-                            panic!("collecting stage")
-                        };
-                        let RoundIntakePhase::Collecting(collecting) = phase.as_mut() else {
-                            panic!("collecting stage")
-                        };
-                        collecting.context.deadline = Instant::now();
-                        collecting
-                            .context
-                            .lifetime
-                            .set_deadline_for_test(Instant::now());
-                    } else {
-                        staging.predecessor.value.deadline = Instant::now();
-                        staging
-                            .predecessor
-                            .value
-                            .lifetime
-                            .set_deadline_for_test(Instant::now());
-                    }
-                }
-                assert_eq!(
-                    scan_status(&scan.scan).err(),
-                    Some(VaultNativeStatus::Expired)
-                );
-            }
             _ => unreachable!(),
         }
         assert!(old_wrapper.upgrade().is_none());
@@ -4729,10 +4647,8 @@ fn untimed_round_uses_one_finite_deadline_for_the_signing_action() {
         limits(),
     )
     .unwrap();
-    let begin_remaining = begun.remaining_ms();
     let snapshot = review(begun.review()).unwrap();
     let binding = snapshot.review_binding();
-    let review_remaining = snapshot.remaining_ms();
     drop(snapshot);
     arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
     let review = begun.review().clone();
@@ -4756,7 +4672,7 @@ fn untimed_round_uses_one_finite_deadline_for_the_signing_action() {
     };
     release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
     let approved = approving.join().unwrap().unwrap();
-    let approve_remaining = approved.remaining_ms;
+    let approve_remaining = approved.action_remaining_ms;
     {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
@@ -4789,26 +4705,11 @@ fn untimed_round_uses_one_finite_deadline_for_the_signing_action() {
     }
     release_signing_pause();
     let finished = signing.join().unwrap().unwrap();
-    let finish_remaining = finished.remaining_ms;
-    {
-        let owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &owner.state else {
-            panic!("round owner")
-        };
-        let RoundSession::Responded(value) = round.as_ref() else {
-            panic!("responded phase")
-        };
-        assert_eq!(value.value.deadline, action_deadline);
-    }
-    let display = redisplay(&finished.response).unwrap();
-    let display_remaining = display.remaining_ms();
 
-    assert_eq!(begin_remaining, 0);
-    assert_eq!(review_remaining, 0);
+    let display = redisplay(&finished.response).unwrap();
+
     assert!(approve_remaining > 0);
     assert!(approve_remaining <= 120_000);
-    assert_eq!(finish_remaining, 0);
-    assert_eq!(display_remaining, 0);
     assert_eq!(remaining_ms(Instant::now()), 0);
     assert_eq!(
         positive_remaining_ms(Instant::now()),
@@ -4832,26 +4733,14 @@ fn atomic_time_approval_expiry_exports_no_lease() {
     let snapshot = review(begun.review()).unwrap();
     let binding = snapshot.review_binding();
     drop(snapshot);
-    let short_deadline = Instant::now() + Duration::from_secs(1);
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("round owner")
-        };
-        let RoundSession::Active(round) = round.as_mut() else {
-            panic!("active round")
-        };
-        let ActiveRoundPhase::Reviewing(value) = &mut round.phase else {
-            panic!("reviewing phase")
-        };
-        value.lifetime.set_deadline_for_test(short_deadline);
-    }
+    PROTECTED_ACTION_TIMEOUT_MS.store(1_000, std::sync::atomic::Ordering::SeqCst);
+
     arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
     let review = begun.review().clone();
     let erased = super::carrier::APPROVAL_LEASES_ERASED.load(std::sync::atomic::Ordering::SeqCst);
     let worker = std::thread::spawn(move || approve(&review, binding));
     wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
-    {
+    let short_deadline = {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!("round owner")
@@ -4862,8 +4751,9 @@ fn atomic_time_approval_expiry_exports_no_lease() {
         let ActiveRoundPhase::Approving(value) = &round.phase else {
             panic!("approving phase")
         };
-        assert_eq!(value.deadline, short_deadline);
-    }
+        assert!(value.deadline <= Instant::now() + Duration::from_secs(1));
+        value.deadline
+    };
     std::thread::sleep(
         short_deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(10),
     );
@@ -4923,7 +4813,6 @@ fn atomic_time_finish_expiry_exports_no_response() {
             panic!("authorizing phase")
         };
         value.deadline = short_deadline;
-        value.lifetime.set_deadline_for_test(short_deadline);
     }
     let payload = selection.payload.to_vec();
     arm_signing_pause();
@@ -4969,7 +4858,7 @@ fn atomic_time_finish_expiry_exports_no_response() {
 }
 
 #[test]
-fn atomic_time_redisplay_expiry_exports_no_display() {
+fn cancelled_redisplay_exports_no_display() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
@@ -4991,21 +4880,15 @@ fn atomic_time_redisplay_expiry_exports_no_display() {
     let response = finished.response;
     let worker = std::thread::spawn(move || redisplay(&response));
     wait_for_redisplay_pause();
-    {
-        let mut owner = OWNER.get().unwrap().lock().unwrap();
-        let SessionState::Round(round) = &mut owner.state else {
-            panic!("round owner")
-        };
-        let RoundSession::Responded(value) = round.as_mut() else {
-            panic!("responded phase")
-        };
-        value.value.deadline = Instant::now();
-        value.value.lifetime.set_deadline_for_test(Instant::now());
-    }
+    assert_eq!(
+        terminal_cancel(begun.terminal_cancel()),
+        Err(VaultNativeStatus::Pending)
+    );
+
     release_redisplay_pause();
     assert_eq!(
         worker.join().unwrap().err(),
-        Some(VaultNativeStatus::Expired)
+        Some(VaultNativeStatus::ViewingStale)
     );
     terminal_cancel(begun.terminal_cancel()).unwrap();
 }

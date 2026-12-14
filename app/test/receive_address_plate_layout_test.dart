@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
@@ -67,7 +66,7 @@ void main() {
             'address':
                 '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 108}',
             'frame': {'size': 41, 'modules': '0' * (41 * 41)},
-          }, lifetime: const UntimedQrLifetime());
+          });
       addTearDown(() async {
         await tester.pumpWidget(const SizedBox.shrink());
         await rig.app.closeAccountReveal();

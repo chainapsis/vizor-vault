@@ -44,10 +44,7 @@ void main() {
           tester,
         ) async {
           configureCaptureViewport(tester, view, safeArea: true);
-          final service = RecordingSharedSpendService(
-            autoClose: false,
-            canonicalRound: true,
-          );
+          final service = RecordingSharedSpendService(canonicalRound: true);
           addTearDown(service.dispose);
           final source = switch (scenario) {
             'vote' => service.votingRoundReview('ab' * 32),

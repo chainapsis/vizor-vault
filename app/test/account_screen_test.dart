@@ -3,7 +3,6 @@ import 'support/account_display_native_fake.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:vizor_vault/core/copy/vault_copy.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -136,10 +135,7 @@ void main() {
     'authoritative multipart account display exposes playback controls',
     (tester) async {
       final source = fixture();
-      final display = AccountDisplay.fromNative(
-        source,
-        lifetime: const UntimedQrLifetime(),
-      );
+      final display = AccountDisplay.fromNative(source);
       final account = RecordingAccountService()..onReveal = () async => display;
       final signer = VaultController(CustodyObservationNative());
       final controller = AppController(
@@ -212,10 +208,7 @@ void main() {
       tester,
     ) async {
       final source = fixture();
-      final display = AccountDisplay.fromNative(
-        source,
-        lifetime: const UntimedQrLifetime(),
-      );
+      final display = AccountDisplay.fromNative(source);
       addTearDown(display.close);
       final key = GlobalKey();
       for (var index = 0; index < display.frames.length; index++) {
@@ -284,10 +277,7 @@ void main() {
               ? (size.height == 568 ? '320-short-200-light' : '320-200-light')
               : '390-dark';
           final account = RecordingAccountService();
-          final display = AccountDisplay.fromNative(
-            fixture(),
-            lifetime: const UntimedQrLifetime(),
-          );
+          final display = AccountDisplay.fromNative(fixture());
           account.onReveal = () async => display;
           final signer = VaultController(CustodyObservationNative());
           addTearDown(signer.dispose);

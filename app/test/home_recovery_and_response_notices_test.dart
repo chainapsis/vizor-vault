@@ -10,7 +10,6 @@ import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -26,7 +25,6 @@ import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
-import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -102,11 +100,6 @@ const _scenarios = <_Scenario>[
     id: 'address-check-denied',
     caption: 'keyless address-check refusal.',
     controls: ['Close'],
-  ),
-  (
-    id: 'signed-response-expired-actions',
-    caption: 'signed-response expiry and its available action.',
-    controls: ['Close request'],
   ),
 ];
 
@@ -325,26 +318,6 @@ Future<void> _phraseFailure(
   await _pump(tester);
 }
 
-Future<SharedRequestController> _review(
-  WidgetTester tester,
-  RecordingSharedSpendService service, {
-  Duration Function()? now,
-}) async {
-  service.installChannel();
-  final controller = SharedRequestController(
-    service,
-    camera: RequestCamera(),
-    now: now,
-    waitForHiddenFrame: Future<void>.value,
-  );
-  await controller.start();
-  service.emitScanReady(controller.operationId!);
-  await _pump(tester);
-  expect(controller.phase, RequestPhase.reviewing);
-  expect(controller.review, isNotNull);
-  return controller;
-}
-
 Future<void> _prepare(
   WidgetTester tester,
   _Scenario scene,
@@ -440,10 +413,7 @@ Future<void> _prepare(
     case 'v6-account-qr-presentation-failed':
       final signer = VaultController(CustodyObservationNative());
       final account = RecordingAccountService()
-        ..onReveal = () async => AccountDisplay.fromNative(
-          fixture(),
-          lifetime: const UntimedQrLifetime(),
-        );
+        ..onReveal = () async => AccountDisplay.fromNative(fixture());
       final app = await _lockedApp(signer, account: account);
       addTearDown(() async {
         app.dispose();
@@ -651,48 +621,6 @@ Future<void> _prepare(
         findsOneWidget,
       );
       expect(find.text(_exposureAction), findsNothing);
-    case 'signed-response-expired-actions':
-      var now = Duration.zero;
-      final service = RecordingSharedSpendService(canonicalRound: true)
-        ..lifetimeOverride = {'kind': 'timed', 'remainingMs': 1000};
-      final controller = await _review(tester, service, now: () => now);
-      addTearDown(() async {
-        if (controller.hasOwner) {
-          await tester.runAsync(() => controller.close(terminal: true));
-        }
-        controller.dispose();
-        await service.dispose();
-      });
-      await controller.approve();
-      expect(controller.phase, RequestPhase.responded);
-      await tester.pumpWidget(
-        _frame(
-          viewport,
-          boundary,
-          SharedRequestScreen(
-            controller: controller,
-            onExit: () => controller.close(terminal: true),
-            presentationService: _Presentation(),
-          ),
-        ),
-      );
-      await _pump(tester);
-      now = const Duration(seconds: 1);
-      await tester.pump(const Duration(seconds: 1));
-      await _pump(tester);
-      await _pump(tester);
-      expect(controller.signedResponseExpired, isTrue);
-      expect(find.text(ScreenCopy.signedResponseExpired), findsOneWidget);
-      expect(find.text(ScreenCopy.signedResponseExpiredBody), findsOneWidget);
-      expect(
-        find.bySemanticsIdentifier(VaultSemanticIds.actionCloseRequest),
-        findsOneWidget,
-      );
-      expect(
-        find.bySemanticsIdentifier(VaultSemanticIds.actionRetry),
-        findsNothing,
-      );
-      expect(find.text(_exposureAction), findsNothing);
     default:
       throw StateError('Unknown supplement scene ${scene.id}');
   }
@@ -718,8 +646,6 @@ String _renderPath(String id) => switch (id) {
     'ProductShell > UnifiedScanScreen from public controller methods',
   'address-check-denied' =>
     'AddressScreen from public scan and verification events',
-  'signed-response-expired-actions' =>
-    'SharedRequestScreen timed response expiry',
   _ => throw StateError('Unknown supplement scene $id'),
 };
 

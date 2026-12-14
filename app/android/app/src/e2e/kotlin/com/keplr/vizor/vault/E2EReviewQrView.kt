@@ -119,7 +119,7 @@ internal class E2EUnifiedCaptures {
                 binding.consumerEpoch == record.consumerEpoch && consumer.token == binding.captureToken &&
                 consumer.viewId == binding.viewId && consumer.generation == binding.captureGeneration &&
                 consumer.purpose == binding.purpose)
-            val snapshot = checkNotNull(record.selectedMailbox).read(binding, android.os.SystemClock.elapsedRealtime())
+            val snapshot = checkNotNull(record.selectedMailbox).read(binding)
             check(snapshot["status"] == "snapshot" && snapshot["phase"] == "scanning" &&
                 snapshot["revision"] == 1 && snapshot["consumed"] == false)
             val progress = snapshot["progress"] as Map<*, *>
@@ -314,7 +314,7 @@ internal class E2EUnifiedCaptures {
         val binding = record.selectedBinding
         var selectedSnapshot: Map<String, Any?>? = null
         if (binding != null) {
-            val snapshot = checkNotNull(record.selectedMailbox).read(binding, android.os.SystemClock.elapsedRealtime())
+            val snapshot = checkNotNull(record.selectedMailbox).read(binding)
             check(snapshot["status"] == "snapshot" && snapshot["consumed"] == true)
             selectedSnapshot = snapshot
             item.put("selectedMailboxRead", true)

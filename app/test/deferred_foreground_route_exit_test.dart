@@ -15,7 +15,6 @@ import 'package:vizor_vault/features/wallet/state/account_display_name_controlle
 
 import 'support/passphrase_fakes.dart';
 
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 
 import 'account_service_test.dart' show fixture;
@@ -92,10 +91,7 @@ void main() {
         signer.dispose();
         await account.privacy.close();
       });
-      account.onReveal = () async => AccountDisplay.fromNative(
-        fixture(),
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-      );
+      account.onReveal = () async => AccountDisplay.fromNative(fixture());
       await app.refreshInventory();
       app.openAccountReveal();
       app.acknowledgeAccount(true);

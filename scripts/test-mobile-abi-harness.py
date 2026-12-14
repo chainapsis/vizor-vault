@@ -31,7 +31,7 @@ class ResponseScheduleTests(unittest.TestCase):
                 slots(*args)
 
 
-class QrLifetimeContractTests(unittest.TestCase):
+class RoundFrameContractTests(unittest.TestCase):
     def test_round_frame_contract_keeps_duplicate_distinct_from_ready(self):
         for status, state in [(4, 1), (4, 2), (0, 3)]:
             QR.check_round_frame(SimpleNamespace(status=status, frame_state=state))
@@ -39,19 +39,7 @@ class QrLifetimeContractTests(unittest.TestCase):
             with self.subTest(status=status, state=state), self.assertRaises(AssertionError):
                 QR.check_round_frame(SimpleNamespace(status=status, frame_state=state))
 
-    def test_explicit_untimed_value_has_no_countdown(self):
-        QR.native_lifetime(SimpleNamespace(lifetime_kind=2, remaining_ms=0))
 
-    def test_timed_or_unknown_tags_cannot_enter_the_qr_presentation_contract(self):
-        for kind in (0, 1, 3):
-            for remaining in (0, 1, 120000):
-                with self.subTest(kind=kind, remaining=remaining), self.assertRaises(AssertionError):
-                    QR.native_lifetime(SimpleNamespace(lifetime_kind=kind, remaining_ms=remaining))
-
-    def test_untimed_tag_cannot_carry_a_countdown(self):
-        for remaining in (1, 119999, 120000):
-            with self.subTest(remaining=remaining), self.assertRaises(AssertionError):
-                QR.native_lifetime(SimpleNamespace(lifetime_kind=2, remaining_ms=remaining))
 
 
 class NetworkLayoutTests(unittest.TestCase):

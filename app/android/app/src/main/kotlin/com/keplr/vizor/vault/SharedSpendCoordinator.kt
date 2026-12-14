@@ -4,12 +4,10 @@ internal data class SharedSpendScanProgress(
     val complete: Boolean,
     val uniqueFragments: Int,
     val expectedFragments: Int,
-    val lifetime: AndroidQrLifetime,
 )
 
 internal data class SharedSpendAdoption(
     val handle: String,
-    val lifetime: AndroidQrLifetime,
     val stagedFinalCandidate: Boolean = false,
 )
 
@@ -61,7 +59,7 @@ internal class AndroidSharedSpendCoordinator(
     fun ownsUnifiedRound(id: String, handle: String) = rounds.ownsStage(id, handle)
     fun attachCapture(id: String, handle: String, capture: ScanCaptureRecord) =
         rounds.attachCapture(id, handle, capture)
-    fun cameraLifetime(handle: String) = rounds.cameraLifetime(handle)
+    fun ownsCamera(handle: String) = rounds.ownsCamera(handle)
     fun adoptUnifiedRound(
         id: String,
         first: UnifiedRoundAdoption,

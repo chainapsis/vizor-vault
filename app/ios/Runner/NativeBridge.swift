@@ -604,7 +604,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             defer { reply.close() }
             #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
             IOSAppE2E.recordSigningRoundHiddenAcknowledgement(
-              status: reply.value.status, outcome: reply.value.outcome, remainingMs: reply.value.remaining_ms)
+              status: reply.value.status, outcome: reply.value.outcome)
             #endif
             completion(reply.value)
           }
@@ -613,7 +613,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             failure.status = 6
             #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
             IOSAppE2E.recordSigningRoundHiddenAcknowledgement(
-              status: failure.status, outcome: failure.outcome, remainingMs: failure.remaining_ms)
+              status: failure.status, outcome: failure.outcome)
             #endif
             completion(failure)
           }
@@ -625,10 +625,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         self.vault.reviewSigningRound(token: token, deadline: deadline, completion: completion)
       }
     },
-    finish: { [unowned self] review, binding, pinDetail, deadline, owner, diagnostics, admitted, completion in
+    finish: { [unowned self] review, binding, pinDetail, owner, diagnostics, admitted, completion in
       self.vault.withStorageOwner(owner) {
         self.vault.finishSigningRound(
-          review: review, binding: binding, pinDisplayDetail: pinDetail, deadline: deadline,
+          review: review, binding: binding, pinDisplayDetail: pinDetail,
           admitted: admitted, diagnostics: diagnostics, completion: completion)
       }
     },
@@ -639,10 +639,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           diagnostics: diagnostics, completion: completion)
       }
     },
-    frame: { [unowned self] response, index, metadata, lifetime, owner, fence, diagnostics, completion in
+    frame: { [unowned self] response, index, metadata, owner, fence, diagnostics, completion in
       self.vault.withStorageOwner(owner) {
         self.vault.signingRoundFrame(response: response, index: index, metadata: metadata,
-          originalLifetime: lifetime, fence: fence,
+          fence: fence,
           diagnostics: diagnostics, completion: completion)
       }
     },
@@ -768,15 +768,15 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     releaseCaptureRoot: { [unowned self] record in
       self.cameraAdmissions.releaseCapture(record.identity)
     },
-    adoptAddress: { [unowned self] id, native, lifetime, root, frame, stopped, network, bindCapture in
+    adoptAddress: { [unowned self] id, native, root, frame, stopped, network, bindCapture in
       self.addressScans.adoptUnified(
-        id: id, native: native, originalLifetime: lifetime,
+        id: id, native: native,
         storageOwner: root, candidate: frame, stopped: stopped, network: network,
         bindCapture: bindCapture)
     },
-    adoptRound: { [unowned self] id, native, lifetime, root, selectedHandle, stopped in
+    adoptRound: { [unowned self] id, native, root, selectedHandle, stopped in
       let adopted = self.signingRounds.adoptUnified(
-        id: id, result: native, originalLifetime: lifetime,
+        id: id, result: native,
         storageOwner: root, selectedHandle: selectedHandle, stopped: stopped,
         registerCamera: { alias in
           self.rustAdmission.transition {
@@ -4001,10 +4001,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       addressScans.start(id: id) { completion in
         switch completion {
         case .success(let accepted):
-          guard let lifetime = accepted.lifetime.channelValue(now: IOSMonotonicClock.now()) else {
-            result(Self.flutterError(code: "vault_expired", message: "Scan expired. Start a new scan.")); return
-          }
-          result(["version": 1, "id": id, "handle": accepted.handle, "lifetime": lifetime])
+          result(["version": 1, "id": id, "handle": accepted.handle])
         case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Address scan did not complete."))
         }
       }
@@ -4099,13 +4096,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           _ = signingRounds.cancelScan(id: id, handle: accepted.handle)
           result(Self.sharedSpendError(id: id, code: "busy")); return
         }
-        guard let lifetime = accepted.lifetime.channelValue(now: IOSMonotonicClock.now()) else {
-          _ = signingRounds.cancelScan(id: id, handle: accepted.handle)
-          result(Self.sharedSpendError(id: id, code: "expired")); return
-        }
         result([
           "version": 1, "id": id, "handle": accepted.handle,
-          "phase": "scanning", "lifetime": lifetime,
+          "phase": "scanning",
           "stagedFinalCandidate": accepted.stagedFinalCandidate,
           "signingRound": true,
         ])
@@ -4995,17 +4988,15 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
     vault.withStorageOwner(root) { reveal { completion in
       let buffer: IOSVaultDisplayBuffer?
-      let qrLifetime: IOSQrLifetime
       switch completion {
       case .failure(let failure): failed(failure); return
-      case .success(let value): buffer = value.0; qrLifetime = value.1
+      case .success(let value): buffer = value
       }
       guard self.accountRevealId == id, root.privateWork?.phase(.privateContent) == true else { failed(.cancelled); return }
       var conversionFailure: IOSVaultFailure = .native
       let display = buffer?.withBytes { bytes -> Data? in
         guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
         guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
-        guard qrLifetime.failure(now: IOSMonotonicClock.now()) == nil else { conversionFailure = .expired; return nil }
         guard !bytes.isEmpty, bytes.count <= 96 * 1024 else { return nil }
         return Data(buffer: bytes)
       } ?? nil
@@ -5017,11 +5008,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         if case .failure = cleanup { failed(.storage); return }
         guard self.accountRevealId == id, self.lifecycleGate.ticketIfActive() != nil else { failed(.cancelled); return }
         guard self.accountDisplayIsSafe else { failed(.unavailable); return }
-        guard let lifetimeValue = qrLifetime.channelValue(now: IOSMonotonicClock.now()) else { failed(.expired); return }
         self.accountRevealId = nil
         self.accountDisplayId = id
-        result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display),
-                "lifetime": lifetimeValue])
+        result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])
       }
     } }
   }

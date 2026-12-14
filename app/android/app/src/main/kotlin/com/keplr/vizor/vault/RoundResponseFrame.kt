@@ -77,23 +77,21 @@ internal data class RoundResponseMetadata(
 
 /** One mutable matrix, erased after the original Main channel acknowledgement. */
 internal class RoundResponseFrame(
-    val index: Int, val count: Int, val size: Int, val modules: ByteArray, val lifetime: AndroidQrLifetime,
+    val index: Int, val count: Int, val size: Int, val modules: ByteArray,
 ) : AutoCloseable {
     override fun close() { modules.fill(0) }
 }
 
 internal fun parseRoundResponseFrame(
     packet: ByteArray, requested: Int, metadata: RoundResponseMetadata,
-    retained: AndroidQrLifetime, now: Long,
 ): RoundResponseFrame {
     fun invalid(): Nothing = throw VaultFailure(VaultFailureCode.NATIVE)
-    if (packet.size < 24) invalid()
+    if (packet.size < 16) invalid()
     val value = ByteBuffer.wrap(packet)
     val status = value.int
     val index = value.int; val count = value.int; val side = value.int
-    val kind = value.int; val remaining = value.int
     if (status != 0) {
-        if (packet.size != 24 || listOf(index, count, side, kind, remaining).any { it != 0 }) invalid()
+        if (packet.size != 16 || listOf(index, count, side).any { it != 0 }) invalid()
         throw VaultFailure(when (status) {
             4 -> VaultFailureCode.BUSY; 5 -> VaultFailureCode.EXPIRED
             13 -> VaultFailureCode.RESOURCE_LIMIT; 20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
@@ -107,15 +105,9 @@ internal fun parseRoundResponseFrame(
     val maximumSide = if (metadata.isPrimarySlot(requested)) metadata.maxSide else ResponseLimits.maximumSide
     if (!signingRoundResponseFrameCountAllowed(metadata.frameCount) ||
         index != requested || count != expectedCount ||
-        side !in 21..minOf(ResponseLimits.maximumSide, maximumSide) || side % 4 != 1 || packet.size != 24 + side * side) invalid()
-    val observed = AndroidQrLifetime.capture(kind, remaining, now) ?: invalid()
-    when (retained) {
-        AndroidQrLifetime.Untimed -> if (observed !is AndroidQrLifetime.Untimed) invalid()
-        is AndroidQrLifetime.Timed -> if (observed !is AndroidQrLifetime.Timed || retained.failure(now) != null) invalid()
-    }
-    for (offset in 24 until packet.size) if (packet[offset] != 0x30.toByte() && packet[offset] != 0x31.toByte()) invalid()
-    val tightened = retained.tightened(kind, remaining, now) ?: invalid()
-    return RoundResponseFrame(index, count, side, packet.copyOfRange(24, packet.size), tightened)
+        side !in 21..minOf(ResponseLimits.maximumSide, maximumSide) || side % 4 != 1 || packet.size != 16 + side * side) invalid()
+    for (offset in 16 until packet.size) if (packet[offset] != 0x30.toByte() && packet[offset] != 0x31.toByte()) invalid()
+    return RoundResponseFrame(index, count, side, packet.copyOfRange(16, packet.size))
 }
 
 /** The adapter retains its original frame worker until this codec reply returns. */

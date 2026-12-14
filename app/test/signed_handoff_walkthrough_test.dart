@@ -62,7 +62,6 @@ void main() {
               'phase': 'scanning',
               'stagedFinalCandidate': false,
               'signingRound': true,
-              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'acknowledgeSigningScanHidden' => service.adoptedReviewReply(id),
             'finishSharedSpend' => {
@@ -73,7 +72,6 @@ void main() {
               'frameCount': 1,
               'coarserFrameCounts': <int>[],
               'repairFrameCount': 0,
-              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'sharedSpendResponseFrame' => {
               'version': 1,
@@ -462,7 +460,6 @@ Future<Object?> _sharedReply(
       'phase': 'scanning',
       'stagedFinalCandidate': false,
       'signingRound': true,
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     },
     'acknowledgeSigningScanHidden' => service.adoptedReviewReply(id),
     'finishSharedSpend' => {
@@ -473,7 +470,6 @@ Future<Object?> _sharedReply(
       'frameCount': 1,
       'coarserFrameCounts': <int>[],
       'repairFrameCount': 0,
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     },
     'sharedSpendResponseFrame' => {
       'version': 1,

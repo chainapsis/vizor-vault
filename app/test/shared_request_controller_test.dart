@@ -12,7 +12,6 @@ import 'package:vizor_vault/features/scanning/native/camera_permission_client.da
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
@@ -42,14 +41,6 @@ final class _AllowedCamera implements CameraPermissionClient {
   Future<bool> requestPermission() async => true;
 }
 
-final class _Clock {
-  Duration value = Duration.zero;
-
-  Duration call() => value;
-
-  void advance(Duration duration) => value += duration;
-}
-
 Map<String, dynamic> _event(
   String id,
   String phase,
@@ -64,7 +55,6 @@ Map<String, dynamic> _event(
 
 final class _Rig {
   _Rig({
-    this.clock,
     this.expectedNetwork = SpendNetwork.testnet,
     this.startReply,
     this.finishReply,
@@ -83,12 +73,10 @@ final class _Rig {
         await onHiddenFrame?.call(hiddenFrames);
       },
       camera: _AllowedCamera(),
-      now: clock?.call,
       expectedNetwork: expectedNetwork,
     );
   }
 
-  final _Clock? clock;
   final SpendNetwork expectedNetwork;
   final Completer<Map<String, dynamic>>? startReply;
   final Completer<Map<String, dynamic>>? finishReply;
@@ -118,7 +106,6 @@ final class _Rig {
               'phase': 'scanning',
               'stagedFinalCandidate': false,
               'signingRound': true,
-              'lifetime': {'kind': 'timed', 'remainingMs': 1000},
             },
       'acknowledgeSigningScanHidden' => _acknowledgeScanHidden(operationId),
       'finishSharedSpend' =>
@@ -131,7 +118,6 @@ final class _Rig {
               'frameCount': 2,
               'coarserFrameCounts': <int>[],
               'repairFrameCount': 0,
-              'lifetime': {'kind': 'timed', 'remainingMs': 1200},
             },
       'cancelSigningScan' =>
         failHiddenAck
@@ -166,12 +152,12 @@ final class _Rig {
       Completer<Map<String, dynamic>>.new,
     );
     if (reviewDuringAck && !pending.isCompleted) {
-      pending.complete(_roundReply(operationId, 1500));
+      pending.complete(_roundReply(operationId));
     }
     return pending.future;
   }
 
-  Map<String, dynamic> _roundReply(String operationId, int remainingMs) => {
+  Map<String, dynamic> _roundReply(String operationId) => {
     'version': 1,
     'id': operationId,
     'outcome': 'reviewed',
@@ -180,7 +166,6 @@ final class _Rig {
     'reviewId': _handle,
     'binding': _handle,
     'review': signingRoundReviewFixture(operationId, _review),
-    'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
   };
 
   Future<void> emit(Map<String, dynamic> event) =>
@@ -190,34 +175,24 @@ final class _Rig {
         (_) {},
       );
 
-  Future<void> progress({
-    int unique = 1,
-    int expected = 2,
-    int remainingMs = 900,
-  }) => emit(
+  Future<void> progress({int unique = 1, int expected = 2}) => emit(
     _event(id!, 'scanProgress', {
       'uniqueFragments': unique,
       'expectedFragments': expected,
-      'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
     }),
   );
 
-  Future<void> scanReady({int remainingMs = 2000}) async {
-    await emit(
-      _event(id!, 'scanReady', {
-        'handle': _handle,
-        'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
-      }),
-    );
+  Future<void> scanReady() async {
+    await emit(_event(id!, 'scanReady', {'handle': _handle}));
     await flush();
   }
 
-  Future<void> reviewReady({int remainingMs = 1500}) async {
+  Future<void> reviewReady() async {
     final pending = _reviewReplies.putIfAbsent(
       id!,
       Completer<Map<String, dynamic>>.new,
     );
-    if (!pending.isCompleted) pending.complete(_roundReply(id!, remainingMs));
+    if (!pending.isCompleted) pending.complete(_roundReply(id!));
     await flush();
   }
 
@@ -270,16 +245,12 @@ void main() {
 
   (RecordingSharedSpendService, SharedRequestController) fixtureController({
     Future<void> Function()? waitForHiddenFrame,
-    Duration Function()? now,
-    bool autoClose = true,
   }) {
-    final service = RecordingSharedSpendService(autoClose: autoClose)
-      ..installChannel();
+    final service = RecordingSharedSpendService()..installChannel();
     final controller = SharedRequestController(
       service,
       waitForHiddenFrame: waitForHiddenFrame ?? () async {},
       camera: _AllowedCamera(),
-      now: now,
     );
     fixtureServices.add(service);
     fixtureControllers.add(controller);
@@ -288,16 +259,13 @@ void main() {
 
   SharedSpendScanSession adoptedSession(
     String id, {
-    bool timed = true,
     bool signingRound = true,
   }) => SharedSpendScanSession.fromUnifiedReply({
     'version': 1,
     'id': id,
     'handle': _handle,
     'phase': 'scanning',
-    'lifetime': timed
-        ? {'kind': 'timed', 'remainingMs': 120000}
-        : {'kind': 'untimed'},
+
     'stagedFinalCandidate': false,
     'signingRound': signingRound,
   }, id);
@@ -312,30 +280,25 @@ void main() {
       'handle': 'a' * 64,
       'generation': 1,
       'phase': 'scanning',
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     }, id);
-    return UnifiedScanSelection.fromReply(
-      {
+    return UnifiedScanSelection.fromReply({
+      'version': 1,
+      'id': id,
+      'handle': source.handle,
+      'generation': source.generation,
+      'selection': 'request',
+      'session': {
         'version': 1,
         'id': id,
-        'handle': source.handle,
-        'generation': source.generation,
-        'selection': 'request',
-        'session': {
-          'version': 1,
-          'id': id,
-          'handle': _handle,
-          'phase': 'scanning',
-          'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-          'stagedFinalCandidate': false,
-          'signingRound': signingRound,
-        },
-        'requestState': 'scanning',
-        'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+        'handle': _handle,
+        'phase': 'scanning',
+
+        'stagedFinalCandidate': false,
+        'signingRound': signingRound,
       },
-      source,
-      source.lifetime,
-    ) as UnifiedRequestSelection;
+      'requestState': 'scanning',
+      'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+    }, source) as UnifiedRequestSelection;
   }
 
   SelectedScanSnapshot selectedSnapshot(
@@ -344,7 +307,7 @@ void main() {
     required String phase,
     int uniqueFragments = 1,
     int expectedFragments = 9,
-    int remainingMs = 100000,
+
     String code = 'denied',
   }) => SelectedScanState.fromReply({
     'version': 1,
@@ -359,7 +322,6 @@ void main() {
         'uniqueFragments': uniqueFragments,
         'expectedFragments': expectedFragments,
       },
-      'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
     } else
       'code': code,
   }, selection) as SelectedScanSnapshot;
@@ -375,10 +337,7 @@ void main() {
       confirmPresentation: () async {},
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(adoption),
     );
     return adoption;
   }
@@ -414,7 +373,7 @@ void main() {
           'id': startedId,
           'handle': _foreign,
           'phase': 'scanning',
-          'lifetime': {'kind': 'timed', 'remainingMs': 110000},
+
           'stagedFinalCandidate': false,
           'signingRound': true,
         }, startedId);
@@ -510,7 +469,7 @@ void main() {
             'id': startedId,
             'handle': third,
             'phase': 'scanning',
-            'lifetime': {'kind': 'timed', 'remainingMs': 100000},
+
             'stagedFinalCandidate': false,
             'signingRound': true,
           }, startedId);
@@ -567,9 +526,9 @@ void main() {
             uniqueFragments: 9,
           ),
         );
-        service.emitScanReady(selection.session.id, remainingMs: 110000);
+        service.emitScanReady(selection.session.id);
       } else {
-        service.emitScanReady(selection.session.id, remainingMs: 100000);
+        service.emitScanReady(selection.session.id);
         controller.applyUnifiedSelectedState(
           adoption,
           selectedSnapshot(
@@ -577,14 +536,13 @@ void main() {
             revision: 1,
             phase: 'scanReady',
             uniqueFragments: 9,
-            remainingMs: 110000,
           ),
         );
       }
       await flush();
 
       expect(controller.phase, RequestPhase.verifying);
-      expect(controller.remainingMs, lessThanOrEqualTo(100000));
+
       expect(service.cancellations, isEmpty);
       expect(service.approvals, isEmpty);
       hidden.complete();
@@ -618,7 +576,6 @@ void main() {
       selection.session.id,
       uniqueFragments: 8,
       expectedFragments: 9,
-      remainingMs: 110000,
     );
     await flush();
 
@@ -635,8 +592,7 @@ void main() {
   test(
     'selected signing round duplicate after review changes nothing',
     () async {
-      final clock = _Clock();
-      final (service, controller) = fixtureController(now: clock.call);
+      final (service, controller) = fixtureController();
       final selection = selectedRequest('7' * 64, signingRound: true);
       final adoption = adoptSelectedRound(controller, selection);
       controller.applyUnifiedSelectedState(
@@ -646,25 +602,19 @@ void main() {
           revision: 1,
           phase: 'scanReady',
           uniqueFragments: 9,
-          remainingMs: 100000,
         ),
       );
       await flush();
       expect(controller.phase, RequestPhase.reviewing);
       final review = controller.review;
-      final remaining = controller.remainingMs;
 
-      service.emitScanReady(selection.session.id, remainingMs: 120000);
-      service.emitProgress(
-        selection.session.id,
-        expectedFragments: 9,
-        remainingMs: 120000,
-      );
+      service.emitScanReady(selection.session.id);
+      service.emitProgress(selection.session.id, expectedFragments: 9);
       await flush();
 
       expect(controller.phase, RequestPhase.reviewing);
       expect(controller.review, same(review));
-      expect(controller.remainingMs, remaining);
+
       expect(service.roundScanAcknowledgements, [selection.session.id]);
       expect(service.cancellations, isEmpty);
       expect(service.approvals, isEmpty);
@@ -774,10 +724,7 @@ void main() {
       expect(service.starts, isEmpty);
       expect(service.roundScanAcknowledgements, isEmpty);
 
-      final prepared = controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      );
+      final prepared = controller.prepareUnifiedSelectionCommit(adoption);
       controller.commitUnifiedSelection(prepared);
       expect(controller.phase, RequestPhase.scanning);
       expect(controller.uniqueFragments, 1);
@@ -813,21 +760,12 @@ void main() {
     expect(controller.phase, RequestPhase.idle);
 
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(adoption),
     );
     expect(controller.phase, RequestPhase.scanning);
     expect(controller.uniqueFragments, 2);
     expect(controller.expectedFragments, 9);
-    expect(
-      controller.remaining,
-      allOf(
-        lessThanOrEqualTo(const Duration(seconds: 100)),
-        greaterThan(const Duration(seconds: 99)),
-      ),
-    );
+
     expect(service.starts, isEmpty);
   });
 
@@ -871,10 +809,7 @@ void main() {
         confirmPresentation: () async {},
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const TimedQrLifetime(Duration(seconds: 120)),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
 
       expect(
@@ -907,10 +842,7 @@ void main() {
         confirmPresentation: () async {},
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const TimedQrLifetime(Duration(seconds: 120)),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
 
       expect(
@@ -982,10 +914,7 @@ void main() {
         confirmPresentation: () async {},
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const TimedQrLifetime(Duration(seconds: 120)),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
 
       expect(
@@ -1023,10 +952,7 @@ void main() {
         },
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const TimedQrLifetime(Duration(seconds: 120)),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
       await flush();
       final frozen = controller.review!;
@@ -1125,10 +1051,7 @@ void main() {
         confirmPresentation: () async => confirmations++,
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const TimedQrLifetime(Duration(seconds: 120)),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
       await flush();
       await controller.acknowledgeRenderedReview(controller.review!);
@@ -1162,10 +1085,7 @@ void main() {
         },
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const TimedQrLifetime(Duration(seconds: 120)),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
       await flush();
       final rendered = controller.acknowledgeRenderedReview(controller.review!);
@@ -1197,10 +1117,7 @@ void main() {
       confirmPresentation: () async {},
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        original,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(original),
     );
 
     final explicitClose = controller.close(terminal: true);
@@ -1279,10 +1196,7 @@ void main() {
         confirmPresentation: () async => confirmations++,
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const TimedQrLifetime(Duration(seconds: 120)),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
       await flush();
 
@@ -1377,10 +1291,7 @@ void main() {
       confirmPresentation: () async {},
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(adoption),
     );
     await flush();
 
@@ -1407,10 +1318,7 @@ void main() {
       confirmPresentation: () async {},
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(adoption),
     );
     await flush();
 
@@ -1447,10 +1355,7 @@ void main() {
           confirmPresentation: () async {},
         );
         controller.commitUnifiedSelection(
-          controller.prepareUnifiedSelectionCommit(
-            adoption,
-            const TimedQrLifetime(Duration(seconds: 120)),
-          ),
+          controller.prepareUnifiedSelectionCommit(adoption),
         );
         await flush();
 
@@ -1479,10 +1384,7 @@ void main() {
       confirmPresentation: () async {},
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(adoption),
     );
     await controller.close(terminal: true);
 
@@ -1505,10 +1407,7 @@ void main() {
       confirmPresentation: () async {},
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        first,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(first),
     );
     await flush();
     await controller.close(terminal: true);
@@ -1522,10 +1421,7 @@ void main() {
       confirmPresentation: () async {},
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        successor,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(successor),
     );
     refusal.completeError(const NativeFailure('network_mismatch'));
     await flush();
@@ -1550,10 +1446,7 @@ void main() {
       confirmPresentation: () async => throw StateError('cleanup failed'),
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(adoption),
     );
     await flush();
 
@@ -1570,13 +1463,12 @@ void main() {
         var blockFrame = false;
         final frame = Completer<void>(), absence = Completer<void>();
         final (service, controller) = fixtureController(
-          autoClose: false,
           waitForHiddenFrame: () =>
               blockFrame ? frame.future : Future<void>.value(),
         );
         final id = '8' * 64;
         final adoption = controller.prepareUnifiedSelection(
-          adoptedSession(id, timed: false),
+          adoptedSession(id),
           UnifiedRequestState.scanReady,
           UnifiedScanProgress.fromNative({
             'uniqueFragments': 1,
@@ -1585,10 +1477,7 @@ void main() {
           confirmPresentation: () => absence.future,
         );
         controller.commitUnifiedSelection(
-          controller.prepareUnifiedSelectionCommit(
-            adoption,
-            const UntimedQrLifetime(),
-          ),
+          controller.prepareUnifiedSelectionCommit(adoption),
         );
         await flush();
         final frozen = controller.review!;
@@ -1634,10 +1523,7 @@ void main() {
         confirmPresentation: () => absence.future,
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const TimedQrLifetime(Duration(seconds: 120)),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
       await flush();
       final receipt = controller.acknowledgeRenderedReview(controller.review!);
@@ -1669,10 +1555,7 @@ void main() {
         confirmPresentation: () async {},
       );
       expect(service.roundScanAcknowledgements, isEmpty);
-      final prepared = controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      );
+      final prepared = controller.prepareUnifiedSelectionCommit(adoption);
       controller.commitUnifiedSelection(prepared);
       await flush();
       expect(controller.phase, RequestPhase.verifying);
@@ -1683,31 +1566,7 @@ void main() {
     },
   );
 
-  test('unified request commit preserves the prepared absolute deadline', () {
-    var now = Duration.zero;
-    final (service, controller) = fixtureController(now: () => now);
-    final adoption = controller.prepareUnifiedSelection(
-      adoptedSession('3' * 64),
-      UnifiedRequestState.scanning,
-      UnifiedScanProgress.fromNative({
-        'uniqueFragments': 1,
-        'expectedFragments': 9,
-      }),
-      confirmPresentation: () async {},
-    );
-    now = const Duration(seconds: 30);
-    final prepared = controller.prepareUnifiedSelectionCommit(
-      adoption,
-      const TimedQrLifetime(Duration(seconds: 100)),
-    );
-    now = const Duration(seconds: 40);
-    controller.commitUnifiedSelection(prepared);
-    expect(controller.remaining, const Duration(seconds: 80));
-    expect(service.starts, isEmpty);
-  });
-
   _Rig rig({
-    _Clock? clock,
     SpendNetwork expectedNetwork = SpendNetwork.testnet,
     Completer<Map<String, dynamic>>? startReply,
     Completer<Map<String, dynamic>>? finishReply,
@@ -1716,7 +1575,6 @@ void main() {
     Future<void> Function(int count)? onHiddenFrame,
   }) {
     final value = _Rig(
-      clock: clock,
       expectedNetwork: expectedNetwork,
       startReply: startReply,
       finishReply: finishReply,
@@ -1832,10 +1690,7 @@ void main() {
     );
 
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 120)),
-      ),
+      controller.prepareUnifiedSelectionCommit(adoption),
     );
     await flush();
 
@@ -1846,29 +1701,24 @@ void main() {
   });
 
   test(
-    'same-phase grants tighten while native phase changes reset time',
+    'native phase events preserve the exact operation through approval',
     () async {
-      final clock = _Clock();
-      final value = rig(clock: clock);
+      final value = rig();
 
       await value.controller.start();
-      expect(value.controller.remainingMs, 1000);
 
-      clock.advance(const Duration(milliseconds: 100));
-      await value.progress(remainingMs: 1000);
-      expect(value.controller.remainingMs, 900);
+      await value.progress();
 
-      await value.scanReady(remainingMs: 2000);
-      expect(value.controller.remainingMs, 2000);
-      await value.reviewReady(remainingMs: 1500);
-      expect(value.controller.remainingMs, 1500);
+      await value.scanReady();
+
+      await value.reviewReady();
 
       final approving = value.controller.approve();
       expect(value.controller.phase, RequestPhase.authorizing);
-      expect(value.controller.remainingMs, 0);
+
       await approving;
       expect(value.controller.phase, RequestPhase.responded);
-      expect(value.controller.remainingMs, 1200);
+
       expect(value.controller.response?.displayId, _display);
       expect(value.controller.response?.frameCount, 2);
       final source = value.controller.responseSource;
@@ -1903,7 +1753,6 @@ void main() {
         _event(_foreign, 'scanProgress', {
           'uniqueFragments': 1,
           'expectedFragments': 2,
-          'lifetime': {'kind': 'timed', 'remainingMs': 1},
         }),
       );
       expect(value.controller.phase, RequestPhase.scanning);
@@ -1960,7 +1809,6 @@ void main() {
       ..._event(malformed.id!, 'scanProgress', {
         'uniqueFragments': 1,
         'expectedFragments': 2,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1},
       }),
       'extra': false,
     });
@@ -2156,7 +2004,6 @@ void main() {
             'frameCount': 2,
             'coarserFrameCounts': <int>[],
             'repairFrameCount': 0,
-            'lifetime': {'kind': 'timed', 'remainingMs': 1200},
           });
         }
         if (end == 'inactive') {
@@ -2334,7 +2181,6 @@ void main() {
         'frameCount': 1,
         'coarserFrameCounts': <int>[],
         'repairFrameCount': 0,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       });
       await value.flush();
       concealment.complete();
@@ -2394,7 +2240,6 @@ void main() {
         'frameCount': 1,
         'coarserFrameCounts': <int>[],
         'repairFrameCount': 0,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       });
       await value.flush();
       expect(value.controller.hasUnconfirmedResponse, isFalse);
@@ -2424,7 +2269,6 @@ void main() {
         'phase': 'scanning',
         'stagedFinalCandidate': false,
         'signingRound': true,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       });
       await opening;
       await value.waitForClosed();
@@ -2706,114 +2550,86 @@ void main() {
     },
   );
 
-  test(
-    'approval cancellation restores the exact review and original deadline',
-    () async {
-      final clock = _Clock();
-      final (service, controller) = fixtureController(now: clock.call);
-      var finishes = 0;
-      service.onFinish = (id, binding) async {
-        finishes++;
-        if (finishes == 1) {
-          throw const NativeFailure('cancelled');
-        }
-        return service.response(id, binding);
-      };
-
-      await controller.start();
-      final id = controller.operationId!;
-      service.emitScanReady(id);
-      await flush();
-      await service.emitReview(id, remainingMs: 1500);
-      final review = controller.review;
-      clock.advance(const Duration(milliseconds: 400));
-
-      await controller.approve();
-
-      expect(controller.phase, RequestPhase.reviewing);
-      expect(controller.review, same(review));
-      expect(controller.remainingMs, 1100);
-      expect(controller.canApprove, isTrue);
-      expect(controller.hasOwner, isTrue);
-      expect(
-        service.channelCalls.map((call) => call.method),
-        isNot(contains('acknowledgeSharedSpendHidden')),
-      );
-
-      clock.advance(const Duration(milliseconds: 100));
-      await controller.approve();
-
-      expect(finishes, 2);
-      expect(controller.phase, RequestPhase.responded);
-      expect(controller.response, isNotNull);
-    },
-  );
-
-  for (final (resumeMs, replyRemainingMs) in [
-    (700, 800),
-    (700, 1000),
-    (1050, 800),
-  ]) {
-    test('inactive signing reply keeps the original deadline at ${resumeMs}ms '
-        'with ${replyRemainingMs}ms reported', () async {
-      final clock = _Clock();
-      final finish = Completer<Map<String, dynamic>>();
-      final value = rig(clock: clock, finishReply: finish);
-      final controller = value.controller;
-      await controller.start();
-      await value.scanReady(remainingMs: 1000);
-      await value.reviewReady(remainingMs: 1000);
-      expect(controller.canApprove, isTrue);
-
-      final approval = controller.approve();
-      await value.flush();
-      expect(controller.phase, RequestPhase.authorizing);
-      clock.advance(const Duration(milliseconds: 200));
-      controller.onLifecycle(AppLifecycleState.inactive);
-      finish.complete({
-        'version': 1,
-        'id': value.id,
-        'phase': 'response',
-        'displayId': _display,
-        'frameCount': 1,
-        'coarserFrameCounts': <int>[],
-        'repairFrameCount': 0,
-        'lifetime': {'kind': 'timed', 'remainingMs': replyRemainingMs},
-      });
-      await value.flush();
-      expect(controller.phase, RequestPhase.authorizing);
-      expect(controller.response, isNull);
-
-      clock.advance(Duration(milliseconds: resumeMs - 200));
-      controller.onLifecycle(AppLifecycleState.resumed);
-      await approval;
-      await value.flush();
-
-      if (resumeMs < 1000) {
-        expect(controller.phase, RequestPhase.responded);
-        expect(controller.remainingMs, 1000 - resumeMs);
-      } else {
-        expect(controller.response, isNull);
-        expect(controller.hasOwner, isFalse);
-        expect(controller.settledOutcome, PrivateCloseOutcome.released);
-        expect(controller.hasUnconfirmedResponse, isTrue);
-        expect(controller.signedResponseExpired, isTrue);
-        expect(
-          value.calls.map((call) => call.method),
-          allOf(
-            contains('terminateSigningOperation'),
-            isNot(contains('cancelSharedSpendReview')),
-          ),
-        );
+  test('approval cancellation restores the exact review', () async {
+    final (service, controller) = fixtureController();
+    var finishes = 0;
+    service.onFinish = (id, binding) async {
+      finishes++;
+      if (finishes == 1) {
+        throw const NativeFailure('cancelled');
       }
-    });
-  }
+      return service.response(id, binding);
+    };
 
-  test('approval expiry after the review deadline reports expiry', () async {
-    final clock = _Clock();
-    final (service, controller) = fixtureController(now: clock.call);
+    await controller.start();
+    final id = controller.operationId!;
+    service.emitScanReady(id);
+    await flush();
+    await service.emitReview(id);
+    final review = controller.review;
+
+    await controller.approve();
+
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(controller.review, same(review));
+
+    expect(controller.canApprove, isTrue);
+    expect(controller.hasOwner, isTrue);
+    expect(
+      service.channelCalls.map((call) => call.method),
+      isNot(contains('acknowledgeSharedSpendHidden')),
+    );
+
+    await controller.approve();
+
+    expect(finishes, 2);
+    expect(controller.phase, RequestPhase.responded);
+    expect(controller.response, isNotNull);
+  });
+
+  test('inactive signing reply retains its exact owner until resume', () async {
+    final finish = Completer<Map<String, dynamic>>();
+    final value = rig(finishReply: finish);
+    final controller = value.controller;
+    await controller.start();
+    await value.scanReady();
+    await value.reviewReady();
+    expect(controller.canApprove, isTrue);
+
+    final approval = controller.approve();
+    await value.flush();
+    expect(controller.phase, RequestPhase.authorizing);
+
+    controller.onLifecycle(AppLifecycleState.inactive);
+    finish.complete({
+      'version': 1,
+      'id': value.id,
+      'phase': 'response',
+      'displayId': _display,
+      'frameCount': 1,
+      'coarserFrameCounts': <int>[],
+      'repairFrameCount': 0,
+    });
+    await value.flush();
+    expect(controller.phase, RequestPhase.authorizing);
+    expect(controller.response, isNull);
+
+    controller.onLifecycle(AppLifecycleState.resumed);
+    await approval;
+    await value.flush();
+
+    expect(controller.phase, RequestPhase.responded);
+    expect(controller.hasOwner, isTrue);
+    expect(controller.response?.id, value.id);
+    expect(
+      value.calls.map((call) => call.method),
+      isNot(contains('terminateSigningOperation')),
+    );
+  });
+
+  test('native approval expiry reports expiry and retires the owner', () async {
+    final (service, controller) = fixtureController();
     service.onFinish = (_, _) async {
-      clock.advance(const Duration(milliseconds: 1200));
       throw const NativeFailure('expired');
     };
 
@@ -2821,7 +2637,7 @@ void main() {
     final id = controller.operationId!;
     service.emitScanReady(id);
     await flush();
-    await service.emitReview(id, remainingMs: 1000);
+    await service.emitReview(id);
 
     await controller.approve();
     await flush();

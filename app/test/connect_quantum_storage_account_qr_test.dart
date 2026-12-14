@@ -12,7 +12,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
@@ -32,7 +31,7 @@ AccountDisplay _display({required bool quantumStorage}) =>
     AccountDisplay.fromNative({
       ...currentAccountDisplayFixture(),
       if (quantumStorage) 'quantumStorage': true,
-    }, lifetime: const UntimedQrLifetime());
+    });
 
 class _Account extends RecordingAccountService
     implements QuantumStorageAccountClient {
@@ -188,7 +187,7 @@ void main() {
         () => AccountDisplay.fromNative({
           ...currentAccountDisplayFixture(),
           'quantumStorage': value,
-        }, lifetime: const UntimedQrLifetime()),
+        }),
         throwsA(isA<NativeFailure>()),
         reason: '$value',
       );
@@ -198,7 +197,7 @@ void main() {
       () => AccountDisplay.fromNative({
         ...currentAccountDisplayFixture(),
         'quantumStorage': true,
-      }, lifetime: const UntimedQrLifetime()),
+      }),
       throwsA(isA<NativeFailure>()),
     );
     expect(_display(quantumStorage: false).carriesQuantumStorage, isFalse);

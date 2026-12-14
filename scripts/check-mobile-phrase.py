@@ -12,9 +12,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
-Token, Buffer, FinishResult, LeaseResult, PhraseBeginResult, QrLifetimeLeaseResult, RoundScanResult, ViewingInstallResult = (
+Token, Buffer, FinishResult, LeaseResult, PhraseBeginResult, RoundScanResult, ViewingInstallResult = (
     TYPES[name] for name in ("Token", "Buffer", "FinishResult", "LeaseResult",
-                             "PhraseBeginResult", "QrLifetimeLeaseResult", "RoundScanResult", "ViewingInstallResult"))
+                             "PhraseBeginResult", "RoundScanResult", "ViewingInstallResult"))
 
 
 def main():
@@ -38,9 +38,9 @@ def main():
         "vault_phrase_reveal_begin": ([], PhraseBeginResult),
         "vault_custody_reveal_phrase": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], TYPES["RoundLeaseResult"]),
         "vault_round_cancel_intake": ([Token], ctypes.c_uint32),
-        "vault_address_scan_begin": ([], QrLifetimeLeaseResult),
+        "vault_address_scan_begin": ([], LeaseResult),
         "vault_signer_network": ([], ctypes.c_uint32),
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
@@ -55,7 +55,7 @@ def main():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
     assert ctypes.sizeof(PhraseBeginResult) == 36 and PhraseBeginResult.handle.offset == 4
-    assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
+    assert ctypes.sizeof(LeaseResult) == 36
 
     def array(data):
         return (ctypes.c_uint8 * len(data)).from_buffer_copy(data)

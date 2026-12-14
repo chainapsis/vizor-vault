@@ -207,11 +207,10 @@ private func validateVerification(_ values: [UInt32], expectedNetwork: UInt32) -
 }
 
 final class IOSVaultAddressScan {
-  struct Adoption { let handle: String; let lifetime: IOSQrLifetime }
+  struct Adoption { let handle: String }
   private enum Phase { case preparing, scanning, completing, stoppingCamera, candidate, authorizing, presenting, retiring }
   private final class Operation {
     let id: String
-    let lifetime: IOSQrLifetime
     let storageOwner: IOSVaultStorageGate.Owner
     let network: IOSVaultNetwork
     var ticket: UInt64?
@@ -225,28 +224,29 @@ final class IOSVaultAddressScan {
     }
     var phase = Phase.preparing
     var handle: VaultNativeToken?
-    var hex: String?
+    var alias: String?
     var candidate: IOSAddressBytes?
     var result: IOSAddressVerificationResult?
     var completion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     var cleanup: Result<Void, IOSVaultFailure>?
     var terminal: (() -> Void)?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
-    init(id: String, lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner,
+    init(id: String, storageOwner: IOSVaultStorageGate.Owner,
          network: IOSVaultNetwork, ticket: UInt64?) {
-      self.id = id; self.lifetime = lifetime; self.storageOwner = storageOwner; self.network = network
+      self.id = id; self.storageOwner = storageOwner; self.network = network
       self.ticket = ticket
     }
     func clearHandle() {
       withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-      handle = nil; hex = nil
+      handle = nil
     }
   }
   private let coordinator: IOSVaultCoordinator
   private let now: () -> TimeInterval
   private let foreground: () -> Bool
   private let cameraOccupied: () -> Bool
-  private let beginNative: () -> VaultQrLifetimeLeaseResult
+  private let beginNative: () -> VaultNativeLeaseResult
+  private let makeAlias: () -> String?
   private let registerCamera: (String) -> Bool
   private let clearCamera: (String) -> Void
   private let cancelNative: (VaultNativeToken) -> UInt32
@@ -261,15 +261,17 @@ final class IOSVaultAddressScan {
 
   init(coordinator: IOSVaultCoordinator, now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        foreground: @escaping () -> Bool, cameraOccupied: @escaping () -> Bool,
-       beginNative: @escaping () -> VaultQrLifetimeLeaseResult, registerCamera: @escaping (String) -> Bool,
+       beginNative: @escaping () -> VaultNativeLeaseResult, registerCamera: @escaping (String) -> Bool,
        clearCamera: @escaping (String) -> Void, cancelNative: @escaping (VaultNativeToken) -> UInt32,
        revoke: @escaping (String) -> Void, protect: @escaping () -> Void, work: IOSPrivateWork,
-       workEffects: IOSPrivateWorkEffects) {
+       workEffects: IOSPrivateWorkEffects,
+       makeAlias: @escaping () -> String? = IOSSharedSpendBytes.randomAlias) {
     self.coordinator = coordinator; self.now = now; self.foreground = foreground; self.cameraOccupied = cameraOccupied
     self.beginNative = beginNative; self.registerCamera = registerCamera; self.clearCamera = clearCamera
     self.cancelNative = cancelNative; self.revoke = revoke; self.protect = protect
     self.work = work
     self.workEffects = workEffects
+    self.makeAlias = makeAlias
   }
 
   func start(id: String, completion: @escaping (Result<Adoption, IOSVaultFailure>) -> Void) {
@@ -283,14 +285,12 @@ final class IOSVaultAddressScan {
     var begin = beginNative()
     defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     let nonzero = withUnsafeBytes(of: begin.lease) { $0.contains(where: { $0 != 0 }) }
-    guard begin.status == 0, nonzero,
-          let qrLifetime = IOSQrLifetime.capture(
-            kind: begin.lifetime_kind, remainingMs: begin.remaining_ms, now: now()) else {
+    guard begin.status == 0, nonzero else {
       if ![UInt32(4), 7].contains(begin.status) || nonzero { work.fault() }
       let failure: IOSVaultFailure = hasCleanupFault ? .storage : (begin.status == 4 ? .busy : .unavailable)
       root.close(); completion(.failure(failure)); return
     }
-    let current = Operation(id: id, lifetime: qrLifetime, storageOwner: root, network: .selected, ticket: nil)
+    let current = Operation(id: id, storageOwner: root, network: .selected, ticket: nil)
     let registration = workEffects.begin(VAULT_WORK_ADDRESS_SCAN, using: work, retire: { [weak self, weak current] reason in
       guard let self, let current else { return }
       self.retire(current, reason: reason == .unknown ? .storage : .cancelled)
@@ -310,19 +310,21 @@ final class IOSVaultAddressScan {
     }
     operation = current
     current.handle = begin.lease
-    current.hex = withUnsafeBytes(of: begin.lease) { $0.map { String(format: "%02x", $0) }.joined() }
+    guard let alias = IOSUnifiedScanCommand.identity(makeAlias()) else {
+      retire(current, reason: .native); completion(.failure(.native)); return
+    }
+    current.alias = alias
     if let failure = activeFailure(current) { retire(current, reason: failure); completion(.failure(failure)); return }
-    guard registerCamera(current.hex!) else { retire(current, reason: .native); completion(.failure(.native)); return }
+    guard registerCamera(current.alias!) else { retire(current, reason: .native); completion(.failure(.native)); return }
     guard operation === current, current.phase == .preparing else { completion(.failure(.cancelled)); return }
     if let failure = activeFailure(current) { retire(current, reason: failure); completion(.failure(failure)); return }
     current.phase = .scanning
-    completion(.success(Adoption(handle: current.hex!, lifetime: qrLifetime)))
+    completion(.success(Adoption(handle: current.alias!)))
   }
 
   func adoptUnified(
     id: String,
-    native: VaultQrLifetimeLeaseResult,
-    originalLifetime: IOSQrLifetime,
+    native: VaultNativeLeaseResult,
     storageOwner: IOSVaultStorageGate.Owner,
     candidate: IOSUnifiedFrozenFrame,
     stopped: IOSUnifiedCaptureStop,
@@ -332,9 +334,6 @@ final class IOSVaultAddressScan {
     precondition(Thread.isMainThread)
     let nonzero = withUnsafeBytes(of: native.lease) { $0.contains { $0 != 0 } }
     guard native.status == 0, nonzero,
-          let observed = IOSQrLifetime.capture(
-            kind: native.lifetime_kind, remainingMs: native.remaining_ms, now: now()),
-          let lifetime = originalLifetime.tightened(with: observed),
           var bytes = candidate.copy(), (1...512).contains(bytes.count),
           bytes.allSatisfy({ (0x21...0x7e).contains($0) }), network == .selected else {
       if native.status == 9 { latch(storageOwner) }
@@ -342,12 +341,9 @@ final class IOSVaultAddressScan {
       return .failure(work.faulted ? .storage : (native.status == 5 ? .expired : .native))
     }
     defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    guard let channelLifetime = lifetime.channelValue(now: now()) else {
+    guard let alias = IOSUnifiedScanCommand.identity(makeAlias()) else {
       if !cancelled(native.lease) { latch(storageOwner) }
-      return .failure(work.faulted ? .storage : .expired)
-    }
-    let alias = withUnsafeBytes(of: native.lease) {
-      $0.map { String(format: "%02x", $0) }.joined()
+      return .failure(work.faulted ? .storage : .native)
     }
     guard !hasCleanupFault, !hasOwner, !coordinator.isBusy,
           storageOwner.isCurrent, foreground(), alias != stopped.handle else {
@@ -365,10 +361,10 @@ final class IOSVaultAddressScan {
       return .failure(work.faulted ? .storage : .cancelled)
     }
     let current = Operation(
-      id: id, lifetime: lifetime, storageOwner: storageOwner, network: network, ticket: nil)
+      id: id, storageOwner: storageOwner, network: network, ticket: nil)
     current.parentWork = parentWork
     current.handle = native.lease
-    current.hex = alias
+    current.alias = alias
     current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
     current.phase = .candidate
     operation = current
@@ -377,30 +373,30 @@ final class IOSVaultAddressScan {
       return .failure(failure)
     }
     return .success([
-      "version": 1, "id": id, "handle": alias, "lifetime": channelLifetime,
+      "version": 1, "id": id, "handle": alias,
     ])
   }
   func isPresentationReady(id: String, handle: String) -> Bool {
-    guard let current = operation, current.id == id, current.hex == handle,
+    guard let current = operation, current.id == id, current.alias == handle,
           current.phase == .presenting, current.storageOwner.isCurrent else { return false }
     return activeFailure(current) == nil
   }
 
-  func ownsHandle(_ handle: String) -> Bool { operation?.hex == handle }
+  func ownsHandle(_ handle: String) -> Bool { operation?.alias == handle }
   func storageOwner(for handle: String) -> IOSVaultStorageGate.Owner? {
-    guard let current = operation, current.hex == handle, current.phase != .retiring,
+    guard let current = operation, current.alias == handle, current.phase != .retiring,
           current.storageOwner.isCurrent else { return nil }
     return current.storageOwner
   }
   func allowsCamera(_ handle: String) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.hex == handle, current.phase == .scanning else { return false }
+    guard let current = operation, current.alias == handle, current.phase == .scanning else { return false }
     if let failure = activeFailure(current) { retire(current, reason: failure); return false }
     return true
   }
   func acceptCandidate(_ handle: String, text: String, completeCamera: () -> Bool) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.hex == handle, current.phase == .scanning else { return false }
+    guard let current = operation, current.alias == handle, current.phase == .scanning else { return false }
     if let failure = activeFailure(current) { retire(current, reason: failure); return false }
     guard (1...512).contains(text.utf8.count), text.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else { return false }
     var bytes = Array(text.utf8)
@@ -422,7 +418,7 @@ final class IOSVaultAddressScan {
   }
   func cameraStopped(_ handle: String) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = operation, current.hex == handle, current.phase == .stoppingCamera else { return false }
+    guard let current = operation, current.alias == handle, current.phase == .stoppingCamera else { return false }
     if let failure = activeFailure(current) { retire(current, reason: failure); return false }
     current.phase = .candidate
     return true
@@ -434,7 +430,7 @@ final class IOSVaultAddressScan {
     current.completion = completion
     if let failure = activeFailure(current) { retire(current, reason: failure); return }
     current.phase = .authorizing
-    guard let actionDeadline = current.lifetime.protectedActionDeadline(now: now()) else {
+    guard let actionDeadline = IOSProtectedAction.deadline(now: now()) else {
       retire(current, reason: .expired); return
     }
     coordinator.withStorageOwner(current.storageOwner) {
@@ -451,8 +447,8 @@ final class IOSVaultAddressScan {
           if case .failure = cleanup { self.retire(current, reason: .storage); return }
           if let failure = self.activeFailure(current) { self.retire(current, reason: failure); return }
           // The protected coordinator releases its result; retain an owned copy
-          // only until the original presentation expires or is hidden.
-          guard let presentation = current.result?.presentation(handle: current.hex!) else { self.retire(current, reason: .native); return }
+          // only until this owner retires or is hidden.
+          guard let presentation = current.result?.presentation(handle: current.alias!) else { self.retire(current, reason: .native); return }
           current.candidate?.close(); current.candidate = nil
           current.phase = .presenting
           let callback = current.completion; current.completion = nil
@@ -466,11 +462,11 @@ final class IOSVaultAddressScan {
     guard let current = operation, current.id == id else { return false }
     retire(current, reason: .cancelled, userCancelled: userCancelled); return true
   }
-  func cancelHandle(_ handle: String) { precondition(Thread.isMainThread); if let current = operation, current.hex == handle { retire(current, reason: .cancelled) } }
+  func cancelHandle(_ handle: String) { precondition(Thread.isMainThread); if let current = operation, current.alias == handle { retire(current, reason: .cancelled) } }
   func interrupt() {
     precondition(Thread.isMainThread)
     guard let current = operation else { return }
-    retire(current, reason: current.lifetime.failure(now: now()) ?? .cancelled)
+    retire(current, reason: .cancelled)
   }
   func acknowledgeHidden(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
@@ -485,7 +481,6 @@ final class IOSVaultAddressScan {
       if work.retirement(ticket) != .live { return work.faulted ? .storage : .cancelled }
     } else { return .busy }
     if !current.storageOwner.isCurrent { return .cancelled }
-    if let failure = current.lifetime.failure(now: now()) { return failure }
     return foreground() ? nil : .cancelled
   }
 
@@ -498,7 +493,7 @@ final class IOSVaultAddressScan {
     current.result?.close(); current.result = nil
     if !userCancellation { current.protect(protect) }
     revoke(current.id)
-    if let hex = current.hex { clearCamera(hex) }
+    if let hex = current.alias { clearCamera(hex) }
     if let token = current.handle, !cancelled(token) { latch(current.storageOwner) }
     // A cleanup fault after a skipped plate still protects immediately.
     let faultedBeforeCleanup = userCancellation && hasCleanupFault
