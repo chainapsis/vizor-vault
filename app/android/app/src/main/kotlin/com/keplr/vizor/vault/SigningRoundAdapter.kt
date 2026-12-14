@@ -296,13 +296,13 @@ internal class AndroidSigningRoundAdapter(
         it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.STOPPING && retained(it) }
     } == true
 
-    /** Reacquire keep-awake after transient inactivity for a still-live scanning stage only. */
+    /** Reacquire scanning keep-awake or resume retained preparation after transient inactivity. */
     fun restoreKeepAwake() {
         val resume = synchronized(this) {
             val current = operation ?: return
             val stage = current.stage ?: return
             if (!fault && stage.phase == Phase.SCANNING && live(current)) beginKeepAwake(current.id)
-            if (fault || !live(current)) null else stage.resumePreparation.also {
+            if (fault || !live(current) || stage.phase != Phase.PREPARING) null else stage.resumePreparation.also {
                 if (it != null) {
                     stage.resumePreparation = null; stage.deferredPayload = null; stage.deferredCompletion = null
                     stage.workerRunning = true

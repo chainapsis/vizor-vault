@@ -554,6 +554,25 @@ class SigningRoundPreparationBoundaryTest {
         f.assertNoAdditionalAuthority()
     }
 
+    @Test fun resumingWhilePreparedCancellationIsPendingDoesNotStartAnotherAbort() {
+        val f = Fixture(); f.response()
+        f.packets.reviewDelay = { f.foreground = false }
+        val alias = f.replacement(); f.scheduler.drain()
+        var hidden = 0; var cancelled = 0
+        f.adapter.acknowledgeHidden(f.id, alias) { assertTrue(it.isFailure); hidden++ }
+        f.scheduler.drain(); assertEquals(0, hidden)
+        f.packets.abortPendingReplies = 1
+        f.adapter.cancelScan(f.id, alias) { assertTrue(it.isSuccess); cancelled++ }
+        f.scheduler.mainStep(); f.scheduler.workerStep(); f.scheduler.mainStep()
+        assertEquals(1, f.abortCalls); assertEquals(0, hidden)
+        f.foreground = true; f.adapter.restoreKeepAwake(); f.scheduler.drain()
+        assertEquals(2, f.abortCalls) // One pending reply and one settled reply from the same driver.
+        assertEquals(0, f.packets.cancellations); assertEquals(1, f.packets.commits)
+        assertEquals(1, hidden); assertEquals(1, cancelled)
+        assertTrue(f.adapter.owns(f.id)); assertFalse(f.adapter.hasCleanupFault)
+        f.assertNoAdditionalAuthority()
+    }
+
     @Test fun pauseBeforeScheduledCommitWorkerEntryDefersTheCommitItself() {
         val f = Fixture(); f.response()
         val alias = f.replacement(); f.scheduler.drain()
