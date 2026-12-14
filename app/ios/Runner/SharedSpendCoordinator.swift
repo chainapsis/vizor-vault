@@ -1280,10 +1280,18 @@ final class IOSSigningRoundCoordinator {
         guard let actionDeadline = IOSProtectedAction.deadline(now: self.now()) else {
           completion(.failure(.expired)); self.terminateCurrent(.expired); return
         }
+        stage.nativeCallbacks += 1
+        var redisplayPending = true
         self.redisplayProtected(
           native.response, actionDeadline, current.storageOwner, predecessor.diagnostics
         ) { result in
-          guard self.operation === current, current.stage === stage else {
+          guard redisplayPending else {
+            if case .success(let metadata) = result { metadata.close() }
+            return
+          }
+          redisplayPending = false
+          defer { self.finishPreparedCallback(stage) }
+          guard self.operation === current, current.stage === stage, stage.phase == .preparing else {
             if case .success(let metadata) = result { metadata.close() }
             return
           }
