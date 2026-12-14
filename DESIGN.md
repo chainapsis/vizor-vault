@@ -638,17 +638,16 @@ or authentication callbacks. Do not insert an Opening your wallet page. First My
 entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
-While Quantum-Safe signing is on and the vault is on Testnet, My address shows a
-Shielded | Quantum-Safe switch above the plate. Quantum-Safe closes the shielded
-display and covers the plate with a seal: a dark plate whose fixed hexagon is
-lit from behind by slowly moving light. In light mode the plate is white, the
+On Testnet, My address shows a Shielded | Quantum-Safe switch above the plate.
+Quantum-Safe closes the shielded display and covers the plate with a seal:
+a dark plate whose fixed hexagon is lit from behind by slowly moving light.
+In light mode the plate is white, the
 light is a lavender glow (about #BFBBE0 at the hexagon's edge) that fades
 before the plate's edge, and the label uses ink. While the seal is still, the
 light-mode glow swings and ripples more than the dark light so its motion still
 shows on white; it calms to the dark motion as the seal opens. Choosing the
-view asks for nothing.
-Tapping the seal asks for the vault's credential, every time the view is
-shown, and a cancelled credential leaves the seal. Once the native display is
+view leaves the address concealed. Tapping the seal shows the prepared address
+without another credential prompt in the active vault. Once the native display is
 adopted, the light brightens, the hexagon turns 60 degrees and settles, and
 the plate breaks from the centre outward into squares that drift away inside
 the plate over 1.6 s, uncovering the Testnet address of post-quantum key 0; the address text
@@ -660,11 +659,11 @@ in a row one thumb slides under them over 160 ms. Switching views moves the
 plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
 curve: the view being left steps back 6% and half fades, drawn without its
 address, as the chosen one comes forward. Reduce Motion switches at once.
-Under the same two conditions, Connect Vizor Wallet's primary action becomes
-**Show QR with Quantum storage**, with one footnote above it that Quantum
-storage payments are public on chain and a **Shielded only instead** details
-link below it for the account QR without keys; otherwise the page is unchanged.
-Each asks for the vault's credential as the account QR does. An account QR
+On Testnet, Connect Vizor Wallet offers **Show QR with Quantum storage** and
+**Shielded only** for both base and hidden vaults. The footnote warns that
+Quantum storage payments are public on chain. Mainnet offers only
+**Show account QR**. Each account QR reveal requires the vault's credential and any
+biometric check required by its signing policy. An account QR
 whose native display reports Quantum storage keys shows Shielded and Quantum
 storage pills above its details; one without keys shows none.
 
@@ -1306,8 +1305,8 @@ design and keep their recovery presentation.
   Home at 375×812 without scrolling. The verified network fact remains on review
   and address screens. Account QR omits the Mainnet Network row; Testnet keeps
   its warning-colored network fact.
-- Experimental row icons use the existing warning ink: Testnet uses science,
-  One-time address signing uses counter_1 and Quantum-Safe signing uses shield.
+- Experimental row icons use the existing warning ink. Testnet uses science
+  and One-time address signing uses counter_1.
 - Connection gating and its explicit ignore choice follow the
   [connection warning boundary](docs/SECURITY.md#connection-warning). The sheet
   presents observed causes, unavailable checks, recheck and confirmation actions.

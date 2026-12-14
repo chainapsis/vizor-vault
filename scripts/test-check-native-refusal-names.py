@@ -44,8 +44,8 @@ class RefusalContract(unittest.TestCase):
 
     def test_swift_missing_action_case(self):
         self.assertTrue(mutated(checker.SWIFT,
-            'case 1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33:',
-            'case 1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32:'))
+            'case 1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33:',
+            'case 1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31:'))
 
     def test_duplicated_dart_name(self):
         path = next(iter(checker.CONSUMERS))

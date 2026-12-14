@@ -107,8 +107,7 @@ internal enum class PresentationCommitDurability { CONFIRMED, UNCERTAIN }
 
 /** On-disk identity of one experimental ON/OFF setting. Each owns its value and pending files. */
 internal enum class ExperimentalPreference(val fileName: String, magic: String, pending: String) {
-    ONE_TIME_ADDRESS_VERIFICATION("one-time-address-verification", "VZOTAV1", "VZOTAVP1"),
-    PQ_TRANSPARENT_SIGNING("pq-transparent-signing", "VZPQSG1", "VZPQSGP1");
+    ONE_TIME_ADDRESS_VERIFICATION("one-time-address-verification", "VZOTAV1", "VZOTAVP1");
 
     val magic = magic.toByteArray(StandardCharsets.US_ASCII)
     val pending = pending.toByteArray(StandardCharsets.US_ASCII)

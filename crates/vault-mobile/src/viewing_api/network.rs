@@ -617,10 +617,9 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
             let material = vault_api::material_for_network(bytes, target)?;
             let base = Arc::new(
                 material
-                    .process_viewing_identity()
+                    .into_process_viewing_identity()
                     .map_err(|_| VaultNativeStatus::Internal)?,
             );
-            drop(material);
             Ok(base)
         })();
         let mut owner = healthy_lock()?;

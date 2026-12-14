@@ -187,11 +187,28 @@ void _expectActionPlacement(WidgetTester tester, List<String> labels) {
         (widget) => widget is VaultActionDock || widget is foundation.Dock,
       ),
     );
-    expect(
-      isInScrollableFlow(tester, finder.first),
-      dock.evaluate().isEmpty,
-      reason: label,
-    );
+    // A compact choice list can scroll inside its fixed dock. The page's
+    // own scroll must never move the dock or the primary control.
+    if (label == 'Show QR with Quantum storage') {
+      expect(dock, findsOneWidget);
+      expect(isInScrollableFlow(tester, dock), isFalse);
+      final choices = find.descendant(
+        of: dock,
+        matching: find.byType(Scrollable),
+      );
+      expect(choices, findsOneWidget);
+      expect(find.descendant(of: choices, matching: finder), findsOneWidget);
+      expect(
+        tester.getRect(choices).contains(tester.getCenter(finder)),
+        isTrue,
+      );
+    } else {
+      expect(
+        isInScrollableFlow(tester, finder.first),
+        dock.evaluate().isEmpty,
+        reason: label,
+      );
+    }
     if (dock.evaluate().isNotEmpty) {
       expect(finder.first.hitTestable(), findsOneWidget, reason: label);
       expect(
@@ -203,17 +220,16 @@ void _expectActionPlacement(WidgetTester tester, List<String> labels) {
   }
 }
 
-Map<String, String> _controlPlacements(
-  WidgetTester tester,
-  List<String> labels,
-) => {
-  for (final label in labels)
-    label: _text(label).evaluate().isEmpty
-        ? 'missing'
-        : isInScrollableFlow(tester, _text(label).first)
-        ? 'flow'
-        : 'dock',
-};
+String _placement(WidgetTester tester, String label) {
+  final target = _text(label).first;
+  if (target.evaluate().isEmpty) return 'missing';
+  if (!isInScrollableFlow(tester, target)) return 'dock';
+  final dock = find.ancestor(
+    of: target,
+    matching: find.byType(foundation.Dock),
+  );
+  return dock.evaluate().isEmpty ? 'flow' : 'scrollable dock';
+}
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -249,7 +265,7 @@ void main() {
     'create': ['Continue'],
     'restore': ['Continue'],
     'locked-home': ['Scan request'],
-    'account-consent': ['Show account QR'],
+    'account-consent': ['Show QR with Quantum storage'],
     'account-reveal': ['Done'],
     'receive-verified': ['Done'],
     'security': ['Auto-lock'],
@@ -334,7 +350,7 @@ void main() {
           _expectActionPlacement(tester, primaryControls);
         }
         final fullSemanticLabel = switch (entry.key) {
-          'account-consent' => 'Show account QR',
+          'account-consent' => 'Show QR with Quantum storage',
           'removal' => 'Slide to remove',
           _ => null,
         };
@@ -347,7 +363,9 @@ void main() {
             expect(_text(primaryControls.single), findsWidgets);
           }
         }
-        final controlPlacements = _controlPlacements(tester, primaryControls);
+        final controlPlacements = {
+          for (final label in primaryControls) label: _placement(tester, label),
+        };
         String? focusEvidence;
         if (viewport.textScale == 2 &&
             const {'create', 'restore'}.contains(entry.key)) {

@@ -136,9 +136,7 @@ void main() {
             expect(value['status'], status);
             final expectedCode = status == 33
                 ? 'pq_transparent_not_owned'
-                : platform == 'Android'
-                ? 'native'
-                : 'pq_transparent_signing_disabled';
+                : 'native';
             const channel = MethodChannel('com.keplr.vizor.vault/native');
             final messenger = TestDefaultBinaryMessengerBinding
                 .instance

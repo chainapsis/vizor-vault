@@ -49,7 +49,6 @@ enum { VAULT_STATUS_OK = 0, VAULT_STATUS_INVALID_INPUT = 1,
        VAULT_STATUS_EXTERNAL_SAPLING_RECIPIENT = 27,
        VAULT_STATUS_ORCHARD_INFLOW = 28, VAULT_STATUS_SAPLING_NEW_FUNDS = 29,
        VAULT_STATUS_MIXED_PURPOSE = 30, VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31,
-       VAULT_STATUS_PQ_TRANSPARENT_SIGNING_DISABLED = 32,
        VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33 };
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
@@ -110,8 +109,6 @@ typedef struct VaultNativeLeaseResult {
 
 // enabled must be 0 or 1; returns the existing native status code.
 uint32_t vault_one_time_address_verification_policy_set(uint32_t enabled);
-// enabled must be 0 or 1; returns the existing native status code.
-uint32_t vault_pq_transparent_signing_policy_set(uint32_t enabled);
 
 /* Process registry of admitted private work and its sticky cleanup-fault
  * latch. Kind 1 is receive-address verification. Begin returns a nonzero
@@ -466,13 +463,16 @@ VaultNativeFinishResult vault_custody_quiz_choose(VaultNativeToken token, uint64
 VaultNativeFinishResult vault_custody_quiz_resume(VaultNativeToken token, uint64_t generation);
 uint32_t vault_custody_quiz_return(VaultNativeToken token);
 uint32_t vault_custody_abort(VaultNativeToken token);
-/* Explicit selected-context account disclosure. Selector 1 is the only
- * operation selector and is not a wire kind. Begin binds the selector, exact
+/* Explicit selected-context disclosure. The kind is a local operation
+ * selector, not a QR wire kind. Begin binds it and the exact
  * 32-byte UI intent, selected viewing generation and one original
  * 120-second deadline, native network epoch and viewing identity. Finish
  * returns canonical account CBOR (kind 1) or a plain Orchard receive address
- * and matching local QR matrix (kind 2) from that claim. It accepts no seed,
- * protected record or passphrase. No unavailable-context fallback exists. */
+ * and matching local QR matrix (kind 2), or the prepared PQ key-0 address and
+ * QR (kind 3). Kind 1 requires fresh account credential verification; kinds
+ * 2 and 3 use viewing data only. This API accepts no seed,
+ * protected record or passphrase. The 32-byte intent must be nonzero.
+ * No unavailable-context fallback exists. */
 VaultNativeLeaseResult vault_custody_export_begin(uint32_t kind,
     const uint8_t *intent, size_t intent_len);
 VaultNativeFinishResult vault_custody_export_finish(VaultNativeToken lease);
@@ -487,36 +487,14 @@ uint32_t vault_custody_validate(const uint8_t *input, size_t len);
 /* Validate canonical custody before native-selected network derivation:
  * 0 valid, 1 invalid. Grants no request or signing authority. */
 uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
-/* Quantum-Safe receive address of the selected vault: Testnet post-quantum
- * key 0, derived from the seed on every call. Pass the 80-byte protected record
- * of a fresh read with purpose 5 and clear it after the call; that read allows
- * one call with its record before its deadline and while the wallet action of
- * the read's credential is current. Any later read, Lock, other vault or
- * session, rewrite of the selected vault, or release of the read's token ends
- * it. Every call after the length
- * check uses it up, refused or not. A hidden vault derives with its native
- * passphrase context. Refusals, in order: 1 null or wrong length, 32 setting
- * off, 7 not Testnet, 4 network switch pending, 14 no selected vault, 3 no such
- * unused read of this record by a current wallet action, 1 invalid record, 3 record of
- * another vault or selection changed before derivation, 11 record not of
- * Testnet, 8 derivation failed; after derivation, 15 Lock or selection changed,
- * 32 setting changed. 9 internal, 10 display limit. Success is UTF-8 JSON {ok,
- * kind "pqReceiveAddress", network "testnet", address, frame {size, modules}}.
- * Until the call, Rust keeps only that read's grant: a SHA-256 of the record,
- * the read's wallet action and its token. It writes no log event. Free the
- * result. */
-VaultNativeFinishResult vault_custody_pq_receive_address(const uint8_t *payload, size_t len);
-/* The selected vault's account QR with its Quantum storage keys: the account
- * export of vault_custody_export_finish kind 1, plus Testnet post-quantum keys 0
- * and 1 as information key 23, derived from the seed on every call. Pass the
- * 80-byte protected record of a fresh read with purpose 6 and clear it after the
- * call; that read allows one call with its record, as for the address. A
- * hidden vault derives with its native passphrase context. Refusals are
- * those of vault_custody_pq_receive_address, and 3 if the viewing export fails
- * after derivation. Success is the UTF-8 account display JSON of
- * vault_custody_render_account with "quantumStorage":true, which only a QR
- * carrying key 23 has. Rust keeps only the read's grant, as for the address,
- * and writes no log event. Free the result. */
+/* The selected account QR with Testnet Quantum storage keys 0 and 1 (key 23).
+ * Requires the 80-byte protected record from a fresh purpose-6 read. Its
+ * one-use grant binds the exact record digest, selected wallet action, session
+ * and deadline; cancellation, release, replacement and Lock withdraw it.
+ * The call takes the grant before pointer/length validation. Hidden contexts
+ * use their own native passphrase. Mainnet is unavailable before PQ seed use.
+ * Caller keeps the bytes stable for the call and clears them afterward.
+ * Receive-address display instead uses viewing-only export kind 3. */
 VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.

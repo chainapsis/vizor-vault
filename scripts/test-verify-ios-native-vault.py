@@ -122,6 +122,21 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         self.assertEqual(counts, MODULE.MINIMUM_SUITE_PASSES)
         self.assertEqual(counts["RecoveryTests"], len(MODULE.RECOVERY_TESTS))
 
+    def test_prepared_receive_and_account_choices_are_required_without_the_removed_preference(self):
+        self.assertNotIn("PqTransparentSigningPreferenceTests", MODULE.MINIMUM_SUITE_PASSES)
+        for omitted in MODULE.PQ_DISCLOSURE_TESTS:
+            summary, tree = self.inventory()
+            tree["testNodes"] = [row for row in tree["testNodes"]
+                                 if row["nodeIdentifier"] != omitted]
+            suite = omitted.split("/", 1)[0]
+            tree["testNodes"].append({
+                "nodeType": "Test Case", "result": "Passed",
+                "nodeIdentifier": suite + "/testUnrelatedDisclosurePass()",
+            })
+            with self.subTest(omitted=omitted), self.assertRaisesRegex(
+                    AssertionError, "missing or unpassed required native test"):
+                MODULE.verify_test_inventory(summary, tree)
+
     def test_every_required_recovery_case_resists_unrelated_pass_substitution(self):
         for omitted in MODULE.RECOVERY_TESTS + MODULE.SETUP_FLOW_TESTS:
             summary, tree = self.inventory()

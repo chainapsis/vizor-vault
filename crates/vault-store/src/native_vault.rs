@@ -131,6 +131,7 @@ impl VerifiedVaultCustody {
 pub struct VaultProcessViewingIdentity {
     signing_account: SigningAccountContext,
     binding: VaultViewingIdentityBinding,
+    prepared_pq_address: Option<Zeroizing<String>>,
 }
 
 /// Secret material for exactly one freshly authorized signing finish.
@@ -444,6 +445,12 @@ pub(crate) struct VaultViewingIdentityBinding {
 }
 
 impl VaultProcessViewingIdentity {
+    /// The public key-0 address prepared with this viewing identity. No seed or
+    /// account public-key array is retained. Mainnet has no PQ capability yet.
+    pub fn prepared_pq_receive_address(&self) -> Option<&str> {
+        self.prepared_pq_address.as_deref().map(String::as_str)
+    }
+
     pub fn signing_account(&self) -> &SigningAccountContext {
         &self.signing_account
     }
@@ -867,7 +874,9 @@ impl VaultMaterial {
         self,
         passphrase: &crate::passphrase::NativePassphrase,
     ) -> Result<VaultProcessViewingIdentity, VaultError> {
-        let identity = self.process_viewing_identity_with_passphrase(passphrase);
+        let seed = self.seed_with_passphrase(passphrase)?;
+        let identity = self.prepared_viewing_identity_from_seed(seed.as_slice());
+        drop(seed);
         drop(self);
         identity
     }
@@ -920,11 +929,31 @@ impl VaultMaterial {
         Ok(VaultProcessViewingIdentity {
             signing_account,
             binding,
+            prepared_pq_address: None,
         })
     }
 
     pub fn into_process_viewing_identity(self) -> Result<VaultProcessViewingIdentity, VaultError> {
-        self.process_viewing_identity()
+        let seed = self.seed()?;
+        let identity = self.prepared_viewing_identity_from_seed(seed.as_slice());
+        drop(seed);
+        drop(self);
+        identity
+    }
+
+    fn prepared_viewing_identity_from_seed(
+        &self,
+        seed: &[u8],
+    ) -> Result<VaultProcessViewingIdentity, VaultError> {
+        let mut identity = self.process_viewing_identity_from_seed(seed)?;
+        if self.network == NetworkId::Testnet {
+            identity.prepared_pq_address = Some(Zeroizing::new(
+                identity
+                    .pq_receive_address_from_seed(seed)
+                    .map_err(|_| VaultError::DerivationFailed)?,
+            ));
+        }
+        Ok(identity)
     }
 
     /// Consumes authenticated material into a local viewing context. This grants
@@ -1332,6 +1361,72 @@ mod tests {
                 "bda85446c68413707090a52022edd26a1c9462295029f2e60cd7c4f2bbd30971",
                 "70af7a4d73245cafa9c3cca8d561a7c3de6f5d4a10be8ed2a5e608d68f92fcc8"
             ))
+        );
+    }
+
+    #[test]
+    fn prepared_viewing_address_uses_the_existing_seed_once() {
+        let material = confirmed(&synthetic_words());
+        let fresh = material.process_viewing_identity().unwrap();
+        assert!(fresh.prepared_pq_receive_address().is_none());
+        let expected = material.pq_receive_address(None, &fresh).unwrap();
+        let before = seed_derivations_on_this_thread();
+        let prepared = confirmed(&synthetic_words())
+            .into_process_viewing_identity()
+            .unwrap();
+        assert_eq!(seed_derivations_on_this_thread(), before + 1);
+        assert!(prepared.matches(&fresh));
+        assert_eq!(
+            prepared.prepared_pq_receive_address(),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            prepared.prepared_pq_receive_address(),
+            Some(expected.as_str())
+        );
+        assert_eq!(seed_derivations_on_this_thread(), before + 1);
+    }
+
+    #[test]
+    fn prepared_hidden_address_uses_its_own_seed_once() {
+        let passphrase = native_passphrase("TREZOR");
+        let material = confirmed(&synthetic_words());
+        let hidden = material
+            .process_viewing_identity_with_passphrase(&passphrase)
+            .unwrap();
+        let expected = material
+            .pq_receive_address(Some(&passphrase), &hidden)
+            .unwrap();
+        let before = seed_derivations_on_this_thread();
+        let prepared = confirmed(&synthetic_words())
+            .into_process_viewing_identity_with_passphrase(&passphrase)
+            .unwrap();
+        assert_eq!(seed_derivations_on_this_thread(), before + 1);
+        assert!(prepared.matches(&hidden));
+        assert_eq!(
+            prepared.prepared_pq_receive_address(),
+            Some(expected.as_str())
+        );
+        let base = confirmed(&synthetic_words())
+            .into_process_viewing_identity()
+            .unwrap();
+        assert_ne!(
+            prepared.prepared_pq_receive_address(),
+            base.prepared_pq_receive_address()
+        );
+    }
+
+    #[test]
+    fn prepared_mainnet_viewing_stays_usable_without_a_pq_address() {
+        let before = seed_derivations_on_this_thread();
+        let prepared = confirmed_for_network(&synthetic_words(), NetworkId::Mainnet)
+            .into_process_viewing_identity()
+            .unwrap();
+        assert_eq!(seed_derivations_on_this_thread(), before + 1);
+        assert!(prepared.prepared_pq_receive_address().is_none());
+        assert_eq!(
+            prepared.account_export().unwrap().network,
+            NetworkId::Mainnet
         );
     }
 

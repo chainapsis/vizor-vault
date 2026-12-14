@@ -97,8 +97,6 @@ internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (cod
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
-    VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED -> "pq_transparent_signing_disabled"
-    VaultFailureCode.PQ_TRANSPARENT_SIGNING_SETTING_UNAVAILABLE -> "pq_transparent_signing_setting_unavailable"
     VaultFailureCode.UNSUPPORTED_REQUEST -> "vault_unsupported_request"
     VaultFailureCode.UNSUPPORTED_VERSION -> "vault_unsupported_version"
     else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
@@ -319,12 +317,6 @@ open class MainActivity : FlutterActivity() {
         experimentalSettings(ExperimentalPreference.ONE_TIME_ADDRESS_VERIFICATION,
             VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
             oneTimeVerificationProcessState, NativeBridge::oneTimeAddressVerificationPolicySet)
-    }
-    // Post-quantum scans, reviews and signing, and the Quantum-Safe address and account QR, admit on this policy.
-    private val pqTransparentSigning by lazy {
-        experimentalSettings(ExperimentalPreference.PQ_TRANSPARENT_SIGNING,
-            VaultFailureCode.PQ_TRANSPARENT_SIGNING_SETTING_UNAVAILABLE,
-            pqTransparentSigningProcessState, NativeBridge::pqTransparentSigningPolicySet)
     }
     private fun experimentalSettings(preference: ExperimentalPreference, unavailableCode: VaultFailureCode,
                                      state: ExperimentalSettings.State, nativeSet: (Int) -> Int): ExperimentalSettings =
@@ -2333,7 +2325,6 @@ open class MainActivity : FlutterActivity() {
         keyboardFrame?.dispose()
         keyboardFrame = KeyboardFrame(this, flutterEngine.dartExecutor.binaryMessenger)
         oneTimeVerification.bootstrap()
-        pqTransparentSigning.bootstrap()
         MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, registry::transportFailed), CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { incoming, originalResult ->
@@ -2415,7 +2406,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (handleExperimentalSettingCall(call, result)) return@setMethodCallHandler
-                if (!experimentalSettingsAdmitStart(oneTimeVerification, pqTransparentSigning) &&
+                if (!experimentalSettingsAdmitStart(oneTimeVerification) &&
                     (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress",
                         "revealQuantumSafeAddress", "revealQuantumSafeAccount"))) {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
@@ -3276,7 +3267,6 @@ open class MainActivity : FlutterActivity() {
 
     private fun experimentalSettingFor(method: String): ExperimentalSettings? = when (method) {
         "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet" -> oneTimeVerification
-        "pqTransparentSigningRead", "pqTransparentSigningSet" -> pqTransparentSigning
         else -> null
     }
 
@@ -4288,7 +4278,6 @@ open class MainActivity : FlutterActivity() {
     private companion object {
         const val CLEARED_FAILURE_RETRIES = 20
         val oneTimeVerificationProcessState = ExperimentalSettings.State()
-        val pqTransparentSigningProcessState = ExperimentalSettings.State()
         const val CHANNEL_NAME = "com.keplr.vizor.vault/native"
         const val CAMERA_CHANNEL_NAME = "com.keplr.vizor.vault/camera"
         const val CAMERA_VIEW_TYPE = "com.keplr.vizor.vault/qr-camera"

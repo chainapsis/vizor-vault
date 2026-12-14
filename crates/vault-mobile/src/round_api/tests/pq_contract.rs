@@ -46,7 +46,6 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
         authority_faults.then(super::super::fixture_tests::retired_review_capability);
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    enable(true);
     let raw = std::fs::read(input_root().join(format!("{family}.request.cbor"))).unwrap();
     let request = PqTransparentRequest::decode(&raw).unwrap();
     assert_eq!(request.encode().unwrap().as_slice(), raw);
@@ -301,7 +300,7 @@ fn family_contract(family: &str) -> Value {
         json!(limits["platform"]["maximumFrames"].as_u64().unwrap() + 1);
     add("oversized_geometry", geometry);
     // These are existing transport mappings, not refusals from the valid captures.
-    cases.push(json!({"id": "status_32", "status": VaultNativeStatus::PqTransparentSigningDisabled as u32, "review": original}));
+    cases.push(json!({"id": "status_32", "status": 32, "review": original}));
     cases.push(json!({"id": "status_33", "status": VaultNativeStatus::PqTransparentNotOwned as u32, "review": original}));
     capture["cases"] = json!(cases);
     capture

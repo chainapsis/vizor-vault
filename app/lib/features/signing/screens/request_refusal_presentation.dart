@@ -92,13 +92,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     action: RefusalAction.settings,
     homeActions: true,
   ),
-  ControllerMessageCode.pqTransparentSigningDisabled => _refusal(
-    ScreenCopy.pqTransparentOffRefusal,
-    ResultTone.warn,
-    detail: ScreenCopy.pqTransparentOffRefusalDetail,
-    action: RefusalAction.settings,
-    homeActions: true,
-  ),
   ControllerMessageCode.requestMalformed => _refusal(
     ScreenCopy.unreadableQrRefusal,
     ResultTone.danger,

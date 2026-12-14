@@ -15,7 +15,6 @@ internal object AccountReveal {
         throw failure
     }
 
-    fun consumePqReceiveAddress(packet: ByteArray): ByteArray = consumePqDisplay(packet, "pqReceiveAddress")
     fun consumePqAccountQr(packet: ByteArray): ByteArray = consumePqDisplay(packet, "account")
 
     /** Rust builds the requested display. Check the status and bounded envelope before transfer. */
@@ -41,7 +40,6 @@ internal object AccountReveal {
         9 -> VaultFailureCode.STORAGE
         11 -> VaultFailureCode.NETWORK_MISMATCH
         7, 14, 15 -> VaultFailureCode.UNAVAILABLE
-        32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
         else -> VaultFailureCode.NATIVE
     }
 

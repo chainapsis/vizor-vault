@@ -57,10 +57,6 @@ struct Setup {
 fn setup(case: PublicCase) -> Setup {
     if let PublicCase::Pq(family) = case {
         let selection = install_one_time_testnet_selection();
-        assert_eq!(
-            crate::vault_pq_transparent_signing_policy_set(1),
-            VaultNativeStatus::Ok
-        );
         let raw = std::fs::read(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
                 "../../fixtures/adapter-contracts/pq-inputs/{family}.request.cbor"

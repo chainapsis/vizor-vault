@@ -381,19 +381,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         roundRollbacks.add(lease.copyOf())
         return ByteBuffer.allocate(4).putInt(0).array()
     }
-    var pqAddressCalls = 0
-    var pqAddressRecordsMatched = true
-    var pqAddressPacketOverride: ByteArray? = null
-    val pqAddressPackets = mutableListOf<ByteArray>()
-    val pqAddressBuffers = mutableListOf<ByteBuffer>()
-    override fun pqReceiveAddress(payload: ByteBuffer): ByteArray {
-        pqAddressCalls++
-        val bytes = ByteArray(payload.remaining()).also(payload.duplicate()::get)
-        pqAddressRecordsMatched = pqAddressRecordsMatched && payload.isDirect && bytes.contentEquals(expected)
-        bytes.fill(0)
-        pqAddressBuffers.add(payload)
-        return (pqAddressPacketOverride?.copyOf() ?: packet(syntheticPqAddressDisplay())).also(pqAddressPackets::add)
-    }
     var pqAccountQrCalls = 0
     var pqAccountQrRecordsMatched = true
     var pqAccountQrPacketOverride: ByteArray? = null
