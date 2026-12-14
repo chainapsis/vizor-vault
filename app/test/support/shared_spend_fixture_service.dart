@@ -469,8 +469,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 
 Map<String, dynamic> signingRoundReviewFixture(
   String id,
-  Map<String, dynamic> source,
-) {
+  Map<String, dynamic> source, {
+  int responseFrames = 2,
+}) {
   // Author a synthetic current DTO from public presentation facts. This is not
   // a producer capture, a schema upgrade of a historical envelope, or proof of
   // PCZT/hash admission. Real producer tests use independentAdapterCorpus.
@@ -539,8 +540,8 @@ Map<String, dynamic> signingRoundReviewFixture(
     'member_count': 1,
     'review_binding': sharedSpendFixtureHandle,
     'projected_response_geometry': {
-      'canonical_bytes': 601,
-      'fragment_count': 2,
+      'canonical_bytes': (responseFrames - 1) * 600 + 1,
+      'fragment_count': responseFrames,
       'max_qr_side': null,
       'qr_payload_bytes': null,
     },

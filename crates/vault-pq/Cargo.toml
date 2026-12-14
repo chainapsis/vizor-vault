@@ -24,6 +24,8 @@ sha2 = "=0.10.9"
 thiserror = "2"
 # Transparent scripts, PQ bodies and Bonsai verification. zakura-core/common; MIT OR Apache-2.0.
 transparent = { package = "zakura-transparent", version = "=7.0.0", default-features = false, features = ["transparent-inputs"] }
+# Share the selected network schedule with ordinary signing.
+vault-core = { path = "../vault-core", default-features = false }
 # QR wire messages, digests and bounds. This workspace.
 vault-protocol = { path = "../vault-protocol" }
 # PQ receiver and transparent address encoding. zakura-core/common; MIT OR Apache-2.0.

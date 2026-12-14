@@ -1,11 +1,14 @@
 //! Viewing-only key-0 address disclosure; no protected record or read grant.
 
-use super::fixture_tests::{InstalledSelection, install_base_selection};
-use super::pq_tests::{assert_retired, open_hidden_vault, take};
+use super::fixture_tests::{InstalledSelection, install_base_selection, public_bip39_vault};
+use super::pq_tests::{HIDDEN, assert_retired, open_hidden_vault, take};
 use super::tests::install_one_time_testnet_selection as install_testnet;
 use super::*;
+use crate::viewing_api::wallet_selection::reopen_attempts_on_this_thread;
 use qrcode::{Color, EcLevel, QrCode};
 use serde_json::Value;
+use vault_store::native_vault::seed_derivations_on_this_thread;
+use vault_store::passphrase::NativePassphrase;
 
 fn public_receive_address() -> String {
     let fixture: Value = serde_json::from_str(include_str!(
@@ -15,13 +18,91 @@ fn public_receive_address() -> String {
     fixture["receiveAddress"].as_str().unwrap().to_owned()
 }
 
-fn address() -> Result<Value, VaultNativeStatus> {
-    let result = crate::export_api::export_for_test(3);
+fn expected_address(network: NetworkId, hidden: bool) -> Zeroizing<String> {
+    // Derive from the public vector independently of the installed owner.
+    let material = public_bip39_vault(network);
+    let passphrase = hidden
+        .then(|| NativePassphrase::from_utf8(Zeroizing::new(HIDDEN.as_bytes().to_vec())).unwrap());
+    let raw = match passphrase.as_ref() {
+        Some(value) => material.process_viewing_identity_with_passphrase(value),
+        None => material.process_viewing_identity(),
+    }
+    .unwrap();
+    Zeroizing::new(
+        material
+            .pq_receive_address(passphrase.as_ref(), &raw)
+            .unwrap(),
+    )
+}
+
+fn begin(intent: &[u8]) -> VaultNativeLeaseResult {
+    // SAFETY: The borrowed intent remains readable and unchanged throughout this call.
+    unsafe { crate::vault_custody_export_begin(3, intent.as_ptr(), intent.len()) }
+}
+
+fn finish(lease: VaultNativeToken) -> Result<Value, VaultNativeStatus> {
+    let result = crate::vault_custody_export_finish(lease);
     if result.status != VaultNativeStatus::Ok {
         assert!(result.response.data.is_null() && result.response.len == 0);
         return Err(result.status);
     }
-    Ok(serde_json::from_slice(&take(result.response)).unwrap())
+    assert!(!result.response.data.is_null() && result.response.len != 0);
+    let bytes = Zeroizing::new(take(result.response));
+    Ok(serde_json::from_slice(&bytes).unwrap())
+}
+
+fn address() -> Result<Value, VaultNativeStatus> {
+    let begun = begin(&[3; 32]);
+    if begun.status != VaultNativeStatus::Ok {
+        assert!(begun.lease.bytes.iter().all(|byte| *byte == 0));
+        return Err(begun.status);
+    }
+    assert!(begun.lease.bytes.iter().any(|byte| *byte != 0));
+    let shown = finish(begun.lease.clone())?;
+    assert_eq!(
+        finish(begun.lease).err(),
+        Some(VaultNativeStatus::InvalidLease)
+    );
+    Ok(shown)
+}
+
+fn activity() -> (usize, usize) {
+    (
+        reopen_attempts_on_this_thread(),
+        seed_derivations_on_this_thread(),
+    )
+}
+
+fn repeated_address(network: NetworkId, hidden: bool) -> Value {
+    let expected = expected_address(network, hidden);
+    assert_eq!(crate::selected_network(), network);
+    let before = activity();
+    crate::pq_transparent_api::withdraw_reveal_grant();
+    let shown = address().unwrap();
+    crate::pq_transparent_api::withdraw_reveal_grant();
+    assert!(address().unwrap() == shown);
+    assert_eq!(activity(), before);
+
+    let label = match network {
+        NetworkId::Mainnet => "mainnet",
+        NetworkId::Testnet => "testnet",
+    };
+    assert!(shown["ok"] == true && shown["kind"] == "pqReceiveAddress");
+    assert!(shown["network"] == label);
+    let text = shown["address"].as_str().unwrap();
+    assert!(text == expected.as_str());
+    if network == NetworkId::Testnet && !hidden {
+        assert!(text == public_receive_address());
+    }
+    let qr = QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
+    assert!(shown["frame"]["size"] == qr.width());
+    let modules: String = qr
+        .into_colors()
+        .into_iter()
+        .map(|color| if color == Color::Dark { '1' } else { '0' })
+        .collect();
+    assert!(shown["frame"]["modules"] == modules);
+    shown
 }
 
 fn switch(selection: &InstalledSelection, target: NetworkId) -> u32 {
@@ -48,95 +129,153 @@ fn switch(selection: &InstalledSelection, target: NetworkId) -> u32 {
 }
 
 #[test]
-fn key_zero_is_shown_repeatedly_without_any_read_grant() {
+fn direct_export_requires_viewing_and_an_exact_one_use_lease() {
     let _guard = crate::lock_process_owner_for_test();
-    let _selection = install_testnet();
-    // Explicitly clear every protected-read grant before both disclosures.
-    crate::pq_transparent_api::withdraw_reveal_grant();
-    let shown = address().unwrap();
-    assert_eq!(shown["ok"], true);
-    assert_eq!(shown["kind"], "pqReceiveAddress");
-    assert_eq!(shown["network"], "testnet");
-    let text = shown["address"].as_str().unwrap();
-    assert_eq!(text, public_receive_address());
-    let qr = QrCode::with_error_correction_level(text, EcLevel::M).unwrap();
-    assert_eq!(shown["frame"]["size"], qr.width());
-    let modules: String = qr
-        .into_colors()
-        .into_iter()
-        .map(|color| if color == Color::Dark { '1' } else { '0' })
-        .collect();
-    assert_eq!(shown["frame"]["modules"], modules);
-    crate::pq_transparent_api::withdraw_reveal_grant();
-    assert_eq!(address().unwrap(), shown);
-    assert_retired();
-}
-
-#[test]
-fn mainnet_viewing_remains_usable_but_has_no_pq_address() {
-    let _guard = crate::lock_process_owner_for_test();
+    assert_eq!(address().err(), Some(VaultNativeStatus::ViewingUnavailable));
     let _selection = install_base_selection();
-    assert_eq!(address(), Err(VaultNativeStatus::Unavailable));
-    let ordinary = crate::export_api::export_for_test(2);
-    assert_eq!(ordinary.status, VaultNativeStatus::Ok);
+    for invalid in [&[0; 32][..], &[1; 31], &[1; 33]] {
+        let refused = begin(invalid);
+        assert_eq!(refused.status, VaultNativeStatus::InvalidInput);
+        assert!(refused.lease.bytes.iter().all(|byte| *byte == 0));
+    }
+    let old = begin(&[1; 32]);
+    assert_eq!(old.status, VaultNativeStatus::Ok);
+    assert_eq!(address().err(), Some(VaultNativeStatus::Pending));
     assert_eq!(
-        serde_json::from_slice::<Value>(&take(ordinary.response)).unwrap()["network"],
-        "mainnet"
-    );
-    assert_retired();
-}
-
-#[test]
-fn hidden_address_is_distinct_and_closing_restores_the_base_pair() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    let base = address().unwrap();
-    open_hidden_vault(&selection);
-    let hidden = address().unwrap();
-    assert_ne!(hidden["address"], base["address"]);
-    assert_eq!(address().unwrap(), hidden);
-    let close = crate::vault_passphrase_context_close_begin();
-    assert_eq!(close.status, VaultNativeStatus::Ok);
-    assert!(
-        address().is_err(),
-        "closing cannot fall through to the base"
-    );
-    assert_eq!(
-        crate::vault_passphrase_context_close_commit(close.close),
+        crate::vault_custody_export_cancel(old.lease.clone()),
         VaultNativeStatus::Ok
     );
-    assert_eq!(address().unwrap(), base);
+    let current = begin(&[2; 32]);
+    assert_eq!(current.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        finish(old.lease).err(),
+        Some(VaultNativeStatus::InvalidLease)
+    );
+    assert!(finish(current.lease).unwrap() == address().unwrap());
     assert_retired();
+}
+
+#[test]
+fn mainnet_ordinary_receive_remains_available_alongside_key_zero() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let pq = address().unwrap();
+    let ordinary = crate::export_api::export_for_test(2);
+    assert_eq!(ordinary.status, VaultNativeStatus::Ok);
+    let shown: Value = serde_json::from_slice(&take(ordinary.response)).unwrap();
+    assert!(shown["network"] == "mainnet" && shown["kind"] == "receiveAddress");
+    assert!(shown["address"] != pq["address"]);
+    assert_retired();
+}
+
+#[test]
+fn both_networks_reveal_key_zero_without_reopening_and_restore_base_on_close() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = match network {
+            NetworkId::Mainnet => install_base_selection(),
+            NetworkId::Testnet => install_testnet(),
+        };
+        crate::viewing_api::wallet_selection::select_public_wallet_for_test();
+        let base = repeated_address(network, false);
+        open_hidden_vault(&selection);
+        let owner = Arc::downgrade(&crate::viewing_api::snapshot().unwrap().identity);
+        let hidden = repeated_address(network, true);
+        assert!(hidden["address"] != base["address"]);
+        let close = crate::vault_passphrase_context_close_begin();
+        assert_eq!(close.status, VaultNativeStatus::Ok);
+        assert_eq!(address().err(), Some(VaultNativeStatus::Pending));
+        assert_eq!(
+            crate::vault_passphrase_context_close_commit(close.close),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(owner.strong_count(), 0);
+        let before = activity();
+        assert!(address().unwrap() == base);
+        assert_eq!(activity(), before);
+        assert_retired();
+    }
 }
 
 #[test]
 fn lock_revokes_a_prepared_address_and_its_pending_disclosure() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    let intent = [0x55; 32];
-    // SAFETY: The synthetic intent is stable for this synchronous call.
-    let begun = unsafe { crate::vault_custody_export_begin(3, intent.as_ptr(), intent.len()) };
+    let old = Arc::downgrade(&crate::viewing_api::snapshot().unwrap().identity);
+    let begun = begin(&[0x55; 32]);
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
-    let late = crate::vault_custody_export_finish(begun.lease);
-    assert_ne!(late.status, VaultNativeStatus::Ok);
-    assert!(late.response.data.is_null());
+    assert_eq!(old.strong_count(), 0);
+    assert_eq!(
+        finish(begun.lease).err(),
+        Some(VaultNativeStatus::InvalidLease)
+    );
     assert!(address().is_err());
 }
 
 #[test]
-fn network_cache_keeps_its_own_address_and_mainnet_never_borrows_it() {
+fn network_cache_restores_each_original_owner_without_a_fresh_read() {
     let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
+    let selection = install_base_selection();
+    let main_owner = Arc::downgrade(&crate::viewing_api::snapshot().unwrap().identity);
+    let mainnet = address().unwrap();
+    assert_eq!(switch(&selection, NetworkId::Testnet), 1);
+    let test_owner = Arc::downgrade(&crate::viewing_api::snapshot().unwrap().identity);
     let testnet = address().unwrap();
-    switch(&selection, NetworkId::Mainnet);
-    assert_eq!(address(), Err(VaultNativeStatus::Unavailable));
+    assert!(mainnet["network"] == "mainnet" && testnet["network"] == "testnet");
+    assert!(mainnet["address"] != testnet["address"]);
+    let before = activity();
+    for (target, owner, shown) in [
+        (NetworkId::Mainnet, &main_owner, mainnet),
+        (NetworkId::Testnet, &test_owner, testnet),
+    ] {
+        let generation = crate::viewing_api::snapshot().unwrap().generation;
+        assert_eq!(switch(&selection, target), 0);
+        assert_eq!(crate::selected_network(), target);
+        let selected = crate::viewing_api::snapshot().unwrap();
+        assert_ne!(selected.generation, generation);
+        assert!(owner.ptr_eq(&Arc::downgrade(&selected.identity)));
+        assert!(address().unwrap() == shown);
+    }
+    assert_eq!(activity(), before);
+    assert_retired();
+    assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+    assert_eq!(main_owner.strong_count(), 0);
+    assert_eq!(test_owner.strong_count(), 0);
+}
+
+#[test]
+fn same_address_in_a_new_generation_cannot_satisfy_an_old_lease() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let original = address().unwrap();
+    let old = Arc::downgrade(&crate::viewing_api::snapshot().unwrap().identity);
+    let begun = begin(&[0x57; 32]);
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    let replacement = crate::vault_viewing_install_begin();
+    assert_eq!(replacement.status, VaultNativeStatus::Ok);
+    // SAFETY: The test owns the immutable record for this synchronous call.
+    let prepared = unsafe {
+        crate::vault_custody_viewing_install_prepare(
+            replacement.install.clone(),
+            selection.payload.as_ptr(),
+            selection.payload.len(),
+        )
+    };
+    assert_eq!(prepared, VaultNativeStatus::Ok);
     assert_eq!(
-        switch(&selection, NetworkId::Testnet),
-        0,
-        "cached return needs no protected read"
+        crate::vault_viewing_install_commit(replacement.install),
+        VaultNativeStatus::Ok
     );
-    assert_eq!(address().unwrap(), testnet);
+    let current = crate::viewing_api::snapshot().unwrap();
+    assert_ne!(current.generation, selection.generation);
+    assert!(!old.ptr_eq(&Arc::downgrade(&current.identity)));
+    assert_eq!(
+        finish(begun.lease).err(),
+        Some(VaultNativeStatus::ViewingStale)
+    );
+    assert_eq!(old.strong_count(), 0);
+    assert!(address().unwrap() == original);
     assert_retired();
 }
 
@@ -148,18 +287,17 @@ fn cancelled_wallet_switch_drops_the_old_pair_and_refuses_its_late_export() {
     assert!(snapshot.identity.prepared_pq_receive_address().is_some());
     let old = Arc::downgrade(&snapshot.identity);
     drop(snapshot);
-    let intent = [0x56; 32];
-    // SAFETY: The bounded synthetic intent is stable for the synchronous begin.
-    let begun = unsafe { crate::vault_custody_export_begin(3, intent.as_ptr(), intent.len()) };
+    let begun = begin(&[0x56; 32]);
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     let switch = crate::viewing_api::wallet_selection::begin_switch().unwrap();
     assert!(
         address().is_err(),
         "the switch fence revokes the source immediately"
     );
-    let late = crate::vault_custody_export_finish(begun.lease);
-    assert_ne!(late.status, VaultNativeStatus::Ok);
-    assert!(late.response.data.is_null());
+    assert_eq!(
+        finish(begun.lease).err(),
+        Some(VaultNativeStatus::ViewingStale)
+    );
     assert_eq!(
         crate::viewing_api::wallet_selection::cancel_switch(&switch),
         VaultNativeStatus::Ok
@@ -209,7 +347,7 @@ fn cancelled_or_failed_install_never_replaces_the_live_prepared_pair() {
             crate::vault_viewing_install_commit(begun.install),
             VaultNativeStatus::ViewingStale
         );
-        assert_eq!(address().unwrap(), original);
+        assert!(address().unwrap() == original);
     }
     assert_retired();
 }

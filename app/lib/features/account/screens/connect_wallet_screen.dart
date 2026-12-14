@@ -27,8 +27,6 @@ class ConnectWalletPage extends StatelessWidget {
     final disclosureInScroll =
         MediaQuery.textScalerOf(context).scale(16) > 20 ||
         MediaQuery.sizeOf(context).height < 700;
-    // Testnet offers Quantum storage keys beside the shielded-only account QR.
-    final split = controller.accountQuantumStorageAvailable;
     final enabled =
         !controller.busy &&
         controller.hasLockedVault &&
@@ -57,9 +55,9 @@ class ConnectWalletPage extends StatelessWidget {
       ),
     );
     final primary = VaultButton(
-      label: split ? ScreenCopy.showQrWithQuantumStorage : 'Show account QR',
+      label: ScreenCopy.showQrWithQuantumStorage,
       identifier: VaultSemanticIds.accountExportApprove,
-      onPressed: enabled ? () => reveal(quantumStorage: split) : null,
+      onPressed: enabled ? () => reveal(quantumStorage: true) : null,
     );
     final choices = Column(
       mainAxisSize: MainAxisSize.min,
@@ -118,25 +116,23 @@ class ConnectWalletPage extends StatelessWidget {
             'Vizor Wallet · 2nd phone',
             'Go to Import account › Connect Vizor Vault.',
           ),
-          _ConnectStep(
+          const _ConnectStep(
             2,
             'Vizor Vault · This phone',
-            split ? ScreenCopy.chooseAccountQr : 'Tap Show account QR below.',
+            ScreenCopy.chooseAccountQr,
           ),
           const _ConnectStep(3, 'Vizor Wallet · 2nd phone', 'Scan the QR.'),
           if (disclosureInScroll) ...[
             const SizedBox(height: VaultSpace.lg),
             disclosure,
-            if (split) publicNote,
+            publicNote,
           ],
         ],
         actions: [
           if (!disclosureInScroll) disclosure,
           if (!disclosureInScroll && notice != null) notice,
-          if (split && !disclosureInScroll) publicNote,
-          if (!split)
-            primary
-          else if (!disclosureInScroll)
+          if (!disclosureInScroll) publicNote,
+          if (!disclosureInScroll)
             choices
           else
             // Reserve space for Back and the instructions even when the

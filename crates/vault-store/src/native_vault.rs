@@ -446,7 +446,7 @@ pub(crate) struct VaultViewingIdentityBinding {
 
 impl VaultProcessViewingIdentity {
     /// The public key-0 address prepared with this viewing identity. No seed or
-    /// account public-key array is retained. Mainnet has no PQ capability yet.
+    /// account public-key array is retained. Signing identities stay unprepared.
     pub fn prepared_pq_receive_address(&self) -> Option<&str> {
         self.prepared_pq_address.as_deref().map(String::as_str)
     }
@@ -955,13 +955,12 @@ impl VaultMaterial {
         seed: &[u8],
     ) -> Result<VaultProcessViewingIdentity, VaultError> {
         let mut identity = self.process_viewing_identity_from_seed(seed)?;
-        if self.network == NetworkId::Testnet {
-            identity.prepared_pq_address = Some(Zeroizing::new(
-                identity
-                    .pq_receive_address_from_seed(seed)
-                    .map_err(|_| VaultError::DerivationFailed)?,
-            ));
-        }
+        // Prepare with the same seed before the whole identity can be published.
+        identity.prepared_pq_address = Some(Zeroizing::new(
+            identity
+                .pq_receive_address_from_seed(seed)
+                .map_err(|_| VaultError::DerivationFailed)?,
+        ));
         Ok(identity)
     }
 
@@ -1374,69 +1373,97 @@ mod tests {
     }
 
     #[test]
-    fn prepared_viewing_address_uses_the_existing_seed_once() {
-        let material = confirmed(&synthetic_words());
-        let fresh = material.process_viewing_identity().unwrap();
-        assert!(fresh.prepared_pq_receive_address().is_none());
-        let expected = material.pq_receive_address(None, &fresh).unwrap();
-        let before = seed_derivations_on_this_thread();
-        let prepared = confirmed(&synthetic_words())
-            .into_process_viewing_identity()
-            .unwrap();
-        assert_eq!(seed_derivations_on_this_thread(), before + 1);
-        assert!(prepared.matches(&fresh));
-        assert_eq!(
-            prepared.prepared_pq_receive_address(),
-            Some(expected.as_str())
-        );
-        assert_eq!(
-            prepared.prepared_pq_receive_address(),
-            Some(expected.as_str())
-        );
-        assert_eq!(seed_derivations_on_this_thread(), before + 1);
+    fn prepared_pq_address_uses_the_existing_seed_once_for_base_and_hidden() {
+        use transparent::pq::{ParameterSet, single_key};
+        use zcash_address::unified::{PqScheme, pq_lookup};
+
+        let hidden = native_passphrase("TREZOR");
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let material = || confirmed_for_network(&synthetic_words(), network);
+            for passphrase in [None, Some(&hidden)] {
+                let raw = match passphrase {
+                    None => material().process_viewing_identity(),
+                    Some(value) => material().process_viewing_identity_with_passphrase(value),
+                }
+                .unwrap();
+                assert!(raw.prepared_pq_receive_address().is_none());
+                let before = seed_derivations_on_this_thread();
+                let prepared = match passphrase {
+                    None => material().into_process_viewing_identity(),
+                    Some(value) => material().into_process_viewing_identity_with_passphrase(value),
+                }
+                .unwrap();
+                assert!(prepared.matches(&raw));
+                assert_eq!(prepared.account_export().unwrap().network, network);
+                let address = prepared
+                    .prepared_pq_receive_address()
+                    .expect("key 0 prepared");
+                let expected = crate::network_params(network).network_type();
+                let parsed = pq_lookup::parse(address, expected).unwrap();
+                assert_eq!(parsed.scheme(), PqScheme::Bonsai);
+                assert!(parsed.canonical() == address);
+                assert!(prepared.prepared_pq_receive_address() == Some(address));
+                assert_eq!(seed_derivations_on_this_thread(), before + 1);
+
+                let keys = material().pq_account_keys(passphrase, &prepared).unwrap();
+                assert_eq!((keys.start_index(), keys.public_keys().len()), (0, 2));
+                let commitment =
+                    single_key::commitment(ParameterSet::Bonsai, &keys.public_keys()[0]).unwrap();
+                assert!(parsed.commitment() == &commitment);
+                assert_eq!(seed_derivations_on_this_thread(), before + 2);
+                let explicit = Zeroizing::new(
+                    material()
+                        .pq_receive_address(passphrase, &prepared)
+                        .unwrap(),
+                );
+                assert!(explicit.as_str() == address);
+                assert_eq!(seed_derivations_on_this_thread(), before + 3);
+            }
+        }
     }
 
     #[test]
-    fn prepared_hidden_address_uses_its_own_seed_once() {
-        let passphrase = native_passphrase("TREZOR");
-        let material = confirmed(&synthetic_words());
-        let hidden = material
-            .process_viewing_identity_with_passphrase(&passphrase)
-            .unwrap();
-        let expected = material
-            .pq_receive_address(Some(&passphrase), &hidden)
-            .unwrap();
-        let before = seed_derivations_on_this_thread();
-        let prepared = confirmed(&synthetic_words())
-            .into_process_viewing_identity_with_passphrase(&passphrase)
-            .unwrap();
-        assert_eq!(seed_derivations_on_this_thread(), before + 1);
-        assert!(prepared.matches(&hidden));
-        assert_eq!(
-            prepared.prepared_pq_receive_address(),
-            Some(expected.as_str())
-        );
-        let base = confirmed(&synthetic_words())
-            .into_process_viewing_identity()
-            .unwrap();
-        assert_ne!(
-            prepared.prepared_pq_receive_address(),
-            base.prepared_pq_receive_address()
-        );
-    }
+    fn prepared_pq_addresses_follow_their_identity_and_clear_on_retirement() {
+        use crate::zeroize_probe::{self, Kind, Probe};
 
-    #[test]
-    fn prepared_mainnet_viewing_stays_usable_without_a_pq_address() {
-        let before = seed_derivations_on_this_thread();
-        let prepared = confirmed_for_network(&synthetic_words(), NetworkId::Mainnet)
-            .into_process_viewing_identity()
+        let record = confirmed_for_network(&synthetic_words(), NetworkId::Mainnet)
+            .protected_payload()
             .unwrap();
-        assert_eq!(seed_derivations_on_this_thread(), before + 1);
-        assert!(prepared.prepared_pq_receive_address().is_none());
-        assert_eq!(
-            prepared.account_export().unwrap().network,
-            NetworkId::Mainnet
+        let select = |network| {
+            VerifiedVaultCustody::from_protected_payload(record.as_slice())
+                .unwrap()
+                .derive_network_material(network)
+        };
+        let hidden = native_passphrase("TREZOR");
+        let [main, test] = [NetworkId::Mainnet, NetworkId::Testnet].map(|network| {
+            let base = select(network).into_process_viewing_identity().unwrap();
+            let other = select(network)
+                .into_process_viewing_identity_with_passphrase(&hidden)
+                .unwrap();
+            assert!(!base.matches(&other));
+            assert!(base.prepared_pq_receive_address() != other.prepared_pq_receive_address());
+            (base, other)
+        });
+        let before = seed_derivations_on_this_thread();
+        let probe = Probe::begin(false);
+        for identity in [&main.0, &main.1, &test.0, &test.1] {
+            let address = identity.prepared_pq_receive_address().unwrap();
+            zeroize_probe::watch(Kind::PreparedPqAddress, address.as_bytes());
+        }
+        assert!(!main.0.matches(&test.0) && !main.1.matches(&test.1));
+        assert!(main.0.prepared_pq_receive_address() != test.0.prepared_pq_receive_address());
+        assert!(main.1.prepared_pq_receive_address() != test.1.prepared_pq_receive_address());
+        drop(main.1);
+        drop(test);
+        assert!(
+            main.0
+                .prepared_pq_receive_address()
+                .unwrap()
+                .starts_with("tu1")
         );
+        drop(main.0);
+        probe.finish().assert_cleared(Kind::PreparedPqAddress, 4);
+        assert_eq!(seed_derivations_on_this_thread(), before);
     }
 
     #[test]

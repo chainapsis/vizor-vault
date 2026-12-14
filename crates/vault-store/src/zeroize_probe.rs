@@ -14,6 +14,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub(crate) enum Kind {
     Signature,
     Postcard,
+    PreparedPqAddress,
     Quiz,
 }
 

@@ -724,7 +724,11 @@ final class _ScreenRig {
         'ownerId': id!,
         'reviewId': _handle,
         'binding': _handle,
-        'review': signingRoundReviewFixture(id!, nativeReview),
+        'review': signingRoundReviewFixture(
+          id!,
+          nativeReview,
+          responseFrames: captureFrames?.length ?? 1,
+        ),
       });
     }
     await flush();
@@ -4694,9 +4698,11 @@ void main() {
     await _pumpFrames(tester);
     await _finishScanCompletion(tester);
     expect(controller.phase, RequestPhase.reviewing);
+    expect(find.text('Voting power'), findsOneWidget);
     await controller.approve();
     await _pumpFrames(tester, count: 12);
     expect(controller.phase, RequestPhase.responded);
+    expect(find.text('Signed'), findsOneWidget);
     expect(find.text('Done').hitTestable(), findsOneWidget);
     expect(find.text('Sign next round'), findsNothing);
     expect(find.text('Scan next request'), findsNothing);

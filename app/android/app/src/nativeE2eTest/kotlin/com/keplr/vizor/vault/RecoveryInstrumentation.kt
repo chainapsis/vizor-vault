@@ -228,7 +228,7 @@ class RecoveryInstrumentation : Instrumentation() {
         canonicalPairedPath = lane == "canonical-paired"
         signingRoundProfile = arguments?.getString("signingRoundProfile")
         check(signingRoundProfile == null ||
-            (signingRoundPath && signingRoundProfile in setOf("continuation", "hidden", "voting-single", "voting-multi")))
+            (signingRoundPath && signingRoundProfile in setOf("independent", "hidden", "voting-single", "voting-multi")))
         coldEntryPath = lane == "cold-entry"
         passphrasePath = lane == "passphrase"
         passphraseUiOnly = arguments?.getString("passphraseUiOnly") == "true"
@@ -1983,7 +1983,7 @@ class RecoveryInstrumentation : Instrumentation() {
         activity.twoAppRequestFrames = fixture.frames
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-        if (signingRoundPath && signingRoundProfile in setOf(null, "continuation", "voting-single", "voting-multi")) {
+        if (signingRoundPath && signingRoundProfile in setOf(null, "independent", "voting-single", "voting-multi")) {
             allowSigningRoundCameraIfPrompted()
         }
         if (!replay) {
@@ -1994,7 +1994,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 fixture.case in setOf(
                     "base-owned-transparent-two-round",
                     "nfkd-hidden-owned-transparent-two-round",
-                ) && fixture.round == 0 -> "Review transfer"
+                ) && fixture.round == 0 -> "Review internal move"
                 else -> "Review payment"
             }
             awaitFlutterScreenText(
@@ -2116,6 +2116,8 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("Anyone who scans this can see this vault's Sapling activity.")
         }
         if (completeResponse) {
+            revealFlutter("Signed")
+            check(flutterNode(FlutterControlId.ACTION_SCAN_NEXT_REQUEST) == null)
             completeResponseToUsableHome()
             awaitSigningRoundHome(expectedOwners = 0)
             check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true)?.isVisibleToUser == true)
@@ -2163,7 +2165,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(expected.getString("sourceIndexSha256") ==
             "44ed1c1f7072dd6e48cd760405a2708c9327e7db699509c918db2b44667823bc")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
-        revealFlutter("Voting power · Round 1 of 1")
+        revealFlutter("Voting power")
         revealFlutter("Voting power ${formatZat(expected.getLong("delegatedAmountZat"))} ${fixtureAmountUnit()}")
         revealFlutter("Delegation recipient, ${fullAddressLabel(expected.getString("hotkeyAddress")).removePrefix("Full address, ")}")
         revealFlutter("No funds are sent")
@@ -2537,7 +2539,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun signingRoundFrameSnapshot(activity: E2EMainActivity): JSONObject? {
         val serialObserver = signingRoundPath && signingRoundProfile in
-            setOf(null, "continuation", "voting-single", "voting-multi")
+            setOf(null, "independent", "voting-single", "voting-multi")
         var resumePlayback = false
         fun nativeFrameIdle(): Boolean {
             val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
@@ -2875,7 +2877,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val linked0 = signingRoundAsset("base-owned-transparent-two-round", 0)
         val linked1 = signingRoundAsset("base-owned-transparent-two-round", 1)
         val cases = org.json.JSONArray().also { signingRoundCompletedCases = it }
-        val continuationOnly = signingRoundProfile == "continuation"
+        val independentOnly = signingRoundProfile == "independent"
         val votingOnly = signingRoundProfile in setOf("voting-single", "voting-multi")
         if (votingOnly) {
             val voting = signingRoundAsset(checkNotNull(signingRoundProfile), 0)
@@ -2908,7 +2910,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             check(activity.selectedPayloadReads.get() == 2)
             check(activity.appFaultCounters.finishCalls.get() == 2)
-        } else if (continuationOnly) {
+        } else if (independentOnly) {
             cases.put(presentSigningRound(activity, linked0, replay = false))
             cases.put(presentSigningRound(activity, linked1, replay = false))
             check(activity.selectedPayloadReads.get() == 2)
@@ -2976,14 +2978,13 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("hiddenPairing", hiddenPairingEvidence ?: JSONObject.NULL)
                 .put("hiddenBackground", hiddenBackgroundEvidence ?: JSONObject.NULL)
                 .put("cases", cases)
-                .put("badStageRejectedBeforeProtectedRead", !continuationOnly && !hiddenOnly && !votingOnly)
+                .put("secondRequestCancelledBeforeProtectedRead", !independentOnly && !hiddenOnly && !votingOnly)
                 .put("doneTerminallyRetiresOwner", true)
                 .put("syntheticLogicalHandoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
                 .put("finalNative", mainNowResult {
                     activity.unifiedRuntimeDiagnostic().put("selectedOwnerCount",
                         activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount"))
                 })
-                .put("continuationUsesPrivateNativePrefix", !votingOnly)
                 .put("votingReviewValidated", votingOnly)
                 .toString(),
         )
@@ -4623,7 +4624,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.pairingContextExport?.fill(0)
             activity.pairingContextExport = null
         }
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
     }
 
     private fun authorizeAccountDisclosure(activity: E2EMainActivity) {
@@ -4679,7 +4680,7 @@ class RecoveryInstrumentation : Instrumentation() {
             )
         }
         val unit = if (network == "testnet") "TAZ" else "ZEC"
-        revealFlutter("Voting power · Round 1 of 1")
+        revealFlutter("Voting power")
         revealFlutter("Voting power ${formatZat(facts.delegatedAmountZat)} $unit")
         revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
         revealFlutter("No funds are sent")
@@ -5194,7 +5195,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
@@ -5233,7 +5234,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
@@ -5316,7 +5317,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val root = "native-immediate-producer/$case"
@@ -8595,7 +8596,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         shown(FlutterControlId.ACTION_BACK) &&
                         flutterScreenNode(FlutterScreenId.ACCOUNT_QR)?.isVisibleToUser != true
                 }
-                // Do not activate Show account QR or enter native authorization.
+                // Do not activate either account QR choice or enter native authorization.
                 clickFlutter(FlutterControlId.ACTION_BACK)
                 awaitSharedSpendHome()
             }
@@ -8689,13 +8690,13 @@ class RecoveryInstrumentation : Instrumentation() {
         node: AccessibilityNodeInfo,
     ): String {
         val lines = accessibilityLines(node)
-        val labels = if (id == FlutterControlId.ACCOUNT_EXPORT_APPROVE) {
+        val labels = if (id == FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY) {
             lines
         } else {
             lines.map { it.substringBefore(", ") }
         }
         val expected = when (id) {
-            FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex("^Show account QR$")
+            FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex("^Shielded only$")
             FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view secret passphrase$")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(

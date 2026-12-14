@@ -5,8 +5,8 @@
 //! of the account to its own post-quantum keys. Spent post-quantum coins can also move
 //! to the account's own transparent or shielded balance.
 //!
-//! Testnet only, by this crate's own checks: review and signing refuse any account or
-//! request that is not Testnet, and no value of this crate describes Mainnet.
+//! Review and signing use the selected account's network and require the request,
+//! transaction and account key origins to agree with it.
 //!
 //! Review and signing run the same checks over the same request bytes. A review
 //! commits to the whole request; signing recomputes it and refuses any difference.
@@ -33,6 +33,7 @@ use transparent::{
     address::{Script, TransparentAddress},
     pq::{ParameterSet, single_key},
 };
+use vault_core::consensus_parameters::network_parameters;
 use vault_protocol::{
     AccountCommitment, NetworkId, ReviewHash,
     pq_transparent::{PqInputSignature, PqTransparentRequest, PqTransparentResponse},
@@ -54,8 +55,8 @@ use zcash_primitives::transaction::{
     v7::PqTxOut,
 };
 use zcash_protocol::{
-    consensus::{BlockHeight, BranchId, NetworkType, NetworkUpgrade, Parameters, TestNetwork},
-    constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID, testnet},
+    consensus::{BlockHeight, BranchId, Network, NetworkConstants, NetworkUpgrade, Parameters},
+    constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID},
 };
 use zeroize::{Zeroize as _, Zeroizing};
 use zip32::AccountId;
@@ -66,7 +67,7 @@ const ZIP_333: u32 = 333;
 /// Why a request was refused. Carries no request data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PqError {
-    #[error("post-quantum signing is available on Testnet only")]
+    #[error("the request or transaction is for another network")]
     WrongNetwork,
     #[error("the request is for another account")]
     WrongAccount,
@@ -108,6 +109,12 @@ pub struct PqAccount {
     pub transparent_account: [u8; 65],
     /// The raw Orchard full viewing key, which also views Ironwood.
     pub orchard_viewing_key: [u8; 96],
+}
+
+impl PqAccount {
+    fn params(&self) -> Network {
+        network_parameters(self.network)
+    }
 }
 
 /// What a request spends.
@@ -351,13 +358,16 @@ pub fn sign(
     let seed = SecretVec::new(seed.to_vec());
     prove_ownership(&seed, &account, &checked.claims)?;
     match checked.signing {
-        Signing::PqCoins(coins) => sign_pq_coins(&seed, request, &coins),
-        Signing::MoveIn(inputs) => move_in::sign(seed.expose_secret(), request, &inputs),
+        Signing::PqCoins(coins) => sign_pq_coins(&seed, account.params(), request, &coins),
+        Signing::MoveIn(inputs) => {
+            move_in::sign(seed.expose_secret(), account.params(), request, &inputs)
+        }
     }
 }
 
 fn sign_pq_coins(
     seed: &SecretVec<u8>,
+    params: Network,
     request: &PqTransparentRequest,
     coins: &[PqCoin],
 ) -> Result<PqTransparentResponse, PqError> {
@@ -369,7 +379,7 @@ fn sign_pq_coins(
             ctx: message.context.to_vec(),
         })
         .collect();
-    let signed: Vec<_> = signer(seed)?
+    let signed: Vec<_> = signer(seed, params)?
         .sign(&requests)
         .map_err(|_| PqError::Signing)?
         .into_iter()
@@ -406,7 +416,7 @@ fn admit(
     network: NetworkId,
     commitment: AccountCommitment,
 ) -> Result<(), PqError> {
-    if account.network != NetworkId::Testnet || network != NetworkId::Testnet {
+    if account.network != network {
         return Err(PqError::WrongNetwork);
     }
     if commitment != account.commitment {
@@ -415,16 +425,16 @@ fn admit(
     Ok(())
 }
 
-/// Testnet's NU8 activation, as upstream schedules it. The offline signer has no chain
-/// tip, so it proposes the earliest height of the signing era.
-fn nu8_target() -> Result<BlockHeight, PqError> {
-    TestNetwork
+/// The offline signer has no chain tip. Use the first height of the signing era
+/// on the selected network.
+fn nu8_target(params: Network) -> Result<BlockHeight, PqError> {
+    params
         .activation_height(NetworkUpgrade::Nu8)
         .ok_or(PqError::Unsupported)
 }
 
-fn signer(seed: &SecretVec<u8>) -> Result<SeedPqSigner<'_>, PqError> {
-    SeedPqSigner::new(seed, &TestNetwork, nu8_target()?).map_err(|_| PqError::Signing)
+fn signer(seed: &SecretVec<u8>, params: Network) -> Result<SeedPqSigner<'_>, PqError> {
+    SeedPqSigner::new(seed, &params, nu8_target(params)?).map_err(|_| PqError::Signing)
 }
 
 /// What upstream computed from the transaction's effects for one PQ input.
@@ -469,15 +479,16 @@ struct Checked {
 
 fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked, PqError> {
     admit(account, request.network(), request.account_commitment())?;
-    let preflight = preflight::pczt(request.pczt())?;
-    let target = nu8_target()?;
+    let params = account.params();
+    let preflight = preflight::pczt(request.pczt(), params.network_type().coin_type())?;
+    let target = nu8_target(params)?;
     // Upstream allows expiry 0, a transaction that never expires; a request must expire.
     // The parser refuses an expiry above the node's maximum or before NU8's activation
     // (`map_parse`), so neither bound is repeated here.
     if preflight.expiry_height == 0 {
         return Err(PqError::ExpiryOutOfRange);
     }
-    let mut pczt = Pczt::parse(request.pczt(), &TestNetwork, target).map_err(map_parse)?;
+    let mut pczt = Pczt::parse(request.pczt(), &params, target).map_err(map_parse)?;
     // One transaction has one encoding, so the parsed fields are all the bytes.
     if *Zeroizing::new(pczt.serialize()) != request.pczt() {
         return Err(PqError::Malformed);
@@ -514,6 +525,7 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
         fee,
         conventional_fee: conventional_fee(
             &pczt,
+            params,
             target,
             preflight.ironwood.as_ref().map_or(0, |notes| notes.len()),
         )?,
@@ -531,6 +543,7 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
 /// Applies the pinned NU8 fee rule to the same verified input and output shapes.
 fn conventional_fee(
     pczt: &Pczt,
+    params: Network,
     target: BlockHeight,
     ironwood_actions: usize,
 ) -> Result<u64, PqError> {
@@ -552,7 +565,7 @@ fn conventional_fee(
         .transparent()
         .inputs()
         .iter()
-        .map(|_| InputSize::STANDARD_P2PKH.for_legacy_spend_at(&TestNetwork, target));
+        .map(|_| InputSize::STANDARD_P2PKH.for_legacy_spend_at(&params, target));
     let outputs = pczt
         .transparent()
         .outputs()
@@ -564,7 +577,7 @@ fn conventional_fee(
         ));
     FeeRule::standard()
         .fee_required_with_pq(
-            &TestNetwork,
+            &params,
             target,
             legacy_sizes,
             pq_sizes,
@@ -712,12 +725,13 @@ fn commitment(public_key: &[u8]) -> Result<[u8; 32], PqError> {
 /// Accepts a key origin that names a key this account could derive.
 fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Result<Claim, PqError> {
     let policy = PqKeyPolicy::first_slice();
+    let network = account.params().network_type();
     let [coin_type, account_id, scope, index] = origin.path() else {
         return Err(PqError::KeyOrigin);
     };
     if *origin.seed_fingerprint() != account.seed_fingerprint
         || origin.zip_number() != ZIP_333
-        || *coin_type != testnet::COIN_TYPE
+        || *coin_type != network.coin_type()
         || *account_id != u32::from(AccountId::ZERO)
         || *scope != u32::from(PqKeyScope::External.code())
         || origin.scheme() != policy.scheme.code()
@@ -730,7 +744,7 @@ fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Resul
         .filter(|index| *index != PqKeyIndex::MAX)
         .ok_or(PqError::KeyOrigin)?;
     Ok(Claim {
-        key: keys::origin(index),
+        key: keys::origin(network, index),
         commitment,
     })
 }
@@ -768,16 +782,17 @@ fn outputs(
     account: &PqAccount,
     highest_spent: PqKeyIndex,
 ) -> Result<(Vec<PqReviewOutput>, Vec<Claim>), PqError> {
+    let network = account.params().network_type();
     let (mut reviewed, mut change) = (Vec::new(), Vec::new());
     for output in pczt.transparent().outputs() {
         let address = match TransparentAddress::from_script_pubkey(output.script_pubkey())
             .ok_or(PqError::Unsupported)?
         {
             TransparentAddress::PublicKeyHash(hash) => {
-                ZcashAddress::from_transparent_p2pkh(NetworkType::Test, hash)
+                ZcashAddress::from_transparent_p2pkh(network, hash)
             }
             TransparentAddress::ScriptHash(hash) => {
-                ZcashAddress::from_transparent_p2sh(NetworkType::Test, hash)
+                ZcashAddress::from_transparent_p2sh(network, hash)
             }
         }
         .encode();
@@ -828,7 +843,7 @@ fn outputs(
         reviewed.push(PqReviewOutput {
             kind: PqOutputKind::PqTransparent,
             address: pq_lookup::encode(
-                NetworkType::Test,
+                network,
                 PqReceiver::new(PqScheme::Bonsai, *paid.commitment()),
             ),
             value: paid.value().into_u64(),
@@ -950,7 +965,7 @@ mod upstream_vectors {
         let seed = SecretVec::new((0..32).collect());
         for (index, public_key, key_commitment) in VECTORS {
             let range = PqKeyIndex::new(index).unwrap()..PqKeyIndex::new(index + 1).unwrap();
-            let (_, keys) = signer(&seed)
+            let (_, keys) = signer(&seed, network_parameters(NetworkId::Testnet))
                 .unwrap()
                 .provision_keys(AccountId::ZERO, PqKeyPolicy::first_slice(), range)
                 .unwrap();

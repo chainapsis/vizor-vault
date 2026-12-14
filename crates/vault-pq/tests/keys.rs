@@ -5,7 +5,7 @@ use vault_pq::{PqAccount, PqError, account_keys, receive_address, review, sign};
 use vault_protocol::{
     NetworkId, RequestId, pq_keys::ACCOUNT_QR_PQ_KEYS, pq_transparent::PqTransparentRequest,
 };
-use vault_test_host::pq_wallet::{PqWallet, Receiver, Unsigned};
+use vault_test_host::pq_wallet::{Receiver, Unsigned};
 use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
 use zcash_protocol::consensus::NetworkType;
 
@@ -27,23 +27,25 @@ fn payment(unsigned: &Unsigned) -> PqTransparentRequest {
 
 #[test]
 fn a_coin_paid_to_an_account_qr_key_can_be_spent() {
-    let wallet = wallet();
-    let keys = account_keys(wallet.seed(), &account()).unwrap();
-    for (key_index, key) in (keys.start_index()..).zip(keys.public_keys()) {
-        let mut spend = wallet.payment().unwrap();
-        spend.inputs[0] = wallet.input(key_index).unwrap();
-        spend.inputs[0].exported_key = Some(*key);
-        let unsigned = wallet.build(&spend).unwrap();
-        let request = payment(&unsigned);
-        let approved = review(account(), &request).unwrap().hash();
-        let signed = sign(wallet.seed(), account(), &request, approved).unwrap();
-        let signature = &signed.signatures()[0];
-        assert_eq!(
-            unsigned
-                .complete(&[(signature.input_index(), signature.signature())])
-                .unwrap(),
-            wallet.sign_itself(&unsigned).unwrap()
-        );
+    for network in NETWORKS {
+        let (wallet, account) = selected(network);
+        let keys = account_keys(wallet.seed(), &account).unwrap();
+        for (key_index, key) in (keys.start_index()..).zip(keys.public_keys()) {
+            let mut spend = wallet.payment().unwrap();
+            spend.inputs[0] = wallet.input(key_index).unwrap();
+            spend.inputs[0].exported_key = Some(*key);
+            let unsigned = wallet.build(&spend).unwrap();
+            let request = envelope(&account, &unsigned);
+            let approved = review(account, &request).unwrap().hash();
+            let signed = sign(wallet.seed(), account, &request, approved).unwrap();
+            let signature = &signed.signatures()[0];
+            assert_eq!(
+                unsigned
+                    .complete(&[(signature.input_index(), signature.signature())])
+                    .unwrap(),
+                wallet.sign_itself(&unsigned).unwrap()
+            );
+        }
     }
 }
 
@@ -136,63 +138,65 @@ fn the_receive_address_matches_the_wallet_recovery_vector() {
 }
 
 #[test]
-fn the_receive_address_is_refused_on_mainnet_and_for_another_seed() {
-    let mainnet = PqAccount {
-        network: NetworkId::Mainnet,
-        ..account()
-    };
-    assert_eq!(
-        receive_address(wallet().seed(), &mainnet).unwrap_err(),
-        PqError::WrongNetwork
-    );
-    let other = PqWallet::public("other").unwrap();
-    assert_eq!(
-        receive_address(other.seed(), &account()).unwrap_err(),
-        PqError::KeyOrigin
-    );
+fn another_seed_cannot_export_keys_or_receive_addresses() {
+    let other = other_wallet();
+    for network in NETWORKS {
+        let (_, account) = selected(network);
+        assert_eq!(
+            receive_address(other.seed(), &account).unwrap_err(),
+            PqError::KeyOrigin
+        );
+        assert_eq!(
+            account_keys(other.seed(), &account).unwrap_err(),
+            PqError::KeyOrigin
+        );
+    }
 }
 
-/// An account QR carries keys 0 and 1.
+/// An account QR carries keys 0 and 1. The receive address commits to key 0.
 #[test]
-fn the_account_qr_keys_are_the_first_two_and_key_0_is_the_receive_address() {
-    let wallet = wallet();
-    let keys = account_keys(wallet.seed(), &account()).unwrap();
+fn the_account_qr_keys_and_receive_address_follow_the_selected_network() {
     assert_eq!(ACCOUNT_QR_PQ_KEYS, 2);
-    assert_eq!(keys.public_keys(), wallet.public_keys(0, 2).unwrap());
-    assert_eq!(
-        (keys.scheme(), keys.profile(), keys.start_index()),
-        (1, 0, 0)
-    );
-    // Key 0 is the key behind the receive address.
-    let script = [&[40], &keys.public_keys()[0][..], &[0xba]].concat();
-    let shown = pq_lookup::parse(
-        &receive_address(wallet.seed(), &account()).unwrap(),
-        NetworkType::Test,
-    )
-    .unwrap();
-    assert_eq!(
-        shown.commitment(),
-        blake2b_simd::Params::new()
-            .hash_length(32)
-            .personal(b"ZcashIP273Script")
-            .hash(&script)
-            .as_bytes()
-    );
-}
-
-#[test]
-fn the_account_qr_keys_are_refused_on_mainnet_and_for_another_seed() {
-    let mainnet = PqAccount {
-        network: NetworkId::Mainnet,
-        ..account()
-    };
-    assert_eq!(
-        account_keys(wallet().seed(), &mainnet).unwrap_err(),
-        PqError::WrongNetwork
-    );
-    let other = PqWallet::public("other").unwrap();
-    assert_eq!(
-        account_keys(other.seed(), &account()).unwrap_err(),
-        PqError::KeyOrigin
-    );
+    let [main, test] = [
+        (
+            NetworkId::Mainnet,
+            NetworkType::Main,
+            NetworkType::Test,
+            "tu1",
+        ),
+        (
+            NetworkId::Testnet,
+            NetworkType::Test,
+            NetworkType::Main,
+            "tutest1",
+        ),
+    ]
+    .map(|(network, expected, opposite, prefix)| {
+        let (wallet, account) = selected(network);
+        let keys = account_keys(wallet.seed(), &account).unwrap();
+        assert!(keys.public_keys() == wallet.public_keys(0, 2).unwrap());
+        assert_eq!(
+            (keys.scheme(), keys.profile(), keys.start_index()),
+            (1, 0, 0)
+        );
+        let address = receive_address(wallet.seed(), &account).unwrap();
+        assert!(address.starts_with(prefix));
+        assert!(pq_lookup::parse(&address, opposite).is_err());
+        let shown = pq_lookup::parse(&address, expected).unwrap();
+        assert_eq!(shown.scheme(), PqScheme::Bonsai);
+        assert!(shown.canonical() == address);
+        let script = [&[40], &keys.public_keys()[0][..], &[0xba]].concat();
+        assert!(
+            shown.commitment()
+                == blake2b_simd::Params::new()
+                    .hash_length(32)
+                    .personal(b"ZcashIP273Script")
+                    .hash(&script)
+                    .as_bytes()
+        );
+        keys
+    });
+    for (a, b) in main.public_keys().iter().zip(test.public_keys()) {
+        assert!(a != b);
+    }
 }
