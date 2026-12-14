@@ -1127,8 +1127,20 @@ struct StrictRoundMemberEnvelope {
 struct StrictRoundGeometry {
     canonical_bytes: usize,
     fragment_count: usize,
+    #[serde(deserialize_with = "required_nullable")]
     max_qr_side: Option<usize>,
+    #[serde(deserialize_with = "required_nullable")]
     qr_payload_bytes: Option<usize>,
+}
+
+// These keys belong to the closed producer schema even when their value is
+// null. Plain Option fields otherwise silently accept a missing key as None.
+fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
 }
 
 #[derive(Deserialize)]
@@ -1163,6 +1175,7 @@ struct StrictRoundEnvelope {
     round_count: usize,
     first_ordinal: u32,
     end_ordinal: u32,
+    #[serde(deserialize_with = "required_nullable")]
     expected_prefix_digest: Option<String>,
     projected_prefix_digest: String,
     final_round: bool,
