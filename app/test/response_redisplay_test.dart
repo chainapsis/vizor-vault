@@ -610,7 +610,21 @@ void main() {
         await tester.runAsync(_flush);
         await tester.pumpAndSettle();
 
-        expect(find.text(recovery.action), findsOneWidget);
+        if (recovery.opensVaultSettings) {
+          expect(
+            app.requests.message,
+            SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+          );
+          expect(
+            find.descendant(
+              of: vaultControl(VaultSemanticIds.settingsEntry),
+              matching: find.text(ScreenCopy.refusalOpenSettings),
+            ),
+            findsOneWidget,
+          );
+        } else {
+          expect(find.text(recovery.action), findsOneWidget);
+        }
         expect(app.requests.hasOwner, isTrue);
         final approvals = service.approvals.length;
         final reads = app.requests.protectedReadSerial;
@@ -625,7 +639,7 @@ void main() {
             findsNothing,
           );
           expect(vaultControl(VaultSemanticIds.actionRetry), findsNothing);
-          expect(find.text(ScreenCopy.detailsForSupport), findsOneWidget);
+          expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
         }
         final terminate = Completer<void>();
         addTearDown(() {

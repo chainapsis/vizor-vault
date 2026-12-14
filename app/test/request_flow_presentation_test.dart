@@ -490,7 +490,7 @@ void main() {
           expect(find.text('Keep'), findsNothing);
         } else if (scenario == 'migration-private-round-1-review' ||
             scenario == 'migration-private-round-2-review') {
-          expect(find.text('Review transfer'), findsOneWidget);
+          expect(find.text(ScreenCopy.reviewInternalMove), findsOneWidget);
           expect(
             tester
                 .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
