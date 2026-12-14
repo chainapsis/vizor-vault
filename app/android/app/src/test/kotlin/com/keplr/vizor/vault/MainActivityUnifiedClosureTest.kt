@@ -217,6 +217,8 @@ class MainActivityUnifiedClosureTest {
         f.scheduler.drain()
         assertNull(cleanup.error)
         assertEquals("absent", (cleanup.value as Map<*, *>)["status"])
+        val foreign = f.call("handleRoundCall", "cancelSigningScan", args + ("handle" to "fe".repeat(32)))
+        assertEquals("invalid_argument", foreign.error)
         assertEquals(1, f.sdk!!.approvals)
     }
 

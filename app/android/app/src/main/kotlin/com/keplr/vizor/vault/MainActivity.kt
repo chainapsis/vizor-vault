@@ -1264,7 +1264,13 @@ open class MainActivity : FlutterActivity() {
                     finishClosed { result.success(mapOf("version" to 1, "id" to id, "status" to "absent")) }
                 }
                 else if (exact("handle") && handle != null && CameraFramePolicy.isValidHandle(handle) &&
-                    !round && !capturedRound && nativeScope == null && !sharedSpends.hasOwner) {
+                    !round && !capturedRound && nativeScope == null && !sharedSpends.hasOwner &&
+                    !sharedSpends.hasCleanupFault && currentCapture?.let { record ->
+                        record.source.id == id && record.closedAndDrained && record.presentationReleased &&
+                            !record.hasCleanupFault && (record.selectedBinding?.handle ?: record.source.handle) == handle &&
+                            (record.source.admission.purpose == CameraPurpose.SHARED_SPEND ||
+                                record.selectedBinding?.transportBounds == SelectedScanTransportBounds.ROUND)
+                    } == true) {
                     result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
                 }
                 else if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle) ||
