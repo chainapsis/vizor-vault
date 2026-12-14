@@ -45,6 +45,9 @@ use crate::fixture::{
     SYNTHETIC_VAULT_SEED, effect_hash, signer_view_bytes, synthetic_nu6_3_target_height,
 };
 
+#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
+mod retained_response_facts;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Destination {
     Sapling,
@@ -63,16 +66,10 @@ pub const APP_CASES: &[(&str, &str)] = &[
 
 /// Packages each current public Sapling cycle alongside the frozen corpus.
 pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<Vec<Value>> {
-    let bytes = load_public_fixture(destination, "round-request.cbor")?;
-    let request = SigningRoundRequest::decode(&bytes)?;
-    let response = load_public_fixture(destination, "public-response.cbor")?;
+    let request = public_case_request(destination)?;
+    let bytes = request.encode()?;
     let original = load_public_fixture(destination, "original.pczt")?;
     let policy = public_fixture_policy(&original)?;
-    let verified = verify_public_case_response(destination, &response)?;
-    ensure!(
-        verified.signature_count == 2 && verified.child_count == 1,
-        "public Sapling signature inventory"
-    );
     let mut words = [0; 24];
     words[23] = 102;
     let export = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
@@ -85,6 +82,13 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     let prepared = prepare_request(&account, policy, request.clone(), product_limits())
         .map_err(debug_error)?;
     let review = prepared.review();
+    let response =
+        public_case_response(destination, &request, review.binding())?.encode_sensitive()?;
+    let verified = verify_public_case_response(destination, &response)?;
+    ensure!(
+        verified.signature_count == 2 && verified.child_count == 1,
+        "public Sapling signature inventory"
+    );
     let member = prepared
         .member_reviews()
         .next()
@@ -124,11 +128,9 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     let frames = (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment())
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let expected_frames = if destination == "external-ironwood" {
-        31
-    } else {
-        30
-    };
+    // A single local-ordinal member has 152 bytes of independent framing.
+    ensure!(bytes.len() == signer.len() + 152, "Sapling request framing");
+    let expected_frames = bytes.len().div_ceil(200);
     ensure!(
         frames.len() == expected_frames,
         "public Sapling request frame count"
@@ -160,7 +162,7 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
         ),
         ("case.json", serde_json::to_vec_pretty(&case_json)?),
         ("rounds/000-request.cbor", bytes),
-        ("rounds/000-response.cbor", response),
+        ("rounds/000-response.cbor", response.to_vec()),
         (
             "rounds/000-review.json",
             serde_json::to_vec_pretty(&review_json)?,
@@ -781,13 +783,44 @@ fn public_fixture_policy(original: &[u8]) -> Result<SpendPolicy> {
     Ok(SpendPolicy::provisional_exact(NetworkId::Testnet, branch))
 }
 
+fn public_case_request(destination: &str) -> Result<SigningRoundRequest> {
+    // Frozen public bytes are hash-checked before extracting transaction facts.
+    // No former request header is admitted by the product decoder.
+    Ok(crate::round_fixture::retained_public_request(
+        &load_public_fixture(destination, "round-request.cbor")?,
+    ))
+}
+
+fn public_case_response(
+    destination: &str,
+    request: &SigningRoundRequest,
+    binding: vault_core::signing_round_verification::SigningRoundReviewBinding,
+) -> Result<vault_protocol::signing_round::SigningRoundResponse> {
+    let bytes = load_public_fixture(destination, "public-response.cbor")?;
+    let facts = retained_response_facts::structural_response(&bytes, request);
+    let keys = facts
+        .sapling_proof_keys()
+        .iter()
+        .map(|key| vault_protocol::ScopedSaplingProofKey::from_bytes(key.scope(), key.key_bytes()))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    // Retained signatures authenticate unchanged transaction effects. Only the
+    // current verifier supplies approval authority; the old review is discarded.
+    Ok(
+        vault_protocol::signing_round::SigningRoundResponse::new_with_sapling_proof_keys(
+            request,
+            vault_protocol::ReviewHash::new(*binding.as_bytes()),
+            facts.children().to_vec(),
+            keys,
+        )?,
+    )
+}
+
 pub fn verify_public_case_response(
     destination: &str,
     canonical_response: &[u8],
 ) -> Result<crate::signing_round_verification_fixture::CapturedSigningRoundVerification> {
     let original = load_public_fixture(destination, "original.pczt")?;
-    let request =
-        SigningRoundRequest::decode(&load_public_fixture(destination, "round-request.cbor")?)?;
+    let request = public_case_request(destination)?;
     ensure!(
         request.network() == NetworkId::Testnet && request.children().len() == 1,
         "public fixture round"
@@ -1444,16 +1477,13 @@ mod tests {
             Pczt::parse(&std::fs::read(root.join("orchard/original.pczt")).unwrap()).unwrap();
         assert_eq!(*original.orchard().value_sum(), (1_980_000, true));
         let bytes = std::fs::read(root.join("orchard/public-response.cbor")).unwrap();
-        let response = vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).unwrap();
+        let request = public_case_request("orchard").unwrap();
+        let response = retained_response_facts::structural_response(&bytes, &request);
         assert_eq!(response.children()[0].signatures().len(), 4);
         assert_eq!(response.sapling_proof_keys().len(), 2);
-        assert_eq!(response.encode_sensitive().unwrap().as_slice(), bytes);
+        assert!(vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).is_err());
         // Pin the historical request's exact policy refusal independently of
         // the response helper, rather than accepting any unrelated error.
-        let request = SigningRoundRequest::decode(
-            &std::fs::read(root.join("orchard/round-request.cbor")).unwrap(),
-        )
-        .unwrap();
         let mut words = [0; 24];
         words[23] = 102;
         let export = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
@@ -1484,11 +1514,29 @@ mod tests {
 
     #[test]
     fn pinned_public_vectors_bind_the_original_and_refuse_changed_signatures() {
-        for destination in ["sapling", "ironwood"] {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../fixtures/sapling-self-only")
-                .join(destination);
-            let bytes = std::fs::read(root.join("public-response.cbor")).unwrap();
+        for destination in ["sapling", "ironwood", "external-ironwood"] {
+            let request = public_case_request(destination).unwrap();
+            let original = load_public_fixture(destination, "original.pczt").unwrap();
+            let mut words = [0; 24];
+            words[23] = 102;
+            let export = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+                .unwrap()
+                .complete_restore()
+                .unwrap()
+                .account_export()
+                .unwrap();
+            let account = SigningAccountContext::from_account_export(&export).unwrap();
+            let prepared = prepare_request(
+                &account,
+                public_fixture_policy(&original).unwrap(),
+                request.clone(),
+                product_limits(),
+            )
+            .unwrap();
+            let bytes = public_case_response(destination, &request, prepared.review().binding())
+                .unwrap()
+                .encode_sensitive()
+                .unwrap();
             let receipt = verify_public_case_response(destination, &bytes).unwrap();
             assert_eq!(receipt.child_count, 1);
             assert!(receipt.signature_count >= 2);
@@ -1496,10 +1544,6 @@ mod tests {
                 vault_protocol::signing_round::SigningRoundResponse::decode(&bytes).unwrap();
             // A signature mutation is encoded through the public constructor;
             // all headers and the complete scoped-key list remain unchanged.
-            let request = SigningRoundRequest::decode(
-                &std::fs::read(root.join("round-request.cbor")).unwrap(),
-            )
-            .unwrap();
             let mut signatures = response.children()[0].signatures().to_vec();
             signatures[0].signature[0] ^= 1;
             let keys = response
@@ -1522,11 +1566,22 @@ mod tests {
                 verify_public_case_response(destination, &response.encode_sensitive().unwrap())
                     .is_err()
             );
-            assert_no_sapling_pgk(
-                &Pczt::parse(&std::fs::read(root.join("sanitized-checkpoint.pczt")).unwrap())
+            assert!(
+                verify_public_case_response(
+                    destination,
+                    &load_public_fixture(destination, "public-response.cbor").unwrap()
+                )
+                .is_err()
+            );
+            if destination != "external-ironwood" {
+                assert_no_sapling_pgk(
+                    &Pczt::parse(
+                        &load_public_fixture(destination, "sanitized-checkpoint.pczt").unwrap(),
+                    )
                     .unwrap(),
-            )
-            .unwrap();
+                )
+                .unwrap();
+            }
         }
     }
 

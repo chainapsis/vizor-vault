@@ -12,7 +12,8 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [35])
 class OrdinarySendAdapterContractTest {
     private fun runCase(id: String, accepted: Boolean,
-        packetMutation: ((ByteArray) -> ByteArray)? = null, expectedFailure: VaultFailureCode? = null) {
+        packetMutation: ((ByteArray) -> ByteArray)? = null, expectedFailure: VaultFailureCode? = null,
+        producerTest: String? = null) {
         val bytes = javaClass.getResourceAsStream("/ordinary-send-review.json")!!.use { it.readBytes() }
         val corpus = JSONObject(bytes.toString(Charsets.UTF_8))
         assertTrue(corpus.getBoolean("public_fixture"))
@@ -25,6 +26,8 @@ class OrdinarySendAdapterContractTest {
         val bindingHex = corpus.getJSONObject("binding_proof").getString("review_binding")
         val binding = bindingHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val native = RoundNativeFake()
+        // Model the named Rust precommit refusal, not a second native semantic validator.
+        if (producerTest != null) native.hiddenStatus = 8
         binding.copyInto(native.binding)
         val body = selected.getJSONObject("review").toString().toByteArray()
         val status = selected.getInt("status")
@@ -55,22 +58,28 @@ class OrdinarySendAdapterContractTest {
         } else {
             val expected = expectedFailure ?: VaultFailureCode.NATIVE
             assertEquals(id, expected, (completed.exceptionOrNull() as VaultFailure).code)
-            assertEquals(id, if (id == "status_33" && expectedFailure == null) 33L else null,
+            assertEquals(id, if (producerTest != null) 8L else if (id == "status_33" && expectedFailure == null) 33L else null,
                 (completed.exceptionOrNull() as VaultFailure).nativeStatus)
             assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
         }
         assertEquals(0, protected.reads)
-        assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
-        assertEquals(if (accepted) 0 else 1, native.cancellations)
+        if (producerTest == null) assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
+        else {
+            assertNull(producerTest, native.returnedReviewPacket)
+            assertEquals(producerTest, 0, native.commits + native.aborts)
+        }
+        assertEquals(if (accepted) 0 else 1, native.cancellations + native.aborts)
         assertEquals(if (accepted) 1 else 0, native.conceals)
         assertFalse(adapter.hasOwner)
         assertFalse(adapter.hasCleanupFault)
     }
     @Test fun capturedOrdinarySendPasses() = runCase("valid", true)
-    @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false)
+    @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false,
+        producerTest = "producer_row_05_payment_schema_booleans")
     @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
     @Test fun missingOwnershipClaimIsForwardedForDartToReject() = runCase("missing_ownership_claim", true)
-    @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false)
+    @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false,
+        producerTest = "producer_row_09_payment_fee_warning")
     @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
     @Test fun status33KeepsItsRefusalAndNeverPublishesReview() = runCase("status_33", false)
     @Test fun refusalWithNonzeroBindingIsMalformed() = runCase("status_33", false,
