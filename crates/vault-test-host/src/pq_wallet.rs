@@ -30,6 +30,7 @@ use transparent::{
     pq::{ParameterSet, single_key},
     sighash::SIGHASH_ALL,
 };
+use vault_protocol::NetworkId;
 use zcash_primitives::transaction::{
     Authorized, Transaction, TransactionData, TxVersion,
     builder::{BuildConfig, Builder, BundlePadding, PcztParts},
@@ -39,7 +40,8 @@ use zcash_primitives::transaction::{
 };
 use zcash_protocol::{
     consensus::{
-        BlockHeight, BranchId, MainNetwork, NetworkType, NetworkUpgrade, Parameters, TestNetwork,
+        BlockHeight, BranchId, MainNetwork, NetworkConstants, NetworkType, NetworkUpgrade,
+        Parameters, TestNetwork,
     },
     memo::MemoBytes,
     value::Zatoshis,
@@ -55,7 +57,6 @@ pub const SEND_VALUE: u64 = 500_000;
 pub const NOTE_RHO: [u8; 32] = [2; 32];
 const FUNDS: u64 = 40_000_000;
 const HARDENED: u32 = 1 << 31;
-const TESTNET_COIN_TYPE: u32 = 1;
 
 /// A wallet schedule, independent of the signer's own parameters.
 #[derive(Clone, Copy, Debug)]
@@ -182,7 +183,6 @@ pub struct Output {
 
 #[derive(Clone, Debug)]
 pub struct Payment {
-    pub mainnet: bool,
     pub inputs: Vec<Input>,
     pub coins: Vec<Coin>,
     pub outputs: Vec<Output>,
@@ -209,14 +209,25 @@ pub struct Unsigned {
 }
 
 pub struct PqWallet {
+    network: NetworkType,
     seed: SecretVec<u8>,
 }
 
 impl PqWallet {
     /// The public entropy-zero BIP-39 vector. It holds no funds.
     pub fn public(passphrase: &str) -> Result<Self> {
+        Self::public_on(NetworkId::Testnet, passphrase)
+    }
+
+    /// All keys and transaction construction use the same network.
+    pub fn public_on(network: NetworkId, passphrase: &str) -> Result<Self> {
+        let network = match network {
+            NetworkId::Mainnet => NetworkType::Main,
+            NetworkId::Testnet => NetworkType::Test,
+        };
         let mnemonic = bip39::Mnemonic::from_entropy(&[0; 32]).map_err(|e| anyhow!("{e}"))?;
         Ok(Self {
+            network,
             seed: SecretVec::new(mnemonic.to_seed_normalized(passphrase).to_vec()),
         })
     }
@@ -225,7 +236,7 @@ impl PqWallet {
         self.seed.expose_secret()
     }
 
-    /// The origin of a Testnet key of this wallet: ZIP 333, account 0, external.
+    /// The origin of a key of this wallet: ZIP 333, account 0, external.
     pub fn origin(&self, key_index: u32) -> Result<Origin> {
         let policy = PqKeyPolicy::first_slice();
         Ok(Origin {
@@ -233,7 +244,7 @@ impl PqWallet {
             seed_fingerprint: SeedFingerprint::from_seed(self.seed())
                 .context("seed length")?
                 .to_bytes(),
-            coin_type: 1,
+            coin_type: self.network.coin_type(),
             account: 0,
             zip_number: 333,
             branch: PqKeyScope::External.code().into(),
@@ -243,14 +254,9 @@ impl PqWallet {
         })
     }
 
-    /// Upstream derives no Mainnet key yet, so a Mainnet payment uses Testnet ones.
     fn signer(&self) -> Result<SeedPqSigner<'_>> {
-        SeedPqSigner::new(
-            &self.seed,
-            &Schedule(NetworkType::Test),
-            TARGET_HEIGHT.into(),
-        )
-        .map_err(|e| anyhow!("{e}"))
+        SeedPqSigner::new(&self.seed, &Schedule(self.network), TARGET_HEIGHT.into())
+            .map_err(|e| anyhow!("{e}"))
     }
 
     fn public_key(&self, key_index: u32) -> Result<[u8; 40]> {
@@ -266,7 +272,7 @@ impl PqWallet {
             .public_key)
     }
 
-    /// What upstream's own signer derives for a range of Testnet keys.
+    /// What upstream's own signer derives for a range of keys.
     pub fn public_keys(&self, start: u32, count: u32) -> Result<Vec<[u8; 40]>> {
         (start..start + count)
             .map(|index| self.public_key(index))
@@ -280,7 +286,7 @@ impl PqWallet {
         }
     }
 
-    /// What a Testnet output to this wallet's key commits to.
+    /// What an output to this wallet's key commits to.
     pub fn commitment(&self, key_index: u32) -> Result<[u8; 32]> {
         key_commitment(&self.public_key(key_index)?)
     }
@@ -313,40 +319,47 @@ impl PqWallet {
         ))
     }
 
-    /// The Testnet account public key, as viewing data holds it.
+    /// The account public key, as viewing data holds it.
     pub fn account_public_key(&self) -> Result<[u8; 65]> {
-        self.transparent_account(NetworkType::Test)?
+        self.transparent_account(self.network)?
             .to_account_pubkey()
             .serialize()
             .try_into()
             .map_err(|_| anyhow!("account public key"))
     }
 
-    /// The wallet's own Testnet address at a scope and child.
+    /// The wallet's own address at a scope and child.
     pub fn own_address(&self, scope: u32, child: u32) -> Result<Receiver> {
-        match self.transparent_address(NetworkType::Test, (scope, child))? {
+        match self.transparent_address(self.network, (scope, child))? {
             TransparentAddress::PublicKeyHash(hash) => Ok(Receiver::PublicKeyHash(hash)),
             TransparentAddress::ScriptHash(_) => Err(anyhow!("script address")),
         }
     }
 
-    /// Where the wallet's own Testnet key at a scope and child comes from.
+    /// Where the wallet's own key at a scope and child comes from.
     pub fn derivation(&self, scope: u32, child: u32) -> Result<Derivation> {
-        let key = self.transparent_key(NetworkType::Test, (scope, child))?;
+        let key = self.transparent_key(self.network, (scope, child))?;
         Ok(Derivation {
             public_key: key.public_key().serialize(),
             seed_fingerprint: self.origin(0)?.seed_fingerprint,
-            path: vec![44 | HARDENED, 1 | HARDENED, HARDENED, scope, child],
+            path: vec![
+                44 | HARDENED,
+                self.network.coin_type() | HARDENED,
+                HARDENED,
+                scope,
+                child,
+            ],
         })
     }
 
     fn orchard(&self) -> Result<FullViewingKey> {
-        let key = SpendingKey::from_zip32_seed(self.seed(), TESTNET_COIN_TYPE, AccountId::ZERO)
-            .map_err(|e| anyhow!("{e:?}"))?;
+        let key =
+            SpendingKey::from_zip32_seed(self.seed(), self.network.coin_type(), AccountId::ZERO)
+                .map_err(|e| anyhow!("{e:?}"))?;
         Ok(FullViewingKey::from(&key))
     }
 
-    /// The Testnet account's Orchard viewing key, as viewing data holds it.
+    /// The account's Orchard viewing key, as viewing data holds it.
     pub fn orchard_viewing_key(&self) -> Result<[u8; 96]> {
         Ok(self.orchard()?.to_bytes())
     }
@@ -392,7 +405,6 @@ impl PqWallet {
     /// the first post-quantum key.
     pub fn move_in(&self, coins: u32) -> Result<Payment> {
         Ok(Payment {
-            mainnet: false,
             inputs: vec![],
             coins: (0..coins)
                 .map(|child| self.coin(0, child))
@@ -424,7 +436,6 @@ impl PqWallet {
     /// the spent key.
     pub fn payment(&self) -> Result<Payment> {
         Ok(Payment {
-            mainnet: false,
             inputs: vec![self.input(0)?],
             coins: vec![],
             outputs: vec![
@@ -493,11 +504,7 @@ impl PqWallet {
     where
         FR::Error: std::fmt::Debug,
     {
-        let network = if payment.mainnet {
-            NetworkType::Main
-        } else {
-            NetworkType::Test
-        };
+        let network = self.network;
         let coins = payment
             .coins
             .iter()
@@ -634,19 +641,11 @@ impl PqWallet {
                     .map_err(|e| anyhow!("{e:?}"))?;
             }
         }
-        // A Mainnet payment's origins name Mainnet's coin type, as its global does.
-        let on_network = |origin: Origin| match (payment.mainnet, origin.coin_type) {
-            (true, 1) => Origin {
-                coin_type: 133,
-                ..origin
-            },
-            _ => origin,
-        };
         if let Some(section) = parts.pq_transparent.as_mut() {
             for (built, input) in section.inputs_mut().iter_mut().zip(&payment.inputs) {
                 if let Some(origin) = input.origin {
                     built
-                        .set_key_origin(&self.input_key(input)?, on_network(origin).into())
+                        .set_key_origin(&self.input_key(input)?, origin.into())
                         .map_err(|e| anyhow!("{e:?}"))?;
                 }
             }
@@ -657,7 +656,7 @@ impl PqWallet {
             for (built, output) in section.outputs_mut().iter_mut().zip(paid) {
                 if let Some(origin) = output.origin {
                     built
-                        .set_key_origin(&origin.public_key, on_network(origin).into())
+                        .set_key_origin(&origin.public_key, origin.into())
                         .map_err(|e| anyhow!("{e:?}"))?;
                 }
             }
@@ -684,6 +683,7 @@ impl PqWallet {
     /// What upstream's own signer makes of the ordinary coins: its signatures, and
     /// the transaction it accepts them in.
     pub fn sign_coins_itself(&self, unsigned: &Unsigned) -> Result<(Vec<[u8; 64]>, Vec<u8>)> {
+        ensure!(unsigned.network == self.network, "wrong wallet network");
         let keys = unsigned
             .coin_keys
             .iter()
@@ -756,6 +756,7 @@ impl PqWallet {
 
     /// Signs with this wallet's own seed, without any signer.
     pub fn sign_itself(&self, unsigned: &Unsigned) -> Result<Vec<u8>> {
+        ensure!(unsigned.network == self.network, "wrong wallet network");
         let mut signer = self.signer()?;
         let keys = unsigned.parse()?;
         let indices: Vec<_> = keys

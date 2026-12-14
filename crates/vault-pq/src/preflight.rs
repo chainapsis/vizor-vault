@@ -29,7 +29,6 @@ const BIP44_PATH_STEPS: u64 = 5;
 const MAX_USER_ADDRESS_BYTES: usize = 64;
 // A one-byte push, a 40-byte Bonsai key and OP_CHECKPQSIG.
 const SINGLE_KEY_BODY_BYTES: usize = 42;
-const TESTNET_COIN_TYPE: u64 = 1;
 // ZIP 374. Version 4 was the format before it.
 const PCZT_VERSION: u32 = 3;
 // Bound even other participants' derivation paths before walking their elements.
@@ -50,7 +49,7 @@ pub(crate) struct Preflight<'a> {
     pub(crate) ironwood: Option<[SealedNote<'a>; ACTIONS]>,
 }
 
-pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight<'_>, PqError> {
+pub(crate) fn pczt(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqError> {
     let mut r = Reader { bytes };
     if r.take(4)? != b"PCZT" {
         return Err(PqError::Malformed);
@@ -71,7 +70,7 @@ pub(crate) fn pczt(bytes: &[u8]) -> Result<Preflight<'_>, PqError> {
     if r.varint()? != 0 {
         return Err(PqError::Unsupported); // zip233_amount
     }
-    if r.varint()? != TESTNET_COIN_TYPE {
+    if r.varint()? != u64::from(coin_type) {
         return Err(PqError::WrongNetwork);
     }
     // Nothing may change the reviewed inputs or outputs.
@@ -408,6 +407,10 @@ mod tests {
     const HUGE: [u8; 5] = [0xff, 0xff, 0xff, 0xff, 0x0f];
     const HEADER: &[u8] = b"PCZT\x03\0\0\0";
 
+    fn pczt(bytes: &[u8]) -> Result<Preflight<'_>, PqError> {
+        super::pczt(bytes, zcash_protocol::constants::testnet::COIN_TYPE)
+    }
+
     fn bytes_of(fields: &[(&str, Vec<u8>)]) -> Vec<u8> {
         fields.iter().flat_map(|(_, bytes)| bytes.clone()).collect()
     }
@@ -504,6 +507,16 @@ mod tests {
 
     fn expiry(bytes: &[u8]) -> Result<u64, PqError> {
         pczt(bytes).map(|preflight| preflight.expiry_height)
+    }
+
+    #[test]
+    fn the_global_coin_type_is_checked_before_reading_bundles() {
+        let main = with(global(), "coin type", &[0x85, 0x01]);
+        for (fields, expected, other) in [(main, 133, 1), (global(), 1, 133)] {
+            let bytes = [HEADER, &bytes_of(&fields)].concat();
+            assert_eq!(super::pczt(&bytes, other), Err(PqError::WrongNetwork));
+            assert_eq!(super::pczt(&bytes, expected), Err(PqError::Malformed));
+        }
     }
 
     #[test]

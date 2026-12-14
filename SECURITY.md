@@ -105,8 +105,7 @@ a crafted signing request or by getting around Vault's own authentication.
 
 ## Quantum-Safe signing and receive
 
-Quantum-Safe signing is available by default on Testnet. Mainnet support is
-deferred to step 3. Enabling Testnet already requires fresh authorization,
+Quantum-Safe signing is available by default on Mainnet and Testnet. Enabling Testnet already requires fresh authorization,
 and Vault verifies each request independently, so there is no separate
 Quantum-Safe toggle. Every signature still requires transaction and ownership
 verification, review and approval, the selected vault's credential and any
@@ -115,7 +114,7 @@ the separate [one-time address safeguards](docs/SECURITY.md#experimental-one-tim
 remain in force.
 
 Vault precomputes the receive address for key 0 when it prepares the
-selected Testnet account for viewing. Like ordinary receive, showing this
+selected account for viewing. Like ordinary receive, showing this
 address needs no additional authorization during an open, active
 [viewing session](docs/SECURITY.md#one-custody-record-and-derived-networks).
 The user must tap the Quantum-Safe seal. Displaying the address requires

@@ -3365,6 +3365,10 @@ mod tests {
 
     /// A selected wallet opened and switched to Testnet through the production commands.
     fn open_quantum_safe_wallet() -> (Vec<u8>, Reply) {
+        open_account_wallet(NetworkId::Testnet)
+    }
+
+    fn open_account_wallet(network: NetworkId) -> (Vec<u8>, Reply) {
         assert_eq!(call(6, [&[]; 8]).code, OK);
         let root = call(0, [&[]; 8]).extra.to_vec();
         let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
@@ -3376,6 +3380,10 @@ mod tests {
             unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
             VaultNativeStatus::Ok
         );
+        if network == NetworkId::Mainnet {
+            assert_eq!(crate::selected_network(), network);
+            return (root, current);
+        }
         let switch = crate::viewing_api::network::begin_with_verified_fixture(
             NetworkId::Testnet as u32,
             &[1; 32],
@@ -3432,8 +3440,104 @@ mod tests {
         if result.status == VaultNativeStatus::Ok {
             // SAFETY: The library returned this buffer, and it is freed once.
             unsafe { crate::vault_mobile_free(result.response) };
+        } else {
+            assert!(result.response.data.is_null() && result.response.len == 0);
         }
         result.status
+    }
+
+    fn verified_plain_account(root: &[u8], current: &mut Reply) -> Zeroizing<Vec<u8>> {
+        let reads = selection::reopen_attempts_on_this_thread();
+        let intent = [0x61; 32];
+        // SAFETY: This fixed test intent is readable for the entire call.
+        let begun = unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        // Operation 8 verifies the exact kind-1 lease without a command-5 read.
+        let prepared = reveal_prepared(root, current, b"012345", &begun.lease.bytes);
+        let ack = reveal_ack(&prepared);
+        assert_eq!(ack.code, OK);
+        assert!(ack.token.iter().all(|b| *b == 0) && ack.extra.is_empty());
+        assert!(gate().unwrap().read.is_none());
+        *current = prepared;
+        let result = crate::vault_custody_export_finish(begun.lease.clone());
+        assert_eq!(
+            result.status,
+            VaultNativeStatus::Ok,
+            "verified plain export"
+        );
+        let plain = copied_native(result);
+        let replay = crate::vault_custody_export_finish(begun.lease);
+        assert_eq!(replay.status, VaultNativeStatus::InvalidLease);
+        assert!(replay.response.data.is_null() && replay.response.len == 0);
+        assert_eq!(selection::reopen_attempts_on_this_thread(), reads);
+        plain
+    }
+
+    #[test]
+    fn plain_verification_and_keyed_reads_are_separate_for_each_selected_account() {
+        use vault_protocol::pq_keys::AccountPqKeys;
+        use vault_test_host::pq_wallet::PqWallet;
+
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let _serial = crate::global_c_abi_test_guard();
+            let (root, mut current) = open_account_wallet(network);
+            assert_eq!(crate::selected_network(), network);
+            let record = material();
+            for word in ["", "public extra word"] {
+                if !word.is_empty() {
+                    open_hidden_account(&record[..], word);
+                }
+                let selected = crate::viewing_api::snapshot().unwrap();
+                let plain = verified_plain_account(&root, &mut current);
+                let Message::AccountExport(account) =
+                    Message::decode_for_ur_type("vv-account", &plain).unwrap()
+                else {
+                    panic!("expected account export")
+                };
+                assert_eq!(account.network, network);
+                assert!(account == selected.identity.account_export().unwrap());
+                assert!(account.pq_keys.is_none() && account.display_name.is_some());
+                let rendered = crate::display::account_bytes_display(&plain).unwrap();
+                let plain_display: serde_json::Value = serde_json::from_slice(&rendered).unwrap();
+                assert!(plain_display.get("quantumStorage").is_none());
+                let ungranted = reveal_account_qr(&record[..]);
+
+                let before = selection::reopen_attempts_on_this_thread();
+                let (payload, _) = account_qr_read(&root, &mut current);
+                assert_eq!(selection::reopen_attempts_on_this_thread(), before + 1);
+                assert!(payload.as_slice() == &record[..]);
+                // SAFETY: The one-use read's owned record stays live through this call.
+                let result =
+                    unsafe { crate::vault_custody_pq_account_qr(payload.as_ptr(), payload.len()) };
+                assert_eq!(result.status, VaultNativeStatus::Ok, "purpose 6 account QR");
+                let actual = copied_native(result);
+                assert_eq!(ungranted, VaultNativeStatus::BindingMismatch);
+                assert_eq!(
+                    reveal_account_qr(&payload),
+                    VaultNativeStatus::BindingMismatch
+                );
+                assert_eq!(selection::reopen_attempts_on_this_thread(), before + 1);
+
+                // Build the expected map from the exact plain export, including
+                // its native name, and the host's two independently derived keys.
+                let keys = PqWallet::public_on(network, word)
+                    .unwrap()
+                    .public_keys(0, 2)
+                    .unwrap();
+                let keyed = Message::AccountExport(
+                    account.with_pq_keys(Some(AccountPqKeys::new(keys).unwrap())),
+                );
+                let canonical = keyed.encode_sensitive().unwrap();
+                let expected = crate::display::account_bytes_display(&canonical).unwrap();
+                assert!(actual.as_slice() == expected.as_slice());
+                let shown: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+                assert!(shown["quantumStorage"] == true);
+                assert_eq!(shown["frames"].as_array().unwrap().len(), 2);
+                assert_eq!(shown["coarserFrames"][0].as_array().unwrap().len(), 4);
+                assert_eq!(shown["coarserFrames"][1].as_array().unwrap().len(), 8);
+            }
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+        }
     }
 
     #[test]
@@ -3578,16 +3682,11 @@ mod tests {
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 
-    #[test]
-    fn a_hidden_close_during_the_read_leaves_no_quantum_safe_reveal() {
-        let _serial = crate::global_c_abi_test_guard();
-        let (root, mut current) = open_quantum_safe_wallet();
-        let record = material();
+    fn open_hidden_account(record: &[u8], word: &str) {
         let begun = crate::vault_passphrase_context_begin();
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         // SAFETY: The public extra word and record remain readable for each call.
         unsafe {
-            let word = "public extra word";
             assert_eq!(
                 crate::vault_passphrase_context_submit(
                     begun.context.clone(),
@@ -3611,6 +3710,13 @@ mod tests {
             crate::vault_passphrase_context_commit(begun.context),
             VaultNativeStatus::Ok
         );
+    }
+
+    #[test]
+    fn a_hidden_close_during_the_read_leaves_no_quantum_safe_reveal() {
+        let _serial = crate::global_c_abi_test_guard();
+        let (root, mut current) = open_quantum_safe_wallet();
+        open_hidden_account(&material()[..], "public extra word");
         // The hidden vault closes after the read's last currentness check and before
         // the read leaves its grant. The record is the same for the base vault, so
         // only the read's own action can tell that the base session never read it.

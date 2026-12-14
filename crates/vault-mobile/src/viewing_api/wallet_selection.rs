@@ -1015,6 +1015,18 @@ pub(crate) fn read_selected_authorized(
     read_selected_scoped(document, action.read_scope.clone(), Some(action))
 }
 
+// The native selected-document boundary only. Synchronous tests compare
+// deltas on their own thread, including attempts that fail to reopen.
+#[cfg(test)]
+thread_local! {
+    static REOPEN_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reopen_attempts_on_this_thread() -> usize {
+    REOPEN_ATTEMPTS.get()
+}
+
 fn read_selected_scoped(
     document: &VaultDocument,
     scope: ReadScope,
@@ -1039,6 +1051,8 @@ fn read_selected_scoped(
         activation: network::activation_epoch(),
         credential_method: selected.credential_method(),
     };
+    #[cfg(test)]
+    REOPEN_ATTEMPTS.set(REOPEN_ATTEMPTS.get() + 1);
     let plaintext = document.reopen(selected)?;
     let marker = Arc::new(());
     owner.wallet_worker = Arc::downgrade(&marker);
@@ -1291,7 +1305,9 @@ mod tests {
             VaultNativeStatus::Ok
         );
         let stale = begin_action().unwrap();
+        let before = reopen_attempts_on_this_thread();
         let read = read_selected(&doc).unwrap();
+        assert_eq!(reopen_attempts_on_this_thread(), before + 1);
         assert_eq!(lock(), VaultNativeStatus::Pending);
         assert!(!read.is_current());
         assert!(read.with_material(|_| ()).is_err());

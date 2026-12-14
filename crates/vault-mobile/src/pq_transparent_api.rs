@@ -22,7 +22,7 @@ use std::{
     time::Instant,
 };
 use vault_protocol::{
-    ActionSignature, Message, NetworkId, PoolId, ReviewHash,
+    ActionSignature, Message, PoolId, ReviewHash,
     pq_transparent::{
         PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest, PqTransparentResponse,
     },
@@ -199,15 +199,12 @@ fn check_reveal_grant(
 /// for the account QR. The record must come from an unused
 /// protected read made for this reveal in this session. The entry point takes that
 /// read's grant before argument checks, so a refused call uses it up too. Check it
-/// after the network and selection checks.
+/// against the current wallet action and selection before deriving any keys.
 fn authorized_read(
     payload: &[u8],
     purpose: u8,
     grant: Option<RevealGrant>,
 ) -> Result<(viewing_api::SelectedAuthorizationClaim, VaultMaterial), VaultNativeStatus> {
-    // Mainnet selected is no custody signal, unlike a record bound to another
-    // network, so it is reported as unavailable.
-    require_testnet(selected_network()).map_err(|_| VaultNativeStatus::Unavailable)?;
     let authorization = {
         let viewing = viewing_api::healthy_lock()?;
         let authorization =
@@ -263,8 +260,8 @@ fn account_qr(
         .map_err(|_| VaultNativeStatus::ResponseLimit)
 }
 
-/// Returns the account QR of the selected vault with its Quantum storage keys:
-/// the account QR display, whose QR also carries Testnet post-quantum keys 0 and 1.
+/// Returns the selected vault's account QR with Quantum storage keys 0 and 1
+/// for the selected network.
 /// The caller passes the protected record from a fresh read with purpose 6.
 /// Nothing is stored.
 ///
@@ -297,13 +294,11 @@ pub unsafe extern "C" fn vault_custody_pq_account_qr(
     .unwrap_or_else(VaultNativeFinishResult::failure)
 }
 
-/// Refuses a scanned request by its header, before its body is collected.
-pub(crate) fn admit_scan() -> Result<(), VaultNativeStatus> {
-    require_testnet(selected_network())
-}
-
-fn require_testnet(network: NetworkId) -> Result<(), VaultNativeStatus> {
-    if network != NetworkId::Testnet {
+/// The store binds the request to this identity at both review and finish.
+fn require_selected_network(
+    identity: &VaultProcessViewingIdentity,
+) -> Result<(), VaultNativeStatus> {
+    if identity.signing_account().account_context().network() != selected_network() {
         return Err(VaultNativeStatus::NetworkMismatch);
     }
     Ok(())
@@ -320,7 +315,7 @@ impl PqPrepared {
         identity: &VaultProcessViewingIdentity,
         request: PqTransparentRequest,
     ) -> Result<(Self, Claim), VaultNativeStatus> {
-        require_testnet(selected_network())?;
+        require_selected_network(identity)?;
         let operation = identity
             .prepare_pq_transparent(request)
             .map_err(map_review)?;
@@ -395,7 +390,7 @@ impl PqApproved {
         passphrase: Option<&NativePassphrase>,
         identity: &VaultProcessViewingIdentity,
     ) -> Result<PqSigned, VaultNativeStatus> {
-        require_testnet(selected_network())?;
+        require_selected_network(identity)?;
         let review = self.operation.review_hash();
         let response = material
             .finish_pq_transparent_authorized(self.operation, lease, passphrase, identity)

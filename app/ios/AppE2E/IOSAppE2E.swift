@@ -3109,6 +3109,8 @@ enum IOSAppE2E {
     }
 
     private static func projectReview(_ review: [String: Any]) -> [String: Any] {
+      // This Testnet oracle uses the wire ID only at the root. Members keep their labels.
+      precondition(review["network"] as? String == IOSVaultNetwork.testnet.label)
       let geometry = review["projected_response_geometry"] as! [String: Any]
       let content = review["content"] as! [String: Any]
       let pools = (content["pools"] as! [[String: Any]]).map { pool in [
@@ -3136,7 +3138,7 @@ enum IOSAppE2E {
       return [
         "schema": "seal.signing-round-review-oracle.v1", "profile": review["profile"]!,
         "purpose": review["purpose"]!, "operationId": review["operation_id"]!,
-        "requestDigest": review["request_digest"]!, "network": review["network"]!,
+        "requestDigest": review["request_digest"]!, "network": IOSVaultNetwork.testnet.rawValue,
         "accountCommitment": review["account_commitment"]!, "memberCount": review["member_count"]!,
         "reviewBinding": review["review_binding"]!,
         "projectedResponse": [

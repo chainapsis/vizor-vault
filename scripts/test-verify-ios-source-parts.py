@@ -466,6 +466,16 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.generated.cleanup()
 
+    def test_source_part_projection_uses_wire_id_only_at_root(self):
+        self.assertEqual(self.review["network"], 2)
+        self.assertEqual({item["network"] for item in self.review["members"]}, {"testnet"})
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        projection = source.split("private static func projectReview(", 1)[1].split(
+            "private static func canonicalJSON", 1)[0]
+        self.assertIn('precondition(review["network"] as? String == IOSVaultNetwork.testnet.label)', projection)
+        self.assertIn('"network": IOSVaultNetwork.testnet.rawValue', projection)
+        self.assertIn('"network": value["network"]!', projection)
+
     def test_current_fixture_and_complete_evidence_are_accepted(self):
         LANE["verify_evidence"](evidence(self.manifest, self.review), self.manifest, self.review)
 
