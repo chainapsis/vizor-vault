@@ -1,3 +1,5 @@
+#[path = "../../../test-support/current_account.rs"]
+mod current_account;
 use super::*;
 
 use std::path::{Path, PathBuf};
@@ -337,7 +339,7 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
 
         let Message::AccountExport(export) = Message::decode_for_ur_type(
             UrMessageType::Account.as_str(),
-            &read_bound(&root, &manifest, "account"),
+            &current_account::encoded(&read_bound(&root, &manifest, "account")),
         )
         .unwrap() else {
             panic!("{} account shape", case.fixture)
@@ -436,7 +438,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     );
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read_bound(&root, &manifest, "account.cbor"),
+        &current_account::encoded(&read_bound(&root, &manifest, "account.cbor")),
     )
     .unwrap() else {
         panic!("linked account shape")

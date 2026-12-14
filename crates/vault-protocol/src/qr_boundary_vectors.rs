@@ -1,5 +1,7 @@
 //! Public synthetic codec vectors for shared mobile and Wallet validation.
 //! PCZT filler is structural test data, not an admissible transaction or signature.
+#[path = "../../test-support/domain_vector.rs"]
+mod domain_vector;
 use crate::pq_transparent::{
     PqTransparentReassembler, PqTransparentRequest, PqTransparentResponse,
 };
@@ -11,7 +13,7 @@ use crate::*;
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/qr-independent-request-boundaries.tsv"
+    "/../../fixtures/hash-domains-v1/qr-independent-request-boundaries.tsv"
 );
 
 struct Vector {
@@ -216,13 +218,7 @@ fn generated_fixture() -> String {
 #[test]
 fn shared_fixture_matches_current_codec() {
     let expected = generated_fixture();
-    if std::env::var_os("VAULT_WRITE_QR_BOUNDARY_FIXTURE").is_some() {
-        std::fs::write(FIXTURE, &expected).unwrap();
-    }
-    assert!(
-        std::fs::read_to_string(FIXTURE).unwrap() == expected,
-        "shared fixture drift; regenerate with VAULT_WRITE_QR_BOUNDARY_FIXTURE=1"
-    );
+    domain_vector::assert_vector("qr-independent-request-boundaries.tsv", expected.as_bytes());
 }
 
 #[test]

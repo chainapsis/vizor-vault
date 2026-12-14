@@ -1,3 +1,5 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
 use std::{
     collections::BTreeSet,
     fs,
@@ -92,7 +94,7 @@ fn read(path: impl AsRef<Path>) -> Vec<u8> {
 fn account_export(case: &Path) -> AccountExport {
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read(case.join("account-export.cbor")),
+        &current_account::encoded(&read(case.join("account-export.cbor"))),
     )
     .expect("canonical account export") else {
         panic!("account export fixture kind");

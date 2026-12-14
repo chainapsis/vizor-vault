@@ -1,3 +1,5 @@
+#[path = "../../../test-support/current_account.rs"]
+mod current_account;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
@@ -354,7 +356,7 @@ fn retained_transparent_single(
     );
     let Message::AccountExport(account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read_bound(&root, &manifest, "account.cbor"),
+        &current_account::encoded(&read_bound(&root, &manifest, "account.cbor")),
     )
     .unwrap() else {
         panic!("{label} account shape")
@@ -434,7 +436,7 @@ fn retained_single(case: RetainedRoundCase) -> RetainedRoundFixture {
     );
     let Message::AccountExport(account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read_bound(&root, &manifest, "account"),
+        &current_account::encoded(&read_bound(&root, &manifest, "account")),
     )
     .unwrap() else {
         panic!("{label} account shape")
@@ -485,7 +487,7 @@ fn retained_linked(prefix: &str, network: NetworkId) -> RetainedRoundFixture {
     );
     let Message::AccountExport(account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read_bound(&root, &manifest, "account.cbor"),
+        &current_account::encoded(&read_bound(&root, &manifest, "account.cbor")),
     )
     .unwrap() else {
         panic!("{label} account shape")
