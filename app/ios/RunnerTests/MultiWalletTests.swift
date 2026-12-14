@@ -3502,12 +3502,14 @@ final class MultiWalletTests: XCTestCase {
     let stepped = DispatchSemaphore(value: 0)
     let blocked = expectation(description: "Rust queue held before explicit Lock completion")
     let replied = expectation(description: "original explicit Lock callback delivered")
+    let lifecycleFinished = expectation(description: "new lifecycle Lock completed on main")
     var backgroundAttempts = 0
     onMain {
       messenger.configure(bridge, presenter: nil)
       bridge.didBecomeActive()
       NativeBridgeTestMessenger.resumeReadiness(for: bridge)
       bridge.testMultiWalletBackgroundLock = { backgroundAttempts += 1 }
+      bridge.testMultiWalletBackgroundLockDidFinish = { lifecycleFinished.fulfill() }
       bridge.testSessionLockDidStep = { closed in
         XCTAssertEqual(closed.status, 0)
         stepped.signal()
@@ -3532,10 +3534,7 @@ final class MultiWalletTests: XCTestCase {
       }
       bridge.resetSensitiveState()
     }
-    wait(for: [replied], timeout: 2)
-    let drained = expectation(description: "lifecycle executor and its callback drained")
-    onMain { bridge.testEnqueueRustWork { DispatchQueue.main.async { drained.fulfill() } } }
-    wait(for: [drained], timeout: 2)
+    wait(for: [replied, lifecycleFinished], timeout: 2)
     onMain {
       XCTAssertEqual(backgroundAttempts, 1,
         "The new lifecycle request must not inherit a completed explicit Lock's retry policy")
@@ -3682,8 +3681,11 @@ final class MultiWalletTests: XCTestCase {
     let blocked = expectation(description: "executor queue held before its real Rust step")
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
+    let initialLifecycleFinished = lifecycleFirst
+      ? expectation(description: "initial lifecycle executor completed on main") : nil
     var backgroundAttempts = 0
     onMain {
+      bridge.testMultiWalletBackgroundLockDidFinish = { initialLifecycleFinished?.fulfill() }
       bridge.testMultiWalletBackgroundLock = {
         backgroundAttempts += 1
         if lifecycleFirst, backgroundAttempts == 1 {
@@ -3715,6 +3717,7 @@ final class MultiWalletTests: XCTestCase {
     }
     release.signal()
     wait(for: [failed], timeout: 2)
+    if let initialLifecycleFinished { wait(for: [initialLifecycleFinished], timeout: 2) }
     func drain() {
       let drained = expectation(description: "all previously queued Rust work replied")
       onMain { bridge.testEnqueueRustWork { DispatchQueue.main.async { drained.fulfill() } } }
@@ -3742,12 +3745,14 @@ final class MultiWalletTests: XCTestCase {
       messenger.call("lockVaultWallet", arguments: ["version": 1]) { second = $0; retried.fulfill() }
     }
     wait(for: [retried], timeout: 2)
+    let laterLifecycleFinished = expectation(description: "later lifecycle Lock completed on main")
     onMain {
       XCTAssertEqual((second as? [String: Any])?["status"] as? String, "locked")
       XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+      bridge.testMultiWalletBackgroundLockDidFinish = { laterLifecycleFinished.fulfill() }
       bridge.resetSensitiveState()
     }
-    drain()
+    wait(for: [laterLifecycleFinished], timeout: 2)
     onMain {
       XCTAssertEqual(backgroundAttempts, lifecycleFirst ? 2 : 1,
         "A completed user Lock cannot suppress a later lifecycle Lock")
