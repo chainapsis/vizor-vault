@@ -12,8 +12,7 @@ Map<String, dynamic> repeatIndependentRoundMembers(
   final original = (content['members'] as List).single as Map<String, dynamic>;
   result['member_count'] = count;
   content['members'] = [
-    for (var index = 0; index < count; index++)
-      {...original, 'ordinal': index},
+    for (var index = 0; index < count; index++) {...original, 'ordinal': index},
   ];
   for (final key in ['fee_zat', 'total_leaving_zat']) {
     content[key] = (content[key] as int) * count;

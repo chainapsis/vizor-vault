@@ -34,51 +34,56 @@ void main() {
     expect(source['schema_version'], 2);
     expect(
       () => NativeSigningRoundReview.fromNative(
-        source, expectedBinding: source['review_binding'] as String),
+        source,
+        expectedBinding: source['review_binding'] as String,
+      ),
       throwsFormatException,
     );
   });
 
-  testWidgets(
-    'synthetic same-request dependency retains transaction details',
-    (tester) async {
-      // Only a widget projection: this added edge is not producer evidence.
-      final source = independentReviewCapture('batch-review.json');
-      final content = source['content'] as Map<String, dynamic>;
-      final first = (content['members'] as List).first as Map;
-      final output = ((first['review'] as Map)['outputs'] as List)
-          .cast<Map<String, dynamic>>()
-          .firstWhere((value) => value['role'] == 'owned_internal');
-      content['verified_intermediates'] = [
-        {'parent_ordinal': 0, 'pool': output['pool'],
-          'action_index': output['action_index'], 'value_zat': output['amount_zat']},
-      ];
-      final review = NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: source['review_binding'] as String,
-      );
-      expect(review.members.map((member) => member.ordinal), [0, 1]);
-      expect(review.intermediates, isNotEmpty);
-      await tester.pumpWidget(_frame(review));
-      await tester.ensureVisible(
-        vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
-      );
-      await tester.tap(
-        vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('From transaction 1'), findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is VaultAmountText &&
-              w.amount == review.intermediates.single.valueZat,
-        ),
-        findsWidgets,
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('synthetic same-request dependency retains transaction details', (
+    tester,
+  ) async {
+    // Only a widget projection: this added edge is not producer evidence.
+    final source = independentReviewCapture('batch-review.json');
+    final content = source['content'] as Map<String, dynamic>;
+    final first = (content['members'] as List).first as Map;
+    final output = ((first['review'] as Map)['outputs'] as List)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((value) => value['role'] == 'owned_internal');
+    content['verified_intermediates'] = [
+      {
+        'parent_ordinal': 0,
+        'pool': output['pool'],
+        'action_index': output['action_index'],
+        'value_zat': output['amount_zat'],
+      },
+    ];
+    final review = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: source['review_binding'] as String,
+    );
+    expect(review.members.map((member) => member.ordinal), [0, 1]);
+    expect(review.intermediates, isNotEmpty);
+    await tester.pumpWidget(_frame(review));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
+    );
+    await tester.tap(
+      vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('From transaction 1'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is VaultAmountText &&
+            w.amount == review.intermediates.single.valueZat,
+      ),
+      findsWidgets,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('single-member round mirrors the ordinary payment review', (
     tester,

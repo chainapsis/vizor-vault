@@ -97,40 +97,49 @@ void main() {
   });
 
   TestWidgetsFlutterBinding.ensureInitialized();
-  test(
-    'historical mixed producer fixture keeps provenance and is refused unchanged',
-    () {
-      final bytes = File(
-        '../fixtures/app/signing_round_one_time_mixed_review.json',
-      ).readAsBytesSync();
-      final provenance = jsonDecode(
-        File(
-          '../fixtures/app/signing_round_one_time_mixed_review.provenance.json',
-        ).readAsStringSync(),
-      ) as Map<String, dynamic>;
-      final projection = _expectRustProjection(
-        'signing_round_one_time_mixed_review.json',
-        expectedProjectionSha256:
-            '26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542',
-      );
-      expect(projection['sha256'], provenance['sha256']);
-      expect(provenance['source'], 'wire-compaction-provenance.json');
-      expect(provenance['publicFixturesOnly'], isTrue);
-      final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-      final member = ((source['content'] as Map)['members'] as List).single['review'] as Map;
-      expect((member['inputs'] as List).map((input) => input['address_source']),
-        ['refund', 'one_time', 'standard']);
-      expect((member['inputs'] as List).map((input) => input['value_zat']),
-        [120000, 100000, 110000]);
-      expect(member['external_payment_zat'], 250000);
-      expect(member['fee_zat'], 15000);
-      expect(member['external_debit_zat'], 265000);
-      expect(() => NativeSigningRoundReview.fromNative(source,
-        expectedBinding: source['review_binding'] as String), throwsFormatException);
-      // Fresh mixed-source producer acceptance requires a new exporter. Do not
-      // relabel these frozen schema-2 bytes as a current producer DTO.
-    },
-  );
+  test('historical mixed producer fixture keeps provenance and is refused unchanged', () {
+    final bytes = File(
+      '../fixtures/app/signing_round_one_time_mixed_review.json',
+    ).readAsBytesSync();
+    final provenance = jsonDecode(
+      File(
+        '../fixtures/app/signing_round_one_time_mixed_review.provenance.json',
+      ).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final projection = _expectRustProjection(
+      'signing_round_one_time_mixed_review.json',
+      expectedProjectionSha256:
+          '26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542',
+    );
+    expect(projection['sha256'], provenance['sha256']);
+    expect(provenance['source'], 'wire-compaction-provenance.json');
+    expect(provenance['publicFixturesOnly'], isTrue);
+    final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    final member =
+        ((source['content'] as Map)['members'] as List).single['review'] as Map;
+    expect((member['inputs'] as List).map((input) => input['address_source']), [
+      'refund',
+      'one_time',
+      'standard',
+    ]);
+    expect((member['inputs'] as List).map((input) => input['value_zat']), [
+      120000,
+      100000,
+      110000,
+    ]);
+    expect(member['external_payment_zat'], 250000);
+    expect(member['fee_zat'], 15000);
+    expect(member['external_debit_zat'], 265000);
+    expect(
+      () => NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      ),
+      throwsFormatException,
+    );
+    // Fresh mixed-source producer acceptance requires a new exporter. Do not
+    // relabel these frozen schema-2 bytes as a current producer DTO.
+  });
 
   test('round members preserve mixed sources and reject missing or unknown provenance', () {
     Map<String, dynamic> fixture() => jsonDecode(
@@ -186,28 +195,40 @@ void main() {
     }
   });
 
-  test('refuses unchanged schema-2 producer JSON with its original provenance', () {
-    final bytes = File('../fixtures/app/signing_round_schema2_review.json').readAsBytesSync();
-    final provenance = jsonDecode(File(
-      '../fixtures/app/signing_round_schema2_review.provenance.json',
-    ).readAsStringSync()) as Map<String, dynamic>;
-    final projection = _expectRustProjection(
-      'signing_round_schema2_review.json',
-      expectedProjectionSha256:
-          '21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b',
-    );
-    expect(projection['sha256'], provenance['sha256']);
-    final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    expect(source['schema_version'], 2);
-    expect(() => NativeSigningRoundReview.fromNative(source,
-      expectedBinding: source['review_binding'] as String), throwsFormatException);
-  });
+  test(
+    'refuses unchanged schema-2 producer JSON with its original provenance',
+    () {
+      final bytes = File('../fixtures/app/signing_round_schema2_review.json')
+          .readAsBytesSync();
+      final provenance = jsonDecode(
+        File('../fixtures/app/signing_round_schema2_review.provenance.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final projection = _expectRustProjection(
+        'signing_round_schema2_review.json',
+        expectedProjectionSha256:
+            '21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b',
+      );
+      expect(projection['sha256'], provenance['sha256']);
+      final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      expect(source['schema_version'], 2);
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        ),
+        throwsFormatException,
+      );
+    },
+  );
 
   test('decodes exact current producer DTO and rejects missing or retired authority fields', () {
     final source = independentReviewCapture('ordinary-send-review.json');
     NativeSigningRoundReview parse(Map<String, dynamic> value) =>
-        NativeSigningRoundReview.fromNative(value,
-          expectedBinding: source['review_binding'] as String);
+        NativeSigningRoundReview.fromNative(
+          value,
+          expectedBinding: source['review_binding'] as String,
+        );
     final review = parse(source);
     expect(source.length, 11);
     expect(source['schema_version'], 3);
@@ -216,38 +237,59 @@ void main() {
     expect(review.requestDigest, source['request_digest']);
     expect(review.projectedResponseFragments, 1);
     for (final field in source.keys) {
-      expect(() => parse(Map<String, dynamic>.from(source)..remove(field)),
-        throwsFormatException, reason: field);
+      expect(
+        () => parse(Map<String, dynamic>.from(source)..remove(field)),
+        throwsFormatException,
+        reason: field,
+      );
     }
     for (final field in [
-      'manifest_digest', 'round_index', 'roundCount', 'first_ordinal', 'end_ordinal',
-      'expected_prefix_digest', 'projected_prefix_digest', 'final_round',
+      'manifest_digest',
+      'round_index',
+      'roundCount',
+      'first_ordinal',
+      'end_ordinal',
+      'expected_prefix_digest',
+      'projected_prefix_digest',
+      'final_round',
     ]) {
-      expect(() => parse({...source, field: null}), throwsFormatException,
-        reason: field);
+      expect(
+        () => parse({...source, field: null}),
+        throwsFormatException,
+        reason: field,
+      );
     }
     for (final count in [0, -1, 1.0, true, 41]) {
-      expect(() => parse({...source, 'member_count': count}), throwsFormatException);
+      expect(
+        () => parse({...source, 'member_count': count}),
+        throwsFormatException,
+      );
     }
   });
 
-  test('synthetic ordinary geometry admits 32 primary fragments but not 33', () {
-    final source = independentReviewCapture('ordinary-send-review.json');
-    for (final count in [1, 12, 13, 32, 33, 40, 41]) {
-      NativeSigningRoundReview parse() => NativeSigningRoundReview.fromNative({
-        ...source,
-        'projected_response_geometry': {
-          ...source['projected_response_geometry'] as Map<String, dynamic>,
-          'fragment_count': count,
-        },
-      }, expectedBinding: source['review_binding'] as String);
-      if (count <= 32) {
-        expect(parse().projectedResponseFragments, count);
-      } else {
-        expect(parse, throwsFormatException);
+  test(
+    'synthetic ordinary geometry admits 32 primary fragments but not 33',
+    () {
+      final source = independentReviewCapture('ordinary-send-review.json');
+      for (final count in [1, 12, 13, 32, 33, 40, 41]) {
+        NativeSigningRoundReview parse() => NativeSigningRoundReview.fromNative(
+          {
+            ...source,
+            'projected_response_geometry': {
+              ...source['projected_response_geometry'] as Map<String, dynamic>,
+              'fragment_count': count,
+            },
+          },
+          expectedBinding: source['review_binding'] as String,
+        );
+        if (count <= 32) {
+          expect(parse().projectedResponseFragments, count);
+        } else {
+          expect(parse, throwsFormatException);
+        }
       }
-    }
-  });
+    },
+  );
 
   test('current purpose selects byte and primary-frame admission bounds', () {
     for (final (name, family, bytes, frames) in [
@@ -260,15 +302,20 @@ void main() {
           NativeSigningRoundReview.fromNative({
             ...source,
             'projected_response_geometry': {
-              'canonical_bytes': byteCount, 'fragment_count': frameCount,
-              'max_qr_side': null, 'qr_payload_bytes': null,
+              'canonical_bytes': byteCount,
+              'fragment_count': frameCount,
+              'max_qr_side': null,
+              'qr_payload_bytes': null,
             },
           }, expectedBinding: source['review_binding'] as String);
       // Synthetic adapter cap controls, not a re-export or encoder proof.
       expect(parse(bytes, frames).projectedResponseBytes, bytes);
       expect(parse(bytes, (bytes + 599) ~/ 600).projectedResponseBytes, bytes);
       for (final (byteCount, frameCount) in [
-        (bytes + 1, frames), (bytes, frames + 1), (0, 1), (1, 0),
+        (bytes + 1, frames),
+        (bytes, frames + 1),
+        (0, 1),
+        (1, 0),
       ]) {
         expect(() => parse(byteCount, frameCount), throwsFormatException);
       }
@@ -438,56 +485,56 @@ void main() {
     );
   });
 
-  test('enforces family response bytes and refuses retired round authority', () {
-    final service = RecordingSharedSpendService();
-    final source = service.roundReview(_id);
-    final geometry = Map<String, dynamic>.from(
-      source['projected_response_geometry'] as Map,
-    );
+  test(
+    'enforces family response bytes and refuses retired round authority',
+    () {
+      final service = RecordingSharedSpendService();
+      final source = service.roundReview(_id);
+      final geometry = Map<String, dynamic>.from(
+        source['projected_response_geometry'] as Map,
+      );
 
-    final atResponseLimit = NativeSigningRoundReview.fromNative({
-      ...source,
-      'projected_response_geometry': {
-        ...geometry,
-        'canonical_bytes': 12_800,
-      },
-    }, expectedBinding: sharedSpendFixtureHandle);
-    expect(atResponseLimit.projectedResponseBytes, 12_800);
-    expect(
-      () => NativeSigningRoundReview.fromNative({
+      final atResponseLimit = NativeSigningRoundReview.fromNative({
         ...source,
-        'projected_response_geometry': {
-          ...geometry,
-          'canonical_bytes': 12_800 + 1,
-        },
-      }, expectedBinding: sharedSpendFixtureHandle),
-      throwsFormatException,
-    );
-    expect(
-      () => NativeSigningRoundReview.fromNative({
-        ...source,
-        'expected_prefix_digest': '90' * 32,
-      }, expectedBinding: sharedSpendFixtureHandle),
-      throwsFormatException,
-    );
-    expect(
-      () => NativeSigningRoundReview.fromNative({
-        ...source,
-        'round_index': 1,
-      }, expectedBinding: sharedSpendFixtureHandle),
-      throwsFormatException,
-    );
-    expect(
-      () => NativeSigningRoundReview.fromNative({
-        ...source,
-        'round_index': 1,
-        'roundCount': 2,
-        'final_round': true,
-        'expected_prefix_digest': '90' * 32,
-      }, expectedBinding: sharedSpendFixtureHandle),
-      throwsFormatException,
-    );
-  });
+        'projected_response_geometry': {...geometry, 'canonical_bytes': 12_800},
+      }, expectedBinding: sharedSpendFixtureHandle);
+      expect(atResponseLimit.projectedResponseBytes, 12_800);
+      expect(
+        () => NativeSigningRoundReview.fromNative({
+          ...source,
+          'projected_response_geometry': {
+            ...geometry,
+            'canonical_bytes': 12_800 + 1,
+          },
+        }, expectedBinding: sharedSpendFixtureHandle),
+        throwsFormatException,
+      );
+      expect(
+        () => NativeSigningRoundReview.fromNative({
+          ...source,
+          'expected_prefix_digest': '90' * 32,
+        }, expectedBinding: sharedSpendFixtureHandle),
+        throwsFormatException,
+      );
+      expect(
+        () => NativeSigningRoundReview.fromNative({
+          ...source,
+          'round_index': 1,
+        }, expectedBinding: sharedSpendFixtureHandle),
+        throwsFormatException,
+      );
+      expect(
+        () => NativeSigningRoundReview.fromNative({
+          ...source,
+          'round_index': 1,
+          'roundCount': 2,
+          'final_round': true,
+          'expected_prefix_digest': '90' * 32,
+        }, expectedBinding: sharedSpendFixtureHandle),
+        throwsFormatException,
+      );
+    },
+  );
 
   test('voting review accepts 40 members and refuses 41', () {
     final service = RecordingSharedSpendService();
@@ -773,8 +820,13 @@ void main() {
     expect(member['external_payment_zat'], 75000);
     expect(member['fee_zat'], 10000);
     expect(member['external_debit_zat'], 85000);
-    expect(() => NativeSigningRoundReview.fromNative(review,
-      expectedBinding: review['review_binding'] as String), throwsFormatException);
+    expect(
+      () => NativeSigningRoundReview.fromNative(
+        review,
+        expectedBinding: review['review_binding'] as String,
+      ),
+      throwsFormatException,
+    );
   });
 
   test(
@@ -844,8 +896,10 @@ void main() {
     ) as Map<String, dynamic>;
     expect(historical['schema_version'], 2);
     expect(
-      () => NativeSigningRoundReview.fromNative(historical,
-        expectedBinding: historical['review_binding'] as String),
+      () => NativeSigningRoundReview.fromNative(
+        historical,
+        expectedBinding: historical['review_binding'] as String,
+      ),
       throwsFormatException,
     );
 
@@ -855,20 +909,23 @@ void main() {
     addTearDown(service.dispose);
     final source = service.defaultRoundReview(_id);
     final content = source['content'] as Map<String, dynamic>;
-    final member = (content['members'] as List).single['review'] as Map<String, dynamic>;
-    final payment = (member['outputs'] as List).cast<Map<String, dynamic>>().singleWhere(
-      (output) => output['role'] == 'external_payment',
-    );
+    final member =
+        (content['members'] as List).single['review'] as Map<String, dynamic>;
+    final payment = (member['outputs'] as List)
+        .cast<Map<String, dynamic>>()
+        .singleWhere((output) => output['role'] == 'external_payment');
     final amount = payment['amount_zat'] as int;
     payment['role'] = 'owned_external_payment';
     member['external_debit_zat'] = member['fee_zat'];
     content['total_leaving_zat'] = content['fee_zat'];
-    final pool = (content['pools'] as List).cast<Map<String, dynamic>>().singleWhere(
-      (pool) => pool['pool'] == payment['pool'],
-    );
+    final pool = (content['pools'] as List)
+        .cast<Map<String, dynamic>>()
+        .singleWhere((pool) => pool['pool'] == payment['pool']);
     pool['external_output_zat'] = (pool['external_output_zat'] as int) - amount;
     pool['owned_output_zat'] = (pool['owned_output_zat'] as int) + amount;
-    pool['net_zat'] = ((pool['input_zat'] as int) - (pool['owned_output_zat'] as int)).toString();
+    pool['net_zat'] =
+        ((pool['input_zat'] as int) - (pool['owned_output_zat'] as int))
+            .toString();
     final single = NativeSigningRoundReview.fromNative(
       source,
       expectedBinding: source['review_binding'] as String,

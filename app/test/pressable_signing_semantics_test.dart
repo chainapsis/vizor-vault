@@ -83,9 +83,7 @@ Future<SharedRequestController> _review(
       final result = collection
           ? repeatIndependentRoundMembers(source, count: 2)
           : source;
-      return {
-        ...result,
-      };
+      return {...result};
     },
   )..installChannel();
   final display = jsonDecode(
@@ -135,12 +133,15 @@ void main() {
 
   test('historical round schema 2 is refused', () {
     final source = jsonDecode(
-      File('../fixtures/app/signing_round_schema2_review.json').readAsStringSync(),
+      File('../fixtures/app/signing_round_schema2_review.json')
+          .readAsStringSync(),
     ) as Map<String, dynamic>;
     expect(source['schema_version'], 2);
     expect(
       () => NativeSigningRoundReview.fromNative(
-        source, expectedBinding: source['review_binding'] as String),
+        source,
+        expectedBinding: source['review_binding'] as String,
+      ),
       throwsFormatException,
     );
   });
@@ -273,10 +274,7 @@ void main() {
       await _frames(tester);
       expect(controller.phase, RequestPhase.responded);
       expect(find.text(ScreenCopy.done), findsOneWidget);
-      expect(
-        find.text('Scan next request'),
-        findsNothing,
-      );
+      expect(find.text('Scan next request'), findsNothing);
       await _revealControl(tester, find.text(ScreenCopy.done));
       await expectIndependentControls(
         tester,

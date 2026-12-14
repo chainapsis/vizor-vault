@@ -52,9 +52,7 @@ final class _LifecycleRig {
     service = RecordingSharedSpendService(
       canonicalRound: canonicalRound,
       roundReviewBuilder: remainingRounds
-          ? (id) => {
-              ...service.defaultRoundReview(id),
-            }
+          ? (id) => {...service.defaultRoundReview(id)}
           : null,
     );
     request = service;
@@ -663,9 +661,15 @@ void main() {
         expect(rig.request.terminated, [id]);
         expect(rig.request.approvals, hasLength(approvals));
         expect(rig.app.requests.protectedReadSerial, reads);
-        final acknowledgements = List<String>.of(rig.request.roundScanAcknowledgements);
+        final acknowledgements = List<String>.of(
+          rig.request.roundScanAcknowledgements,
+        );
         rig.request.emitScanReady(id);
-        rig.request.emitProgress(id, uniqueFragments: 100, expectedFragments: 101);
+        rig.request.emitProgress(
+          id,
+          uniqueFragments: 100,
+          expectedFragments: 101,
+        );
         await _settle();
         expect(rig.app.requests.response, isNull);
         expect(rig.app.requests.hasOwner, isFalse);

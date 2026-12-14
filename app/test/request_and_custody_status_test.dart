@@ -172,9 +172,7 @@ Future<Widget> _remainingRequestsFrame(
   service = RecordingSharedSpendService(
     review: _mainnetMemberReview(),
     canonicalRound: true,
-    roundReviewBuilder: (id) => {
-      ...service.defaultRoundReview(id),
-    },
+    roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
   )..installChannel();
   final signer = VaultController(CustodyObservationNative());
   final app = AppController(
@@ -298,7 +296,10 @@ void main() {
       expect(find.text('Show to Vizor Wallet'), findsOneWidget);
       final reads = requests.protectedReadSerial;
       expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
-      expect(vaultControl(VaultSemanticIds.actionScanNextRequest), findsNothing);
+      expect(
+        vaultControl(VaultSemanticIds.actionScanNextRequest),
+        findsNothing,
+      );
       expect(vaultControl('vault.request.keep_signing'), findsNothing);
       expect(vaultControl('vault.request.cancel_remaining'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.responseDone));

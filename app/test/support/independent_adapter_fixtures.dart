@@ -25,7 +25,9 @@ Map<String, dynamic> independentAdapterCorpus(String name) {
   ]);
   if (checksum.exitCode != 0 ||
       (checksum.stdout as String).trim() != expected) {
-    throw StateError('Current public adapter capture is missing or changed: $name');
+    throw StateError(
+      'Current public adapter capture is missing or changed: $name',
+    );
   }
   final corpus = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
   if (corpus['public_fixture'] != true ||
@@ -47,6 +49,7 @@ Map<String, dynamic> independentReviewCapture(
           (value) => value['family'] == family,
         );
   return (selected['cases'] as List).cast<Map<String, dynamic>>().singleWhere(
-    (value) => value['id'] == caseId,
-  )['review'] as Map<String, dynamic>;
+        (value) => value['id'] == caseId,
+      )['review']
+      as Map<String, dynamic>;
 }

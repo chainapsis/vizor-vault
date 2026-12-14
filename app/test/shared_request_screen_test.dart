@@ -1917,7 +1917,6 @@ void main() {
               ...native,
               'operation_id': id,
               'review_binding': sharedSpendFixtureHandle,
-
             },
           )..presentationFrame = frame;
           service.installChannel();
@@ -2365,7 +2364,10 @@ void main() {
           expect(controller.response?.id, controller.operationId);
           expect(controller.hasOwner, isTrue);
           expect(controller.canRedisplayResponse, isFalse);
-          expect(vaultControl(VaultSemanticIds.actionScanNextRequest), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.actionScanNextRequest),
+            findsNothing,
+          );
           expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
           expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
           if (scenario == 'payment-continuation') {
@@ -3080,10 +3082,16 @@ void main() {
         await _finishScanCompletion(tester);
         expect(controller.phase, RequestPhase.reviewing);
         void expectContext() {
-          expect(find.byKey(const ValueKey('review-request-subtitle')), findsNothing);
+          expect(
+            find.byKey(const ValueKey('review-request-subtitle')),
+            findsNothing,
+          );
           expect(find.text('Request 2 of 2'), findsNothing);
           expect(find.text(ScreenCopy.linkedSequence), findsNothing);
-          expect(find.byKey(const ValueKey('verified-value-source')), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('verified-value-source')),
+            findsOneWidget,
+          );
           final review = (controller.review as SharedRoundReviewReady).review;
           expect(review.memberCount, 2);
           expect(review.members.map((member) => member.ordinal), [0, 1]);
@@ -3127,7 +3135,10 @@ void main() {
         expect(find.text(ScreenCopy.signed), findsOneWidget);
         expect(find.text('Signed 2 of 2'), findsNothing);
         expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
-        expect(vaultControl(VaultSemanticIds.actionScanNextRequest), findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.actionScanNextRequest),
+          findsNothing,
+        );
         await _closeController(tester, controller);
         expect(tester.takeException(), isNull);
       },
@@ -3622,9 +3633,7 @@ void main() {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
       canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...service.defaultRoundReview(id),
-      },
+      roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -3674,9 +3683,7 @@ void main() {
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
         canonicalRound: true,
-        roundReviewBuilder: (id) => {
-          ...service.defaultRoundReview(id),
-        },
+        roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
       )..installChannel();
       final controller = SharedRequestController(
         service,
@@ -3734,9 +3741,7 @@ void main() {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
       canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...service.defaultRoundReview(id),
-      },
+      roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -4391,9 +4396,7 @@ void main() {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
       canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...service.votingRoundReview(id),
-      },
+      roundReviewBuilder: (id) => {...service.votingRoundReview(id)},
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -4496,9 +4499,14 @@ void main() {
         await _finishScanCompletion(tester);
         expect(controller.phase, RequestPhase.reviewing);
         expect(find.text(ScreenCopy.votingPower), findsOneWidget);
-        expect(find.text('Voting power · Round 1 of ${more ? 2 : 1}'), findsNothing);
-        expect((controller.review as SharedRoundReviewReady).review.memberCount,
-          more ? 2 : 1);
+        expect(
+          find.text('Voting power · Round 1 of ${more ? 2 : 1}'),
+          findsNothing,
+        );
+        expect(
+          (controller.review as SharedRoundReviewReady).review.memberCount,
+          more ? 2 : 1,
+        );
         expect(find.byType(CurrentDetailsLink), findsNothing);
         expect(find.byType(DetailsLink), findsOneWidget);
         final frozen = controller.review;
@@ -4523,7 +4531,10 @@ void main() {
         expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
         expect(find.text(ScreenCopy.scanResponse), findsOneWidget);
         expect(find.text(ScreenCopy.signed), findsOneWidget);
-        expect(find.text('Round 1 of ${more ? 2 : 1} · Step 2 of 2'), findsNothing);
+        expect(
+          find.text('Round 1 of ${more ? 2 : 1} · Step 2 of 2'),
+          findsNothing,
+        );
         expect(find.text(instruction), findsOneWidget);
         final plateFinder = find.byKey(const ValueKey('qr-plate-square'));
         var plate = tester.getRect(plateFinder);

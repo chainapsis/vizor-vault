@@ -426,41 +426,71 @@ void _expectCaptureFacts(
   expect(decoded.projectedResponseBytes, geometry['canonical_bytes']);
   expect(decoded.projectedResponseFragments, geometry['fragment_count']);
   expect(
-    actual.review.inputs.map((input) => [
-      input.pool.name,
-      input.valueZat,
-      _wireName(input.authorization),
-      _wireName(input.addressSource),
-    ]).toList(),
-    (member['inputs'] as List).cast<Map>().map((input) => [
-      input['pool'], input['value_zat'], input['authorization'],
-      input['address_source'],
-    ]).toList(),
+    actual.review.inputs
+        .map(
+          (input) => [
+            input.pool.name,
+            input.valueZat,
+            _wireName(input.authorization),
+            _wireName(input.addressSource),
+          ],
+        )
+        .toList(),
+    (member['inputs'] as List)
+        .cast<Map>()
+        .map(
+          (input) => [
+            input['pool'],
+            input['value_zat'],
+            input['authorization'],
+            input['address_source'],
+          ],
+        )
+        .toList(),
   );
   expect(
-    actual.review.transparentInputs.map((input) => [
-      input.scope.name, input.valueZat, input.childIndex,
-    ]).toList(),
-    (member['transparent_inputs'] as List).cast<Map>().map((input) => [
-      input['scope'], input['value_zat'], input['child_index'],
-    ]).toList(),
+    actual.review.transparentInputs
+        .map((input) => [input.scope.name, input.valueZat, input.childIndex])
+        .toList(),
+    (member['transparent_inputs'] as List)
+        .cast<Map>()
+        .map(
+          (input) => [input['scope'], input['value_zat'], input['child_index']],
+        )
+        .toList(),
   );
   expect(
-    actual.review.outputs.map((output) => [
-      output.pool.name, _wireName(output.role), output.addressKind.name,
-      output.amountZat,
-    ]).toList(),
-    (member['outputs'] as List).cast<Map>().map((output) => [
-      output['pool'], output['role'], output['address_kind'], output['amount_zat'],
-    ]).toList(),
+    actual.review.outputs
+        .map(
+          (output) => [
+            output.pool.name,
+            _wireName(output.role),
+            output.addressKind.name,
+            output.amountZat,
+          ],
+        )
+        .toList(),
+    (member['outputs'] as List)
+        .cast<Map>()
+        .map(
+          (output) => [
+            output['pool'],
+            output['role'],
+            output['address_kind'],
+            output['amount_zat'],
+          ],
+        )
+        .toList(),
   );
   if (capture.path.startsWith('payments/') ||
       capture.path.startsWith('sapling-')) {
     expect(capture.network, 'testnet');
     expect(
-      actual.review.inputs.any((input) =>
-        input.pool == SpendPool.sapling &&
-        input.authorization == SpendInputAuthorization.required),
+      actual.review.inputs.any(
+        (input) =>
+            input.pool == SpendPool.sapling &&
+            input.authorization == SpendInputAuthorization.required,
+      ),
       isTrue,
     );
   }
@@ -473,14 +503,18 @@ void _expectCaptureFacts(
   } else if (capture.path == 'plain-t-mainnet.json' ||
       capture.path == 'owned-transparent.json') {
     expect(capture.network, 'mainnet');
-    expect(actual.review.transparentInputs.single.scope,
+    expect(
+      actual.review.transparentInputs.single.scope,
       capture.path == 'plain-t-mainnet.json'
           ? SpendTransparentInputScope.external
-          : SpendTransparentInputScope.ephemeral);
-    expect(actual.review.paymentDestinations.single.addressKind,
+          : SpendTransparentInputScope.ephemeral,
+    );
+    expect(
+      actual.review.paymentDestinations.single.addressKind,
       capture.path == 'plain-t-mainnet.json'
           ? SpendAddressKind.transparent
-          : SpendAddressKind.tex);
+          : SpendAddressKind.tex,
+    );
   }
   capture.verifyUnchanged();
 }
@@ -558,7 +592,8 @@ final class _NativeCaptureRig {
       session,
       UnifiedRequestState.scanReady,
       UnifiedScanProgress.fromNative({
-        'uniqueFragments': 1, 'expectedFragments': 1,
+        'uniqueFragments': 1,
+        'expectedFragments': 1,
       }),
       confirmPresentation: () {
         presentationCalls++;
@@ -658,7 +693,10 @@ void main() {
     final sapling = independentNativeReview('payments/owned-transparent.json');
     expect(tex.network, 'mainnet');
     expect(sapling.network, 'testnet');
-    expect(tex.review['request_digest'], isNot(sapling.review['request_digest']));
+    expect(
+      tex.review['request_digest'],
+      isNot(sapling.review['request_digest']),
+    );
     tex.verifyUnchanged();
     sapling.verifyUnchanged();
   });
@@ -728,14 +766,16 @@ void main() {
       expect(rig.service.approvals, isEmpty);
       expect(rig.controller.protectedReadSerial, 0);
 
-      await tester.pumpWidget(MaterialApp(
-        theme: buildAppTheme(_views.first.brightness),
-        home: SharedRequestScreen(
-          controller: rig.controller,
-          onExit: () => rig.controller.close(terminal: true),
-          presentationService: _Presentation(),
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(_views.first.brightness),
+          home: SharedRequestScreen(
+            controller: rig.controller,
+            onExit: () => rig.controller.close(terminal: true),
+            presentationService: _Presentation(),
+          ),
         ),
-      ));
+      );
       await _pump(tester);
       expect(rig.presentationCalls, 1);
       expect(rig.controller.presentationPending, isTrue);
@@ -746,24 +786,41 @@ void main() {
       expect(rig.controller.review, same(ready));
       final unit = capture.network == 'mainnet' ? 'ZEC' : 'TAZ';
       final amount = formatReviewZecAmount(ready.review.paymentOutputZat);
-      expect(tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-        'Slide to send $amount $unit');
+      expect(
+        tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+        'Slide to send $amount $unit',
+      );
       expect(vaultControl(VaultSemanticIds.reviewSource), findsOneWidget);
       expect(find.text('Request 1 of 2'), findsNothing);
       expect(find.text('Request 2 of 2'), findsNothing);
       expect(find.textContaining('Continues'), findsNothing);
-      expect(vaultControl(VaultSemanticIds.actionScanNextRequest), findsNothing);
-      expect(find.text(ScreenCopy.publicRecipientCaution),
-        path == 'mixed.json' ? findsNothing : findsOneWidget);
+      expect(
+        vaultControl(VaultSemanticIds.actionScanNextRequest),
+        findsNothing,
+      );
+      expect(
+        find.text(ScreenCopy.publicRecipientCaution),
+        path == 'mixed.json' ? findsNothing : findsOneWidget,
+      );
 
       final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
       await tester.ensureVisible(details);
       await tester.tap(details);
       await tester.pumpAndSettle();
-      expect(find.text(capture.network == 'mainnet'
-          ? ScreenCopy.zcashMainnet : ScreenCopy.zcashTestnet), findsWidgets);
-      expect(find.text(path == 'mixed.json'
-          ? 'Stays shielded' : '1 output is transparent'), findsOneWidget);
+      expect(
+        find.text(
+          capture.network == 'mainnet'
+              ? ScreenCopy.zcashMainnet
+              : ScreenCopy.zcashTestnet,
+        ),
+        findsWidgets,
+      );
+      expect(
+        find.text(
+          path == 'mixed.json' ? 'Stays shielded' : '1 output is transparent',
+        ),
+        findsOneWidget,
+      );
       expect(rig.controller.review, same(ready));
       _expectCaptureFacts(capture, ready.review);
       final back = find.text('Back to review');
@@ -781,7 +838,8 @@ void main() {
       expect(rig.controller.hasOwner, isTrue);
       expect(rig.service.terminated, [capture.ownerId]);
       final terminal = rig.service.channelCalls.singleWhere(
-        (call) => call.method == 'terminateSigningOperation');
+        (call) => call.method == 'terminateSigningOperation',
+      );
       expect(terminal.arguments, {'version': 1, 'id': capture.ownerId});
       rig.termination.complete();
       await _pump(tester);
@@ -795,17 +853,24 @@ void main() {
     });
   }
 
-  testWidgets('current native reviewed foreign owner fails closed', (tester) async {
+  testWidgets('current native reviewed foreign owner fails closed', (
+    tester,
+  ) async {
     final capture = independentNativeReview('plain-t-mainnet.json');
-    _expectCaptureFacts(capture, NativeSigningRoundReview.fromNative(
-      capture.review, expectedBinding: capture.binding));
+    _expectCaptureFacts(
+      capture,
+      NativeSigningRoundReview.fromNative(
+        capture.review,
+        expectedBinding: capture.binding,
+      ),
+    );
     final rig = _NativeCaptureRig(capture);
     addTearDown(() => rig.dispose(tester));
     final original = rig.service.transformReply;
     rig.service.transformReply = (method, value) =>
         method == 'acknowledgeSigningScanHidden'
-            ? {...value as Map, 'ownerId': 'cd' * 32}
-            : original!(method, value);
+        ? {...value as Map, 'ownerId': 'cd' * 32}
+        : original!(method, value);
     await rig.adopt(tester);
     rig.presentation.complete();
     rig.verification.complete();
@@ -827,10 +892,8 @@ void main() {
   });
 
   for (final scene in _cases.where(
-    (scene) => const {
-      'max-send',
-      'migration-private-round-2',
-    }.contains(scene.id),
+    (scene) =>
+        const {'max-send', 'migration-private-round-2'}.contains(scene.id),
   )) {
     testWidgets(
       'public fixture reaches review without approving: ${scene.id}',

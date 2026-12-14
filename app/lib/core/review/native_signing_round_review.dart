@@ -250,10 +250,7 @@ final class NativeSigningRoundReview {
         'max_qr_side',
         'qr_payload_bytes',
       });
-      final projectedBytes = _uint(
-        geometry['canonical_bytes'],
-        maximumBytes,
-      );
+      final projectedBytes = _uint(geometry['canonical_bytes'], maximumBytes);
       final projectedFragments = _uint(
         geometry['fragment_count'],
         maximumFrames,

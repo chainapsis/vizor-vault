@@ -105,9 +105,7 @@ Map<String, dynamic> _round(
 ) {
   if (scenario == 'voting-round-2-review') {
     final value = service.votingRoundReview(id);
-    return {
-      ...value,
-    };
+    return {...value};
   }
   final value = service.defaultRoundReview(id);
   if (scenario == 'ordinary-response') return value;
@@ -521,7 +519,10 @@ void main() {
             findsNothing,
           );
           expect(find.text('Request 2 of 2'), findsNothing);
-          expect((controller.review as SharedRoundReviewReady).review.memberCount, 2);
+          expect(
+            (controller.review as SharedRoundReviewReady).review.memberCount,
+            2,
+          );
           expect(find.text('No funds are sent'), findsOneWidget);
         }
         if (scenario == 'ordinary-response') {
@@ -597,7 +598,10 @@ void main() {
           expect(find.text('Signed 1 of 2'), findsNothing);
           expect(find.text('Signed 2 of 2'), findsNothing);
           expect(find.text('Round 2 of 2 · Step 2 of 2'), findsNothing);
-          expect(vaultControl(VaultSemanticIds.actionScanNextRequest), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.actionScanNextRequest),
+            findsNothing,
+          );
           expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
           final scroll = tester
               .widget<SingleChildScrollView>(

@@ -73,10 +73,7 @@ void main() {
         value['review'],
         expectedBinding: proof['review_binding'] as String,
       );
-      if (const {
-        'valid',
-        'request_digest_mismatch',
-      }.contains(id)) {
+      if (const {'valid', 'request_digest_mismatch'}.contains(id)) {
         // Rust owns Hreq meaning; Dart preserves its bounded immutable projection.
         final parsed = parse();
         expect(parsed.members, hasLength(2));

@@ -25,8 +25,7 @@ String _pinnedText(String path, String checksum, {int? length}) {
     'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
     file.path,
   ]);
-  if (result.exitCode != 0 ||
-      (result.stdout as String).trim() != checksum) {
+  if (result.exitCode != 0 || (result.stdout as String).trim() != checksum) {
     throw StateError('Independent native review is missing or changed');
   }
   final bytes = file.readAsBytesSync();
@@ -55,13 +54,15 @@ final class IndependentNativeReviewFixture {
 
   void verifyUnchanged() {
     if (_pinnedText(
-          '$_root/$path',
-          entry['sha256'] as String,
-          length: entry['bytes'] as int,
-        ) !=
-        source ||
+              '$_root/$path',
+              entry['sha256'] as String,
+              length: entry['bytes'] as int,
+            ) !=
+            source ||
         jsonEncode(review) != _decodedSource) {
-      throw StateError('Independent native review was modified by its consumer');
+      throw StateError(
+        'Independent native review was modified by its consumer',
+      );
     }
   }
 }

@@ -45,19 +45,26 @@ void main() {
           as Map<String, dynamic>;
   for (final name in ['ordinary-send', 'batch', 'voting', 'pq']) {
     final historical = jsonDecode(
-      File('../fixtures/adapter-contracts/$name-review.json').readAsStringSync(),
+      File('../fixtures/adapter-contracts/$name-review.json')
+          .readAsStringSync(),
     ) as Map<String, dynamic>;
-    for (final family in (historical['families'] as List? ?? [historical])
-        .cast<Map<String, dynamic>>()) {
-      test('historical $name/${family['family'] ?? 'single'} schema 2 is refused', () {
-        final review = valid(family);
-        expect(review['schema_version'], 2);
-        expect(
-          () => NativeSigningRoundReview.fromNative(
-            review, expectedBinding: review['review_binding'] as String),
-          throwsFormatException,
-        );
-      });
+    for (final family
+        in (historical['families'] as List? ?? [historical])
+            .cast<Map<String, dynamic>>()) {
+      test(
+        'historical $name/${family['family'] ?? 'single'} schema 2 is refused',
+        () {
+          final review = valid(family);
+          expect(review['schema_version'], 2);
+          expect(
+            () => NativeSigningRoundReview.fromNative(
+              review,
+              expectedBinding: review['review_binding'] as String,
+            ),
+            throwsFormatException,
+          );
+        },
+      );
     }
     final root = corpus(name);
     if (root['public_fixture'] != true ||
@@ -66,12 +73,17 @@ void main() {
     }
     for (final family
         in (root['families'] as List? ?? [root]).cast<Map<String, dynamic>>()) {
-      test('current $name/${family['family'] ?? 'single'} unmodified capture parses', () {
-        final review = valid(family);
-        expect(review['schema_version'], 3);
-        NativeSigningRoundReview.fromNative(
-          review, expectedBinding: review['review_binding'] as String);
-      });
+      test(
+        'current $name/${family['family'] ?? 'single'} unmodified capture parses',
+        () {
+          final review = valid(family);
+          expect(review['schema_version'], 3);
+          NativeSigningRoundReview.fromNative(
+            review,
+            expectedBinding: review['review_binding'] as String,
+          );
+        },
+      );
       for (final entry
           in (family['cases'] as List).cast<Map<String, dynamic>>()) {
         record(
@@ -106,10 +118,23 @@ void main() {
     ('outer operation digest', ['operation_id'], '11'),
     ('outer request digest', ['request_digest'], '11'),
     ('outer binding digest', ['review_binding'], '11'),
-    ('geometry zero bytes', ['projected_response_geometry', 'canonical_bytes'], 0),
-    ('geometry zero frames', ['projected_response_geometry', 'fragment_count'], 0),
-    for (final key in ['roundCount', 'final_round', 'expected_prefix_digest',
-      'first_ordinal', 'end_ordinal'])
+    (
+      'geometry zero bytes',
+      ['projected_response_geometry', 'canonical_bytes'],
+      0,
+    ),
+    (
+      'geometry zero frames',
+      ['projected_response_geometry', 'fragment_count'],
+      0,
+    ),
+    for (final key in [
+      'roundCount',
+      'final_round',
+      'expected_prefix_digest',
+      'first_ordinal',
+      'end_ordinal',
+    ])
       ('retired outer field $key', [key], 0),
   ];
   final payment = <Mutation>[
@@ -330,14 +355,20 @@ void main() {
         // Every mutant has its own accepted current control, so rejection
         // cannot pass solely because the parent envelope is obsolete.
         NativeSigningRoundReview.fromNative(
-          review, expectedBinding: review['review_binding'] as String);
+          review,
+          expectedBinding: review['review_binding'] as String,
+        );
         final copy = jsonDecode(jsonEncode(review)) as Map<String, dynamic>;
         dynamic target = copy;
         for (final key in path.take(path.length - 1)) {
           target = target[key];
         }
         target[path.last] = value;
-        expect(copy, isNot(equals(review)), reason: 'Mutation must change its parent');
+        expect(
+          copy,
+          isNot(equals(review)),
+          reason: 'Mutation must change its parent',
+        );
         record(
           '$parent/derived:$name',
           copy,

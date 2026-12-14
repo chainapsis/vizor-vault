@@ -456,9 +456,7 @@ Future<void> _prepare(
       late final RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
         canonicalRound: true,
-        roundReviewBuilder: (id) => {
-          ...service.defaultRoundReview(id),
-        },
+        roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
       )..installChannel();
       final app = await _lockedApp(signer, requests: service);
       addTearDown(() async {

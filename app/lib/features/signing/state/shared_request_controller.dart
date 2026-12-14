@@ -1051,7 +1051,8 @@ final class SharedRequestController extends ChangeNotifier {
     final presentedReview = review ?? _review;
     if (presentedReview is! SharedRoundReviewReady ||
         !pending.isSigningRound ||
-        pending.frameCount != presentedReview.review.projectedResponseFragments ||
+        pending.frameCount !=
+            presentedReview.review.projectedResponseFragments ||
         pending.frameCount !=
             (presentedReview.review.projectedResponseBytes + 599) ~/ 600) {
       throw const NativeFailure('invalid_shared_spend_response');
