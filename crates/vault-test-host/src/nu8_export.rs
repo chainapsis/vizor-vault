@@ -107,6 +107,25 @@ pub fn sign_prove_extract(
         .map_err(|e| anyhow!("verify response against original: {e:?}"))?;
     let response = verified.response();
 
+    // Match the original action positions after the builder's shuffle. Owned
+    // change counterparts need signatures, but preauthorized padding does not.
+    let unsigned_orchard = original
+        .orchard()
+        .actions()
+        .iter()
+        .enumerate()
+        .filter(|(_, action)| action.spend().spend_auth_sig().is_none())
+        .map(|(index, _)| index);
+    let signed_orchard = response.children()[0]
+        .signatures()
+        .iter()
+        .filter(|signature| signature.pool == PoolId::Orchard)
+        .map(|signature| signature.action_index as usize);
+    ensure!(
+        unsigned_orchard.eq(signed_orchard),
+        "Orchard signatures differ from the original unsigned actions"
+    );
+
     let original_sighash = Signer::new(original.clone())
         .map_err(|e| anyhow!("original sighash: {e:?}"))?
         .shielded_sighash();
@@ -121,7 +140,7 @@ pub fn sign_prove_extract(
     let dfvk = ufvk.sapling().context("Sapling viewing key")?;
     // Host role: attach each P2PKH input's public-key preimage so the signature can be
     // placed in a scriptSig. Candidates come from the account's public transparent key.
-    let account_pubkey = ufvk.transparent().context("transparent viewing key")?;
+    let account_pubkey = ufvk.p2pkh().context("transparent viewing key")?;
     let mut preimages = Vec::new();
     for input in original.transparent().inputs() {
         let mut found = Vec::new();

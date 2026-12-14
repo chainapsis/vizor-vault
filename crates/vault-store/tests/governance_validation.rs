@@ -1,6 +1,7 @@
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
+use vault_core::consensus_parameters::NU8_MAINNET_ACTIVATION_HEIGHT;
 use vault_core::{
     RequestId, SigningRequest, SupportedConsensusBranch,
     governance::{
@@ -142,12 +143,18 @@ fn delegation_with_payment(fixture: &fixture_support::Fixture, dummy: bool) -> V
     let parsed = Pczt::parse(fixture.pczts[1]).unwrap();
     let output = parsed.ironwood().actions()[0].output().recipient().unwrap();
     let network = account(fixture).account_export().network;
-    let address = Address::try_from_items(vec![Receiver::Orchard(output)])
-        .unwrap()
-        .encode(&match network {
-            vault_core::NetworkId::Mainnet => NetworkType::Main,
-            vault_core::NetworkId::Testnet => NetworkType::Test,
-        });
+    let address = Address::try_from_items(
+        zcash_address::unified::Revision::R0,
+        vec![Receiver::Orchard(output)]
+            .into_iter()
+            .map(zcash_address::unified::Uitem::Data)
+            .collect(),
+    )
+    .unwrap()
+    .encode(&match network {
+        vault_core::NetworkId::Mainnet => NetworkType::Main,
+        vault_core::NetworkId::Testnet => NetworkType::Test,
+    });
     action["cv_net"] = Value::Null;
     action["output"]["cmx"] = Value::Null;
     action["output"]["value"] = serde_json::json!(if dummy { 0 } else { 1 });
@@ -484,9 +491,15 @@ fn governance_predicate_binds_full_hotkey_receiver_not_only_its_x_coordinate() {
     assert!(bool::from(
         Address::from_raw_address_bytes(&receiver).is_some()
     ));
-    let other = RawAddress::try_from_items(vec![Receiver::Orchard(receiver)])
-        .unwrap()
-        .encode(&NetworkType::Main);
+    let other = RawAddress::try_from_items(
+        zcash_address::unified::Revision::R0,
+        vec![Receiver::Orchard(receiver)]
+            .into_iter()
+            .map(zcash_address::unified::Uitem::Data)
+            .collect(),
+    )
+    .unwrap()
+    .encode(&NetworkType::Main);
     let mut changed = json_pczt(&decorate(f, 0));
     changed["ironwood"]["actions"][0]["output"]["user_address"] = Value::String(other);
     let result = validate_delegation(&paired, policy, &request(&paired, raw_pczt(changed)));
@@ -793,12 +806,10 @@ fn synthetic_branch_edits_cannot_replace_the_sdk_tx1_signature_profile() {
 fn governance_fixed_tx1_profile_is_independent_of_nu8_snapshot_schedules() {
     use vault_core::governance::GovernanceValidationError;
     use vault_protocol::NetworkId;
-    use zcash_protocol::consensus::{
-        BranchId, NU8_MAINNET_ACTIVATION_HEIGHT, Network, NetworkUpgrade, Parameters as _,
-    };
+    use zcash_protocol::consensus::{BranchId, Network, NetworkUpgrade, Parameters as _};
 
     for (network, activation) in [
-        (NetworkId::Mainnet, u32::from(NU8_MAINNET_ACTIVATION_HEIGHT)),
+        (NetworkId::Mainnet, NU8_MAINNET_ACTIVATION_HEIGHT),
         (
             NetworkId::Testnet,
             u32::from(

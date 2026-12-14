@@ -87,7 +87,8 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.generate-native-status python3 scripts/generate-native-status.py --check
   run_check host.test-check-native-refusal-names python3 scripts/test-check-native-refusal-names.py
   run_check host.check-native-refusal-names python3 scripts/check-native-refusal-names.py
-  run_check host.check-third-party-patches python3 scripts/check-third-party-patches.py
+  run_check host.test-check-zakura-dependencies python3 scripts/test-check-zakura-dependencies.py
+  run_check host.check-zakura-dependencies python3 scripts/check-zakura-dependencies.py
   run_check host.test-verify-signing-ui-gate python3 scripts/test-verify-signing-ui-gate.py
   run_check host.test-capture-preflight python3 scripts/test-capture-preflight.py
   run_check host.test-native-build-rustc python3 scripts/test-native-build-rustc.py
@@ -108,11 +109,6 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-vault-core cargo test --locked -p vault-core
   run_check host.test-vault-store cargo test --locked -p vault-store --features test-authorization
   run_check host.test-vault-pq cargo test --locked -p vault-pq
-  # The vendored zakura-protocol is not a workspace member; its own tests run on a copy under its published lockfile.
-  mkdir -p "$task_root/artifacts"
-  third_party_run="$(mktemp -d "$task_root/artifacts/third-party-tests.XXXXXX")"
-  cp -R third_party/zakura-protocol-5.4.0 "$third_party_run/"
-  (cd "$third_party_run/zakura-protocol-5.4.0" && run_check host.vendored cargo test --locked --lib --target-dir "$task_root/target/third-party")
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_root/target"
   mkdir -p "$task_root/artifacts"

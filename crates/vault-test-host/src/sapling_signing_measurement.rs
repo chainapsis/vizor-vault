@@ -411,9 +411,10 @@ fn build_notes_with_version(
             (a.output().recipient() == &Some(foreign.to_raw_address_bytes())).then_some(i)
         })
         .collect();
-    let address = zcash_keys::address::UnifiedAddress::from_receivers(Some(foreign), None, None)
-        .unwrap()
-        .encode(&params);
+    let address =
+        zcash_keys::address::UnifiedAddress::from_receivers(Some(foreign), None, None, None, None)
+            .unwrap()
+            .encode(&params);
     let mut owned_transparent_derivation = if matches!(destination, Destination::OwnedTransparent) {
         let fingerprint =
             zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED).unwrap();
