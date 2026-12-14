@@ -390,7 +390,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun retryWalletLockOnForeground() {
-        lifecycleLockForegroundRetryPending = sessionSelection.isDraining()
+        lifecycleLockForegroundRetryPending = sessionSelection.isDraining() && !sessionSelection.requiresExplicitLockRetry()
         if (lifecycleLockForegroundRetryPending) lockWalletForLifecycle()
     }
 
@@ -441,6 +441,7 @@ open class MainActivity : FlutterActivity() {
     private fun lockWalletForLifecycle() {
         requestKeepAwake.revokeAll()
         qrPresentation.revokeAll()
+        if (sessionSelection.requiresExplicitLockRetry()) return
         val lease = try { sessionSelection.begin() } catch (_: Exception) {
             runOnUiThread(::showWalletLockFailureGuidance); return
         } ?: return
@@ -481,9 +482,11 @@ open class MainActivity : FlutterActivity() {
 
     /** Explicit Lock joins Rust's executor and each exact native cleanup receipt. */
     private fun lockWalletExplicitly(result: MethodChannel.Result, publicFramePainted: Boolean = false) {
+        sessionSelection.requireExplicitLockRetry()
+        lifecycleLockForegroundRetryPending = false
         // A completed Rust receipt can outlive its native cleanup. Newly admitted
         // work needs a new Rust fence rather than joining that earlier receipt.
-        val lease = try { sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork } ?: sessionSelection.begin() } catch (_: Exception) {
+        val lease = try { sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork } ?: sessionSelection.beginExplicit() } catch (_: Exception) {
             privateWorkEffects.applyRetirements()
             result.error("vault_storage", "Wallet lock did not complete.", null); return
         }
@@ -2798,6 +2801,8 @@ open class MainActivity : FlutterActivity() {
                         else if (!isForeground)
                             result.error("vault_busy", "Wallet lock is unavailable now.", null)
                         else if (!registeredLockResources()) {
+                            sessionSelection.requireExplicitLockRetry()
+                            lifecycleLockForegroundRetryPending = false
                             val fault = custodyFault
                             result.error(if (fault) "vault_storage" else "vault_busy",
                                 if (fault) "Wallet lock did not complete." else "Wallet lock is unavailable now.", null)

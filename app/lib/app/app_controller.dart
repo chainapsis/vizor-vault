@@ -63,6 +63,7 @@ import '../core/native/biometric_policy_change.dart';
 import '../features/signing/state/shared_request_controller.dart';
 import '../features/address_check/state/address_controller.dart';
 import '../features/scanning/state/unified_scan_controller.dart';
+import '../features/scanning/state/scan_handoff_owner.dart';
 import '../core/design/theme/design_tokens.dart';
 
 const _recoveryPresentationFailureCodes = {
@@ -77,49 +78,6 @@ const _phrasePresentationFailureCodes = {
   'vault_screenshot_taken',
   'vault_recovery_screenshot_exposure',
 };
-
-final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
-  const _PreparedAppUnifiedSelection({
-    required this.selectedHandle,
-    required this._acceptsSelectedState,
-    required this._selectedStateEpoch,
-    required this._preserveSelectedTerminalCause,
-    required this._applySelectedState,
-    required this._commit,
-    required this._cleanup,
-  });
-
-  @override
-  final String selectedHandle;
-  final bool Function() _acceptsSelectedState;
-  final int Function() _selectedStateEpoch;
-  final void Function(SelectedScanSnapshot state)
-  _preserveSelectedTerminalCause;
-  final String? Function(SelectedScanSnapshot state) _applySelectedState;
-  final void Function() _commit;
-  final Future<PrivateCloseOutcome> Function(NativeFailure? failure) _cleanup;
-
-  @override
-  bool get acceptsSelectedState => _acceptsSelectedState();
-
-  @override
-  int get selectedStateEpoch => _selectedStateEpoch();
-
-  @override
-  void preserveSelectedTerminalCause(SelectedScanSnapshot state) =>
-      _preserveSelectedTerminalCause(state);
-
-  @override
-  String? applySelectedState(SelectedScanSnapshot state) =>
-      _applySelectedState(state);
-
-  @override
-  void commit() => _commit();
-
-  @override
-  Future<PrivateCloseOutcome> cleanup({NativeFailure? failure}) =>
-      _cleanup(failure);
-}
 
 class _PrivateRead {
   _PrivateRead(this.id, this.lease);
@@ -316,6 +274,14 @@ class AppController extends ChangeNotifier {
     );
     _passphrase = passphraseService ?? PlatformPassphraseClient(extraWords);
     extraWords.addListener(_extraWordChanged);
+    _scanHandoff = ScanHandoffOwner(
+      requests: requests,
+      addresses: addresses,
+      acknowledgePresentation: (selection) =>
+          unified.acknowledgeSelectedPresentation(selection),
+      terminalFailure: () => unified.terminalFailure,
+      clearTerminalFailure: () => unified.clearTerminalFailure(),
+    );
     unified = UnifiedScanController(
       unifiedScanService ??
           PlatformUnifiedScanClient(selectedContext: () => _selectedContext),
@@ -388,6 +354,7 @@ class AppController extends ChangeNotifier {
   late final SharedRequestController requests;
   late final AddressController addresses;
   late final UnifiedScanController unified;
+  late final ScanHandoffOwner _scanHandoff;
   final VaultClient _vault;
   WalletEntryState get _walletEntryState => sessionProjection.entryState;
   WalletEntryState get walletEntryState => _walletEntryState;
@@ -966,7 +933,6 @@ class AppController extends ChangeNotifier {
   final _privateOwner = PrivateOperationOwner();
   final _operationPresentations =
       <PrivateOperationLease, _OperationPresentation>{};
-  AppRouteStamp? _scanExitPresentationRoute;
 
   PrivateOperationLease? _beginOperation(
     PrivateOperationKind kind, {
@@ -1289,7 +1255,8 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  UnifiedScanFailureNotice? _unifiedScanFailureNotice;
+  UnifiedScanFailureNotice? get _unifiedScanFailureNotice =>
+      _scanHandoff.failureNotice;
   UnifiedScanFailureNotice? get unifiedScanFailureNotice =>
       _unifiedScanFailureNotice;
   bool get inventoryBusy => sessionProjection.inventoryBusy;
@@ -3662,74 +3629,15 @@ class AppController extends ChangeNotifier {
       }
     }
 
-    return switch (selection) {
-      UnifiedRequestSelection(
-        :final session,
-        :final requestState,
-        :final progress,
-      ) =>
-        () {
-          final adoption = requests.prepareUnifiedSelection(
-            session,
-            requestState,
-            progress,
-            confirmPresentation: () =>
-                unified.acknowledgeSelectedPresentation(selection),
-          );
-          return _PreparedAppUnifiedSelection(
-            selectedHandle: session.handle,
-            acceptsSelectedState: () =>
-                requests.acceptsUnifiedSelectedState(adoption),
-            selectedStateEpoch: () =>
-                requests.unifiedSelectedStateEpoch(adoption),
-            preserveSelectedTerminalCause: (state) =>
-                requests.preserveUnifiedSelectedTerminalCause(adoption, state),
-            applySelectedState: (state) =>
-                requests.applyUnifiedSelectedState(adoption, state),
-            commit: () {
-              final preparedCommit = requests.prepareUnifiedSelectionCommit(
-                adoption,
-              );
-              transfer(
-                AppEvent.selectUnifiedRequest,
-                PrivateOperationKind.request,
-              );
-              requests.commitUnifiedSelection(preparedCommit);
-              notifyListeners();
-            },
-            cleanup: (failure) =>
-                requests.closeUnifiedSelection(adoption, failure: failure),
-          );
-        }(),
-      UnifiedAddressSelection(:final session) => () {
-        final adoption = addresses.prepareUnifiedSelection(
-          session,
-          confirmPresentation: () =>
-              unified.acknowledgeSelectedPresentation(selection),
-        );
-        return _PreparedAppUnifiedSelection(
-          selectedHandle: session.handle,
-          acceptsSelectedState: () => false,
-          selectedStateEpoch: () => 0,
-          preserveSelectedTerminalCause: (_) =>
-              throw const NativeFailure('invalid_unified_scan_selection'),
-          applySelectedState: (_) =>
-              throw const NativeFailure('invalid_unified_scan_selection'),
-          commit: () {
-            final preparedCommit = addresses.prepareUnifiedSelectionCommit(
-              adoption,
-            );
-            transfer(
-              AppEvent.selectUnifiedAddress,
-              PrivateOperationKind.address,
-            );
-            addresses.commitUnifiedSelection(preparedCommit);
-            notifyListeners();
-          },
-          cleanup: (_) => addresses.closePresentation(),
-        );
-      }(),
-    };
+    return _scanHandoff.prepareSelection(
+      selection,
+      transfer: (kind) => transfer(switch (kind) {
+        PrivateOperationKind.request => AppEvent.selectUnifiedRequest,
+        PrivateOperationKind.address => AppEvent.selectUnifiedAddress,
+        _ => throw const NativeFailure('invalid_unified_scan_selection'),
+      }, kind),
+      onCommitted: notifyListeners,
+    );
   }
 
   Future<void> openUnifiedScan({
@@ -3770,33 +3678,33 @@ class AppController extends ChangeNotifier {
   Future<void> closeUnifiedScan({Future<void> Function()? afterHidden}) async {
     if (stage != AppStage.unifiedScan) return;
     final route = _state.stamp;
-    if (afterHidden != null) _scanExitPresentationRoute = route;
-    try {
-      final lease = _privateOwner.current;
-      if (lease != null) _privateOwner.close(lease);
-      final epoch = ++_navigationEpoch;
-      final outcome = await unified.closePresentation();
-      if (_privateOwner.owns(lease)) _settleOperation(lease, outcome);
-      if (_disposed || epoch != _navigationEpoch) return;
-      if (outcome == PrivateCloseOutcome.failed) {
-        _setupCleanupFault = true;
-        recoveryMessage = AppMessage.unifiedScanCleanup;
-        _dispatch(AppEvent.storageFault);
-      } else {
-        // Presentation only: native hidden ACK and lease settlement are done.
-        if (afterHidden != null) {
-          await _awaitPresentationExit(afterHidden);
-          if (_disposed || epoch != _navigationEpoch) return;
-        }
-        _dispatch(AppEvent.closeUnifiedScan, from: route);
-      }
-      notifyListeners();
-      if (_foregroundReadDeferred) await _drainInventory(routeExit: true);
-    } finally {
-      if (_scanExitPresentationRoute == route) {
-        _scanExitPresentationRoute = null;
-      }
-    }
+    await _scanHandoff.closeUnified(
+      route: route,
+      closePresentation: unified.closePresentation,
+      afterHidden: afterHidden,
+      awaitExit: _awaitPresentationExit,
+      beginClose: () {
+        final lease = _privateOwner.current;
+        if (lease != null) _privateOwner.close(lease);
+        final epoch = ++_navigationEpoch;
+        return ScanCloseAttempt(
+          settle: (outcome) {
+            if (_privateOwner.owns(lease)) _settleOperation(lease, outcome);
+          },
+          isCurrent: () => !_disposed && epoch == _navigationEpoch,
+          failed: () {
+            _setupCleanupFault = true;
+            recoveryMessage = AppMessage.unifiedScanCleanup;
+            _dispatch(AppEvent.storageFault);
+          },
+          closeRoute: () => _dispatch(AppEvent.closeUnifiedScan, from: route),
+          publish: notifyListeners,
+          drain: () async {
+            if (_foregroundReadDeferred) await _drainInventory(routeExit: true);
+          },
+        );
+      },
+    );
   }
 
   Future<void> openRequestReview() async {
@@ -3907,21 +3815,27 @@ class AppController extends ChangeNotifier {
   Future<void> closeAddressCheck() async {
     if (stage != AppStage.addressCheck) return;
     final route = _state.stamp;
-    final lease = _privateOwner.current;
-    if (lease != null) _privateOwner.close(lease);
-    final epoch = ++_navigationEpoch;
-    final outcome = await addresses.closePresentation();
-    _settleOperation(lease, outcome);
-    if (_disposed || epoch != _navigationEpoch) return;
-    if (outcome == PrivateCloseOutcome.failed) {
-      _setupCleanupFault |= addresses.hasCleanupFault;
-      recoveryMessage = AppMessage.addressCleanup;
-      _dispatch(AppEvent.storageFault);
-    } else {
-      _dispatch(AppEvent.closeAddress, from: route);
-    }
-    notifyListeners();
-    await _drainInventory(routeExit: true);
+    await _scanHandoff.closeAddress(
+      beginClose: () {
+        final lease = _privateOwner.current;
+        if (lease != null) _privateOwner.close(lease);
+        final epoch = ++_navigationEpoch;
+        return ScanCloseAttempt(
+          settle: (outcome) {
+            _settleOperation(lease, outcome);
+          },
+          isCurrent: () => !_disposed && epoch == _navigationEpoch,
+          failed: () {
+            _setupCleanupFault |= addresses.hasCleanupFault;
+            recoveryMessage = AppMessage.addressCleanup;
+            _dispatch(AppEvent.storageFault);
+          },
+          closeRoute: () => _dispatch(AppEvent.closeAddress, from: route),
+          publish: notifyListeners,
+          drain: () => _drainInventory(routeExit: true),
+        );
+      },
+    );
   }
 
   Future<void> closeRequestReview({
@@ -3929,25 +3843,29 @@ class AppController extends ChangeNotifier {
   }) async {
     if (stage != AppStage.requestReview) return;
     final route = _state.stamp;
-    final lease = _privateOwner.current;
-    if (lease != null) _privateOwner.close(lease);
-    final epoch = ++_navigationEpoch;
-    final outcome = await requests.closePresentation(terminal: true);
-    _settleOperation(lease, outcome);
-    if (_disposed || epoch != _navigationEpoch) return;
-    if (outcome == PrivateCloseOutcome.failed) {
-      _setupCleanupFault |= requests.hasCleanupFault;
-      recoveryMessage = AppMessage.sharedRequestCleanup;
-      _dispatch(AppEvent.storageFault);
-    } else {
-      if (afterHidden != null) {
-        await _awaitPresentationExit(afterHidden);
-        if (_disposed || epoch != _navigationEpoch) return;
-      }
-      _dispatch(AppEvent.closeRequest, from: route);
-    }
-    notifyListeners();
-    await _drainInventory(routeExit: true);
+    await _scanHandoff.closeRequest(
+      afterHidden: afterHidden,
+      awaitExit: _awaitPresentationExit,
+      beginClose: () {
+        final lease = _privateOwner.current;
+        if (lease != null) _privateOwner.close(lease);
+        final epoch = ++_navigationEpoch;
+        return ScanCloseAttempt(
+          settle: (outcome) {
+            _settleOperation(lease, outcome);
+          },
+          isCurrent: () => !_disposed && epoch == _navigationEpoch,
+          failed: () {
+            _setupCleanupFault |= requests.hasCleanupFault;
+            recoveryMessage = AppMessage.sharedRequestCleanup;
+            _dispatch(AppEvent.storageFault);
+          },
+          closeRoute: () => _dispatch(AppEvent.closeRequest, from: route),
+          publish: notifyListeners,
+          drain: () => _drainInventory(routeExit: true),
+        );
+      },
+    );
   }
 
   void acknowledgeAccount(bool value) {
@@ -4982,23 +4900,20 @@ class AppController extends ChangeNotifier {
     if (lease?.kind == PrivateOperationKind.unifiedScan && outcome != null) {
       final route = _state.stamp;
       _settleOperation(lease, outcome);
-      if (outcome == PrivateCloseOutcome.failed) {
-        _unifiedScanFailureNotice = null;
-        unified.clearTerminalFailure();
+      final settlement = _scanHandoff.observeSettlement(
+        outcome,
+        onScanRoute: stage == AppStage.unifiedScan,
+      );
+      if (settlement == ScanSettlement.cleanupFailed) {
         _setupCleanupFault = true;
         recoveryMessage = AppMessage.unifiedScanCleanup;
         _dispatch(AppEvent.storageFault, from: route);
-      } else if (outcome == PrivateCloseOutcome.released &&
-          stage == AppStage.unifiedScan) {
-        _unifiedScanFailureNotice = unified.terminalFailure;
-        if (const {
-          'cancelled',
-          'inactive',
-          'unavailable',
-        }.contains(unified.terminalFailure?.supportCode)) {
+      } else if (settlement == ScanSettlement.released ||
+          settlement == ScanSettlement.contextRefused) {
+        if (settlement == ScanSettlement.contextRefused) {
           unawaited(_refreshContextAfterRefusal());
         }
-        if (_scanExitPresentationRoute != route) {
+        if (!_scanHandoff.suppressesAutomaticExit(route)) {
           _dispatch(AppEvent.closeUnifiedScan, from: route);
         }
       }
@@ -5008,8 +4923,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _clearUnifiedScanFailure() {
-    _unifiedScanFailureNotice = null;
-    unified.clearTerminalFailure();
+    _scanHandoff.clearFailure();
   }
 
   /// Dismisses the completed scan diagnostic shown on Home.
