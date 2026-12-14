@@ -1349,7 +1349,9 @@ mod tests {
 
         let account = Message::decode_for_ur_type(
             vault_protocol::UrMessageType::Account.as_str(),
-            include_bytes!("../../../fixtures/native-vault/account-export.cbor"),
+            &crate::current_account::encoded(include_bytes!(
+                "../../../fixtures/native-vault/account-export.cbor"
+            )),
         )
         .unwrap();
         let mut encoder = UrFragmentEncoder::new(&account, 400).unwrap();
