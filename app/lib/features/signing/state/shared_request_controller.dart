@@ -225,9 +225,6 @@ final class SharedRequestController extends ChangeNotifier {
   static const oneTimeAddressVerificationDisabledMessage = ControllerMessage(
     ControllerMessageCode.oneTimeAddressVerificationDisabled,
   );
-  static const pqTransparentSigningDisabledMessage = ControllerMessage(
-    ControllerMessageCode.pqTransparentSigningDisabled,
-  );
   static const consensusBranchExpiryMessage = ControllerMessage(
     ControllerMessageCode.consensusBranchExpiry,
   );
@@ -1816,12 +1813,6 @@ final class SharedRequestController extends ChangeNotifier {
           VaultNativeStatus.oneTimeAddressVerificationDisabled,
         ) =>
       oneTimeAddressVerificationDisabledMessage,
-    NativeFailure()
-        when _matchesRequestRefusal(
-          failure,
-          VaultNativeStatus.pqTransparentSigningDisabled,
-        ) =>
-      pqTransparentSigningDisabledMessage,
     NativeFailure()
         when _matchesRequestRefusal(
               failure,

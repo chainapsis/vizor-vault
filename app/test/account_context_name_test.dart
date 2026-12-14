@@ -148,7 +148,6 @@ void main() {
         await capture('home');
         for (final flow in [
           CredentialFlow.account,
-          CredentialFlow.quantumSafeAddress,
           CredentialFlow.signing,
           CredentialFlow.phrase,
         ]) {

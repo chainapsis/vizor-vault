@@ -183,9 +183,9 @@ fn native_mainnet_voting_round_signs_and_verifies_each_original_producer_pczt() 
             .unwrap()
             .derive_network_material(NetworkId::Mainnet);
         let identity = material.process_viewing_identity().unwrap();
-        let limits = SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap();
+        let limits = SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap();
         let prepared = identity
-            .prepare_signing_round_zero(policy(), request.clone(), limits)
+            .prepare_signing_request(policy(), request.clone(), limits)
             .unwrap_or_else(|error| panic!("Mainnet snapshot {height}: {error:?}"));
         assert_eq!(
             prepared.review().purpose(),
@@ -197,7 +197,7 @@ fn native_mainnet_voting_round_signs_and_verifies_each_original_producer_pczt() 
         let completed = material
             .finish_signing_round_authorized(operation, &lease, &identity)
             .unwrap();
-        rounds::prepare_round_zero(identity.signing_account(), policy(), request, limits)
+        rounds::prepare_request(identity.signing_account(), policy(), request, limits)
             .unwrap()
             .verify_response(completed.canonical_response())
             .unwrap();

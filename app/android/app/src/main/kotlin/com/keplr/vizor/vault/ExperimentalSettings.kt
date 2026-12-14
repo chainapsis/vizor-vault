@@ -76,11 +76,8 @@ internal class ExperimentalSettings(
 }
 
 /**
- * Whether a request may start. Each setting whose publication failed is published again
- * first, as on iOS. Only the one-time setting has to be known: until the post-quantum
- * setting reaches Rust, Rust keeps it off and refuses post-quantum requests itself.
+ * Request admission waits for the one-time setting's native publication.
  */
-internal fun experimentalSettingsAdmitStart(oneTime: ExperimentalSettings, postQuantum: ExperimentalSettings): Boolean {
-    postQuantum.bootstrap()
+internal fun experimentalSettingsAdmitStart(oneTime: ExperimentalSettings): Boolean {
     return oneTime.bootstrap()
 }

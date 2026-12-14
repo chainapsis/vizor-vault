@@ -1,4 +1,4 @@
-//! Rust-only owner for one native signing operation across ordered rounds.
+//! Native owner for independently reviewed signing requests.
 //!
 //! This module deliberately has no C ABI or global-message admission. Platform
 //! activation remains separate later work.
@@ -13,16 +13,15 @@ use vault_core::{
 };
 use vault_protocol::{
     AccountCommitment, NetworkId,
-    logical_manifest::{LogicalManifestDigest, LogicalOperationId},
+    logical_manifest::LogicalOperationId,
     signing_round::{
-        AcceptedPrefixDigest, SigningRoundDigest, SigningRoundRequest,
-        SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
+        SigningRoundDigest, SigningRoundRequest, SigningRoundRequestReassembler,
+        SigningRoundRequestReceiveStatus,
     },
 };
 use vault_store::{
-    native_operation::CompletedSigningRoundResponse, native_operation::ComputedSigningPrefix,
-    native_operation::NativeSigningRoundOperation, native_operation::PreparedSigningRound,
-    native_vault::VaultProcessViewingIdentity,
+    native_operation::CompletedSigningRoundResponse, native_operation::NativeSigningRoundOperation,
+    native_operation::PreparedSigningRound, native_vault::VaultProcessViewingIdentity,
 };
 use zeroize::Zeroizing;
 
@@ -31,20 +30,23 @@ use vault_protocol::signing_round::SigningRoundResponse;
 
 mod carrier;
 mod intake;
+mod prepared;
 mod response;
 mod retirement;
 mod signing;
 
 pub use carrier::RoundReviewBinding;
 use carrier::{
-    RoundOperation, RoundPrefix, RoundPrepared, RoundReassembler, RoundReceived, RoundRequest,
-    RoundResponse,
+    RoundOperation, RoundPrepared, RoundReassembler, RoundReceived, RoundRequest, RoundResponse,
 };
 pub(crate) use intake::scan_begin_supported;
 pub use intake::{
     acknowledge_hidden, camera_stopped, cancel_intake, scan_begin, scan_frame, scan_status,
 };
 pub(super) use intake::{adopt_unified_supported_locked, replay_unified_first_fragment};
+pub use prepared::{
+    abort_prepared, commit_prepared, prepare_hidden, prepared_review, prepared_state,
+};
 pub use response::{
     conceal_request, mark_delivery_lost, redisplay, response_frame, terminal_cancel,
 };
@@ -54,9 +56,7 @@ pub(super) use retirement::{
     begin_lifecycle_retirement, preflight_lifecycle_retirement, retire_for_lifecycle,
 };
 pub(crate) use signing::approve_observed;
-pub use signing::{
-    approve, finish, prepare_continuation, prepare_round_zero, review, rollback_authorization,
-};
+pub use signing::{approve, finish, prepare_request, review, rollback_authorization};
 
 #[cfg(test)]
 use intake::classify_staged_request;
@@ -94,6 +94,27 @@ static DELIVERY_LOSS_RETIREMENT_DROP_PAUSE: OnceLock<(
 #[cfg(test)]
 static PUBLICATION_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
+
+#[cfg(test)]
+static INTAKE_CLEANUP_SELECTION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    static DEFERRED_PREPARATION_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn take_deferred_preparation_fault(expected: u8) -> bool {
+    DEFERRED_PREPARATION_FAULT.with(|fault| {
+        if fault.get() == expected {
+            fault.set(0);
+            true
+        } else {
+            false
+        }
+    })
+}
 
 #[cfg(test)]
 static FINISH_AUTHORIZATION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
@@ -305,7 +326,7 @@ pub struct RoundHiddenHandle(VaultNativeToken);
 
 pub struct RoundScanBegin {
     pub scan: RoundScanHandle,
-    pub staged_final_candidate: bool,
+    pub replacement_candidate: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -425,7 +446,6 @@ impl RoundResponseHandle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoundDeliveryState {
     AwaitingExplicitAcknowledgement,
-    ContinuationEligible,
     Completed,
     DeliveryLost,
 }
@@ -565,41 +585,23 @@ struct RoundReviewData {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RoundRequestIdentity {
+    family: vault_protocol::UrMessageType,
     operation_id: LogicalOperationId,
     network: NetworkId,
     account_commitment: AccountCommitment,
-    manifest_digest: LogicalManifestDigest,
-    round_index: u32,
-    expected_prefix: Option<AcceptedPrefixDigest>,
-    round_digest: SigningRoundDigest,
-    first_ordinal: u32,
-    end_ordinal: u32,
+    request_digest: SigningRoundDigest,
+    member_count: u32,
 }
-
 impl RoundRequestIdentity {
     fn from_request(request: &SigningRoundRequest) -> Result<Self, VaultNativeStatus> {
-        let first_ordinal = request
-            .children()
-            .first()
-            .ok_or(VaultNativeStatus::BindingMismatch)?
-            .global_ordinal();
-        let end_ordinal = request
-            .children()
-            .last()
-            .ok_or(VaultNativeStatus::BindingMismatch)?
-            .global_ordinal()
-            .checked_add(1)
-            .ok_or(VaultNativeStatus::ResourceLimit)?;
         Ok(Self {
+            family: vault_protocol::UrMessageType::RoundRequest,
             operation_id: request.operation_id(),
             network: request.network(),
             account_commitment: request.account_commitment(),
-            manifest_digest: request.manifest_digest(),
-            round_index: request.round_index(),
-            expected_prefix: request.expected_prefix_digest(),
-            round_digest: request.round_digest(),
-            first_ordinal,
-            end_ordinal,
+            request_digest: request.round_digest(),
+            member_count: u32::try_from(request.children().len())
+                .map_err(|_| VaultNativeStatus::ResourceLimit)?,
         })
     }
 }
@@ -609,8 +611,6 @@ struct RoundOwnerBinding {
     experimental: crate::experimental_policy::Claim,
     request: RoundRequestIdentity,
     review: RoundReviewBinding,
-    prefix: AcceptedPrefixDigest,
-    final_round: bool,
 }
 
 pub(super) enum RoundSession {
@@ -701,14 +701,13 @@ struct RoundIntakeContext {
     generation: u64,
     origin: viewing_api::SelectedOrigin,
     identity: Arc<VaultProcessViewingIdentity>,
-    lineage: ActiveLineage,
     policy: crate::branch_admission::RoundAdmission,
     limits: SigningRoundLimits,
     progress: RoundScanProgress,
 }
 
 struct RoundFramePredecessorAnchor {
-    published: Weak<AcceptedLogicalPrefix>,
+    published: Weak<PublishedRequest>,
     response: Weak<RoundResponsePayload>,
     handle: VaultNativeToken,
     request_retire: VaultNativeToken,
@@ -841,7 +840,6 @@ struct RoundIntakeReceiving {
     request_retire: VaultNativeToken,
     terminal_cancel: VaultNativeToken,
     generation: u64,
-    preserves_eligible_prior: bool,
     progress: RoundScanProgress,
 }
 
@@ -856,28 +854,11 @@ struct RoundIntakeDecoded {
 enum RoundRequestClassification {
     Ordinary,
     Replay,
-    Successor,
     Replacement,
 }
 
 pub(super) struct ActiveRoundSession {
-    lineage: ActiveLineage,
     phase: ActiveRoundPhase,
-}
-
-#[derive(Clone)]
-enum ActiveLineage {
-    RoundZero,
-    Continuation(ContinuationAnchor),
-}
-
-#[derive(Clone)]
-struct ContinuationAnchor {
-    accepted: Arc<AcceptedLogicalPrefix>,
-    selected_identity: Arc<VaultProcessViewingIdentity>,
-    generation: u64,
-    origin: viewing_api::SelectedOrigin,
-    terminal_cancel: VaultNativeToken,
 }
 
 enum ActiveRoundPhase {
@@ -889,7 +870,7 @@ enum ActiveRoundPhase {
 }
 
 pub(super) struct RoundRespondedSession {
-    published: Arc<AcceptedLogicalPrefix>,
+    published: Arc<PublishedRequest>,
     value: RoundResponded,
 }
 
@@ -902,6 +883,69 @@ struct RoundPreparing {
     generation: u64,
     intake_scan: Option<VaultNativeToken>,
     intake_progress: RoundScanProgress,
+    // The same preparing owner retains the immutable projection until native
+    // decode accepts it. Existing retirement/rollback paths detach this payload.
+    candidate: Option<Box<RoundPreparedCandidate>>,
+}
+
+pub struct RoundCandidateHandle(VaultNativeToken);
+impl_round_token!(RoundCandidateHandle);
+
+pub struct RoundPreparedBegin {
+    pub candidate: RoundCandidateHandle,
+    pub request_retire: RoundRequestRetireToken,
+    pub terminal_cancel: RoundTerminalCancelToken,
+    pub binding: RoundReviewBinding,
+    pub review_bytes: usize,
+    pub replacement: bool,
+}
+
+pub enum RoundPreparationOutcome {
+    Prepared(RoundPreparedBegin),
+    Replay(RoundReplayResult),
+}
+
+pub enum RoundPreparedState {
+    Prepared,
+    Committed(RoundBegin),
+    Aborted { retained: bool },
+}
+
+struct RoundPreparedCandidate {
+    token: VaultNativeToken,
+    prepared: RoundPrepared,
+    review: Arc<RoundReviewData>,
+    binding: RoundOwnerBinding,
+    classification: RoundRequestClassification,
+    identity: Arc<VaultProcessViewingIdentity>,
+    origin: viewing_api::SelectedOrigin,
+    predecessor: Option<RoundFramePredecessorAnchor>,
+}
+
+// A single transient handoff receipt, never an authorization or a journal.
+struct RoundCommitReceipt {
+    candidate: VaultNativeToken,
+    scan: VaultNativeToken,
+    review: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
+    binding: RoundOwnerBinding,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    identity: Weak<VaultProcessViewingIdentity>,
+    settled: bool,
+}
+
+struct RoundAbortReceipt {
+    candidate: VaultNativeToken,
+    scan: VaultNativeToken,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    identity: Weak<VaultProcessViewingIdentity>,
+    predecessor: Option<RoundFramePredecessorAnchor>,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
+    terminal: bool,
 }
 
 struct RoundReviewing {
@@ -968,13 +1012,46 @@ struct RoundResponsePayload {
     geometry: RoundResponseGeometry,
 }
 
-pub(super) struct AcceptedLogicalPrefix {
-    prefix: Arc<RoundPrefix>,
+pub(super) struct PublishedRequest {
     binding: RoundOwnerBinding,
 }
 
-pub(super) struct AcceptedPrefixOwner {
-    accepted: Arc<AcceptedLogicalPrefix>,
+#[cfg(test)]
+mod test_activity {
+    use std::cell::Cell;
+
+    std::thread_local! {
+        static COUNTS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+    }
+
+    pub(super) fn protected_material() {
+        COUNTS.with(|c| {
+            let (r, s, k) = c.get();
+            c.set((r + 1, s, k));
+        });
+    }
+
+    pub(super) fn signing() {
+        COUNTS.with(|c| {
+            let (r, s, k) = c.get();
+            c.set((r, s + 1, k));
+        });
+    }
+
+    pub(super) fn commit() {
+        COUNTS.with(|c| {
+            let (r, s, k) = c.get();
+            c.set((r, s, k + 1));
+        });
+    }
+
+    pub(super) fn counts() -> (usize, usize, usize) {
+        COUNTS.with(Cell::get)
+    }
+}
+
+pub(super) struct PublishedRequestOwner {
+    accepted: Arc<PublishedRequest>,
     generation: u64,
     origin: viewing_api::SelectedOrigin,
     selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
@@ -1029,15 +1106,16 @@ impl RoundWorkLedger {
 ///
 /// The live [`RoundSession`] remains in the process-wide [`SessionOwner`] so it
 /// stays mutually exclusive with phrase, address, export and unified-scan
-/// sessions. Accepted continuation authority, terminal retirement and work
-/// drain accounting instead follow the selected viewing generation and are
-/// therefore owned here as one runtime.
+/// sessions. Retained response identity, terminal retirement and work drain
+/// accounting follow the selected viewing generation in this runtime.
 #[derive(Default)]
 pub(super) struct RoundRuntime {
     // Retirement moves this owner out of process-wide storage.
-    pub(super) accepted: Option<Box<AcceptedPrefixOwner>>,
+    pub(super) accepted: Option<Box<PublishedRequestOwner>>,
     pub(super) closing: Option<ClosingRoundMarker>,
     work: RoundWorkLedger,
+    commit_receipt: Option<RoundCommitReceipt>,
+    abort_receipt: Option<RoundAbortReceipt>,
 }
 
 impl RoundRuntime {
@@ -1072,7 +1150,7 @@ impl RoundRuntime {
     }
 }
 
-impl AcceptedPrefixOwner {
+impl PublishedRequestOwner {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
         self.generation == viewing.generation
             && viewing_api::selected_origin(viewing) == Some(self.origin)
@@ -1295,7 +1373,6 @@ fn map_prepare(
     match error {
         SigningRoundPrepareError::Binding => VaultNativeStatus::BindingMismatch,
         SigningRoundPrepareError::MixedPurpose => VaultNativeStatus::MixedPurpose,
-        SigningRoundPrepareError::NotRoundZero => VaultNativeStatus::RoundContinuationUnavailable,
         SigningRoundPrepareError::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
         SigningRoundPrepareError::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,
         SigningRoundPrepareError::ExternalSaplingRecipient => {
@@ -1520,7 +1597,7 @@ enum StageRollbackFinish {
 
 fn accepted_owner_replaced(
     viewing: &viewing_api::ViewingOwner,
-    published: &Arc<AcceptedLogicalPrefix>,
+    published: &Arc<PublishedRequest>,
 ) -> bool {
     viewing.round.closing.is_none()
         && viewing
@@ -1644,7 +1721,7 @@ struct ExactStageGuard {
     predecessor_request_retire: VaultNativeToken,
     predecessor_terminal_cancel: VaultNativeToken,
     predecessor_generation: u64,
-    predecessor_published: Option<Arc<AcceptedLogicalPrefix>>,
+    predecessor_published: Option<Arc<PublishedRequest>>,
     predecessor_response: Option<Arc<RoundResponsePayload>>,
     selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
     origin: viewing_api::SelectedOrigin,
@@ -1674,6 +1751,19 @@ impl ExactStageGuard {
         handle: VaultNativeToken,
         claim: RoundWorkerClaim,
     ) -> Result<Self, VaultNativeStatus> {
+        Self::new_retaining_claim(scan, handle, &mut Some(claim))
+    }
+
+    // The caller retains its counted claim through every fallible check. Only
+    // a successfully constructed guard takes custody of it.
+    fn new_retaining_claim(
+        scan: VaultNativeToken,
+        handle: VaultNativeToken,
+        claim: &mut Option<RoundWorkerClaim>,
+    ) -> Result<Self, VaultNativeStatus> {
+        if claim.is_none() {
+            return Err(VaultNativeStatus::Internal);
+        }
         let viewing = viewing_api::healthy_lock()?;
         let session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -1717,7 +1807,7 @@ impl ExactStageGuard {
             predecessor_response: Some(Arc::clone(&staging.predecessor.value.response)),
             selected_identity: Some(Arc::clone(selected_identity)),
             origin: accepted.origin,
-            claim: Some(claim),
+            claim: claim.take(),
             armed: true,
         })
     }
@@ -1885,54 +1975,14 @@ impl Drop for ExactStageGuard {
     }
 }
 
-enum PrepareMode {
-    RoundZero,
-    Continuation,
-}
-
-impl ActiveLineage {
-    fn terminal_cancel(&self, fresh: VaultNativeToken) -> VaultNativeToken {
-        match self {
-            Self::RoundZero => fresh,
-            Self::Continuation(anchor) => anchor.terminal_cancel.clone(),
-        }
-    }
-
-    fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
-        match self {
-            Self::RoundZero => {
-                (viewing.round.accepted.is_none()
-                    || viewing.round.accepted.as_ref().is_some_and(|accepted| {
-                        accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
-                            && accepted.is_current(viewing)
-                    }))
-                    && viewing.round.closing.is_none()
-                    && !viewing_api::selection_mutation_pending(viewing)
-            }
-            Self::Continuation(anchor) => {
-                viewing.generation == anchor.generation
-                    && viewing.round.closing.is_none()
-                    && !viewing_api::selection_mutation_pending(viewing)
-                    && viewing_api::selected_origin(viewing) == Some(anchor.origin)
-                    && viewing_api::selected_identity(viewing)
-                        .is_some_and(|current| Arc::ptr_eq(&current, &anchor.selected_identity))
-                    && viewing.round.accepted.as_ref().is_some_and(|current| {
-                        current.generation == anchor.generation
-                            && current.origin == anchor.origin
-                            && matches!(
-                                current.delivery,
-                                RoundDeliveryState::ContinuationEligible
-                                    | RoundDeliveryState::AwaitingExplicitAcknowledgement
-                            )
-                            && current.terminal_cancel == anchor.terminal_cancel
-                            && Arc::ptr_eq(&current.accepted, &anchor.accepted)
-                            && current.selected_identity.as_ref().is_some_and(|identity| {
-                                Arc::ptr_eq(identity, &anchor.selected_identity)
-                            })
-                    })
-            }
-        }
-    }
+fn independent_owner_is_current(viewing: &viewing_api::ViewingOwner) -> bool {
+    (viewing.round.accepted.is_none()
+        || viewing.round.accepted.as_ref().is_some_and(|accepted| {
+            accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
+                && accepted.is_current(viewing)
+        }))
+        && viewing.round.closing.is_none()
+        && !viewing_api::selection_mutation_pending(viewing)
 }
 
 fn remaining_ms(deadline: Instant) -> u32 {
@@ -1956,7 +2006,7 @@ fn positive_remaining_ms(deadline: Instant) -> Result<u32, VaultNativeStatus> {
 
 impl ActiveRoundSession {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
-        self.lineage.is_current(viewing)
+        independent_owner_is_current(viewing)
     }
 }
 
@@ -2061,46 +2111,11 @@ impl RoundSession {
             }
         }
     }
-
-    fn preserves_eligible_prior(&self) -> bool {
-        match self {
-            Self::Intake(intake) => matches!(
-                &intake.phase,
-                RoundIntakePhase::Collecting(RoundIntakeCollecting {
-                    context: RoundIntakeContext {
-                        lineage: ActiveLineage::Continuation(_),
-                        ..
-                    },
-                    ..
-                }) | RoundIntakePhase::AwaitingCameraStop(RoundIntakeDecoded {
-                    context: RoundIntakeContext {
-                        lineage: ActiveLineage::Continuation(_),
-                        ..
-                    },
-                    ..
-                }) | RoundIntakePhase::AwaitingHiddenAcknowledgement(RoundIntakeDecoded {
-                    context: RoundIntakeContext {
-                        lineage: ActiveLineage::Continuation(_),
-                        ..
-                    },
-                    ..
-                }) | RoundIntakePhase::Receiving(RoundIntakeReceiving {
-                    preserves_eligible_prior: true,
-                    ..
-                })
-            ),
-            Self::Active(active) => {
-                matches!(active.lineage, ActiveLineage::Continuation(_))
-            }
-            Self::Staging(_) => false,
-            Self::Responded(_) => false,
-        }
-    }
 }
 
 pub(super) struct RoundRetirement {
     session: Option<SessionState>,
-    accepted: Option<Box<AcceptedPrefixOwner>>,
+    accepted: Option<Box<PublishedRequestOwner>>,
     selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
     payload_probe: Option<WorkerPayloadProbe>,
     drain: Option<RoundDrainClaim>,

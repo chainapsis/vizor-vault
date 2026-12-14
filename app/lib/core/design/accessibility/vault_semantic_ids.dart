@@ -105,8 +105,6 @@ abstract final class VaultSemanticIds {
   static const settingsAutoLock = 'vault.settings.auto_lock';
   static const settingsOneTimeAddressVerification =
       'vault.settings.one_time_address_verification';
-  static const settingsPqTransparentSigning =
-      'vault.settings.pq_transparent_signing';
   static const settingsRecheck = 'vault.settings.recheck';
   static const connectionSettingsOpen = 'vault.connection_settings.open';
 

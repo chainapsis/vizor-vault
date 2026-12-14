@@ -1,10 +1,10 @@
 //! Current typed message maps. Security hashes use separate semantic preimages.
 use super::*;
-use crate::logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest};
+use crate::logical_manifest::LogicalOperationId;
 use crate::map_cbor::{Fields, Schema, fields};
 use crate::signing_round::{
-    AcceptedPrefixDigest, SigningRoundDigest, SigningRoundRequest, SigningRoundRequestChild,
-    SigningRoundResponse, SigningRoundResponseItem,
+    SigningRoundDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+    SigningRoundResponseItem,
 };
 use minicbor::{Decoder, Encoder, encode::Write};
 macro_rules! enc {
@@ -133,33 +133,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
                 keys.encode_value(e)?;
             }
         }
-        Message::SigningRoundRequest(r) => {
-            start(
-                e,
-                7 + u64::from(r.manifest.is_some()) + u64::from(r.expected_prefix_digest.is_some()),
-            )?;
-            digest(e, 2, r.operation_id.as_bytes())?;
-            uint(e, 3, r.network as u64)?;
-            digest(e, 4, r.account_commitment.as_bytes())?;
-            digest(e, 5, r.manifest_digest.as_bytes())?;
-            if let Some(manifest) = &r.manifest {
-                digest(e, 6, &manifest.encode()?)?;
-            }
-            uint(e, 7, r.round_index.into())?;
-            if let Some(prefix) = r.expected_prefix_digest {
-                digest(e, 8, prefix.as_bytes())?;
-            }
-            key(e, 9)?;
-            enc!(e.array(r.children.len() as u64));
-            for child in &r.children {
-                enc!(e.map(4));
-                uint(e, 1, child.global_ordinal.into())?;
-                digest(e, 2, child.request.request_id.as_bytes())?;
-                digest(e, 3, child.request.pczt())?;
-                digest(e, 4, child.request.request_digest.as_bytes())?;
-            }
-            digest(e, 10, r.round_digest.as_bytes())?;
-        }
+        Message::SigningRoundRequest(r) => crate::signing_round::encode_request_body(e, r)?,
         Message::SigningRoundResponse(r) => crate::signing_round::encode_response_parts(e, r)?,
     }
     Ok(())
@@ -219,28 +193,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         UrMessageType::RoundRequest => {
             let network = NetworkId::try_from(small(&f, 3)?)?;
             let account = AccountCommitment(fixed(&f, 4)?);
-            let manifest = f
-                .get(6)
-                .map(|raw| {
-                    Decoder::new(raw)
-                        .bytes()
-                        .map_err(|_| Error::CborDecode)
-                        .and_then(LogicalSigningManifest::decode)
-                })
-                .transpose()?;
-            let prefix = f
-                .get(8)
-                .map(|raw| {
-                    Decoder::new(raw)
-                        .bytes()
-                        .map_err(|_| Error::CborDecode)
-                        .and_then(|v| {
-                            v.try_into()
-                                .map(AcceptedPrefixDigest::new)
-                                .map_err(|_| Error::InvalidFixedLength { expected: 32 })
-                        })
-                })
-                .transpose()?;
             let mut children = Vec::new();
             for raw in array_values(f.require(9)?, MAX_SIGNING_ROUND_MEMBERS)? {
                 let item = fields(raw, Schema::RoundChild)?;
@@ -255,20 +207,12 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 }
                 children.push(SigningRoundRequestChild::new(index(&item, 1)?, request));
             }
-            let value = SigningRoundRequest::from_parts(
+            let value = SigningRoundRequest::new(
                 LogicalOperationId::new(fixed(&f, 2)?),
                 network,
                 account,
-                LogicalManifestDigest::new(fixed(&f, 5)?),
-                manifest,
-                index(&f, 7)?,
-                prefix,
                 children,
             )?;
-            if value.round_digest.as_bytes() != &fixed::<32>(&f, 10)? {
-                return Err(Error::InvalidSigningRound("round digest"));
-            }
-            value.validate_against_embedded_manifest()?;
             Ok(Message::SigningRoundRequest(Box::new(value)))
         }
         UrMessageType::RoundResponse => {
@@ -303,11 +247,8 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 operation_id: LogicalOperationId::new(fixed(&f, 2)?),
                 network: NetworkId::try_from(small(&f, 3)?)?,
                 account_commitment: account,
-                manifest_digest: LogicalManifestDigest::new(fixed(&f, 5)?),
-                round_index: index(&f, 6)?,
                 round_digest: SigningRoundDigest::new(fixed(&f, 7)?),
                 aggregate_review_hash: ReviewHash(fixed(&f, 8)?),
-                accepted_prefix_digest: AcceptedPrefixDigest::new(fixed(&f, 9)?),
                 children,
                 sapling_proof_keys,
             };

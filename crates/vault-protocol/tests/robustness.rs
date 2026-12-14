@@ -1,4 +1,8 @@
 //! Generated public inputs only; no custody material or platform adapters.
+#[path = "support/retained_round_facts.rs"]
+mod retained;
+#[path = "support/retained_response_facts.rs"]
+mod retained_response_facts;
 #[path = "support/round_messages.rs"]
 mod round_messages;
 use std::time::Duration;
@@ -68,18 +72,20 @@ fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
                     } else {
                         2
                     } {
-                        for (kind, suffix) in [
-                            (UrMessageType::RoundRequest, "request"),
-                            (UrMessageType::RoundResponse, "response"),
-                        ] {
-                            cases.push((
-                                kind,
-                                std::fs::read(
-                                    path.join(format!("rounds/{round:03}-{suffix}.cbor")),
-                                )
+                        let mut id = [0x92; 32];
+                        id[0] = cases.len() as u8;
+                        let request = retained::request(
+                            &std::fs::read(path.join(format!("rounds/{round:03}-request.cbor")))
                                 .unwrap(),
-                            ));
-                        }
+                            id,
+                        );
+                        let response = retained_response_facts::structural_response(
+                            &std::fs::read(path.join(format!("rounds/{round:03}-response.cbor")))
+                                .unwrap(),
+                            &request,
+                        );
+                        cases.push((UrMessageType::RoundRequest, request.encode().unwrap()));
+                        cases.push((UrMessageType::RoundResponse, response.encode().unwrap()));
                     }
                 }
             }
@@ -99,7 +105,8 @@ fn top_keys_are_known(kind: UrMessageType, bytes: &[u8]) -> bool {
         d.skip().unwrap();
         match kind {
             UrMessageType::Account => (2..=6).contains(&key) || matches!(key, 21 | 22),
-            UrMessageType::RoundRequest | UrMessageType::RoundResponse => (2..=10).contains(&key),
+            UrMessageType::RoundRequest => matches!(key, 2 | 3 | 4 | 9),
+            UrMessageType::RoundResponse => matches!(key, 2 | 3 | 4 | 7 | 8 | 10 | 11),
             UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => false,
         }
     })
@@ -344,9 +351,7 @@ proptest! {
 
 #[test]
 fn near_limit_round_requests_use_the_round_budget_and_return_exact_bytes() {
-    use vault_protocol::logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    };
+    use vault_protocol::logical_manifest::LogicalOperationId;
     use vault_protocol::signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundRequestReassembler,
         SigningRoundRequestReceiveStatus,
@@ -356,21 +361,11 @@ fn near_limit_round_requests_use_the_round_budget_and_return_exact_bytes() {
         vault_protocol::MAX_PCZT_BYTES,
     ] {
         let child = child(vec![13; size]);
-        let manifest = LogicalSigningManifest::new(
-            LogicalOperationId::new([90; 32]),
+        let operation_id = LogicalOperationId::new([90; 32]);
+        let round = SigningRoundRequest::new(
+            operation_id,
             child.network,
             child.account_commitment,
-            vec![LogicalManifestChild::new(
-                0,
-                child.request_id,
-                child.request_digest,
-            )],
-            vec![LogicalManifestRound::new(0, 0, 1)],
-            vec![],
-        )
-        .unwrap();
-        let round = SigningRoundRequest::round_zero(
-            manifest,
             vec![SigningRoundRequestChild::new(0, child)],
         )
         .unwrap();
@@ -449,27 +444,18 @@ fn received_clock_and_fragment_size_boundaries_reset_the_session() {
 }
 
 fn public_round(payload: Vec<u8>) -> Message {
-    use vault_protocol::logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    };
+    use vault_protocol::logical_manifest::LogicalOperationId;
     use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
     let child = child(payload);
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new([91; 32]),
-        child.network,
-        child.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
-    )
-    .unwrap();
+    let operation_id = LogicalOperationId::new([91; 32]);
     Message::SigningRoundRequest(Box::new(
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
-            .unwrap(),
+        SigningRoundRequest::new(
+            operation_id,
+            child.network,
+            child.account_commitment,
+            vec![SigningRoundRequestChild::new(0, child)],
+        )
+        .unwrap(),
     ))
 }
 

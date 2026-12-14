@@ -58,9 +58,13 @@ a crafted signing request or by getting around Vault's own authentication.
   attempt limit.
 - Enabling Testnet without the selected vault's fresh signing-equivalent
   authorization, as defined by the [network selection contract](docs/SECURITY.md#one-custody-record-and-derived-networks).
-- Signing a request that Vault must refuse: one it cannot fully verify, one
-  that sends Sapling funds to another person's Sapling address, or one that
-  adds funds to Orchard.
+- Signing a request that Vault must refuse, including one it cannot fully
+  verify or one that bypasses review and approval. The
+  [pool policy](crates/vault-protocol/PROTOCOL.md#pool-policy) rejects external
+  Sapling recipients, new Sapling funding and net inflow to Orchard. The
+  [Quantum-Safe signing rules](docs/SECURITY.md#experimental-post-quantum-transparent-signing)
+  require Vault to prove ownership of each post-quantum input and each
+  output claimed for the selected account before signing.
 - Any channel other than QR: network, Bluetooth, NFC, USB, deep links, sharing
   or the clipboard.
 - Test-only custody or test code reachable in a release build. The authorized
@@ -71,7 +75,8 @@ a crafted signing request or by getting around Vault's own authentication.
 
 - Disclosure of private wallet data, such as viewing keys, addresses, memos,
   transaction contents or signatures, through logs, crash reports, backups,
-  screenshots or storage.
+  screenshots or storage. This includes the precomputed Quantum-Safe receive
+  address, which the open vault can [display on request](#quantum-safe-signing-and-receive).
 - Disclosure of the Sapling proof-generation key outside the approved signing
   response that needs it.
 
@@ -97,6 +102,33 @@ a crafted signing request or by getting around Vault's own authentication.
 - App permissions and Airplane Mode do not prove that the phone is offline.
 - Viewing access that the user grants deliberately by showing the account QR
   or a Sapling signing response.
+
+## Quantum-Safe signing and receive
+
+Quantum-Safe signing is available by default on Testnet. Mainnet support is
+deferred to step 3. Enabling Testnet already requires fresh authorization,
+and Vault verifies each request independently, so there is no separate
+Quantum-Safe toggle. Every signature still requires transaction and ownership
+verification, review and approval, the selected vault's credential and any
+biometric check required by its signing policy. The shared attempt limit and
+the separate [one-time address safeguards](docs/SECURITY.md#experimental-one-time-address-verification)
+remain in force.
+
+Vault precomputes the receive address for key 0 when it prepares the
+selected Testnet account for viewing. Like ordinary receive, showing this
+address needs no additional authorization during an open, active
+[viewing session](docs/SECURITY.md#one-custody-record-and-derived-networks).
+The user must tap the Quantum-Safe seal. Displaying the address requires
+no new protected read and grants no signing authority. Read purpose 5 is
+retired. Showing the account QR with Quantum storage keys still requires
+[fresh purpose-6 authorization](docs/SECURITY.md#authorization-and-shared-attempt-budget).
+
+Someone holding an unlocked phone while the vault is open can reveal and
+copy the address. It stays the same for that account, so an observer can
+link repeated disclosures and public payments to the same recipient. Only
+the selected base or hidden vault can show its own address. Inactivity hides
+the display immediately. Lock, expiry or a change of selection revokes
+the current display.
 
 ## More detail
 

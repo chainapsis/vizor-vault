@@ -1611,10 +1611,6 @@ void main() {
         SharedRequestController.oneTimeAddressVerificationDisabledMessage,
       ),
       (
-        'pq_transparent_signing_disabled',
-        SharedRequestController.pqTransparentSigningDisabledMessage,
-      ),
-      (
         'unsupported_request',
         const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       ),

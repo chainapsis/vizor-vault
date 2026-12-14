@@ -67,7 +67,6 @@ void main() {
         VaultSemanticIds.settingsOneTimeAddressVerification,
         'One-time address signing',
       ),
-      (VaultSemanticIds.settingsPqTransparentSigning, 'Quantum-Safe signing'),
     ]) {
       testWidgets(
         '${platform.name} ${setting.$2} row and control use one light impact',
@@ -79,8 +78,6 @@ void main() {
           final rig = RetirementRig();
           var experimental = false;
           final experimentalWrites = <bool>[];
-          var pqTransparent = false;
-          final pqTransparentWrites = <bool>[];
           const native = MethodChannel('com.keplr.vizor.vault/native');
           messenger.setMockMethodCallHandler(native, (call) async {
             switch (call.method) {
@@ -88,16 +85,10 @@ void main() {
                 return {'version': 1, 'session': '0100000000000000'};
               case 'oneTimeAddressVerificationRead':
                 return {'version': 1, 'enabled': experimental};
-              case 'pqTransparentSigningRead':
-                return {'version': 1, 'enabled': pqTransparent};
               case 'oneTimeAddressVerificationSet':
                 experimental = (call.arguments as Map)['enabled'] as bool;
                 experimentalWrites.add(experimental);
                 return {'version': 1, 'enabled': experimental};
-              case 'pqTransparentSigningSet':
-                pqTransparent = (call.arguments as Map)['enabled'] as bool;
-                pqTransparentWrites.add(pqTransparent);
-                return {'version': 1, 'enabled': pqTransparent};
               default:
                 throw MissingPluginException(call.method);
             }
@@ -149,20 +140,7 @@ void main() {
             expect(impacts, ['HapticFeedbackType.lightImpact']);
           }
           const toggled = [true, false, true, false, true, false];
-          expect(
-            setting.$1 == VaultSemanticIds.settingsPqTransparentSigning
-                ? pqTransparentWrites
-                : experimentalWrites,
-            toggled,
-          );
-          // Each Experimental setting writes only its own native preference.
-          if (setting.$1 == VaultSemanticIds.settingsPqTransparentSigning) {
-            expect(experimentalWrites, isEmpty);
-          }
-          if (setting.$1 ==
-              VaultSemanticIds.settingsOneTimeAddressVerification) {
-            expect(pqTransparentWrites, isEmpty);
-          }
+          expect(experimentalWrites, toggled);
           expect(tester.takeException(), isNull);
         },
       );

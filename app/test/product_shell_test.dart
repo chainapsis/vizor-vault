@@ -2157,7 +2157,6 @@ void main() {
         messenger.setMockMethodCallHandler(channel, (call) async {
           return switch (call.method) {
             'oneTimeAddressVerificationRead' => read.future,
-            'pqTransparentSigningRead' => {'version': 1, 'enabled': false},
             'appVersion' => {
               'version': 1,
               'name': 'host test',
@@ -2198,12 +2197,6 @@ void main() {
 
     for (final (method, fault, identifier, retryKey) in [
       (
-        'pqTransparentSigning',
-        'pq_transparent_signing_setting_unavailable',
-        VaultSemanticIds.settingsPqTransparentSigning,
-        'pq-transparent-signing-recheck',
-      ),
-      (
         'oneTimeAddressVerification',
         'one_time_address_verification_setting_unavailable',
         VaultSemanticIds.settingsOneTimeAddressVerification,
@@ -2224,10 +2217,8 @@ void main() {
             throw PlatformException(code: fault);
           }
           switch (call.method) {
-            case 'pqTransparentSigningRead':
             case 'oneTimeAddressVerificationRead':
               return {'version': 1, 'enabled': false};
-            case 'pqTransparentSigningSet':
             case 'oneTimeAddressVerificationSet':
               final enabled = (call.arguments as Map)['enabled'] as bool;
               writes.add((call.method, enabled));
@@ -2285,18 +2276,14 @@ void main() {
         messenger.setMockMethodCallHandler(channel, (call) async {
           switch (call.method) {
             case 'oneTimeAddressVerificationRead':
-              // Busy, a malformed reply and the other setting's fault are
+              // Busy, a malformed reply and a generic native failure are
               // all inconclusive. Rechecking them must never write OFF.
               return switch (++reads) {
                 1 => throw PlatformException(code: 'vault_busy'),
                 2 => {'version': 1, 'enabled': 0},
-                3 => throw PlatformException(
-                  code: 'pq_transparent_signing_setting_unavailable',
-                ),
+                3 => throw PlatformException(code: 'vault_unavailable'),
                 _ => {'version': 1, 'enabled': true},
               };
-            case 'pqTransparentSigningRead':
-              return {'version': 1, 'enabled': false};
             case 'oneTimeAddressVerificationSet':
               writes++;
               return {'version': 1, 'enabled': true};

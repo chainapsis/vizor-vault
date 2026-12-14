@@ -983,47 +983,6 @@ final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
   }
 }
 
-final class PqTransparentSigningPreferenceTests: XCTestCase {
-  func testDefaultsOffAndPersistsOnlyItsOwnRecord() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = IOSVaultPresentationStore(directory: root)
-    var publications: [Bool] = []
-    let settings = IOSExperimentalSettings(store: store, preference: .pqTransparentSigning) {
-      publications.append($0); return 0
-    }
-    XCTAssertFalse(try settings.read().get())
-    XCTAssertTrue(try settings.set(true).get())
-    XCTAssertEqual(publications, [false, false, true])
-    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["pq-transparent-signing.v1"])
-    XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("pq-transparent-signing.v1")), Data([1, 1]))
-    XCTAssertFalse(try store.readExperimental(.oneTimeAddressVerification))
-  }
-
-  func testEachPendingMarkerBlocksOnlyItsOwnSetting() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = IOSVaultPresentationStore(directory: root)
-    try store.beginExperimentalMutation(.pqTransparentSigning)
-    XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("pq-transparent-signing.pending")),
-                   Data("VZPQPND1".utf8))
-    XCTAssertThrowsError(try store.readExperimental(.pqTransparentSigning))
-    XCTAssertFalse(try store.readExperimental(.oneTimeAddressVerification))
-    _ = try store.commitExperimentalMutation(.pqTransparentSigning)
-    try store.beginExperimentalMutation(.oneTimeAddressVerification)
-    XCTAssertFalse(try store.readExperimental(.pqTransparentSigning))
-    XCTAssertThrowsError(try store.readExperimental(.oneTimeAddressVerification))
-  }
-
-  func testUsesItsOwnFailureCodesAndNativeSetter() {
-    XCTAssertEqual(IOSExperimentalPreference.pqTransparentSigning.unavailableCode,
-                   "pq_transparent_signing_setting_unavailable")
-    XCTAssertEqual(IOSVaultFailure.pqTransparentSigningDisabled.channelCode, "pq_transparent_signing_disabled")
-    XCTAssertEqual(vault_pq_transparent_signing_policy_set(2), 1, "Invalid input changes nothing")
-  }
-}
-
-
 extension PresentationPreferencesTests {
   func testQrOwnersStayAwakeWithoutAnActivityClockAndRestoreOnDismissal() {
     for owner in ["scan:request", "qr:response", "qr:account"] {

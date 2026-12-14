@@ -549,13 +549,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     store: presentationStore, preference: .oneTimeAddressVerification,
     publish: { vault_one_time_address_verification_policy_set($0 ? 1 : 0) }
   )
-  private lazy var pqTransparentSigning = IOSExperimentalSettings(
-    store: presentationStore, preference: .pqTransparentSigning,
-    publish: { vault_pq_transparent_signing_policy_set($0 ? 1 : 0) }
-  )
 
   private func bootstrapExperimentalSettings() {
-    for setting in [oneTimeAddressVerification, pqTransparentSigning] where !setting.isInitialized {
+    for setting in [oneTimeAddressVerification] where !setting.isInitialized {
       _ = rustAdmission.withPolicyBarrier { setting.bootstrap() }
     }
   }
@@ -563,7 +559,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func experimentalSetting(_ method: String) -> IOSExperimentalSettings? {
     switch method {
     case "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet": return oneTimeAddressVerification
-    case "pqTransparentSigningRead", "pqTransparentSigningSet": return pqTransparentSigning
     default: return nil
     }
   }
@@ -3710,12 +3705,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           result(Self.flutterError(failure: failure, message: "Unified cleanup was not confirmed."))
         }
       }
-    case "oneTimeAddressVerificationRead", "pqTransparentSigningRead":
+    case "oneTimeAddressVerificationRead":
       guard let setting = experimentalSetting(call.method), IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting read.")); return
       }
       result(Self.experimentalResponse(rustAdmission.withPolicyBarrier { setting.read() }, setting.preference))
-    case "oneTimeAddressVerificationSet", "pqTransparentSigningSet":
+    case "oneTimeAddressVerificationSet":
       guard let setting = experimentalSetting(call.method),
             let enabled = IOSPresentationRequest.experimentalSet(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting write.")); return

@@ -12,7 +12,7 @@ starting and ending with a letter or digit. The current UR types are:
   [post-quantum transparent messages](#vv-pq-request-and-vv-pq-response)
 
 The families above are the SDK codecs. The Vault accepts `vv-round-request` for
-signing intake, and `vv-pq-request` while its setting is on. The retired flat
+signing intake, and `vv-pq-request` on Testnet without a signing setting. The retired flat
 `vv-sign-*` and `vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
@@ -156,9 +156,12 @@ or index a key belongs to. Signing independently derives each claimed key.
 The keys are information, outside the account ID and account equality: an
 account QR with them and the same one without import as the same account. An
 account QR without key 23 keeps its exact bytes. The Vault sends key 23 only on
-Testnet, with the Quantum-Safe
-[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
-on, when the user chooses it, and then sends keys 0 and 1.
+Testnet when the user chooses Quantum storage, and then sends keys 0 and 1
+under fresh purpose-6 authorization. The plain choice remains available on
+Testnet and Mainnet with verification-only account authorization (kind 8).
+The separate key-0 receive address is prepared during Testnet viewing
+installation and disclosed by viewing export kind 3 without a seed read or
+fresh authentication; no account keys are cached for either export.
 
 A wallet must give out only key 0's Quantum-Safe receive address. It watches
 one key beyond the last paid index, so the two exported keys cover payments
@@ -176,39 +179,46 @@ the 2/4/8 frame counts and every bound above are unchanged.
 
 ### `vv-round-request`
 
-`{2:operation_id b32, 3:network u8, 4:account_id b32,
-5:manifest_hash b32, 6?:manifest bstr, 7:round_index u32,
-8?:expected_prefix_hash b32, 9:children, 10:round_hash b32}`.
+`{2:operation_id b32, 3:network u8, 4:account_id b32, 9:children}`.
 
-Round zero requires key 6 and forbids key 8. Later rounds forbid key 6 and
-require key 8. There are 1 to 40 children, sorted by global ordinal:
+Each request is independently reviewed and approved. The Wallet generates a fresh
+operation ID for each request and retains its own operation/step mapping. The Vault
+has no manifest, continuation index, request count, final marker or prefix state.
+Keys 5/6/7/8/10 are invalid, including null values.
+
+Children number 1 to 40, with exact local ordinals `0..n-1` in array order:
 
 `{1:ordinal u32, 2:request_id b32, 3:pczt bstr, 4:request_hash b32}`.
 
-The embedded logical manifest is a six-element array with no version prefix.
-A later request is
-checked against the native-owned manifest and exact preceding accepted prefix;
-neither field recreates that native state.
+Child IDs and digests are unique. Recompute each child hash from its exact PCZT,
+ID, network and selected account. Each and the sum of child PCZTs are at most
+64 KiB; the decoded envelope remains bounded to 70 KiB. Children are closed maps.
+Admitted bounded top-level information is checked before skipping and never
+enters canonical authority identity, Hreq or Hreview. An information-only variant
+has the same request identity; malformed/noncanonical information still refuses.
+
+Derive dependencies only from verified facts in this request, sorted by
+`(parent_ordinal,parent_pool,parent_output_index,child_ordinal,child_pool,child_input_index)`.
+Require parent before child, exact value/receiver/script associations, unique
+inputs and no duplicate consumption. Host-declared edges grant no exemption.
+Outside-request parents are independently validated inputs. No earlier approval
+is asserted and future requests cannot suppress a current change warning.
 
 ### `vv-round-response`
 
-`{2:operation_id b32, 3:network u8, 4:account_id b32,
-5:manifest_hash b32, 6:round_index u32, 7:round_hash b32,
-8:aggregate_review_hash b32, 9:accepted_prefix_hash b32,
-10:children, 11?:sapling_proof_keys}`.
+`{2:operation_id b32, 3:network u8, 4:account_id b32, 7:request_hash b32,
+8:aggregate_review_hash b32, 10:children, 11?:sapling_proof_keys}`.
 
-Response children are signature arrays in the exact request order:
+Keys 5/6/9 are invalid, including null values. Response children are signature
+arrays in exact request order, without repeated IDs or ordinals:
 
 `[signatures_for_child_0, signatures_for_child_1, ...]`.
 
-Each child is its signature array directly, without a map or repeated ordinal,
-request ID, request digest or child review hash. Child count must equal request
-count. The receiver recomputes and checks the round digest and aggregate review
-hash from its exact request, retained original PCZTs and validated reviews, then
-verifies every signature at the expected member and coordinate. Header bindings
-and accepted-prefix verification remain mandatory. A swapped, missing, extra,
-duplicate or foreign member cannot be accepted. Each child has 1 to 64
-signatures and a round has at most 96 signatures total.
+Child count equals request count. Recompute Hreq and Hreview from the exact
+retained originals and verified current-request reviews, then verify every
+signature at its exact member and coordinate. Each child has 1 to 64 signatures;
+the request has at most 96 total. Missing, extra, swapped, duplicate or foreign
+members cannot pass. There is no cross-request response authority.
 
 #### Scoped Sapling proof-key responses
 
@@ -237,9 +247,7 @@ nonzero-`nsk` rule if the canonical scalar satisfies the selected-FVK relation.
 Key 11 is defined only on `vv-round-response`. It is not information metadata,
 a PCZT proprietary field, an account extension, a new family or a version.
 It is invalid on every other body.
-Responses without Sapling signatures omit it and retain their existing bytes.
-An old decoder refuses the unknown defined key; there is no fallback or
-alternate account profile.
+Responses without Sapling signatures omit it. There is no fallback or alternate account profile.
 
 **Exact coverage and key relation.** Independently validate every original
 request child and retain the selected-account scope for each real Sapling spend
@@ -258,8 +266,7 @@ to equal that expected scoped viewing key. External/internal `ak` is shared,
 but `nsk`/`nk` differs. Matching only `ak` or reusing one unscoped key is invalid.
 The SDK setter is not an ownership validator: it currently only stores a key.
 
-All operation, network, account, manifest, round, aggregate-review and
-accepted-prefix bindings remain mandatory. Recompute them from the retained
+All operation, network, account, independent-request and aggregate-review bindings remain mandatory. Recompute them from the retained
 request and original PCZTs, not a modified working copy. Sapling signatures
 use pool 2 and the original Sapling **spend** index. Child order, exact required
 coordinate set, 64 signatures per child, 96 per round, and original-PCZT
@@ -267,7 +274,7 @@ signature verification remain unchanged. No hash definition below changes.
 Sapling signatures do not authenticate the serialized proof-key field itself;
 its semantic binding is the exact required scope set and scoped-FVK relation,
 under the fully checked response bindings. A stable matching key cannot waive
-an old/mismatched request, round, signature or prefix check.
+a mismatched request, review or signature check.
 
 **Validate, apply, then prove.** The online consumer must perform this order:
 
@@ -360,8 +367,8 @@ unreviewed extra operation.
 
 ### `vv-pq-request` and `vv-pq-response`
 
-One experimental post-quantum transparent transaction, behind its own
-[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+One experimental post-quantum transparent transaction, currently limited to
+[Testnet](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
 A *payment* spends 1 to 3 post-quantum coins, and may shield value to the account
 itself.
 A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the
@@ -520,11 +527,10 @@ domain version 1 is independent of the message and review schema versions.
   dcbor([network:u8, account_index:u32, canonical_ufvk:text]))`.
 - **Request hash**: `SHA256("vizor-vault/request/v1" || NUL ||
   dcbor([request_id, network, account_id, exact_pczt]))`.
-- **Round hash**: `SHA256("vizor-vault/unified-spend-round/request/v1"
-  || NUL || dcbor([operation_id, network, account_id, manifest_hash,
-  manifest_or_null, round_index, prefix_or_null,
-  [[ordinal, request_id, request_hash], ...]]))`. PCZT bytes are bound through
-  each child request hash.
+- **Independent request hash (Hreq)**:
+  `SHA256("vizor-vault/independent-request/v1" || NUL ||
+  dcbor([operation_id,network,account_id,[[ordinal,child_id,child_hash],...]]))`.
+  PCZT bytes are bound through the unchanged child request hash above.
 - **Post-quantum request hash**:
   `SHA256("vizor-vault/pq-transparent-request/v1" || NUL ||
   dcbor([request_id, network, account_id, exact_pczt, [funding, ...]]))`.
@@ -556,37 +562,25 @@ domain version 1 is independent of the message and review schema versions.
   snapshot_height, raw_zat, delegated_zat, ballots, hotkey_address,
   hotkey_receiver, effect_hash, shielded_sighash, context_digest,
   "all_proposals", Ironwood_pool_id, 0]`.
-- **Ordinary round aggregate review**:
-  `SHA256("vizor-vault/native-signing-round-review/v1" || NUL ||
-  operation_id || network_u8 || account_id || manifest_hash ||
-  round_index_u32_be || round_hash || accepted_prefix_hash || fee_u64_be ||
-  total_leaving_u64_be || pools || intermediates || members)`. Each pool is
-  `pool_u8 || input_u64_be || owned_output_u64_be || external_output_u64_be ||
-  net_i128_be` (signed two's-complement, 16 bytes). Each intermediate is `parent_ordinal_u32_be || pool_u8 ||
-  action_u32_be || value_u64_be`. Each member is `ordinal_u32_be || request_id
-  || request_hash || review_hash || effect_hash || shielded_sighash`, followed
-  by each required `pool_u8 || action_u32_be`, followed by each reviewed output
-  address as raw UTF-8 and its optional memo bytes. Counts are not inserted;
-  validated vectors define each sequence boundary.
-- **Voting round aggregate review**:
-  `SHA256("vizor-vault/native-voting-round-review/v1" || NUL ||
-  operation_id || round_hash || accepted_voting_prefix_hash || raw_zat_u64_be
-  || delegated_zat_u64_be || ballots_u64_be)`.
-- **Accepted ordinary prefix**: encode the canonical 12-element CBOR array in
-  `vault-core/src/verified_graph/prefix.rs::encode_prefix`, then
-  `SHA256("vizor-vault/unified-spend-prefix/v1" || NUL || cbor)`.
-  The array contains operation ID, canonical manifest, network,
-  account ID, accepted round, next ordinal, and sorted member, shielded-input,
-  transparent-input, shielded-output, transparent-output, and consumed-output
-  collections. The nested array layouts and sorting in that function are part
-  of the preimage.
-- **Logical manifest**: `SHA256("vizor-vault/logical-spend-manifest/v1"
-  || NUL || exact canonical manifest bytes)`. The manifest has no version element.
-- **Accepted voting prefix**: encode the canonical 9-element array in
-  `vault-core/src/governance/prefix.rs::encode`, then
-  `SHA256("vizor-vault/voting-delegation-prefix/v1" || NUL || cbor)`.
-  It binds purpose, manifest, accepted round, next ordinal, voting
-  identity, and all retained members with their exact 14-element facts.
+- **Independent review hash (Hreview)**:
+  `SHA256("vizor-vault/independent-review/v1" || NUL ||
+  dcbor([Hreq,purpose,members,aggregate]))`.
+  Purpose is integer 1 payment or 2 voting delegation. Members are ordered
+  `[[ordinal,child_id,child_hash,verified_member_review_hash],...]`.
+  Payment aggregate is `[fee_zat,fee_above_standard,terminal_change_OR,
+  total_leaving_zat,pools,intermediates,member_change_flags]`.
+  Pools are `[[pool_id,input_zat,owned_output_zat,external_output_zat,net_decimal],...]`
+  in canonical pool order; signed decimal text has no plus, leading zero or
+  negative zero. Intermediates are `[[parent_ordinal,pool_id,action_index,value_zat],...]`
+  in derived edge order. Flags are `[[ordinal,terminal_change_unusual],...]` in
+  local order. Compute terminal flags after verified current-request consumption;
+  retain raw member `change_index_unusual` separately. That display-only raw flag
+  remains excluded from the unchanged schema-3 member CBOR/hash.
+  Voting aggregate is `[election_round_id,round_name,snapshot_height,
+  hotkey_address,hotkey_receiver,raw_amount_zat,delegated_amount_zat,ballot_count]`.
+  All members share verified election/hotkey context, network and account; reject
+  mixed payment/voting requests. Checked sums and current-request fact/review
+  allocation bounds apply. No previous or future request facts enter Hreview.
 - **TEX context**: `SHA256("vizor-vault/tex-account/v1" || NUL ||
   dcbor([network, account_index, account_id, transparent_pubkey65]))`. The
   public key is derived from the UFVK, not copied from the account QR.
@@ -616,17 +610,15 @@ pass before review or authentication, except that post-quantum ownership is
 [proven at signing](#vv-pq-request-and-vv-pq-response). If preparation
 refuses a round, Vault signs zero times and emits no response QR for that
 round. The refusal cannot revoke signatures or responses from earlier
-rounds of the same request. Other existing local refusals remain `InvalidInput`,
+independently approved requests. Other existing local refusals remain `InvalidInput`,
 `ResourceLimit`, `BindingMismatch`, `NetworkMismatch`,
 `OneTimeAddressVerificationDisabled` (`21`), `ConsensusBranchExpiry`,
 `ExpiryOutOfRange` (`31`) and the [pool policy](#pool-policy) refusals.
 Rust reserves status `19` as `UnsupportedSapling`. Both platforms map it to
 the unsupported-address error, which Flutter handles as `unsupported_address`.
 These statuses are local only.
-`PqTransparentSigningDisabled` (`32`) is
-the refusal of a post-quantum request while its
-[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
-is off. `PqTransparentNotOwned` (`33`) is the refusal at signing when the seed
+Status 32 is retired and rejected as unknown; other statuses keep their values.
+`PqTransparentNotOwned` (`33`) is the refusal at signing when the seed
 does not own a claimed post-quantum key.
 
 Account and request admission supports account index 0 only. Shielded and
@@ -661,7 +653,7 @@ Governance members keep their Ironwood-only validator.
 | Positive Sapling output to an external recipient | `SpendError::SaplingExternalRecipient` | `SigningRoundPrepareError::ExternalSaplingRecipient` | `ExternalSaplingRecipient` (`27`) |
 | Orchard net inflow | `SpendError::OrchardInflow` | `SigningRoundPrepareError::OrchardInflow` | `OrchardInflow` (`28`) |
 | New Sapling funds | `SpendError::SaplingNewFunds` | `SigningRoundPrepareError::SaplingNewFunds` | `SaplingNewFunds` (`29`) |
-| Payment and voting-delegation members in one request | Purpose mismatch between members or with the signed prefix | `SigningRoundPrepareError::MixedPurpose` | `MixedPurpose` (`30`) |
+| Payment and voting-delegation members in one request | Purpose mismatch between current-request members | `SigningRoundPrepareError::MixedPurpose` | `MixedPurpose` (`30`) |
 
 `MixedPurpose` is a local preparation status, with no QR wire-format change.
 It prevents signing the refused round; it does not revoke signatures or
@@ -750,7 +742,7 @@ resource/fee/binding checks remain mandatory.
 ## Release maintenance
 
 After first release, a semantic wire-format change uses a new UR type name.
-No version number is embedded in the message body, manifest, metadata or hash
+No version number is embedded in the message body, metadata or hash
 preimage. Released hash-domain strings remain fixed, including their existing
 `/v1`, `/v2` and `/v3` suffixes. The current compaction removes
 explicit version elements from each semantic preimage and regenerates vectors.

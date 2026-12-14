@@ -1400,6 +1400,91 @@ class MultiWalletInstrumentation : Instrumentation() {
                     prepared.close()
                 }
             }
+            record("prepared-pq-receive-uses-real-jni-without-authentication-or-root-read") {
+                val generation = WalletPresentation.binding()
+                check(NativeBridge.networkBindCurrent(generation) == 0)
+                val authorization = consumeNativeBeginPacket(NativeBridge.networkAuthorizationBegin(generation))
+                val lifetime = AndroidVaultLifetime().also { it.resume() }
+                val ticket = lifetime.reserve()
+                try {
+                    store.prepareNetworkSwitchAuthorization(authorization).use { prepared ->
+                        prepared.prepareWithCredential(changed.copyOf(), lifetime, ticket).use { attempt ->
+                            attempt.commit(lifetime, ticket).fill(0)
+                        }
+                    }
+                    val packet = NativeBridge.networkSwitchBegin(2, generation, authorization)
+                    val token = try {
+                        check(packet.size == 40 && ByteBuffer.wrap(packet).int == 0)
+                        check(ByteBuffer.wrap(packet, 36, 4).int == 1)
+                        packet.copyOfRange(4, 36)
+                    } finally { packet.fill(0) }
+                    try {
+                        store.prepareNetworkEntry(token).use { prepared ->
+                            prepared.finish(prepared.cipher, lifetime, ticket).fill(0)
+                        }
+                        check(NativeBridge.networkSwitchCommit(token) == 0)
+                    } finally { token.fill(0) }
+
+                    val sessions = object : VaultNativeSessions {
+                        override fun beginPhrase(): ByteArray = error("Unexpected protected reveal")
+                        override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray {
+                            check(kind == 3)
+                            return NativeBridge.vaultExportBegin(kind, intent)
+                        }
+                        override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
+                        override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
+                        override fun passphraseStatus() = NativeBridge.passphraseStatus()
+                        override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
+                        override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
+                        override fun reset(): Boolean = error("Unexpected reset")
+                    }
+                    val coordinator = AndroidVaultCoordinator(
+                        store = { scopedOwner -> AndroidMultiWalletStore(targetContext, scopedOwner, keys, writer,
+                            wallet = observedWallet, selectionAdmission = SessionSelection()) },
+                        admission = AndroidRustAdmission(), scheduler = SystemVaultScheduler(), sessions = sessions,
+                        owner = gate::reserveOwner, onCustodyAdmission = {},
+                    )
+                    runOnMainSync { coordinator.resume() }
+                    val rootReads = keys.loads
+                    val selectedReads = successfulSelectedPayloadReads
+                    val grants = successfulReauthorizationGrants
+                    var previous: ByteArray? = null
+                    for (id in listOf("6a".repeat(32), "6b".repeat(32))) {
+                        var result: Result<ByteArray?>? = null
+                        runOnMainSync { coordinator.revealPqReceiveAddress(id) { result = it } }
+                        awaitCondition("prepared-address-native-display") { result != null }
+                        val display = checkNotNull(checkNotNull(result).getOrThrow())
+                        val decoded = JSONObject(display.decodeToString())
+                        check(decoded.getString("kind") == "pqReceiveAddress")
+                        check(decoded.getString("network") == "testnet")
+                        // Public key-0 vector from fixtures/mobile/pq-public-vault-testnet.json.
+                        check(decoded.getString("address") ==
+                            "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy")
+                        previous?.let { check(it.contentEquals(display)); it.fill(0) }
+                        previous = display.copyOf()
+                        var retired: Result<Unit>? = null
+                        runOnMainSync { coordinator.discardResponse { retired = it } }
+                        awaitCondition("prepared-address-display-retired") { retired != null }
+                        checkNotNull(retired).getOrThrow()
+                        check(display.all { it == 0.toByte() })
+                        check(keys.loads == rootReads)
+                        check(successfulSelectedPayloadReads == selectedReads)
+                        check(successfulReauthorizationGrants == grants)
+                    }
+                    previous?.fill(0)
+                    check(!coordinator.hasCleanupFault)
+                    val restored = NativeBridge.networkSwitchBegin(1, generation, ByteArray(0))
+                    val restoreToken = try {
+                        check(restored.size == 40 && ByteBuffer.wrap(restored).int == 0)
+                        check(ByteBuffer.wrap(restored, 36, 4).int == 0)
+                        restored.copyOfRange(4, 36)
+                    } finally { restored.fill(0) }
+                    try { check(NativeBridge.networkSwitchCommit(restoreToken) == 0) }
+                    finally { restoreToken.fill(0) }
+                } finally {
+                    generation.fill(0); authorization.fill(0); lifetime.cancel(ticket)
+                }
+            }
             record("production-old-pin-refused-and-new-pin-opens") {
                 check(WalletNative.lock())
                 step = "production-old-pin-call"
@@ -1674,6 +1759,8 @@ class MultiWalletInstrumentation : Instrumentation() {
 
     private class InstrumentationRootKeys : MultiWalletRootKeys {
         private var current: VaultWrappingKey? = null
+        var loads = 0
+            private set
 
         fun install(): VaultWrappingKey = current ?: wrappingKey().also { current = it }
 
@@ -1684,7 +1771,10 @@ class MultiWalletInstrumentation : Instrumentation() {
             return wrappingKey(profile).also { current = it }
         }
 
-        override fun load(): VaultWrappingKey = checkNotNull(current)
+        override fun load(): VaultWrappingKey {
+            loads++
+            return checkNotNull(current)
+        }
 
         override fun load(form: AndroidVaultStorageForm): VaultWrappingKey = load()
 

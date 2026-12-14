@@ -7,11 +7,13 @@ use vault_store::native_vault::VaultMaterial;
 const EXPORT_INTENT_BYTES: usize = 32;
 const ACCOUNT_EXPORT_KIND: u32 = 1;
 const RECEIVE_ADDRESS_EXPORT_KIND: u32 = 2;
+const PQ_RECEIVE_ADDRESS_EXPORT_KIND: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExportKind {
     Account,
     ReceiveAddress,
+    PqReceiveAddress,
 }
 
 impl TryFrom<u32> for ExportKind {
@@ -21,6 +23,7 @@ impl TryFrom<u32> for ExportKind {
         match value {
             ACCOUNT_EXPORT_KIND => Ok(Self::Account),
             RECEIVE_ADDRESS_EXPORT_KIND => Ok(Self::ReceiveAddress),
+            PQ_RECEIVE_ADDRESS_EXPORT_KIND => Ok(Self::PqReceiveAddress),
             _ => Err(VaultNativeStatus::InvalidInput),
         }
     }
@@ -62,6 +65,11 @@ fn begin(
     now: Instant,
 ) -> Result<VaultNativeToken, VaultNativeStatus> {
     viewing_api::begin_selected_disclosure(|owner, viewing| {
+        if kind == ExportKind::PqReceiveAddress
+            && viewing.identity().prepared_pq_receive_address().is_none()
+        {
+            return Err(VaultNativeStatus::Unavailable);
+        }
         owner.clear_expired(now);
         if !owner.is_idle() || vault_api::has_draft(now) {
             return Err(VaultNativeStatus::Pending);
@@ -211,6 +219,16 @@ fn prepare_disclosure(
             display::receive_address_display(&address, account.network())
                 .map_err(|_| VaultNativeStatus::ResponseLimit)
         }
+        ExportKind::PqReceiveAddress => {
+            let address = identity
+                .prepared_pq_receive_address()
+                .ok_or(VaultNativeStatus::Unavailable)?;
+            display::pq_receive_address_display(
+                address,
+                identity.signing_account().account_context().network(),
+            )
+            .map_err(|_| VaultNativeStatus::ResponseLimit)
+        }
     }
 }
 
@@ -290,6 +308,9 @@ pub unsafe extern "C" fn vault_custody_export_begin(
         // SAFETY: The exact length was checked above, and the caller contract
         // keeps this intent valid and unchanged without concurrent mutation.
         owned_intent.copy_from_slice(unsafe { std::slice::from_raw_parts(intent, intent_len) });
+        if owned_intent.iter().all(|byte| *byte == 0) {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
         begin(ExportKind::try_from(kind)?, owned_intent, Instant::now())
     }))
     .unwrap_or(Err(VaultNativeStatus::Internal));
@@ -301,7 +322,8 @@ pub unsafe extern "C" fn vault_custody_export_begin(
 
 /// Completes the exact disclosure from its native selected viewing identity.
 /// Kind one returns the canonical account map. Kind two returns a plain
-/// Orchard-only address and its matching local QR matrix.
+/// Orchard-only address and its matching local QR matrix. Kind three returns
+/// the prepared key-0 PQ address and its QR without derivation or authorization.
 /// No protected record, seed, or passphrase is accepted by this API.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_custody_export_finish(lease: VaultNativeToken) -> VaultNativeFinishResult {

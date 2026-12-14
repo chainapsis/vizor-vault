@@ -36,7 +36,7 @@ mod support;
 
 pub const CASES: [(&str, usize); 2] = [("voting-single", 4), ("voting-multi", 6)];
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
+    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap()
 }
 
 fn fixture(case: &str) -> Result<&'static fixtures::Fixture> {
@@ -180,7 +180,7 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
         let identity = material.process_viewing_identity().map_err(debug_error)?;
         let policy = SpendPolicy::provisional(request.network());
         let prepared = identity
-            .prepare_signing_round_zero(policy, request.clone(), limits())
+            .prepare_signing_request(policy, request.clone(), limits())
             .map_err(debug_error)?;
         ensure!(
             prepared.review().purpose() == SigningPurpose::VotingDelegation,
@@ -249,13 +249,6 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
         fs::create_dir(target.join("rounds"))?;
         for (name, bytes) in [
             ("account-export.cbor", current_pairing_bytes(f)?),
-            (
-                "manifest.cbor",
-                request
-                    .manifest()
-                    .context("round-zero manifest")?
-                    .encode()?,
-            ),
             ("rounds/000-request.cbor", request_bytes),
             (
                 "rounds/000-response.cbor",
@@ -287,7 +280,7 @@ pub fn verify_response(case: &str, response: &[u8]) -> Result<CapturedSigningRou
     let f = fixture(case)?;
     let request: SigningRoundRequest = recoverable::request(f);
     let context = fixtures::account(f);
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(request.network()),
         request,
@@ -405,15 +398,11 @@ mod tests {
                     SigningRoundResponseItem::new(item)
                 })
                 .collect();
-            let changed = SigningRoundResponse::new(
-                &request,
-                decoded.aggregate_review_hash(),
-                decoded.accepted_prefix_digest(),
-                children,
-            )
-            .unwrap()
-            .encode()
-            .unwrap();
+            let changed =
+                SigningRoundResponse::new(&request, decoded.aggregate_review_hash(), children)
+                    .unwrap()
+                    .encode()
+                    .unwrap();
             assert!(verify(&pairing, &request_bytes, &changed, f.pczts).is_err());
 
             let misplaced = decoded
@@ -425,15 +414,11 @@ mod tests {
                     SigningRoundResponseItem::new(item)
                 })
                 .collect();
-            let misplaced = SigningRoundResponse::new(
-                &request,
-                decoded.aggregate_review_hash(),
-                decoded.accepted_prefix_digest(),
-                misplaced,
-            )
-            .unwrap()
-            .encode()
-            .unwrap();
+            let misplaced =
+                SigningRoundResponse::new(&request, decoded.aggregate_review_hash(), misplaced)
+                    .unwrap()
+                    .encode()
+                    .unwrap();
             assert!(verify(&pairing, &request_bytes, &misplaced, f.pczts).is_err());
 
             let mut changed_original = f.pczts[0].to_vec();
@@ -551,7 +536,6 @@ mod tests {
             let changed = vault_protocol::signing_round::SigningRoundResponse::new(
                 &request,
                 response.aggregate_review_hash(),
-                response.accepted_prefix_digest(),
                 children,
             )
             .unwrap()

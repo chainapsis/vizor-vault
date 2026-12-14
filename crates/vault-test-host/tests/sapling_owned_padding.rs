@@ -781,9 +781,7 @@ fn canonical_native_entry_refuses_direct_tex_and_external_sapling() {
         signing_round_verification::SigningRoundPrepareError,
     };
     use vault_protocol::{
-        logical_manifest::{
-            LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-        },
+        logical_manifest::LogicalOperationId,
         signing_round::{SigningRoundRequest, SigningRoundRequestChild},
     };
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
@@ -810,29 +808,19 @@ fn canonical_native_entry_refuses_direct_tex_and_external_sapling() {
                     signer_view_bytes(&original.serialize().unwrap()).unwrap(),
                 )
                 .unwrap();
-                let manifest = LogicalSigningManifest::new(
+
+                let request = SigningRoundRequest::new(
                     LogicalOperationId::new([0x98; 32]),
                     network,
                     export.account_commitment,
-                    vec![LogicalManifestChild::new(
-                        0,
-                        child.request_id,
-                        child.request_digest,
-                    )],
-                    vec![LogicalManifestRound::new(0, 0, 1)],
-                    vec![],
-                )
-                .unwrap();
-                let request = SigningRoundRequest::round_zero(
-                    manifest,
                     vec![SigningRoundRequestChild::new(0, child)],
                 )
                 .unwrap();
                 let identity = material.process_viewing_identity().unwrap();
-                let result = identity.prepare_signing_round_zero(
+                let result = identity.prepare_signing_request(
                     SpendPolicy::provisional(network),
                     request,
-                    SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                    SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
                 );
                 assert_eq!(result.err().unwrap(), expected);
             }
@@ -993,13 +981,11 @@ fn sapling_user_address_must_be_canonical_and_match_the_actual_receiver() {
 fn native_round_projects_and_signs_exact_scoped_responses_before_key_application() {
     use vault_core::{
         signing_account::SigningAccountContext, signing_round_verification::SigningRoundLimits,
-        signing_round_verification::prepare_round_zero,
+        signing_round_verification::prepare_request,
     };
     use vault_protocol::{
         SaplingProofKeyScope, ScopedSaplingProofKey,
-        logical_manifest::{
-            LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-        },
+        logical_manifest::LogicalOperationId,
         signing_round::{
             SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
             SigningRoundResponseItem,
@@ -1040,27 +1026,11 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
                     .unwrap()
                 })
                 .collect();
-            let manifest = LogicalSigningManifest::new(
+
+            let request = SigningRoundRequest::new(
                 LogicalOperationId::new([0x91; 32]),
                 network,
                 export.account_commitment,
-                requests
-                    .iter()
-                    .enumerate()
-                    .map(|(index, request)| {
-                        LogicalManifestChild::new(
-                            index as u32,
-                            request.request_id,
-                            request.request_digest,
-                        )
-                    })
-                    .collect(),
-                vec![LogicalManifestRound::new(0, 0, requests.len() as u32)],
-                vec![],
-            )
-            .unwrap();
-            let request = SigningRoundRequest::round_zero(
-                manifest,
                 requests
                     .iter()
                     .enumerate()
@@ -1070,15 +1040,9 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
                     .collect(),
             )
             .unwrap();
-            let limits =
-                SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 40)
-                    .unwrap();
+            let limits = SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 40).unwrap();
             let prepared = identity
-                .prepare_signing_round_zero(
-                    SpendPolicy::provisional(network),
-                    request.clone(),
-                    limits,
-                )
+                .prepare_signing_request(SpendPolicy::provisional(network), request.clone(), limits)
                 .unwrap();
             assert_eq!(prepared.review().fee_zat(), FEE * requests.len() as u64);
             assert_eq!(
@@ -1115,7 +1079,7 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
                 assert!(encoder.fragment_count() <= expected_count);
             }
             let verify = |bytes: &[u8]| {
-                prepare_round_zero(
+                prepare_request(
                     &account,
                     SpendPolicy::provisional(network),
                     request.clone(),
@@ -1130,7 +1094,6 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
                 SigningRoundResponse::new_with_sapling_proof_keys(
                     &request,
                     response.aggregate_review_hash(),
-                    response.accepted_prefix_digest(),
                     response
                         .children()
                         .iter()

@@ -605,7 +605,7 @@ impl Message {
                     return Err(Error::AccountCommitmentMismatch);
                 }
             }
-            Self::SigningRoundRequest(r) => r.validate_against_embedded_manifest()?,
+            Self::SigningRoundRequest(r) => drop(r.encode_sensitive()?),
             Self::SigningRoundResponse(r) => signing_round::validate_response_shape(r)?,
         }
         Ok(())
@@ -1818,7 +1818,6 @@ fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidIndependentSpendBundle(&'static str),
-    InvalidLogicalManifest(&'static str),
     InvalidSigningRound(&'static str),
     InvalidTransparentOperation(&'static str),
     InvalidAccountIndex(u32),
@@ -2218,3 +2217,6 @@ mod boundary_tests {
         assert!(reassembler.inner.seen.is_empty());
     }
 }
+
+#[cfg(test)]
+mod qr_boundary_vectors;

@@ -74,11 +74,7 @@ void main() {
       (1, 'invalid_input', 'native'),
       (11, 'network_mismatch', 'network_mismatch'),
       (26, 'round_continuation_unavailable', 'native'),
-      (
-        32,
-        'pq_transparent_signing_disabled',
-        'pq_transparent_signing_disabled',
-      ),
+      (32, null, null),
       (33, null, 'native'),
     ]) {
       test(
@@ -517,7 +513,6 @@ void main() {
       'mixed_purpose',
       'expiry_out_of_range',
       'one_time_address_verification_disabled',
-      'pq_transparent_signing_disabled',
     ]) {
       final refusal = UnifiedScanEvent.fromNative({
         'version': 1,
@@ -702,7 +697,6 @@ void main() {
         'unsupported_request',
         'unsupported_version',
         'one_time_address_verification_disabled',
-        'pq_transparent_signing_disabled',
       ]) {
         platformCode = 'vault_$code';
         await expectLater(

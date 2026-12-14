@@ -244,35 +244,21 @@ fn mixed_delegation_action_is_rejected_independently_of_payment_padding_and_expi
         ] {
             let request = request(&context, raw);
             use vault_core::signing_round_verification::{
-                SigningRoundLimits, SigningRoundPrepareError, prepare_round_zero,
+                SigningRoundLimits, SigningRoundPrepareError, prepare_request,
             };
             use vault_protocol::{
-                logical_manifest::{
-                    LogicalManifestChild, LogicalManifestRound, LogicalOperationId,
-                    LogicalSigningManifest,
-                },
+                logical_manifest::LogicalOperationId,
                 signing_round::{SigningRoundRequest, SigningRoundRequestChild},
             };
-            let manifest = LogicalSigningManifest::new(
+            let round = SigningRoundRequest::new(
                 LogicalOperationId::new([0x57; 32]),
                 request.network,
                 request.account_commitment,
-                vec![LogicalManifestChild::new(
-                    0,
-                    request.request_id,
-                    request.request_digest,
-                )],
-                vec![LogicalManifestRound::new(0, 0, 1)],
-                vec![],
-            )
-            .unwrap();
-            let round = SigningRoundRequest::round_zero(
-                manifest,
                 vec![SigningRoundRequestChild::new(0, request.clone())],
             )
             .unwrap();
-            let limits = SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap();
-            match prepare_round_zero(&context, policy, round, limits) {
+            let limits = SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap();
+            match prepare_request(&context, policy, round, limits) {
                 Ok(_) => accepted.push((context.account_export().network, "round")),
                 Err(error) => assert_eq!(error, SigningRoundPrepareError::Validation),
             }
@@ -710,11 +696,11 @@ fn governance_exact_policy_keeps_the_fixed_tx1_profile_at_nu7_boundaries() {
             let validated = validate_delegation(&account, policy, &request).unwrap();
             assert_eq!(validated.review().snapshot_height, height);
             assert_eq!(validated.review().consensus_branch_id, 0x37a5_165b);
-            rounds::prepare_round_zero(
+            rounds::prepare_request(
                 &account,
                 policy,
                 tx1_fixtures::round(&fixture),
-                SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap(),
+                SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap(),
             )
             .unwrap();
             for wrong in [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8] {

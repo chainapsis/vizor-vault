@@ -227,22 +227,7 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
         (
             "vault-store",
             "lib",
-            "native_operation::round_fixture_tests::shielded_complete_zero_display_fact_preserves_legacy_round_binding",
-        ),
-        (
-            "vault-core",
-            "lib",
-            "verified_graph::prefix::tests::current_manifest_binding_vectors_cover_every_captured_shape",
-        ),
-        (
-            "vault-core",
-            "lib",
-            "verified_graph::prefix::tests::canonical_prefix_binds_complete_manifest_members_and_facts",
-        ),
-        (
-            "vault-core",
-            "lib",
-            "verified_graph::prefix::tests::actual_transparent_facts_are_included_in_canonical_prefix",
+            "native_operation::round_fixture_tests::shielded_complete_zero_display_fact_binds_the_independent_review",
         ),
         (
             "vault-store",

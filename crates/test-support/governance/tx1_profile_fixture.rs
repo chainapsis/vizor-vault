@@ -12,9 +12,7 @@ use vault_core::{
 };
 use vault_protocol::{
     Message, NetworkId, UrMessageType,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 
@@ -127,19 +125,11 @@ pub fn request(fixture: &Fixture) -> SigningRequest {
 
 pub fn round(fixture: &Fixture) -> SigningRoundRequest {
     let request = request(fixture);
-    let manifest = LogicalSigningManifest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new(Sha256::digest(fixture.original.as_slice()).into()),
         request.network,
         request.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            request.request_id,
-            request.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, request)],
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, request)])
-        .unwrap()
+    .unwrap()
 }

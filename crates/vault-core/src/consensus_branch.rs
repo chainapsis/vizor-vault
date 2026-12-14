@@ -52,7 +52,6 @@ impl SupportedConsensusBranch {
             let params = network_params(network);
             let floor = params
                 .activation_height(NetworkUpgrade::Nu8)
-                .or_else(|| params.activation_height(NetworkUpgrade::Nu7))
                 .ok_or(Error::UnsupportedConsensusBranch)?;
             if expiry < u32::from(floor) {
                 return Err(Error::ConsensusBranchExpiry);

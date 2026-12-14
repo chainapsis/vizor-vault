@@ -1,0 +1,191 @@
+use super::*;
+use crate::governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key};
+use vault_protocol::{
+    Message, RequestId, UrMessageType, logical_manifest::LogicalOperationId,
+    signing_round::SigningRoundRequestChild,
+};
+#[path = "../../test-support/governance/governance_fixture.rs"]
+mod fixtures;
+use crate::retained_round_test_facts as retained;
+#[path = "../../test-support/governance/governance.rs"]
+mod support;
+
+fn limits() -> SigningRoundLimits {
+    SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 40).unwrap()
+}
+fn payment() -> (SigningAccountContext, SigningRoundRequest) {
+    let Message::AccountExport(export) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        include_bytes!(
+            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor"
+        ),
+    )
+    .unwrap() else {
+        panic!("public account")
+    };
+    (
+        SigningAccountContext::from_account_export(&export).unwrap(),
+        retained::request(
+            include_bytes!(
+                "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+            ),
+            [0x81; 32],
+        ),
+    )
+}
+fn voting(f: &fixtures::Fixture) -> SigningRoundRequest {
+    let c = fixtures::account(f);
+    let export = c.account_export();
+    SigningRoundRequest::new(
+        LogicalOperationId::new([0x82; 32]),
+        export.network,
+        export.account_commitment,
+        (0..f.pczts.len())
+            .map(|i| {
+                SigningRoundRequestChild::new(
+                    i as u32,
+                    SigningRequest::new(
+                        RequestId::new([i as u8 + 1; 32]),
+                        export.network,
+                        export.account_commitment,
+                        fixtures::decorate(f, i),
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+#[test]
+fn every_voting_member_rejects_a_changed_review_before_native_signing() {
+    for f in &fixtures::FIXTURES {
+        assert_eq!(f.signatures.len(), f.pczts.len());
+        let c = fixtures::account(f);
+        let req = voting(f);
+        for changed in 0..req.children().len() {
+            let mut p = prepare(
+                &c,
+                SpendPolicy::provisional(req.network()),
+                req.clone(),
+                limits(),
+            )
+            .unwrap();
+            p.state.members[changed]
+                .inner
+                .invalidate_review_hash_for_test();
+            let (_, members, _, _) = p.into_parts();
+            for (i, m) in members.into_iter().enumerate() {
+                assert_eq!(m.revalidate_exact(&c).is_err(), i == changed);
+            }
+        }
+    }
+}
+#[test]
+fn both_facades_keep_exact_review_and_recomputation_rechecks_identity_order_and_limits() {
+    let (c, req) = payment();
+    let policy = SpendPolicy::provisional(req.network());
+    let native = prepare(&c, policy, req.clone(), limits()).unwrap();
+    let pure =
+        crate::signing_round_verification::prepare_request(&c, policy, req.clone(), limits())
+            .unwrap();
+    assert_eq!(native.review(), pure.review());
+    assert_eq!(
+        native.state.members[0].canonical_review_bytes().unwrap(),
+        pure.state.members[0].canonical_review_bytes().unwrap()
+    );
+    let refs = native.members().collect::<Vec<_>>();
+    assert_eq!(
+        recompute_candidate_review(&req, &refs, &limits()).unwrap(),
+        *native.review()
+    );
+    assert!(recompute_candidate_review(&req, &[(1, refs[0].1)], &limits()).is_err());
+    let unrelated = SigningRoundRequest::new(
+        LogicalOperationId::new([0x83; 32]),
+        req.network(),
+        req.account_commitment(),
+        vec![SigningRoundRequestChild::new(
+            0,
+            SigningRequest::new(
+                RequestId::new([0x84; 32]),
+                req.network(),
+                req.account_commitment(),
+                req.children()[0].request().pczt().to_vec(),
+            )
+            .unwrap(),
+        )],
+    )
+    .unwrap();
+    assert!(recompute_candidate_review(&unrelated, &refs, &limits()).is_err());
+    assert!(
+        recompute_candidate_review(
+            &req,
+            &refs,
+            &SigningRoundLimits::new(40, 1, 96, 8 * 1024 * 1024, 40).unwrap()
+        )
+        .is_err()
+    );
+    assert!(
+        recompute_candidate_review(
+            &req,
+            &refs,
+            &SigningRoundLimits::new(40, 4096, 96, 1, 40).unwrap()
+        )
+        .is_err()
+    );
+    let mut changed = prepare(&c, policy, req, limits()).unwrap();
+    changed.state.members[0]
+        .inner
+        .invalidate_review_hash_for_test();
+    let (_, mut members, _, _) = changed.into_parts();
+    assert!(members.remove(0).revalidate_exact(&c).is_err());
+}
+#[test]
+fn mixed_purpose_is_rejected_in_either_order() {
+    let (c, payment) = payment();
+    let f = &fixtures::FIXTURES[4];
+    let vc = fixtures::account(f);
+    let vote = voting(f);
+    let p = prepare(
+        &c,
+        SpendPolicy::provisional(payment.network()),
+        payment.clone(),
+        limits(),
+    )
+    .unwrap();
+    let v = prepare(
+        &vc,
+        SpendPolicy::provisional(vote.network()),
+        vote,
+        limits(),
+    )
+    .unwrap();
+    let pm = SigningMemberRef::from(&p.state.members[0]);
+    let vm = SigningMemberRef::from(&v.state.members[0]);
+    // The union boundary is checked before account-specific graph construction.
+    let child = payment.children()[0].request();
+    let other = SigningRequest::new(
+        RequestId::new([0x85; 32]),
+        child.network,
+        child.account_commitment,
+        child.pczt().to_vec(),
+    )
+    .unwrap();
+    let req = SigningRoundRequest::new(
+        LogicalOperationId::new([0x86; 32]),
+        child.network,
+        child.account_commitment,
+        vec![
+            SigningRoundRequestChild::new(0, child.clone()),
+            SigningRoundRequestChild::new(1, other),
+        ],
+    )
+    .unwrap();
+    for refs in [[(0, pm), (1, vm)], [(0, vm), (1, pm)]] {
+        assert_eq!(
+            crate::signing_round_verification::compute_candidate_review(&req, &refs, &limits())
+                .unwrap_err(),
+            SigningRoundPrepareError::MixedPurpose
+        );
+    }
+}

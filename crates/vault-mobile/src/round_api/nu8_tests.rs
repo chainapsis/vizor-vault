@@ -97,7 +97,7 @@ fn sign_and_verify(
             .unwrap()
     };
     let identity = selection.material.process_viewing_identity().unwrap();
-    let prepared = vault_core::signing_round_verification::prepare_round_zero(
+    let prepared = vault_core::signing_round_verification::prepare_request(
         identity.signing_account(),
         SpendPolicy::provisional_exact(crate::selected_network(), branch),
         request,
@@ -105,7 +105,6 @@ fn sign_and_verify(
             64,
             4096,
             64,
-            8 * 1024 * 1024,
             8 * 1024 * 1024,
             64,
         )
@@ -137,30 +136,10 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
             u32::from(SupportedConsensusBranch::Nu7),
         ),
     );
-    let manifest = vault_protocol::logical_manifest::LogicalSigningManifest::new(
+    let mixed = SigningRoundRequest::new(
         vault_protocol::logical_manifest::LogicalOperationId::new([0x75; 32]),
         first.network,
         first.account_commitment,
-        vec![
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                0,
-                first.request_id,
-                first.request_digest,
-            ),
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                1,
-                second.request_id,
-                second.request_digest,
-            ),
-        ],
-        vec![vault_protocol::logical_manifest::LogicalManifestRound::new(
-            0, 0, 2,
-        )],
-        vec![],
-    )
-    .unwrap();
-    let mixed = SigningRoundRequest::round_zero(
-        manifest,
         vec![
             vault_protocol::signing_round::SigningRoundRequestChild::new(0, first),
             vault_protocol::signing_round::SigningRoundRequestChild::new(1, second),
@@ -203,7 +182,7 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
     // The core exact-policy seam must also reject every mismatched member.
     let identity = selection.material.process_viewing_identity().unwrap();
     assert!(
-        vault_core::signing_round_verification::prepare_round_zero(
+        vault_core::signing_round_verification::prepare_request(
             identity.signing_account(),
             SpendPolicy::provisional_exact(
                 crate::selected_network(),
@@ -214,7 +193,6 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
                 64,
                 4096,
                 64,
-                8 * 1024 * 1024,
                 8 * 1024 * 1024,
                 64
             )

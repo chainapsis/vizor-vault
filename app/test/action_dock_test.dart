@@ -55,7 +55,7 @@ void main() {
     ),
   ]) {
     for (final (scenario, label, compactLabel) in const [
-      ('account', 'Show account QR', null),
+      ('account', 'Show QR with Quantum storage', null),
       ('phrase-failure', 'Close', null),
       ('address', 'Close', null),
       ('request', 'Cancel scan', null),
@@ -213,20 +213,56 @@ void main() {
             viewport.size.height - before.bottom,
             greaterThanOrEqualTo(24),
           );
-          final lowerAction = scenario == 'storage'
-              ? vaultControl(VaultSemanticIds.recoverySteps)
-              : find.byKey(const ValueKey('review-cancel-request'));
+          final lowerAction = switch (scenario) {
+            'account' => vaultControl(
+              VaultSemanticIds.accountExportShieldedOnly,
+            ),
+            'storage' => vaultControl(VaultSemanticIds.recoverySteps),
+            _ => find.byKey(const ValueKey('review-cancel-request')),
+          };
+          if (scenario == 'account') {
+            // Reveal only what is needed for the whole action to be tappable.
+            await Scrollable.ensureVisible(
+              tester.element(lowerAction),
+              alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            );
+            await tester.pumpAndSettle();
+            expect(lowerAction.hitTestable(), findsOneWidget);
+            expect(
+              tester.getRect(lowerAction).bottom,
+              lessThanOrEqualTo(viewport.size.height - 24),
+            );
+          }
+          // Both rectangles must describe the same scroll position.
+          final current = tester.getRect(primary);
           final lowerActionRect = lowerAction.evaluate().isEmpty
               ? null
               : tester.getRect(lowerAction);
           final lowest =
-              lowerActionRect != null && lowerActionRect.bottom > before.bottom
+              lowerActionRect != null && lowerActionRect.bottom > current.bottom
               ? lowerActionRect
-              : before;
-          if (lowest != before) {
-            expect(lowest.top, greaterThanOrEqualTo(before.bottom));
+              : current;
+          if (lowest != current) {
+            expect(lowest.top, greaterThanOrEqualTo(current.bottom));
           }
           expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
+          if (scenario == 'account') {
+            final caption = find.text('Includes your account name.');
+            await tester.ensureVisible(caption);
+            await tester.pumpAndSettle();
+            expect(caption.hitTestable(), findsOneWidget);
+            expect(lowerAction.hitTestable(), findsOneWidget);
+            expect(
+              tester.getRect(caption).top,
+              greaterThanOrEqualTo(tester.getRect(lowerAction).bottom),
+            );
+            expect(
+              viewport.size.height - tester.getRect(caption).bottom,
+              inInclusiveRange(24, 72),
+            );
+            await tester.ensureVisible(primary);
+            await tester.pumpAndSettle();
+          }
         }
         if (scenario == 'request') {
           expect(
@@ -257,6 +293,7 @@ void main() {
         expect(tester.getRect(primary), before);
         expect(primary.hitTestable(), findsOneWidget);
         if (scenario == 'account') {
+          expect(tester.getSemantics(primary).label, label);
           expect(
             tester
                 .widget<foundation_button.VaultButton>(
