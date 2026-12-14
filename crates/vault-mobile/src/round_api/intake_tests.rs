@@ -3054,6 +3054,9 @@ fn uncommitted_review_handle() -> RoundReviewHandle {
 #[path = "prepared_tests.rs"]
 mod prepared_tests;
 
+#[path = "producer_proof_tests.rs"]
+mod producer_proof_tests;
+
 pub(crate) fn abi_next_request_successor() -> (
     RoundScanBegin,
     Vec<String>,
