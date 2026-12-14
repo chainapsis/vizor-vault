@@ -75,7 +75,7 @@ class SigningRoundReviewProjectionTest {
         assertTrue(accepted(projected(false, "false")))
         assertTrue(accepted(projected(false, false, omitMember = true)))
     }
-    @Test fun paymentChangeWarningsKeepTerminalEnvelopesSeparateFromNestedCandidates() {
+    @Test fun paymentChangeWarningsRemainUnmodifiedWithoutRecomputingProducerSemantics() {
         val original = storedSchema2PaymentReviewProjection()
         // Structural parser variants only; never rewrite the stored projection resource, hashes or bindings.
         fun projected(top: Any?, terminalFlag: Any?, candidateFlag: Any?, omitEnvelope: Boolean = false,
@@ -103,11 +103,15 @@ class SigningRoundReviewProjectionTest {
         assertTrue(accepted(projected(false, false, true)))
         assertTrue(accepted(projected(true, true, true)))
         assertTrue(accepted(projected(false, false, false)))
-        for (invalid in listOf<Any?>(null, "false", 0, 1, 0.0, emptyList<Boolean>())) {
-            assertFalse(accepted(projected(invalid, false, false)))
-            assertFalse(accepted(projected(false, invalid, false)))
+        // producer_row_10_payment_change_index owns envelope/member warning semantics.
+        for (invalid in listOf<Any?>("false", 0, 1, 0.0, emptyList<Boolean>())) {
+            assertTrue(accepted(projected(invalid, false, false)))
+            assertTrue(accepted(projected(false, invalid, false)))
             assertTrue(accepted(projected(false, false, invalid)))
         }
+        assertFalse(accepted(projected(null, false, false)))
+        assertTrue(accepted(projected(false, null, false)))
+        assertTrue(accepted(projected(false, false, null)))
         assertFalse(accepted(projected(false, false, false, omitEnvelope = true)))
         assertTrue(accepted(projected(false, false, false, omitCandidate = true)))
         assertFalse(accepted(projected(false, false, false, extraEnvelopeKey = true)))

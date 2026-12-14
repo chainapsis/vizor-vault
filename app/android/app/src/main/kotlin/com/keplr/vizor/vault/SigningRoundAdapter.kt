@@ -1260,10 +1260,9 @@ internal fun validSigningRoundReview(
             if (members.any { member ->
                 val review = obj(member["review"]) ?: return false
                 val inputs = objects(review["inputs"], 128) ?: return false
-                member["change_index_unusual"] !is Boolean || inputs.any { !validateShieldedInputAddressSource(it) }
+                inputs.any { !validateShieldedInputAddressSource(it) }
             }) return false
             if (content.keys != setOf("fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members") || uint(content["fee_zat"]) == null || uint(content["total_leaving_zat"]) == null) return false
-            if (content["change_index_unusual"] !is Boolean) return false
             val pools = objects(content["pools"], 4) ?: return false
             if (pools.isEmpty() || pools.any { pool -> pool.keys != setOf("pool", "input_zat", "owned_output_zat", "external_output_zat", "net_zat") ||
                 pool["pool"] !in setOf("transparent", "sapling", "orchard", "ironwood") || listOf("input_zat", "owned_output_zat", "external_output_zat").any { uint(pool[it]) == null } || (pool["net_zat"] as? String)?.toLongOrNull() == null
