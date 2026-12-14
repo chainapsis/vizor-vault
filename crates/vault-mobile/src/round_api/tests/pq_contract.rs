@@ -63,6 +63,25 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
     assert_eq!(request.encode().unwrap().as_slice(), raw);
     assert_eq!(request.network(), NetworkId::Testnet);
     assert_eq!(request.account_commitment(), testnet_account(None));
+    capture_selected_pq(family, request, &raw, foreign_review).0
+}
+
+fn capture_selected_pq(
+    family: &str,
+    request: PqTransparentRequest,
+    raw: &[u8],
+    foreign_review: Option<VaultNativeToken>,
+) -> (Value, Zeroizing<Vec<u8>>) {
+    let selected = viewing_api::snapshot().unwrap();
+    let account = selected.identity.account_export().unwrap();
+    assert_eq!(account.network, crate::selected_network());
+    assert_eq!(request.network(), account.network);
+    assert!(request.account_commitment() == account.account_commitment);
+    let network = match account.network {
+        NetworkId::Mainnet => "mainnet",
+        NetworkId::Testnet => "testnet",
+    };
+    let before = signing_activity();
     let identity = RoundRequest::Pq(request.clone()).identity().unwrap();
     // The existing app-path helper calls neutral begin/adopt, every camera frame,
     // camera-stopped and hidden acknowledgement. It does not prepare requests directly.
@@ -88,7 +107,7 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
     assert_eq!(projected["purpose"], "pq_transparent");
     assert_eq!(projected["profile"], "signing_request");
     assert_eq!(projected["member_count"], 1);
-    assert_eq!(projected["network"], "testnet");
+    assert_eq!(projected["network"], network);
     assert_eq!(
         projected["account_commitment"],
         hex::encode(request.account_commitment().as_bytes())
@@ -119,6 +138,12 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
         let RoundPrepared::Pq(prepared) = &reviewing.prepared else {
             panic!("PQ carrier")
         };
+        assert_eq!(reviewing.generation, selected.generation);
+        assert!(Arc::ptr_eq(
+            snapshot.data.as_ref().unwrap(),
+            &reviewing.review
+        ));
+        assert!(reviewing.binding.review.as_bytes() == &native.review_binding);
         assert_eq!(reviewing.binding.request, identity);
         assert!(prepared.request() == &request);
         let facts = prepared.review();
@@ -136,7 +161,7 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
             hex::encode(facts.hash().as_bytes())
         );
         let content = &projected["content"];
-        assert_eq!(content["network"], "testnet");
+        assert_eq!(content["network"], network);
         assert_eq!(
             content["account_commitment"],
             hex::encode(request.account_commitment().as_bytes())
@@ -173,6 +198,17 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
             assert!(facts.recipient_count() > 0);
         }
         let geometry = snapshot.projected_response_geometry();
+        let (kind, size, frames) = if family == "move_in" {
+            ("transparent", 211, 1)
+        } else {
+            ("pq_transparent", 7_890, 14)
+        };
+        assert_eq!(content["input_kind"], kind);
+        assert_eq!(geometry.canonical_bytes, size);
+        assert_eq!(geometry.fragment_count, frames);
+        assert!(geometry.max_qr_side.is_none() && geometry.qr_payload_bytes.is_none());
+        assert!(projected["projected_response_geometry"]["max_qr_side"].is_null());
+        assert!(projected["projected_response_geometry"]["qr_payload_bytes"].is_null());
         assert_eq!(
             projected["projected_response_geometry"]["canonical_bytes"],
             geometry.canonical_bytes
@@ -190,6 +226,8 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
             "kept_zat": facts.kept_value(), "total_leaving_zat": facts.total_leaving()})
     };
     let binding = *snapshot.review_binding().as_bytes();
+    let review_json = Zeroizing::new(bytes.to_vec());
+    drop(buffer);
     drop(snapshot);
     if let Some(foreign_review) = foreign_review {
         super::super::fixture_tests::assert_review_authority_faults(
@@ -202,8 +240,10 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
         crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
         VaultNativeStatus::Ok
     );
-    json!({"family": family, "review": projected, "binding_proof": proof,
-        "request_cbor_sha256": hex::encode(Sha256::digest(&raw))})
+    assert_eq!(signing_activity(), before);
+    let capture = json!({"family": family, "review": projected, "binding_proof": proof,
+        "request_cbor_sha256": hex::encode(Sha256::digest(raw))});
+    (capture, review_json)
 }
 
 #[test]
@@ -255,7 +295,10 @@ fn different_hex(value: &Value) -> Value {
 }
 
 fn family_contract(family: &str) -> Value {
-    let mut capture = capture_pq(family);
+    contract_cases(family, capture_pq(family))
+}
+
+fn contract_cases(family: &str, mut capture: Value) -> Value {
     let original = capture.as_object_mut().unwrap().remove("review").unwrap();
     let mut cases = vec![json!({"id": "valid", "status": 0, "review": original})];
     let mut add =
@@ -361,4 +404,108 @@ fn pq_adapter_contract_matches_live_owner() {
         .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-review.json");
     let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(pq_adapter_contract(), expected);
+}
+
+mod mainnet {
+    use super::*;
+
+    fn verify_action(family: &str, content: &Value, fee: u64) {
+        let (input, kept, headline, recipients) = match family {
+            "send" => (COIN_VALUE, 0, COIN_VALUE - fee, 2),
+            "move_in" => (
+                2 * COIN_VALUE,
+                SEND_VALUE,
+                2 * COIN_VALUE - SEND_VALUE - fee,
+                1,
+            ),
+            "move_out" | "shielding" => (COIN_VALUE, COIN_VALUE - fee, COIN_VALUE - fee, 0),
+            _ => panic!("unknown public action"),
+        };
+        assert_eq!(content["input_zat"], input);
+        assert_eq!(content["kept_zat"], kept);
+        assert_eq!(content["headline_zat"], headline);
+        assert_eq!(content["recipient_count"], recipients);
+        assert_eq!(content["total_leaving_zat"], input - kept);
+        assert_eq!(content["fee_zat"], fee);
+        assert_eq!(content["fee_above_standard"], false);
+        assert_eq!(content["change_index_unusual"], false);
+        let outputs = content["outputs"].as_array().unwrap();
+        let kinds: &[&str] = match family {
+            "send" => &["transparent", "pq_transparent"],
+            "move_in" => &["transparent_change", "pq_transparent"],
+            "move_out" => &["transparent_change"],
+            "shielding" => &["shielded"],
+            _ => unreachable!(),
+        };
+        assert_eq!(outputs.len(), kinds.len());
+        for (output, kind) in outputs.iter().zip(kinds) {
+            assert_eq!(output["kind"], *kind);
+        }
+        if matches!(family, "send" | "move_in") {
+            assert_eq!(outputs[0]["amount_zat"], SEND_VALUE);
+            assert_eq!(outputs[1]["role"], "own_address_payment");
+        }
+    }
+
+    #[test]
+    fn camera_reviews_bind_all_four_actions_and_reject_foreign_authority() {
+        let retired = crate::round_api::fixture_tests::retired_review_capability();
+        let _guard = crate::lock_process_owner_for_test();
+        let network = NetworkId::Mainnet;
+        let selection = install_on(network);
+        let selected = viewing_api::snapshot().unwrap();
+        let account = selected.identity.account_export().unwrap();
+        assert_eq!(account.network, network);
+        assert!(account.account_commitment == selection.account_commitment);
+        assert!(account.account_commitment == account_for(network, None));
+        assert!(account.account_commitment != testnet_account(None));
+        let actions = actions_for(&PqWallet::public_on(network, "").unwrap());
+        let mut digests = std::collections::BTreeSet::new();
+        for (index, family) in FAMILIES.into_iter().enumerate() {
+            let id = 0xd1 + u8::try_from(index).unwrap();
+            let raw = request_for(id, network, selection.account_commitment, &actions[index])
+                .encode()
+                .unwrap();
+            let request = PqTransparentRequest::decode(&raw).unwrap();
+            assert!(request.encode().unwrap().as_slice() == raw.as_slice());
+            assert!(request.request_id() == RequestId::new([id; 32]));
+            assert_eq!(request.network(), network);
+            assert!(request.account_commitment() == selection.account_commitment);
+            assert!(digests.insert(*request.request_digest().as_bytes()));
+            let before = signing_activity();
+            let expected = selected.identity.review_pq_transparent(&request).unwrap();
+            {
+                let unsigned = &actions[index];
+                assert!(request.pczt() == unsigned.pczt.as_slice());
+                assert!(
+                    request
+                        .funding()
+                        .eq(unsigned.funding.iter().map(Vec::as_slice))
+                );
+                assert_eq!(expected.fee(), unsigned.fee);
+            }
+            let (capture, bytes) =
+                capture_selected_pq(family, request, &raw, Some(retired.clone()));
+            assert_retired();
+            assert_eq!(signing_activity(), before);
+            let review = &capture["review"];
+            assert!(review["review_binding"] == hex::encode(expected.hash().as_bytes()));
+            verify_action(family, &review["content"], expected.fee());
+            let contract = contract_cases(family, capture);
+            let cases = contract["cases"].as_array().unwrap();
+            let expected_count = if matches!(family, "send" | "move_in") {
+                15
+            } else {
+                14
+            };
+            assert_eq!(cases.len(), expected_count);
+            assert_eq!(cases[0]["id"], "valid");
+            assert!(cases[0]["review"] == serde_json::from_slice::<Value>(&bytes).unwrap());
+            assert!(
+                cases[1..]
+                    .iter()
+                    .all(|case| case["status"] != 0 || case["review"] != cases[0]["review"])
+            );
+        }
+    }
 }

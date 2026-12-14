@@ -44,7 +44,11 @@ fn check(status: VaultNativeStatus) -> Result<(), Refusal> {
 fn pq_scan_requires_no_signing_setting_and_keeps_one_time_off() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    assert_eq!(crate::pq_transparent_api::admit_scan(), Ok(()));
+    let reviewed = review(&request(0x61, &unsigned())).unwrap();
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
     assert_eq!(
         crate::one_time_policy::POLICY.capture(true),
         Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
@@ -82,17 +86,24 @@ fn shielding(wallet: &PqWallet) -> Unsigned {
 
 /// A good request of each kind.
 fn each_kind() -> [Unsigned; 4] {
-    let wallet = wallet();
+    actions_for(&wallet())
+}
+
+fn actions_for(wallet: &PqWallet) -> [Unsigned; 4] {
     [
-        unsigned(),
-        move_in(&wallet),
-        move_out(&wallet),
-        shielding(&wallet),
+        wallet.build(&wallet.payment().unwrap()).unwrap(),
+        move_in(wallet),
+        move_out(wallet),
+        shielding(wallet),
     ]
 }
 
 pub(super) fn testnet_account(passphrase: Option<&str>) -> AccountCommitment {
-    let material = public_bip39_vault(NetworkId::Testnet);
+    account_for(NetworkId::Testnet, passphrase)
+}
+
+fn account_for(network: NetworkId, passphrase: Option<&str>) -> AccountCommitment {
+    let material = public_bip39_vault(network);
     match passphrase {
         None => material.account_export(),
         Some(passphrase) => {
@@ -706,28 +717,555 @@ fn a_shown_response_is_replayed_and_then_replaced_like_a_round() {
     assert_retired();
 }
 
+fn install_on(network: NetworkId) -> InstalledSelection {
+    let selection = match network {
+        NetworkId::Mainnet => super::fixture_tests::install_base_selection(),
+        NetworkId::Testnet => install_testnet(),
+    };
+    assert_eq!(crate::selected_network(), network);
+    selection
+}
+
+fn signing_activity() -> ((usize, usize, usize), usize, usize) {
+    (
+        test_activity::counts(),
+        viewing_api::wallet_selection::reopen_attempts_on_this_thread(),
+        vault_store::native_vault::seed_derivations_on_this_thread(),
+    )
+}
+
+fn defer_scan(scan: VaultNativeToken) -> crate::VaultRoundPreparedResult {
+    let hidden = crate::vault_round_camera_stopped(scan);
+    assert_eq!(hidden.status, VaultNativeStatus::Ok);
+    let prepared = crate::vault_round_prepare_hidden(hidden.hidden);
+    assert_eq!(prepared.status, VaultNativeStatus::Ok);
+    prepared
+}
+
+fn commit_observed(
+    candidate: &VaultNativeToken,
+    binding: &[u8; 32],
+) -> crate::VaultRoundCommitResult {
+    let token = candidate.clone();
+    // SAFETY: The fixed-size binding stays readable and unchanged throughout the call.
+    unsafe { crate::vault_round_commit_prepared(token, binding.as_ptr(), binding.len()) }
+}
+
+fn check_candidate(
+    prepared: &crate::VaultRoundPreparedResult,
+    request: &PqTransparentRequest,
+    unsigned: &Unsigned,
+    action: &str,
+) -> Zeroizing<Vec<u8>> {
+    assert!(prepared.response.display.bytes == [0; 32]);
+    assert!(prepared.response.acknowledgement.bytes == [0; 32]);
+    let token = &prepared.candidate;
+    let state = crate::vault_round_prepared_state(token.clone());
+    assert_eq!((state.status, state.state), (VaultNativeStatus::Ok, 1));
+    assert!(state.review.bytes == [0; 32]);
+    let snapshot = crate::vault_round_prepared_review(token.clone());
+    assert_eq!(snapshot.status, VaultNativeStatus::Ok);
+    let bytes = Zeroizing::new(take(snapshot.review_json));
+    assert_eq!(bytes.len(), prepared.review_bytes as usize);
+    assert!(snapshot.review == *token);
+    let binding = snapshot.review_binding;
+    let expected = viewing_api::snapshot()
+        .unwrap()
+        .identity
+        .review_pq_transparent(request)
+        .unwrap();
+    assert!(binding == prepared.review_binding && binding == *expected.hash().as_bytes());
+    let shown: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(shown["schema_version"], 1);
+    assert_eq!(shown["profile"], "signing_request");
+    assert_eq!(shown["purpose"], "pq_transparent");
+    assert!(shown["operation_id"] == hex::encode(request.request_id().as_bytes()));
+    assert!(shown["request_digest"] == hex::encode(request.request_digest().as_bytes()));
+    assert!(shown["review_binding"] == hex::encode(binding));
+    let account = request.account_commitment();
+    for layer in [&shown, &shown["content"]] {
+        assert_eq!(layer["network"], "mainnet");
+        assert!(layer["account_commitment"] == hex::encode(account.as_bytes()));
+    }
+    assert_eq!(shown["content"]["action"], action);
+    assert_eq!(shown["content"]["fee_zat"], unsigned.fee);
+    let geometry = &shown["projected_response_geometry"];
+    let (size, frames) = match action {
+        "send" => (7_890, 14),
+        "move_in" => (211, 1),
+        _ => panic!("unexpected deferred action"),
+    };
+    assert_eq!(geometry["canonical_bytes"], size);
+    assert_eq!(geometry["fragment_count"], frames);
+
+    // A snapshot names the candidate, never an approval capability.
+    // SAFETY: The native binding stays readable and unchanged for this call.
+    let denied =
+        unsafe { crate::vault_round_approve(snapshot.review, binding.as_ptr(), binding.len()) };
+    assert_eq!(denied.status, VaultNativeStatus::Pending);
+    assert!(denied.lease.bytes == [0; 32]);
+    let mut wrong = binding;
+    wrong[0] ^= 1;
+    assert_eq!(
+        commit_observed(token, &wrong).status,
+        VaultNativeStatus::BindingMismatch
+    );
+    let state = crate::vault_round_prepared_state(token.clone());
+    assert_eq!((state.status, state.state), (VaultNativeStatus::Ok, 1));
+    bytes
+}
+
+fn commit_candidate(prepared: crate::VaultRoundPreparedResult, bytes: &[u8]) -> Reviewed {
+    let token = &prepared.candidate;
+    let binding = &prepared.review_binding;
+    let committed = commit_observed(token, binding);
+    assert_eq!(
+        (committed.status, committed.state),
+        (VaultNativeStatus::Ok, 2)
+    );
+    assert!(committed.review != *token && committed.review.bytes != [0; 32]);
+    assert!(committed.request_retire == prepared.request_retire);
+    assert!(committed.terminal_cancel == prepared.terminal_cancel);
+    for receipt in [
+        crate::vault_round_prepared_state(token.clone()),
+        commit_observed(token, binding),
+    ] {
+        assert_eq!((receipt.status, receipt.state), (VaultNativeStatus::Ok, 2));
+        assert!(receipt.review == committed.review);
+        assert!(receipt.request_retire == committed.request_retire);
+        assert!(receipt.terminal_cancel == committed.terminal_cancel);
+    }
+    let review = crate::vault_custody_round_review(committed.review.clone());
+    assert_eq!(review.status, VaultNativeStatus::Ok);
+    assert!(Zeroizing::new(take(review.review_json)).as_slice() == bytes);
+    assert!(review.review_binding == *binding);
+    Reviewed {
+        outcome: prepared.outcome,
+        review: committed.review,
+        request_retire: committed.request_retire,
+        terminal_cancel: committed.terminal_cancel,
+        response: prepared.response,
+    }
+}
+
 #[test]
-fn mainnet_is_refused_at_every_step() {
+fn mainnet_deferred_payment_commits_once() {
     let _guard = crate::lock_process_owner_for_test();
-    let testnet = each_kind().map(|unsigned| request(0x51, &unsigned));
-    let mainnet = each_kind()
-        .map(|unsigned| request_for(0x51, NetworkId::Mainnet, testnet_account(None), &unsigned));
-    // Mainnet selected, where every process starts.
-    let selection = super::fixture_tests::install_base_selection();
-    // The review refuses a Mainnet identity, and the seed owner Mainnet material.
-    let identity = selection.material.process_viewing_identity().unwrap();
-    for request in testnet.iter().chain(&mainnet) {
+    let network = NetworkId::Mainnet;
+    let selection = install_on(network);
+    let wallet = PqWallet::public_on(network, "").unwrap();
+    let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
+    let request = request_for(0x51, network, selection.account_commitment, &unsigned);
+    let before = signing_activity();
+    let prepared = defer_scan(scan(&request).unwrap());
+    assert_eq!(prepared.outcome, 1);
+    let bytes = check_candidate(&prepared, &request, &unsigned, "send");
+    assert_eq!(signing_activity(), before);
+    let binding = prepared.review_binding;
+    let reviewed = commit_candidate(prepared, &bytes);
+    let lease = reviewed.approve_observed(&binding).unwrap();
+    let ((reads, signs, commits), reopens, seeds) = before;
+    assert_eq!(
+        signing_activity(),
+        ((reads, signs, commits + 1), reopens, seeds)
+    );
+    let handle = finish_with(lease.clone(), &selection).unwrap();
+    let after = signing_activity();
+    assert_eq!(after.0, (reads + 1, signs + 1, commits + 1));
+    assert_eq!(
+        finish_with(lease, &selection).err(),
+        Some(VaultNativeStatus::InvalidLease)
+    );
+    assert_eq!(signing_activity(), after);
+    let (metadata, response) = displayed(handle);
+    assert!(metadata["aggregateReviewHash"] == hex::encode(binding));
+    response.verify_binding(&request).unwrap();
+    completes(&unsigned, &response, &wallet);
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+}
+
+#[test]
+fn mainnet_shown_response_replays_and_replaces_on_commit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Mainnet;
+    let selection = install_on(network);
+    let account = selection.account_commitment;
+    let wallet = PqWallet::public_on(network, "").unwrap();
+    let payment = wallet.build(&wallet.payment().unwrap()).unwrap();
+    let transfer = move_in(&wallet);
+    let first = request_for(0x51, network, account, &payment);
+    let changed = request_for(0x51, network, account, &transfer);
+    let second = request_for(0x52, network, account, &transfer);
+    let (original, handle) = sign(&first, &selection).unwrap();
+
+    // Read through the display entry points even while a successor is staged.
+    let visible = |handle: &VaultRoundResponseHandle| {
+        let shown = crate::vault_round_redisplay(handle.clone());
+        assert_eq!(shown.status, VaultNativeStatus::Ok);
+        let metadata = Zeroizing::new(take(shown.metadata_json));
+        let frame = crate::vault_round_response_frame(handle.clone(), 0);
+        assert_eq!(frame.status, VaultNativeStatus::Ok);
+        let modules = Zeroizing::new(take(frame.modules));
+        assert_eq!((frame.index, frame.frame_count), (0, 14));
+        (metadata, frame.side, modules)
+    };
+    let shown = visible(&handle);
+    let predecessor = {
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!("round owner")
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!("shown response")
+        };
+        Arc::downgrade(&responded.value.response)
+    };
+    let rescan = |request: &PqTransparentRequest| {
+        let begun = crate::vault_custody_round_scan_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        assert_eq!(begun.frame_state, 4);
+        for fragment in fragments(request) {
+            frame(begun.scan.clone(), &fragment)?;
+        }
+        Ok::<_, Refusal>(defer_scan(begun.scan))
+    };
+    let before = signing_activity();
+    let replay = rescan(&first).unwrap();
+    assert_eq!(replay.outcome, 2);
+    assert!(replay.candidate.bytes == [0; 32] && replay.review_bytes == 0);
+    assert!(replay.response.display == handle.display);
+    assert!(replay.response.acknowledgement == handle.acknowledgement);
+    assert!(visible(&replay.response) == shown);
+    {
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.round.commit_receipt.is_none());
         assert_eq!(
-            review(request).err(),
-            Some(VaultNativeStatus::NetworkMismatch)
-        );
-        assert_retired();
-        assert_eq!(
-            identity.review_pq_transparent(request).unwrap_err(),
-            PqError::WrongNetwork
+            viewing.round.accepted.as_ref().unwrap().delivery,
+            RoundDeliveryState::AwaitingExplicitAcknowledgement
         );
     }
-    // The raw material-before-seed refusal is tested in its private store owner.
+    assert_eq!(
+        rescan(&changed).err(),
+        Some(VaultNativeStatus::BindingMismatch)
+    );
+    assert!(visible(&handle) == shown);
+
+    let staged = rescan(&second).unwrap();
+    assert_eq!(staged.outcome, 3);
+    let bytes = check_candidate(&staged, &second, &transfer, "move_in");
+    assert!(visible(&handle) == shown);
+    let aborted = crate::vault_round_abort_prepared(staged.candidate.clone());
+    assert_eq!(
+        (aborted.status, aborted.retained),
+        (VaultNativeStatus::Ok, 1)
+    );
+    let state = crate::vault_round_prepared_state(staged.candidate.clone());
+    assert_eq!((state.status, state.state), (VaultNativeStatus::Ok, 4));
+    assert!(visible(&handle) == shown);
+
+    let replacement = rescan(&second).unwrap();
+    assert_eq!(replacement.outcome, 3);
+    assert!(replacement.candidate != staged.candidate);
+    assert!(check_candidate(&replacement, &second, &transfer, "move_in") == bytes);
+    assert!(visible(&handle) == shown);
+    assert!(predecessor.upgrade().is_some());
+    assert_eq!(signing_activity(), before);
+    let reviewed = commit_candidate(replacement, &bytes);
+    assert!(predecessor.upgrade().is_none());
+    assert_eq!(
+        crate::vault_round_redisplay(handle.clone()).status,
+        VaultNativeStatus::ViewingStale
+    );
+    assert_eq!(
+        crate::vault_round_response_frame(handle.clone(), 0).status,
+        VaultNativeStatus::ViewingStale
+    );
+    assert_eq!(
+        crate::vault_round_conceal_request(original.request_retire),
+        VaultNativeStatus::InvalidHandle
+    );
+    assert_eq!(
+        crate::vault_round_terminal_cancel(original.terminal_cancel),
+        VaultNativeStatus::InvalidHandle
+    );
+    let lease = reviewed.approve().unwrap();
+    let ((reads, signs, commits), reopens, seeds) = before;
+    assert_eq!(
+        signing_activity(),
+        ((reads, signs, commits + 1), reopens, seeds)
+    );
+    let successor = finish_with(lease, &selection).unwrap();
+    assert_eq!(test_activity::counts(), (reads + 1, signs + 1, commits + 1));
+    assert_eq!(
+        crate::vault_round_redisplay(handle).status,
+        VaultNativeStatus::InvalidHandle
+    );
+    let (_, response) = displayed_move_in(successor);
+    response.verify_binding(&second).unwrap();
+    completes_move_in(&transfer, &response, &wallet);
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+}
+
+#[test]
+fn selected_network_and_account_are_checked_independently() {
+    for (network, other) in [
+        (NetworkId::Testnet, NetworkId::Mainnet),
+        (NetworkId::Mainnet, NetworkId::Testnet),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_on(network);
+        let identity = viewing_api::snapshot().unwrap().identity;
+        let selected = account_for(network, None);
+        let foreign = account_for(other, None);
+        assert!(selected != foreign);
+        for unsigned in actions_for(&PqWallet::public_on(other, "").unwrap()) {
+            // Change only the envelope network, then only its commitment.
+            let original = request_for(0x51, other, foreign, &unsigned);
+            let relabeled = request_for(0x51, network, foreign, &unsigned);
+            let wrong_pczt = request_for(0x51, network, selected, &unsigned);
+            let before = signing_activity();
+            for (request, error, status) in [
+                (
+                    &original,
+                    PqError::WrongNetwork,
+                    VaultNativeStatus::NetworkMismatch,
+                ),
+                (
+                    &relabeled,
+                    PqError::WrongAccount,
+                    VaultNativeStatus::BindingMismatch,
+                ),
+            ] {
+                assert_eq!(identity.review_pq_transparent(request).err(), Some(error));
+                assert_eq!(scan(request).err(), Some(status));
+                assert_eq!(signing_activity(), before);
+                assert_retired();
+            }
+            // A matching envelope passes intake. The PCZT still names the other coin.
+            assert_eq!(
+                identity.review_pq_transparent(&wrong_pczt).err(),
+                Some(PqError::WrongNetwork)
+            );
+            let scanned = scan(&wrong_pczt).unwrap();
+            assert_eq!(
+                acknowledge(scanned).err(),
+                Some(VaultNativeStatus::NetworkMismatch)
+            );
+            assert_eq!(signing_activity(), before);
+            assert_retired();
+        }
+    }
+}
+
+fn sign_mainnet_action(
+    selection: &InstalledSelection,
+    wallet: &PqWallet,
+    account: AccountCommitment,
+    unsigned: &Unsigned,
+    action: &str,
+) {
+    let request = request_for(0x51, NetworkId::Mainnet, account, unsigned);
+    let expected = viewing_api::snapshot()
+        .unwrap()
+        .identity
+        .review_pq_transparent(&request)
+        .unwrap();
+    let before = signing_activity();
+    let reviewed = review(&request).unwrap();
+    assert_eq!(reviewed.outcome, 1);
+    let (shown, binding) = reviewed.shown().unwrap();
+    assert!(binding == *expected.hash().as_bytes());
+    assert_eq!(shown["schema_version"], 1);
+    assert_eq!(shown["profile"], "signing_request");
+    assert_eq!(shown["purpose"], "pq_transparent");
+    assert_eq!(shown["member_count"], 1);
+    assert!(shown["operation_id"] == hex::encode(request.request_id().as_bytes()));
+    assert!(shown["request_digest"] == hex::encode(request.request_digest().as_bytes()));
+    assert!(shown["review_binding"] == hex::encode(binding));
+    let content = &shown["content"];
+    for layer in [&shown, content] {
+        assert_eq!(layer["network"], "mainnet");
+        assert!(layer["account_commitment"] == hex::encode(account.as_bytes()));
+    }
+    assert_eq!(content["action"], action);
+    assert_eq!(content["expiry_height"], expected.expiry_height());
+    assert_eq!(content["fee_zat"], unsigned.fee);
+    assert_eq!(content["total_leaving_zat"], expected.total_leaving());
+    assert_eq!(content["headline_zat"], expected.headline_value());
+    let outputs = content["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), expected.outputs().len());
+    for (shown, output) in outputs.iter().zip(expected.outputs()) {
+        assert!(shown["address"] == output.address());
+        assert_eq!(shown["amount_zat"], output.value());
+    }
+    let geometry = &shown["projected_response_geometry"];
+    let (bytes, frames) = if action == "move_in" {
+        (211, 1)
+    } else {
+        (7_890, 14)
+    };
+    assert_eq!(geometry["canonical_bytes"], bytes);
+    assert_eq!(geometry["fragment_count"], frames);
+
+    let mut changed = binding;
+    changed[0] ^= 1;
+    assert_eq!(
+        reviewed.approve_observed(&changed).err(),
+        Some(VaultNativeStatus::BindingMismatch)
+    );
+    let lease = reviewed.approve_observed(&binding).unwrap();
+    // Automatic acknowledgement does not call the deferred commit entry point.
+    assert_eq!(signing_activity(), before);
+    let handle = finish_with(lease.clone(), selection).unwrap();
+    let (reads, signs, commits) = before.0;
+    let after = signing_activity();
+    assert_eq!(after.0, (reads + 1, signs + 1, commits));
+    assert_eq!(
+        finish_with(lease, selection).err(),
+        Some(VaultNativeStatus::InvalidLease)
+    );
+    assert_eq!(signing_activity(), after);
+    let (metadata, response) = if action == "move_in" {
+        displayed_move_in(handle.clone())
+    } else {
+        displayed(handle.clone())
+    };
+    assert!(metadata["operationId"] == shown["operation_id"]);
+    assert!(metadata["aggregateReviewHash"] == shown["review_binding"]);
+    assert!(metadata["requestDigest"] == shown["request_digest"]);
+    assert_eq!(metadata["canonicalBytes"], bytes);
+    assert_eq!(metadata["frameCount"], frames);
+    response.verify_binding(&request).unwrap();
+    match action {
+        "send" | "move_out" => completes(unsigned, &response, wallet),
+        "move_in" => completes_move_in(unsigned, &response, wallet),
+        // The synthetic host checks the received note with a placeholder proof.
+        "shielding" => completes_shielding(unsigned, &response, wallet),
+        _ => panic!("unknown action"),
+    }
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+    assert_ne!(
+        crate::vault_round_redisplay(handle).status,
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+}
+
+#[test]
+fn mainnet_reviews_sign_and_apply_all_four_actions() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_on(NetworkId::Mainnet);
+    let wallet = PqWallet::public_on(NetworkId::Mainnet, "").unwrap();
+    let actions = ["send", "move_in", "move_out", "shielding"];
+    for (action, unsigned) in actions.into_iter().zip(actions_for(&wallet)) {
+        sign_mainnet_action(
+            &selection,
+            &wallet,
+            selection.account_commitment,
+            &unsigned,
+            action,
+        );
+    }
+}
+
+#[test]
+fn mainnet_hidden_approval_is_bound_to_the_selected_account() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Mainnet;
+    let selection = install_on(network);
+    let base = PqWallet::public_on(network, "").unwrap();
+    let wallet = PqWallet::public_on(network, HIDDEN).unwrap();
+    let account = account_for(network, Some(HIDDEN));
+    let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
+    let base_unsigned = base.build(&base.payment().unwrap()).unwrap();
+    let reject = |request: PqTransparentRequest| {
+        let before = signing_activity();
+        assert_eq!(
+            scan(&request).err(),
+            Some(VaultNativeStatus::BindingMismatch)
+        );
+        assert_eq!(signing_activity(), before);
+        assert_retired();
+    };
+    reject(request_for(0x51, network, account, &unsigned));
+    open_hidden_vault(&selection);
+    reject(request_for(
+        0x51,
+        network,
+        selection.account_commitment,
+        &base_unsigned,
+    ));
+    sign_mainnet_action(&selection, &wallet, account, &unsigned, "send");
+}
+
+#[test]
+fn schema_three_rejects_independent_network_field_changes() {
+    use std::{cell::Cell, rc::Rc};
+
+    for (network, name, other) in [
+        (NetworkId::Testnet, "testnet", "mainnet"),
+        (NetworkId::Mainnet, "mainnet", "testnet"),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_on(network);
+        let wallet = PqWallet::public_on(network, "").unwrap();
+        let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
+        let account = account_for(network, None);
+        let foreign = account_for(network, Some(HIDDEN));
+        assert!(account != foreign);
+        let request = request_for(0x51, network, account, &unsigned);
+        // Establish a valid projection before arming the one-shot mutation.
+        let valid = review(&request).unwrap();
+        let (shown, _) = valid.shown().unwrap();
+        assert_eq!(shown["schema_version"], 1);
+        for layer in [&shown, &shown["content"]] {
+            assert_eq!(layer["network"], name);
+            assert!(layer["account_commitment"] == hex::encode(account.as_bytes()));
+        }
+        assert_eq!(
+            crate::vault_round_terminal_cancel(valid.terminal_cancel),
+            VaultNativeStatus::Ok
+        );
+        assert_retired();
+        for field in ["network", "account_commitment"] {
+            for (outer, inner) in [(true, false), (false, true), (true, true)] {
+                let before = signing_activity();
+                let scanned = scan(&request).unwrap();
+                let applied = Rc::new(Cell::new(false));
+                let observed = Rc::clone(&applied);
+                crate::spend_api::mutate_next_round_projection(Box::new(move |actual| {
+                    let replacement = if field == "network" {
+                        other.to_owned()
+                    } else {
+                        hex::encode(foreign.as_bytes())
+                    };
+                    if outer {
+                        actual[field] = Value::String(replacement.clone());
+                    }
+                    if inner {
+                        actual["content"][field] = Value::String(replacement);
+                    }
+                    observed.set(true);
+                }));
+                let error = acknowledge(scanned).err();
+                assert!(applied.get());
+                assert_eq!(error, Some(VaultNativeStatus::BindingMismatch));
+                assert_eq!(signing_activity(), before);
+                assert_retired();
+            }
+        }
+    }
 }
 
 #[test]
@@ -993,6 +1531,59 @@ fn a_foreign_coin_under_our_key_origin_is_never_signed() {
     payment.outputs.truncate(1);
     payment.outputs[0].value = None;
     refused_at_signing(&selection, &stranger.build(&payment).unwrap());
+}
+
+#[test]
+fn visible_foreign_origin_and_approved_false_ownership_have_distinct_statuses() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_on(network);
+        let account = account_for(network, None);
+        let wallet = PqWallet::public_on(network, "").unwrap();
+        let stranger = PqWallet::public_on(network, "other").unwrap();
+        let mut payment = stranger.payment().unwrap();
+        payment.outputs.truncate(1);
+        payment.outputs[0].value = None;
+
+        // The original fingerprint visibly belongs to another account.
+        let foreign = stranger.build(&payment).unwrap();
+        let request = request_for(0x51, network, account, &foreign);
+        let before = signing_activity();
+        let scanned = scan(&request).unwrap();
+        assert_eq!(
+            acknowledge(scanned).err(),
+            Some(VaultNativeStatus::BindingMismatch)
+        );
+        assert_eq!(signing_activity(), before);
+        assert_retired();
+
+        // Claim the same foreign coin under our origin. Only the freshly
+        // derived key can disprove this claim after approval.
+        payment.inputs[0].origin = Some(wallet.origin(0).unwrap());
+        let forged = stranger.build(&payment).unwrap();
+        let request = request_for(0x52, network, account, &forged);
+        let before = signing_activity();
+        let reviewed = review(&request).unwrap();
+        let lease = reviewed.approve().unwrap();
+        assert_eq!(signing_activity(), before);
+        assert_eq!(
+            finish_with(lease.clone(), &selection).err(),
+            Some(VaultNativeStatus::PqTransparentNotOwned)
+        );
+        let ((reads, signs, commits), reopens, seeds) = before;
+        let after = signing_activity();
+        assert_eq!(after, ((reads + 1, signs + 1, commits), reopens, seeds + 2));
+        assert_eq!(
+            reviewed.shown().err(),
+            Some(VaultNativeStatus::InvalidHandle)
+        );
+        assert_eq!(
+            finish_with(lease, &selection).err(),
+            Some(VaultNativeStatus::InvalidLease)
+        );
+        assert_eq!(signing_activity(), after);
+        assert_retired();
+    }
 }
 
 #[test]

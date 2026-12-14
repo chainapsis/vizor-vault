@@ -44,7 +44,15 @@ fn refusal(payment: &Payment) -> PqError {
 
 /// Approves what review shows, and signs it.
 fn signed(request: &PqTransparentRequest) -> Result<Vec<[u8; 64]>, PqError> {
-    let response = sign(wallet().seed(), account(), request, accept(request).hash())?;
+    signed_for(wallet().seed(), account(), request)
+}
+
+fn signed_for(
+    seed: &[u8],
+    account: PqAccount,
+    request: &PqTransparentRequest,
+) -> Result<Vec<[u8; 64]>, PqError> {
+    let response = sign(seed, account, request, review(account, request)?.hash())?;
     // Everything crosses as encoded bytes.
     let response = PqTransparentResponse::decode(&response.encode().unwrap()).unwrap();
     response.verify_binding(request).unwrap();
@@ -67,6 +75,34 @@ fn returning(scope: u32, child: u32) -> Output {
         to: wallet().own_address(scope, child).unwrap(),
         value: Some(SEND_VALUE),
         origin: None,
+    }
+}
+
+#[test]
+fn mainnet_move_in_signatures_apply_only_with_mainnet_paths() {
+    let (wallet, account) = selected(NetworkId::Mainnet);
+    for count in [1, 2, 20] {
+        let mut payment = wallet.move_in(count).unwrap();
+        payment.outputs.push(Output {
+            to: wallet.own_address(0, 0).unwrap(),
+            value: Some(SEND_VALUE),
+            origin: None,
+        });
+        let unsigned = wallet.build(&payment).unwrap();
+        let request = envelope(&account, &unsigned);
+        let shown = review(account, &request).unwrap();
+        assert!(shown.outputs()[0].address().starts_with("t1"));
+        assert!(shown.outputs()[1].address().starts_with("tu1"));
+        let signatures = signed_for(wallet.seed(), account, &request).unwrap();
+        let (expected, transaction) = wallet.sign_coins_itself(&unsigned).unwrap();
+        assert!(signatures == expected);
+        assert!(unsigned.complete_coins(&signatures).unwrap() == transaction);
+        payment.coins.last_mut().unwrap().derivations[0].path[1] = HARDENED | 1;
+        let changed = wallet.build(&payment).unwrap();
+        assert_eq!(
+            refusal_for(account, &envelope(&account, &changed)),
+            PqError::KeyOrigin
+        );
     }
 }
 
@@ -488,9 +524,12 @@ fn other_networks_accounts_and_expiries_are_refused() {
             PqError::WrongNetwork
         );
     }
-    let mut of_mainnet = payment;
-    of_mainnet.mainnet = true;
-    assert_eq!(refusal(&of_mainnet), PqError::WrongNetwork);
+    let (producer, _) = selected(NetworkId::Mainnet);
+    let foreign = producer.build(&producer.move_in(1).unwrap()).unwrap();
+    assert_eq!(
+        refusal_for(testnet, &request(&foreign.pczt)),
+        PqError::WrongNetwork
+    );
     let expiry = varint(EXPIRY_HEIGHT);
 
     let other = PqAccount {

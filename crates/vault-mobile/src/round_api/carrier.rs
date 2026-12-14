@@ -5,7 +5,7 @@
 //! The post-quantum review has its own purpose in a single-round operation.
 
 use super::*;
-use crate::pq_transparent_api::{self, PqApproved, PqPrepared, PqSigned};
+use crate::pq_transparent_api::{PqApproved, PqPrepared, PqSigned};
 use vault_protocol::{
     ReassemblyLifetime, RequestDigest, RequestId, ReviewHash, UrMessageType,
     pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus, PqTransparentRequest},
@@ -105,9 +105,7 @@ impl RoundReassembler {
         now: Duration,
     ) -> Result<RoundReceived, VaultNativeStatus> {
         let kind = vault_protocol::ur_message_type(fragment);
-        if kind == UrMessageType::PqRequest {
-            pq_transparent_api::admit_scan()?;
-        }
+        // The header selects a decoder. The complete request binds the network and account.
         let received = match self.selected.get_or_insert_with(|| match kind {
             UrMessageType::PqRequest => SelectedReassembler::Pq(Box::new(
                 PqTransparentReassembler::requests(ReassemblyLifetime::Untimed),

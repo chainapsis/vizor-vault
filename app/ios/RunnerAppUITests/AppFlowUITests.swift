@@ -2193,8 +2193,8 @@ final class AppFlowUITests: XCTestCase {
       identifier: "vault.screen.account_export",
       expectedText: "Connect Vizor Wallet"
     )
-    let action = element(identifier: "vault.account_export.approve")
-    XCTAssertEqual(action.label, "Show account QR")
+    let action = element(identifier: "vault.account_export.shielded_only")
+    XCTAssertEqual(action.label, "Shielded only")
     XCTAssertTrue(action.isEnabled && waitForStableAction(identifier: action.identifier))
     XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
     tap(identifier: action.identifier)

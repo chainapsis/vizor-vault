@@ -306,12 +306,12 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "$phase account QR"
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutterFromTop("Connect Vizor Wallet")
-        awaitFlutter("Show account QR")
+        awaitFlutter("Shielded only")
         mainNow {
             owned.pairingContextExport?.fill(0)
             owned.pairingContextExport = null
         }
-        clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        clickFlutter(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
         await { CredentialUi(this).isVisible() }
         check(owned.pairingContextExport == null)
         val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
