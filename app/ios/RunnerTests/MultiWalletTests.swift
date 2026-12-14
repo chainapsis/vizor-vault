@@ -3694,6 +3694,74 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [retried], timeout: 2)
   }
 
+  func testDeferredLifecycleFenceStillRunsAfterANewerUserLockIsRefusedBeforeAdmission() throws {
+    let admission = IOSRustAdmission()
+    let gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(admission: admission, storageGate: gate)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true })
+    let messenger = NativeBridgeTestMessenger()
+    let startupDrained = expectation(description: "startup worker and main callbacks drained")
+    onMain {
+      bridge.testProtectedDataAvailable = { true }
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+      bridge.testEnqueueRustWork { DispatchQueue.main.async { startupDrained.fulfill() } }
+    }
+    wait(for: [startupDrained], timeout: 2)
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      var idle = false
+      self.onMain {
+        idle = !coordinator.isBusy && !gate.hasObservations && gate.currentOwner == nil &&
+          !gate.removalPending && !gate.hasCleanupFault &&
+          !bridge.testMultiWalletBackgroundLockIsPending && !bridge.testBackgroundLockIsInFlight
+      }
+      return idle
+    }, object: nil)
+    wait(for: [ready], timeout: 3)
+    let releaseFence = DispatchSemaphore(value: 0)
+    defer { releaseFence.signal() }
+    let fenced = expectation(description: "lifecycle fence awaits its main continuation")
+    let finished = expectation(description: "lifecycle executor completes despite the refused user request")
+    var backgroundAttempts = 0
+    onMain {
+      bridge.testLifecycleLockDidFence = {
+        fenced.fulfill()
+        XCTAssertEqual(releaseFence.wait(timeout: .now() + 5), .success)
+      }
+      bridge.testMultiWalletBackgroundLock = { backgroundAttempts += 1 }
+      bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
+      bridge.testRequestLifecycleLock()
+    }
+    wait(for: [fenced], timeout: 2)
+    let observation = try gate.acquireObservation()
+    defer { observation.close() }
+    var refused: Any?
+    onMain {
+      messenger.call("lockVaultWallet", arguments: ["version": 1]) { refused = $0 }
+      XCTAssertEqual((refused as? FlutterError)?.code, "vault_busy")
+      XCTAssertFalse(bridge.testBackgroundLockIsInFlight,
+        "The refused user request must never claim a Rust executor")
+      observation.close()
+      releaseFence.signal()
+    }
+    wait(for: [finished], timeout: 2)
+    onMain {
+      XCTAssertEqual(backgroundAttempts, 1,
+        "A never-admitted user request cannot suppress the deferred lifecycle executor")
+      XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
+    }
+    let retried = expectation(description: "explicit Lock still works after the ordering exercise")
+    onMain {
+      messenger.call("lockVaultWallet", arguments: ["version": 1]) { result in
+        XCTAssertEqual((result as? [String: Any])?["status"] as? String, "locked")
+        retried.fulfill()
+      }
+    }
+    wait(for: [retried], timeout: 2)
+  }
+
   private func checkUserLockRetryPolicy(lifecycleFirst: Bool) {
     let admission = IOSRustAdmission()
     let state = NSLock()
