@@ -113,9 +113,11 @@ fn voting_projection_uses_verified_originals_without_openings_or_payment_facts()
         let voting = prepared.review().voting_delegation().unwrap();
         assert_eq!(content["delegated_amount_zat"], voting.delegated_amount_zat);
         assert_eq!(content["hotkey_receiver"].as_str().unwrap().len(), 86);
+        assert!((1..=128).contains(&voting.hotkey_address.len()));
         for member in content["members"].as_array().unwrap() {
             let review = &member["review"];
             assert_eq!(review.as_object().unwrap().len(), 19);
+            assert!((1..=128).contains(&review["hotkey_address"].as_str().unwrap().len()));
             for forbidden in [
                 "real_notes",
                 "padding",
@@ -208,5 +210,197 @@ fn voting_projection_rejects_purpose_schema_private_fields_and_fact_mutations() 
             ),
             Err(VaultNativeStatus::BindingMismatch)
         );
+    }
+}
+
+fn public_sources() -> Vec<GovernanceReview> {
+    prepared(&fixtures::FIXTURES[3])
+        .member_reviews()
+        .map(|(_, member)| match member {
+            SigningMemberReview::VotingDelegation(review) => review.clone(),
+            _ => panic!("voting fixture"),
+        })
+        .collect()
+}
+
+fn aggregate_sources(members: &[GovernanceReview]) -> rounds::SigningRoundVotingReview {
+    let first = &members[0];
+    rounds::SigningRoundVotingReview {
+        round_id: first.round_id,
+        round_name: first.round_name.clone(),
+        snapshot_height: first.snapshot_height,
+        hotkey_address: first.hotkey_address.clone(),
+        hotkey_receiver: first.hotkey_receiver,
+        raw_amount_zat: members.iter().map(|r| r.raw_amount_zat).sum(),
+        delegated_amount_zat: members.iter().map(|r| r.delegated_amount_zat).sum(),
+        ballot_count: members.iter().map(|r| r.ballot_count).sum(),
+    }
+}
+
+// Exercise the production serializer/read-back gate with independently supplied
+// public facts. Core verification of real requests is covered by prepared().
+fn encode_public_sources(
+    members: &[GovernanceReview],
+    voting: &rounds::SigningRoundVotingReview,
+) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    let facts = RoundReviewProjectionFacts {
+        voting: Some(voting),
+        operation_id: &[0x71; 32],
+        manifest_digest: &[0x72; 32],
+        round_index: 0,
+        round_count: 1,
+        first_ordinal: 0,
+        end_ordinal: members.len() as u32,
+        expected_prefix_digest: None,
+        projected_prefix_digest: &[0x73; 32],
+        final_round: true,
+        review_binding: &[0x74; 32],
+        fee_zat: 0,
+        change_index_unusual: false,
+        member_change_index_reviews: &[],
+        total_leaving_zat: 0,
+        projected_response_canonical_bytes: 512,
+        projected_response_fragment_count: 2,
+        pools: &[],
+        verified_intermediates: &[],
+    };
+    encode_round_review_json(
+        facts,
+        members.iter().enumerate().map(|(ordinal, review)| {
+            (
+                ordinal as u32,
+                SigningMemberReview::VotingDelegation(review),
+                vault_protocol::ReviewHash::new([0x75; 32]),
+            )
+        }),
+    )
+}
+
+#[test]
+fn voting_projection_bounds_each_address_in_utf8_bytes() {
+    let original = public_sources();
+    let mut accepted = Vec::new();
+    for (name, address) in [
+        ("empty", String::new()),
+        ("129 ASCII bytes", "a".repeat(129)),
+        ("130 UTF8 bytes", "é".repeat(65)),
+    ] {
+        for aggregate in [false, true] {
+            let mut members = original.clone();
+            let mut voting = aggregate_sources(&members);
+            if aggregate {
+                voting.hotkey_address = address.clone();
+            } else {
+                members[0].hotkey_address = address.clone();
+            }
+            if !matches!(
+                encode_public_sources(&members, &voting),
+                Err(VaultNativeStatus::BindingMismatch)
+            ) {
+                accepted.push((name, aggregate));
+            }
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "invalid address facts accepted: {accepted:?}"
+    );
+    for address in ["a".repeat(128), "é".repeat(64)] {
+        let mut members = original.clone();
+        members[0].hotkey_address = address;
+        let voting = aggregate_sources(&members);
+        assert!(encode_public_sources(&members, &voting).is_ok());
+    }
+}
+
+#[test]
+fn voting_projection_enforces_member_and_aggregate_ballot_invariants() {
+    use vault_core::governance::{BALLOT_DIVISOR, MAX_MONEY};
+    let maximum = MAX_MONEY / BALLOT_DIVISOR;
+    let original = public_sources();
+    let mut invalid = Vec::new();
+    for (name, ballots, raw, delegated) in [
+        ("zero ballots", 0, BALLOT_DIVISOR, BALLOT_DIVISOR),
+        (
+            "member maximum plus one",
+            maximum + 1,
+            MAX_MONEY + BALLOT_DIVISOR,
+            MAX_MONEY + BALLOT_DIVISOR,
+        ),
+        ("member quantization", 1, 2 * BALLOT_DIVISOR, BALLOT_DIVISOR),
+        (
+            "member delegated amount",
+            1,
+            BALLOT_DIVISOR,
+            BALLOT_DIVISOR + 1,
+        ),
+    ] {
+        let mut members = vec![original[0].clone()];
+        members[0].ballot_count = ballots;
+        members[0].raw_amount_zat = raw;
+        members[0].delegated_amount_zat = delegated;
+        invalid.push((name, members.clone(), aggregate_sources(&members)));
+    }
+    for (name, field) in [
+        ("aggregate raw sum", 0),
+        ("aggregate delegated sum", 1),
+        ("aggregate ballot sum", 2),
+    ] {
+        let members = original.clone();
+        let mut voting = aggregate_sources(&members);
+        match field {
+            0 => voting.raw_amount_zat += 1,
+            1 => voting.delegated_amount_zat += 1,
+            2 => voting.ballot_count += 1,
+            _ => unreachable!(),
+        }
+        invalid.push((name, members, voting));
+    }
+    let mut members = original.clone();
+    for r in &mut members {
+        r.ballot_count = maximum;
+        r.raw_amount_zat = MAX_MONEY;
+        r.delegated_amount_zat = MAX_MONEY;
+    }
+    invalid.push((
+        "aggregate exceeds ceiling",
+        members.clone(),
+        aggregate_sources(&members),
+    ));
+    let mut overflow = original.clone();
+    let voting = aggregate_sources(&overflow);
+    overflow[0].raw_amount_zat = u64::MAX;
+    overflow[1].raw_amount_zat = 1;
+    invalid.push(("u64 raw sum wrap candidates", overflow, voting));
+    let accepted: Vec<_> = invalid
+        .iter()
+        .filter_map(|(name, members, voting)| {
+            (!matches!(
+                encode_public_sources(members, voting),
+                Err(VaultNativeStatus::BindingMismatch)
+            ))
+            .then_some(*name)
+        })
+        .collect();
+    assert!(
+        accepted.is_empty(),
+        "invalid voting arithmetic accepted: {accepted:?}"
+    );
+
+    // Raw remainders accumulate across members; aggregate quantization must not
+    // round them into an extra ballot that no individual member authorized.
+    for (count, ballots, remainder) in [
+        (1, maximum, 0),
+        (2, maximum / 2, 0),
+        (2, 1, BALLOT_DIVISOR - 1),
+    ] {
+        let mut members = vec![original[0].clone(); count];
+        for r in &mut members {
+            r.ballot_count = ballots;
+            r.delegated_amount_zat = ballots * BALLOT_DIVISOR;
+            r.raw_amount_zat = r.delegated_amount_zat + remainder;
+        }
+        let voting = aggregate_sources(&members);
+        assert!(encode_public_sources(&members, &voting).is_ok());
     }
 }
