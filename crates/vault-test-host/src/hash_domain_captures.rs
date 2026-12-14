@@ -14,8 +14,7 @@ use vault_protocol::{
     signing_round::{SigningRoundRequest, SigningRoundResponse},
 };
 
-#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
-mod retained_response_facts;
+use crate::retained_response_facts;
 
 fn save(path: &Path, bytes: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
