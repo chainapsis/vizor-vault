@@ -1,3 +1,5 @@
+import 'wallet_display_lookup_fake.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
@@ -15,12 +17,9 @@ Object? accountDisplayNativeReply(
     'session': WalletSelectionController.latest ?? '0100000000000000',
   },
   'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-  'selectedWalletDisplayIdentity' => {
-    'version': 2,
-    'shortId': 'ABCD EF01',
-    'avatar': 2,
-    'name': name,
-  },
+  'selectedWalletDisplayIdentity' => DisplayProjectionFixture.defaultReply(
+    name: name,
+  ).wire,
   _ => null,
 };
 

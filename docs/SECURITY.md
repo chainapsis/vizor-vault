@@ -1457,15 +1457,12 @@ conditions.
   hidden vault retains that name in memory for the `Return to ...?` title,
   including a base-empty persona; it never captures the hidden persona and
   clears this return destination when the hidden context ends
-  ([app_controller.dart:3273](../app/lib/app/app_controller.dart#L3273),
-  [settings_screen.dart:363](../app/lib/features/settings/screens/settings_screen.dart#L363)).
+  ([WalletDisplayOwner](../app/lib/features/wallet/state/wallet_display_owner.dart),
+  [Settings return confirmation](../app/lib/features/settings/screens/settings_screen.dart)).
 - Six Settings entries remain visible but open the same `Not available in
   this vault` sheet: profile, Show secret passphrase, Unlock method, Ask before
-  signing, Remove this vault and Testnet. The hidden-context selector and sheet
-  are at
-  [settings_screen.dart:639](../app/lib/features/settings/screens/settings_screen.dart#L639)
-  and [settings_screen.dart:317](../app/lib/features/settings/screens/settings_screen.dart#L317);
-  the row guards are at lines 690, 724, 790, 807, 977 and 887 of that file.
+  signing, Remove this vault and Testnet. Their selector, sheet and row guards remain in the
+  [Settings screen](../app/lib/features/settings/screens/settings_screen.dart).
 - A hidden vault uses its device-private derived `<Adjective> <Archetype>`
   persona and an account-derived avatar, rather than the base vault's saved
   name or picture. The same native persona labels its account QR and all live
@@ -1538,6 +1535,11 @@ mutex, including during hidden open/close; an old projection request cannot
 read a successor context even when its selected slot is unchanged. Native
 adapters require the canonical positive uint64 generation string from Flutter.
 Lock and context retirement also prevent stale results from painting another vault.
+
+Flutter's [WalletDisplayOwner](../app/lib/features/wallet/state/wallet_display_owner.dart)
+owns transient lookup retries and Home/Settings display state. Its inputs observe
+the application-owned native context and publication epoch; it does not close
+native contexts or grant disclosure, editing or signing admission.
 
 ### Local security activity
 

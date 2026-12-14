@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 // Host widgets and public synthetic labels only; no platform builds.
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,12 +72,11 @@ void main() {
               'session': '0100000000000000',
             },
             'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-            'selectedWalletDisplayIdentity' => {
-              'version': 2,
-              'shortId': '3BBB E910',
-              'avatar': 2,
-              'name': currentName(),
-            },
+            'selectedWalletDisplayIdentity' => DisplayProjectionFixture(
+              shortId: '3BBB E910',
+              avatar: 2,
+              name: currentName(),
+            ).wire,
             'beginQrPresentation' => {
               'version': 1,
               'id': (call.arguments as Map)['id'],

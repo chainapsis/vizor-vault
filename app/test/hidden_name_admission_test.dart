@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -40,19 +42,17 @@ void main() {
               if (passphrase.selected == WalletContextKind.passphrase) {
                 hiddenReads++;
                 if (hiddenProjection != null) return await hiddenProjection!();
-                return {
-                  'version': 2,
-                  'shortId': 'ABCD EF01',
-                  'avatar': 3,
-                  'name': 'Valiant Pioneer',
-                };
+                return DisplayProjectionFixture(
+                  shortId: 'ABCD EF01',
+                  avatar: 3,
+                  name: 'Valiant Pioneer',
+                ).wire;
               }
-              return {
-                'version': 2,
-                'shortId': '3BBB E910',
-                'avatar': 2,
-                'name': baseName,
-              };
+              return DisplayProjectionFixture(
+                shortId: '3BBB E910',
+                avatar: 2,
+                name: baseName,
+              ).wire;
             default:
               throw MissingPluginException(call.method);
           }
@@ -101,12 +101,13 @@ void main() {
         app.openAccountReveal();
         expect(app.stage, AppStage.shell);
         expect(app.walletDisplayIdentity, isNull);
-        projection.complete({
-          'version': 2,
-          'shortId': 'ABCD EF01',
-          'avatar': 3,
-          'name': 'Valiant Pioneer',
-        });
+        projection.complete(
+          DisplayProjectionFixture(
+            shortId: 'ABCD EF01',
+            avatar: 3,
+            name: 'Valiant Pioneer',
+          ).wire,
+        );
         await opening;
         await tester.pump();
         expect(app.hasViewingContext, isTrue);
@@ -127,12 +128,11 @@ void main() {
   test('a failed hidden projection retries the same live context', () async {
     hiddenProjection = () async {
       if (hiddenReads == 1) throw PlatformException(code: 'vault_inactive');
-      return {
-        'version': 2,
-        'shortId': 'ABCD EF01',
-        'avatar': 3,
-        'name': 'Valiant Pioneer',
-      };
+      return DisplayProjectionFixture(
+        shortId: 'ABCD EF01',
+        avatar: 3,
+        name: 'Valiant Pioneer',
+      ).wire;
     };
     create();
     await app.refreshInventory();
@@ -188,12 +188,13 @@ void main() {
       await opening;
       expect(app.hasPassphraseWallet, isFalse);
       expect(app.homeWalletName, 'Moonlit Envoy');
-      stalled.complete({
-        'version': 2,
-        'shortId': 'ABCD EF01',
-        'avatar': 3,
-        'name': 'Valiant Pioneer',
-      });
+      stalled.complete(
+        DisplayProjectionFixture(
+          shortId: 'ABCD EF01',
+          avatar: 3,
+          name: 'Valiant Pioneer',
+        ).wire,
+      );
       await tester.pump();
       expect(app.homeWalletName, 'Moonlit Envoy');
     },

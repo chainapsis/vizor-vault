@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:flutter/rendering.dart';
 
 import 'dart:ui' show Tristate;
@@ -31,12 +33,11 @@ void main() {
       'session': WalletSelectionController.latest ?? 'ab00000000000000',
     },
     'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 2},
-    'selectedWalletDisplayIdentity' => {
-      'version': 2,
-      'shortId': 'A3B6 9B12',
-      'name': 'Calm Owl',
-      'avatar': 6,
-    },
+    'selectedWalletDisplayIdentity' => const DisplayProjectionFixture(
+      shortId: 'A3B6 9B12',
+      name: 'Calm Owl',
+      avatar: 6,
+    ).wire,
     _ => throw MissingPluginException(),
   };
   for (final (hidden, brightness) in [
@@ -73,12 +74,11 @@ void main() {
             return {'version': 1, 'session': 'aa00000000000000'};
           }
           if (call.method == 'selectedWalletDisplayIdentity') {
-            return {
-              'version': 2,
-              'shortId': extra ? '6A6D D350' : 'A3B6 9B12',
-              'name': 'Calm Owl',
-              'avatar': extra ? 2 : 6,
-            };
+            return DisplayProjectionFixture(
+              shortId: extra ? '6A6D D350' : 'A3B6 9B12',
+              name: 'Calm Owl',
+              avatar: extra ? 2 : 6,
+            ).wire;
           }
           return summary(call);
         },
@@ -346,12 +346,11 @@ void main() {
           case 'selectedWalletDisplayIdentity':
             return extra
                 ? await delayed.future
-                : {
-                    'version': 2,
-                    'shortId': 'A3B6 9B12',
-                    'avatar': 6,
-                    'name': 'Public vault',
-                  };
+                : DisplayProjectionFixture(
+                    shortId: 'A3B6 9B12',
+                    avatar: 6,
+                    name: 'Public vault',
+                  ).wire;
           default:
             throw MissingPluginException();
         }
@@ -366,12 +365,13 @@ void main() {
     extra = false;
     // Native retirement supplies a successor while the old projection waits.
     rig.passphrase.selected = WalletContextKind.base;
-    delayed.complete({
-      'version': 2,
-      'shortId': '6A6D D350',
-      'avatar': 2,
-      'name': 'Moonlit Envoy',
-    });
+    delayed.complete(
+      DisplayProjectionFixture(
+        shortId: '6A6D D350',
+        avatar: 2,
+        name: 'Moonlit Envoy',
+      ).wire,
+    );
     await tester.pumpAndSettle();
     await rig.app.refreshInventory();
     await tester.pumpAndSettle();
@@ -396,12 +396,11 @@ void main() {
             case 'selectedWalletSummary':
               return {'version': 2, 'number': 1, 'count': 2};
             case 'selectedWalletDisplayIdentity':
-              return {
-                'version': 2,
-                'shortId': extra ? '6A6D D350' : 'A3B6 9B12',
-                'name': 'Calm Owl',
-                'avatar': extra ? 2 : 6,
-              };
+              return DisplayProjectionFixture(
+                shortId: extra ? '6A6D D350' : 'A3B6 9B12',
+                name: 'Calm Owl',
+                avatar: extra ? 2 : 6,
+              ).wire;
             default:
               throw MissingPluginException();
           }
