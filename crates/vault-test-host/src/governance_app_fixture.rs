@@ -509,7 +509,31 @@ mod tests {
     fn app_packages_recoverable_single_and_multiple_members_and_rejects_changed_signatures() {
         let directory = tempfile::tempdir().unwrap();
         let output = package(directory.path()).unwrap();
-        assert_eq!(output.len(), 12);
+        let expected = CASES
+            .iter()
+            .flat_map(|(case, _)| {
+                [
+                    "account-export.cbor",
+                    "rounds/000-request.cbor",
+                    "rounds/000-response.cbor",
+                    "rounds/000-review.json",
+                    "rounds/000-request-frames.json",
+                ]
+                .map(move |name| format!("{case}/{name}"))
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let actual = output
+            .iter()
+            .map(|file| file["path"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(actual, expected);
+        assert_eq!(output.len(), expected.len());
+        assert_eq!(output.len(), 10);
+        for file in &output {
+            let bytes = fs::read(directory.path().join(file["path"].as_str().unwrap())).unwrap();
+            assert_eq!(file["bytes"], bytes.len());
+            assert_eq!(file["sha256"], sha256(&bytes));
+        }
         for (case, _) in CASES {
             let path = directory.path().join(case).join("rounds/000-response.cbor");
             let bytes = fs::read(path).unwrap();

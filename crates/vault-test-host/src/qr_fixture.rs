@@ -1273,10 +1273,22 @@ mod tests {
             )
             .unwrap();
             let expected_primary_frames = match case.input_count() {
-                3 => 23,
-                17 => 106,
+                // Independent framing adds 152 bytes to the pinned single PCZT.
+                3 => 22,
+                17 => 105,
                 count => panic!("unexpected Immediate input count: {count}"),
             };
+            let expected_bytes = match case {
+                NativeImmediateCase::MainnetThree => 4_349,
+                NativeImmediateCase::TestnetThree => 4_348,
+                NativeImmediateCase::MainnetSeventeen => 20_827,
+                NativeImmediateCase::TestnetSeventeen => 20_826,
+            };
+            assert_eq!(case.request_bytes().len(), expected_bytes);
+            assert_eq!(
+                expected_bytes.div_ceil(IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES),
+                expected_primary_frames
+            );
             assert_eq!(
                 request_frames["maxFragmentDataBytes"],
                 IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES
