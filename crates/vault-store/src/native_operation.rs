@@ -161,9 +161,13 @@ impl PreparedSigningRound {
         &self,
     ) -> Result<Zeroizing<Vec<u8>>, SigningRoundProjectionError> {
         let mut encoded = Zeroizing::new(Vec::new());
+        // Reserve the bound before writing private reviews: growing later
+        // would release an earlier allocation without zeroizing its bytes.
         encoded
-            .try_reserve_exact(9)
+            .try_reserve_exact(self.limits.max_review_bytes())
             .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
+        #[cfg(test)]
+        let initial_capacity = encoded.capacity();
         encoded.extend_from_slice(b"SRVW\x02");
         encoded.extend_from_slice(
             &u32::try_from(self.state.members().len())
@@ -184,13 +188,6 @@ impl PreparedSigningRound {
             if next > self.limits.max_review_bytes() {
                 return Err(SigningRoundProjectionError::ResourceLimit);
             }
-            encoded
-                .try_reserve_exact(
-                    9usize
-                        .checked_add(review.len())
-                        .ok_or(SigningRoundProjectionError::ResourceLimit)?,
-                )
-                .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
             encoded.extend_from_slice(&ordinal.to_be_bytes());
             encoded.push(match member.purpose() {
                 vault_core::signing_round_verification::SigningPurpose::Payment => 0,
@@ -202,6 +199,8 @@ impl PreparedSigningRound {
                     .to_be_bytes(),
             );
             encoded.extend_from_slice(&review);
+            #[cfg(test)]
+            assert_eq!(encoded.capacity(), initial_capacity);
         }
         Ok(encoded)
     }

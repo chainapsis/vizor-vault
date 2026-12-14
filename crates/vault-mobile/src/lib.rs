@@ -242,7 +242,11 @@ pub(crate) fn install_viewing_for_test(payload: &[u8]) {
     // SAFETY: The test-owned protected record remains readable for this call.
     assert_eq!(
         unsafe {
-            vault_custody_viewing_install_prepare(begun.install, payload.as_ptr(), payload.len())
+            vault_custody_viewing_install_prepare(
+                begun.install.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
         },
         VaultNativeStatus::Ok
     );
@@ -317,7 +321,7 @@ impl SessionOwner {
 
     fn cancel_handle(
         &mut self,
-        handle: [u8; HANDLE_BYTES],
+        handle: &[u8; HANDLE_BYTES],
         now: Instant,
     ) -> Result<(), StableError> {
         if self.active_handle() != Some(handle) {
@@ -352,12 +356,12 @@ impl SessionOwner {
         }
     }
 
-    fn active_handle(&self) -> Option<[u8; HANDLE_BYTES]> {
+    fn active_handle(&self) -> Option<&[u8; HANDLE_BYTES]> {
         match &self.state {
             SessionState::Idle => None,
-            SessionState::Phrase(phrase) => Some(phrase.handle),
-            SessionState::Address(address) => Some(address.handle),
-            SessionState::UnifiedScan(unified) => Some(*unified.token),
+            SessionState::Phrase(phrase) => Some(&phrase.handle),
+            SessionState::Address(address) => Some(&address.handle),
+            SessionState::UnifiedScan(unified) => Some(&unified.token),
             SessionState::Round(_) => None,
             state if export_api::is_export_state(state) => export_api::active_handle(state),
             _ => None,
@@ -372,9 +376,9 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, StableError> {
     hex::decode(value).map_err(|_| StableError::InvalidHex)
 }
 
-fn random_handle() -> Result<[u8; HANDLE_BYTES], StableError> {
-    let mut handle = [0u8; HANDLE_BYTES];
-    fill_random_handle(&mut handle)?;
+fn random_handle() -> Result<VaultNativeToken, StableError> {
+    let mut handle = VaultNativeToken::default();
+    fill_random_handle(&mut handle.bytes)?;
     Ok(handle)
 }
 
@@ -714,7 +718,7 @@ mod tests {
         assert_eq!(scan.status, VaultNativeStatus::Ok);
         assert_eq!(parsed(br#"{"op":"reset"}"#)["error"], "session_pending");
         assert_eq!(
-            vault_round_scan_status(scan.scan).status,
+            vault_round_scan_status(scan.scan.clone()).status,
             VaultNativeStatus::Ok
         );
         assert_eq!(vault_round_cancel_intake(scan.scan), VaultNativeStatus::Ok);

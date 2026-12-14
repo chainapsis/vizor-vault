@@ -75,7 +75,7 @@ void main() {
         // without reserving the unavailable-image message's second line.
         expect(profileBounds.height, 56 + 18 * 2);
         final title = tester.getRect(find.text('Public vault'));
-        final detail = tester.getRect(find.text('Name and picture'));
+        final detail = tester.getRect(find.text('ABCD EF01'));
         expect(
           (title.top + detail.bottom) / 2,
           closeTo(profileBounds.center.dy, .01),
@@ -161,6 +161,10 @@ void main() {
 
         final opening = rig.app.openPassphraseWallet();
         await opening;
+        expect(rig.app.hasPassphraseWallet, isTrue);
+        expect(rig.app.walletDisplayIdentity?.name, 'Valiant Pioneer');
+        expect(rig.app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+        expect(rig.app.walletDisplayIdentity?.avatar, 3);
         await tester.pump();
         await frames('opened');
         expect(rig.app.hasPassphraseWallet, isTrue);

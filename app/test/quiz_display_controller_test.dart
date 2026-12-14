@@ -416,11 +416,15 @@ void main() {
       expect(native.answers, 1);
       expect(quiz.frame.revision, 10);
       expect(quiz.choices, same(owner));
+      expect(owner.disposed, isFalse);
+      expect(quiz.selected, feedback == QuizFeedback.correct ? 1 : isNull);
       expect(quiz.answer?.feedback, feedback);
       await tester.pump(
         Duration(milliseconds: feedback == QuizFeedback.correct ? 260 : 520),
       );
       expect(owner.disposed, isTrue);
+      expect(quiz.selected, isNull);
+      expect(quiz.answer, isNull);
       expect(quiz.frame.revision, 11);
       expect(quiz.frame.round, feedback == QuizFeedback.correct ? 2 : 1);
       expect(quiz.frame.triesLeft, feedback == QuizFeedback.correct ? 3 : 2);

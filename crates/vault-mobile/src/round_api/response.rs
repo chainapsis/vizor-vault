@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, VaultNativeStatus> {
+pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
@@ -110,7 +110,7 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
 }
 
 pub fn response_frame(
-    handle: RoundResponseHandle,
+    handle: &RoundResponseHandle,
     index: usize,
 ) -> Result<RoundResponseFrameSnapshot, VaultNativeStatus> {
     if expire_round_if_needed()? {
@@ -241,7 +241,7 @@ pub fn response_frame(
 }
 
 pub fn mark_delivery_lost(
-    handle: RoundResponseHandle,
+    handle: &RoundResponseHandle,
 ) -> Result<RoundDeliveryState, VaultNativeStatus> {
     let (retirement, pending) = {
         let mut viewing = viewing_api::healthy_lock()?;
@@ -335,7 +335,7 @@ pub fn mark_delivery_lost(
 /// treating an already-published prefix as unaccepted. Before publication this
 /// retires the request; after publication it retains the prefix as
 /// `DeliveryLost` until an explicit terminal logical-operation cancel.
-pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNativeStatus> {
+pub fn conceal_request(token: &RoundRequestRetireToken) -> Result<(), VaultNativeStatus> {
     let staged_cleanup = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
@@ -357,9 +357,9 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
         if exact {
             let scan = match &session.state {
                 SessionState::Round(round) => match round.as_ref() {
-                    RoundSession::Staging(staging) => {
-                        stage_phase_scan(&staging.phase).ok_or(VaultNativeStatus::InvalidHandle)?
-                    }
+                    RoundSession::Staging(staging) => stage_phase_scan(&staging.phase)
+                        .cloned()
+                        .ok_or(VaultNativeStatus::InvalidHandle)?,
                     _ => unreachable!(),
                 },
                 _ => unreachable!(),
@@ -433,10 +433,10 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
                 .round
                 .closing
                 .as_ref()
-                .map(|closing| closing.request_retire),
+                .map(|closing| &closing.request_retire),
             _ => None,
         };
-        if live_token != Some(token.0) {
+        if live_token != Some(&token.0) {
             return Err(VaultNativeStatus::InvalidHandle);
         }
         let retirement = match viewing.round.closing.as_ref() {
@@ -467,7 +467,7 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
     }
 }
 
-pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), VaultNativeStatus> {
+pub fn terminal_cancel(token: &RoundTerminalCancelToken) -> Result<(), VaultNativeStatus> {
     let retirement = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
@@ -484,12 +484,12 @@ pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), VaultNativ
                 .round
                 .accepted
                 .as_ref()
-                .map(|owner| owner.terminal_cancel)
+                .map(|owner| &owner.terminal_cancel)
                 .or_else(|| match &session.state {
                     SessionState::Round(round) => round.terminal_cancel(),
                     _ => None,
                 });
-            if live_token != Some(token.0) {
+            if live_token != Some(&token.0) {
                 return Err(VaultNativeStatus::InvalidHandle);
             }
             false

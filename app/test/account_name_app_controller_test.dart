@@ -1,3 +1,4 @@
+import 'support/account_display_native_fake.dart';
 import 'support/credential_terminal_fixture.dart';
 import 'support/vault_semantic_finders.dart';
 
@@ -102,6 +103,11 @@ void main() {
     retirement = UncertainRetirementService();
     passphrase = PassphraseFake();
     walletSelections = vault.sessions;
+    installAccountDisplayNativeFake(
+      name: () => passphrase.selected == WalletContextKind.passphrase
+          ? 'Valiant Pioneer'
+          : 'Moonlit Envoy',
+    );
     app = AppController(
       signer,
       passphraseService: passphrase..sessions = vault.sessions,

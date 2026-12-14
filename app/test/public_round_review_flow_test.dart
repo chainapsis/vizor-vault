@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -340,7 +342,7 @@ class _Rig {
       };
     });
     await verifyNativeSignerNetwork();
-    messenger.setMockMethodCallHandler(channel, null);
+    installDefaultAccountDisplayNativeFake();
     await app.refreshInventory();
     service.installChannel();
     await tester.pumpWidget(

@@ -618,7 +618,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 enterPublicTestWalletPasscode(activity, setPasscode = false)
                 await { account != null }
                 val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
-                check(account!!.contentEquals(expected))
+                AccountExportEvidence.verify(account!!, expected, checkNotNull(activity.pairingContextName))
                 mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
                 await { !activity.nativeVault.isBusy }
                 check(account!!.all { it == 0.toByte() })
@@ -1837,7 +1837,7 @@ class RecoveryInstrumentation : Instrumentation() {
         activity: E2EMainActivity,
         case: String = "base-ordinary-ironwood",
         equivalentCase: String? = "base-owned-transparent-two-round",
-    ): String {
+    ): JSONObject {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
@@ -1881,13 +1881,17 @@ class RecoveryInstrumentation : Instrumentation() {
             check(expectedAccount.contentEquals(equivalent))
         }
         val exported = activity.pairingContextExport ?: error("Missing signing-round pairing context")
-        check(exported.contentEquals(expectedAccount))
-        val exportedSha256 = sha256(exported)
+        AccountExportEvidence.verify(exported, expectedAccount, checkNotNull(activity.pairingContextName))
+        val evidence = JSONObject()
+            .put("exportSha256", sha256(exported))
+            .put("identitySha256", sha256(expectedAccount))
+            .put("name", checkNotNull(activity.pairingContextName))
+            .put("exportBase64", android.util.Base64.encodeToString(exported, android.util.Base64.NO_WRAP))
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
         exported.fill(0)
         activity.pairingContextExport = null
-        return exportedSha256
+        return evidence
     }
 
     private fun currentSharedSigningAction(): String {
@@ -2977,7 +2981,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 )))
                 .put("network", "testnet")
                 .put("profile", signingRoundProfile ?: "all")
-                .put("pairingSha256", pairingSha256)
+                .put("pairingSha256", pairingSha256.getString("exportSha256"))
+                .put("pairing", pairingSha256)
                 .put("hiddenOpen", hiddenOpenEvidence ?: JSONObject.NULL)
                 .put("hiddenPairing", hiddenPairingEvidence ?: JSONObject.NULL)
                 .put("hiddenBackground", hiddenBackgroundEvidence ?: JSONObject.NULL)
@@ -3615,7 +3620,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     "vault custody", "authentication", "decoded camera frames",
                 )))
                 .put("network", "testnet")
-                .put("pairingSha256", pairingSha256)
+                .put("pairingSha256", pairingSha256.getString("exportSha256"))
                 .put("reviewBackgroundOwnerAbsent", true)
                 .put("reviewBackgroundProtectedReads", 1)
                 .put("reviewBackgroundAuthenticationEvents", 0)
@@ -5222,7 +5227,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(account.getString("sha256") == sha256(expected))
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated pairing context")
-        check(exported.contentEquals(expected))
+        AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
         exported.fill(0)
@@ -5290,7 +5295,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(sourceAccount.getString("sha256") == sha256(expected))
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated corpus pairing context")
-        check(exported.contentEquals(expected))
+        AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
+        val actualExportSha256 = sha256(exported)
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
         exported.fill(0)
@@ -5299,7 +5305,8 @@ class RecoveryInstrumentation : Instrumentation() {
         return JSONObject()
             .put("producerCommit", generatedManifest.getJSONObject("source").getString("producer_commit"))
             .put("corpusIndexSha256", generatedManifest.getJSONObject("source").getString("corpus_index_sha256"))
-            .put("pairingSha256", sha256(expected))
+            .put("pairingSha256", actualExportSha256)
+            .put("pairingIdentitySha256", sha256(expected))
             .put("requestSha256", sha256(request))
             .put(
                 "expectedReviewSha256",
@@ -5366,7 +5373,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(requestFrames.getJSONArray("frames").length() == expectedFrames)
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated Immediate pairing context")
-        check(exported.contentEquals(expected))
+        AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
+        val actualExportSha256 = sha256(exported)
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
         exported.fill(0)
@@ -5375,7 +5383,8 @@ class RecoveryInstrumentation : Instrumentation() {
         return JSONObject()
             .put("producerCommit", generatedManifest.getJSONObject("source").getString("producer_commit"))
             .put("corpusIndexSha256", generatedManifest.getJSONObject("source").getString("corpus_index_sha256"))
-            .put("pairingSha256", sha256(expected))
+            .put("pairingSha256", actualExportSha256)
+            .put("pairingIdentitySha256", sha256(expected))
             .put("requestSha256", sha256(request))
             .put(
                 "expectedReviewSha256",
@@ -5456,6 +5465,19 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.lastInventoryState == VaultInventoryState.LOCKED)
         }
 
+        // Capture the selected public identity before entering the camera route.
+        // Detail rows must retain both this Home name and its displayed Vault ID.
+        scrollFlutterToTop()
+        val cameraWalletName = checkNotNull(currentBaseWalletName)
+        revealFlutter(cameraWalletName)
+        var cameraWalletId: String? = null
+        await {
+            cameraWalletId = cameraTextGroups().flatten().filter { it.visible }.map { it.label }
+                .filter { it.startsWith("Vault ID ") }.distinct().singleOrNull()
+            cameraWalletId != null
+        }
+        val cameraSigningIdentity = "$cameraWalletName\n${checkNotNull(cameraWalletId)}"
+
         stage = "production camera request start"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
@@ -5482,17 +5504,19 @@ class RecoveryInstrumentation : Instrumentation() {
         sendStatus(2, Bundle().apply { putString("cameraStage", "awaiting_prefix") })
 
         stage = "production camera scan"
-        var binding: ByteArray? = null
+        var binding: E2ECameraRoundReview? = null
         while (binding == null && SystemClock.elapsedRealtime() < cameraDeadline) {
             mainNow { binding = activity.cameraReviewBindingSnapshot() }
             Thread.sleep(50)
         }
         val retainedBinding = binding ?: error("No retained production camera binding")
-        val expectedRequestDigest = "03f57a07467c63941b8685c28a7ab4c66602f3b7aff7231deb21883f2405689c"
-        val expectedReviewHash = "96ffe45a2882b32043f8e56bf869f23dd1cd535ec6f8ac7b1dcca6a4a9003c40"
-        val expectedEffectHash = "a1d02dea1d85e6111acd619635c7adb9cf855fa297646fe02893faac9156dc81"
+        val cameraFixture = E2ECameraFixtures.read { targetContext.assets.open(it) }
+        val expectedRequestDigest = cameraFixture.requestDigest
+        val expectedReviewHash = cameraFixture.reviewHash
+        val expectedEffectHash = cameraFixture.effectHash
+        retainedBinding.requireFixture(expectedRequestDigest, expectedReviewHash, expectedEffectHash)
         var cameraXRuntimeEvidence: JSONObject? = null
-        try {
+        run {
             sendStatus(2, Bundle().apply { putString("cameraStage", "native_review_observed") })
             awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review payment")
             await {
@@ -5544,9 +5568,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 ScanCaptureDebt.entries.all { debts.getInt(it.name) == 0 }
             })
             check(cameraXEvidence.getString("selectedMailboxStatus") == "retired")
-            val cameraRequestFrameCount = targetContext.assets.open("native-vault/request-frames.json").use {
-                JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames").length()
-            }
+            val cameraRequestFrameCount = cameraFixture.requestFrameCount
             check(cameraXEvidence.getInt("selectedMailboxRevision") == cameraRequestFrameCount)
             check(cameraXEvidence.getString("selectedMailboxPhase") == "scanReady")
             check(cameraXEvidence.getBoolean("selectedMailboxConsumed"))
@@ -5563,25 +5585,31 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!cameraXEvidence.getBoolean("previewBound"))
             check(!cameraXEvidence.getBoolean("analysisBound"))
             check(cameraXEvidence.getInt("hostChildCount") == 0)
-            val expectedReview = targetContext.assets.open("native-vault/review.json").use {
-                JSONObject(it.readBytes().toString(Charsets.UTF_8))
-            }
-            verifyTransactionValueFlow(expectedReview, listOf(expectedReview.getJSONObject("external")))
-            scrollFlutterToTop()
-            revealFlutter("Zcash testnet")
-            revealFlutter("Memo, Seal G1 synthetic external memo")
-            revealFlutter("Transaction details")
-            clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
-            revealFlutter("Request digest")
-            revealFlutter(expectedRequestDigest)
-            revealFlutter("Effect hash")
-            revealFlutter(expectedEffectHash)
-            revealFlutter("Shielded signature hash")
+            var cameraDetails: E2ECameraPaymentPage? = null
+            E2ECameraPaymentReview.verify(cameraFixture, fixtureAmountUnit(), cameraSigningIdentity, object : E2ECameraPaymentUi {
+                override fun show(text: String) = revealFlutter(text)
+                override fun requireSend(amount: String) {
+                    check(currentSharedSigningAction().contains("send $amount"))
+                }
+                override fun openDetails() {
+                    scrollFlutterToTop()
+                    revealFlutter("Transaction details")
+                    clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
+                    cameraDetails = collectCameraPaymentDetails()
+                }
+                override fun requireDetailRow(section: E2ECameraPaymentSection, role: String, value: String, address: String?) {
+                    check(checkNotNull(cameraDetails).hasRow(section, role, value, address))
+                }
+                override fun requirePoolFlow(from: String, to: String) {
+                    check(checkNotNull(cameraDetails).hasPoolFlow(from, to))
+                }
+                override fun backToReview() {
+                    clickFlutter(FlutterControlId.ACTION_BACK)
+                    awaitReviewAfterDetails("Review payment")
+                }
+            })
             check(flutterNode("Signed") == null)
-            check(matchesHex(retainedBinding, 0, activity.productionCameraHandle()))
-            check(matchesHex(retainedBinding, 32, expectedRequestDigest))
-            check(matchesHex(retainedBinding, 64, expectedReviewHash))
-            check(matchesHex(retainedBinding, 96, expectedEffectHash))
+            retainedBinding.requireFixture(expectedRequestDigest, expectedReviewHash, expectedEffectHash)
             check(activity.requestCaptures.snapshot().length() == 0)
             sendStatus(2, Bundle().apply { putString("cameraStage", "review_ready") })
 
@@ -5589,12 +5617,12 @@ class RecoveryInstrumentation : Instrumentation() {
             // during this fixed window. The completed production view has
             // already closed admission, so the retained review must not move.
             Thread.sleep(3_000)
-            var frozen: ByteArray? = null
+            var frozen: E2ECameraRoundReview? = null
             mainNow { frozen = activity.cameraReviewBindingSnapshot() }
             val frozenBinding = frozen ?: error("Production camera review was not retained")
-            try { check(frozenBinding.contentEquals(retainedBinding)) } finally { frozenBinding.fill(0) }
+            retainedBinding.requireSameRound(frozenBinding)
             check(flutterNode("Review payment") != null && flutterNode("Signed") == null)
-        } finally { retainedBinding.fill(0) }
+        }
 
         stage = "camera review discard and hidden acknowledgement"
         clickFlutter(FlutterControlId.ACTION_CLOSE_REQUEST)
@@ -5607,7 +5635,7 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString(
             "cameraPathReport",
             JSONObject()
-                .put("schema", "vault.android-camera-path.v2")
+                .put("schema", "vault.android-camera-path.v3")
                 .put("syntheticOnly", JSONArray(listOf(
                     "vault custody", "authentication", "presented QR fixture pixels",
                 )))
@@ -5619,7 +5647,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("requestDigest", expectedRequestDigest)
                 .put("reviewHash", expectedReviewHash)
                 .put("effectHash", expectedEffectHash)
-                .put("reviewFixtureSha256", sha256(targetContext.assets.open("native-vault/review.json").use { it.readBytes() }))
+                .put("reviewBinding", retainedBinding.reviewBinding)
+                .put("operationId", retainedBinding.operationId)
+                .put("manifestDigest", retainedBinding.manifestDigest)
+                .put("roundIndex", retainedBinding.roundIndex)
+                .put("reviewFixtureSha256", cameraFixture.reviewSha256)
                 .put("frozenAfterLateFrames", true)
                 .put("discardedToLockedHome", true)
                 .put("reviewOwnerAbsent", true)
@@ -5697,11 +5729,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         sendStatus(2, Bundle().apply { putString("cameraDiagnostic", diagnostic.toString()) })
     }
-
-    private fun matchesHex(bytes: ByteArray, offset: Int, value: String): Boolean =
-        value.length == 64 && offset in 0..(bytes.size - 32) && (0 until 32).all { index ->
-            bytes[offset + index] == value.substring(index * 2, index * 2 + 2).toInt(16).toByte()
-        }
 
     private fun runTwoAppSigning(
         namespace: String,
@@ -6426,6 +6453,58 @@ class RecoveryInstrumentation : Instrumentation() {
             return null
         }
         return visit(root)
+    }
+
+    private fun cameraTextGroups(): List<List<E2ECameraTextNode>> =
+        E2ECameraPaymentObservation.read(uiAutomation.rootInActiveWindow, targetContext.packageName, mutableMapOf()).groups
+
+    private fun cameraPaymentObservation(identities: MutableMap<AccessibilityNodeInfo, Int>): E2ECameraPaymentObservation =
+        E2ECameraPaymentObservation.awaitComplete(
+            read = { E2ECameraPaymentObservation.read(uiAutomation.rootInActiveWindow, targetContext.packageName, identities) },
+            poll = { Thread.sleep(50) },
+        )
+
+    private fun collectCameraPaymentDetails(): E2ECameraPaymentPage {
+        stage = "Flutter camera payment overlapping traversal"
+        scrollFlutterToTop()
+        Thread.sleep(300)
+        awaitFlutter("Signing with")
+        val identities = mutableMapOf<AccessibilityNodeInfo, Int>()
+        var observation = cameraPaymentObservation(identities)
+        val parentId = observation.groups.single { siblings ->
+            siblings.any { it.label.startsWith("Signing with\n") }
+        }.first().parentIdentity
+        val traversal = E2ECameraPaymentTraversal(parentId)
+        repeat(64) {
+            val atEnd = parentId !in observation.forward
+            traversal.observe(observation.groups, atStart = parentId !in observation.backward, atEnd = atEnd)
+            if (atEnd) return traversal.finish()
+            cameraPaymentScrollStep(checkNotNull(observation.bounds[parentId]))
+            Thread.sleep(250)
+            observation = cameraPaymentObservation(identities)
+        }
+        error("Camera payment traversal did not reach the bottom")
+    }
+
+    private fun cameraPaymentScrollStep(bounds: android.graphics.Rect) {
+        check(!bounds.isEmpty)
+        val x = bounds.exactCenterX()
+        val start = bounds.top + bounds.height() * 0.58f
+        val end = bounds.top + bounds.height() * 0.50f
+        val downTime = SystemClock.uptimeMillis()
+        fun inject(action: Int, y: Float) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { check(uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+        }
+        inject(MotionEvent.ACTION_DOWN, start)
+        repeat(12) { step ->
+            Thread.sleep(25)
+            inject(MotionEvent.ACTION_MOVE, start + (end - start) * (step + 1) / 12f)
+        }
+        // Hold before release so a fling cannot skip the next overlap anchor.
+        Thread.sleep(200)
+        inject(MotionEvent.ACTION_UP, end)
     }
 
     private fun flutterSettingNode(label: String): AccessibilityNodeInfo? {
@@ -9179,7 +9258,7 @@ class RecoveryInstrumentation : Instrumentation() {
             when (id) {
                 R.id.vault_native_recovery_primary -> words.continueBackup()
                 R.id.vault_native_phrase_done -> words.hide()
-                R.id.vault_native_recovery_close, R.id.vault_native_phrase_close -> words.back()
+                R.id.vault_native_recovery_close -> words.back()
                 else -> error("A native control cannot drive the Flutter word display")
             }
             return

@@ -23,6 +23,7 @@ import 'package:vizor_vault/app/vault_controller.dart';
 
 import 'support/account_name_fakes.dart' show EditorStore;
 import 'support/account_avatar_fakes.dart';
+import 'support/account_display_native_fake.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/visual_capture_helpers.dart';
@@ -122,7 +123,8 @@ void main() {
                 'supportedNetworkUpgrade': 'public upgrade',
               };
             }
-            throw MissingPluginException(call.method);
+            return accountDisplayNativeReply(call) ??
+                (throw MissingPluginException(call.method));
           });
           addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
           await verifyNativeSignerNetwork();

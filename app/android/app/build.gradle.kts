@@ -601,6 +601,12 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) 
     variant.sources.assets?.addGeneratedSourceDirectory(prepareE2eFixtures, GenerateE2eAssets::output)
 }
 
+tasks.withType<Test>().matching { it.name == "testE2eUnitTest" }.configureEach {
+    dependsOn("assembleE2e")
+    systemProperty("vault.camera.targetApk", layout.buildDirectory.file("outputs/apk/e2e/app-e2e.apk").get().asFile.absolutePath)
+    systemProperty("vault.camera.fixtureRoot", rootProject.file("../../fixtures/native-vault").absolutePath)
+}
+
 abstract class GenerateIntakeBudgetAssets : DefaultTask() {
     @get:OutputDirectory abstract val output: DirectoryProperty
     @get:Inject abstract val exec: ExecOperations

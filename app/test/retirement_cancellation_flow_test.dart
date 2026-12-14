@@ -1,4 +1,5 @@
 import 'support/credential_terminal_fixture.dart';
+import 'support/account_display_native_fake.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -30,6 +31,7 @@ void main() {
         await rig.app.refreshInventory();
         rig.app.selectSection(AppSection.settings);
         final calls = <String>[];
+        final attempts = <String>[];
         final client = PlatformRetirementClient(
           credentialOperations: const TerminalCredentialRunner(),
         );
@@ -37,8 +39,19 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
           PlatformCapabilityClient.channel,
           (call) async {
+            final display = accountDisplayNativeReply(call, name: 'Main');
+            if (display != null) {
+              if (call.method == 'walletSelectionSession') {
+                expect(call.arguments, {'version': 1});
+              } else {
+                expect((call.arguments as Map)['version'], 2);
+              }
+              return display;
+            }
             calls.add(call.method);
             final id = (call.arguments as Map)['id'];
+            expect(id, rig.retirement.launches.single);
+            attempts.add(id as String);
             if (call.method == 'launchVaultRetirement') {
               if (!confirmedCancellation) {
                 throw PlatformException(code: 'retirement_unconfirmed');
@@ -94,10 +107,22 @@ void main() {
           expect(calls, ['launchVaultRetirement', 'cancelVaultRetirement']);
           await rig.app.closeRetirement();
           await tester.pumpAndSettle();
+          expect(calls, [
+            'launchVaultRetirement',
+            'cancelVaultRetirement',
+            'cancelVaultRetirement',
+          ]);
           expect(rig.app.stage, AppStage.retirement);
           expect(rig.app.canCheckRetirement, isTrue);
         }
         expect(tester.takeException(), isNull);
+        expect(
+          attempts,
+          List.filled(
+            confirmedCancellation ? 1 : 3,
+            rig.retirement.launches.single,
+          ),
+        );
       },
     );
   }

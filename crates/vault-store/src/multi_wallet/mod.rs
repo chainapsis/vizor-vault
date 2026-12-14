@@ -10,7 +10,10 @@ mod security_log;
 pub use attempts::{
     Attempt, AttemptBudget, AttemptKind, AttemptReservation, Clock, DELAYS_MS, FAILURE_DECAY_MS,
 };
-pub use name::{WALLET_NAME_MAX_BYTES, WALLET_NAME_MAX_CHARS, is_valid_wallet_name};
+pub use name::{
+    VAULT_NAME_ADJECTIVES, VAULT_NAME_ARCHETYPES, WALLET_NAME_MAX_BYTES, WALLET_NAME_MAX_CHARS,
+    is_valid_wallet_name,
+};
 pub use security_log::{
     ACTIVITY_KINDS, ACTIVITY_MAX_DAY, ACTIVITY_RETENTION_DAYS, ACTIVITY_ROWS, activity_append,
     activity_visible,
@@ -469,6 +472,29 @@ impl SelectedWallet {
     }
     pub fn presentation(&self) -> &[u8; WALLET_PRESENTATION_BYTES] {
         &self.presentation
+    }
+    /// Validated stored presentation name; empty slots have no local alias.
+    pub fn account_display_name(&self) -> Option<&str> {
+        let len = usize::from(u16::from_be_bytes(
+            self.presentation[..2]
+                .try_into()
+                .expect("fixed name length"),
+        ));
+        let name =
+            std::str::from_utf8(&self.presentation[2..2 + len]).expect("validated stored name");
+        (!name.is_empty()).then_some(name)
+    }
+    /// The account QR bounds the NFC name independently of local presentation.
+    pub fn account_qr_name(&self) -> Option<&str> {
+        self.account_display_name().and_then(name::account_qr_name)
+    }
+    /// Returns only a stable persona label, never the native activity/name key.
+    /// No seed read, hidden record, metadata write or RNG is needed for disclosure.
+    pub fn derived_account_qr_name(
+        &self,
+        fingerprint: &[u8; 32],
+    ) -> Result<String, MultiWalletError> {
+        name::derived_account_qr_name(&self.activity_key, fingerprint)
     }
     pub fn selection(&self) -> WalletSelection {
         self.selection

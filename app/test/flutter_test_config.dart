@@ -9,6 +9,7 @@ import 'package:vizor_vault/core/design/widgets/ascii_field.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 
 import 'support/material_symbols_test_font.dart';
+import 'support/account_display_native_fake.dart';
 
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 
@@ -34,6 +35,13 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   });
   await verifyNativeSignerNetwork();
   binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+  // Unrelated fixtures start with a successful named-base projection. A test's
+  // own handler replaces this outright, including explicit refusal/hidden cases.
+  setUp(installDefaultAccountDisplayNativeFake);
+  tearDown(
+    () =>
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null),
+  );
   // App startup now waits for this public installation preference as well as
   // native presentation readiness. Unrelated host fixtures use the OS default;
   // appearance-specific tests replace this channel or inject their own client.

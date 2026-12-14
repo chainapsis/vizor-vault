@@ -1,0 +1,47 @@
+{
+  "public_synthetic_keys_only": true,
+  "reference": "Python standard library hashlib.sha256 and hmac.digest; 32-byte keys, includes a 256-byte message",
+  "hmac_vectors": [
+    {
+      "id": "0",
+      "key_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "message_hex": "",
+      "expected_hmac": "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad"
+    },
+    {
+      "id": "1",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "message_hex": "616263",
+      "expected_hmac": "f0133729c4163dede81e21cd47839256da58171238c8a0d874397c73b14e1e47"
+    },
+    {
+      "id": "2",
+      "key_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "message_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "expected_hmac": "7ab996506bf94962efce9522518c40254b2420fcd2886b606ca411fb7119e7e9"
+    },
+    {
+      "id": "3",
+      "key_hex": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "message_hex": "4869205468657265",
+      "expected_hmac": "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7"
+    }
+  ],
+  "name_vectors": [
+    {
+      "key_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expected_name": "Moonlit Envoy"
+    },
+    {
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "fingerprint_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+      "expected_name": "Valiant Pioneer"
+    },
+    {
+      "key_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "fingerprint_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected_name": "Vigilant Banneret"
+    }
+  ]
+}

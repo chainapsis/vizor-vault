@@ -180,11 +180,12 @@ private final class MultiWalletSystemRootKeychain: IOSVaultKeychain {
 
 final class MultiWalletTests: XCTestCase {
   func testDisplayProjectionDecodesOnlyCanonicalIdAndBoundedAvatar() throws {
-    let valid = Array("3BBB E910".utf8) + [UInt8(15)]
+    let valid = Array("3BBB E910".utf8) + [UInt8(15)] + Array("Calm Owl".utf8)
     let value = try valid.withUnsafeBufferPointer(IOSMultiWalletStore.decodeDisplayIdentity)
     XCTAssertEqual(value.shortId, "3BBB E910")
     XCTAssertEqual(value.avatar, 15)
-    var malformed = [Array(valid.dropLast()), valid + [0]]
+    XCTAssertEqual(value.name, "Calm Owl")
+    var malformed = [Array(valid.prefix(10)), Array(valid.prefix(10)) + [0xff], Array(valid.prefix(10)) + Array(repeating: 97, count: 129)]
     let invalidBytes: [(Int, UInt8)] = [(4, 0), (0, 103), (0, 98), (9, 0), (9, 16)]
     for (index, byte) in invalidBytes {
       var bytes = valid
@@ -1129,11 +1130,42 @@ final class MultiWalletTests: XCTestCase {
                    "Public base account")
   }
 
+  func testTransportCopySurvivesSourceErasureAndWipesOnRelease() {
+    let source = IOSWalletBytes(count: 32)
+    source.pointer[0] = 0x42
+    source.pointer[31] = 0x24
+    var copy: Data? = source.transportCopy()
+    source.erase()
+    XCTAssertEqual(copy?.count, 32)
+    XCTAssertEqual(copy?.first, 0x42)
+    XCTAssertEqual(copy?.last, 0x24)
+    XCTAssertTrue(observedWipes { copy = nil }.contains(32))
+  }
+
+  func testIntentKeepsItsBytesUntilTheLastAliasAndThenErasesThem() {
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { $0[0] = 0x42; $0[31] = 0x24 }
+    for purpose: IOSSelectedReauthorizationPurpose in [.phrase, .signingRoundFinish] {
+      let wipes = observedWipes {
+        autoreleasepool {
+          var intent: Data? = purpose.intent(token: token)
+          let alias = intent!
+          intent = nil
+          XCTAssertEqual(alias.count, 33)
+          XCTAssertEqual(alias.first, purpose.rawValue)
+          XCTAssertEqual(alias[1], 0x42)
+          XCTAssertEqual(alias.last, 0x24)
+        }
+      }
+      XCTAssertTrue(wipes.contains(33))
+    }
+  }
+
   func testNativeTokenAllocationErasesWhenItsLastDataAliasEnds() {
     let storage = IOSWalletBytes(count: 32)
     for index in 0..<storage.count { storage.pointer[index] = 0x42 }
     autoreleasepool {
-      var first: Data? = IOSWalletReply.testOwnedTokenData(storage)
+      var first: Data? = storage.erasingData()
       var second = first
       first!.withUnsafeBytes {
         XCTAssertEqual($0.baseAddress, UnsafeRawPointer(storage.pointer))
@@ -1155,7 +1187,7 @@ final class MultiWalletTests: XCTestCase {
     let storage = IOSWalletBytes(count: 32)
     for index in 0..<storage.count { storage.pointer[index] = 0x24 }
     autoreleasepool {
-      var consumer: Data? = IOSWalletReply.testOwnedTokenData(storage)
+      var consumer: Data? = storage.erasingData()
       var zeroingCopy = consumer!
       zeroingCopy.resetBytes(in: zeroingCopy.startIndex..<zeroingCopy.endIndex)
       XCTAssertTrue(zeroingCopy.allSatisfy { $0 == 0 })

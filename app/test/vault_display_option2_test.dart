@@ -1,15 +1,20 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:flutter/rendering.dart';
 
 import 'dart:ui' show Tristate;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 
 import 'dart:async';
+
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -23,13 +28,16 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 void main() {
   setUpAll(loadCaptureFonts);
   Future<Object?> summary(MethodCall call) async => switch (call.method) {
-    'walletSelectionSession' => {'version': 1, 'session': 'ab00000000000000'},
-    'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 2},
-    'selectedWalletDisplayIdentity' => {
-      'version': 2,
-      'shortId': 'A3B6 9B12',
-      'avatar': 6,
+    'walletSelectionSession' => {
+      'version': 1,
+      'session': WalletSelectionController.latest ?? 'ab00000000000000',
     },
+    'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 2},
+    'selectedWalletDisplayIdentity' => const DisplayProjectionFixture(
+      shortId: 'A3B6 9B12',
+      name: 'Calm Owl',
+      avatar: 6,
+    ).wire,
     _ => throw MissingPluginException(),
   };
   for (final (hidden, brightness) in [
@@ -66,11 +74,11 @@ void main() {
             return {'version': 1, 'session': 'aa00000000000000'};
           }
           if (call.method == 'selectedWalletDisplayIdentity') {
-            return {
-              'version': 2,
-              'shortId': extra ? '6A6D D350' : 'A3B6 9B12',
-              'avatar': extra ? 2 : 6,
-            };
+            return DisplayProjectionFixture(
+              shortId: extra ? '6A6D D350' : 'A3B6 9B12',
+              name: 'Calm Owl',
+              avatar: extra ? 2 : 6,
+            ).wire;
           }
           return summary(call);
         },
@@ -114,7 +122,7 @@ void main() {
         alignment: .3,
       );
       await tester.pumpAndSettle();
-      expect(rig.app.homeWalletName, hidden ? 'Vault 1' : 'Daily spending');
+      expect(rig.app.homeWalletName, hidden ? 'Calm Owl' : 'Daily spending');
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -129,8 +137,8 @@ void main() {
       );
     });
   }
-  for (final name in ['Vault 1', 'Daily spending']) {
-    testWidgets('B uses the default numbered name under A named $name', (
+  for (final name in ['Vault 1', 'Daily spending', 'Account 0']) {
+    testWidgets('B uses its native persona under A named $name', (
       tester,
     ) async {
       final rig = await mountSettings(
@@ -139,10 +147,11 @@ void main() {
         profileName: name == 'Vault 1' ? null : name,
         native: summary,
       );
-      expect(rig.app.homeWalletName, name);
+      expect(rig.app.homeWalletName, name == 'Vault 1' ? 'Calm Owl' : name);
       await tapHiddenVault(tester);
-      expect(rig.app.homeWalletName, 'Vault 1');
-      expect(find.text('Vault 1'), findsWidgets);
+      expect(rig.app.homeWalletName, 'Calm Owl');
+      expect(find.text('Calm Owl'), findsWidgets);
+      expect(find.text('Vault 1'), findsNothing);
       expect(
         find.descendant(
           of: vaultControl(VaultSemanticIds.settingsName),
@@ -151,6 +160,11 @@ void main() {
         findsNothing,
       );
       expect(find.text('Daily spending'), findsNothing);
+      if (name == 'Account 0') {
+        expect(rig.app.returnVaultName, 'Account 0');
+        await tapHiddenVault(tester);
+        expect(find.text('Return to Account 0?'), findsOneWidget);
+      }
     });
   }
   for (final password in [false, true]) {
@@ -221,6 +235,7 @@ void main() {
         tester,
         readyProfile: true,
         connections: connections,
+        native: summary,
       );
       service.result = const ConnectionObservation(
         support: ConnectionSupport.observed,
@@ -284,7 +299,11 @@ void main() {
     testWidgets(
       'context sheet retires on background without closing the vault return=$returnSheet',
       (tester) async {
-        final rig = await mountSettings(tester, readyProfile: true);
+        final rig = await mountSettings(
+          tester,
+          readyProfile: true,
+          native: summary,
+        );
         await tapHiddenVault(tester);
         if (returnSheet) {
           await tapHiddenVault(tester);
@@ -326,8 +345,12 @@ void main() {
             return {'version': 2, 'number': 1, 'count': 2};
           case 'selectedWalletDisplayIdentity':
             return extra
-                ? delayed.future
-                : {'version': 2, 'shortId': 'A3B6 9B12', 'avatar': 6};
+                ? await delayed.future
+                : DisplayProjectionFixture(
+                    shortId: 'A3B6 9B12',
+                    avatar: 6,
+                    name: 'Public vault',
+                  ).wire;
           default:
             throw MissingPluginException();
         }
@@ -336,15 +359,27 @@ void main() {
     extra = true;
     await tapHiddenVault(tester);
     expect(rig.app.hasPassphraseWallet, isTrue);
+    expect(rig.app.hasViewingContext, isFalse);
+    expect(rig.app.canOpenAccountReveal, isFalse);
     expect(find.text('A3B6 9B12'), findsNothing);
     extra = false;
-    await rig.app.closePassphraseWallet();
+    // Native retirement supplies a successor while the old projection waits.
+    rig.passphrase.selected = WalletContextKind.base;
+    delayed.complete(
+      DisplayProjectionFixture(
+        shortId: '6A6D D350',
+        avatar: 2,
+        name: 'Moonlit Envoy',
+      ).wire,
+    );
+    await tester.pumpAndSettle();
+    await rig.app.refreshInventory();
     await tester.pumpAndSettle();
     expect(rig.app.hasPassphraseWallet, isFalse);
-    delayed.complete({'version': 2, 'shortId': '6A6D D350', 'avatar': 2});
-    await tester.pumpAndSettle();
     expect(find.text('A3B6 9B12'), findsWidgets);
     expect(find.text('6A6D D350'), findsNothing);
+    expect(rig.app.walletDisplayIdentity?.name, 'Public vault');
+    expect(find.text('Moonlit Envoy'), findsNothing);
     expect(rig.app.homeAvatar?.id, '06');
   });
   testWidgets(
@@ -361,11 +396,11 @@ void main() {
             case 'selectedWalletSummary':
               return {'version': 2, 'number': 1, 'count': 2};
             case 'selectedWalletDisplayIdentity':
-              return {
-                'version': 2,
-                'shortId': extra ? '6A6D D350' : 'A3B6 9B12',
-                'avatar': extra ? 2 : 6,
-              };
+              return DisplayProjectionFixture(
+                shortId: extra ? '6A6D D350' : 'A3B6 9B12',
+                name: 'Calm Owl',
+                avatar: extra ? 2 : 6,
+              ).wire;
             default:
               throw MissingPluginException();
           }
@@ -377,7 +412,7 @@ void main() {
       await tapHiddenVault(tester);
       expect(find.text('6A6D D350'), findsWidgets);
       expect(find.text('A3B6 9B12'), findsNothing);
-      expect(rig.app.homeWalletName, 'Vault 1');
+      expect(rig.app.homeWalletName, 'Calm Owl');
       expect(rig.app.homeAvatar?.id, '02');
       final semantics = tester.ensureSemantics();
       try {
@@ -418,7 +453,11 @@ void main() {
   testWidgets(
     'every vault uses the same extra-word row and ordinary restricted rows',
     (tester) async {
-      final rig = await mountSettings(tester, readyProfile: true);
+      final rig = await mountSettings(
+        tester,
+        readyProfile: true,
+        native: summary,
+      );
       expect(find.text('Open with extra word'), findsOneWidget);
       expect(find.textContaining('Other vaults stay'), findsNothing);
       await tapHiddenVault(tester);
@@ -446,7 +485,11 @@ void main() {
   testWidgets(
     'return confirmation cancels without closing and returns through existing close',
     (tester) async {
-      final rig = await mountSettings(tester, readyProfile: true);
+      final rig = await mountSettings(
+        tester,
+        readyProfile: true,
+        native: summary,
+      );
       await tapHiddenVault(tester);
       await tapHiddenVault(tester);
       expect(find.text('Return to Public vault?'), findsOneWidget);

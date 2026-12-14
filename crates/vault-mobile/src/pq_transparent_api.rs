@@ -202,12 +202,13 @@ fn check_reveal_grant(
 
 /// The selected authorization and the protected record of the selected vault,
 /// under the Quantum-Safe opt-in it returns. The record must come from an unused
-/// protected read made for this reveal in this session. The call takes that read's
-/// grant at its start, so a refused call uses it up too, and checks it after the
-/// setting, network and selection, in the documented order.
+/// protected read made for this reveal in this session. The entry point takes that
+/// read's grant before argument checks, so a refused call uses it up too. Check it
+/// after the setting, network and selection, in the documented order.
 fn authorized_read(
     payload: &[u8],
     purpose: u8,
+    grant: Option<RevealGrant>,
 ) -> Result<
     (
         Claim,
@@ -216,7 +217,6 @@ fn authorized_read(
     ),
     VaultNativeStatus,
 > {
-    let grant = take_reveal_grant()?;
     let claim = POLICY.capture(true)?;
     // Mainnet selected is no custody signal, unlike a record bound to another
     // network, so it is reported as unavailable.
@@ -254,10 +254,13 @@ fn still_authorized(
 /// Derives the selected vault's post-quantum receive address and its QR display.
 /// The Quantum-Safe setting and the selection must hold from capture until the
 /// address is returned.
-fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+fn receive_address(
+    payload: &[u8],
+    grant: Option<RevealGrant>,
+) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     // Lock and selection changes drain this worker, so they wait for the seed to go.
     let _worker = crate::wallet_api::Worker::begin();
-    let (claim, authorization, material) = authorized_read(payload, RECEIVE_ADDRESS_READ)?;
+    let (claim, authorization, material) = authorized_read(payload, RECEIVE_ADDRESS_READ, grant)?;
     // A hidden vault uses the passphrase of its native context, never one from the caller.
     let address = Zeroizing::new(
         material
@@ -273,10 +276,13 @@ fn receive_address(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStat
 /// Derives the selected vault's account QR with its Quantum storage keys and its
 /// QR display. The Quantum-Safe setting and the selection must hold from capture
 /// until the display is returned.
-fn account_qr(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+fn account_qr(
+    payload: &[u8],
+    grant: Option<RevealGrant>,
+) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     // Lock and selection changes drain this worker, so they wait for the seed to go.
     let _worker = crate::wallet_api::Worker::begin();
-    let (claim, authorization, material) = authorized_read(payload, ACCOUNT_QR_READ)?;
+    let (claim, authorization, material) = authorized_read(payload, ACCOUNT_QR_READ, grant)?;
     let identity = authorization.identity_arc();
     // A hidden vault uses the passphrase of its native context, never one from the caller.
     let keys = material
@@ -285,10 +291,7 @@ fn account_qr(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     still_authorized(&claim, &authorization)?;
     // The account export of the account QR without keys, from the same viewing
     // identity, with the keys as its information key 23.
-    let account = identity
-        .account_export()
-        .map_err(|_| VaultNativeStatus::BindingMismatch)?
-        .with_pq_keys(Some(keys));
+    let account = authorization.account_export()?.with_pq_keys(Some(keys));
     let canonical = Message::AccountExport(account)
         .encode_sensitive()
         .map_err(|_| VaultNativeStatus::ResponseLimit)?;
@@ -311,12 +314,14 @@ pub unsafe extern "C" fn vault_custody_pq_receive_address(
 ) -> VaultNativeFinishResult {
     let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
+        let grant = take_reveal_grant()?;
         if payload.is_null() || len != PAYLOAD_BYTES {
             return Err(VaultNativeStatus::InvalidInput);
         }
         // SAFETY: The exact length was checked above, and the caller contract
         // keeps this region valid and unchanged without concurrent mutation.
-        let mut encoded = receive_address(unsafe { std::slice::from_raw_parts(payload, len) })?;
+        let mut encoded =
+            receive_address(unsafe { std::slice::from_raw_parts(payload, len) }, grant)?;
         if encoded.is_empty() || encoded.len() > MAX_OUTPUT_BYTES {
             return Err(VaultNativeStatus::ResponseLimit);
         }
@@ -344,12 +349,13 @@ pub unsafe extern "C" fn vault_custody_pq_account_qr(
 ) -> VaultNativeFinishResult {
     let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
+        let grant = take_reveal_grant()?;
         if payload.is_null() || len != PAYLOAD_BYTES {
             return Err(VaultNativeStatus::InvalidInput);
         }
         // SAFETY: The exact length was checked above, and the caller contract
         // keeps this region valid and unchanged without concurrent mutation.
-        let mut encoded = account_qr(unsafe { std::slice::from_raw_parts(payload, len) })?;
+        let mut encoded = account_qr(unsafe { std::slice::from_raw_parts(payload, len) }, grant)?;
         if encoded.is_empty() || encoded.len() > MAX_OUTPUT_BYTES {
             return Err(VaultNativeStatus::ResponseLimit);
         }
