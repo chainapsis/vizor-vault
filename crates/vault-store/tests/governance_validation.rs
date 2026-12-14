@@ -247,27 +247,13 @@ fn mixed_delegation_action_is_rejected_independently_of_payment_padding_and_expi
                 SigningRoundLimits, SigningRoundPrepareError, prepare_request,
             };
             use vault_protocol::{
-                logical_manifest::{
-                    LogicalManifestChild, LogicalManifestRound, LogicalOperationId,
-                    LogicalSigningManifest,
-                },
+                logical_manifest::LogicalOperationId,
                 signing_round::{SigningRoundRequest, SigningRoundRequestChild},
             };
-            let manifest = LogicalSigningManifest::new(
+            let round = SigningRoundRequest::new(
                 LogicalOperationId::new([0x57; 32]),
                 request.network,
                 request.account_commitment,
-                vec![LogicalManifestChild::new(
-                    0,
-                    request.request_id,
-                    request.request_digest,
-                )],
-                vec![LogicalManifestRound::new(0, 0, 1)],
-                vec![],
-            )
-            .unwrap();
-            let round = SigningRoundRequest::round_zero(
-                manifest,
                 vec![SigningRoundRequestChild::new(0, request.clone())],
             )
             .unwrap();
