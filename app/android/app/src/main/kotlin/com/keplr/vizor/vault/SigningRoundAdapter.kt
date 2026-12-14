@@ -38,23 +38,20 @@ internal object DirectSigningRoundNative : SigningRoundNative {
     override fun terminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)
 }
 
-/** Presentation adapter for the existing Rust owner, not a second verifier. */
-/**
- * Rust's request refusals by status: exactly the statuses Rust names in
- * VaultNativeStatus::refusal_name, each to the failure whose lowercase name is
- * Rust's, with copy of its own in Flutter. A round's review and its finish in
- * MultiWalletStore both read this one table, so a refusal keeps its cause at either.
- */
-internal val vaultRequestRefusals: Map<Int, VaultFailureCode> = mapOf(
-    1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
-    8 to VaultFailureCode.SIGNING_FAILED, 11 to VaultFailureCode.NETWORK_MISMATCH,
-    13 to VaultFailureCode.RESOURCE_LIMIT, 19 to VaultFailureCode.UNSUPPORTED_ADDRESS,
-    20 to VaultFailureCode.CONSENSUS_BRANCH_EXPIRY, 21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
-    22 to VaultFailureCode.UNSUPPORTED_REQUEST, 23 to VaultFailureCode.UNSUPPORTED_VERSION,
-    26 to VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, 27 to VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
-    28 to VaultFailureCode.ORCHARD_INFLOW, 29 to VaultFailureCode.SAPLING_NEW_FUNDS,
-    30 to VaultFailureCode.MIXED_PURPOSE, 31 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
-    32 to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED, 33 to VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
+/** This numeric group controls refusal rollback and the post-admission event. */
+internal val vaultRequestRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33)
+
+/** Local failures still select their existing post-admission delivery path. */
+private val localRequestRefusals = setOf(
+    VaultFailureCode.INVALID_INPUT, VaultFailureCode.BINDING_MISMATCH,
+    VaultFailureCode.SIGNING_FAILED, VaultFailureCode.NETWORK_MISMATCH,
+    VaultFailureCode.RESOURCE_LIMIT, VaultFailureCode.UNSUPPORTED_ADDRESS,
+    VaultFailureCode.CONSENSUS_BRANCH_EXPIRY, VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
+    VaultFailureCode.UNSUPPORTED_REQUEST, VaultFailureCode.UNSUPPORTED_VERSION,
+    VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
+    VaultFailureCode.ORCHARD_INFLOW, VaultFailureCode.SAPLING_NEW_FUNDS,
+    VaultFailureCode.MIXED_PURPOSE, VaultFailureCode.EXPIRY_OUT_OF_RANGE,
+    VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED, VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
 )
 
 internal class AndroidSigningRoundAdapter(
@@ -284,7 +281,7 @@ internal class AndroidSigningRoundAdapter(
             if (packet.size != 48) fail(VaultFailureCode.NATIVE)
             val value = ByteBuffer.wrap(packet)
             val status = value.int
-            if (status !in setOf(0, 4)) fail(statusCode(status))
+            if (status !in setOf(0, 4)) throw statusFailure(status)
             val scan = ByteArray(32).also(value::get)
             val matches = scan.contentEquals(stage.scan); scan.fill(0)
             val unique = value.int; val expected = value.int
@@ -307,9 +304,8 @@ internal class AndroidSigningRoundAdapter(
         val stage = current?.stage?.takeIf { it.alias == alias }
         if ((error as? VaultFailure)?.code != VaultFailureCode.INACTIVE &&
             current != null && stage != null && !current.terminating &&
-            current.phase != Phase.CLOSING && stage.phase != Phase.CLOSING) publishStageEvent(current, stage, "error", mapOf(
-            "code" to ((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT),
-        ))
+            current.phase != Phase.CLOSING && stage.phase != Phase.CLOSING) publishStageEvent(current, stage, "error",
+                ((error as? VaultFailure) ?: VaultFailure(VaultFailureCode.NATIVE)).signingErrorResult())
     }
 
     @Synchronized fun cameraStopped(alias: String): Boolean = runCatching {
@@ -534,10 +530,12 @@ internal class AndroidSigningRoundAdapter(
                     // After admission the credential reply is closed, so a request refusal's
                     // cause reaches Flutter only as this coded event, as on iOS. Other failures
                     // keep the revoked close and the credential reply.
-                    val code = (replied.exceptionOrNull() as? VaultFailure)?.code
-                    if (code in vaultRequestRefusals.values) scheduler.main {
+                    val failure = replied.exceptionOrNull() as? VaultFailure
+                    val requestRefusal = failure?.nativeStatus?.toInt()?.let { it in vaultRequestRefusalStatuses }
+                        ?: (failure?.code in localRequestRefusals)
+                    if (requestRefusal) scheduler.main {
                         event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to current.id, "phase" to "error",
-                            "result" to mapOf("code" to code!!.name.lowercase(java.util.Locale.ROOT))))
+                            "result" to checkNotNull(failure).signingErrorResult()))
                     }
                     terminate(id) { completion(replied) }
                 } else {
@@ -830,7 +828,7 @@ internal class AndroidSigningRoundAdapter(
                 "scanReady" -> mailbox.ready(key, stage.unique, stage.expected)
                 "error", "revoked" -> mailbox.failureIfPending(key, phase, VaultFailureCode.entries.firstOrNull {
                     it.name.lowercase(java.util.Locale.ROOT) == result["code"]
-                } ?: VaultFailureCode.NATIVE)
+                } ?: VaultFailureCode.NATIVE, result["nativeStatus"] as? Long)
                 else -> false
             }
             if (!accepted) {
@@ -886,7 +884,7 @@ internal class AndroidSigningRoundAdapter(
         current.terminal?.fill(0); current.lease?.fill(0)
     }
     private fun requirePacket(packet: ByteArray, size: Int) { if (packet.size != size) fail(VaultFailureCode.NATIVE); requireStatus(packet) }
-    private fun requireStatus(packet: ByteArray) { if (packet.size < 4) fail(VaultFailureCode.NATIVE); val status = ByteBuffer.wrap(packet).int; if (status != 0) fail(statusCode(status)) }
+    private fun requireStatus(packet: ByteArray) { if (packet.size < 4) fail(VaultFailureCode.NATIVE); val status = ByteBuffer.wrap(packet).int; if (status != 0) throw statusFailure(status) }
     private fun requireTokenAt(bytes: ByteArray, offset: Int) {
         if ((offset until offset + 32).all { bytes[it] == 0.toByte() }) fail(VaultFailureCode.NATIVE)
     }
@@ -901,11 +899,12 @@ internal class AndroidSigningRoundAdapter(
     }
     private fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
     private fun <T> failure(code: VaultFailureCode): Result<T> = Result.failure(VaultFailure(code))
-    private fun statusCode(status: Int): VaultFailureCode = vaultRequestRefusals[status] ?: when (status) {
-        9 -> { fault = true; VaultFailureCode.STORAGE }
-        4 -> VaultFailureCode.BUSY
-        5 -> VaultFailureCode.EXPIRED
-        else -> VaultFailureCode.NATIVE
+    private fun statusFailure(status: Int): VaultFailure = when (status) {
+        9 -> { fault = true; VaultFailure(VaultFailureCode.STORAGE) }
+        4 -> VaultFailure(VaultFailureCode.BUSY)
+        5 -> VaultFailure(VaultFailureCode.EXPIRED)
+        else -> if (status in vaultRequestRefusalStatuses) nativeStatusFailure(status)
+            else VaultFailure(VaultFailureCode.NATIVE)
     }
     private fun decodeObject(bytes: ByteArray): Map<String, Any?> = try {
         jsonDecoder?.invoke(bytes) ?: run {

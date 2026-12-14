@@ -52,6 +52,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var outcome = 1
     var hiddenStatus = 0
     var nativeId = "11".repeat(32)
+    var reviewProjectionOverride: Map<String, Any?>? = null
     var roundIndex = 0
     var cancellations = 0
     val cancelledScans = mutableListOf<ByteArray>()
@@ -174,7 +175,7 @@ internal class RoundNativeFake : SigningRoundNative {
     private fun recordTermination(terminal: ByteArray) {
         cancelledRounds.add(terminal.copyOf())
     }
-    fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
+    fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) reviewProjectionOverride ?: mapOf(
         "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "payment", "review_binding" to binding.hex(),
         "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex, "roundCount" to roundIndex + 2,
         "first_ordinal" to roundIndex, "end_ordinal" to roundIndex + memberCount, "expected_prefix_digest" to if (roundIndex > 0) "13".repeat(32) else null,
@@ -420,7 +421,8 @@ class SigningRoundAdapterTest {
         assertNull(failure.get())
         val snapshot = record.selectedMailbox!!.read(record.selectedBinding!!)
         assertEquals("error", snapshot["phase"])
-        assertEquals("round_continuation_unavailable", snapshot["code"])
+        assertEquals(26L, snapshot["nativeStatus"])
+        assertFalse(snapshot.containsKey("code"))
         f.scheduler.drain()
         assertFalse(f.awake)
         assertEquals(1, f.native.cancellations)
@@ -564,7 +566,9 @@ class SigningRoundAdapterTest {
             val alias = f.capture()
             var result: Result<Map<String, Any?>>? = null
             f.coordinator.acknowledgeHidden(f.id, alias) { result = it }; f.scheduler.drain()
-            assertEquals("native status $status", expected, (result!!.exceptionOrNull() as VaultFailure).code)
+            val failure = result!!.exceptionOrNull() as VaultFailure
+            assertEquals("native status $status", if (status in setOf(5, 9)) expected else VaultFailureCode.NATIVE, failure.code)
+            assertEquals("native status $status", if (status in vaultRequestRefusalStatuses) status.toLong() else null, failure.nativeStatus)
             assertEquals(0, f.protected.reads)
             assertEquals(0, f.native.approvals); assertEquals(0, f.native.displays)
             assertEquals(1, f.native.cancellations)
@@ -758,8 +762,9 @@ class SigningRoundAdapterTest {
                 // The Activity's active check won before cancellation; coordinator entry arrives late.
                 val late = f.coordinator.scanFrame(alias, byteArrayOf(1))
                 assertTrue(late.isFailure)
-                assertEquals(if (stageClosing) VaultFailureCode.CANCELLED else VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
+                assertEquals(if (stageClosing) VaultFailureCode.CANCELLED else VaultFailureCode.NATIVE,
                     (late.exceptionOrNull() as VaultFailure).code)
+                assertEquals(if (stageClosing) null else 21L, (late.exceptionOrNull() as VaultFailure).nativeStatus)
                 assertEquals(before, mailbox.read(key))
                 assertFalse(mailbox.hasContractFault)
                 assertFalse(record.hasCleanupFault)
@@ -918,10 +923,11 @@ class SigningRoundAdapterTest {
             val alias = f.coordinator.start(f.id).getOrThrow().handle
             f.native.framePacketOverride = ByteBuffer.allocate(48).putInt(status).array()
             val result = f.coordinator.scanFrame(alias, byteArrayOf(1))
-            assertEquals(expected, (result.exceptionOrNull() as VaultFailure).code)
+            assertEquals(VaultFailureCode.NATIVE, (result.exceptionOrNull() as VaultFailure).code)
+            assertEquals(status.toLong(), (result.exceptionOrNull() as VaultFailure).nativeStatus)
             assertTrue(f.native.returnedScanPacket!!.all { it == 0.toByte() })
             f.scheduler.drain()
-            assertEquals(expected.name.lowercase(), (f.events.single()["result"] as Map<*, *>)["code"])
+            assertEquals(mapOf("nativeStatus" to status.toLong()), f.events.single()["result"])
             var cleaned: Result<Boolean>? = null
             f.coordinator.cancelScan(f.id, alias) { cleaned = it }
             f.scheduler.drain()
@@ -969,7 +975,7 @@ class SigningRoundAdapterTest {
             assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).isFailure)
             f.scheduler.drain()
             assertEquals("error", f.events.single()["phase"])
-            assertEquals(code, (f.events.single()["result"] as Map<*, *>)["code"])
+            assertEquals(mapOf("nativeStatus" to status.toLong()), f.events.single()["result"])
             f.coordinator.cancelScan(f.id, alias) {}; f.scheduler.drain()
             assertTrue(f.coordinator.redisplay(f.id).isSuccess)
             assertEquals(1, f.protected.reads)
@@ -1706,6 +1712,63 @@ class SigningRoundAdapterTest {
             assertEquals("replaced", replaced["outcome"])
             assertNotEquals(f.id, replaced["ownerId"])
             assertEquals(0, (replaced["review"] as Map<*, *>)["round_index"])
+        }
+    }
+
+    @Test fun `downstream review rejection preserves the original replacement owner and response`() {
+        val f = Fixture()
+        val old = f.response()
+        f.conceal(old["displayId"] as String)
+        val originalNativeId = f.native.nativeId
+        val source = storedSchema2PaymentReviewProjection()
+        val binding = source["review_binding"] as String
+        assertTrue(validSigningRoundReview(source, binding) { "mainnet" })
+        @Suppress("UNCHECKED_CAST")
+        val content = source["content"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val members = content["members"] as List<Map<String, Any?>>
+        @Suppress("UNCHECKED_CAST")
+        val memberReview = members[0]["review"] as Map<String, Any?>
+        val malformed = source + ("content" to content + ("members" to
+            (listOf(members[0] + ("review" to memberReview + ("schema_version" to 99))) + members.drop(1))))
+        // Same rejection as ordinary-send/wrong_member_schema in the public corpus.
+        // Dart rejects this before it can publish the returned replacement owner.
+        f.native.reviewProjectionOverride = malformed
+        binding.chunked(2).map { it.toInt(16).toByte() }.toByteArray().copyInto(f.native.binding)
+        f.native.nativeId = source["operation_id"] as String
+        assertNotEquals(originalNativeId, f.native.nativeId)
+        f.native.beginState = 4
+        f.native.outcome = 3
+        f.native.scan.fill(10)
+        f.native.review.fill(12)
+        f.native.terminal = ByteArray(32) { 9 }
+        val alias = f.capture()
+        var result: Result<Map<String, Any?>>? = null
+        f.coordinator.acknowledgeHidden(f.id, alias) { result = it }
+        f.scheduler.drain()
+        val forwarded = result!!.getOrNull()
+        if (forwarded != null) {
+            // SharedRequestController still owns the original id and scan alias
+            // when SharedRoundReviewReady decoding fails.
+            f.coordinator.cancelScan(f.id, alias) {}
+            f.scheduler.drain()
+        }
+        f.native.nativeId = originalNativeId
+        val originalOwner = f.coordinator.owns(f.id)
+        val originalReplay = f.coordinator.redisplay(f.id).isSuccess
+        println("review-rejection forwarded=${forwarded != null} originalOwner=$originalOwner originalReplay=$originalReplay hasOwner=${f.coordinator.hasOwner} reads=${f.protected.reads}")
+        try {
+            assertNull("A native rejection must not forward a replacement review", forwarded)
+            assertTrue("A rejected replacement must preserve the caller's original owner", originalOwner)
+            assertTrue("A rejected replacement must preserve the exact prior response", originalReplay)
+            assertFalse(f.coordinator.hasCleanupFault)
+            assertEquals(1, f.protected.reads)
+            assertEquals(1, f.native.approvals)
+        } finally {
+            forwarded?.let {
+                f.coordinator.terminate(it["ownerId"] as String) {}
+                f.scheduler.drain()
+            }
         }
     }
 

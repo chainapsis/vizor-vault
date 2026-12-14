@@ -1,6 +1,7 @@
 import 'support/wallet_context_fixture.dart';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
@@ -67,6 +68,57 @@ Map<String, dynamic> _selectedSnapshot({
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final (status, androidCode, iosCode) in [
+      (1, 'invalid_input', 'native'),
+      (11, 'network_mismatch', 'network_mismatch'),
+      (26, 'round_continuation_unavailable', 'native'),
+      (
+        32,
+        'pq_transparent_signing_disabled',
+        'pq_transparent_signing_disabled',
+      ),
+      (33, null, 'native'),
+    ]) {
+      test(
+        '$platform selected native status $status keeps its presentation and number',
+        () {
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final neutral = UnifiedScanSession.fromReply(_start(), _id);
+          final selection = UnifiedScanSelection.fromReply(
+            _selection(),
+            neutral,
+          ) as UnifiedRequestSelection;
+          final reply = _selectedSnapshot(phase: 'error')..remove('code');
+          reply['nativeStatus'] = status;
+          final expected = platform == TargetPlatform.android
+              ? androidCode
+              : iosCode;
+          if (expected == null) {
+            expect(
+              () => SelectedScanState.fromReply(reply, selection),
+              throwsA(
+                isA<NativeFailure>().having(
+                  (failure) => failure.code,
+                  'code',
+                  'invalid_selected_scan_state',
+                ),
+              ),
+            );
+          } else {
+            final parsed = SelectedScanState.fromReply(
+              reply,
+              selection,
+            ) as SelectedScanSnapshot;
+            expect(parsed.code, expected);
+            expect(parsed.nativeStatus!.wireValue, status);
+          }
+        },
+      );
+    }
+  }
 
   test(
     'requires bounded actual adoption counters without inferred defaults',

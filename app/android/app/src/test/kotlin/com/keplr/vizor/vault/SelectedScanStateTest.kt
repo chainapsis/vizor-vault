@@ -137,6 +137,27 @@ class SelectedScanStateTest {
         assertEquals("scanning", untimed.read(key)["phase"])
     }
 
+    @Test fun numericFailureSurvivesCodecAndKeepsTheFirstTerminalCause() {
+        val box = mailbox()
+        assertTrue(box.failureIfPending(key, "error", VaultFailureCode.NATIVE, 21L))
+        val first = box.read(key)
+        assertFalse(first.containsKey("code"))
+        val encoded = StandardMessageCodec.INSTANCE.encodeMessage(first)!!
+        encoded.flip()
+        assertEquals(first, StandardMessageCodec.INSTANCE.decodeMessage(encoded))
+        assertEquals(21L, first["nativeStatus"])
+        assertFalse(box.failureIfPending(key, "error", VaultFailureCode.NATIVE, 21L))
+        assertFalse(box.hasContractFault)
+        assertFalse(box.failureIfPending(key, "error", VaultFailureCode.NATIVE, 32L))
+        assertFalse(box.hasContractFault)
+        assertFalse(box.failure(key, "error", VaultFailureCode.NATIVE, 32L))
+        assertTrue(box.hasContractFault)
+        assertEquals(first, box.read(key))
+        box.consume(key, first["revision"] as Int)
+        assertEquals(21L, box.read(key)["nativeStatus"])
+        assertEquals(first["revision"], box.read(key)["revision"])
+    }
+
     @Test fun mailboxUsesTheNativeOwnerTransportBounds() {
         mailbox().progress(key, 256, 128)
         mailbox(bounds = SelectedScanTransportBounds.ROUND)

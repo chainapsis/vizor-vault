@@ -1,3 +1,4 @@
+import '../../../core/native/generated/vault_native_status.dart';
 import '../../../core/wallet/wallet_context.dart';
 import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
@@ -10,12 +11,16 @@ import '../../../core/native/biometric_policy_change.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/review/native_signing_round_review.dart';
+import '../../../core/review/review_projection_failure.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/qr/qr_frame.dart';
 import '../../../core/qr/response_limits.dart';
 import '../../../core/review/spend_review.dart';
 
-const _stableErrorCodes = {
+final _stableErrorCodes = {
+  ...VaultNativeStatus.values
+      .map((status) => status.refusalName)
+      .whereType<String>(),
   ...biometricPolicyChangeCodes,
   'inactive',
   'busy',
@@ -30,25 +35,7 @@ const _stableErrorCodes = {
   'custody_corrupt',
   'storage',
   'native',
-  'invalid_input',
-  'binding_mismatch',
-  'mixed_purpose',
-  'signing_failed',
   'camera_permission',
-  'network_mismatch',
-  'resource_limit',
-  'unsupported_request',
-  'unsupported_version',
-  'round_continuation_unavailable',
-  'unsupported_address',
-  'external_sapling_recipient',
-  'orchard_inflow',
-  'sapling_new_funds',
-  'one_time_address_verification_disabled',
-  'pq_transparent_signing_disabled',
-  'pq_transparent_not_owned',
-  'consensus_branch_expiry',
-  'expiry_out_of_range',
 };
 
 sealed class SharedRequestBinding {
@@ -291,10 +278,7 @@ final class SharedRoundReviewReady extends SharedReviewReady {
     return SharedRoundReviewReady._(
       _hex64(fields['ownerId']),
       binding: binding,
-      review: NativeSigningRoundReview.fromNative(
-        fields['review'],
-        expectedBinding: binding.reviewBinding,
-      ),
+      review: _reviewProjection(fields['review'], binding.reviewBinding),
     );
   }
 
@@ -313,6 +297,16 @@ final class SharedRoundReviewReady extends SharedReviewReady {
 
   @override
   String get accountCommitmentHex => review.accountCommitmentHex;
+}
+
+NativeSigningRoundReview _reviewProjection(Object? value, String binding) {
+  try {
+    return NativeSigningRoundReview.fromNative(value, expectedBinding: binding);
+  } on ReviewProjectionFailure {
+    // These typed decoding failures retain the bounded native refusal. Other
+    // malformed model facts keep their existing parser failure path.
+    throw const NativeFailure('native');
+  }
 }
 
 final class SharedSpendRevoked extends SharedSpendEvent {
@@ -689,6 +683,13 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
   }
 
   NativeFailure _platformFailure(PlatformException failure) {
+    if (failure.code == 'vault_native_status') {
+      try {
+        return NativeFailure.fromNativeStatusReply(failure.details);
+      } on FormatException {
+        return const NativeFailure('invalid_shared_spend_event');
+      }
+    }
     final diagnostic = NativeSupportDiagnostic.tryParse(failure.details);
     return CustodyFault.fromCode(failure.code, diagnostic: diagnostic) ??
         NativeFailure(
@@ -754,6 +755,9 @@ SharedSpendScanReady _scanReady(String id, Object? value) {
 
 SharedSpendError _error(String id, Object? value) {
   if (value is! Map) throw const FormatException();
+  if (value.containsKey('nativeStatus')) {
+    return SharedSpendError._(id, NativeFailure.fromNativeStatusReply(value));
+  }
   final result = _exactMap(
     value,
     value.containsKey('diagnostic')

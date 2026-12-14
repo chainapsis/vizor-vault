@@ -1,16 +1,22 @@
 import '../../../core/wallet/wallet_context.dart';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../address_check/native/address_check_client.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/native/generated/vault_native_status.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../signing/native/signing_round_client.dart';
 
 enum UnifiedScanPurpose { any, address }
 
-const _stableUnifiedFailureCodes = {
+final _stableUnifiedFailureCodes = {
+  ...VaultNativeStatus.values
+      .where((status) => status != VaultNativeStatus.pqTransparentNotOwned)
+      .map((status) => status.refusalName)
+      .whereType<String>(),
   'context_changed',
   'inactive',
   'busy',
@@ -19,26 +25,9 @@ const _stableUnifiedFailureCodes = {
   'denied',
   'unavailable',
   'camera_permission',
-  'network_mismatch',
-  'resource_limit',
-  'unsupported_address',
-  'external_sapling_recipient',
-  'orchard_inflow',
-  'sapling_new_funds',
-  'consensus_branch_expiry',
-  'expiry_out_of_range',
   'unsupported_qr',
-  'unsupported_request',
-  'unsupported_version',
-  'round_continuation_unavailable',
-  'one_time_address_verification_disabled',
-  'pq_transparent_signing_disabled',
   'storage',
   'native',
-  'invalid_input',
-  'binding_mismatch',
-  'mixed_purpose',
-  'signing_failed',
   'scan_purpose_request_not_allowed',
 };
 
@@ -205,12 +194,25 @@ sealed class UnifiedScanEvent {
     String handle,
     int generation,
   ) {
-    final result = _exactMap(value, const {'code'});
-    final code = result['code'];
+    final result = _exactMap(
+      value,
+      value is Map && value.containsKey('nativeStatus')
+          ? const {'nativeStatus'}
+          : const {'code'},
+    );
+    final failure = result.containsKey('nativeStatus')
+        ? NativeFailure.fromNativeStatus(result['nativeStatus'])
+        : null;
+    final code = failure?.code ?? result['code'];
     if (code is! String || !_stableUnifiedFailureCodes.contains(code)) {
       throw const FormatException();
     }
-    return UnifiedScanError._(id, handle, generation, NativeFailure(code));
+    return UnifiedScanError._(
+      id,
+      handle,
+      generation,
+      failure ?? NativeFailure(code),
+    );
   }
 }
 
@@ -427,7 +429,7 @@ sealed class SelectedScanState {
                 'consumed',
                 'progress',
               }
-            : const {
+            : {
                 'version',
                 'id',
                 'handle',
@@ -435,7 +437,10 @@ sealed class SelectedScanState {
                 'revision',
                 'phase',
                 'consumed',
-                'code',
+                if (value.containsKey('nativeStatus'))
+                  'nativeStatus'
+                else
+                  'code',
               },
       );
       _requireSelectedIdentity(map, selection);
@@ -461,7 +466,13 @@ sealed class SelectedScanState {
           ),
         );
       }
-      final code = map['code'];
+      final rawFailure = map.containsKey('nativeStatus')
+          ? _selectedNativeFailure(map['nativeStatus'])
+          : null;
+      if (rawFailure != null && phase != SelectedScanPhase.error) {
+        throw const FormatException();
+      }
+      final code = rawFailure?.code ?? map['code'];
       if (code is! String || !_stableUnifiedFailureCodes.contains(code)) {
         throw const FormatException();
       }
@@ -471,7 +482,7 @@ sealed class SelectedScanState {
         revision,
         phase,
         consumed,
-        code: code,
+        failure: rawFailure ?? NativeFailure(code),
       );
     } catch (failure) {
       if (failure is NativeFailure &&
@@ -491,14 +502,33 @@ final class SelectedScanSnapshot extends SelectedScanState {
     this.phase,
     this.consumed, {
     this.progress,
-    this.code,
+    this.failure,
   });
 
   final int revision;
   final SelectedScanPhase phase;
   final bool consumed;
   final UnifiedScanProgress? progress;
-  final String? code;
+  final NativeFailure? failure;
+  String? get code => failure?.code;
+  VaultNativeStatus? get nativeStatus => failure?.nativeStatus;
+}
+
+NativeFailure _selectedNativeFailure(Object? value) {
+  final failure = NativeFailure.fromNativeStatus(value);
+  // The iOS selected-event mailbox previously folded other request causes to
+  // its generic refusal; Android retained them. Preserve that presentation at
+  // the consumer while both native mailboxes retain the original number.
+  if (defaultTargetPlatform == TargetPlatform.iOS &&
+      !const {
+        VaultNativeStatus.networkMismatch,
+        VaultNativeStatus.resourceLimit,
+        VaultNativeStatus.oneTimeAddressVerificationDisabled,
+        VaultNativeStatus.pqTransparentSigningDisabled,
+      }.contains(failure.nativeStatus)) {
+    return NativeFailure('native', nativeStatus: failure.nativeStatus);
+  }
+  return failure;
 }
 
 enum SelectedScanUnavailableStatus { retired, absent }
@@ -760,6 +790,15 @@ final class PlatformUnifiedScanClient implements UnifiedScanClient {
       );
       return context?.unwrap(value) ?? value;
     } on PlatformException catch (failure) {
+      if (failure.code == 'vault_native_status') {
+        try {
+          final native = NativeFailure.fromNativeStatusReply(failure.details);
+          if (_stableUnifiedFailureCodes.contains(native.code)) throw native;
+        } on FormatException {
+          throw const NativeFailure('unified_scan_unavailable');
+        }
+        throw const NativeFailure('unified_scan_unavailable');
+      }
       throw NativeFailure(
         _platformUnifiedFailureCode(failure.code) ?? 'unified_scan_unavailable',
         diagnostic: NativeSupportDiagnostic.tryParse(failure.details),
