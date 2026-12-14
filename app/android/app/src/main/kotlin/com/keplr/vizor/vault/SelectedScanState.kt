@@ -48,6 +48,7 @@ internal class SelectedScanMailbox(
     private var unique = unique
     private var expected = expected
     private var code: VaultFailureCode? = null
+    private var nativeStatus: Long? = null
     private var retired = false
     private var contractFault = false
     val hasContractFault get() = synchronized(this) { contractFault }
@@ -80,31 +81,34 @@ internal class SelectedScanMailbox(
         return true
     }
 
-    @Synchronized fun failure(key: SelectedScanBinding, phase: String, code: VaultFailureCode): Boolean {
+    @Synchronized fun failure(key: SelectedScanBinding, phase: String, code: VaultFailureCode, nativeStatus: Long? = null): Boolean {
         exact(key)
         if (phase !in setOf("error", "revoked")) fault()
+        if (nativeStatus != null && (nativeStatus !in 1..0xffff_ffffL || phase != "error" || code != VaultFailureCode.NATIVE)) fault()
         if (this.phase in setOf("error", "revoked")) {
-            if (this.phase != phase || this.code != code) contractFault = true
+            if (this.phase != phase || this.code != code || this.nativeStatus != nativeStatus) contractFault = true
             return false
         }
         if (this.phase == "scanReady" && consumed) { contractFault = true; return false }
         advance()
-        this.phase = phase; this.code = code; consumed = false
+        this.phase = phase; this.code = code; this.nativeStatus = nativeStatus; consumed = false
         return true
     }
 
     /** Cleanup joins preserve the first terminal and never rewrite a consumed review edge. */
-    @Synchronized fun failureIfPending(key: SelectedScanBinding, phase: String, code: VaultFailureCode): Boolean {
+    @Synchronized fun failureIfPending(key: SelectedScanBinding, phase: String, code: VaultFailureCode, nativeStatus: Long? = null): Boolean {
         exact(key, allowRetired = true)
         if (retired || this.phase in setOf("error", "revoked") || this.phase == "scanReady" && consumed) return false
-        return failure(key, phase, code)
+        return failure(key, phase, code, nativeStatus)
     }
 
     @Synchronized fun read(key: SelectedScanBinding): Map<String, Any?> {
         exact(key, allowRetired = true)
         if (retired) return base() + mapOf("status" to "retired")
         val result = base() + mapOf("status" to "snapshot", "revision" to revision, "phase" to phase, "consumed" to consumed)
-        return if (phase in setOf("error", "revoked")) result + mapOf("code" to checkNotNull(code).name.lowercase(Locale.ROOT))
+        return if (phase in setOf("error", "revoked")) result +
+            (nativeStatus?.let { mapOf("nativeStatus" to it) }
+                ?: mapOf("code" to checkNotNull(code).name.lowercase(Locale.ROOT)))
         else result + mapOf("progress" to mapOf("uniqueFragments" to unique, "expectedFragments" to expected))
     }
 

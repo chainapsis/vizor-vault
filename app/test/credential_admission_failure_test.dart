@@ -13,6 +13,96 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const codec = StandardMethodCodec();
   test(
+    'numeric admission retains status and the bounded nested diagnostic',
+    () {
+      for (final details in [
+        {
+          'nativeStatus': 11,
+          'diagnostic': {
+            'version': 1,
+            'phase': 'signing-network-status',
+            'reason': 'network-mismatch',
+            'nativeStatus': 11,
+          },
+        },
+        {
+          'diagnostic': {
+            'version': 1,
+            'phase': 'signing-network-status',
+            'reason': 'network-mismatch',
+            'nativeStatus': 11,
+          },
+          'nativeStatus': 11,
+        },
+      ]) {
+        final failure = credentialAdmissionFailure(
+          codec.encodeErrorEnvelope(
+            code: 'vault_native_status',
+            message: 'PROVIDER',
+            details: details,
+          ),
+        );
+        expect(failure.code, 'vault_native_status');
+        expect(failure.message, isNull);
+        final native = NativeFailure.fromNativeStatusReply(failure.details);
+        expect(native.code, 'network_mismatch');
+        expect(native.diagnostic?.reason, 'network-mismatch');
+        expect(native.diagnostic?.nativeStatus, 11);
+      }
+    },
+  );
+  test('numeric admission does not broaden the existing request causes', () {
+    for (final status in [30, 33]) {
+      final failure = credentialAdmissionFailure(
+        codec.encodeErrorEnvelope(
+          code: 'vault_native_status',
+          details: {'nativeStatus': status},
+        ),
+      );
+      expect(failure.code, 'credential_admission_unavailable');
+      expect(failure.details, isNull);
+    }
+  });
+  test(
+    'numeric admission rejects unknown types, keys and nested provider data',
+    () {
+      for (final details in <Object?>[
+        null,
+        {'nativeStatus': true},
+        {'nativeStatus': 11.0},
+        {'nativeStatus': '11'},
+        {'nativeStatus': -1},
+        {'nativeStatus': 0},
+        {'nativeStatus': 12},
+        {'nativeStatus': 0x100000000},
+        {'nativeStatus': 11, 'code': 'native'},
+        {
+          'nativeStatus': 11,
+          'diagnostic': {
+            'reason': {'provider': true},
+          },
+        },
+        {
+          'nativeStatus': 11,
+          'diagnostic': {'version': 1, 'phase': 'unknown'},
+        },
+      ]) {
+        final failure = credentialAdmissionFailure(
+          codec.encodeErrorEnvelope(
+            code: 'vault_native_status',
+            details: details,
+          ),
+        );
+        expect(failure.code, 'vault_native_status');
+        expect(failure.details, isNull);
+        expect(
+          () => NativeFailure.fromNativeStatusReply(failure.details),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+  test(
     'signing busy terminal keeps the vault_busy start failure contract',
     () async {
       final controller = CredentialRouteController(appCredentialClient());

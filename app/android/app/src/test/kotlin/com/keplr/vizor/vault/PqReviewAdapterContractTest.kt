@@ -67,8 +67,10 @@ class PqReviewAdapterContractTest {
                 scheduler.drain()
                 assertEquals(1, native.terminals)
             } else {
-                val expectedFailure = if (id == "status_33") VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED else VaultFailureCode.NATIVE
-                assertEquals(id, expectedFailure, (completed.exceptionOrNull() as VaultFailure).code)
+                val failure = completed.exceptionOrNull() as VaultFailure
+                assertEquals(id, VaultFailureCode.NATIVE, failure.code)
+                assertEquals(id, if (id == "status_33") 33L else null, failure.nativeStatus)
+                if (id == "status_33") assertEquals(mapOf("nativeStatus" to 33L), failure.signingErrorResult())
                 assertEquals(1, native.cancellations)
                 assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
             }

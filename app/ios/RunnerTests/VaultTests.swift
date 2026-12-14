@@ -3610,7 +3610,7 @@ final class VaultTests: XCTestCase {
     for corpus in try PqReviewAdapterContract.load() {
       for item in corpus.cases where ["status_32", "status_33"].contains(item["id"] as? String ?? "") {
         let status = try XCTUnwrap(item["status"] as? UInt32)
-        let expected: IOSVaultFailure = status == 32 ? .pqTransparentSigningDisabled : .pqTransparentNotOwned
+        let expected = IOSVaultFailure.rustStatus(status)
         let sessions = FaultVaultSessions()
         sessions.roundReviewOverride = { _ in
           var refused = VaultRoundReviewResult()
@@ -3628,6 +3628,9 @@ final class VaultTests: XCTestCase {
           coordinator.didBecomeActive()
           coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
             XCTAssertEqual($0.failure, expected)
+            XCTAssertEqual($0.failure?.nativeStatus, status)
+            XCTAssertEqual($0.failure?.signingErrorResult["nativeStatus"] as? UInt32, status)
+            XCTAssertNil($0.failure?.signingErrorResult["code"])
             delivered.fulfill()
           }
         }
@@ -3659,7 +3662,7 @@ final class VaultTests: XCTestCase {
       onMain {
         coordinator.didBecomeActive()
         coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
-          XCTAssertEqual($0.failure, .mixedPurpose)
+          XCTAssertEqual($0.failure, .rustStatus(30))
           delivered.fulfill()
         }
       }
@@ -3690,7 +3693,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didBecomeActive()
       coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
-        XCTAssertEqual($0.failure, .roundContinuationUnavailable)
+        XCTAssertEqual($0.failure, .rustStatus(26))
         delivered.fulfill()
       }
     }
@@ -3721,7 +3724,7 @@ final class VaultTests: XCTestCase {
     onMain {
       coordinator.didBecomeActive()
       coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
-        XCTAssertEqual($0.failure, .pqTransparentNotOwned)
+        XCTAssertEqual($0.failure, .rustStatus(33))
         delivered.fulfill()
       }
     }
@@ -6359,29 +6362,29 @@ final class VaultTests: XCTestCase {
   }
 
   func testRoundContinuationRefusalHasAnExactLocalStatusAndChannelCode() {
-    XCTAssertEqual(IOSVaultFailure.requestRefusal(30), .mixedPurpose)
-    XCTAssertEqual(IOSVaultFailure.ownerFailure(30), .mixedPurpose)
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(30), .rustStatus(30))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(30), .rustStatus(30))
     XCTAssertEqual(IOSVaultFailure.mixedPurpose.channelCode, "vault_mixed_purpose")
-    XCTAssertEqual(IOSVaultFailure.requestRefusal(29), .saplingNewFunds)
-    XCTAssertEqual(IOSVaultFailure.ownerFailure(29), .saplingNewFunds)
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(29), .rustStatus(29))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(29), .rustStatus(29))
     XCTAssertEqual(IOSVaultFailure.saplingNewFunds.channelCode, "vault_sapling_new_funds")
-    XCTAssertEqual(IOSVaultFailure.requestRefusal(31), .expiryOutOfRange)
-    XCTAssertEqual(IOSVaultFailure.ownerFailure(31), .expiryOutOfRange)
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(31), .rustStatus(31))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(31), .rustStatus(31))
     XCTAssertEqual(IOSVaultFailure.expiryOutOfRange.channelCode, "vault_expiry_out_of_range")
-    XCTAssertEqual(IOSVaultFailure.requestRefusal(32), .pqTransparentSigningDisabled)
-    XCTAssertEqual(IOSVaultFailure.ownerFailure(32), .pqTransparentSigningDisabled)
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(32), .rustStatus(32))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(32), .rustStatus(32))
     XCTAssertEqual(IOSVaultFailure.pqTransparentSigningDisabled.channelCode, "pq_transparent_signing_disabled")
-    XCTAssertEqual(IOSVaultFailure.requestRefusal(33), .pqTransparentNotOwned)
-    XCTAssertEqual(IOSVaultFailure.ownerFailure(33), .pqTransparentNotOwned)
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(33), .rustStatus(33))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(33), .rustStatus(33))
     XCTAssertEqual(IOSVaultFailure.pqTransparentNotOwned.channelCode, "vault_pq_transparent_not_owned")
-    XCTAssertEqual(IOSVaultFailure.requestRefusal(28), .orchardInflow)
-    XCTAssertEqual(IOSVaultFailure.ownerFailure(28), .orchardInflow)
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(28), .rustStatus(28))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(28), .rustStatus(28))
     XCTAssertEqual(IOSVaultFailure.orchardInflow.channelCode, "vault_orchard_inflow")
-    XCTAssertEqual(IOSVaultFailure.requestRefusal(27), .externalSaplingRecipient)
-    XCTAssertEqual(IOSVaultFailure.ownerFailure(27), .externalSaplingRecipient)
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(27), .rustStatus(27))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(27), .rustStatus(27))
     XCTAssertEqual(IOSVaultFailure.externalSaplingRecipient.channelCode, "vault_external_sapling_recipient")
-    XCTAssertEqual(IOSVaultFailure.requestRefusal(26), .roundContinuationUnavailable)
-    XCTAssertEqual(IOSVaultFailure.ownerFailure(26), .roundContinuationUnavailable)
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(26), .rustStatus(26))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(26), .rustStatus(26))
     XCTAssertEqual(IOSVaultFailure.roundContinuationUnavailable.channelCode,
                    "vault_round_continuation_unavailable")
     for status: UInt32 in [24, 25, 34] {
@@ -7647,9 +7650,9 @@ final class VaultTests: XCTestCase {
     sessions.pqReceiveAddressOverride = {
       VaultNativeFinishResult(status: 32, response: VaultMobileBuffer(data: nil, len: 0))
     }
-    XCTAssertNil(revealQuantumSafe(coordinator, expected: .pqTransparentSigningDisabled))
+    XCTAssertNil(revealQuantumSafe(coordinator, expected: .rustStatus(32)))
     let second = String(repeating: "cd", count: 32)
-    XCTAssertNil(revealQuantumSafe(coordinator, id: second, expected: .pqTransparentSigningDisabled))
+    XCTAssertNil(revealQuantumSafe(coordinator, id: second, expected: .rustStatus(32)))
 
     XCTAssertEqual(requests.count, 2, "Every reveal asks for the credential again")
     XCTAssertEqual(readsBeforeGrant, [0, 1], "The seed is read only after each credential")
@@ -7695,14 +7698,14 @@ final class VaultTests: XCTestCase {
     }
     onMain { coordinator.didBecomeActive() }
     let cases: [(UInt32, IOSVaultFailure, String)] = [
-      (32, .pqTransparentSigningDisabled, "pq_transparent_signing_disabled"),
-      (3, .bindingMismatch, "vault_binding_mismatch"),
+      (32, .rustStatus(32), "vault_native_status"),
+      (3, .rustStatus(3), "vault_native_status"),
       (15, .unavailable, "vault_unavailable"),
       (14, .unavailable, "vault_unavailable"),
       (7, .unavailable, "vault_unavailable"),
-      (1, .invalidInput, "vault_invalid_input"),
+      (1, .rustStatus(1), "vault_native_status"),
       (4, .busy, "vault_busy"),
-      (8, .signingFailed, "vault_signing_failed"),
+      (8, .rustStatus(8), "vault_native_status"),
       (10, .native, "vault_native"),
     ]
     for (status, failure, code) in cases {
@@ -7743,7 +7746,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(0), 0)
-    XCTAssertNil(revealQuantumSafe(coordinator, expected: .pqTransparentSigningDisabled))
+    XCTAssertNil(revealQuantumSafe(coordinator, expected: .rustStatus(32)))
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(1), 0)
     // Rust reports Mainnet selected as unavailable, which is no custody signal.
     XCTAssertNil(revealQuantumSafe(coordinator, expected: .unavailable))
@@ -7843,10 +7846,10 @@ final class VaultTests: XCTestCase {
     sessions.pqAccountQrOverride = {
       VaultNativeFinishResult(status: 32, response: VaultMobileBuffer(data: nil, len: 0))
     }
-    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .pqTransparentSigningDisabled))
+    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .rustStatus(32)))
     let second = String(repeating: "cd", count: 32)
     XCTAssertNil(revealQuantumSafe(
-      coordinator, id: second, account: true, expected: .pqTransparentSigningDisabled))
+      coordinator, id: second, account: true, expected: .rustStatus(32)))
 
     XCTAssertEqual(requests.count, 2, "Every reveal asks for the credential again")
     XCTAssertEqual(readsBeforeGrant, [0, 1], "The seed is read only after each credential")
@@ -7895,14 +7898,14 @@ final class VaultTests: XCTestCase {
     }
     onMain { coordinator.didBecomeActive() }
     let cases: [(UInt32, IOSVaultFailure, String)] = [
-      (32, .pqTransparentSigningDisabled, "pq_transparent_signing_disabled"),
-      (3, .bindingMismatch, "vault_binding_mismatch"),
+      (32, .rustStatus(32), "vault_native_status"),
+      (3, .rustStatus(3), "vault_native_status"),
       (15, .unavailable, "vault_unavailable"),
       (14, .unavailable, "vault_unavailable"),
       (7, .unavailable, "vault_unavailable"),
-      (1, .invalidInput, "vault_invalid_input"),
+      (1, .rustStatus(1), "vault_native_status"),
       (4, .busy, "vault_busy"),
-      (8, .signingFailed, "vault_signing_failed"),
+      (8, .rustStatus(8), "vault_native_status"),
       (10, .native, "vault_native"),
     ]
     for (status, failure, code) in cases {
@@ -7943,7 +7946,7 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(0), 0)
-    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .pqTransparentSigningDisabled))
+    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .rustStatus(32)))
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(1), 0)
     XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .unavailable))
     XCTAssertEqual(sessions.viewingInvalidations, 0)
@@ -7952,7 +7955,7 @@ final class VaultTests: XCTestCase {
     switchNetwork(.testnet)
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(0), 0)
-    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .pqTransparentSigningDisabled))
+    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .rustStatus(32)))
     let shieldedBytes = try XCTUnwrap(export(coordinator))
     let shielded = try XCTUnwrap(JSONSerialization.jsonObject(with: shieldedBytes) as? [String: Any])
     XCTAssertEqual(vault_pq_transparent_signing_policy_set(1), 0)
