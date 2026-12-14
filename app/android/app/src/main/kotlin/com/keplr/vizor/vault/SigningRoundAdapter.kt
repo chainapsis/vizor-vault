@@ -1024,7 +1024,10 @@ internal class AndroidSigningRoundAdapter(
             return
         }
         stage.cancelWaiters.add(completion)
-        if (stage.phase == Phase.CLOSING) return
+        if (stage.phase == Phase.CLOSING) {
+            finishStageCancellation(current, stage)
+            return
+        }
         stage.phase = Phase.CLOSING
         scheduler.main { synchronized(this) {
             if (operation !== current || current.stage !== stage || current.phase == Phase.CLOSING) return@synchronized
