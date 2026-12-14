@@ -59,9 +59,16 @@ def decode_capture_packets(raw, index, prefix="accountQr"):
 def write_account_qr_captures(raw, qr_output):
     account_cbor = qr_output / "account-export.cbor"
     account_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
-    if not isinstance(account_frames, list) or len(account_frames) != 1 or \
+    if not isinstance(account_frames, list) or len(account_frames) != 2 or \
             not 1 <= account_cbor.stat().st_size <= 2048:
         raise RuntimeError("Protected account-context fixture exceeds its source bounds")
+    for index, frame in enumerate(account_frames, 1):
+        if not isinstance(frame, str) or len(frame) > 2048 or \
+                not frame.startswith(f"UR:VV-ACCOUNT/{index}-2/"):
+            raise RuntimeError("Account fixture does not match the native primary frames")
+    captures = set(re.findall(r"^INSTRUMENTATION_STATUS: accountQr([0-9]+)Part=", raw, re.MULTILINE))
+    if captures != {"1", "2"}:
+        raise RuntimeError("Missing or unexpected native account QR captures")
     for index in range(1, len(account_frames) + 1):
         (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
 
