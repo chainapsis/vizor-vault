@@ -91,6 +91,7 @@ internal class AndroidSigningRoundAdapter(
         val replacementCandidate: Boolean,
     ) {
         var phase = Phase.SCANNING
+        var ownerCurrent: () -> Boolean = { true }
         var capture: ScanCaptureRecord? = null
         var captureBinding: SelectedScanBinding? = null
         var unique = 0
@@ -393,6 +394,7 @@ internal class AndroidSigningRoundAdapter(
         if (stage.capture?.closedAndDrained == false) return completion(failure(VaultFailureCode.STORAGE))
         if (!live(current)) return completion(failure(VaultFailureCode.EXPIRED))
         endKeepAwake(id)
+        stage.ownerCurrent = ownerCurrent
         stage.phase = Phase.PREPARING
         stage.workerRunning = true
         val previousNativeId = current.nativeOperationId
@@ -888,6 +890,28 @@ internal class AndroidSigningRoundAdapter(
 
     @Synchronized fun displayId(id: String): String? = operation?.takeIf { it.id == id }?.response?.displayId
 
+    private fun retainedAbortAssociation(current: Operation, id: String, alias: String,
+        ownerCurrent: () -> Boolean): Boolean {
+        val aborted = current.abortedScan ?: return false
+        val associated = operation === current && current.id == id && current.stage == null &&
+            !current.terminating && current.phase == Phase.IDLE && current.response === aborted.response &&
+            current.capture === aborted.capture && runCatching { aborted.ownerCurrent() }.getOrDefault(false)
+        if (!associated) current.abortedScan = null
+        if (!associated || aborted.id != id || aborted.alias != alias) return false
+        val callerCurrent = runCatching(ownerCurrent).getOrDefault(false)
+        if (!callerCurrent) current.abortedScan = null
+        return callerCurrent
+    }
+
+    /** A successful native receipt may wait for capture cleanup before channel delivery. */
+    @Synchronized fun reconcileScanCancellation(id: String, alias: String, outcome: SigningScanCancelOutcome,
+        ownerCurrent: () -> Boolean): Result<SigningScanCancelOutcome> {
+        if (fault) return failure(VaultFailureCode.STORAGE)
+        val current = operation?.takeIf { it.id == id }
+        val retained = outcome.retained && current != null && retainedAbortAssociation(current, id, alias, ownerCurrent)
+        return Result.success(outcome.copy(retained = retained))
+    }
+
     @Synchronized fun cancelScan(id: String, alias: String,
         ownerCurrent: () -> Boolean = { true }, completion: (Result<SigningScanCancelOutcome>) -> Unit) {
         if (fault) { completion(failure(VaultFailureCode.STORAGE)); return }
@@ -904,17 +928,11 @@ internal class AndroidSigningRoundAdapter(
             ?: return completion(Result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false)))
         val stage = current.stage?.takeIf { it.alias == alias }
         if (stage == null) {
-            val aborted = current.abortedScan
-            val associated = aborted != null &&
-                current.stage == null && !current.terminating && current.phase == Phase.IDLE &&
-                current.response === aborted.response && current.capture === aborted.capture &&
-                runCatching { aborted.ownerCurrent() }.getOrDefault(false)
-            if (!associated) current.abortedScan = null
-            val retained = associated && aborted!!.id == id && aborted.alias == alias &&
-                runCatching(ownerCurrent).getOrDefault(false)
+            val retained = retainedAbortAssociation(current, id, alias, ownerCurrent)
             completion(Result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, retained)))
             return
         }
+        stage.ownerCurrent = ownerCurrent
         cancelStage(current, stage) {
             // Let deferred preparation and terminal callbacks settle before a
             // successful retention reply can escape to the channel join.
@@ -929,9 +947,8 @@ internal class AndroidSigningRoundAdapter(
                         terminate(current.id) { completion(failure(VaultFailureCode.STORAGE)) }
                         return
                     }
-                    current.abortedScan = if (retained)
-                        AbortedScan(id, alias, checkNotNull(response), current.capture, ownerCurrent) else null
-                    completion(Result.success(SigningScanCancelOutcome(SigningScanCancelStatus.REVOKED, retained)))
+                    val exactRetained = retained && retainedAbortAssociation(current, id, alias, ownerCurrent)
+                    completion(Result.success(SigningScanCancelOutcome(SigningScanCancelStatus.REVOKED, exactRetained)))
                 }
                 if (operation === current && current.terminating) current.cleanup.add { complete() }
                 else complete()
@@ -1116,6 +1133,11 @@ internal class AndroidSigningRoundAdapter(
         val terminalCallbacks = stage.terminalWaiters.toList()
         stage.terminalWaiters.clear()
         stage.erase(); current.stage = null; current.phase = Phase.IDLE
+        // Every settled precommit abort has the same bounded association, even
+        // when camera release or a refused preparation initiated its cleanup.
+        current.abortedScan = current.response?.let {
+            AbortedScan(current.id, stage.alias, it, current.capture, stage.ownerCurrent)
+        }
         if (current.response == null) {
             erase(current); operation = null
         }

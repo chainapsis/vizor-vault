@@ -120,7 +120,26 @@ class MainActivityUnifiedClosureTest {
             assertNull(hidden.error); assertTrue(record.presentationReleased)
         }
 
-        fun replacementCapture(): String {
+        fun currentRecord(): ScanCaptureRecord = MainActivity::class.java.getDeclaredField("currentCapture")
+            .apply { isAccessible = true }.get(activity) as ScanCaptureRecord
+
+        fun completeCapture() {
+            val current = currentRecord()
+            current.observeConcealed(current.source); current.observeEndpointRetired(current.source)
+            current.observeUnbound(current.source); current.observeCameraClosed(current.source)
+        }
+
+        fun acknowledgeDirectHidden(alias: String) {
+            if (!currentRecord().presentationReleased) {
+                val method = MainActivity::class.java.getDeclaredMethod("retireDirectCapture", String::class.java, String::class.java)
+                    .apply { isAccessible = true }
+                assertEquals(true, method.invoke(activity, id, alias))
+            }
+            assertTrue(currentRecord().presentationReleased)
+            assertFalse(cameras.hasOwner)
+        }
+
+        fun replacementCapture(closeCapture: Boolean = true): String {
             val native = checkNotNull(sdk)
             val adapter = checkNotNull(rounds)
             native.beginState = 4; native.outcome = 3; native.nativeId = "99".repeat(32)
@@ -140,10 +159,100 @@ class MainActivityUnifiedClosureTest {
             field("currentCapture", next)
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
             next.close {}
-            next.observeConcealed(next.source); next.observeEndpointRetired(next.source)
-            next.observeUnbound(next.source); next.observeCameraClosed(next.source)
-            assertTrue(adapter.cameraStopped(alias))
+            if (closeCapture) {
+                completeCapture()
+                assertTrue(adapter.cameraStopped(alias))
+            }
             return alias
+        }
+    }
+
+    @Test fun joinedCancelCannotAdvertiseRetainedOwnerAfterTerminalDrain() {
+        for (cameraFirst in listOf(false, true)) {
+            val f = Fixture(withSdk = true); f.signedPredecessor()
+            val alias = f.replacementCapture(closeCapture = false)
+            if (cameraFirst) { assertTrue(f.rounds!!.cancelCamera(alias)); f.scheduler.drain() }
+            val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
+            val cancelled = f.call("handleRoundCall", "cancelSigningScan", args)
+            f.scheduler.drain()
+            assertNull(cancelled.value); assertNull(cancelled.error)
+            assertTrue("Native abort retains the original response while capture close waits", f.rounds!!.hasOwner)
+            val terminal = f.call("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
+            f.scheduler.drain()
+            assertFalse(f.rounds!!.hasOwner)
+            assertNull(cancelled.value); assertNull(terminal.value)
+            f.completeCapture(); f.scheduler.drain()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertNull(cancelled.error); assertNull(terminal.error)
+            assertEquals(mapOf("version" to 1, "id" to f.id, "status" to if (cameraFirst) "absent" else "revoked", "retained" to false), cancelled.value)
+            // Direct close has no selected ACK and still holds its presentation
+            // and root. Retention correctness is independent of that later barrier.
+            assertFalse(f.currentRecord().presentationReleased); assertTrue(f.cameras.hasOwner)
+            assertNotNull(f.scopeId()); assertNull(f.gate.observationTicket())
+            f.acknowledgeDirectHidden(alias)
+            assertNull(f.scopeId()); assertNotNull(f.gate.observationTicket())
+            assertEquals(1, f.sdk!!.commits); assertEquals(1, f.sdk!!.approvals)
+        }
+    }
+
+    private fun assertSettledAbortAssociation(f: Fixture, alias: String) {
+        val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
+        fun cancel(arguments: Map<String, Any?>) = f.call("handleRoundCall", "cancelSigningScan", arguments).also {
+            f.scheduler.drain(); assertNull(it.error)
+        }
+        assertEquals(mapOf("version" to 1, "id" to f.id, "status" to "absent", "retained" to true), cancel(args).value)
+        f.acknowledgeDirectHidden(alias)
+        assertEquals(mapOf("version" to 1, "id" to f.id, "status" to "absent", "retained" to false),
+            cancel(args + ("handle" to "fe".repeat(32))).value)
+        assertEquals(mapOf("version" to 1, "id" to f.id, "status" to "absent", "retained" to true), cancel(args).value)
+        // Restore the fake's producer metadata, not native ownership, for exact replay inspection.
+        f.sdk!!.nativeId = "11".repeat(32)
+        assertTrue(f.rounds!!.redisplay(f.id).isSuccess)
+        val fresh = f.rounds!!.start(f.id).getOrThrow().handle
+        assertEquals(mapOf("version" to 1, "id" to f.id, "status" to "absent", "retained" to false), cancel(args).value)
+        assertTrue(f.rounds!!.allowsCamera(fresh))
+        assertEquals(1, f.sdk!!.commits); assertEquals(1, f.sdk!!.approvals)
+        f.rounds!!.cancelScan(f.id, fresh) {}; f.scheduler.drain()
+        f.call("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
+        f.scheduler.drain()
+        assertFalse(f.rounds!!.hasOwner)
+    }
+
+    @Test fun cameraFirstSettledAbortKeepsExactAssociationUntilFreshIntake() {
+        val f = Fixture(withSdk = true); f.signedPredecessor()
+        val alias = f.replacementCapture()
+        assertTrue(f.rounds!!.cancelCamera(alias))
+        f.scheduler.drain()
+        assertFalse(f.currentRecord().presentationReleased); assertTrue(f.cameras.hasOwner)
+        assertSettledAbortAssociation(f, alias)
+    }
+
+    @Test fun preparationRefusalFirstSettledAbortKeepsExactAssociationUntilFreshIntake() {
+        val f = Fixture(withSdk = true); f.signedPredecessor()
+        val alias = f.replacementCapture()
+        f.sdk!!.hiddenStatus = 8
+        val refused = f.call("handleRoundCall", "acknowledgeSigningScanHidden", mapOf("version" to 1, "id" to f.id, "handle" to alias))
+        f.scheduler.drain()
+        assertNotNull(refused.error)
+        assertTrue(f.rounds!!.owns(f.id))
+        // The real prepare-hidden handler has already crossed the DIRECT barrier.
+        assertTrue(f.currentRecord().presentationReleased); assertFalse(f.cameras.hasOwner)
+        assertSettledAbortAssociation(f, alias)
+    }
+
+    @Test fun joinedCancellationNeverTurnsNativeOrCaptureFailureIntoSuccess() {
+        for (nativeFailure in listOf(false, true)) {
+            val f = Fixture(withSdk = true); f.signedPredecessor()
+            val alias = f.replacementCapture(closeCapture = false)
+            if (nativeFailure) f.sdk!!.cancellationStatus = 9
+            val cancelled = f.call("handleRoundCall", "cancelSigningScan", mapOf("version" to 1, "id" to f.id, "handle" to alias))
+            f.scheduler.drain()
+            assertNull(cancelled.value)
+            if (nativeFailure) f.completeCapture() else f.currentRecord().failCleanup()
+            f.scheduler.drain(); f.scheduler.advance(20)
+            assertNull(cancelled.value)
+            assertEquals("vault_storage", cancelled.error)
+            assertEquals(1, f.sdk!!.commits); assertEquals(1, f.sdk!!.approvals)
         }
     }
 
@@ -270,7 +379,7 @@ class MainActivityUnifiedClosureTest {
             val reply = Reply()
             assertEquals(true, method.invoke(activity, MethodCall("cancelSigningScan", args), reply))
             assertNull(reply.error)
-            assertEquals(args + ("status" to "absent"), reply.value)
+            assertEquals(args + ("status" to "absent") + ("retained" to false), reply.value)
         }
         for (invalid in listOf(args + ("version" to 2), args + ("extra" to true),
                                args + ("handle" to "cd".repeat(32)), args - "id")) {

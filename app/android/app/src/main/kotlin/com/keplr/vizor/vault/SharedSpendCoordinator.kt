@@ -115,6 +115,12 @@ internal class AndroidSharedSpendCoordinator(
         ownerCurrent: () -> Boolean = { true },
         completion: (Result<SigningScanCancelOutcome>) -> Unit,
     ) = rounds.cancelCapturedScan(id, handle, capture, ownerCurrent, completion)
+    fun reconcileRoundScanCancellation(
+        id: String,
+        handle: String,
+        outcome: SigningScanCancelOutcome,
+        ownerCurrent: () -> Boolean,
+    ) = rounds.reconcileScanCancellation(id, handle, outcome, ownerCurrent)
     fun cancelRoundReview(
         id: String,
         reviewId: String,

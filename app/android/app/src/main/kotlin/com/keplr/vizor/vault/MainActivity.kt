@@ -1290,9 +1290,16 @@ open class MainActivity : FlutterActivity() {
                                 if (record != null) sharedSpends.cancelCapturedRoundScan(id, handle, record, ownerCurrent, done)
                                 else sharedSpends.cancelRoundScan(id, handle, ownerCurrent, done)
                             }) { outcome ->
-                                // Release the exact use before finishScope waits for its root drain.
-                                use?.close()
-                                outcome.fold({ cancelled ->
+                                // Revalidate after BOTH cleanup halves settle, while the
+                                // exact storage use still fences this delivery. Failures
+                                // remain failures; only successful retention is reconciled.
+                                val reconciled = try {
+                                    outcome.fold({ cancelled ->
+                                        if (capture?.hasCleanupFault == true) Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+                                        else sharedSpends.reconcileRoundScanCancellation(id, handle, cancelled, ownerCurrent)
+                                    }, { Result.failure(it) })
+                                } finally { use?.close() }
+                                reconciled.fold({ cancelled ->
                                     val deliver = { result.success(cancelled.wire(id)) }
                                     if (sharedSpends.hasOwner) deliver() else finishClosed(deliver)
                                 }, ::failed)
