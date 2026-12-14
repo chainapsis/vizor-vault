@@ -248,7 +248,7 @@ void main() {
       settingsPosition.jumpTo(settingsPosition.minScrollExtent);
       await tester.pumpAndSettle();
       await tap(VaultSemanticIds.settingsConnectWallet);
-      expect(find.text('Show QR with Quantum storage'), findsOneWidget);
+      expect(find.text('Show QR'), findsOneWidget);
       await tap(VaultSemanticIds.actionBack);
       expect(vaultControl(VaultSemanticIds.screenSettings), findsOneWidget);
       await tap(VaultSemanticIds.settingsName);

@@ -4618,12 +4618,18 @@ class RecoveryInstrumentation : Instrumentation() {
         )
     }
 
+    private fun showShieldedAccountQr() {
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
+        await { flutterNode(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)?.isChecked == true }
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+    }
+
     private fun startAccountDisclosure(activity: E2EMainActivity) {
         mainNow {
             activity.pairingContextExport?.fill(0)
             activity.pairingContextExport = null
         }
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
+        showShieldedAccountQr()
     }
 
     private fun authorizeAccountDisclosure(activity: E2EMainActivity) {
@@ -5194,7 +5200,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
+        showShieldedAccountQr()
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
@@ -5233,7 +5239,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
+        showShieldedAccountQr()
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
@@ -5316,7 +5322,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
+        showShieldedAccountQr()
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val root = "native-immediate-producer/$case"
@@ -8695,7 +8701,8 @@ class RecoveryInstrumentation : Instrumentation() {
             lines.map { it.substringBefore(", ") }
         }
         val expected = when (id) {
-            FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex("^Shielded only$")
+            FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex.fromLiteral("Shielded only. You can add Quantum-Safe keys later.")
+            FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex.fromLiteral("Show QR")
             FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view secret passphrase$")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(
