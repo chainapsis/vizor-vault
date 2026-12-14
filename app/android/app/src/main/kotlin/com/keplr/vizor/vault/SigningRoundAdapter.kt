@@ -39,7 +39,7 @@ internal object DirectSigningRoundNative : SigningRoundNative {
 }
 
 /** This numeric group controls refusal rollback and the post-admission event. */
-internal val vaultRequestRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33)
+internal val vaultRequestRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33)
 
 /** Local failures still select their existing post-admission delivery path. */
 private val localRequestRefusals = setOf(
@@ -51,7 +51,7 @@ private val localRequestRefusals = setOf(
     VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
     VaultFailureCode.ORCHARD_INFLOW, VaultFailureCode.SAPLING_NEW_FUNDS,
     VaultFailureCode.MIXED_PURPOSE, VaultFailureCode.EXPIRY_OUT_OF_RANGE,
-    VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED, VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
+    VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
 )
 
 internal class AndroidSigningRoundAdapter(

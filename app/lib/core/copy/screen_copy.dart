@@ -26,12 +26,16 @@ abstract final class ScreenCopy {
   static const quantumStoragePublic =
       'Quantum storage payments are public on chain.';
   static const showQrWithQuantumStorage = 'Show QR with Quantum storage';
-  static const shieldedOnlyInstead = 'Shielded only instead';
+  static const shieldedOnly = 'Shielded only';
+  static const chooseAccountQr =
+      'Choose a QR below, then confirm on this phone.';
+  static const quantumAccountContents =
+      'Includes your account name and Quantum-Safe keys.';
+  static const shieldedAccountContents = 'Includes your account name.';
   static const carriesShielded = 'Shielded';
   static const carriesQuantumStorage = 'Quantum storage';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
-  static const pqTransparentSigningSetting = 'Quantum-Safe signing';
   static const quantumStorage = 'Quantum storage';
   static const moveToQuantumStorage = 'Move to Quantum storage';
   static const withdrawFromQuantumStorage = 'Withdraw from Quantum storage';
@@ -630,9 +634,6 @@ abstract final class ScreenCopy {
   static const oneTimeOffRefusal = 'One-time addresses are off';
   static const oneTimeOffRefusalDetail =
       'Turn them on in Settings › Experimental, then scan again.';
-  static const pqTransparentOffRefusal = 'Experimental signing is off';
-  static const pqTransparentOffRefusalDetail =
-      'Turn on Quantum-Safe signing in Settings › Experimental, then scan again.';
   static String wrongNetworkRefusal({
     required String requestNetwork,
     required String walletName,

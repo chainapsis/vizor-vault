@@ -335,7 +335,7 @@ class _CarriesPools extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     Widget pill(Widget icon, String label) => Container(
-      height: 32,
+      constraints: const BoxConstraints(minHeight: 32),
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
         color: c.surface,
@@ -346,11 +346,13 @@ class _CarriesPools extends StatelessWidget {
         children: [
           icon,
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: context.type.footnote.copyWith(
-              color: c.ink,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              style: context.type.footnote.copyWith(
+                color: c.ink,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],

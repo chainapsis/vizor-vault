@@ -40,6 +40,10 @@ pub enum VaultPqError {
 }
 
 impl VaultProcessViewingIdentity {
+    pub(super) fn pq_receive_address_from_seed(&self, seed: &[u8]) -> Result<String, PqError> {
+        vault_pq::receive_address(seed, &self.pq_account())
+    }
+
     /// Prepares the immutable request without secret material or signing authority.
     pub fn prepare_pq_transparent(
         &self,

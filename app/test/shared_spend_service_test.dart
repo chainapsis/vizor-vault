@@ -698,7 +698,6 @@ void main() {
       'external_sapling_recipient',
       'sapling_new_funds',
       'expiry_out_of_range',
-      'pq_transparent_signing_disabled',
     ]) {
       final refusal = SharedSpendEvent.fromNative(
         _event('error', {'code': code}),
@@ -878,11 +877,6 @@ void main() {
           'vault_one_time_address_verification_disabled',
           'one_time_address_verification_disabled',
         ),
-        ('pq_transparent_signing_disabled', 'pq_transparent_signing_disabled'),
-        (
-          'vault_pq_transparent_signing_disabled',
-          'pq_transparent_signing_disabled',
-        ),
         ('vault_pq_transparent_not_owned', 'pq_transparent_not_owned'),
         ('unsupported_request', 'unsupported_request'),
         ('unsupported_version', 'unsupported_version'),
@@ -919,8 +913,7 @@ void main() {
             _failure(expected),
           );
         }
-        if (expected == 'one_time_address_verification_disabled' ||
-            expected == 'pq_transparent_signing_disabled') {
+        if (expected == 'one_time_address_verification_disabled') {
           await expectLater(
             service.acknowledgeRoundScanHidden(_id, _handle),
             _failure(expected),

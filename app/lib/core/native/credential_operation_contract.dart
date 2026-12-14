@@ -16,7 +16,6 @@ enum CredentialFlow {
   signing,
   phrase,
   account,
-  quantumSafeAddress,
   removal,
   biometricRemoval,
   signingPolicy,

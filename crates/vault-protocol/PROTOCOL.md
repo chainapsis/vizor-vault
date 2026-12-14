@@ -12,7 +12,7 @@ starting and ending with a letter or digit. The current UR types are:
   [post-quantum transparent messages](#vv-pq-request-and-vv-pq-response)
 
 The families above are the SDK codecs. The Vault accepts `vv-round-request` for
-signing intake, and `vv-pq-request` while its setting is on. The retired flat
+signing intake, and `vv-pq-request` on Testnet without a signing setting. The retired flat
 `vv-sign-*` and `vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
@@ -156,9 +156,12 @@ or index a key belongs to. Signing independently derives each claimed key.
 The keys are information, outside the account ID and account equality: an
 account QR with them and the same one without import as the same account. An
 account QR without key 23 keeps its exact bytes. The Vault sends key 23 only on
-Testnet, with the Quantum-Safe
-[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
-on, when the user chooses it, and then sends keys 0 and 1.
+Testnet when the user chooses Quantum storage, and then sends keys 0 and 1
+under fresh purpose-6 authorization. The plain choice remains available on
+Testnet and Mainnet with verification-only account authorization (kind 8).
+The separate key-0 receive address is prepared during Testnet viewing
+installation and disclosed by viewing export kind 3 without a seed read or
+fresh authentication; no account keys are cached for either export.
 
 A wallet must give out only key 0's Quantum-Safe receive address. It watches
 one key beyond the last paid index, so the two exported keys cover payments
@@ -360,8 +363,8 @@ unreviewed extra operation.
 
 ### `vv-pq-request` and `vv-pq-response`
 
-One experimental post-quantum transparent transaction, behind its own
-[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+One experimental post-quantum transparent transaction, currently limited to
+[Testnet](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
 A *payment* spends 1 to 3 post-quantum coins, and may shield value to the account
 itself.
 A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the
@@ -621,10 +624,8 @@ rounds of the same request. Other existing local refusals remain `InvalidInput`,
 Rust reserves status `19` as `UnsupportedSapling`. Both platforms map it to
 the unsupported-address error, which Flutter handles as `unsupported_address`.
 These statuses are local only.
-`PqTransparentSigningDisabled` (`32`) is
-the refusal of a post-quantum request while its
-[setting](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing)
-is off. `PqTransparentNotOwned` (`33`) is the refusal at signing when the seed
+Status 32 is retired and rejected as unknown; other statuses keep their values.
+`PqTransparentNotOwned` (`33`) is the refusal at signing when the seed
 does not own a claimed post-quantum key.
 
 Account and request admission supports account index 0 only. Shielded and

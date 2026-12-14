@@ -34,7 +34,6 @@ enum VaultNativeStatus {
   saplingNewFunds(29, 'sapling_new_funds'),
   mixedPurpose(30, 'mixed_purpose'),
   expiryOutOfRange(31, 'expiry_out_of_range'),
-  pqTransparentSigningDisabled(32, 'pq_transparent_signing_disabled'),
   pqTransparentNotOwned(33, 'pq_transparent_not_owned');
 
   const VaultNativeStatus(this.wireValue, this.refusalName);

@@ -12,6 +12,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/badge_note.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/review_parts.dart' show DetailsLink;
+import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
@@ -26,8 +27,7 @@ class ConnectWalletPage extends StatelessWidget {
     final disclosureInScroll =
         MediaQuery.textScalerOf(context).scale(16) > 20 ||
         MediaQuery.sizeOf(context).height < 700;
-    // With Quantum-Safe signing on Testnet, the account QR may also carry the
-    // Quantum storage keys; shielded only stays one tap away.
+    // Testnet offers Quantum storage keys beside the shielded-only account QR.
     final split = controller.accountQuantumStorageAvailable;
     final enabled =
         !controller.busy &&
@@ -45,6 +45,37 @@ class ConnectWalletPage extends StatelessWidget {
         balanceText: controller.accountMessage == null,
         text: "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
       ),
+    );
+    Widget caption(String text) => Padding(
+      padding: const EdgeInsets.only(top: VaultSpace.xxs),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: context.type.footnote.copyWith(
+          color: context.colors.inkSecondary,
+        ),
+      ),
+    );
+    final primary = VaultButton(
+      label: split ? ScreenCopy.showQrWithQuantumStorage : 'Show account QR',
+      identifier: VaultSemanticIds.accountExportApprove,
+      onPressed: enabled ? () => reveal(quantumStorage: split) : null,
+    );
+    final choices = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        primary,
+        caption(ScreenCopy.quantumAccountContents),
+        const SizedBox(height: Dock.gap),
+        DetailsLink(
+          label: ScreenCopy.shieldedOnly,
+          identifier: VaultSemanticIds.accountExportShieldedOnly,
+          onPressed: () {
+            if (enabled) unawaited(reveal(quantumStorage: false));
+          },
+        ),
+        caption(ScreenCopy.shieldedAccountContents),
+      ],
     );
     final publicNote = Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -87,10 +118,10 @@ class ConnectWalletPage extends StatelessWidget {
             'Vizor Wallet · 2nd phone',
             'Go to Import account › Connect Vizor Vault.',
           ),
-          const _ConnectStep(
+          _ConnectStep(
             2,
             'Vizor Vault · This phone',
-            'Tap Show account QR below.',
+            split ? ScreenCopy.chooseAccountQr : 'Tap Show account QR below.',
           ),
           const _ConnectStep(3, 'Vizor Wallet · 2nd phone', 'Scan the QR.'),
           if (disclosureInScroll) ...[
@@ -103,20 +134,25 @@ class ConnectWalletPage extends StatelessWidget {
           if (!disclosureInScroll) disclosure,
           if (!disclosureInScroll && notice != null) notice,
           if (split && !disclosureInScroll) publicNote,
-          VaultButton(
-            label: split
-                ? ScreenCopy.showQrWithQuantumStorage
-                : 'Show account QR',
-            identifier: VaultSemanticIds.accountExportApprove,
-            onPressed: enabled ? () => reveal(quantumStorage: split) : null,
-          ),
-          if (split)
-            DetailsLink(
-              label: ScreenCopy.shieldedOnlyInstead,
-              identifier: VaultSemanticIds.accountExportShieldedOnly,
-              onPressed: () {
-                if (enabled) unawaited(reveal(quantumStorage: false));
-              },
+          if (!split)
+            primary
+          else if (!disclosureInScroll)
+            choices
+          else
+            // Reserve space for Back and the instructions even when the
+            // two choices wrap across many lines at accessibility sizes.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight:
+                    (MediaQuery.sizeOf(context).height -
+                        MediaQuery.paddingOf(context).vertical) /
+                    3,
+              ),
+              child: ScrollAffordance(
+                expand: false,
+                builder: (scroll) =>
+                    SingleChildScrollView(controller: scroll, child: choices),
+              ),
             ),
         ],
       ),

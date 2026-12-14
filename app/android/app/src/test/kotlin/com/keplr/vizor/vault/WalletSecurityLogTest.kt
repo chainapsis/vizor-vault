@@ -288,7 +288,8 @@ class SecurityLogSourceTest {
         for (status in listOf("cancelled", "closed", "completed")) assertNull(event("launchPhraseView", status))
         assertEquals(SecurityEventKind.SETTINGS, SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
         assertNull(SecurityLogSource.event("oneTimeAddressVerificationSet", mapOf("enabled" to true), mapOf("enabled" to true), true))
-        assertEquals(SecurityEventKind.SETTINGS, SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
+        assertFalse("pqTransparentSigningSet" in SecurityLogSource.methods)
+        assertNull(SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), false))
         assertNull(SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), true))
         assertNull(SecurityLogSource.event("pqTransparentSigningSet", mapOf("enabled" to true), mapOf("enabled" to true), null))
     }

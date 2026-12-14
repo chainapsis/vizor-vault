@@ -605,25 +605,22 @@ reset and remains readable. A missing or unusable checkpoint beside occupied
 slots starts at maximum delay and a new one-hour reset cooldown, never a fresh
 budget.
 
-Signing, account-QR disclosure, recovery-phrase viewing, the Quantum-Safe
-receive address and the account QR with Quantum storage keys require a fresh
-credential for the exact selected vault. Signing, account disclosure, the
-Quantum-Safe address and the account QR with keys follow the per-vault
+Signing, account-QR disclosure, recovery-phrase viewing and the account QR with
+Quantum storage keys require a fresh credential for the exact selected vault.
+Signing and both account disclosure choices follow the per-vault
 authorization policy below; recovery-phrase viewing still requires any enrolled
 biometric check. Bind one intent—signing round completion (read purpose 3 for
 ordinary, shared, ordered, voting and PQ finishes), phrase viewing (4),
-Quantum-Safe address (5), account QR with Quantum storage keys (6) or account
-disclosure—to the existing
+account QR with Quantum storage keys (6) or verification-only account
+disclosure (kind 8)—to the existing
 immutable operation token, vault ID, slot generation, document generation,
 network, activation and viewing generation. Another vault's valid credential
 is a charged mismatch and never changes selection.
 
-For signing, phrase viewing, the Quantum-Safe address or the account QR with
-keys, after attempt settlement Rust issues a random 32-byte one-use read grant.
+For signing, phrase viewing or the account QR with keys, after attempt
+settlement Rust issues a random 32-byte one-use read grant.
 It releases secret material once for only that intent and unchanged session.
-The Quantum-Safe address read derives Testnet post-quantum key 0 and returns
-only its public address, which is neither stored nor logged. Rust also binds each of
-these two reveals to its read: the purpose-5 or purpose-6 read allows one
+Rust binds Quantum-storage account disclosure to its purpose-6 read, allowing one
 reveal call with a record whose bytes have the same SHA-256 digest as the
 record it released, for that purpose, before the
 grant's deadline and only while the wallet action the read's credential
@@ -633,7 +630,7 @@ still current when the read completes. Any later read, Lock, other vault or
 session, or rewrite of the selected vault ends it, and so does releasing or
 cancelling the read's token. Each reveal call takes its grant exactly once,
 before pointer or length checks, so argument refusal uses it up too. The call
-checks that same grant after the setting, network and selection. A copy of the record kept after its reveal, kept
+checks that same grant after the network and selection. A copy of the record kept after its reveal, kept
 across Lock, or released for another purpose, reveals nothing. The purpose-6 read
 releases the seed once to derive the selected account's Testnet post-quantum
 public keys 0 and 1
@@ -642,6 +639,10 @@ returns only the account QR of the selected viewing export that carries them,
 which is neither stored nor logged. Ordinary account-disclosure authorization
 permits only the selected viewing export and grants no protected read or
 signing authority. Lock, cancellation, expiry or selection change revokes it.
+The Quantum-Safe receive address uses the prepared viewing data described
+[below](#one-custody-record-and-derived-networks), with no fresh credential or protected read. Read
+purpose 5 has no producer or accepted raw intent; the remaining read purposes
+retain their numeric values.
 One explicit signing
 approval asks once for all members it covers. Closing the prompt before
 submission returns to the same review and original deadline without a
@@ -1026,13 +1027,36 @@ fingerprint and TEX context. Comparing only account commitment is insufficient.
 No Sapling spending or proof-generation key remains in the process viewing
 context.
 
+During each Testnet viewing installation, hidden open or uncached Testnet
+switch, Rust derives the account-0, external key-0 Quantum-Safe receive address
+from that same existing seed, before erasing the seed and material. Only its
+zeroizing address string stays beside the matching viewing identity; no PQ
+public keys, secret keys, signer, QR matrices or serialized display are cached.
+Mainnet installs ordinary viewing data with no PQ-address capability.
+The identity and address become ready atomically after token, origin, network,
+activation and generation checks; failed or cancelled derivation publishes neither.
+No keygen runs under viewing/session mutexes. A cached network return or hidden
+close rebinds its own retained pair to the new active generation.
+
+An explicit tap on the Quantum-Safe seal starts viewing export kind 3. It
+captures the selected base or hidden pair with a counted disclosure claim,
+renders outside owner locks and rechecks publication authority. It requires no
+credential, protected read, seed derivation or keygen. The existing private
+presentation owner, hidden-frame ACK and cleanup apply to the display. Lock,
+selection/deletion retirement, faults and whole-owner cleanup drop address pairs
+with their identities and reject late publication. Inactive/background admission
+revokes display immediately. A base identity retained during the existing
+auto-lock grace retains its address, but cannot disclose it while inactive;
+expiry clears both. Hidden retirement erases the hidden pair and restores the
+retained base pair only after the close drains. No address is persisted or logged.
+
 The canonical profile is Orchard + Sapling + P2PKH. Signing re-derives and
 compares the complete identity. Current policy permits verified owned Sapling
 spends, zero-value padding, and owned or external Ironwood/ordinary transparent
 destinations with exact receiver/script binding. Refuse external Sapling
 recipients, new Sapling funding and net Orchard inflow for every canonical
 payment child. Ordinary receive addresses use only Orchard. The separate
-Quantum-Safe address is available only on Testnet with its setting enabled.
+Quantum-Safe address is available only on Testnet.
 
 The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
 only its individually verified, unrecoverable zero Orchard counterparts to
@@ -1073,10 +1097,13 @@ before returning the credential result to Flutter. Ordinary reveal
 authorization cannot release a protected record, be reused for signing or
 phrase viewing, or borrow hidden-vault spending authority.
 
-On Testnet, showing the Quantum-Safe address and showing the account QR
-with Quantum storage keys each require an explicit reveal action and fresh
-authorization for their own protected read (purpose 5 and 6 respectively).
-Selecting the address type alone does not reveal it. Both account QR
+On Testnet, Connect offers both **Show QR with Quantum storage** and
+**Shielded only** for base and hidden accounts. The former requires a
+fresh purpose-6 authorization every time and adds key 23; the latter retains
+the verification-only kind-8 export without key 23. Mainnet offers the plain
+account QR only. Showing the prepared Quantum-Safe receive address requires
+an explicit tap, with no fresh authorization. Selecting the address type alone
+does not reveal it. Both account QR
 variants expose only bounded QR matrices to Dart. Keep UFVKs and raw account
 payloads out of Dart and storage. Both variants use the same revocation,
 hidden-frame ACK and cleanup barriers for private wallet data.
@@ -1175,21 +1202,13 @@ not formally released; report physical acceptance separately.
 
 ### Experimental post-quantum transparent signing
 
-Post-quantum transparent (shown to users as Quantum-Safe) signing is a separate
-explicit Settings opt-in and defaults OFF. Its preference, persistence and
-native publication follow the
-[one-time address verification](#experimental-one-time-address-verification)
-contract, with its own file, pending marker and native policy. Changing either
-setting never changes the other. Only a
-[post-quantum payment or move-in](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response),
-the Quantum-Safe address on My address or the account QR with Quantum storage
-keys uses this setting, and a fault reading it never refuses an ordinary request.
-With the setting off, the first scanned frame is refused with
-`PqTransparentSigningDisabled` (`32`). Rust and both platforms refuse to change
-the setting while a signing request or round is live, so it cannot change
-mid-request. The request still captures the native claim before review and
-rechecks it at approval, before the seed is used and before returning a
-response; these checks refuse with `32` only as defence in depth.
+Post-quantum transparent (shown to users as Quantum-Safe) signing has no global
+setting, persisted preference or setting-log event. Supported Testnet requests
+use the ordinary credential, approval, ownership and consensus checks.
+Status 32 and its setting-unavailable channel code are retired; unknown raw
+status 32 is rejected, without renumbering any remaining status.
+The separate [one-time address verification](#experimental-one-time-address-verification)
+setting, persistence, publication and shared policy checks remain unchanged.
 
 All PQ/Bonsai flows remain limited to Testnet by the Vault's own checks, not
 upstream's: Rust refuses Mainnet at scan, at review and when the seed is used.
@@ -1221,7 +1240,7 @@ The keys let the wallet construct and watch addresses for those two keys;
 the UFVK still discloses the account's viewing authority. A hidden account uses
 its native session's extra word for both the account export and these public
 keys; the extra word itself is not included in the QR
-([account producer](../crates/vault-mobile/src/pq_transparent_api.rs#L280)).
+([account producer](../crates/vault-mobile/src/pq_transparent_api.rs)).
 
 The Vault shows this QR only when the user chooses it on Connect Vizor Wallet,
 which says that Quantum storage payments are public on chain. The account QR
@@ -1421,8 +1440,9 @@ Opening performs one protected read under the passphrase-context token without
 a vault credential or OS prompt, discards the base seed and caches no spending
 key. Each signing uses its own fresh selected-vault authorization and protected
 read. Ordinary account disclosure uses only the hidden viewing identity.
-The two Quantum-Safe reveals use the active hidden passphrase with the
-authorized read for that purpose. Persist no verifier,
+Hidden open prepares only its matching Quantum-Safe receive address; it grants
+no account disclosure. A Quantum-storage account reveal uses the active hidden
+passphrase with its fresh purpose-6 authorized read. Persist no verifier,
 registry, passphrase, derived key or last-selected marker. Actual background
 begins retirement of the hidden session immediately; the base session and its
 selected slot key follow the configured auto-lock grace. Lock begins retirement
@@ -1560,7 +1580,7 @@ at most 20 rows, newest first. A row is a fixed kind, the device's local
 calendar day (days since 1970-01-01) and a count from 1 to 255. Kinds are vault
 created, vault restored, signed request, network detected, online warning
 ignored, security settings changed (unlock method, biometrics, signing policy,
-auto-lock, one-time address signing or Quantum-Safe signing), recovery phrase
+auto-lock or one-time address signing), recovery phrase
 viewed, and wrong PIN or password entered. Name and picture changes do not
 count as security settings changes. No time of day, amounts, addresses,
 request/review IDs, payloads, vault names, output counts, network interface

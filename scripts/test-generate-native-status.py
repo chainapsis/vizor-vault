@@ -34,13 +34,13 @@ class NativeStatusContract(unittest.TestCase):
     def test_status_numbers_are_explicit_and_holes_are_not_filled(self):
         rows = generator.statuses(SOURCE)
         values = {value for _, value, _ in rows}
-        self.assertEqual(len(rows), 31)
-        self.assertEqual(set(range(34)) - values, {12, 17, 18})
+        self.assertEqual(len(rows), 30)
+        self.assertEqual(set(range(34)) - values, {12, 17, 18, 32})
         self.assertIn(('UnsupportedSapling', 19, 'unsupported_address'), rows)
 
     def test_duplicate_number_is_rejected(self):
         with self.assertRaises(ValueError):
-            generator.render(SOURCE.replace('PqTransparentNotOwned = 33,', 'PqTransparentNotOwned = 32,'))
+            generator.render(SOURCE.replace('PqTransparentNotOwned = 33,', 'PqTransparentNotOwned = 31,'))
 
     def test_implicit_discriminant_is_rejected(self):
         with self.assertRaises(ValueError):

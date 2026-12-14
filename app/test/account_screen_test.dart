@@ -111,6 +111,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text(AppCopy.message(AppMessage.accountRevealActive)),
       120,
+      scrollable: find.byType(Scrollable).first,
     );
     await tester.pump();
 
@@ -310,6 +311,7 @@ void main() {
           await tester.scrollUntilVisible(
             find.textContaining("Vizor Wallet will see this vault's balance"),
             150,
+            scrollable: find.byType(Scrollable).first,
           );
           await tester.pump();
           expect(
@@ -320,7 +322,11 @@ void main() {
           );
           expect(find.text('Unified full viewing key'), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionBack), findsOneWidget);
-          final reveal = vaultControl(VaultSemanticIds.accountExportApprove);
+          final reveal = vaultControl(
+            VaultSemanticIds.accountExportShieldedOnly,
+          );
+          await tester.ensureVisible(reveal);
+          await tester.pumpAndSettle();
           expect(reveal.hitTestable(), findsOneWidget);
           expect(account.reveals, isEmpty);
           final before = tester.getRect(reveal);

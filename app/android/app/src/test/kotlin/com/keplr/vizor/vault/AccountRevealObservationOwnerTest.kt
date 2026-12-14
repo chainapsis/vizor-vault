@@ -8,6 +8,9 @@ class AccountRevealObservationOwnerTest {
     private val id = "a".repeat(64)
     private fun value(bytes: ByteArray) = mapOf("version" to 1, "id" to id, "display" to bytes)
 
+    private fun consumePreparedAddress(packet: ByteArray): ByteArray =
+        AccountReveal.validateOwnedDisplay(consumeNativeProductPacket(packet, 96 * 1024), "pqReceiveAddress")
+
     @Test fun largeOriginalDisplayTransfersOnceWithoutNewAuthentication() {
         val engine = Any()
         val owner = AccountRevealObservationOwner(id, engine, { true })
@@ -25,21 +28,19 @@ class AccountRevealObservationOwnerTest {
         transferred.fill(0)
     }
 
-    @Test fun quantumSafeAddressStatusesKeepTheSigningRefusalsAndEraseEveryPacket() {
+    @Test fun preparedAddressExportStatusesAndBoundsEraseEveryPacket() {
         val cases = mapOf(
             1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
             4 to VaultFailureCode.BUSY, 7 to VaultFailureCode.UNAVAILABLE, 8 to VaultFailureCode.SIGNING_FAILED,
             9 to VaultFailureCode.STORAGE, 10 to VaultFailureCode.NATIVE, 11 to VaultFailureCode.NETWORK_MISMATCH,
             14 to VaultFailureCode.UNAVAILABLE, 15 to VaultFailureCode.UNAVAILABLE,
-            32 to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
+            32 to VaultFailureCode.NATIVE,
         )
         for ((status, code) in cases) {
             val packet = ByteBuffer.allocate(4).putInt(status).array()
-            assertEquals(code, assertThrows(VaultFailure::class.java) { AccountReveal.consumePqReceiveAddress(packet) }.code)
+            assertEquals(code, assertThrows(VaultFailure::class.java) { consumePreparedAddress(packet) }.code)
             assertTrue(packet.all { it == 0.toByte() })
         }
-        assertEquals("pq_transparent_signing_disabled",
-            androidVaultChannelCode(VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED))
         assertEquals("vault_network_mismatch", androidVaultChannelCode(VaultFailureCode.NETWORK_MISMATCH))
         assertEquals("vault_binding_mismatch", androidVaultChannelCode(VaultFailureCode.BINDING_MISMATCH))
         // A refusal carries no body; success needs one of this exact kind.
@@ -47,12 +48,12 @@ class AccountRevealObservationOwnerTest {
         for (packet in listOf(ByteBuffer.allocate(5).putInt(32).array(), ByteArray(4), ByteArray(3),
             ByteBuffer.allocate(4 + other.size).putInt(0).put(other).array())) {
             assertEquals(VaultFailureCode.NATIVE,
-                assertThrows(VaultFailure::class.java) { AccountReveal.consumePqReceiveAddress(packet) }.code)
+                assertThrows(VaultFailure::class.java) { consumePreparedAddress(packet) }.code)
             assertTrue(packet.all { it == 0.toByte() })
         }
         val display = syntheticPqAddressDisplay()
         val packet = ByteBuffer.allocate(4 + display.size).putInt(0).put(display).array()
-        assertArrayEquals(display, AccountReveal.consumePqReceiveAddress(packet))
+        assertArrayEquals(display, consumePreparedAddress(packet))
         assertTrue(packet.all { it == 0.toByte() })
     }
 
@@ -62,7 +63,7 @@ class AccountRevealObservationOwnerTest {
             4 to VaultFailureCode.BUSY, 7 to VaultFailureCode.UNAVAILABLE, 8 to VaultFailureCode.SIGNING_FAILED,
             9 to VaultFailureCode.STORAGE, 10 to VaultFailureCode.NATIVE, 11 to VaultFailureCode.NETWORK_MISMATCH,
             14 to VaultFailureCode.UNAVAILABLE, 15 to VaultFailureCode.UNAVAILABLE,
-            32 to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
+            32 to VaultFailureCode.NATIVE,
         )
         for ((status, code) in cases) {
             val packet = ByteBuffer.allocate(4).putInt(status).array()
@@ -79,7 +80,7 @@ class AccountRevealObservationOwnerTest {
         // Nor is it ever taken as the Quantum-Safe address.
         val accountPacket = ByteBuffer.allocate(4).putInt(0).array() + syntheticPqAccountQrDisplay()
         assertEquals(VaultFailureCode.NATIVE,
-            assertThrows(VaultFailure::class.java) { AccountReveal.consumePqReceiveAddress(accountPacket) }.code)
+            assertThrows(VaultFailure::class.java) { consumePreparedAddress(accountPacket) }.code)
         val display = syntheticPqAccountQrDisplay()
         val packet = ByteBuffer.allocate(4 + display.size).putInt(0).put(display).array()
         assertArrayEquals(display, AccountReveal.consumePqAccountQr(packet))
@@ -90,7 +91,7 @@ class AccountRevealObservationOwnerTest {
         val account = """{"ok":true,"kind":"account","quantumStorage":true,"frames":[]}"""
         val address = """{"ok":true,"kind":"pqReceiveAddress","address":"synthetic"}"""
         for ((json, consume) in listOf(account to AccountReveal::consumePqAccountQr,
-            address to AccountReveal::consumePqReceiveAddress)) {
+            address to ::consumePreparedAddress)) {
             fun display(size: Int) = (json.dropLast(1).padEnd(size - 1) + "}").encodeToByteArray()
             val oversized = ByteArray(4) + display(96 * 1024 + 1)
             assertEquals(VaultFailureCode.NATIVE, assertThrows(VaultFailure::class.java) {
