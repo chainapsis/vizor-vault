@@ -31,6 +31,7 @@ use vault_protocol::signing_round::SigningRoundResponse;
 
 mod carrier;
 mod intake;
+mod prepared;
 mod response;
 mod retirement;
 mod signing;
@@ -45,6 +46,9 @@ pub use intake::{
     acknowledge_hidden, camera_stopped, cancel_intake, scan_begin, scan_frame, scan_status,
 };
 pub(super) use intake::{adopt_unified_supported_locked, replay_unified_first_fragment};
+pub use prepared::{
+    abort_prepared, commit_prepared, prepare_hidden, prepared_review, prepared_state,
+};
 pub use response::{
     conceal_request, mark_delivery_lost, redisplay, response_frame, terminal_cancel,
 };
@@ -94,6 +98,27 @@ static DELIVERY_LOSS_RETIREMENT_DROP_PAUSE: OnceLock<(
 #[cfg(test)]
 static PUBLICATION_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
+
+#[cfg(test)]
+static INTAKE_CLEANUP_SELECTION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    static DEFERRED_PREPARATION_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn take_deferred_preparation_fault(expected: u8) -> bool {
+    DEFERRED_PREPARATION_FAULT.with(|fault| {
+        if fault.get() == expected {
+            fault.set(0);
+            true
+        } else {
+            false
+        }
+    })
+}
 
 #[cfg(test)]
 static FINISH_AUTHORIZATION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
@@ -902,6 +927,69 @@ struct RoundPreparing {
     generation: u64,
     intake_scan: Option<VaultNativeToken>,
     intake_progress: RoundScanProgress,
+    // The same preparing owner retains the immutable projection until native
+    // decode accepts it. Existing retirement/rollback paths detach this payload.
+    candidate: Option<Box<RoundPreparedCandidate>>,
+}
+
+pub struct RoundCandidateHandle(VaultNativeToken);
+impl_round_token!(RoundCandidateHandle);
+
+pub struct RoundPreparedBegin {
+    pub candidate: RoundCandidateHandle,
+    pub request_retire: RoundRequestRetireToken,
+    pub terminal_cancel: RoundTerminalCancelToken,
+    pub binding: RoundReviewBinding,
+    pub review_bytes: usize,
+    pub replacement: bool,
+}
+
+pub enum RoundPreparationOutcome {
+    Prepared(RoundPreparedBegin),
+    Replay(RoundReplayResult),
+}
+
+pub enum RoundPreparedState {
+    Prepared,
+    Committed(RoundBegin),
+    Aborted { retained: bool },
+}
+
+struct RoundPreparedCandidate {
+    token: VaultNativeToken,
+    prepared: RoundPrepared,
+    review: Arc<RoundReviewData>,
+    binding: RoundOwnerBinding,
+    classification: RoundRequestClassification,
+    identity: Arc<VaultProcessViewingIdentity>,
+    origin: viewing_api::SelectedOrigin,
+    predecessor: Option<RoundFramePredecessorAnchor>,
+}
+
+// A single transient handoff receipt, never an authorization or a journal.
+struct RoundCommitReceipt {
+    candidate: VaultNativeToken,
+    scan: VaultNativeToken,
+    review: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
+    binding: RoundOwnerBinding,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    identity: Weak<VaultProcessViewingIdentity>,
+    settled: bool,
+}
+
+struct RoundAbortReceipt {
+    candidate: VaultNativeToken,
+    scan: VaultNativeToken,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    identity: Weak<VaultProcessViewingIdentity>,
+    predecessor: Option<RoundFramePredecessorAnchor>,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
+    terminal: bool,
 }
 
 struct RoundReviewing {
@@ -1038,6 +1126,8 @@ pub(super) struct RoundRuntime {
     pub(super) accepted: Option<Box<AcceptedPrefixOwner>>,
     pub(super) closing: Option<ClosingRoundMarker>,
     work: RoundWorkLedger,
+    commit_receipt: Option<RoundCommitReceipt>,
+    abort_receipt: Option<RoundAbortReceipt>,
 }
 
 impl RoundRuntime {
@@ -1674,6 +1764,19 @@ impl ExactStageGuard {
         handle: VaultNativeToken,
         claim: RoundWorkerClaim,
     ) -> Result<Self, VaultNativeStatus> {
+        Self::new_retaining_claim(scan, handle, &mut Some(claim))
+    }
+
+    // The caller retains its counted claim through every fallible check. Only
+    // a successfully constructed guard takes custody of it.
+    fn new_retaining_claim(
+        scan: VaultNativeToken,
+        handle: VaultNativeToken,
+        claim: &mut Option<RoundWorkerClaim>,
+    ) -> Result<Self, VaultNativeStatus> {
+        if claim.is_none() {
+            return Err(VaultNativeStatus::Internal);
+        }
         let viewing = viewing_api::healthy_lock()?;
         let session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -1717,7 +1820,7 @@ impl ExactStageGuard {
             predecessor_response: Some(Arc::clone(&staging.predecessor.value.response)),
             selected_identity: Some(Arc::clone(selected_identity)),
             origin: accepted.origin,
-            claim: Some(claim),
+            claim: claim.take(),
             armed: true,
         })
     }
