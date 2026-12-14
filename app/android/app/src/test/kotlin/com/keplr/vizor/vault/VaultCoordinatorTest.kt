@@ -2782,6 +2782,33 @@ class VaultCoordinatorTest {
         assertTrue(f.addressWork.pending.isEmpty())
     }
 
+    @Test fun `transparent only UA packets preserve scope support and network checks`() {
+        val address = "tutest1synthetic".encodeToByteArray()
+        for (mask in listOf(2, 8)) {
+            for (network in listOf(1, 2)) {
+                val classification = VaultAddressClassification.parse(
+                    addressClassification(network = network, mask = mask), address.size)
+                assertEquals(mask, classification.receiverMask)
+                val wrong = network != 2
+                val packet = addressVerificationPacket(
+                    address = address, detectedNetwork = network, receiverMask = mask,
+                    verdict = if (wrong) 9 else if (mask == 2) 1 else 8,
+                    orchardState = 0, unsupportedMask = mask and 8,
+                    transparentState = if (mask == 8) 0 else if (wrong) 5 else 1,
+                    searchLimit = if (mask == 2 && !wrong) 256 else 0,
+                )
+                VaultAddressVerification.validate(packet, address, 2)
+                ByteBuffer.wrap(packet).putInt(4, if (wrong || mask == 8) 1 else 8)
+                assertThrows(VaultFailure::class.java) { VaultAddressVerification.validate(packet, address, 2) }
+            }
+        }
+        for (mask in listOf(0, 10, 11, 32)) {
+            assertThrows(VaultFailure::class.java) {
+                VaultAddressClassification.parse(addressClassification(mask = mask), address.size)
+            }
+        }
+    }
+
     @Test fun `address result carries exact Sapling ownership without unsupported fallback`() {
         val expected = "ztestsapling1synthetic".encodeToByteArray()
         for ((state, verdict) in listOf(1 to 1, 2 to 2, 3 to 4)) {

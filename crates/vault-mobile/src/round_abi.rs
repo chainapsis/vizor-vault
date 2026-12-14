@@ -8,13 +8,9 @@ use std::{
 #[cfg(test)]
 use std::cell::Cell;
 
-use vault_core::{
-    signing_round_verification::SigningRoundLimits, spend::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
-    spend::PROVISIONAL_MAX_REVIEW_ITEMS,
-};
+use vault_core::signing_round_verification::SigningRoundLimits;
 use vault_protocol::{
-    MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
-    MAX_SIGNING_ROUND_MEMBERS, MAX_UR_FRAGMENT_BYTES,
+    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS, MAX_UR_FRAGMENT_BYTES,
 };
 use zeroize::Zeroizing;
 
@@ -42,41 +38,19 @@ pub(super) mod prepared_packets;
 
 const CLOSED_ROUND_MEMBERS: usize = MAX_SIGNING_ROUND_MEMBERS;
 const CLOSED_ROUND_SIGNATURES: usize = MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES;
-const CLOSED_ROUND_REVIEW_HEADROOM_BYTES: usize = MAX_ENVELOPE_BYTES;
+// Independent resource ceilings. The store reserves the review allowance
+// up front, so a structural member or signature increase must not scale it.
+// Original accounting: 71_680 + 40 * (65_536 + 164) + 5 * 96 + 3 * 49 + 17 * 5_120.
+const CLOSED_ROUND_FACTS: usize = 5_120;
+const CLOSED_ROUND_REVIEW_BYTES: usize = 2_787_347;
 const CLOSED_ROUND_RESPONSE_ITEMS: usize = CLOSED_ROUND_MEMBERS;
 
-fn closed_round_facts() -> Option<usize> {
-    CLOSED_ROUND_MEMBERS.checked_mul(PROVISIONAL_MAX_REVIEW_ITEMS)
-}
-
-fn closed_round_member_review_bytes() -> Option<usize> {
-    CLOSED_ROUND_MEMBERS
-        .checked_mul(PROVISIONAL_MAX_REVIEW_CBOR_BYTES)?
-        .checked_add(MAX_PCZT_BYTES)?
-        .checked_add(164usize.checked_mul(CLOSED_ROUND_MEMBERS)?)?
-        .checked_add(5usize.checked_mul(CLOSED_ROUND_SIGNATURES)?)
-}
-
-fn closed_round_aggregate_review_bytes(facts: usize) -> Option<usize> {
-    CLOSED_ROUND_REVIEW_HEADROOM_BYTES
-        .checked_add(CLOSED_ROUND_MEMBERS.checked_mul(PROVISIONAL_MAX_REVIEW_CBOR_BYTES)?)?
-        .checked_add(164usize.checked_mul(CLOSED_ROUND_MEMBERS)?)?
-        .checked_add(5usize.checked_mul(CLOSED_ROUND_SIGNATURES)?)?
-        .checked_add(3usize.checked_mul(49)?)?
-        .checked_add(facts.checked_mul(17)?)
-}
-
-fn closed_round_review_bytes(facts: usize) -> Option<usize> {
-    Some(closed_round_member_review_bytes()?.max(closed_round_aggregate_review_bytes(facts)?))
-}
-
 pub(super) fn closed_round_limits() -> Result<SigningRoundLimits, VaultNativeStatus> {
-    let facts = closed_round_facts().ok_or(VaultNativeStatus::Internal)?;
     SigningRoundLimits::new(
         CLOSED_ROUND_MEMBERS,
-        facts,
+        CLOSED_ROUND_FACTS,
         CLOSED_ROUND_SIGNATURES,
-        closed_round_review_bytes(facts).ok_or(VaultNativeStatus::Internal)?,
+        CLOSED_ROUND_REVIEW_BYTES,
         CLOSED_ROUND_RESPONSE_ITEMS,
     )
     .map_err(|_| VaultNativeStatus::Internal)
@@ -978,7 +952,7 @@ pub extern "C" fn vault_round_response_frame(
                 || snapshot.index() != index as usize
                 // The snapshot already validated the absolute slot. The
                 // frame count belongs to its density cycle.
-                || !(1..=vault_protocol::MAX_FRAGMENT_COUNT as usize).contains(&frame_count)
+                || !(1..=crate::display::MAX_PLAYBACK_FRAMES).contains(&frame_count)
             {
                 return VaultRoundFrameResult::error(VaultNativeStatus::ResponseLimit);
             }
@@ -1044,12 +1018,9 @@ mod tests {
     #[test]
     fn closed_round_factory_uses_compiled_policy_and_finite_current_caps() {
         assert_eq!(CLOSED_ROUND_MEMBERS, 40);
-        assert_eq!(closed_round_facts(), Some(5_120));
+        assert_eq!(CLOSED_ROUND_FACTS, 5_120);
         assert_eq!(CLOSED_ROUND_SIGNATURES, 96);
-        assert_eq!(CLOSED_ROUND_REVIEW_HEADROOM_BYTES, 70 * 1024);
-        assert_eq!(closed_round_member_review_bytes(), Some(2_694_016));
-        assert_eq!(closed_round_aggregate_review_bytes(5_120), Some(2_787_347));
-        assert_eq!(closed_round_review_bytes(5_120), Some(2_787_347));
+        assert_eq!(closed_round_limits().unwrap().max_review_bytes(), 2_787_347);
         assert_eq!(CLOSED_ROUND_RESPONSE_ITEMS, 40);
         assert!(closed_round_limits().is_ok());
 
@@ -1349,7 +1320,9 @@ mod tests {
 
         let account = Message::decode_for_ur_type(
             vault_protocol::UrMessageType::Account.as_str(),
-            include_bytes!("../../../fixtures/native-vault/account-export.cbor"),
+            &crate::current_account::encoded(include_bytes!(
+                "../../../fixtures/native-vault/account-export.cbor"
+            )),
         )
         .unwrap();
         let mut encoder = UrFragmentEncoder::new(&account, 400).unwrap();
@@ -1947,7 +1920,7 @@ mod tests {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, fragments, record) =
             round_api::intake_tests::abi_begin_app_fragments_and_record();
-        assert_eq!(fragments.len(), 9);
+        assert_eq!(fragments.len(), 8);
         let scan = token_from_scan(begun.scan);
         feed_next_request(scan.clone(), &fragments);
         let hidden = vault_round_camera_stopped(scan);

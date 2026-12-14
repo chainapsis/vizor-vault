@@ -72,7 +72,7 @@ macro_rules! corpus {
                 "/manifest.json"
             )),
             account_export: include_bytes!(concat!(
-                "../../../fixtures/native-producer-roundtrip/",
+                "../../../fixtures/hash-domains-v1/native-producer-roundtrip/",
                 $case,
                 "/account-export.cbor"
             )),
@@ -92,12 +92,12 @@ macro_rules! corpus {
                 "/proven-original.pczt"
             )),
             request: include_bytes!(concat!(
-                "../../../fixtures/native-producer-roundtrip/",
+                "../../../fixtures/hash-domains-v1/native-producer-roundtrip/",
                 $case,
                 "/request.cbor"
             )),
             response: include_bytes!(concat!(
-                "../../../fixtures/native-producer-roundtrip/",
+                "../../../fixtures/hash-domains-v1/native-producer-roundtrip/",
                 $case,
                 "/response.cbor"
             )),

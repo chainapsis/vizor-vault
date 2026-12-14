@@ -545,7 +545,7 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
         7u32.wrapping_add(ordinal as u32),
         orchard::keys::Scope::External,
     );
-    let recipient_address = UnifiedAddress::from_receivers(Some(recipient), None, None)
+    let recipient_address = UnifiedAddress::from_receivers(Some(recipient), None, None, None, None)
         .context("form recipient unified address")?
         .encode(&params);
     // Eight three-spend members turn the builder's otherwise padded third
@@ -559,7 +559,7 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
     );
     let second_recipient_address = boundary_payment
         .then(|| {
-            UnifiedAddress::from_receivers(Some(second_recipient), None, None)
+            UnifiedAddress::from_receivers(Some(second_recipient), None, None, None, None)
                 .context("form second recipient unified address")
                 .map(|address| address.encode(&params))
         })
@@ -568,7 +568,7 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
         1u32.wrapping_add(ordinal as u32),
         orchard::keys::Scope::Internal,
     );
-    let change_address = UnifiedAddress::from_receivers(Some(change), None, None)
+    let change_address = UnifiedAddress::from_receivers(Some(change), None, None, None, None)
         .context("form change unified address")?
         .encode(&params);
     let target_height = synthetic_nu6_3_target_height(network)?;
@@ -1292,9 +1292,13 @@ mod tests {
         assert_eq!(source.pairing.network, NetworkId::Testnet);
         assert_eq!(source.pairing.account_index, 0);
         assert_eq!(
-            hex::encode(source.pairing.account_commitment.as_bytes()),
-            "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
+            Message::AccountExport(source.pairing.clone())
+                .encode()
+                .unwrap(),
+            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor")
+                .as_slice()
         );
+        let commitment = hex::encode(source.pairing.account_commitment.as_bytes());
         assert_eq!(source.member_count, 39);
         assert_eq!(source.required_signatures, 94);
         let oracle = source.review_oracle.as_object().unwrap();
@@ -1418,8 +1422,7 @@ mod tests {
         );
         assert!(members.iter().all(|member| {
             member["network"] == "testnet"
-                && member["accountCommitment"]
-                    == "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
+                && member["accountCommitment"] == commitment
                 && member["requiredSignatures"]
                     .as_array()
                     .unwrap()

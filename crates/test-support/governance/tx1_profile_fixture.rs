@@ -1,3 +1,4 @@
+use crate::current_account;
 use std::{fs, path::PathBuf};
 
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
@@ -89,9 +90,11 @@ pub fn account(network: NetworkId) -> SigningAccountContext {
         NetworkId::Testnet => root().join("testnet"),
     };
     let pairing = fs::read(root.join("account-export.cbor")).unwrap();
-    let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &pairing).unwrap()
-    else {
+    let Message::AccountExport(export) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        &current_account::encoded(&pairing),
+    )
+    .unwrap() else {
         panic!("synthetic Mainnet account export");
     };
     SigningAccountContext::from_account_export(&export).unwrap()

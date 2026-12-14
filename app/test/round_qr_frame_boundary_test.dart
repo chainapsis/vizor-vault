@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
 import 'package:vizor_vault/features/signing/response/shared_response_frame_source.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
@@ -284,12 +285,13 @@ void main() {
     },
   );
 
-  test('round descriptor accepts forty frames and rejects forty-one', () async {
-    for (final count in [1, 12, 13, 32, 40, 41]) {
+  test('round descriptor enforces the primary frame ceiling', () async {
+    const limit = ResponseLimits.maximumFrames;
+    for (final count in [1, 12, 13, 32, limit, limit + 1]) {
       service.transformReply = (method, reply) => method == 'finishSharedSpend'
           ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
           : reply;
-      if (count <= 40) {
+      if (count <= limit) {
         expect((await response()).frameCount, count);
       } else {
         await expectLater(response(), throwsA(isA<NativeFailure>()));
@@ -438,8 +440,8 @@ void main() {
       'phase': 'scanProgress',
       'result': {'uniqueFragments': unique, 'expectedFragments': expected},
     };
-    const unique = 512;
-    const expected = 180;
+    const unique = ResponseLimits.requestUniqueFragments;
+    const expected = ResponseLimits.requestSourceParts;
     expect(
       SharedSpendEvent.fromNative(event(unique, expected)),
       isA<SharedSpendScanProgress>(),

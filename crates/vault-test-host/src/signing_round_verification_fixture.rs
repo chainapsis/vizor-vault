@@ -824,14 +824,12 @@ fn parse_member_review_hashes(
             .get(offset..offset + len)
             .context("member review bytes")?;
         offset += len;
-        let domain = match schema {
-            2 => b"zcash-offline-signer/spend-review/v2".as_slice(),
-            3 => b"zcash-offline-signer/spend-review/v3".as_slice(),
-            _ => bail!("unsupported review schema"),
-        };
+        ensure!(
+            schema == vault_core::spend::SPEND_REVIEW_SCHEMA_VERSION,
+            "unsupported review schema"
+        );
         let mut h = Sha256::new();
-        h.update(domain);
-        h.update([0]);
+        h.update(vault_protocol::hash_domains::SPEND_REVIEW);
         h.update(bytes);
         result.push((ordinal, ReviewHash::new(h.finalize().into())));
     }

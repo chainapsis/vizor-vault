@@ -520,20 +520,22 @@ part of a final transaction.
 `SHA256` below returns the 32 digest bytes in normal SHA-256 byte order. A
 domain shown with `NUL` includes one `0x00` byte after its ASCII text. Message
 information keys are never hash inputs.
+`vault-protocol/src/hash_domains.rs` defines each Vault-owned domain once;
+domain version 1 is independent of the message and review schema versions.
 
-- **Account ID**: `SHA256("zcash-offline-signer/account/v1" || NUL ||
+- **Account ID**: `SHA256("vizor-vault/account/v1" || NUL ||
   dcbor([network:u8, account_index:u32, canonical_ufvk:text]))`.
-- **Request hash**: `SHA256("zcash-offline-signer/request/v1" || NUL ||
+- **Request hash**: `SHA256("vizor-vault/request/v1" || NUL ||
   dcbor([request_id, network, account_id, exact_pczt]))`.
 - **Independent request hash (Hreq)**:
   `SHA256("vizor-vault/independent-request/v1" || NUL ||
   dcbor([operation_id,network,account_id,[[ordinal,child_id,child_hash],...]]))`.
   PCZT bytes are bound through the unchanged child request hash above.
 - **Post-quantum request hash**:
-  `SHA256("zcash-offline-signer/pq-transparent-request/v1" || NUL ||
+  `SHA256("vizor-vault/pq-transparent-request/v1" || NUL ||
   dcbor([request_id, network, account_id, exact_pczt, [funding, ...]]))`.
 - **Post-quantum review**:
-  `SHA256("zcash-offline-signer/pq-transparent-review/v2" || NUL ||
+  `SHA256("vizor-vault/pq-transparent-review/v1" || NUL ||
   request_hash || spend_kind_u8 || digest_count_u32_be || signature_digests ||
   input_value_u64_be || fee_u64_be ||
   expiry_u32_be || action_u8 || headline_value_u64_be || recipient_count_u32_be ||
@@ -546,14 +548,14 @@ information keys are never hash inputs.
   the account's own or `4` shielded to the account. Role is `0` recipient,
   `1` own-address payment or `2` verified return; the address length counts UTF-8
   bytes. This hash stays on the device.
-- **Spend review**: `SHA256("zcash-offline-signer/spend-review/v3" || NUL ||
+- **Spend review**: `SHA256("vizor-vault/spend-review/v1" || NUL ||
   encode_review_cbor(review))`. Schema 3 is the only review schema.
   The encoder in `vault-core/src/spend.rs::encode_review_cbor` emits a
   fixed 22-element canonical CBOR array without the review-schema
   version. It binds the request and account, transaction policy, scope, effects, sighash,
   verified inputs/outputs, fees, totals, required signatures, and resource
   usage. Its frozen enum discriminants are part of the preimage.
-- **Voting child review**: `SHA256("zcash-offline-signer/voting-delegation-review/v1"
+- **Voting child review**: `SHA256("vizor-vault/voting-delegation-review/v1"
   || NUL || review_cbor)`. `governance/validation.rs::encode_review_into`
   emits the exact 20-element array `["voting_delegation", request_id,
   request_hash, network, account_id, branch, round_id, round_name,
@@ -579,7 +581,7 @@ information keys are never hash inputs.
   All members share verified election/hotkey context, network and account; reject
   mixed payment/voting requests. Checked sums and current-request fact/review
   allocation bounds apply. No previous or future request facts enter Hreview.
-- **TEX context**: `SHA256("zcash-offline-signer/tex-account/v1" || NUL ||
+- **TEX context**: `SHA256("vizor-vault/tex-account/v1" || NUL ||
   dcbor([network, account_index, account_id, transparent_pubkey65]))`. The
   public key is derived from the UFVK, not copied from the account QR.
 - **Effect hash**: parse the exact PCZT, call `into_effects`, digest with the

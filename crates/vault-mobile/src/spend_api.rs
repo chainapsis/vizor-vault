@@ -1035,7 +1035,7 @@ fn encode_round_review_json_with_cap<'a>(
     }
     let member_count = members.len();
     if member_count == 0
-        || member_count > 40
+        || member_count > vault_protocol::MAX_SIGNING_ROUND_MEMBERS
         || member_count != facts.member_count as usize
         || member_count
             .checked_mul(std::mem::size_of::<RoundMemberEnvelope<'a>>())
@@ -1252,7 +1252,7 @@ fn decode_round_envelope<Content: serde::de::DeserializeOwned>(
         || value.network != network
         || value.account_commitment != hex::encode(facts.account_commitment)
         || value.member_count != facts.member_count
-        || !(1..=40).contains(&value.member_count)
+        || !(1..=vault_protocol::MAX_SIGNING_ROUND_MEMBERS as u32).contains(&value.member_count)
         || value.review_binding != hex::encode(facts.review_binding)
         || !is_lower_hex(&value.operation_id, Some(32))
         || !is_lower_hex(&value.request_digest, Some(32))
@@ -1814,6 +1814,7 @@ mod tests {
             .position(|output| output.address.len() < vault_core::MAX_REVIEW_ADDRESS_BYTES)
             .unwrap();
         review.outputs[expandable_index].address.push('x');
+        assert_eq!(member_len(&review, 0, hash), 131_073);
         assert_eq!(
             encode_round_review_json(
                 projection_facts(&[0x11; 32], &[0x12; 32]),
@@ -1832,24 +1833,26 @@ mod tests {
         let mut second = review;
         let aggregate = [0x11; 32];
         let request_digest = [0x12; 32];
-        let mut two_member_facts = projection_facts(&aggregate, &request_digest);
-        two_member_facts.member_count = 2;
-        let oversized_wrapper = encode_round_review_json_with_cap(
-            two_member_facts,
-            [(0, &first, hash), (1, &second, hash)]
-                .into_iter()
-                .map(|(ordinal, review, hash)| {
-                    (
-                        ordinal,
-                        vault_core::signing_round_verification::SigningMemberReview::Payment(
-                            review,
-                        ),
-                        hash,
-                    )
-                }),
-            MAX_OUTPUT_BYTES + 4096,
-        )
-        .unwrap();
+        let encode_pair = |second: &SpendReview, cap| {
+            let mut facts = projection_facts(&aggregate, &request_digest);
+            facts.member_count = 2;
+            encode_round_review_json_with_cap(
+                facts,
+                [(0, &first), (1, second)]
+                    .into_iter()
+                    .map(|(ordinal, review)| {
+                        (
+                            ordinal,
+                            vault_core::signing_round_verification::SigningMemberReview::Payment(
+                                review,
+                            ),
+                            hash,
+                        )
+                    }),
+                cap,
+            )
+        };
+        let oversized_wrapper = encode_pair(&second, MAX_OUTPUT_BYTES + 4096).unwrap();
         let wrapper_overage = oversized_wrapper.len() - MAX_OUTPUT_BYTES;
         assert!(wrapper_overage > 0);
         let mut wrapper_padding = wrapper_overage;
@@ -1860,46 +1863,22 @@ mod tests {
         }
         assert_eq!(wrapper_padding, 0);
 
-        let mut two_member_facts = projection_facts(&aggregate, &request_digest);
-        two_member_facts.member_count = 2;
-        let exact_wrapper = encode_round_review_json_with_cap(
-            two_member_facts,
-            [(0, &first, hash), (1, &second, hash)]
-                .into_iter()
-                .map(|(ordinal, review, hash)| {
-                    (
-                        ordinal,
-                        vault_core::signing_round_verification::SigningMemberReview::Payment(
-                            review,
-                        ),
-                        hash,
-                    )
-                }),
-            MAX_OUTPUT_BYTES,
-        )
-        .unwrap();
-        assert_eq!(exact_wrapper.len(), MAX_OUTPUT_BYTES);
-
-        second.outputs[0].address.push('x');
-        let mut two_member_facts = projection_facts(&aggregate, &request_digest);
-        two_member_facts.member_count = 2;
         assert_eq!(
-            encode_round_review_json_with_cap(
-                two_member_facts,
-                [(0, &first, hash), (1, &second, hash)].into_iter().map(
-                    |(ordinal, review, hash)| (
-                        ordinal,
-                        vault_core::signing_round_verification::SigningMemberReview::Payment(
-                            review
-                        ),
-                        hash
-                    )
-                ),
-                MAX_OUTPUT_BYTES,
-            )
-            .unwrap_err(),
-            VaultNativeStatus::ResponseLimit
+            encode_pair(&second, MAX_OUTPUT_BYTES).unwrap().len(),
+            262_144
         );
+        second.outputs[0].address.push('x');
+        // Measure the complete wrapper through strict readback with exactly
+        // one test-only byte of headroom. Neither member hits its own limit.
+        assert!(member_len(&second, 1, hash) < MAX_REVIEW_JSON_BYTES);
+        assert_eq!(
+            encode_pair(&second, MAX_OUTPUT_BYTES + 1).unwrap().len(),
+            262_145
+        );
+        assert!(matches!(
+            encode_pair(&second, MAX_OUTPUT_BYTES),
+            Err(VaultNativeStatus::ResponseLimit)
+        ));
     }
 
     #[test]

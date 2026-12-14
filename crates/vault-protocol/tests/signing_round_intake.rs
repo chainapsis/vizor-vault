@@ -5,6 +5,8 @@ use vault_protocol::{
     UrMessageType, UrReassembler, signing_round::SigningRoundRequest,
 };
 
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 #[path = "support/retained_round_facts.rs"]
 mod retained;
 

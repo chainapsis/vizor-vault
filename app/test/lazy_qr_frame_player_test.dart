@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
 import 'package:vizor_vault/core/qr/qr_frame_source.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/features/signing/response/shared_response_frame_source.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -154,7 +155,7 @@ void main() {
         boundaryKey: boundary,
         onUnavailable: (_) => fail('source unavailable'),
         maxWidth: 327,
-        maximumFrameCount: 128,
+        maximumFrameCount: ResponseLimits.maximumPlaybackFrames,
 
         helpOpen: open,
         onHelp: () => helpTaps++,
@@ -680,6 +681,40 @@ void main() {
     }
     expect(plain.calls.map((call) => call.position), [0, 1, 0, 1, 0, 1]);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('playback admits the last cycle frame and rejects one over', (
+    tester,
+  ) async {
+    const limit = ResponseLimits.maximumPlaybackFrames;
+    final source = _FakeSource(limit);
+    await tester.pumpWidget(
+      _host(
+        source,
+        maximumFrameCount: limit,
+        helpOpen: true,
+        onUnavailable: (_) => fail('unexpected refusal'),
+      ),
+    );
+    source.calls.single.completer.complete(_frame(0));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
+    expect(source.calls.last.position, limit - 1);
+    source.calls.last.completer.complete(_frame(limit - 1));
+    await tester.pump();
+    final over = _FakeSource(limit + 1);
+    NativeFailure? failure;
+    await tester.pumpWidget(
+      _host(
+        over,
+        maximumFrameCount: limit,
+        onUnavailable: (value) => failure = value,
+      ),
+    );
+    await tester.pump();
+    expect(over.calls, isEmpty);
+    expect(failure?.code, 'invalid_shared_spend_frame');
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('a source with too many repair frames is unavailable', (

@@ -1,3 +1,9 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+#[path = "../../test-support/domain_vector.rs"]
+mod domain_vector;
 use vault_core::{
     RequestId, SigningRequest,
     governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
@@ -303,7 +309,7 @@ fn voting_independent_hashes_have_exact_frozen_preimages() {
             .unwrap();
         let preimage = e.into_writer();
         let mut h = Sha256::new();
-        h.update(b"vizor-vault/independent-review/v1\0");
+        h.update(vault_protocol::hash_domains::INDEPENDENT_REVIEW);
         h.update(&preimage);
         assert_eq!(
             p.review().binding().as_bytes(),
@@ -312,18 +318,9 @@ fn voting_independent_hashes_have_exact_frozen_preimages() {
         let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
         vectors.push(serde_json::json!({"hreq":hex(req.round_digest().as_bytes()),"preimage":hex(&preimage),"hreview":hex(p.review().binding().as_bytes())}));
     }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/independent-request-voting-hashes.json");
-    if std::env::var_os("VAULT_WRITE_INDEPENDENT_VECTOR").is_some() {
-        std::fs::write(
-            &path,
-            serde_json::to_string_pretty(&vectors).unwrap() + "\n",
-        )
-        .unwrap();
-    }
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap(),
-        serde_json::json!(vectors)
+    domain_vector::assert_vector(
+        "independent-request-voting-hashes.json",
+        (serde_json::to_string_pretty(&vectors).unwrap() + "\n").as_bytes(),
     );
 }
 
