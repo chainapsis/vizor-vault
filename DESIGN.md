@@ -195,7 +195,8 @@ at the first character, including the prefix. Shorten an address only in a
 summary with the full verified address available in the flow. Preserve verified amount precision.
 Allow display titles to wrap at word boundaries and leave room for the full
 glyph height. Keep words, controls and explanations readable at large text.
-Balanced public copy must not narrow a line below its widest word. Native
+Balanced public copy must not narrow a line below its widest word or a
+nonbreaking product-name group that fits the available width. Native
 tracking uses logical points, including at enlarged system text sizes; convert
 to Android em units using the final rendered font size.
 
