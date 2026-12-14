@@ -772,7 +772,10 @@ impl UrFragmentEncoder {
     /// Validates the typed original map, then transports those exact bytes.
     /// Information fields are preserved without re-encoding known fields.
     /// This validates wire structure and embedded hashes, not transaction ownership
-    /// or signing authority. Account maps always use one UR.
+    /// or signing authority. Account maps use one UR and must fit its piece-data
+    /// limit. Larger accounts must use [`Self::for_account_multipart`], which
+    /// re-encodes the typed account and omits unknown information fields that
+    /// decoding skipped.
     pub fn from_encoded_message(
         ur_type: UrMessageType,
         body: &[u8],
@@ -802,8 +805,9 @@ impl UrFragmentEncoder {
         }
     }
 
-    /// Encodes an account in exactly one UR. The renderer separately checks
-    /// actual QR capacity at its error-correction level.
+    /// Encodes an account in exactly one UR, bounded by [`MAX_FRAGMENT_DATA_BYTES`].
+    /// Larger accounts must use [`Self::for_account_multipart`]. The renderer
+    /// separately checks actual QR capacity at its error-correction level.
     pub fn for_account(message: &Message) -> Result<Self, Error> {
         if !matches!(message, Message::AccountExport(_)) {
             return Err(Error::UnsupportedRequest);
@@ -834,6 +838,9 @@ impl UrFragmentEncoder {
     fn from_account_body(body: &[u8]) -> Result<Self, Error> {
         if body.is_empty() || body.len() > 2048 {
             return Err(Error::ResourceLimit);
+        }
+        if body.len() > MAX_FRAGMENT_DATA_BYTES {
+            return Err(Error::FragmentDataLimit(body.len()));
         }
         Ok(Self {
             inner: None,
@@ -1704,6 +1711,9 @@ fn preflight(fragment: &str, max_source_parts: u32) -> Result<Preflight, Error> 
         let bytes = Zeroizing::new(bytes);
         if kind != ur::ur::Kind::SinglePart || bytes.len() > MAX_UR_PAYLOAD_BYTES {
             return Err(Error::InvalidUrFraming);
+        }
+        if bytes.len() > MAX_FRAGMENT_DATA_BYTES {
+            return Err(Error::FragmentDataLimit(bytes.len()));
         }
         return Ok(Preflight {
             single_message: Some(bytes),
