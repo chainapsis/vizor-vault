@@ -222,10 +222,15 @@ fn build_with_rng(
             (a.output().recipient() == &Some(foreign_ironwood.to_raw_address_bytes())).then_some(i)
         })
         .collect();
-    let address =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(foreign_ironwood), None, None)
-            .unwrap()
-            .encode(&params);
+    let address = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(foreign_ironwood),
+        None,
+        None,
+        None,
+        None,
+    )
+    .unwrap()
+    .encode(&params);
     let updated = Updater::new(created)
         .update_ironwood_with(|mut bundle| {
             for i in external_indices {
@@ -865,6 +870,8 @@ fn external_ironwood_review_requires_the_matching_user_address() {
                 ),
                 None,
                 None,
+                None,
+                None,
             )
             .unwrap()
             .encode(&Network::TestNetwork);
@@ -966,7 +973,8 @@ fn sapling_user_address_must_be_canonical_and_match_the_actual_receiver() {
     let recipient =
         sapling::PaymentAddress::from_bytes(&original.sapling().outputs()[0].recipient().unwrap())
             .unwrap();
-    let address = zcash_keys::address::Address::Sapling(recipient).encode(&Network::TestNetwork);
+    let address =
+        zcash_keys::address::Address::Sapling(Box::new(recipient)).encode(&Network::TestNetwork);
     let matching = pczt::roles::updater::Updater::new(original.clone())
         .update_sapling_with(|mut bundle| {
             bundle.update_output_with(0, |mut output| {

@@ -12,7 +12,7 @@ use vault_core::{
 };
 use zcash_address::{
     ToAddress, ZcashAddress,
-    unified::{self, Encoding, Fvk, Receiver, Ufvk},
+    unified::{self, Encoding, Fvk, Receiver, Revision, Ufvk, Uitem},
 };
 use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_protocol::consensus::{Network, NetworkType};
@@ -39,27 +39,33 @@ impl Fixture {
             .context("public fixture derivation")?
             .to_unified_full_viewing_key();
         let public = full
-            .transparent()
+            .p2pkh()
             .context("public fixture transparent key")?
             .clone();
         let orchard = full
             .orchard()
             .context("public fixture Orchard key")?
             .clone();
-        let ufvk = Ufvk::try_from_items(vec![
-            Fvk::Orchard(orchard.to_bytes()),
-            Fvk::Sapling(
-                full.sapling()
-                    .context("public fixture Sapling key")?
-                    .to_bytes(),
-            ),
-            Fvk::P2pkh(
-                public
-                    .serialize()
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("public key length"))?,
-            ),
-        ])?
+        let ufvk = Ufvk::try_from_items(
+            Revision::R0,
+            vec![
+                Fvk::Orchard(orchard.to_bytes()),
+                Fvk::Sapling(
+                    full.sapling()
+                        .context("public fixture Sapling key")?
+                        .to_bytes(),
+                ),
+                Fvk::P2pkh(
+                    public
+                        .serialize()
+                        .try_into()
+                        .map_err(|_| anyhow::anyhow!("public key length"))?,
+                ),
+            ]
+            .into_iter()
+            .map(Uitem::Data)
+            .collect(),
+        )?
         .encode(&net);
         let commitment = vault_protocol::compute_account_commitment(network, 0, &ufvk)?;
         let account = AccountContext::from_ufvk(network, &ufvk, commitment)?;
@@ -84,14 +90,20 @@ impl Fixture {
         Ok(ZcashAddress::from_transparent_p2pkh(self.net, self.hash(scope, index)?).encode())
     }
     fn ua(&self, hash: [u8; 20]) -> Result<String> {
-        Ok(unified::Address::try_from_items(vec![
-            Receiver::Orchard(
-                self.orchard
-                    .address_at(4096u32, orchard::keys::Scope::External)
-                    .to_raw_address_bytes(),
-            ),
-            Receiver::P2pkh(hash),
-        ])?
+        Ok(unified::Address::try_from_items(
+            Revision::R0,
+            vec![
+                Receiver::Orchard(
+                    self.orchard
+                        .address_at(4096u32, orchard::keys::Scope::External)
+                        .to_raw_address_bytes(),
+                ),
+                Receiver::P2pkh(hash),
+            ]
+            .into_iter()
+            .map(Uitem::Data)
+            .collect(),
+        )?
         .encode(&self.net))
     }
 }

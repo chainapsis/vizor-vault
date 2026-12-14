@@ -983,7 +983,7 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|error| anyhow::anyhow!("derive synthetic sender key: {error:?}"))?
             .to_unified_full_viewing_key()
-            .encode(&params)
+            .encode_revision(&params, zcash_address::unified::Revision::R0)?
     };
     let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
         .map_err(|_| anyhow::anyhow!("derive synthetic sender key"))?;
@@ -998,18 +998,28 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     let recipients = (0..recipient_count_u32)
         .map(|offset| {
             let receiver = recipient_fvk.address_at(7u32 + offset, orchard::keys::Scope::External);
-            let encoded =
-                zcash_keys::address::UnifiedAddress::from_receivers(Some(receiver), None, None)
-                    .expect("an Orchard receiver forms a unified address")
-                    .encode(&params);
+            let encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+                Some(receiver),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("an Orchard receiver forms a unified address")
+            .encode(&params);
             (receiver, encoded)
         })
         .collect::<Vec<_>>();
     let change_recipient = sender_fvk.address_at(1u32, orchard::keys::Scope::Internal);
-    let change_address =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(change_recipient), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let change_address = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(change_recipient),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
 
     let mut note_rng = StdRng::from_seed([0x6d; 32]);
     let note = {
@@ -1221,27 +1231,33 @@ pub(crate) fn canonical_vault_ufvk(
     seed: &[u8],
     account: zip32::AccountId,
 ) -> Result<String> {
-    use zcash_address::unified::{Encoding, Fvk, Ufvk};
+    use zcash_address::unified::{Encoding, Fvk, Revision, Ufvk, Uitem};
 
     let full = zcash_keys::keys::UnifiedSpendingKey::from_seed(params, seed, account)
         .map_err(|error| anyhow::anyhow!("derive synthetic Vault key: {error:?}"))?
         .to_unified_full_viewing_key();
     let orchard = full.orchard().context("synthetic Vault Orchard key")?;
     let transparent: [u8; 65] = full
-        .transparent()
+        .p2pkh()
         .context("synthetic Vault transparent key")?
         .serialize()
         .try_into()
         .map_err(|_| anyhow::anyhow!("synthetic Vault transparent key length"))?;
-    Ok(Ufvk::try_from_items(vec![
-        Fvk::Orchard(orchard.to_bytes()),
-        Fvk::Sapling(
-            full.sapling()
-                .context("synthetic Vault Sapling key")?
-                .to_bytes(),
-        ),
-        Fvk::P2pkh(transparent),
-    ])?
+    Ok(Ufvk::try_from_items(
+        Revision::R0,
+        vec![
+            Fvk::Orchard(orchard.to_bytes()),
+            Fvk::Sapling(
+                full.sapling()
+                    .context("synthetic Vault Sapling key")?
+                    .to_bytes(),
+            ),
+            Fvk::P2pkh(transparent),
+        ]
+        .into_iter()
+        .map(Uitem::Data)
+        .collect(),
+    )?
     .encode(&params.network_type()))
 }
 
@@ -1298,17 +1314,22 @@ fn build_for_seed_at_height(
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|e| anyhow::anyhow!("derive synthetic unified spending key: {e:?}"))?
             .to_unified_full_viewing_key()
-            .encode(&params)
+            .encode_revision(&params, zcash_address::unified::Revision::R0)?
     };
 
     let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
         .map_err(|e| anyhow::anyhow!("derive synthetic sender key: {e:?}"))?;
     let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
     let sender_address = sender_fvk.address_at(u32::from(ordinal), orchard::keys::Scope::External);
-    let sender_address_encoded =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(sender_address), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let sender_address_encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(sender_address),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
 
     let recipient_sk =
         orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, coin_type, account)
@@ -1324,19 +1345,29 @@ fn build_for_seed_at_height(
         spending_fvk.address_at(u32::from(ordinal), orchard::keys::Scope::External);
     let recipient =
         recipient_fvk.address_at(7 + u32::from(ordinal), orchard::keys::Scope::External);
-    let recipient_address_encoded =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(recipient), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let recipient_address_encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(recipient),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
     let change_recipient = if variant == FixtureVariant::NonownedChange {
         recipient_fvk.address_at(1 + u32::from(ordinal), orchard::keys::Scope::Internal)
     } else {
         sender_fvk.address_at(1 + u32::from(ordinal), orchard::keys::Scope::Internal)
     };
-    let change_address_encoded =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(change_recipient), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let change_address_encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(change_recipient),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
     ensure!(
         recipient != sender_address,
         "external recipient must be a distinct account"

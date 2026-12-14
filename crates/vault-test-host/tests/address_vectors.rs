@@ -33,6 +33,8 @@ fn address(
         Some(FullViewingKey::from(&key).address_at(index, scope)),
         None,
         None,
+        None,
+        None,
     )
     .unwrap()
     .encode(&params)
