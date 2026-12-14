@@ -1,3 +1,7 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 use std::{fs, path::Path};
 
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
@@ -68,18 +72,16 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
     for (f, old) in recoverable::FIXTURES.iter().zip(&fixtures::FIXTURES) {
         let material = restore(f);
         let export = material.account_export().unwrap();
-        let Message::AccountExport(frozen_expected) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), f.pairing).unwrap()
+        let current = current_account::encoded(f.pairing);
+        let Message::AccountExport(captured) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &current).unwrap()
         else {
-            panic!("frozen recoverable account export")
+            panic!("current recoverable account export")
         };
-        assert_eq!(
-            Message::AccountExport(frozen_expected).encode().unwrap(),
-            f.pairing
-        );
+        assert_eq!(Message::AccountExport(captured).encode().unwrap(), current);
         let current_expected = fixtures::account(f).account_export().clone();
         assert_eq!(export, current_expected);
-        assert_eq!(Message::AccountExport(export).encode().unwrap(), f.pairing);
+        assert_eq!(Message::AccountExport(export).encode().unwrap(), current);
         assert_ne!(f.pairing, old.pairing);
     }
 }

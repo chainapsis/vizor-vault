@@ -20,11 +20,23 @@ pub fn assert_vector(name: &str, actual: &[u8]) {
                 "conflicting public vector export"
             );
         } else {
-            fs::write(path, actual).unwrap();
+            use std::io::Write;
+            fs::File::create_new(path)
+                .unwrap()
+                .write_all(actual)
+                .unwrap();
         }
     } else {
+        let family = match name {
+            "spend-review-cbor"
+            | "spend-review-cbor-sha256"
+            | "spend-review-hash"
+            | "independent-zero-output-aggregate-binding" => "hash-domains-v1/wire-binding-vectors",
+            _ => "wire-binding-vectors",
+        };
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/wire-binding-vectors")
+            .join("../../fixtures")
+            .join(family)
             .join(format!("{name}.bin"));
         assert_eq!(
             fs::read(path).unwrap(),

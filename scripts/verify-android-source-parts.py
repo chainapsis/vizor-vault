@@ -17,10 +17,14 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.keplr.vizor.vault.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
-REQUEST_SHA256 = "34770bc52253fe44763fff39abc02b826fb8265e14a50b2bc2755180400533a6"
-REVIEW_ORACLE_SHA256 = "a116f43331f77567dea9555cbc64bc987e975b135733da1b23d45ef6b04a208e"
-SOURCE_ACCOUNT_EXPORT_SHA256 = "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
-ACCOUNT_COMMITMENT = "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
+CAPTURE = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
+ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
+SOURCE_BUILDER = "public-testnet-account-export-orchard-transparent-signing-round-v1"
+MANIFEST_SHA256 = "9bcd727f7eb48edca5971a279bd08c741c1fb2b14ee50ca5104c93e507810e46"
+REQUEST_SHA256 = "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
+REVIEW_ORACLE_SHA256 = "8a72b40669a703beeeb95b779a0eca8310caadc9531290d0bf0f49af0dd544ea"
+ACCOUNT_EXPORT_SHA256 = "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
+ACCOUNT_COMMITMENT = "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
 CASES = {
     "at-source-limit": (180, 368, "review", False),
     "over-source-limit": (181, 366, "transport_limit", True),
@@ -68,10 +72,16 @@ def read_regular(path, maximum):
 
 
 def verify_fixture(root):
+    if root.is_symlink() or any(path.is_symlink() for path in root.rglob("*")):
+        raise RuntimeError("Source-part fixture contains a symlink")
     manifest_bytes = read_regular(root / "manifest.json", 64 * 1024)
+    # The pinned manifest also binds all three carrier digests.
+    if digest(manifest_bytes) != MANIFEST_SHA256:
+        raise RuntimeError("Source-part manifest digest changed")
     manifest = json.loads(manifest_bytes)
     expected_keys = {
-        "schema", "syntheticOnly", "sourceBuilder", "referenceWallet", "sourceAccountExportSha256", "urTypes",
+        "schema", "syntheticOnly", "sourceBuilder", "referenceWallet", "sourceAccountExportSha256",
+        "urTypes",
         "accountCommitment", "requestBytes", "requestSha256", "reviewOracleSha256",
         "memberCount", "requiredSignatures", "sourcePartLimit",
         "sameCanonicalRequestForEveryCarrier", "cases", "scope", "notEstablished",
@@ -80,17 +90,23 @@ def verify_fixture(root):
         raise RuntimeError("Unexpected source-part fixture manifest shape")
     if manifest["schema"] != "seal.source-part-boundary-fixtures.v2" or \
             manifest["syntheticOnly"] is not True or \
-            manifest["sourceBuilder"] != "public-testnet-account-export-orchard-transparent-signing-round-v1" or \
+            manifest["sourceBuilder"] != SOURCE_BUILDER or \
             manifest["referenceWallet"] != "testnet-bip39-zero256-empty-passphrase-account-0" or \
-            manifest["sourceAccountExportSha256"] != SOURCE_ACCOUNT_EXPORT_SHA256 or \
+            manifest["sourceAccountExportSha256"] != ACCOUNT_EXPORT_SHA256 or \
+            digest(read_regular(ACCOUNT_EXPORT, 2048)) != ACCOUNT_EXPORT_SHA256 or \
             manifest["accountCommitment"] != ACCOUNT_COMMITMENT or \
             manifest["memberCount"] != 39 or manifest["requiredSignatures"] != 94 or \
-            manifest["sourcePartLimit"] != 180 or \
+            manifest["sourcePartLimit"] != 180 or manifest["requestBytes"] != 66025 or \
             manifest["sameCanonicalRequestForEveryCarrier"] is not True:
         raise RuntimeError("Source-part fixture manifest has the wrong contract")
-    if manifest["urTypes"] != {"account": "vv-account", "roundRequest": "vv-round-request",
-                               "roundResponse": "vv-round-response"}:
-        raise RuntimeError("Unexpected source-part carrier types")
+    types = manifest["urTypes"]
+    namespace = types["account"].removesuffix("-account")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,6}[a-z0-9]", namespace) or types != {
+        "account": f"{namespace}-account",
+        "roundRequest": f"{namespace}-round-request",
+        "roundResponse": f"{namespace}-round-response",
+    }:
+        raise RuntimeError("Source-part UR family changed")
     request = read_regular(root / "request.cbor", 128 * 1024)
     review = read_regular(root / "expected-review-oracle.json", 64 * 1024)
     if len(request) != manifest["requestBytes"] or digest(request) != REQUEST_SHA256 or \
@@ -100,7 +116,8 @@ def verify_fixture(root):
     oracle = json.loads(review)
     if not isinstance(oracle, dict) or oracle.get("schema") != "seal.signing-round-review-oracle.v1" or \
             oracle.get("profile") != "signing_request" or oracle.get("purpose") != "payment" or \
-            oracle.get("reviewBinding") != "518d5939c3393ff5638fcdf2816f3c9074905dfe8b7e30a4c95e426c9c7ab8c5" or \
+            oracle.get("reviewBinding") != "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18" or \
+            oracle.get("accountCommitment") != ACCOUNT_COMMITMENT or oracle.get("memberCount") != 39 or \
             len(oracle.get("members", [])) != 39 or \
             sum(len(item.get("requiredSignatures", [])) for item in oracle.get("members", [])) != 94:
         raise RuntimeError("Source-part review oracle changed shape")
@@ -120,17 +137,20 @@ def verify_fixture(root):
                 item["appAdmission"] != admission or item["firstFrameRejects"] is not first_rejects:
             raise RuntimeError(f"Source-part fixture metadata changed for {name}")
         frame_bytes = read_regular(root / item["frames"], 256 * 1024)
+        if digest(frame_bytes) != item["framesSha256"]:
+            raise RuntimeError(f"Source-part carrier digest changed for {name}")
         value = json.loads(frame_bytes)
         if not isinstance(value, dict) or set(value) != {
             "schema", "syntheticOnly", "frames", "primarySourceParts", "fragmentDataBytes", "urType",
         } or value["schema"] != "seal.source-part-carrier.v1" or \
                 value["syntheticOnly"] is not True or value["primarySourceParts"] != parts or \
-                value["fragmentDataBytes"] != data_bytes or digest(frame_bytes) != item["framesSha256"]:
+                value["fragmentDataBytes"] != data_bytes or value["urType"] != types["roundRequest"]:
             raise RuntimeError(f"Source-part carrier contract changed for {name}")
         frames = value["frames"]
-        if value["urType"] != "vv-round-request" or not isinstance(frames, list) or len(frames) != parts or not all(
+        if not isinstance(frames, list) or len(frames) != parts or not all(
             isinstance(frame, str) and 1 <= len(frame.encode("ascii")) <= 4096
-            and frame.lower().startswith("ur:vv-round-request/") for frame in frames
+            and frame.startswith(f"ur:{types['roundRequest']}/{index}-{parts}/")
+            for index, frame in enumerate(frames, 1)
         ):
             raise RuntimeError(f"Source-part carrier frames are malformed for {name}")
         files[item["frames"]] = frame_bytes
@@ -178,7 +198,7 @@ def verify_evidence(value):
             value["schema"] != "vault.android-source-part-boundary.v1" or \
             value["syntheticCustodyOnly"] is not True or value["decodedFramesInjected"] is not True or \
             value["fixtureSchema"] != "seal.source-part-boundary-fixtures.v2" or \
-            value["sourceBuilder"] != "public-testnet-account-export-orchard-transparent-signing-round-v1" or \
+            value["sourceBuilder"] != SOURCE_BUILDER or \
             value["accountCommitment"] != ACCOUNT_COMMITMENT or \
             value["requestSha256"] != REQUEST_SHA256 or value["reviewOracleSha256"] != REVIEW_ORACLE_SHA256 or \
             value["sameCanonicalRequestForEveryCarrier"] is not True or \
@@ -209,8 +229,7 @@ def verify_evidence(value):
             raise RuntimeError(f"Android source-part terminal changed for {item['id']}")
         if item["cameraStarts"] != 1 or item["cameraStops"] != 1 or \
                 item["reviewProtectedReads"] != 0 or \
-                type(item["reviewNativeCalls"]) is not int or item["reviewNativeCalls"] != int(accepted) or \
-                item["legacySpendReviewCalls"] != 0:
+                item["reviewNativeCalls"] != 0 or item["legacySpendReviewCalls"] != 0:
             raise RuntimeError(f"Android source-part native path changed for {item['id']}")
         for field in (
             "requestOwnersAfter", "cameraOwnersAfter", "signProtectedReads", "finishCalls",
@@ -231,7 +250,9 @@ def verify_evidence(value):
 def source_identity():
     paths = run([
         "git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
-        "app/android", "app/lib", "app/assets", "crates", "third_party",
+        "app/android", "app/lib", "app/assets", "crates",
+        str(CAPTURE.relative_to(ROOT)), str(ACCOUNT_EXPORT.relative_to(ROOT)),
+        "fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor",
         "app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml",
         "app/pubspec.lock", "scripts/verify-android-source-parts.py",
         "scripts/read-fixture-network.py", "scripts/build-mobile-native.sh", "scripts/inspect-android-artifact.py",
@@ -279,13 +300,16 @@ def main():
 
     source = source_identity()
     head = run(["git", "rev-parse", "HEAD"]).strip()
+    _, captured_files = verify_fixture(CAPTURE)
     with tempfile.TemporaryDirectory(prefix="vault-source-parts-") as temporary:
         reference = Path(temporary) / "fixtures"
         run([
             "cargo", "run", "--locked", "-p", "vault-test-host", "--",
             "source-part-boundary-fixtures", reference,
         ], timeout=180)
-        manifest, reference_files = verify_fixture(reference)
+        _, reference_files = verify_fixture(reference)
+        if reference_files != captured_files:
+            raise RuntimeError("Generated source-part fixtures differ from the checked-in capture")
         fixture_manifest_sha256 = digest(reference_files["manifest.json"])
         verify_sources(source, head)
         with (output / "build.log").open("w") as log:

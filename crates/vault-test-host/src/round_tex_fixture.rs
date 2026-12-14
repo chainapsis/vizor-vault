@@ -348,9 +348,7 @@ fn build_round_tex_fixture_inner(
         .source()
         .address_index()
         .context("ephemeral address index")?;
-    let tpub = account_ufvk
-        .transparent()
-        .context("transparent account pubkey")?;
+    let tpub = account_ufvk.p2pkh().context("transparent account pubkey")?;
     let ephemeral_pubkey = tpub
         .derive_address_pubkey(TransparentKeyScope::EPHEMERAL, ephemeral_index)
         .map_err(|error| anyhow::anyhow!("derive ephemeral pubkey: {error:?}"))?

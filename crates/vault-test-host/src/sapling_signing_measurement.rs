@@ -403,9 +403,10 @@ fn build_notes_with_version(
             (a.output().recipient() == &Some(foreign.to_raw_address_bytes())).then_some(i)
         })
         .collect();
-    let address = zcash_keys::address::UnifiedAddress::from_receivers(Some(foreign), None, None)
-        .unwrap()
-        .encode(&params);
+    let address =
+        zcash_keys::address::UnifiedAddress::from_receivers(Some(foreign), None, None, None, None)
+            .unwrap()
+            .encode(&params);
     let mut owned_transparent_derivation = if matches!(destination, Destination::OwnedTransparent) {
         let fingerprint =
             zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED).unwrap();
@@ -1087,6 +1088,8 @@ mod tests {
 
     #[test]
     fn nu7_and_nu8_sapling_full_signing_proves_extracts_and_exports() {
+        use vault_core::SupportedConsensusBranch;
+
         let Some(params) =
             std::env::var_os("VAULT_NU8_SAPLING_PARAMS").map(std::path::PathBuf::from)
         else {
@@ -1095,19 +1098,23 @@ mod tests {
         };
         let mut failures = Vec::new();
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            for (prefix, target) in [
+            for (prefix, branch, target) in [
                 (
                     "nu7",
+                    SupportedConsensusBranch::Nu7,
                     crate::fixture::synthetic_nu7_target_height(network).unwrap(),
                 ),
                 (
                     "nu8",
+                    SupportedConsensusBranch::Nu8,
                     crate::fixture::synthetic_nu8_target_height(network).unwrap(),
                 ),
             ] {
-                for (name, original) in [
+                for (name, version, pools, original) in [
                     (
                         "sapling-to-transparent-v5",
+                        5,
+                        [PoolId::Sapling, PoolId::Sapling],
                         build_notes_with_version(
                             network,
                             2,
@@ -1120,11 +1127,22 @@ mod tests {
                     ),
                     (
                         "sapling-to-transparent-v6",
-                        build_notes_at_height(network, 2, Destination::Transparent, None, target)
-                            .unwrap(),
+                        6,
+                        [PoolId::Sapling, PoolId::Sapling],
+                        build_notes_with_version(
+                            network,
+                            2,
+                            Destination::Transparent,
+                            None,
+                            target,
+                            Some(TxVersion::V6),
+                        )
+                        .unwrap(),
                     ),
                     (
                         "sapling-to-external-ironwood-v6",
+                        6,
+                        [PoolId::Sapling, PoolId::Sapling],
                         build_notes_at_height(
                             network,
                             2,
@@ -1136,12 +1154,21 @@ mod tests {
                     ),
                     (
                         "mixed-sapling-ironwood-v6",
+                        6,
+                        [PoolId::Sapling, PoolId::Ironwood],
                         mixed_original(network, target, false),
                     ),
                 ] {
                     let label = format!("{prefix}/{network:?}/{name}");
+                    assert_eq!(*original.global().tx_version(), version, "{label}");
+                    assert_eq!(
+                        *original.global().consensus_branch_id(),
+                        u32::from(branch),
+                        "{label}"
+                    );
                     match crate::nu8_export::sign_prove_extract(network, &original, Some(&params)) {
                         Ok(signed) => {
+                            assert_eq!(signed.signature_pools, pools, "{label}");
                             eprintln!(
                                 "NU8-SAPLING {label}: ok v{} pools={:?}",
                                 original.global().tx_version(),

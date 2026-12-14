@@ -60,10 +60,13 @@ pub(crate) fn array_values(bytes: &[u8], max: usize) -> Result<Vec<&[u8]>, Error
         .array()
         .map_err(|_| Error::CborDecode)?
         .ok_or(Error::IndefiniteCbor)?;
-    if count > max as u64 {
+    if count > max as u64 || count > (bytes.len() - d.position()) as u64 {
         return Err(Error::ResourceLimit);
     }
-    let mut result = Vec::with_capacity(count as usize);
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(count as usize)
+        .map_err(|_| Error::ResourceLimit)?;
     for _ in 0..count {
         let a = d.position();
         d.skip().map_err(|_| Error::CborDecode)?;
@@ -96,7 +99,11 @@ pub(crate) fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Erro
     let values = array_values(bytes, MAX_ACTION_SIGNATURES)?;
     // Allocate once for the bounded count. Growing the vector would move the
     // inline signatures and free the old allocation without zeroizing it.
-    let mut result = DecodedSignatures(Vec::with_capacity(values.len()));
+    let mut result = DecodedSignatures(Vec::new());
+    result
+        .0
+        .try_reserve_exact(values.len())
+        .map_err(|_| Error::ResourceLimit)?;
     for value in values {
         let mut d = Decoder::new(value);
         if d.array().map_err(|_| Error::CborDecode)? != Some(3) {
@@ -140,7 +147,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
 }
 
 pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error> {
-    if body.is_empty() || body.len() > MAX_ENVELOPE_BYTES {
+    if body.is_empty() || body.len() > kind.admission().envelope_bytes {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
     let schema = match kind {
@@ -193,14 +200,26 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         UrMessageType::RoundRequest => {
             let network = NetworkId::try_from(small(&f, 3)?)?;
             let account = AccountCommitment(fixed(&f, 4)?);
+            let limits = signing_limits();
+            let items = array_values(f.require(9)?, limits.members)?;
             let mut children = Vec::new();
-            for raw in array_values(f.require(9)?, MAX_SIGNING_ROUND_MEMBERS)? {
+            children
+                .try_reserve_exact(items.len())
+                .map_err(|_| Error::ResourceLimit)?;
+            let mut total = 0usize;
+            for raw in items {
                 let item = fields(raw, Schema::RoundChild)?;
+                let pczt = bytes(&item, 3)?;
+                validate_pczt(pczt)?;
+                total = total.checked_add(pczt.len()).ok_or(Error::ResourceLimit)?;
+                if total > limits.total_pczt {
+                    return Err(Error::ResourceLimit);
+                }
                 let request = SigningRequest::new(
                     RequestId(fixed(&item, 2)?),
                     network,
                     account,
-                    bytes(&item, 3)?.to_vec(),
+                    sensitive::copy_bytes(pczt)?,
                 )?;
                 if request.request_digest.0 != fixed(&item, 4)? {
                     return Err(Error::RequestDigestMismatch);
@@ -217,8 +236,28 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         }
         UrMessageType::RoundResponse => {
             let account = AccountCommitment(fixed(&f, 4)?);
+            let limits = signing_limits();
+            let items = array_values(f.require(10)?, limits.members)?;
+            let mut total = 0usize;
+            for raw in &items {
+                let count = Decoder::new(raw)
+                    .array()
+                    .map_err(|_| Error::CborDecode)?
+                    .ok_or(Error::IndefiniteCbor)?;
+                let count = usize::try_from(count).map_err(|_| Error::ResourceLimit)?;
+                if count == 0 || count > MAX_ACTION_SIGNATURES {
+                    return Err(Error::ActionSignatureCount(count));
+                }
+                total = total.checked_add(count).ok_or(Error::ResourceLimit)?;
+                if total > limits.signatures {
+                    return Err(Error::ActionSignatureCount(total));
+                }
+            }
             let mut children = Vec::new();
-            for raw in array_values(f.require(10)?, MAX_SIGNING_ROUND_MEMBERS)? {
+            children
+                .try_reserve_exact(items.len())
+                .map_err(|_| Error::ResourceLimit)?;
+            for raw in items {
                 children.push(SigningRoundResponseItem::new(read_signatures(raw)?));
             }
             let mut sapling_proof_keys = Vec::new();

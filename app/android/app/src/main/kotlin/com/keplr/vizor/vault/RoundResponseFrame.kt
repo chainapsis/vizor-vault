@@ -64,8 +64,10 @@ internal data class RoundResponseMetadata(
                 count.toInt()
             }
             if (counts.size == 2 && counts.first() > ResponseLimits.maximumFirstOfPair) invalid()
-            val budget = ResponseLimits.responseUniqueFragments - frames - counts.sum()
+            val originals = frames + counts.sum()
+            val budget = ResponseLimits.responseUniqueFragments - originals
             val repair = integer("repairFrameCount", 0..ResponseLimits.repairSlotsPerFragment * budget)
+            if (repair > ResponseLimits.maximumResponseSlots - originals) invalid()
             return RoundResponseMetadata(digest("requestDigest"), digest("aggregateReviewHash"),
                 integer("itemCount", 1..ResponseLimits.maximumMembers), integer("canonicalBytes", 1..ResponseLimits.maximumEnvelopeBytes), frames, side,
                 counts, repair)

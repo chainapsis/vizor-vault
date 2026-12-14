@@ -9,9 +9,13 @@ object ResponseLimits {
     const val maximumFrames = 40
     const val maximumMembers = 40
     const val maximumMetadataBytes = 4096
+    const val maximumPlaybackFrames = 128
+    const val maximumResponseSlots = 512
     const val maximumReviewBytes = 262144
     const val maximumSequenceNumber = 1024
     const val maximumSide = 117
     const val repairSlotsPerFragment = 2
+    const val requestSourceParts = 180
+    const val requestUniqueFragments = 512
     const val responseUniqueFragments = 256
 }

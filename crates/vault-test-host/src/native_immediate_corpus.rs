@@ -53,7 +53,7 @@ pub(crate) const CASES_BYTES: &[u8] =
     include_bytes!("../../../fixtures/native-immediate-producer/cases.json");
 
 macro_rules! corpus {
-    ($case:literal) => {{
+    ($case:literal, $bindings:literal) => {{
         CorpusBytes {
             original: include_bytes!(concat!(
                 "../../../fixtures/native-immediate-producer/",
@@ -61,12 +61,16 @@ macro_rules! corpus {
                 "/original.pczt"
             )),
             request: include_bytes!(concat!(
-                "../../../fixtures/native-immediate-producer/",
+                "../../../fixtures/",
+                $bindings,
+                "native-immediate-producer/",
                 $case,
                 "/request.cbor"
             )),
             response: include_bytes!(concat!(
-                "../../../fixtures/native-immediate-producer/",
+                "../../../fixtures/",
+                $bindings,
+                "native-immediate-producer/",
                 $case,
                 "/response.cbor"
             )),
@@ -153,10 +157,19 @@ impl NativeImmediateCase {
 
     fn retained_bytes(self) -> CorpusBytes {
         match self {
-            Self::MainnetThree => corpus!("main-immediate-3"),
-            Self::MainnetSeventeen => corpus!("main-immediate-17"),
-            Self::TestnetThree => corpus!("test-immediate-3"),
-            Self::TestnetSeventeen => corpus!("test-immediate-17"),
+            Self::MainnetThree => corpus!("main-immediate-3", ""),
+            Self::MainnetSeventeen => corpus!("main-immediate-17", ""),
+            Self::TestnetThree => corpus!("test-immediate-3", ""),
+            Self::TestnetSeventeen => corpus!("test-immediate-17", ""),
+        }
+    }
+
+    fn current_capture(self) -> CorpusBytes {
+        match self {
+            Self::MainnetThree => corpus!("main-immediate-3", "hash-domains-v1/"),
+            Self::MainnetSeventeen => corpus!("main-immediate-17", "hash-domains-v1/"),
+            Self::TestnetThree => corpus!("test-immediate-3", "hash-domains-v1/"),
+            Self::TestnetSeventeen => corpus!("test-immediate-17", "hash-domains-v1/"),
         }
     }
 
@@ -267,11 +280,14 @@ fn current_public_corpus(case: NativeImmediateCase) -> Result<CorpusBytes> {
     // current public transport input. No retained header enters product decode.
     let request = request.encode()?;
     validate_case_bytes(case, case.network(), bytes.original, &request, &response)?;
-    Ok(CorpusBytes {
-        request: Box::leak(request.into_boxed_slice()),
-        response: Box::leak(response.into_boxed_slice()),
-        ..bytes
-    })
+    // The producer index pins the source. The separate domain captures must
+    // match both freshly verified independent envelopes byte for byte.
+    let captured = case.current_capture();
+    ensure!(
+        captured.request == request.as_slice() && captured.response == response.as_slice(),
+        "public Immediate domain capture differs"
+    );
+    Ok(captured)
 }
 
 pub(crate) fn index_bytes() -> &'static [u8] {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::current_account;
 use crate::governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key};
 use vault_protocol::{
     Message, RequestId, UrMessageType, logical_manifest::LogicalOperationId,
@@ -16,9 +17,9 @@ fn limits() -> SigningRoundLimits {
 fn payment() -> (SigningAccountContext, SigningRoundRequest) {
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        include_bytes!(
+        &current_account::encoded(include_bytes!(
             "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor"
-        ),
+        )),
     )
     .unwrap() else {
         panic!("public account")

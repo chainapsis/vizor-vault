@@ -284,7 +284,7 @@ fn verify_account_provenance(
     };
     let full = UnifiedFullViewingKey::decode(&params, &current.canonical_ufvk)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    let transparent = full.transparent().context("transparent key")?.serialize();
+    let transparent = full.p2pkh().context("transparent key")?.serialize();
     ensure!(
         producer["transparent_account_pubkey_hex"].as_str()
             == Some(hex::encode(transparent).as_str()),

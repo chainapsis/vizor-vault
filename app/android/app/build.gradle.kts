@@ -213,6 +213,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val compiledAccountSource: DirectoryProperty
     @get:InputDirectory abstract val nativeProducerSource: DirectoryProperty
     @get:InputDirectory abstract val nativeProducerQrSource: DirectoryProperty
+    @get:InputDirectory abstract val retainedProducerSource: DirectoryProperty
     @get:InputDirectory abstract val nativeCorpusQrSource: DirectoryProperty
     @get:InputDirectory abstract val nativeImmediateQrSource: DirectoryProperty
     @get:InputDirectory abstract val appFaultSource: DirectoryProperty
@@ -225,19 +226,23 @@ abstract class GenerateE2eAssets : DefaultTask() {
         val outputRoot = output.get().asFile
         files.delete { delete(outputRoot) }
         files.sync {
-            from(source) { include("account-export.cbor", "review.json", "receive-addresses.json") }
+            from(source) { include("account-export.cbor", "request.cbor", "review.json", "receive-addresses.json") }
             from(compiledAccountSource) { include("compiled-account-export.cbor") }
-            from(requestQr) { include("request.cbor", "frames.json"); rename("frames.json", "request-frames.json") }
+            from(requestQr) { include("frames.json"); rename("frames.json", "request-frames.json") }
             from(requestQr) { include("receive-qr-decoded.json") }
             into(output.dir("native-vault"))
         }
         listOf("maximum-no-change", "ordinary", "self-payment").forEach { profile ->
             files.sync {
                 from(nativeProducerSource.dir("testnet-$profile")) {
+                    include("account-export.cbor", "request.cbor")
+                }
+                from(retainedProducerSource.dir("testnet-$profile")) {
                     include("account-export.cbor", "manifest.json")
+                    rename("account-export.cbor", "source-account-export.cbor")
                 }
                 from(nativeProducerQrSource.dir(profile)) {
-                    include("request.cbor", "frames.json", "review.json")
+                    include("frames.json", "review.json")
                     rename("frames.json", "request-frames.json")
                 }
                 into(output.dir("native-vault-producer/$profile"))
@@ -252,8 +257,13 @@ abstract class GenerateE2eAssets : DefaultTask() {
             "mainnet-self-payment",
         ).forEach { case ->
             files.sync {
+                from(retainedProducerSource.dir(case)) {
+                    include("account-export.cbor")
+                    rename("account-export.cbor", "source-account-export.cbor")
+                }
                 from(nativeCorpusQrSource.dir(case)) {
-                    include("account-export.cbor", "request.cbor", "source-manifest.json", "expected-review.json", "manifest.json")
+                    include("account-export.cbor", "request.cbor", "expected-review.json",
+                        "manifest.json", "source-manifest.json")
                 }
                 from(nativeCorpusQrSource.dir("$case/request-qr")) {
                     include("frames.json")
@@ -428,9 +438,9 @@ val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
             e2eNativeProducerQr.get().dir(profile).asFile.absolutePath,
         )
         inputs.files(
-            rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/account-export.cbor"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-$profile/account-export.cbor"),
             rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/manifest.json"),
-            rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/request.cbor"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-$profile/request.cbor"),
         )
         usePublishedProtocolInput("nativeProducerQr", profile) { e2eNativeProducerQr.get().dir(profile).asFile }
         outputs.dir(e2eNativeProducerQr.map { it.dir(profile) })
@@ -459,8 +469,8 @@ val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
             e2eNativeCorpusQr.get().dir(case).asFile.absolutePath,
         )
         inputs.files(
-            rootProject.file("../../fixtures/native-producer-roundtrip/$case/account-export.cbor"),
-            rootProject.file("../../fixtures/native-producer-roundtrip/$case/request.cbor"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip/$case/account-export.cbor"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip/$case/request.cbor"),
             rootProject.file("../../fixtures/native-producer-roundtrip/$case/manifest.json"),
         )
         usePublishedProtocolInput("nativeCorpusQr", case) { e2eNativeCorpusQr.get().dir(case).asFile }
@@ -488,6 +498,8 @@ val generateE2eNativeImmediateQr = nativeImmediateCases.map { case ->
             e2eNativeImmediateQr.get().dir(case).asFile.absolutePath,
         )
         inputs.files(
+            rootProject.file("../../fixtures/hash-domains-v1/native-immediate-producer/$case/request.cbor"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-immediate-producer/$case/response.cbor"),
             rootProject.file("../../fixtures/native-immediate-producer/INDEX.json"),
             rootProject.file("../../fixtures/native-immediate-producer/cases.json"),
             rootProject.file("../../fixtures/native-immediate-producer/$case/original.pczt"),
@@ -539,6 +551,7 @@ val generateE2eRequestQr by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
     commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
         "vault-request-qr-fixture", e2eRequestQr.get().asFile.absolutePath)
+    inputs.file(rootProject.file("../../fixtures/hash-domains-v1/native-vault/request.cbor"))
     outputs.dir(e2eRequestQr)
     outputs.upToDateWhen { false }
     usePublishedProtocolInput("requestQr") { e2eRequestQr.get().asFile }
@@ -548,10 +561,10 @@ val generateE2eReceiveQr by tasks.registering(Exec::class) {
     dependsOn(generateE2eRequestQr)
     workingDir = rootProject.file("../..")
     commandLine("swift", rootProject.file("../../scripts/receive-address-qr.swift").absolutePath,
-        rootProject.file("../../fixtures/native-vault/receive-addresses.json").absolutePath,
+        rootProject.file("../../fixtures/hash-domains-v1/native-vault/receive-addresses.json").absolutePath,
         e2eRequestQr.get().asFile.absolutePath)
     inputs.files(rootProject.file("../../scripts/receive-address-qr.swift"),
-        rootProject.file("../../fixtures/native-vault/receive-addresses.json"))
+        rootProject.file("../../fixtures/hash-domains-v1/native-vault/receive-addresses.json"))
     outputs.file(e2eRequestQr.map { it.file("receive-qr-decoded.json") })
     usePublishedProtocolInput("requestQr") { e2eRequestQr.get().asFile }
 }
@@ -565,10 +578,11 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
         *generateE2eNativeImmediateQr.toTypedArray(),
         generateE2eSigningRound,
     )
-    source.set(rootProject.file("../../fixtures/native-vault"))
+    source.set(rootProject.file("../../fixtures/hash-domains-v1/native-vault"))
     compiledAccountSource.set(e2eCompiledAccount)
-    nativeProducerSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
+    nativeProducerSource.set(rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip"))
     nativeProducerQrSource.set(e2eNativeProducerQr)
+    retainedProducerSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
     nativeCorpusQrSource.set(e2eNativeCorpusQr)
     nativeImmediateQrSource.set(e2eNativeImmediateQr)
     stageE2eAppFaults?.let { dependsOn(it) }
@@ -584,7 +598,7 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) 
 tasks.withType<Test>().matching { it.name == "testE2eUnitTest" }.configureEach {
     dependsOn("assembleE2e")
     systemProperty("vault.camera.targetApk", layout.buildDirectory.file("outputs/apk/e2e/app-e2e.apk").get().asFile.absolutePath)
-    systemProperty("vault.camera.fixtureRoot", rootProject.file("../../fixtures/native-vault").absolutePath)
+    systemProperty("vault.camera.fixtureRoot", rootProject.file("../../fixtures/hash-domains-v1/native-vault").absolutePath)
 }
 
 abstract class GenerateIntakeBudgetAssets : DefaultTask() {

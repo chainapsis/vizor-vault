@@ -137,9 +137,9 @@ mod tests {
         let vault_protocol::Message::AccountExport(export) =
             vault_protocol::Message::decode_for_ur_type(
                 vault_protocol::UrMessageType::Account.as_str(),
-                include_bytes!(
+                &crate::current_account::encoded(include_bytes!(
                     "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"
-                ),
+                )),
             )
             .unwrap()
         else {

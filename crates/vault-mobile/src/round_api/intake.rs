@@ -1197,7 +1197,7 @@ mod qr_boundary_vectors {
     fn shared_combined_pczt_and_child_vectors_keep_resource_status() {
         let fixture = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/qr-transport-boundaries.tsv"
+            "/../../fixtures/hash-domains-v1/qr-independent-request-boundaries.tsv"
         ))
         .unwrap();
         let mut checked = 0;
