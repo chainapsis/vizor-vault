@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 
 const _id = '1111111111111111111111111111111111111111111111111111111111111111';
@@ -124,8 +125,14 @@ void main() {
         null,
         {'uniqueFragments': 0, 'expectedFragments': 9},
         {'uniqueFragments': true, 'expectedFragments': 9},
-        {'uniqueFragments': 513, 'expectedFragments': 9},
-        {'uniqueFragments': 1, 'expectedFragments': 181},
+        {
+          'uniqueFragments': ResponseLimits.requestUniqueFragments + 1,
+          'expectedFragments': 9,
+        },
+        {
+          'uniqueFragments': 1,
+          'expectedFragments': ResponseLimits.requestSourceParts + 1,
+        },
         {'uniqueFragments': 1, 'expectedFragments': 0},
         {'uniqueFragments': 1, 'expectedFragments': 9, 'pixels': <int>[]},
       ]) {
@@ -150,11 +157,17 @@ void main() {
     final neutral = UnifiedScanSession.fromReply(_start(), _id);
     final selection = UnifiedScanSelection.fromReply({
       ..._selection(signingRound: true),
-      'progress': {'uniqueFragments': 1, 'expectedFragments': 180},
+      'progress': {
+        'uniqueFragments': 1,
+        'expectedFragments': ResponseLimits.requestSourceParts,
+      },
     }, neutral) as UnifiedRequestSelection;
 
     expect(selection.session.signingRound, isTrue);
-    expect(selection.progress.expectedFragments, 180);
+    expect(
+      selection.progress.expectedFragments,
+      ResponseLimits.requestSourceParts,
+    );
   });
 
   test('unified request selection requires an explicit session mode', () {
@@ -235,15 +248,24 @@ void main() {
     final neutral = UnifiedScanSession.fromReply(_start(), _id);
     final selection = UnifiedScanSelection.fromReply({
       ..._selection(signingRound: true),
-      'progress': {'uniqueFragments': 1, 'expectedFragments': 180},
+      'progress': {
+        'uniqueFragments': 1,
+        'expectedFragments': ResponseLimits.requestSourceParts,
+      },
     }, neutral) as UnifiedRequestSelection;
 
     final parsed = SelectedScanState.fromReply({
       ..._selectedSnapshot(),
-      'progress': {'uniqueFragments': 3, 'expectedFragments': 180},
+      'progress': {
+        'uniqueFragments': 3,
+        'expectedFragments': ResponseLimits.requestSourceParts,
+      },
     }, selection) as SelectedScanSnapshot;
 
-    expect(parsed.progress?.expectedFragments, 180);
+    expect(
+      parsed.progress?.expectedFragments,
+      ResponseLimits.requestSourceParts,
+    );
   });
 
   test(
@@ -305,7 +327,10 @@ void main() {
       },
       {
         ..._selectedSnapshot(),
-        'progress': {'uniqueFragments': 1, 'expectedFragments': 181},
+        'progress': {
+          'uniqueFragments': 1,
+          'expectedFragments': ResponseLimits.requestSourceParts + 1,
+        },
       },
       {
         'version': 1,

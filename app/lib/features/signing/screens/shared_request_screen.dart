@@ -1011,7 +1011,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 maximumFrameCount:
                                                     response.isSigningRound
                                                     ? ResponseLimits
-                                                          .maximumCycleFrames
+                                                          .maximumPlaybackFrames
                                                     : 12,
                                                 frameInterval: Duration(
                                                   milliseconds:
@@ -1048,7 +1048,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 maximumFrameCount:
                                                     response.isSigningRound
                                                     ? ResponseLimits
-                                                          .maximumCycleFrames
+                                                          .maximumPlaybackFrames
                                                     : 12,
                                                 frameInterval: Duration(
                                                   milliseconds:

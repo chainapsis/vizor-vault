@@ -124,7 +124,8 @@ internal class UnifiedRoundAdoption private constructor(
                 scan = token
                 val unique = value.int; val expected = value.int
                 val state = value.int
-                if (token.all { it == 0.toByte() } || unique !in 0..512 || expected !in 0..180 ||
+                if (token.all { it == 0.toByte() } || unique !in 0..ResponseLimits.requestUniqueFragments ||
+                    expected !in 0..ResponseLimits.requestSourceParts ||
                     state !in 1..3 || (status == 0) != (state == 3)) throw VaultFailure(VaultFailureCode.STORAGE)
                 return UnifiedRoundAdoption(token, unique, expected, state == 3).also { scan = null }
             } finally { scan?.fill(0); packet.fill(0) }
