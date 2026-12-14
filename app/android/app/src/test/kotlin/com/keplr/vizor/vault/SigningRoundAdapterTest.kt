@@ -514,7 +514,7 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.native.cancellations)
     }
 
-    @Test fun nativeMoneyBoundsRemainWhileRustOwnsPaymentNetworkProjection() {
+    @Test fun unconsumedPaymentNetworkAndMoneySemanticsBelongToTheProducer() {
         val native = RoundNativeFake().apply { memberCount = 2 }
         fun valid() = validSigningRoundReview(native.decode(byteArrayOf(1)), native.binding.hex())
         assertTrue(valid())
@@ -525,7 +525,7 @@ class SigningRoundAdapterTest {
         native.paymentNetworks = listOf("mainnet")
         val root = native.decode(byteArrayOf(1))
         val content = root["content"] as Map<*, *>
-        assertFalse(validSigningRoundReview(root + ("content" to content +
+        assertTrue(validSigningRoundReview(root + ("content" to content +
             ("total_leaving_zat" to 2_100_000_000_000_001L)), native.binding.hex()))
     }
 
