@@ -48,6 +48,11 @@ mod tests {
     }
 }
 
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+
 #[cfg(test)]
 mod anchor_completion;
 pub mod byte_boundary_fixture;

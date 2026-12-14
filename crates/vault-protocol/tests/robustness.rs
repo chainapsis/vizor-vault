@@ -1,6 +1,8 @@
 //! Generated public inputs only; no custody material or platform adapters.
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 #[path = "support/retained_round_facts.rs"]
 mod retained;
 #[path = "support/retained_response_facts.rs"]

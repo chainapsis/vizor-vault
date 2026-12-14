@@ -1,8 +1,7 @@
 //! Test-only extraction of public retained transaction/signature facts.
 //! This does not admit a former wire format to the product decoder and does
 //! not certify the old aggregate hash/signatures under the independent review.
-#[path = "../../../test-support/domain_capture.rs"]
-mod domain_capture;
+use crate::domain_capture;
 use minicbor::Decoder;
 use vault_protocol::{
     AccountCommitment, NetworkId, RequestId, SigningRequest,

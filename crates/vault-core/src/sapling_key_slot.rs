@@ -44,10 +44,6 @@ impl Drop for SaplingKeySlot {
 }
 
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
-#[path = "../../test-support/current_account.rs"]
-mod current_account;
-
-#[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
 mod tests {
     use super::*;
     use core::{any::type_name, hint::black_box, mem::size_of};
@@ -141,7 +137,7 @@ mod tests {
         let vault_protocol::Message::AccountExport(export) =
             vault_protocol::Message::decode_for_ur_type(
                 vault_protocol::UrMessageType::Account.as_str(),
-                &super::current_account::encoded(include_bytes!(
+                &crate::current_account::encoded(include_bytes!(
                     "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"
                 )),
             )
