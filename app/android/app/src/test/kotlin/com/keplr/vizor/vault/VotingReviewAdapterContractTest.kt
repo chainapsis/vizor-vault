@@ -71,8 +71,8 @@ class VotingReviewAdapterContractTest {
                 scheduler.drain()
                 assertEquals(1, native.terminals)
             } else {
-                assertEquals(id, if (producerTest == null) VaultFailureCode.NATIVE else VaultFailureCode.BINDING_MISMATCH,
-                    (completed.exceptionOrNull() as VaultFailure).code)
+                assertEquals(id, VaultFailureCode.NATIVE, (completed.exceptionOrNull() as VaultFailure).code)
+                if (producerTest != null) assertEquals(8L, (completed.exceptionOrNull() as VaultFailure).nativeStatus)
                 assertEquals(1, native.cancellations + native.aborts)
                 assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
             }

@@ -56,7 +56,7 @@ class OrdinarySendAdapterContractTest {
             adapter.cancelReview(operation, shown["reviewId"] as String) {}
             scheduler.drain()
         } else {
-            val expected = expectedFailure ?: if (producerTest == null) VaultFailureCode.NATIVE else VaultFailureCode.BINDING_MISMATCH
+            val expected = expectedFailure ?: VaultFailureCode.NATIVE
             assertEquals(id, expected, (completed.exceptionOrNull() as VaultFailure).code)
             assertEquals(id, if (producerTest != null) 8L else if (id == "status_33" && expectedFailure == null) 33L else null,
                 (completed.exceptionOrNull() as VaultFailure).nativeStatus)
