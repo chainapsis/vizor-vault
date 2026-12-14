@@ -5361,6 +5361,15 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     }
     return result
   }
+  func preparedReviewRound(_ candidate: VaultNativeToken) -> VaultRoundReviewResult {
+    let result = vault_round_prepared_review(candidate)
+    IOSCanonicalPairedE2E.recordReview(result)
+    if IOSSigningRoundE2E.enabled {
+      IOSSigningRoundE2E.recordReview(
+        protectedReads: IOSAppE2E.signingProtectedReads, result: result)
+    }
+    return result
+  }
   func approveRound(
     _ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>
   ) -> VaultRoundLeaseResult {

@@ -585,6 +585,111 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private lazy var requestKeepAwake = IOSRequestKeepAwakeController(idle: idlePreferences)
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
+  private lazy var preparedRoundHandoff = IOSSigningRoundCoordinator.PreparedHandoff(
+    prepare: { [unowned self] hidden, completion in
+      let ticket = self.rustAdmission.ticket()
+      let handle = IOSNativeHandle(hidden)
+      self.rustQueue.async {
+        defer { handle.close() }
+        let result = self.rustAdmission.dispatch(ticket) {
+          IOSNativeHandle(vault_round_prepare_hidden(handle.value))
+        }
+        DispatchQueue.main.async {
+          defer { result?.close() }
+          if let result {
+            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+            IOSAppE2E.recordSigningRoundHiddenAcknowledgement(status: result.value.status, outcome: result.value.outcome)
+            #endif
+            completion(result.value)
+          }
+          else {
+            var failure = VaultRoundPreparedResult(); failure.status = 6
+            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+            IOSAppE2E.recordSigningRoundHiddenAcknowledgement(status: failure.status, outcome: failure.outcome)
+            #endif
+            completion(failure)
+          }
+        }
+      }
+    },
+    review: { [unowned self] prepared, deadline, owner, completion in
+      let expected = IOSPreparedRoundSnapshot(
+        binding: withUnsafeBytes(of: prepared.review_binding) { Array($0) },
+        byteCount: Int(prepared.review_bytes))
+      self.vault.withStorageOwner(owner) {
+        self.vault.reviewSigningRound(token: prepared.candidate, deadline: deadline,
+          completion: completion, prepared: expected)
+      }
+    },
+    commit: { [unowned self] candidate, binding, deadline, owner, completion in
+      let ticket = self.rustAdmission.ticket()
+      let handle = IOSNativeHandle(candidate)
+      self.rustQueue.async {
+        defer { handle.close() }
+        let result = self.rustAdmission.dispatch(ticket) { () -> IOSNativeHandle<VaultRoundCommitResult> in
+          guard owner.isCurrent, IOSMonotonicClock.now() < deadline else {
+            var failure = VaultRoundCommitResult(); failure.status = 6
+            return IOSNativeHandle(failure)
+          }
+          return binding.withUnsafeBufferPointer {
+            IOSNativeHandle(vault_round_commit_prepared(handle.value, $0.baseAddress, $0.count))
+          }
+        }
+        DispatchQueue.main.async {
+          defer { result?.close() }
+          if let result { completion(result.value) }
+          else {
+            var failure = VaultRoundCommitResult(); failure.status = 6
+            completion(failure)
+          }
+        }
+      }
+    },
+    state: { [unowned self] candidate, deadline, completion in
+      let handle = IOSNativeHandle(candidate)
+      self.rustQueue.async {
+        defer { handle.close() }
+        var receipt = self.rustAdmission.withPolicyBarrier { vault_round_prepared_state(handle.value) }
+        while receipt.status == 4, IOSMonotonicClock.now() < deadline {
+          Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
+          receipt = self.rustAdmission.withPolicyBarrier { vault_round_prepared_state(handle.value) }
+        }
+        let result = IOSNativeHandle(receipt)
+        withUnsafeMutableBytes(of: &receipt) { IOSSharedSpendBytes.erase($0) }
+        DispatchQueue.main.async { defer { result.close() }; completion(result.value) }
+      }
+    },
+    abort: { [unowned self] candidate, deadline, completion in
+      let handle = IOSNativeHandle(candidate)
+      self.rustQueue.async {
+        defer { handle.close() }
+        var result = self.rustAdmission.transition { vault_round_abort_prepared(handle.value) }
+        while result.status == 4, IOSMonotonicClock.now() < deadline {
+          Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
+          result = self.rustAdmission.withPolicyBarrier { vault_round_abort_prepared(handle.value) }
+        }
+        let reply = result
+        DispatchQueue.main.async { completion(reply) }
+      }
+    },
+    retire: { [unowned self] candidate, previous, deadline, completion in
+      let handles = ([candidate] + (previous.map { [$0] } ?? [])).map { IOSNativeHandle($0) }
+      self.rustQueue.async {
+        defer { handles.forEach { $0.close() } }
+        var outcome: UInt32 = 0
+        for handle in handles {
+          var status = self.rustAdmission.transition { vault_round_terminal_cancel(handle.value) }
+          while status == 4, IOSMonotonicClock.now() < deadline {
+            Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
+            status = self.rustAdmission.withPolicyBarrier { vault_round_terminal_cancel(handle.value) }
+          }
+          if ![UInt32(0), 2, 5].contains(status) { outcome = status; break }
+        }
+        let status = outcome
+        DispatchQueue.main.async { completion(status) }
+      }
+    }
+  )
   private lazy var signingRounds = IOSSigningRoundCoordinator(
     workEffects: privateWorkEffects, retireRoot: { [weak self] root in self?.retireScanRoot(root) },
     foreground: { [unowned self] in
@@ -681,7 +786,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     endKeepAwake: { [unowned self] id in _ = self.requestKeepAwake.end(id: id) },
     event: { [unowned self] event in
       self.handleSigningRoundEvent(event)
-    }
+    }, preparedHandoff: preparedRoundHandoff
   )
   private var addressWork: IOSPrivateWork = IOSRustPrivateWork(kind: VAULT_WORK_ADDRESS_SCAN)
   private lazy var addressScans = IOSVaultAddressScan(coordinator: vault,
@@ -1184,6 +1289,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testDeferSessionLockStep: ((@escaping () -> Void) -> Void)?
   var testLifecycleLockDidFence: (() -> Void)?
   func testRequestLifecycleLock() { lockMultiWalletAfterBackground() }
+  var testPreparedSigningRoundHandoff: IOSSigningRoundCoordinator.PreparedHandoff { preparedRoundHandoff }
   func testReleaseTerminalSetupFlow() -> Bool {
     precondition(Thread.isMainThread)
     guard setupFlow?.isTerminal != false else { return false }
@@ -4197,17 +4303,19 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       let ownsPresentation = scanPreviewPresentation.ownsRequestAssociation(
         id: request.id, selectedHandle: request.handle)
       let ownsUnifiedCapture = unifiedScans.ownsSelectedCapture(handle: request.handle)
-      switch signingRounds.cancelScan(id: request.id, handle: request.handle) {
-      case .success(let value):
-        if ownsUnifiedCapture {
-          self.completeUnifiedSelectedCleanup(.request, id: request.id) { closed in
-            if closed { result(value) }
-            else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
-          }
-        } else if currentScan || ownsPresentation {
-          scanPreviewPresentation.clearAndDrain(id: request.id, handle: request.handle) { result(value) }
-        } else { result(value) }
-      case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
+      signingRounds.cancelScan(id: request.id, handle: request.handle) { cancelled in
+        switch cancelled {
+        case .success(let value):
+          if ownsUnifiedCapture {
+            self.completeUnifiedSelectedCleanup(.request, id: request.id) { closed in
+              if closed { result(value) }
+              else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
+            }
+          } else if currentScan || ownsPresentation {
+            self.scanPreviewPresentation.clearAndDrain(id: request.id, handle: request.handle) { result(value) }
+          } else { result(value) }
+        case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
+        }
       }
     case "cancelSharedSpendReview":
       guard let request = IOSSigningRoundRequest.cancelReview(call.arguments) else {

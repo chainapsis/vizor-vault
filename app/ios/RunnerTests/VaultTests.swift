@@ -526,6 +526,8 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
     roundApprovalOverride?(review, binding) ?? vault_round_approve(review, binding.baseAddress, binding.count)
   }
   var roundReviewOverride: ((VaultNativeToken) -> VaultRoundReviewResult)?
+  var preparedRoundReviews = 0
+  var preparedRoundReviewOverride: ((VaultNativeToken) -> VaultRoundReviewResult)?
   var phraseBeginOverride: (() -> VaultPhraseBeginResult)?
   var phraseWriteOverride: ((UnsafeMutableBufferPointer<UInt8>) -> UInt32)?
   var beforePhraseWrite: (() -> Void)?
@@ -671,6 +673,10 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   func reviewRound(_ review: VaultNativeToken) -> VaultRoundReviewResult {
     roundReviews += 1
     return roundReviewOverride?(review) ?? vault_custody_round_review(review)
+  }
+  func preparedReviewRound(_ candidate: VaultNativeToken) -> VaultRoundReviewResult {
+    preparedRoundReviews += 1
+    return preparedRoundReviewOverride?(candidate) ?? vault_round_prepared_review(candidate)
   }
   func viewingInstallPrepare(_ install: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
     viewingPrepareStatus ?? vault_custody_viewing_install_prepare(install, protected.baseAddress, protected.count)
@@ -3766,6 +3772,205 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(wipes.contains(MemoryLayout<VaultNativeToken>.size))
     }
     wait(for: [drained], timeout: 8)
+  }
+
+  func testPreparedDecodeAbortKeepsTheActualRustSuccessorResponseRedisplayable() throws {
+    try assertActualPreparedDecodeRollback(replacement: false)
+  }
+
+  func testPreparedDecodeAbortKeepsTheActualRustReplacementResponseRedisplayable() throws {
+    try assertActualPreparedDecodeRollback(replacement: true)
+  }
+
+  func testActualTerminalRetirementBeforePreparedDecodeDoesNotRestoreEitherOwner() throws {
+    try assertActualPreparedDecodeRollback(replacement: true, retireBeforeRead: true)
+  }
+
+  func testActualPreparedReviewAliasRefusalKeepsTheRustSuccessorResponse() throws {
+    try assertActualPreparedDecodeRollback(replacement: false, rejectAliasOffset: 1)
+  }
+
+  func testActualPreparedOwnerAliasRefusalKeepsTheRustReplacementResponse() throws {
+    try assertActualPreparedDecodeRollback(replacement: true, rejectAliasOffset: 2)
+  }
+
+  private func assertActualPreparedDecodeRollback(
+    replacement: Bool, retireBeforeRead: Bool = false, rejectAliasOffset: Int? = nil
+  ) throws {
+    let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "prepared-round-frames", withExtension: "json"))
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
+    XCTAssertEqual(corpus["schema"] as? String, "vault.prepared-review-ios-fixture.v1")
+    XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
+    let fixtures = try XCTUnwrap(corpus["frames"] as? [String: [String]])
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate(), sessions = FaultVaultSessions()
+    let (vault, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions, admission: admission, storageGate: gate)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: vault, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    onMain { vault.didBecomeActive() }
+    let root = try gate.reserveOwner()
+    var aliases = 0, finishes = 0, commits = 0, aborts = 0
+    var rejectAliasAt: Int?
+    var corruptCopy = false
+    var predecessorPair: VaultRoundResponseHandle?
+    var candidate: VaultNativeToken?
+    var terminal: VaultNativeToken?
+    var rounds: IOSSigningRoundCoordinator!
+    let nativeHandoff = onMainValue { bridge.testPreparedSigningRoundHandoff }
+    sessions.preparedRoundReviewOverride = { token in
+      let result = vault_round_prepared_review(token)
+      if corruptCopy {
+        XCTAssertEqual(result.status, 0)
+        XCTAssertNotNil(result.review_json.data)
+        XCTAssertGreaterThan(result.review_json.len, 0)
+        if retireBeforeRead {
+          self.onMain { rounds.interrupt() }
+          XCTAssertEqual(vault_round_terminal_cancel(terminal!), 0)
+        } else if rejectAliasOffset == nil { result.review_json.data?[0] = 0xff }
+      }
+      return result
+    }
+    let handoff = IOSSigningRoundCoordinator.PreparedHandoff(
+      prepare: { token, done in nativeHandoff.prepare(token) { value in
+        if corruptCopy { candidate = value.candidate }
+        done(value)
+      } }, review: nativeHandoff.review,
+      commit: { token, binding, deadline, owner, done in
+        commits += 1; nativeHandoff.commit(token, binding, deadline, owner) { receipt in
+          if commits == 1 { terminal = receipt.terminal_cancel }
+          done(receipt)
+        }
+      }, state: nativeHandoff.state,
+      abort: { token, deadline, done in
+        aborts += 1
+        XCTAssertTrue(candidate.map { IOSSharedSpendBytes.sameToken($0, token) } == true)
+        nativeHandoff.abort(token, deadline, done)
+      }, retire: nativeHandoff.retire)
+    onMain {
+      rounds = IOSSigningRoundCoordinator(
+        workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        foreground: { true },
+        acknowledge: { _, _ in XCTFail("Use prepared hidden acknowledgement") },
+        review: { _, _, _, _ in XCTFail("Use the read-only candidate snapshot") },
+        finish: { token, binding, detail, owner, diagnostics, admitted, done in
+          finishes += 1
+          vault.withStorageOwner(owner) {
+            vault.finishSigningRound(review: token, binding: binding, pinDisplayDetail: detail,
+              admitted: admitted, diagnostics: diagnostics) { outcome in
+                if case .success(let pair) = outcome { predecessorPair = pair }
+                done(outcome)
+              }
+          }
+        },
+        redisplay: { pair, deadline, owner, diagnostics, done in
+          vault.withStorageOwner(owner) {
+            vault.redisplaySigningRound(response: pair, deadline: deadline, diagnostics: diagnostics, completion: done)
+          }
+        },
+        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+        cancelIntake: { vault_round_cancel_intake($0) },
+        concealRequest: { vault_round_conceal_request($0) },
+        terminalCancel: { vault_round_terminal_cancel($0) }, clearCamera: { _ in },
+        makeAlias: {
+          aliases += 1
+          return aliases == rejectAliasAt ? nil : String(format: "%064llx", UInt64(aliases))
+        },
+        event: { _ in }, preparedHandoff: handoff)
+    }
+    defer {
+      onMain {
+        sessions.preparedRoundReviewOverride = nil
+        rounds.interrupt(); vault.didEnterBackground()
+      }
+      awaitCleanup(vault)
+      withExtendedLifetime(bridge) {}
+    }
+    let id = String(repeating: "a", count: 64)
+    func scan(_ name: String) throws -> String {
+      let frames = try XCTUnwrap(fixtures[name])
+      let begin = vault_custody_round_scan_begin()
+      XCTAssertEqual(begin.status, 0)
+      var adoption: Result<IOSSigningRoundCoordinator.Adoption, IOSVaultFailure>!
+      onMain { adoption = rounds.adopt(id: id, begin: begin, storageOwner: root) }
+      let accepted = try adoption.get()
+      onMain {
+        for frame in frames {
+          let result = Array(frame.utf8).withUnsafeBufferPointer {
+            vault_round_scan_frame(begin.scan, $0.baseAddress, $0.count)
+          }
+          XCTAssertTrue([UInt32(0), 4].contains(result.status))
+          _ = rounds.acceptFrame(result, handle: accepted.handle)
+        }
+        XCTAssertTrue(rounds.cameraStopped(handle: accepted.handle,
+          result: vault_round_camera_stopped(begin.scan), completeCamera: { true }))
+      }
+      return accepted.handle
+    }
+    let first = try scan(replacement ? "ordinary" : "successor0")
+    let reviewed = expectation(description: "actual prepared review committed")
+    var review: [String: Any]?
+    onMain { rounds.acknowledgeHidden(id: id, handle: first) {
+      if case .failure(let failure) = $0 { XCTFail("Initial prepare: \(failure)") }
+      review = try? $0.get(); reviewed.fulfill()
+    } }
+    wait(for: [reviewed], timeout: 15)
+    let ready = try XCTUnwrap(review)
+    let signed = expectation(description: "actual protected finish and response")
+    var response: [String: Any]?
+    onMain { rounds.finish(id: id, reviewId: ready["reviewId"] as! String, binding: ready["binding"] as! String) {
+      if case .failure(let failure) = $0 { XCTFail("Initial finish: \(failure)") }
+      response = try? $0.get(); signed.fulfill()
+    } }
+    wait(for: [signed], timeout: 15)
+    let displayed = try XCTUnwrap(response)
+    let pair = try XCTUnwrap(predecessorPair)
+    onMain {
+      XCTAssertEqual(try? rounds.concealResponse(id: id, displayId: displayed["displayId"] as! String).get()["status"] as? String, "hidden")
+    }
+    let reads = keychain.protectedQueryFlags.count
+    corruptCopy = true
+    let second = try scan(replacement ? "successor0" : "successor1")
+    rejectAliasAt = rejectAliasOffset.map { aliases + $0 }
+    let rejected = expectation(description: "actual candidate abort drained")
+    onMain { rounds.acknowledgeHidden(id: id, handle: second) {
+      XCTAssertEqual($0.failure, rejectAliasOffset == nil ? .cancelled : .native); rejected.fulfill()
+    } }
+    wait(for: [rejected], timeout: 15)
+    XCTAssertEqual(commits, 1); XCTAssertEqual(aborts, 1); XCTAssertEqual(finishes, 1)
+    XCTAssertEqual(sessions.preparedRoundReviews, 2); XCTAssertEqual(sessions.roundReviews, 0)
+    XCTAssertEqual(keychain.protectedQueryFlags.count, reads)
+    if retireBeforeRead {
+      onMain {
+        XCTAssertFalse(rounds.hasOwner)
+        XCTAssertFalse(root.isCurrent)
+        XCTAssertFalse(rounds.hasCleanupFault)
+      }
+      let actual = vault_round_redisplay(pair)
+      XCTAssertNotEqual(actual.status, 0)
+      XCTAssertNil(actual.metadata_json.data)
+      vault_mobile_free(actual.metadata_json)
+      return
+    }
+    let aborted = vault_round_prepared_state(try XCTUnwrap(candidate))
+    XCTAssertEqual(aborted.status, 0); XCTAssertEqual(aborted.state, 4)
+    let actual = vault_round_redisplay(pair)
+    XCTAssertEqual(actual.status, 0)
+    if let bytes = actual.metadata_json.data {
+      let metadata = IOSSigningRoundMetadata(bytes: UnsafeBufferPointer(start: bytes, count: actual.metadata_json.len))
+      XCTAssertEqual(metadata?.operationId, (ready["review"] as? [String: Any])?["operation_id"] as? String)
+      XCTAssertEqual(metadata?.identity.aggregateReviewHash, ready["binding"] as? String)
+      metadata?.close()
+    } else { XCTFail("Original response metadata was lost") }
+    vault_mobile_free(actual.metadata_json)
+    let redisplayed = expectation(description: "same response redisplayed through iOS")
+    onMain { rounds.redisplayResponse(id: id) {
+      XCTAssertEqual((try? $0.get())?["id"] as? String, id)
+      redisplayed.fulfill()
+    } }
+    wait(for: [redisplayed], timeout: 15)
+    XCTAssertEqual(keychain.protectedQueryFlags.count, reads)
+    onMain { XCTAssertTrue(rounds.hasOwner); XCTAssertTrue(root.isCurrent); XCTAssertFalse(rounds.hasCleanupFault) }
   }
 
   func testSigningRoundReviewHonorsExactStorageOwnerAndExclusiveAdmission() throws {

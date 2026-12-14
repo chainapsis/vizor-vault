@@ -770,8 +770,19 @@ final class IOSSigningRoundCoordinator {
                     @escaping (Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void) -> Void
   typealias Event = ([String: Any]) -> Void
 
+  struct PreparedHandoff {
+    let prepare: (VaultNativeToken, @escaping (VaultRoundPreparedResult) -> Void) -> Void
+    let review: (VaultRoundPreparedResult, TimeInterval, IOSVaultStorageGate.Owner,
+                 @escaping (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void) -> Void
+    let commit: (VaultNativeToken, [UInt8], TimeInterval, IOSVaultStorageGate.Owner,
+                 @escaping (VaultRoundCommitResult) -> Void) -> Void
+    let state: (VaultNativeToken, TimeInterval, @escaping (VaultRoundCommitResult) -> Void) -> Void
+    let abort: (VaultNativeToken, TimeInterval, @escaping (VaultRoundAbortResult) -> Void) -> Void
+    let retire: (VaultNativeToken, VaultNativeToken?, TimeInterval, @escaping (UInt32) -> Void) -> Void
+  }
+
   private enum Phase: Equatable {
-    case scanning, awaitingCameraStop, awaitingHidden, preparing, reviewing, authorizing, cancelling
+    case scanning, awaitingCameraStop, awaitingHidden, preparing, committing, reviewing, authorizing, cancelling
   }
   private final class Stage {
     let alias: String
@@ -784,6 +795,15 @@ final class IOSSigningRoundCoordinator {
     var requestRetire: IOSNativeHandle<VaultNativeToken>?
     var diagnostics: IOSPhraseDiagnosticTrace?
     var preparationCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
+    var prepared: IOSNativeHandle<VaultRoundPreparedResult>?
+    var committed = false
+    var originalId: String?
+    var replacementId: String?
+    var cancelCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
+    var actionDeadline: TimeInterval?
+    var cleanupDeadline: TimeInterval?
+    var nativeCallbacks = 0
+    var cleanupReady: (() -> Void)?
     let stagedFinalCandidate: Bool
     init(alias: String, scan: VaultNativeToken,
          stagedFinalCandidate: Bool) {
@@ -791,7 +811,7 @@ final class IOSSigningRoundCoordinator {
       self.stagedFinalCandidate = stagedFinalCandidate
     }
     func closeHandles() {
-      scan.close(); hidden?.close(); reviewToken?.close(); requestRetire?.close()
+      scan.close(); hidden?.close(); reviewToken?.close(); requestRetire?.close(); prepared?.close()
     }
     deinit { closeHandles() }
   }
@@ -826,6 +846,7 @@ final class IOSSigningRoundCoordinator {
     var terminalCancel: IOSNativeHandle<VaultNativeToken>?
     var lifecycleTerminating = false
     var pendingTermination: (requestedId: String, completion: (Result<[String: Any], IOSVaultFailure>) -> Void)?
+    var abortedScan: (id: String, alias: String)?
     init(id: String, storageOwner: IOSVaultStorageGate.Owner) {
       self.id = id; self.storageOwner = storageOwner
     }
@@ -834,6 +855,7 @@ final class IOSSigningRoundCoordinator {
   private let now: () -> TimeInterval
   private let foreground: () -> Bool
   private let acknowledge: Acknowledge
+  private let preparedHandoff: PreparedHandoff?
   private let review: Review
   private let finishProtected: Finish
   private let redisplayProtected: Redisplay
@@ -865,7 +887,7 @@ final class IOSSigningRoundCoordinator {
        makeAlias: @escaping () -> String? = IOSSharedSpendBytes.randomAlias,
        concealDisplay: @escaping (String) -> Void = { _ in },
        endKeepAwake: @escaping (String) -> Void = { _ in },
-       event: @escaping Event) {
+       event: @escaping Event, preparedHandoff: PreparedHandoff? = nil) {
     self.now = now; self.foreground = foreground; self.acknowledge = acknowledge
     self.review = review; finishProtected = finish; redisplayProtected = redisplay; fetchFrame = frame
     self.cancelIntake = cancelIntake; self.concealRequest = concealRequest
@@ -874,6 +896,7 @@ final class IOSSigningRoundCoordinator {
     self.makeAlias = makeAlias; self.concealDisplay = concealDisplay
     self.endKeepAwake = endKeepAwake; self.event = event
     self.workEffects = workEffects; self.retireRoot = retireRoot
+    self.preparedHandoff = preparedHandoff
   }
 
   var hasOwner: Bool { operation != nil }
@@ -965,6 +988,7 @@ final class IOSSigningRoundCoordinator {
     current.stage = Stage(
       alias: alias, scan: begin.scan,
       stagedFinalCandidate: stagedFinalCandidate)
+    current.abortedScan = nil
     if storageOwner.privateWork == nil && workEffects.bind(VAULT_WORK_SIGNING_ROUND, root: storageOwner,
       protect: { [weak self, weak storageOwner] in
         self?.hasCleanupFault = true
@@ -1196,13 +1220,17 @@ final class IOSSigningRoundCoordinator {
     endKeepAwake(current.id)
     stage.phase = .preparing
     stage.preparationCompletion = completion
-    acknowledge(hidden.value) { result in
+    let receive: (VaultRoundHiddenAcknowledgeResult) -> Void = { result in
       var native = result
       defer { withUnsafeMutableBytes(of: &native) { IOSSharedSpendBytes.erase($0) } }
       guard self.operation === current, current.stage === stage else { return }
       if stage.phase == .cancelling { return }
       guard stage.phase == .preparing else { return }
       if current.lifecycleTerminating {
+        if stage.prepared != nil {
+          self.rollbackStage(current, stage: stage, failure: .cancelled, drainAsynchronously: true)
+          return
+        }
         if native.status == 0, [UInt32(1), 3].contains(native.outcome),
            Self.nonzero(native.terminal_cancel) {
           current.terminalCancel = IOSNativeHandle(native.terminal_cancel)
@@ -1308,20 +1336,40 @@ final class IOSSigningRoundCoordinator {
       }
       stage.reviewToken = IOSNativeHandle(native.review)
       stage.requestRetire = IOSNativeHandle(native.request_retire)
-      current.terminalCancel = IOSNativeHandle(native.terminal_cancel)
-      stage.phase = .reviewing
+      if stage.prepared == nil { current.terminalCancel = IOSNativeHandle(native.terminal_cancel) }
+      stage.phase = stage.prepared == nil ? .reviewing : .preparing
       guard let actionDeadline = IOSProtectedAction.deadline(now: self.now()) else {
         completion(.failure(.expired)); self.terminateCurrent(.expired); return
       }
+      stage.actionDeadline = actionDeadline
       let replacement = native.outcome == 3
-      self.review(native.review, actionDeadline, current.storageOwner) { result in
-        guard self.operation === current, current.stage === stage, stage.phase == .reviewing else {
+      let read: Review = { token, deadline, owner, done in
+        if let prepared = stage.prepared, let handoff = self.preparedHandoff {
+          handoff.review(prepared.value, deadline, owner, done)
+        } else { self.review(token, deadline, owner, done) }
+      }
+      let preparedRead = stage.prepared != nil
+      if preparedRead { stage.nativeCallbacks += 1 }
+      var readPending = true
+      read(native.review, actionDeadline, current.storageOwner) { result in
+        guard readPending else { return }
+        readPending = false
+        defer { if preparedRead { self.finishPreparedCallback(stage) } }
+        guard self.operation === current, current.stage === stage,
+              stage.phase == (stage.prepared == nil ? .reviewing : .preparing) else {
           if case .success(let review) = result { review.close() }
           return
         }
         switch result {
-        case .failure(let failure): completion(.failure(failure)); self.terminateCurrent(failure)
+        case .failure(let failure):
+          if stage.prepared != nil { self.rollbackStage(current, stage: stage, failure: failure) }
+          else { completion(.failure(failure)); self.terminateCurrent(failure) }
         case .success(let review):
+
+          if stage.prepared != nil {
+            self.commitDecodedReview(review, current: current, stage: stage, replacement: replacement)
+            return
+          }
 
           guard let reviewId = self.makeAlias() else {
             review.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
@@ -1370,6 +1418,166 @@ final class IOSSigningRoundCoordinator {
         }
       }
     }
+    if let handoff = preparedHandoff {
+      stage.originalId = id
+      stage.nativeCallbacks += 1
+      var preparePending = true
+      handoff.prepare(hidden.value) { result in
+        guard preparePending else { return }
+        preparePending = false
+        defer { self.finishPreparedCallback(stage) }
+        var prepared = result
+        defer { withUnsafeMutableBytes(of: &prepared) { IOSSharedSpendBytes.erase($0) } }
+        guard self.operation === current, current.stage === stage, stage.phase == .preparing else {
+          if prepared.status == 0, Self.nonzero(prepared.candidate) {
+            stage.nativeCallbacks += 1
+            if stage.cleanupDeadline == nil { stage.cleanupDeadline = self.now() + IOSProtectedAction.seconds }
+            handoff.abort(prepared.candidate, stage.cleanupDeadline!) { _ in self.finishPreparedCallback(stage) }
+          }
+          return
+        }
+        var mapped = VaultRoundHiddenAcknowledgeResult()
+        mapped.status = prepared.status; mapped.outcome = prepared.outcome
+        mapped.review = prepared.candidate; mapped.request_retire = prepared.request_retire
+        mapped.terminal_cancel = prepared.terminal_cancel; mapped.response = prepared.response
+        defer { withUnsafeMutableBytes(of: &mapped) { IOSSharedSpendBytes.erase($0) } }
+        if prepared.status == 0, [UInt32(1), 3].contains(prepared.outcome) {
+          guard Self.nonzero(prepared.candidate) else {
+            self.rollbackStage(current, stage: stage, failure: .native); return
+          }
+          stage.prepared = IOSNativeHandle(prepared)
+          guard Self.nonzero(prepared.request_retire), Self.nonzero(prepared.terminal_cancel),
+                Self.zero(prepared.response.display), Self.zero(prepared.response.acknowledgement),
+                prepared.review_bytes > 0,
+                Int(prepared.review_bytes) <= IOSSigningRoundLimits.maximumReviewBytes else {
+            self.rollbackStage(current, stage: stage, failure: .native); return
+          }
+        } else {
+          guard withUnsafeBytes(of: prepared.review_binding, { $0.allSatisfy { $0 == 0 } }),
+                prepared.review_bytes == 0 else {
+            self.rollbackStage(current, stage: stage, failure: .native); return
+          }
+        }
+        receive(mapped)
+      }
+    } else { acknowledge(hidden.value, receive) }
+  }
+
+  private func finishPreparedCallback(_ stage: Stage) {
+    precondition(Thread.isMainThread && stage.nativeCallbacks > 0)
+    stage.nativeCallbacks -= 1
+    if stage.nativeCallbacks == 0 {
+      let ready = stage.cleanupReady
+      stage.cleanupReady = nil
+      ready?()
+      if let current = operation { rollbackPreparedOnExitIfReady(current, stage: stage) }
+    }
+  }
+
+  private func rollbackPreparedOnExitIfReady(_ current: Operation, stage: Stage) {
+    guard operation === current, current.stage === stage, stage.phase == .committing,
+          stage.prepared != nil, stage.nativeCallbacks == 0,
+          current.lifecycleTerminating || current.pendingTermination != nil else { return }
+    rollbackStage(current, stage: stage, failure: .cancelled)
+  }
+
+  private func commitDecodedReview(
+    _ review: IOSSigningRoundReview, current: Operation, stage: Stage, replacement: Bool
+  ) {
+    guard let prepared = stage.prepared, let handoff = preparedHandoff else {
+      review.close(); return
+    }
+    let candidate = prepared.value
+    let binding = withUnsafeBytes(of: candidate.review_binding) { Array($0) }
+    guard let deadline = stage.actionDeadline, now() < deadline else {
+      review.close(); rollbackStage(current, stage: stage, failure: .expired); return
+    }
+    guard review.binding == binding, foreground(), current.storageOwner.isCurrent,
+          !current.lifecycleTerminating, current.pendingTermination == nil else {
+      review.close(); rollbackStage(current, stage: stage, failure: .cancelled); return
+    }
+    guard review.pinSigningDetail != nil else {
+      review.close(); rollbackStage(current, stage: stage, failure: .native); return
+    }
+    guard let reviewId = makeAlias(), IOSSharedSpendBytes.isDigest(reviewId),
+          replacement == (current.nativeOperationId != nil && current.nativeOperationId != review.operationId) else {
+      review.close(); rollbackStage(current, stage: stage, failure: .native); return
+    }
+    let ownerId: String
+    if replacement {
+      guard let alias = makeAlias(), IOSSharedSpendBytes.isDigest(alias), alias != current.id else {
+        review.close(); rollbackStage(current, stage: stage, failure: .native); return
+      }
+      ownerId = alias
+      stage.replacementId = alias
+    } else { ownerId = current.id }
+    // Reserve every local object/alias and the reply before the irreversible step.
+    stage.review = review; stage.reviewId = reviewId; stage.phase = .committing
+    let reply: [String: Any] = [
+      "version": 1, "outcome": replacement ? "replaced" : "reviewed",
+      "id": current.id, "ownerId": ownerId, "phase": "reviewing", "reviewId": reviewId,
+      "binding": review.bindingHex, "review": review.review,
+    ]
+    func valid(_ receipt: VaultRoundCommitResult) -> Bool {
+      receipt.status == 0 && receipt.state == 2 && Self.nonzero(receipt.review) &&
+        IOSSharedSpendBytes.sameToken(receipt.request_retire, candidate.request_retire) &&
+        IOSSharedSpendBytes.sameToken(receipt.terminal_cancel, candidate.terminal_cancel)
+    }
+    func resolve(_ receipt: VaultRoundCommitResult, queried: Bool) {
+      guard self.operation === current, current.stage === stage, stage.phase == .committing else { return }
+      if valid(receipt) {
+        stage.committed = true
+        guard self.now() < deadline else {
+          self.rollbackStage(current, stage: stage, failure: .expired); return
+        }
+        guard self.foreground(), current.storageOwner.isCurrent,
+              !current.lifecycleTerminating, current.pendingTermination == nil else {
+          self.rollbackStage(current, stage: stage, failure: .cancelled); return
+        }
+        stage.reviewToken?.close(); stage.requestRetire?.close()
+        stage.reviewToken = IOSNativeHandle(receipt.review)
+        stage.requestRetire = IOSNativeHandle(receipt.request_retire)
+        current.terminalCancel = IOSNativeHandle(receipt.terminal_cancel)
+        current.id = ownerId; current.nativeOperationId = review.operationId
+        if let display = current.response?.displayId { self.concealDisplay(display) }
+        current.response?.frameFence.close(); current.response?.metadata?.close()
+        current.response = nil
+        current.retainedPrefix = review.roundIndex > 0
+        stage.phase = .reviewing
+        let completion = stage.preparationCompletion
+        stage.preparationCompletion = nil
+        completion?(.success(reply))
+      } else if !queried {
+        // A malformed/lost result does not establish whether commit happened.
+        // Query the exact candidate once; never resubmit commit.
+        if stage.cleanupDeadline == nil { stage.cleanupDeadline = self.now() + IOSProtectedAction.seconds }
+        stage.nativeCallbacks += 1
+        var statePending = true
+        handoff.state(candidate.candidate, stage.cleanupDeadline!) {
+          guard statePending else { return }; statePending = false
+          defer { self.finishPreparedCallback(stage) }
+          resolve($0, queried: true)
+        }
+      } else if receipt.status == 0, [UInt32(1), 3, 4].contains(receipt.state),
+                Self.zero(receipt.review), Self.zero(receipt.request_retire), Self.zero(receipt.terminal_cancel) {
+        self.rollbackStage(current, stage: stage, failure: .native)
+      } else if current.lifecycleTerminating || current.pendingTermination != nil {
+        self.rollbackStage(current, stage: stage, failure: .cancelled)
+      } else {
+        // Unknown cleanup cannot admit another owner or offer an old response.
+        self.hasCleanupFault = true; current.storageOwner.block()
+        let completion = stage.preparationCompletion
+        stage.preparationCompletion = nil
+        completion?(.failure(.storage))
+      }
+    }
+    stage.nativeCallbacks += 1
+    var commitPending = true
+    handoff.commit(candidate.candidate, binding, deadline, current.storageOwner) {
+      guard commitPending else { return }; commitPending = false
+      defer { self.finishPreparedCallback(stage) }
+      resolve($0, queried: false)
+    }
   }
 
   func finish(id: String, reviewId: String, binding: String,
@@ -1390,6 +1598,10 @@ final class IOSSigningRoundCoordinator {
       diagnostics.fail("cancelled")
       completion(.failure(.cancelled)); terminateCurrent(.cancelled); return
     }
+    // Matching approval arguments acknowledge delivery. The camera's original
+    // scan alias no longer has authority over this review or later signing work.
+    stage.prepared?.close(); stage.prepared = nil
+    stage.originalId = nil; stage.replacementId = nil
     var protectedAdmitted = false
     finishProtected(reviewToken.value, review.binding, review.pinSigningDetail, current.storageOwner, diagnostics, {
       guard self.operation === current, current.stage === stage, stage.phase == .reviewing,
@@ -1614,6 +1826,26 @@ final class IOSSigningRoundCoordinator {
     return .success(["version": 1, "id": id, "status": "revoked"])
   }
 
+  func cancelScan(id: String, handle alias: String,
+                  completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let current = operation else {
+      completion(.success(["version": 1, "id": id, "status": "absent", "retained": false])); return
+    }
+    guard let stage = current.stage, stage.alias == alias,
+          stage.originalId == id || current.id == id else {
+      let retained = current.abortedScan?.id == id && current.abortedScan?.alias == alias &&
+        current.id == id && current.storageOwner.isCurrent && current.response != nil && current.stage == nil
+      completion(.success(["version": 1, "id": id, "status": "absent", "retained": retained])); return
+    }
+    guard stage.cancelCompletion == nil else { completion(.failure(.busy)); return }
+    if stage.prepared == nil && ![.scanning, .awaitingCameraStop, .awaitingHidden, .preparing].contains(stage.phase) {
+      completion(.success(["version": 1, "id": id, "status": "absent", "retained": false])); return
+    }
+    stage.cancelCompletion = completion
+    _ = rollbackStage(current, stage: stage, failure: .cancelled, drainAsynchronously: true)
+  }
+
   func cancelReview(id: String, reviewId: String) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
     guard let current = operation, current.id == id, let stage = current.stage,
@@ -1659,9 +1891,11 @@ final class IOSSigningRoundCoordinator {
       )
       return
     }
-    if let phase = current.stage?.phase, phase == .preparing || phase == .cancelling {
+    if let phase = current.stage?.phase,
+       phase == .preparing || phase == .committing || phase == .cancelling {
       guard current.pendingTermination == nil else { completion(.failure(.busy)); return }
       current.pendingTermination = (id, completion)
+      if let stage = current.stage { rollbackPreparedOnExitIfReady(current, stage: stage) }
       return
     }
     completion(terminateNow(current))
@@ -1693,13 +1927,14 @@ final class IOSSigningRoundCoordinator {
       return
     }
     if let stage = current.stage,
-       stage.phase == .preparing || stage.phase == .cancelling ||
+       stage.phase == .preparing || stage.phase == .committing || stage.phase == .cancelling ||
          (stage.phase == .reviewing && stage.review == nil) ||
          stage.phase == .authorizing {
       current.lifecycleTerminating = true
       clearCamera(stage.alias)
       if let display = current.response?.displayId { concealDisplay(display) }
       current.response?.frameFence.close(); current.response?.metadata?.close(); current.response?.metadata = nil
+      rollbackPreparedOnExitIfReady(current, stage: stage)
       return
     }
     let released: Bool
@@ -1729,7 +1964,7 @@ final class IOSSigningRoundCoordinator {
     drainAsynchronously: Bool = false
   ) -> Bool {
     guard operation === current, current.stage === stage else { return true }
-    if failure == .storage {
+    if failure == .storage && stage.prepared == nil {
       hasCleanupFault = true; current.storageOwner.block()
       terminateCurrent(.storage); return operation !== current
     }
@@ -1740,41 +1975,107 @@ final class IOSSigningRoundCoordinator {
     }
     clearCamera(stage.alias)
     stage.phase = .cancelling
-    let finish: (UInt32) -> Void = { status in
+    var retainedOutcome: Bool?
+    var terminalExitSettled = false
+    if stage.cleanupDeadline == nil { stage.cleanupDeadline = now() + IOSProtectedAction.seconds }
+    let cleanupDeadline = stage.cleanupDeadline!
+    func finish(_ status: UInt32) {
       precondition(Thread.isMainThread)
       guard self.operation === current, current.stage === stage,
             stage.phase == .cancelling else { return }
+      guard stage.nativeCallbacks == 0 else {
+        stage.cleanupReady = { finish(status) }
+        return
+      }
+      if [UInt32(0), 2].contains(status),
+         let handoff = self.preparedHandoff, stage.originalId != nil, !terminalExitSettled,
+         current.lifecycleTerminating || current.pendingTermination != nil,
+         let terminal = stage.prepared?.value.terminal_cancel ?? current.terminalCancel?.value {
+        // Either exact terminal may own an unadopted replacement's closing
+        // marker. Drain both on the worker before releasing the native owner.
+        stage.nativeCallbacks += 1
+        handoff.retire(terminal, current.terminalCancel?.value, cleanupDeadline) { status in
+          defer { self.finishPreparedCallback(stage) }
+          terminalExitSettled = true; retainedOutcome = false
+          finish([UInt32(0), 2, 5].contains(status) ? 0 : 9)
+        }
+        return
+      }
       let completion = stage.preparationCompletion
       stage.preparationCompletion = nil
+      let cancelled = stage.cancelCompletion
+      stage.cancelCompletion = nil
+      let requestedId = stage.originalId ?? current.id
+      func cancelledReply(_ retained: Bool) {
+        if self.hasCleanupFault { cancelled?(.failure(.storage)) }
+        else { cancelled?(.success(["version": 1, "id": requestedId, "status": "revoked", "retained": retained])) }
+      }
       if status == 5 {
         self.close(current)
         completion?(.failure(.expired))
+        cancelledReply(false)
         return
       }
       guard [UInt32(0), 2].contains(status) else {
         self.hasCleanupFault = true
         current.storageOwner.block()
+        let pending = current.pendingTermination
+        current.pendingTermination = nil
+        pending?.completion(.failure(.storage))
         completion?(.failure(.storage))
+        cancelled?(.failure(.storage))
         return
       }
 
       stage.review?.close()
+      if retainedOutcome == false {
+        let pending = current.pendingTermination
+        current.pendingTermination = nil
+        self.close(current)
+        if let pending {
+          pending.completion(self.hasCleanupFault ? .failure(.storage) :
+            .success(["version": 1, "id": pending.requestedId, "status": "closed"]))
+        }
+        completion?(.failure(self.hasCleanupFault ? .storage : failure)); cancelledReply(false)
+        return
+      }
       if current.lifecycleTerminating {
         _ = self.terminateNow(current)
         completion?(.failure(.cancelled))
+        cancelledReply(false)
         return
       }
       if let pending = current.pendingTermination {
         current.pendingTermination = nil
         pending.completion(self.terminateNow(current))
         completion?(.failure(.cancelled))
+        cancelledReply(false)
         return
       }
       current.stage = nil
       self.closeIfEmpty(current)
+      if current.response != nil, self.operation === current {
+        current.abortedScan = (requestedId, stage.alias)
+      }
       completion?(.failure(failure))
+      cancelledReply(current.response != nil && self.operation === current)
     }
-    let cleanupDeadline = now() + IOSProtectedAction.seconds
+    if let prepared = stage.prepared, let handoff = preparedHandoff {
+      handoff.abort(prepared.value.candidate, cleanupDeadline) { result in
+        if (current.lifecycleTerminating || current.pendingTermination != nil),
+           [UInt32(2), 5, 15].contains(result.status), result.retained == 0 {
+          retainedOutcome = false
+          finish(0); return
+        }
+        guard result.status == 0, result.retained <= 1,
+              result.retained == 0 || (!stage.committed && current.response != nil) else {
+          finish(9); return
+        }
+        retainedOutcome = result.retained == 1
+        finish(0)
+      }
+      return true
+    }
     if drainAsynchronously {
       drainIntake(stage.scan.value, cleanupDeadline, finish)
       return true
