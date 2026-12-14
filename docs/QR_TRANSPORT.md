@@ -26,6 +26,14 @@ transport. Apply the [evidence policy](SECURITY.md#threat-model-and-evidence).
 
 ## Native scan presentation handoff
 
+Flutter's [ScanHandoffOwner](../app/lib/features/scanning/state/scan_handoff_owner.dart)
+assembles prepared request/address selections and sequences scan close effects.
+AppController retains admission, the same private-operation lease, lifecycle
+classification and route publication. UnifiedScanController retains native
+delivery, reconciliation and deadlines; the selected child retains cleanup
+and rendered-content confirmation. This Dart separation changes no native
+capture or hidden-frame acknowledgement boundary below.
+
 - Bind camera, callback and presentation tickets to the exact operation,
   selected handle, storage/viewing generation and native epoch. Close frame
   admission immediately on stop and use single-flight/backpressure.
