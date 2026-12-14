@@ -1460,7 +1460,10 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNotNil(parse([["pool": "orchard", "count": 1], ["pool": "ironwood", "count": 1]]))
     XCTAssertNil(parse(nil))
     XCTAssertNil(parse([["pool": "orchard", "count": true]]))
-    XCTAssertNil(parse([["pool": "orchard", "count": 1], ["pool": "orchard", "count": 1]]))
+    // producer_row_08_payment_opaque_outputs owns pool/order/count semantics.
+    XCTAssertNotNil(parse([["pool": "orchard", "count": 1], ["pool": "orchard", "count": 1]]))
+    XCTAssertNotNil(parse([["pool": "ironwood", "count": 0], ["pool": "orchard", "count": 1]]))
+    XCTAssertNil(parse(Array(repeating: ["pool": "orchard", "count": 1], count: 3)))
     var review = fixture.review
     var content = review["content"] as! [String: Any]
     content["opaque_zero_outputs"] = [] as [Any]

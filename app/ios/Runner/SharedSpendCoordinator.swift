@@ -170,14 +170,11 @@ enum IOSSigningRoundValidation {
 
   static func validOpaqueZeroOutputs(_ value: Any?) -> Bool {
     guard let outputs = value as? [[String: Any]], outputs.count <= 2 else { return false }
-    var previousPool = -1
     for output in outputs {
       guard Set(output.keys) == ["pool", "count"],
-            let pool = output["pool"] as? String,
-            let index = ["orchard", "ironwood"].firstIndex(of: pool), index > previousPool,
-            let count = unsigned(output["count"], maximum: Int(UInt32.max)), count > 0
+            output["pool"] is String,
+            unsigned(output["count"], maximum: Int(UInt32.max)) != nil
       else { return false }
-      previousPool = index
     }
     return true
   }
