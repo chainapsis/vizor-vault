@@ -1098,7 +1098,7 @@ authorization cannot release a protected record, be reused for signing or
 phrase viewing, or borrow hidden-vault spending authority.
 
 On Testnet, Connect offers both **Show QR with Quantum storage** and
-**Shielded only instead** for base and hidden accounts. The former requires a
+**Shielded only** for base and hidden accounts. The former requires a
 fresh purpose-6 authorization every time and adds key 23; the latter retains
 the verification-only kind-8 export without key 23. Mainnet offers the plain
 account QR only. Showing the prepared Quantum-Safe receive address requires
