@@ -369,7 +369,7 @@ fn validate_case_bytes(
         response.encode()? == response_bytes,
         "non-canonical response"
     );
-    let prepared = vault_core::signing_round_verification::prepare_round_zero(
+    let prepared = vault_core::signing_round_verification::prepare_request(
         &account,
         SpendPolicy::provisional(policy_network),
         round,
@@ -882,7 +882,6 @@ mod tests {
             let mutated = SigningRoundResponse::new(
                 &round,
                 response.aggregate_review_hash(),
-                response.accepted_prefix_digest(),
                 vec![SigningRoundResponseItem::new(signatures)],
             )
             .unwrap()
@@ -907,7 +906,6 @@ mod tests {
             SigningRoundResponse::new(
                 &round,
                 duplicate.aggregate_review_hash(),
-                duplicate.accepted_prefix_digest(),
                 vec![SigningRoundResponseItem::new(signatures)]
             )
             .is_err(),

@@ -320,8 +320,8 @@ pub fn mark_delivery_lost(
 }
 
 /// Conceals the exact request on background, reset, or response loss without
-/// treating an already-published prefix as unaccepted. Before publication this
-/// retires the request; after publication it retains the prefix as
+/// treating an already-published response as unaccepted. Before publication this
+/// retires the request; after publication it retains the response identity as
 /// `DeliveryLost` until an explicit terminal logical-operation cancel.
 pub fn conceal_request(token: &RoundRequestRetireToken) -> Result<(), VaultNativeStatus> {
     let staged_cleanup = {

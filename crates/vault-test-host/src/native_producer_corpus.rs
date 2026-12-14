@@ -262,7 +262,7 @@ fn verify_response_signatures(
     response_bytes: &[u8],
 ) -> Result<Vec<ActionSignature>> {
     use vault_core::signing_account::SigningAccountContext;
-    use vault_core::signing_round_verification::prepare_round_zero;
+    use vault_core::signing_round_verification::prepare_request;
     use vault_protocol::signing_round::SigningRoundResponse;
     let account = public_vault_material(case.network())?
         .account_export()
@@ -273,7 +273,7 @@ fn verify_response_signatures(
         response.encode()? == response_bytes,
         "non-canonical mobile response"
     );
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(case.network()),
         fixture.round.clone(),
@@ -767,7 +767,6 @@ mod tests {
         let changed = SigningRoundResponse::new(
             &fixture.round,
             response.aggregate_review_hash(),
-            response.accepted_prefix_digest(),
             vec![SigningRoundResponseItem::new(signatures)],
         )
         .unwrap()

@@ -3,7 +3,7 @@ use crate::finalization::{FinalizedTransaction, verify_and_finalize};
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
 use vault_core::{
-    signing_account::SigningAccountContext, signing_round_verification::prepare_round_zero,
+    signing_account::SigningAccountContext, signing_round_verification::prepare_request,
     spend::SpendPolicy,
 };
 use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundResponse};
@@ -40,7 +40,7 @@ pub fn verify_response_for_network(
     let context = SigningAccountContext::from_account_export(&account)?;
     let round = SigningRoundRequest::decode(request_bytes)?;
     ensure!(round.children().len() == 1, "single member fixture");
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(network),
         round.clone(),

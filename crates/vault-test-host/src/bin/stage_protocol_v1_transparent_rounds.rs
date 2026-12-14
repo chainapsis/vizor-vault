@@ -16,9 +16,7 @@ use sha2::{Digest, Sha256};
 use vault_core::{signing_round_verification::SigningRoundLimits, spend::SpendPolicy};
 use vault_protocol::{
     Message, NetworkId, ReviewHash, SigningResponse, UrMessageType, encode_ur_fragments,
-    signing_round::{
-        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
-    },
+    signing_round::{SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem},
 };
 use vault_store::{native_vault::VaultDraft, native_vault::VaultMaterial};
 use zcash_keys::keys::UnifiedFullViewingKey;
@@ -162,19 +160,18 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     );
 
     // The current validator, rather than the removed wrapper, is the authority
-    // for aggregate and member review hashes and the accepted-prefix digest.
+    // for aggregate and member review hashes of this independent request.
     let identity = material
         .process_viewing_identity()
         .map_err(|_| anyhow::anyhow!("{label}: derive process viewing identity"))?;
     let prepared = identity
-        .prepare_signing_round_zero(
+        .prepare_signing_request(
             SpendPolicy::provisional(network),
             request.clone(),
             round_limits()?,
         )
         .map_err(|error| anyhow::anyhow!("{label}: current round validation: {error:?}"))?;
     let aggregate_review_hash = ReviewHash::new(*prepared.review().binding().as_bytes());
-    let prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
     let member_review_hashes = prepared
         .member_reviews_with_hashes()
         .map(|(ordinal, _, hash)| (ordinal, hash))
@@ -203,8 +200,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         )?;
         response_items.push(SigningRoundResponseItem::new((response).signatures));
     }
-    let response =
-        SigningRoundResponse::new(&request, aggregate_review_hash, prefix, response_items)?;
+    let response = SigningRoundResponse::new(&request, aggregate_review_hash, response_items)?;
 
     let request_message = Message::SigningRoundRequest(Box::new(request));
     let response_message = Message::SigningRoundResponse(Box::new(response));
@@ -258,7 +254,7 @@ fn public_vault(network: NetworkId) -> Result<VaultMaterial> {
 }
 
 fn round_limits() -> Result<SigningRoundLimits> {
-    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64)
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64)
         .map_err(|error| anyhow::anyhow!("construct fixture limits: {error:?}"))
 }
 

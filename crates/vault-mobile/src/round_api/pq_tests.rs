@@ -463,13 +463,18 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
 
     // The carrier still owns the same lease, binding and geometry.
     let digest = hex::encode(request.request_digest().as_bytes());
-    assert_eq!(shown["schema_version"], 2);
-    assert_eq!(shown["profile"], "signing_round_v1");
+    assert_eq!(shown["schema_version"], 3);
+    assert_eq!(shown["profile"], "signing_request");
     assert_eq!(shown["purpose"], "pq_transparent");
     assert_eq!(shown["operation_id"], hex::encode([0x51; 32]));
-    assert_eq!(shown["projected_prefix_digest"], digest);
+    assert_eq!(shown["request_digest"], digest);
     assert_eq!(shown["review_binding"], hex::encode(binding));
-    assert_eq!(shown["final_round"], true);
+    assert_eq!(shown["member_count"], 1);
+    assert_eq!(shown["network"], "testnet");
+    assert_eq!(
+        shown["account_commitment"],
+        hex::encode(request.account_commitment().as_bytes())
+    );
     assert_eq!(
         shown["projected_response_geometry"]["canonical_bytes"],
         7_890
@@ -509,10 +514,9 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
     assert_eq!(metadata["kind"], "signingRoundResponse");
     assert_eq!(metadata["operationId"], shown["operation_id"]);
     assert_eq!(metadata["aggregateReviewHash"], shown["review_binding"]);
-    assert_eq!(
-        metadata["acceptedPrefixDigest"],
-        shown["projected_prefix_digest"]
-    );
+    assert_eq!(metadata["requestDigest"], shown["request_digest"]);
+    assert!(metadata.get("acceptedPrefixDigest").is_none());
+    assert!(metadata.get("roundIndex").is_none());
     assert_eq!(metadata["itemCount"], 1);
     assert_eq!(metadata["canonicalBytes"], 7_890);
     assert_eq!(metadata["frameCount"], 14);
@@ -1157,54 +1161,53 @@ fn one_scan_collects_one_kind_of_request() {
     assert_retired();
 }
 
-/// Hex fields that each build draws afresh: the request digests and the binding.
-const VOLATILE_REVIEW_FIELDS: [&str; 3] = [
-    "manifest_digest",
-    "projected_prefix_digest",
-    "review_binding",
-];
-
-/// The review JSON of one good request of each kind, as Rust shows it to native
-/// code and Flutter, with the fields each build draws afresh replaced by fixed hex.
-/// fixtures/app/pq-transparent-reviews.json pins it; native and Flutter tests read
-/// it instead of hand-written reviews. Rewrite it with
-/// VAULT_WRITE_PQ_REVIEW_FIXTURE=1 cargo test --locked -p vault-mobile --lib
-/// round_api::pq_tests::the_review_fixture_is_what_rust_shows -- --exact.
+/// Preserve the retained public PQ content and wire geometry while proving the
+/// new common header against the actual request/review, without rewriting the
+/// shared native/Flutter corpus before its coordinated consumer cutover.
 #[test]
 fn the_review_fixture_is_what_rust_shows() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    let mut cases = serde_json::Map::new();
+    let retained: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/app/pq-transparent-reviews.json"
+    ))
+    .unwrap();
     for ((name, unsigned), id) in ["payment", "move_in", "move_out", "shielding"]
         .into_iter()
         .zip(each_kind())
         .zip(0x61u8..)
     {
-        let reviewed = review(&request(id, &unsigned)).unwrap();
-        let (mut shown, _) = reviewed.shown().unwrap();
+        let request = request(id, &unsigned);
+        let reviewed = review(&request).unwrap();
+        let (shown, binding) = reviewed.shown().unwrap();
+        assert_eq!(shown.as_object().unwrap().len(), 11);
+        assert_eq!(shown["schema_version"], 3);
+        assert_eq!(shown["profile"], "signing_request");
+        assert_eq!(shown["purpose"], "pq_transparent");
         assert_eq!(
-            crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
+            shown["operation_id"],
+            hex::encode(request.request_id().as_bytes())
+        );
+        assert_eq!(
+            shown["request_digest"],
+            hex::encode(request.request_digest().as_bytes())
+        );
+        assert_eq!(shown["network"], "testnet");
+        assert_eq!(
+            shown["account_commitment"],
+            hex::encode(request.account_commitment().as_bytes())
+        );
+        assert_eq!(shown["member_count"], 1);
+        assert_eq!(shown["review_binding"], hex::encode(binding));
+        assert_eq!(shown["content"], retained["cases"][name]["content"]);
+        assert_eq!(
+            shown["projected_response_geometry"],
+            retained["cases"][name]["projected_response_geometry"]
+        );
+        assert_eq!(
+            crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
             VaultNativeStatus::Ok
         );
-        for (field, byte) in VOLATILE_REVIEW_FIELDS.into_iter().zip([0x52u8, 0x53, 0x54]) {
-            assert!(shown[field].is_string(), "{name} {field}");
-            shown[field] = Value::String(hex::encode([byte; 32]));
-        }
-        cases.insert(name.to_owned(), shown);
     }
-    let fixture = serde_json::json!({
-        "schema": "vizor.pq-transparent-reviews.v2",
-        "volatile": VOLATILE_REVIEW_FIELDS,
-        "cases": cases,
-    });
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/app/pq-transparent-reviews.json"
-    );
-    let text = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
-    if std::env::var_os("VAULT_WRITE_PQ_REVIEW_FIXTURE").is_some() {
-        std::fs::write(path, &text).unwrap();
-    }
-    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     assert_retired();
 }

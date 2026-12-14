@@ -664,7 +664,7 @@ name metadata at key 21 remains deferred.
 ## QR messages
 
 Use the canonical [message schemas](../crates/vault-protocol/PROTOCOL.md#message-schemas)
-and [hash definitions](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
+and [Vault-owned v1 hash domains](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
 Do not redeclare preimages or invent compatibility formats here. Mobile signing
 intake admits `vv-round-request` and `vv-pq-request` on
 [Testnet](SECURITY.md#experimental-post-quantum-transparent-signing);

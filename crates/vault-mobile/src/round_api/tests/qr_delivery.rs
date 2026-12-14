@@ -94,34 +94,8 @@ fn setup(case: PublicCase) -> Setup {
                     .unwrap()
                 })
                 .collect();
-            let manifest = LogicalSigningManifest::new(
-                LogicalOperationId::new(*requests[0].request_id.as_bytes()),
-                crate::selected_network(),
-                selection.account_commitment,
-                requests
-                    .iter()
-                    .enumerate()
-                    .map(|(i, request)| {
-                        LogicalManifestChild::new(
-                            i as u32,
-                            request.request_id,
-                            request.request_digest,
-                        )
-                    })
-                    .collect(),
-                vec![
-                    LogicalManifestRound::new(0, 0, 1),
-                    LogicalManifestRound::new(1, 1, 3),
-                ],
-                vec![],
-            )
-            .unwrap();
-            let zero = prepare_round_zero(
-                SigningRoundRequest::round_zero(
-                    manifest.clone(),
-                    vec![SigningRoundRequestChild::new(0, requests[0].clone())],
-                )
-                .unwrap(),
+            let zero = prepare_request(
+                final_one_child_round(requests[0].clone()),
                 SpendPolicy::provisional(crate::selected_network()),
                 limits(),
             )
@@ -135,29 +109,14 @@ fn setup(case: PublicCase) -> Setup {
             )
             .unwrap()
             .response;
-            let prefix = AcceptedPrefixDigest::new(
-                viewing_api::owner()
-                    .lock()
-                    .unwrap()
-                    .round
-                    .accepted
-                    .as_ref()
-                    .unwrap()
-                    .accepted
-                    .prefix
-                    .digest(),
-            );
             predecessor = Some((response, zero.terminal_cancel().clone()));
-            SigningRoundRequest::later(
-                manifest.operation_id(),
-                manifest.network(),
-                manifest.account_commitment(),
-                manifest.digest(),
-                1,
-                prefix,
+            SigningRoundRequest::new(
+                LogicalOperationId::new(*requests[1].request_id.as_bytes()),
+                crate::selected_network(),
+                selection.account_commitment,
                 vec![
-                    SigningRoundRequestChild::new(1, requests[1].clone()),
-                    SigningRoundRequestChild::new(2, requests[2].clone()),
+                    SigningRoundRequestChild::new(0, requests[1].clone()),
+                    SigningRoundRequestChild::new(1, requests[2].clone()),
                 ],
             )
             .unwrap()
@@ -314,12 +273,10 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                 hex::encode(expected.operation_id.as_bytes())
             );
             assert_eq!(
-                projected["manifest_digest"],
-                hex::encode(expected.manifest_digest.as_bytes())
+                projected["request_digest"],
+                hex::encode(expected.request_digest.as_bytes())
             );
-            assert_eq!(projected["round_index"], expected.round_index);
-            assert_eq!(projected["first_ordinal"], expected.first_ordinal);
-            assert_eq!(projected["end_ordinal"], expected.end_ordinal);
+            assert_eq!(projected["member_count"], expected.member_count);
             assert_eq!(
                 projected["review_binding"],
                 hex::encode(review.review_binding)
@@ -371,16 +328,13 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
             assert_eq!(metadata.status, VaultNativeStatus::Ok);
             let value: Value = serde_json::from_slice(json.bytes()).unwrap();
             assert_eq!(value["operationId"], projected["operation_id"]);
-            assert_eq!(value["roundIndex"], expected.round_index);
             assert_eq!(
-                value["roundDigest"],
-                hex::encode(expected.round_digest.as_bytes())
+                value["requestDigest"],
+                hex::encode(expected.request_digest.as_bytes())
             );
             assert_eq!(value["aggregateReviewHash"], projected["review_binding"]);
-            assert_eq!(
-                value["acceptedPrefixDigest"],
-                projected["projected_prefix_digest"]
-            );
+            assert!(value.get("acceptedPrefixDigest").is_none());
+            assert!(value.get("roundIndex").is_none());
             assert_eq!(
                 value["canonicalBytes"],
                 projected["projected_response_geometry"]["canonical_bytes"]

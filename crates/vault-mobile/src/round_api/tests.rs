@@ -1,16 +1,12 @@
 use super::*;
 use fixture_tests::{
-    RetainedRoundCase, current_public_request, final_one_child_round, install_base_selection,
-    install_empty_hidden_selection, install_nfkd_hidden_selection, nfkd_hidden_request,
-    nonfinal_first_round, retained_round_fixture,
+    RetainedRoundCase, current_public_request, final_one_child_round, independent_first_request,
+    install_base_selection, install_empty_hidden_selection, install_nfkd_hidden_selection,
+    nfkd_hidden_request, retained_round_fixture,
 };
 use vault_protocol::{
     PoolId, RequestId, ReviewHash, SigningRequest, UrFragmentEncoder,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
-    },
-    signing_round::SigningRoundRequestChild,
+    logical_manifest::LogicalOperationId, signing_round::SigningRoundRequestChild,
 };
 use vault_store::signing_round_capacity_fixture::{
     SigningRoundCapacityShape, signing_round_capacity_fixture,
@@ -29,7 +25,7 @@ mod voting_contract;
 mod qr_delivery;
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).unwrap()
 }
 
 fn age_neutral_round_metadata_past_timeout() {
@@ -249,13 +245,13 @@ fn capture_schema2_review_with_authority_faults(
         .iter()
         .map(|child| {
             (
-                child.global_ordinal(),
+                child.ordinal(),
                 child.request().request_id,
                 child.request().request_digest,
             )
         })
         .collect();
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -263,12 +259,13 @@ fn capture_schema2_review_with_authority_faults(
     .unwrap();
     let review = review(begun.review()).unwrap();
     let parsed: serde_json::Value = serde_json::from_slice(review.review_json()).unwrap();
-    assert_eq!(parsed["schema_version"].as_u64(), Some(2));
-    assert_eq!(parsed["profile"].as_str(), Some("signing_round_v1"));
+    assert_eq!(parsed["schema_version"].as_u64(), Some(3));
+    assert_eq!(parsed["profile"].as_str(), Some("signing_request"));
     assert_eq!(parsed["purpose"].as_str(), Some("payment"));
-    assert_eq!(parsed["round_index"].as_u64(), Some(0));
-    assert_eq!(parsed["roundCount"].as_u64(), Some(1));
-    assert_eq!(parsed["final_round"].as_bool(), Some(true));
+    assert_eq!(
+        parsed["member_count"].as_u64(),
+        Some(expected_members.len() as u64)
+    );
     // Assert the live owner, original request and validator-owned member hashes
     // before exporting any values. No volatile field is substituted here.
     let proof = {
@@ -299,20 +296,19 @@ fn capture_schema2_review_with_authority_faults(
             hex::encode(request_identity.operation_id.as_bytes())
         );
         assert_eq!(
-            parsed["manifest_digest"],
-            hex::encode(request_identity.manifest_digest.as_bytes())
+            parsed["request_digest"],
+            hex::encode(request_identity.request_digest.as_bytes())
         );
-        assert_eq!(parsed["round_index"], request_identity.round_index);
         assert_eq!(
-            parsed["projected_prefix_digest"],
-            hex::encode(reviewing.binding.prefix.as_bytes())
+            parsed["account_commitment"],
+            hex::encode(request_identity.account_commitment.as_bytes())
         );
         let members = parsed["content"]["members"].as_array().unwrap();
         assert_eq!(members.len(), expected_members.len());
         let commitments: Vec<_> = prepared.member_reviews_with_hashes().zip(&expected_members).zip(members).map(
             |(((ordinal, facts, review_hash), (expected_ordinal, request_id, request_digest)), projected)| {
                 assert_eq!(ordinal, *expected_ordinal);
-                assert_eq!(projected["global_ordinal"], ordinal);
+                assert_eq!(projected["ordinal"], ordinal);
                 let payment = facts.payment().unwrap();
                 assert_eq!(payment.request_id, *request_id.as_bytes());
                 assert_eq!(payment.request_digest, *request_digest.as_bytes());
@@ -320,16 +316,16 @@ fn capture_schema2_review_with_authority_faults(
                 assert_eq!(projected["review"]["request_digest"], hex::encode(request_digest.as_bytes()));
                 assert_eq!(projected["review"]["review_hash"], hex::encode(review_hash.as_bytes()));
                 assert_eq!(projected["review"]["account_commitment"], hex::encode(request_identity.account_commitment.as_bytes()));
-                serde_json::json!({"global_ordinal": ordinal, "request_id": hex::encode(request_id.as_bytes()),
+                serde_json::json!({"ordinal": ordinal, "request_id": hex::encode(request_id.as_bytes()),
                     "request_digest": hex::encode(request_digest.as_bytes()), "review_hash": hex::encode(review_hash.as_bytes())})
             }
         ).collect();
         serde_json::json!({"review_binding": hex::encode(review.review_binding().as_bytes()),
             "operation_id": hex::encode(request_identity.operation_id.as_bytes()),
-            "manifest_digest": hex::encode(request_identity.manifest_digest.as_bytes()),
-            "round_index": request_identity.round_index,
+            "request_digest": hex::encode(request_identity.request_digest.as_bytes()),
+            "member_count": request_identity.member_count,
             "account_commitment": hex::encode(request_identity.account_commitment.as_bytes()),
-            "projected_prefix_digest": hex::encode(reviewing.binding.prefix.as_bytes()), "members": commitments})
+            "members": commitments})
     };
     let bytes = review.review_json().to_vec();
     let binding = *review.review_binding().as_bytes();
@@ -412,7 +408,7 @@ fn ordinary_send_adapter_contract() -> serde_json::Value {
     geometry["projected_response_geometry"]["fragment_count"] =
         json!(limits["platform"]["maximumFrames"].as_u64().unwrap() + 1);
     json!({"schema": "vault.ordinary-send-adapter-contract.v1", "public_fixture": true,
-    "producer": "vault_mobile::round_api::prepare_round_zero/review", "normalized_fields": [],
+    "producer": "vault_mobile::round_api::prepare_request/review", "normalized_fields": [],
     "binding_proof": captured.proof, "cases": [
         {"id": "valid", "status": 0, "review": original},
         {"id": "wrong_member_schema", "status": 0, "review": schema},
@@ -459,11 +455,10 @@ fn ordinary_review_rejects_foreign_owner_context_and_binding_without_consumption
 fn self_only_sapling_round_projects_strict_native_review_before_approval() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_one_time_testnet_selection();
-    let request = SigningRoundRequest::decode(include_bytes!(
+    let request = vault_test_host::round_fixture::retained_public_request(include_bytes!(
         "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
-    ))
-    .unwrap();
-    let begun = prepare_round_zero(
+    ));
+    let begun = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -483,7 +478,7 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
             .iter()
             .all(|s| s["pool"] == "sapling")
     );
-    assert_eq!(value["projected_response_geometry"]["canonical_bytes"], 494);
+    assert_eq!(value["projected_response_geometry"]["canonical_bytes"], 422);
     assert_eq!(value["projected_response_geometry"]["fragment_count"], 1);
     assert!(!value.to_string().contains("sapling_proof_keys"));
     if let Some(path) = std::env::var_os("VAULT_SAPLING_NATIVE_REVIEW_EXPORT_PATH") {
@@ -497,11 +492,10 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
 fn sapling_consolidation_projects_owned_nonzero_outputs() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_one_time_testnet_selection();
-    let request = SigningRoundRequest::decode(include_bytes!(
+    let request = vault_test_host::round_fixture::retained_public_request(include_bytes!(
         "../../../../fixtures/sapling-self-only/sapling/round-request.cbor"
-    ))
-    .unwrap();
-    let begun = prepare_round_zero(
+    ));
+    let begun = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -562,8 +556,8 @@ fn sapling_payments_project_native_destination_and_debit() {
             .as_slice(),
         ),
     ] {
-        let request = SigningRoundRequest::decode(bytes).unwrap();
-        let begun = prepare_round_zero(
+        let request = vault_test_host::round_fixture::retained_public_request(bytes);
+        let begun = prepare_request(
             request,
             SpendPolicy::provisional_exact(
                 crate::selected_network(),
@@ -695,7 +689,7 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
 
     PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
     assert!(matches!(
-        prepare_round_zero(
+        prepare_request(
             request.clone(),
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -711,7 +705,7 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
     assert_eq!(viewing.round.worker_count(), 0);
     drop(viewing);
 
-    let fresh = prepare_round_zero(
+    let fresh = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -728,7 +722,7 @@ fn an_ordinary_round_keeps_its_12_800_byte_response_limit() {
     // Raw geometry overrides; 12,801 bytes is 22 frames, inside the post-quantum limit.
     PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((12_801, 22))));
     assert!(matches!(
-        prepare_round_zero(
+        prepare_request(
             request.clone(),
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -736,7 +730,7 @@ fn an_ordinary_round_keeps_its_12_800_byte_response_limit() {
         Err(VaultNativeStatus::ResponseLimit)
     ));
     PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((12_800, 22))));
-    let admitted = prepare_round_zero(
+    let admitted = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -769,7 +763,7 @@ fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
             .with(|value| value.replace(Some((expected_bytes, expected_count))));
 
         let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-        let begun = prepare_round_zero(
+        let begun = prepare_request(
             request,
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -831,53 +825,30 @@ fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
 
 struct IndependentRoundPair {
     round_zero: SigningRoundRequest,
-    operation_id: vault_protocol::logical_manifest::LogicalOperationId,
     network: NetworkId,
     account: AccountCommitment,
-    manifest_digest: LogicalManifestDigest,
     second: SigningRequest,
 }
 
 struct IndependentRoundSequence {
     round_zero: SigningRoundRequest,
-    operation_id: LogicalOperationId,
-    network: NetworkId,
-    account: AccountCommitment,
-    manifest_digest: LogicalManifestDigest,
     later: [SigningRequest; 2],
 }
 
 struct OwnedDependentRounds {
     round_zero: SigningRoundRequest,
-    operation_id: LogicalOperationId,
-    network: NetworkId,
-    account: AccountCommitment,
-    manifest_digest: LogicalManifestDigest,
     funding: SigningRequest,
     child: SigningRequest,
     fixture: OwnedLinkedFixtureBuild,
 }
 
 impl OwnedDependentRounds {
-    fn later(&self, prefix: AcceptedPrefixDigest) -> SigningRoundRequest {
-        self.later_with(prefix, self.child.clone())
+    fn later(&self) -> SigningRoundRequest {
+        final_one_child_round(self.child.clone())
     }
 
-    fn later_with(
-        &self,
-        prefix: AcceptedPrefixDigest,
-        child: SigningRequest,
-    ) -> SigningRoundRequest {
-        SigningRoundRequest::later(
-            self.operation_id,
-            self.network,
-            self.account,
-            self.manifest_digest,
-            1,
-            prefix,
-            vec![SigningRoundRequestChild::new(1, child)],
-        )
-        .unwrap()
+    fn later_with(&self, child: SigningRequest) -> SigningRoundRequest {
+        final_one_child_round(child)
     }
 }
 
@@ -909,43 +880,8 @@ fn owned_dependent_rounds(
         committed_child.to_vec(),
     )
     .unwrap();
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new([operation_tag; 32]),
-        crate::selected_network(),
-        account,
-        vec![
-            LogicalManifestChild::new(0, funding.request_id, funding.request_digest),
-            LogicalManifestChild::new(1, child.request_id, child.request_digest),
-        ],
-        vec![
-            LogicalManifestRound::new(0, 0, 1),
-            LogicalManifestRound::new(1, 1, 2),
-        ],
-        vec![LogicalManifestEdge::new(
-            0,
-            PoolId::Transparent,
-            fixture.ephemeral_output_index,
-            1,
-            PoolId::Transparent,
-            fixture.payment_input_index,
-        )],
-    )
-    .unwrap();
-    let operation_id = manifest.operation_id();
-    let network = manifest.network();
-    let account = manifest.account_commitment();
-    let manifest_digest = manifest.digest();
-    let round_zero = SigningRoundRequest::round_zero(
-        manifest,
-        vec![SigningRoundRequestChild::new(0, funding.clone())],
-    )
-    .unwrap();
     OwnedDependentRounds {
-        round_zero,
-        operation_id,
-        network,
-        account,
-        manifest_digest,
+        round_zero: final_one_child_round(funding.clone()),
         funding,
         child,
         fixture,
@@ -953,44 +889,14 @@ fn owned_dependent_rounds(
 }
 
 impl IndependentRoundSequence {
-    fn later(&self, round_index: u32, prefix: AcceptedPrefixDigest) -> SigningRoundRequest {
-        let index = usize::try_from(round_index - 1).unwrap();
-        SigningRoundRequest::later(
-            self.operation_id,
-            self.network,
-            self.account,
-            self.manifest_digest,
-            round_index,
-            prefix,
-            vec![SigningRoundRequestChild::new(
-                round_index,
-                self.later[index].clone(),
-            )],
-        )
-        .unwrap()
+    fn later(&self, request_index: u32) -> SigningRoundRequest {
+        final_one_child_round(self.later[usize::try_from(request_index - 1).unwrap()].clone())
     }
 }
 
 impl IndependentRoundPair {
-    fn later(&self, expected_prefix: AcceptedPrefixDigest) -> SigningRoundRequest {
-        self.later_at(1, expected_prefix)
-    }
-
-    fn later_at(
-        &self,
-        round_index: u32,
-        expected_prefix: AcceptedPrefixDigest,
-    ) -> SigningRoundRequest {
-        SigningRoundRequest::later(
-            self.operation_id,
-            self.network,
-            self.account,
-            self.manifest_digest,
-            round_index,
-            expected_prefix,
-            vec![SigningRoundRequestChild::new(1, self.second.clone())],
-        )
-        .unwrap()
+    fn later(&self) -> SigningRoundRequest {
+        final_one_child_round(self.second.clone())
     }
 }
 
@@ -1039,48 +945,8 @@ fn independent_three_round_requests() -> IndependentRoundSequence {
         .unwrap()
     });
     let [first, second, third] = requests;
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new(*first.request_id.as_bytes()),
-        first.network,
-        first.account_commitment,
-        vec![
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                0,
-                first.request_id,
-                first.request_digest,
-            ),
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                1,
-                second.request_id,
-                second.request_digest,
-            ),
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                2,
-                third.request_id,
-                third.request_digest,
-            ),
-        ],
-        vec![
-            LogicalManifestRound::new(0, 0, 1),
-            LogicalManifestRound::new(1, 1, 2),
-            LogicalManifestRound::new(2, 2, 3),
-        ],
-        vec![],
-    )
-    .unwrap();
-    let operation_id = manifest.operation_id();
-    let network = manifest.network();
-    let account = manifest.account_commitment();
-    let manifest_digest = manifest.digest();
-    let round_zero =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, first)])
-            .unwrap();
     IndependentRoundSequence {
-        round_zero,
-        operation_id,
-        network,
-        account,
-        manifest_digest,
+        round_zero: final_one_child_round(first),
         later: [second, third],
     }
 }
@@ -1088,42 +954,10 @@ fn independent_three_round_requests() -> IndependentRoundSequence {
 fn independent_round_pair(first: SigningRequest, second: SigningRequest) -> IndependentRoundPair {
     assert_eq!(first.network, second.network);
     assert_eq!(first.account_commitment, second.account_commitment);
-    let manifest = LogicalSigningManifest::new(
-        vault_protocol::logical_manifest::LogicalOperationId::new(*first.request_id.as_bytes()),
-        first.network,
-        first.account_commitment,
-        vec![
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                0,
-                first.request_id,
-                first.request_digest,
-            ),
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                1,
-                second.request_id,
-                second.request_digest,
-            ),
-        ],
-        vec![
-            LogicalManifestRound::new(0, 0, 1),
-            LogicalManifestRound::new(1, 1, 2),
-        ],
-        vec![],
-    )
-    .unwrap();
-    let operation_id = manifest.operation_id();
-    let network = manifest.network();
-    let account = manifest.account_commitment();
-    let digest = manifest.digest();
-    let round_zero =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, first)])
-            .unwrap();
     IndependentRoundPair {
-        round_zero,
-        operation_id,
-        network,
-        account,
-        manifest_digest: digest,
+        network: first.network,
+        account: first.account_commitment,
+        round_zero: final_one_child_round(first),
         second,
     }
 }
@@ -1153,27 +987,7 @@ fn nfkd_hidden_two_round_requests(
 fn linked_transparent_parent_split() -> SigningRoundRequest {
     let fixture = retained_round_fixture(RetainedRoundCase::LinkedTransparentParent);
     let original = fixture.request;
-    let manifest = original.manifest().unwrap();
-    let manifest = LogicalSigningManifest::new(
-        manifest.operation_id(),
-        manifest.network(),
-        manifest.account_commitment(),
-        manifest.children().to_vec(),
-        vec![
-            LogicalManifestRound::new(0, 0, 1),
-            LogicalManifestRound::new(1, 1, 2),
-        ],
-        manifest.edges().to_vec(),
-    )
-    .unwrap();
-    SigningRoundRequest::round_zero(
-        manifest,
-        vec![SigningRoundRequestChild::new(
-            0,
-            original.children()[0].request().clone(),
-        )],
-    )
-    .unwrap()
+    final_one_child_round(original.children()[0].request().clone())
 }
 
 fn arm_signing_pause() {
@@ -1221,7 +1035,7 @@ fn reviewing_owner_binding(handle: &RoundReviewHandle) -> RoundOwnerBinding {
 fn assert_response_locations(
     round_request: &SigningRoundRequest,
     approved: RoundOwnerBinding,
-    global_ordinal: u32,
+    ordinal: u32,
     child_request: &SigningRequest,
     expected: &[vault_core::spend::SignatureLocation],
 ) {
@@ -1241,16 +1055,12 @@ fn assert_response_locations(
         .response
         .response
         .response()
-        .verify_binding(
-            round_request,
-            ReviewHash::new(*approved.review.as_bytes()),
-            approved.prefix,
-        )
+        .verify_binding(round_request, ReviewHash::new(*approved.review.as_bytes()))
         .unwrap();
     let [original] = round_request.children() else {
         panic!("one original child")
     };
-    assert_eq!(original.global_ordinal(), global_ordinal);
+    assert_eq!(original.ordinal(), ordinal);
     assert_eq!(original.request(), child_request);
     let actual = child
         .signatures()
@@ -1282,7 +1092,7 @@ fn run_owned_dependent_positive(
         operation_tag,
     );
     let first_request = requests.round_zero.clone();
-    let first = prepare_round_zero(
+    let first = prepare_request(
         first_request.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -1306,37 +1116,13 @@ fn run_owned_dependent_positive(
         &requests.funding,
         &requests.fixture.funding_signature_locations,
     );
-    let expected_prefix = {
-        let viewing = viewing_api::owner().lock().unwrap();
-        AcceptedPrefixDigest::new(
-            viewing
-                .round
-                .accepted
-                .as_ref()
-                .unwrap()
-                .accepted
-                .prefix
-                .digest(),
-        )
-    };
-    let second_request = requests.later(expected_prefix);
+    let second_request = requests.later();
     let second = prepare_next_request_through_intake(&second_request);
-    assert_eq!(second.terminal_cancel(), first.terminal_cancel());
+    assert_ne!(second.terminal_cancel(), first.terminal_cancel());
     assert!(redisplay(&first_response).is_err());
     let second_review = review(second.review()).unwrap();
-    let [intermediate] = second_review.verified_intermediates() else {
-        panic!("one owned dependency")
-    };
-    assert_eq!(intermediate.parent_ordinal(), 0);
-    assert_eq!(intermediate.pool(), PoolId::Transparent);
-    assert_eq!(
-        intermediate.action_index(),
-        requests.fixture.ephemeral_output_index
-    );
-    assert_eq!(
-        intermediate.value_zat(),
-        requests.fixture.ephemeral_value_zat
-    );
+    // A previous response supplies no graph facts to this independent child.
+    assert!(second_review.verified_intermediates().is_empty());
     if let Some(path) = std::env::var_os("VAULT_OWNED_TRANSPARENT_ROUND_REVIEW_EXPORT_PATH") {
         let path = std::path::PathBuf::from(path);
         std::fs::write(&path, second_review.review_json()).unwrap();
@@ -1368,16 +1154,19 @@ fn run_owned_dependent_positive(
     assert_response_locations(
         &second_request,
         second_approved,
-        1,
+        0,
         &requests.child,
         &requests.fixture.payment_signature_locations,
     );
     {
         let viewing = viewing_api::owner().lock().unwrap();
         let successor = viewing.round.accepted.as_ref().unwrap();
-        assert_eq!(successor.accepted.binding.request.round_index, 1);
+        assert_eq!(
+            successor.accepted.binding.request.request_digest,
+            second_request.round_digest()
+        );
         assert_eq!(successor.generation, selection.generation);
-        assert_eq!(successor.terminal_cancel, first.terminal_cancel().0);
+        assert_eq!(successor.terminal_cancel, second.terminal_cancel().0);
     }
     assert!(redisplay(&second_response).is_ok());
     terminal_cancel(second.terminal_cancel()).unwrap();
@@ -1410,7 +1199,7 @@ fn prepare_next_request_through_intake(request: &SigningRoundRequest) -> RoundBe
 }
 
 struct ExactPredecessorSnapshot {
-    accepted: Arc<AcceptedLogicalPrefix>,
+    accepted: Arc<PublishedRequest>,
     response: Arc<RoundResponsePayload>,
     selected_identity: Arc<VaultProcessViewingIdentity>,
     request_retire: VaultNativeToken,
@@ -1501,7 +1290,7 @@ fn publish_round_zero_predecessor(
     selection: &fixture_tests::InstalledSelection,
     request: SigningRoundRequest,
 ) -> (RoundBegin, RoundResponseHandle) {
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -1599,9 +1388,9 @@ fn publish_base_response(
             child.pczt().to_vec(),
         )
         .unwrap();
-        nonfinal_first_round(child, &future)
+        independent_first_request(child, &future)
     };
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -1634,7 +1423,7 @@ fn next_request_final_response_is_retained_until_terminal_cancel() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -1726,7 +1515,7 @@ fn authorization_rollback_restores_round_review_with_a_fresh_lease() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -1838,8 +1627,8 @@ fn delivery_loss_is_not_repairable_by_late_acknowledgement() {
         child.pczt().to_vec(),
     )
     .unwrap();
-    let begun = prepare_round_zero(
-        nonfinal_first_round(child, &future),
+    let begun = prepare_request(
+        independent_first_request(child, &future),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
@@ -1866,7 +1655,7 @@ fn redisplay_snapshot_must_drain_before_delivery_loss_completes() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -1900,7 +1689,7 @@ fn revoked_redisplay_drops_its_response_reference_before_worker_drain() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -1974,8 +1763,8 @@ fn terminal_cancel_escalates_request_retirement_after_response_snapshot_drains()
         child.pczt().to_vec(),
     )
     .unwrap();
-    let begun = prepare_round_zero(
-        nonfinal_first_round(child, &future),
+    let begun = prepare_request(
+        independent_first_request(child, &future),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
@@ -2034,7 +1823,7 @@ fn terminal_cancel_escalates_request_retirement_after_response_snapshot_drains()
         VaultNativeStatus::Ok
     );
     let retry = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let retry = prepare_round_zero(
+    let retry = prepare_request(
         retry.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2073,7 +1862,7 @@ fn pending_hidden_selection_cannot_cross_round_admission() {
     );
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
     assert!(matches!(
-        prepare_round_zero(
+        prepare_request(
             fixture.request,
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -2117,12 +1906,7 @@ fn orchard_inflow_preserves_its_native_refusal_before_approval() {
 }
 
 #[test]
-fn round_zero_refusal_checks_identity_before_closed_continuation() {
-    assert_eq!(VaultNativeStatus::RoundContinuationUnavailable as u32, 26);
-    assert_eq!(
-        map_prepare(vault_core::signing_round_verification::SigningRoundPrepareError::NotRoundZero),
-        VaultNativeStatus::RoundContinuationUnavailable
-    );
+fn independent_preparation_checks_identity_and_needs_no_predecessor() {
     assert_eq!(
         map_prepare(vault_core::signing_round_verification::SigningRoundPrepareError::Binding),
         VaultNativeStatus::BindingMismatch
@@ -2130,75 +1914,47 @@ fn round_zero_refusal_checks_identity_before_closed_continuation() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let requests = independent_two_round_requests();
-    let foreign_network = match crate::selected_network() {
+    let foreign_network = match requests.network {
         NetworkId::Mainnet => NetworkId::Testnet,
         NetworkId::Testnet => NetworkId::Mainnet,
     };
-    let foreign_child = SigningRequest::new(
-        requests.second.request_id,
-        foreign_network,
-        requests.account,
-        requests.second.pczt().to_vec(),
-    )
-    .unwrap();
-    let foreign_network_next = SigningRoundRequest::later(
-        requests.operation_id,
-        foreign_network,
-        requests.account,
-        requests.manifest_digest,
-        1,
-        AcceptedPrefixDigest::new([0x90; 32]),
-        vec![SigningRoundRequestChild::new(1, foreign_child)],
-    )
-    .unwrap();
-    assert!(matches!(
-        prepare_round_zero(
-            foreign_network_next,
-            SpendPolicy::provisional(crate::selected_network()),
-            limits(),
+    for (network, account, expected) in [
+        (
+            foreign_network,
+            requests.account,
+            VaultNativeStatus::NetworkMismatch,
         ),
-        Err(VaultNativeStatus::NetworkMismatch)
-    ));
-
-    let requests = independent_two_round_requests();
-    let foreign_account = AccountCommitment([0x42; 32]);
-    assert_ne!(foreign_account, requests.account);
-    let foreign_child = SigningRequest::new(
-        requests.second.request_id,
-        requests.network,
-        foreign_account,
-        requests.second.pczt().to_vec(),
+        (
+            requests.network,
+            AccountCommitment([0x42; 32]),
+            VaultNativeStatus::BindingMismatch,
+        ),
+    ] {
+        let child = SigningRequest::new(
+            requests.second.request_id,
+            network,
+            account,
+            requests.second.pczt().to_vec(),
+        )
+        .unwrap();
+        assert_eq!(
+            prepare_request(
+                final_one_child_round(child),
+                SpendPolicy::provisional(crate::selected_network()),
+                limits()
+            )
+            .err(),
+            Some(expected)
+        );
+    }
+    let next = prepare_request(
+        requests.later(),
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
     )
     .unwrap();
-    let foreign_account_next = SigningRoundRequest::later(
-        requests.operation_id,
-        requests.network,
-        foreign_account,
-        requests.manifest_digest,
-        1,
-        AcceptedPrefixDigest::new([0x90; 32]),
-        vec![SigningRoundRequestChild::new(1, foreign_child)],
-    )
-    .unwrap();
-    assert!(matches!(
-        prepare_round_zero(
-            foreign_account_next,
-            SpendPolicy::provisional(crate::selected_network()),
-            limits(),
-        ),
-        Err(VaultNativeStatus::BindingMismatch)
-    ));
-
-    let requests = independent_two_round_requests();
-    let next = requests.later(AcceptedPrefixDigest::new([0x91; 32]));
-    assert!(matches!(
-        prepare_round_zero(
-            next,
-            SpendPolicy::provisional(crate::selected_network()),
-            limits(),
-        ),
-        Err(VaultNativeStatus::RoundContinuationUnavailable)
-    ));
+    assert!(review(next.review()).is_ok());
+    terminal_cancel(next.terminal_cancel()).unwrap();
     assert!(matches!(
         OWNER.get().unwrap().lock().unwrap().state,
         SessionState::Idle
@@ -2229,9 +1985,9 @@ fn prepare_resource_limit_is_typed_and_releases_its_exact_owner() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let tiny_review = SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 1, 64).unwrap();
+    let tiny_review = SigningRoundLimits::new(64, 4096, 64, 1, 64).unwrap();
     assert!(matches!(
-        prepare_round_zero(
+        prepare_request(
             fixture.request,
             SpendPolicy::provisional(crate::selected_network()),
             tiny_review,
@@ -2249,7 +2005,7 @@ fn prepare_resource_limit_is_typed_and_releases_its_exact_owner() {
     assert_worker_payloads_drained_before_claim();
 
     let retry = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         retry.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2264,7 +2020,7 @@ fn conceal_and_terminal_cancel_tokens_are_not_interchangeable() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2285,7 +2041,7 @@ fn conceal_and_terminal_cancel_tokens_are_not_interchangeable() {
 fn final_helper_remains_a_real_round_zero_request() {
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
     let child = fixture.request.children()[0].request().clone();
-    assert_eq!(final_one_child_round(child).round_index(), 0);
+    assert_eq!(final_one_child_round(child).children()[0].ordinal(), 0);
 }
 
 pub(super) fn install_one_time_testnet_selection() -> fixture_tests::InstalledSelection {
@@ -2333,7 +2089,7 @@ fn one_time_policy_off_rejects_receive_refund_and_mixed_before_round_review() {
             panic!("public payment")
         };
         let child = current_public_request(round.children()[0].request());
-        let result = prepare_round_zero(
+        let result = prepare_request(
             final_one_child_round(child),
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -2377,20 +2133,10 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
             panic!("public one-time child")
         };
         let child = current_public_request(round.children()[0].request());
-        let manifest = LogicalSigningManifest::new(
+        let batch = SigningRoundRequest::new(
             LogicalOperationId::new([0x71; 32]),
             child.network,
             child.account_commitment,
-            vec![
-                LogicalManifestChild::new(0, standard.request_id, standard.request_digest),
-                LogicalManifestChild::new(1, child.request_id, child.request_digest),
-            ],
-            vec![LogicalManifestRound::new(0, 0, 2)],
-            vec![],
-        )
-        .unwrap();
-        let batch = SigningRoundRequest::round_zero(
-            manifest,
             vec![
                 SigningRoundRequestChild::new(0, standard.clone()),
                 SigningRoundRequestChild::new(1, child.clone()),
@@ -2500,20 +2246,10 @@ fn one_time_policy_off_rejects_later_member_after_standard_member() {
         panic!("public later child")
     };
     let later = current_public_request(round.children()[0].request());
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x71; 32]),
         later.network,
         later.account_commitment,
-        vec![
-            LogicalManifestChild::new(0, standard.request_id, standard.request_digest),
-            LogicalManifestChild::new(1, later.request_id, later.request_digest),
-        ],
-        vec![LogicalManifestRound::new(0, 0, 2)],
-        vec![],
-    )
-    .unwrap();
-    let request = SigningRoundRequest::round_zero(
-        manifest,
         vec![
             SigningRoundRequestChild::new(0, standard),
             SigningRoundRequestChild::new(1, later),
@@ -2521,7 +2257,7 @@ fn one_time_policy_off_rejects_later_member_after_standard_member() {
     )
     .unwrap();
     assert!(matches!(
-        prepare_round_zero(
+        prepare_request(
             request,
             SpendPolicy::provisional(crate::selected_network()),
             limits()
@@ -2543,7 +2279,7 @@ fn one_time_policy_mutation_rejected_during_first_round_review() {
         VaultNativeStatus::Ok
     );
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2597,14 +2333,14 @@ fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
     );
     let request = final_one_child_round(child);
     let identity = &selected.identity;
-    let peer = vault_core::signing_round_verification::prepare_round_zero(
+    let peer = vault_core::signing_round_verification::prepare_request(
         identity.signing_account(),
         SpendPolicy::provisional(crate::selected_network()),
         request.clone(),
         limits(),
     )
     .unwrap();
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         request.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2710,7 +2446,7 @@ fn retained_base_fixtures_complete_with_exact_native_review_facts() {
                 selection.material.protected_payload().unwrap().as_slice(),
                 selection.payload.as_slice()
             );
-            let begun = prepare_round_zero(
+            let begun = prepare_request(
                 fixture.request,
                 SpendPolicy::provisional(crate::selected_network()),
                 limits(),
@@ -2764,7 +2500,7 @@ fn empty_and_nfkd_hidden_selections_finish_through_the_selected_context() {
             .children()[0]
             .request()
             .clone();
-        let begun = prepare_round_zero(
+        let begun = prepare_request(
             final_one_child_round(child),
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -2787,7 +2523,7 @@ fn empty_and_nfkd_hidden_selections_finish_through_the_selected_context() {
         let selection = install_nfkd_hidden_selection();
         assert!(selection.hidden_context.is_some());
         let request = final_one_child_round(nfkd_hidden_request(&selection));
-        let begun = prepare_round_zero(
+        let begun = prepare_request(
             request,
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -2812,7 +2548,7 @@ fn terminal_cancel_revokes_before_review_worker_drains() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2840,7 +2576,7 @@ fn detached_retirement_blocks_other_cleanup_until_its_payload_drops() {
     reset_worker_drain_probe();
 
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2867,7 +2603,7 @@ fn detached_retirement_blocks_other_cleanup_until_its_payload_drops() {
     assert_worker_payloads_drained_before_claim();
 
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2893,7 +2629,7 @@ fn public_cleanup_waits_for_detached_payload_and_cannot_clear_replacement_marker
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2918,7 +2654,7 @@ fn public_cleanup_waits_for_detached_payload_and_cannot_clear_replacement_marker
     cleanup.join().unwrap().unwrap();
 
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let old = prepare_round_zero(
+    let old = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2932,7 +2668,7 @@ fn public_cleanup_waits_for_detached_payload_and_cannot_clear_replacement_marker
     conceal_request(old.request_retire()).unwrap();
 
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let replacement = prepare_round_zero(
+    let replacement = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2959,7 +2695,7 @@ fn finish_reports_viewing_stale_when_invalidation_retires_the_selected_authoriza
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -2987,7 +2723,7 @@ fn failed_finish_drops_operation_before_worker_claim_and_allows_retry() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -3005,7 +2741,7 @@ fn failed_finish_drops_operation_before_worker_claim_and_allows_retry() {
     assert_worker_payloads_drained_before_claim();
 
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let retry = prepare_round_zero(
+    let retry = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -3020,7 +2756,7 @@ fn conceal_revokes_inflight_review_and_preserves_published_prefix_as_lost() {
         let _guard = crate::lock_process_owner_for_test();
         let _selection = install_base_selection();
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-        let begun = prepare_round_zero(
+        let begun = prepare_request(
             fixture.request,
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -3046,8 +2782,8 @@ fn conceal_revokes_inflight_review_and_preserves_published_prefix_as_lost() {
             child.pczt().to_vec(),
         )
         .unwrap();
-        let begun = prepare_round_zero(
-            nonfinal_first_round(child, &future),
+        let begun = prepare_request(
+            independent_first_request(child, &future),
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
         )
@@ -3080,7 +2816,7 @@ fn cancelled_review_is_retired_and_cannot_be_reused() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -3108,7 +2844,7 @@ fn signing_cancel_wins_before_publication_and_duplicate_lease_cannot_publish() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-        let begun = prepare_round_zero(
+        let begun = prepare_request(
             fixture.request,
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -3181,8 +2917,8 @@ fn next_request_hidden_close_drains_the_retained_response_and_prefix() {
         child.pczt().to_vec(),
     )
     .unwrap();
-    let begun = prepare_round_zero(
-        nonfinal_first_round(child, &future),
+    let begun = prepare_request(
+        independent_first_request(child, &future),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
@@ -3241,7 +2977,7 @@ fn next_request_hidden_close_retires_promoted_continuation_and_anchors() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_empty_hidden_selection();
     let requests = independent_two_round_requests();
-    let first = prepare_round_zero(
+    let first = prepare_request(
         requests.round_zero.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -3256,16 +2992,15 @@ fn next_request_hidden_close_retires_promoted_continuation_and_anchors() {
     )
     .unwrap()
     .response;
-    let (expected_prefix, prefix, identity) = {
+    let (prefix, identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         (
-            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
         )
     };
-    let next = requests.later(expected_prefix);
+    let next = requests.later();
     let _active = prepare_next_request_through_intake(&next);
     assert!(redisplay(&response).is_err());
     let context = selection.hidden_context.unwrap();
@@ -3304,8 +3039,8 @@ fn next_request_full_invalidation_drains_retained_response_and_prefix() {
         child.pczt().to_vec(),
     )
     .unwrap();
-    let begun = prepare_round_zero(
-        nonfinal_first_round(child, &future),
+    let begun = prepare_request(
+        independent_first_request(child, &future),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
@@ -3390,7 +3125,7 @@ fn assert_failed_lock_retires_published_prefix(faulted: bool, fail_lock: impl Fn
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_empty_hidden_selection();
     let requests = independent_two_round_requests();
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         requests.round_zero,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -3530,7 +3265,7 @@ fn external_transparent_parent_cannot_be_deferred_to_a_later_round() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     assert_eq!(
-        prepare_round_zero(
+        prepare_request(
             linked_transparent_parent_split(),
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -3567,7 +3302,7 @@ fn owned_transparent_dependency_completes_two_nfkd_hidden_rounds() {
 }
 
 #[test]
-fn owned_dependency_rejects_foreign_selection_and_stripped_parent() {
+fn owned_requests_reject_foreign_selection_and_review_stripped_parent_independently() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_nfkd_hidden_selection();
     let base_seed = vault_test_host::fixture::SYNTHETIC_VAULT_SEED;
@@ -3583,7 +3318,7 @@ fn owned_dependency_rejects_foreign_selection_and_stripped_parent() {
         0x95,
     );
     assert_eq!(
-        prepare_round_zero(
+        prepare_request(
             foreign.round_zero,
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -3604,135 +3339,126 @@ fn owned_dependency_rejects_foreign_selection_and_stripped_parent() {
     let child = stripped_parent.payment_pczt.clone();
     let stripped =
         owned_dependent_rounds(stripped_parent, selection.account_commitment, &child, 0x97);
-    assert_eq!(
-        prepare_round_zero(
-            stripped.round_zero,
-            SpendPolicy::provisional(crate::selected_network()),
-            limits(),
-        )
-        .err(),
-        Some(VaultNativeStatus::InvalidInput)
-    );
+    let independent = prepare_request(
+        stripped.round_zero,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(independent.review()).unwrap();
+    assert!(snapshot.verified_intermediates().is_empty());
+    drop(snapshot);
+    terminal_cancel(independent.terminal_cancel()).unwrap();
     let viewing = viewing_api::owner().lock().unwrap();
     assert!(viewing.round.accepted.is_none());
     assert!(viewing.round.closing.is_none());
 }
 
 #[test]
-fn next_request_committed_dependent_child_substitution_preserves_predecessor() {
+fn next_independent_child_revalidates_source_and_keeps_predecessor_until_commit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let fixture = build_owned_round_tex_fixture_for_seed_and_network(
+        &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
+        crate::selected_network(),
+    )
+    .unwrap();
+    let stripped_child = fixture.stripped_child_pczt.clone();
+    let correct_child = fixture.payment_pczt.clone();
+    let requests =
+        owned_dependent_rounds(fixture, selection.account_commitment, &stripped_child, 0x99);
+    let (first, response) = publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+    let prior = exact_predecessor_snapshot();
+    let activity = test_activity::counts();
+    assert_eq!(
+        try_next_request_through_intake(&requests.later()).err(),
+        // Missing transparent input derivation is an ownership binding error.
+        Some(VaultNativeStatus::BindingMismatch)
+    );
+    assert_exact_predecessor(&prior);
+    let corrected = SigningRequest::new(
+        requests.child.request_id,
+        crate::selected_network(),
+        selection.account_commitment,
+        correct_child,
+    )
+    .unwrap();
+    let second_request = requests.later_with(corrected.clone());
+    let scan = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    intake_tests::feed(&scan.scan, &second_request);
+    let hidden = camera_stopped(&scan.scan).unwrap().hidden;
+    let RoundPreparationOutcome::Prepared(candidate) = prepare_hidden(&hidden).unwrap() else {
+        panic!("fresh independent candidate")
+    };
+    assert!(candidate.replacement);
+    let snapshot = prepared_review(&candidate.candidate).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    assert!(
+        value["content"]["verified_intermediates"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    assert_exact_accepted_owner(&prior);
     {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
-        let fixture = build_owned_round_tex_fixture_for_seed_and_network(
-            &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
-            crate::selected_network(),
-        )
-        .unwrap();
-        let stripped_child = fixture.stripped_child_pczt.clone();
-        let correct_child = fixture.payment_pczt.clone();
-        let requests =
-            owned_dependent_rounds(fixture, selection.account_commitment, &stripped_child, 0x99);
-        let (first, _response) =
-            publish_round_zero_predecessor(&selection, requests.round_zero.clone());
-        let prior = exact_predecessor_snapshot();
-        let digest = AcceptedPrefixDigest::new(prior.accepted.prefix.digest());
-
-        assert_eq!(
-            try_next_request_through_intake(&requests.later(digest)).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
-        assert_exact_predecessor(&prior);
-
-        let substituted = SigningRequest::new(
-            requests.child.request_id,
-            crate::selected_network(),
-            selection.account_commitment,
-            correct_child,
-        )
-        .unwrap();
-        assert_eq!(
-            try_next_request_through_intake(&requests.later_with(digest, substituted)).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
-        assert_exact_predecessor(&prior);
-
-        let accepted = Arc::downgrade(&prior.accepted);
-        let response = Arc::downgrade(&prior.response);
-        terminal_cancel(first.terminal_cancel()).unwrap();
-        drop(prior);
-        assert!(accepted.upgrade().is_none());
-        assert!(response.upgrade().is_none());
-    }
-
-    {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
-        let fixture = build_owned_round_tex_fixture_for_seed_and_network(
-            &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
-            crate::selected_network(),
-        )
-        .unwrap();
-        let correct_child = fixture.payment_pczt.clone();
-        let alternate_child = fixture.stripped_child_pczt.clone();
-        let requests =
-            owned_dependent_rounds(fixture, selection.account_commitment, &correct_child, 0x9b);
-        let (first, _response) =
-            publish_round_zero_predecessor(&selection, requests.round_zero.clone());
-        let prior = exact_predecessor_snapshot();
-        let digest = AcceptedPrefixDigest::new(prior.accepted.prefix.digest());
-        let alternate = SigningRequest::new(
-            requests.child.request_id,
-            crate::selected_network(),
-            selection.account_commitment,
-            alternate_child,
-        )
-        .unwrap();
-        assert_eq!(
-            try_next_request_through_intake(&requests.later_with(digest, alternate)).err(),
-            Some(VaultNativeStatus::BindingMismatch)
-        );
-        assert_exact_predecessor(&prior);
-
-        let second_request = requests.later(digest);
-        let RoundHiddenOutcome::Reviewed(second) =
-            try_next_request_through_intake(&second_request).unwrap()
-        else {
-            panic!("committed child must prepare a successor")
+        let session = crate::OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &session.state else {
+            panic!("round")
         };
-        let snapshot = review(second.review()).unwrap();
-        let [intermediate] = snapshot.verified_intermediates() else {
-            panic!("one owned transparent parent")
+        let RoundSession::Staging(stage) = round.as_ref() else {
+            panic!("prepared stage")
         };
-        assert_eq!(intermediate.parent_ordinal(), 0);
-        assert_eq!(intermediate.pool(), PoolId::Transparent);
+        assert!(matches!(stage.phase, RoundStagePhase::Preparing(_)));
+        assert!(Arc::ptr_eq(&stage.predecessor.published, &prior.accepted));
+        assert!(Arc::ptr_eq(
+            &stage.predecessor.value.response,
+            &prior.response
+        ));
+        assert_eq!(stage.predecessor.value.binding, prior.binding);
         assert_eq!(
-            intermediate.action_index(),
-            requests.fixture.ephemeral_output_index
+            stage.predecessor.value.acknowledgement,
+            prior.acknowledgement
         );
-        assert_eq!(
-            intermediate.value_zat(),
-            requests.fixture.ephemeral_value_zat
-        );
-        let binding = snapshot.review_binding();
-        let approved = reviewing_owner_binding(second.review());
-        drop(snapshot);
-        let response = finish(
-            approve(second.review(), binding).unwrap().lease,
-            selection.payload.as_slice(),
-        )
-        .unwrap()
-        .response;
-        assert_response_locations(
-            &second_request,
-            approved,
-            1,
-            &requests.child,
-            &requests.fixture.payment_signature_locations,
-        );
-        assert!(redisplay(&response).is_ok());
-        drop(prior);
-        terminal_cancel(first.terminal_cancel()).unwrap();
     }
+    assert!(redisplay(&response).is_ok());
+    assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
+    assert_exact_predecessor(&prior);
+    assert_eq!(test_activity::counts(), activity);
+    // The prior request never committed the bytes of an independent future
+    // child. The corrected, independently verified child is admissible.
+    let second = prepare_next_request_through_intake(&second_request);
+    assert_ne!(second.terminal_cancel(), first.terminal_cancel());
+    let snapshot = review(second.review()).unwrap();
+    assert!(snapshot.verified_intermediates().is_empty());
+    assert_eq!(snapshot.review_binding(), binding);
+    let approved = reviewing_owner_binding(second.review());
+    drop(snapshot);
+    let response = finish(
+        approve(second.review(), binding).unwrap().lease,
+        selection.payload.as_slice(),
+    )
+    .unwrap()
+    .response;
+    assert_response_locations(
+        &second_request,
+        approved,
+        0,
+        &corrected,
+        &requests.fixture.payment_signature_locations,
+    );
+    assert!(redisplay(&response).is_ok());
+    assert_eq!(
+        terminal_cancel(first.terminal_cancel()),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
+    drop(prior);
+    terminal_cancel(second.terminal_cancel()).unwrap();
 }
 
 #[test]
@@ -3774,8 +3500,7 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
             };
             let request_retire = stage_phase_request_retire(&staging.phase);
             let accepted = viewing.round.accepted.as_mut().unwrap();
-            let replacement = Arc::new(AcceptedLogicalPrefix {
-                prefix: Arc::clone(&accepted.accepted.prefix),
+            let replacement = Arc::new(PublishedRequest {
                 binding: accepted.accepted.binding,
             });
             accepted.accepted = Arc::clone(&replacement);
@@ -3861,9 +3586,7 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
                 Arc::downgrade(&responded.value.response),
             )
         };
-        let request = requests.later(AcceptedPrefixDigest::new(
-            old_wrapper.upgrade().unwrap().prefix.digest(),
-        ));
+        let request = requests.later();
         let scan = scan_begin(
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -3909,8 +3632,7 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
         let (replacement, identity, generation, origin, terminal, delivery) = {
             let mut viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.round.accepted.as_mut().unwrap();
-            let replacement = Arc::new(AcceptedLogicalPrefix {
-                prefix: Arc::clone(&accepted.accepted.prefix),
+            let replacement = Arc::new(PublishedRequest {
                 binding: accepted.accepted.binding,
             });
             accepted.accepted = Arc::clone(&replacement);
@@ -3974,7 +3696,7 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
         let requests = independent_two_round_requests();
         let (first, _response) =
             publish_round_zero_predecessor(&selection, requests.round_zero.clone());
-        let (digest, old_wrapper, old_response, delivery) = {
+        let (old_wrapper, old_response, delivery) = {
             let viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.round.accepted.as_ref().unwrap();
             let session = crate::OWNER.get().unwrap().lock().unwrap();
@@ -3985,13 +3707,12 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
                 panic!("responded predecessor")
             };
             (
-                AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
                 Arc::downgrade(&accepted.accepted),
                 Arc::downgrade(&responded.value.response),
                 accepted.delivery,
             )
         };
-        let request = requests.later(digest);
+        let request = requests.later();
         let scan = scan_begin(
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -4005,14 +3726,9 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
         let replacement = {
             let mut viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.round.accepted.as_mut().unwrap();
-            let replacement = Arc::new(AcceptedLogicalPrefix {
-                prefix: Arc::clone(&accepted.accepted.prefix),
+            let replacement = Arc::new(PublishedRequest {
                 binding: accepted.accepted.binding,
             });
-            assert_eq!(
-                replacement.prefix.digest(),
-                accepted.accepted.prefix.digest()
-            );
             assert_eq!(replacement.binding, accepted.accepted.binding);
             accepted.accepted = Arc::clone(&replacement);
             replacement
@@ -4053,7 +3769,7 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
             owned_dependent_rounds(fixture, selection.account_commitment, &stripped_child, 0x9d);
         let (first, _response) =
             publish_round_zero_predecessor(&selection, requests.round_zero.clone());
-        let (digest, old_wrapper, old_response) = {
+        let (old_wrapper, old_response) = {
             let viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.round.accepted.as_ref().unwrap();
             let session = crate::OWNER.get().unwrap().lock().unwrap();
@@ -4064,12 +3780,11 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
                 panic!("responded predecessor")
             };
             (
-                AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
                 Arc::downgrade(&accepted.accepted),
                 Arc::downgrade(&responded.value.response),
             )
         };
-        let request = requests.later(digest);
+        let request = requests.later();
         let scan = scan_begin(
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -4097,8 +3812,7 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
         ) = {
             let mut viewing = viewing_api::owner().lock().unwrap();
             let accepted = viewing.round.accepted.as_mut().unwrap();
-            let replacement = Arc::new(AcceptedLogicalPrefix {
-                prefix: Arc::clone(&accepted.accepted.prefix),
+            let replacement = Arc::new(PublishedRequest {
                 binding: accepted.accepted.binding,
             });
             accepted.accepted = Arc::clone(&replacement);
@@ -4146,119 +3860,51 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
         drop(replacement_identity);
     }
 
+    // After confirmed replacement there is no accepted predecessor. Currentness
+    // checks belong to the new active request and selected generation.
     {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let requests = independent_two_round_requests();
         let (first, _response) =
             publish_round_zero_predecessor(&selection, requests.round_zero.clone());
-        let mut prior = exact_predecessor_snapshot();
-        let request = requests.later(AcceptedPrefixDigest::new(prior.accepted.prefix.digest()));
-        let second = prepare_next_request_through_intake(&request);
-        assert_eq!(
+        let second = prepare_next_request_through_intake(&requests.later());
+        assert!(
             viewing_api::owner()
                 .lock()
                 .unwrap()
                 .round
                 .accepted
-                .as_ref()
-                .unwrap()
-                .delivery,
-            RoundDeliveryState::ContinuationEligible
+                .is_none()
         );
-        prior.delivery = RoundDeliveryState::ContinuationEligible;
+        assert!(terminal_cancel(first.terminal_cancel()).is_err());
         let snapshot = review(second.review()).unwrap();
         let binding = snapshot.review_binding();
         drop(snapshot);
         let review_handle = second.review().clone();
-        let request_retire = second.request_retire();
         arm_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
         let worker = std::thread::spawn(move || approve(&review_handle, binding));
         wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
-        {
+        let generation = {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            viewing.round.accepted.as_mut().unwrap().origin =
-                viewing_api::SelectedOrigin::Passphrase;
-        }
+            let generation = viewing.generation;
+            viewing.generation = generation.wrapping_add(1);
+            generation
+        };
         release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
         assert_eq!(
             worker.join().unwrap().err(),
             Some(VaultNativeStatus::ViewingStale)
         );
-        viewing_api::owner()
-            .lock()
-            .unwrap()
-            .round
-            .accepted
-            .as_mut()
-            .unwrap()
-            .origin = prior.origin;
-        assert_exact_accepted_owner(&prior);
-        assert!(matches!(
-            crate::OWNER.get().unwrap().lock().unwrap().state,
-            SessionState::Idle
-        ));
-        assert_eq!(
-            conceal_request(request_retire),
-            Err(VaultNativeStatus::InvalidHandle)
-        );
-        terminal_cancel(first.terminal_cancel()).unwrap();
-        drop(prior);
-    }
-
-    {
-        let _guard = crate::lock_process_owner_for_test();
-        let selection = install_base_selection();
-        let requests = independent_two_round_requests();
-        let (first, _response) =
-            publish_round_zero_predecessor(&selection, requests.round_zero.clone());
-        let mut prior = exact_predecessor_snapshot();
-        let request = requests.later(AcceptedPrefixDigest::new(prior.accepted.prefix.digest()));
-        let second = prepare_next_request_through_intake(&request);
-        assert_eq!(
+        viewing_api::owner().lock().unwrap().generation = generation;
+        assert!(
             viewing_api::owner()
                 .lock()
                 .unwrap()
                 .round
                 .accepted
-                .as_ref()
-                .unwrap()
-                .delivery,
-            RoundDeliveryState::ContinuationEligible
+                .is_none()
         );
-        prior.delivery = RoundDeliveryState::ContinuationEligible;
-        let selected = viewing_api::owner()
-            .lock()
-            .unwrap()
-            .round
-            .accepted
-            .as_mut()
-            .unwrap()
-            .selected_identity
-            .take();
-        assert_eq!(
-            review(second.review()).err(),
-            Some(VaultNativeStatus::ViewingStale)
-        );
-        viewing_api::owner()
-            .lock()
-            .unwrap()
-            .round
-            .accepted
-            .as_mut()
-            .unwrap()
-            .selected_identity = selected;
-        assert_exact_accepted_owner(&prior);
-        assert!(matches!(
-            crate::OWNER.get().unwrap().lock().unwrap().state,
-            SessionState::Round(ref round)
-                if matches!(round.as_ref(), RoundSession::Active(ActiveRoundSession {
-                    phase: ActiveRoundPhase::Reviewing(_),
-                    ..
-                }))
-        ));
-        conceal_request(second.request_retire()).unwrap();
-        assert_exact_accepted_owner(&prior);
         assert!(matches!(
             crate::OWNER.get().unwrap().lock().unwrap().state,
             SessionState::Idle
@@ -4267,31 +3913,67 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
             conceal_request(second.request_retire()),
             Err(VaultNativeStatus::InvalidHandle)
         );
-        terminal_cancel(first.terminal_cancel()).unwrap();
-        drop(prior);
+        terminal_cancel(second.terminal_cancel()).unwrap();
     }
-
     {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let requests = independent_two_round_requests();
         let (first, _response) =
             publish_round_zero_predecessor(&selection, requests.round_zero.clone());
-        let mut prior = exact_predecessor_snapshot();
-        let request = requests.later(AcceptedPrefixDigest::new(prior.accepted.prefix.digest()));
-        let second = prepare_next_request_through_intake(&request);
-        assert_eq!(
+        let second = prepare_next_request_through_intake(&requests.later());
+        assert!(
             viewing_api::owner()
                 .lock()
                 .unwrap()
                 .round
                 .accepted
-                .as_ref()
-                .unwrap()
-                .delivery,
-            RoundDeliveryState::ContinuationEligible
+                .is_none()
         );
-        prior.delivery = RoundDeliveryState::ContinuationEligible;
+        assert!(terminal_cancel(first.terminal_cancel()).is_err());
+        let generation = {
+            let mut viewing = viewing_api::owner().lock().unwrap();
+            let generation = viewing.generation;
+            viewing.generation = generation.wrapping_add(1);
+            generation
+        };
+        assert_eq!(
+            review(second.review()).err(),
+            Some(VaultNativeStatus::ViewingStale)
+        );
+        viewing_api::owner().lock().unwrap().generation = generation;
+        assert!(review(second.review()).is_ok());
+        conceal_request(second.request_retire()).unwrap();
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .round
+                .accepted
+                .is_none()
+        );
+        assert!(matches!(
+            crate::OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+        terminal_cancel(second.terminal_cancel()).unwrap();
+    }
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let requests = independent_two_round_requests();
+        let (first, _response) =
+            publish_round_zero_predecessor(&selection, requests.round_zero.clone());
+        let second = prepare_next_request_through_intake(&requests.later());
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .round
+                .accepted
+                .is_none()
+        );
+        assert!(terminal_cancel(first.terminal_cancel()).is_err());
         let snapshot = review(second.review()).unwrap();
         let binding = snapshot.review_binding();
         drop(snapshot);
@@ -4312,17 +3994,19 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
             Some(VaultNativeStatus::ViewingStale)
         );
         viewing_api::owner().lock().unwrap().generation = generation;
-        assert_exact_accepted_owner(&prior);
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .round
+                .accepted
+                .is_none()
+        );
         assert!(matches!(
             crate::OWNER.get().unwrap().lock().unwrap().state,
             SessionState::Idle
         ));
-        assert_eq!(
-            conceal_request(second.request_retire()),
-            Err(VaultNativeStatus::InvalidHandle)
-        );
-        terminal_cancel(first.terminal_cancel()).unwrap();
-        drop(prior);
+        terminal_cancel(second.terminal_cancel()).unwrap();
     }
 }
 
@@ -4331,7 +4015,7 @@ fn next_request_independent_requests_complete_as_two_native_rounds() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let requests = independent_two_round_requests();
-    let first = prepare_round_zero(
+    let first = prepare_request(
         requests.round_zero.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -4346,16 +4030,18 @@ fn next_request_independent_requests_complete_as_two_native_rounds() {
     )
     .unwrap()
     .response;
-    let expected_prefix = {
+    {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
-        assert_eq!(accepted.accepted.binding.request.round_index, 0);
-        AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
-    };
-    let second_request = requests.later(expected_prefix);
+        assert_eq!(
+            accepted.accepted.binding.request.request_digest,
+            requests.round_zero.round_digest()
+        );
+    }
+    let second_request = requests.later();
     let second = prepare_next_request_through_intake(&second_request);
     assert!(redisplay(&first_response).is_err());
-    assert_eq!(second.terminal_cancel(), first.terminal_cancel());
+    assert_ne!(second.terminal_cancel(), first.terminal_cancel());
     assert_ne!(second.review(), first.review());
     assert_ne!(second.request_retire(), first.request_retire());
     let second_review = review(second.review()).unwrap();
@@ -4380,7 +4066,6 @@ fn next_request_independent_requests_complete_as_two_native_rounds() {
             panic!("one second-round child")
         };
         let compact = responded.value.response.response.response();
-        assert_eq!(compact.round_index(), second_request.round_index());
         assert_eq!(compact.round_digest(), second_request.round_digest());
         assert!(!child.signatures().is_empty());
     }
@@ -4405,7 +4090,7 @@ fn next_request_three_distinct_requests_advance_through_two_continuations() {
     for round_index in 0_u32..3 {
         let request = next.take().expect("each round installs its successor");
         let begun = if round_index == 0 {
-            prepare_round_zero(
+            prepare_request(
                 request.clone(),
                 SpendPolicy::provisional(crate::selected_network()),
                 limits(),
@@ -4434,13 +4119,15 @@ fn next_request_three_distinct_requests_advance_through_two_continuations() {
                     .is_none()
             );
         } else {
-            let prefix = {
+            {
                 let viewing = viewing_api::owner().lock().unwrap();
                 let accepted = viewing.round.accepted.as_ref().unwrap();
-                assert_eq!(accepted.accepted.binding.request.round_index, round_index);
-                AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
-            };
-            next = Some(requests.later(round_index + 1, prefix));
+                assert_eq!(
+                    accepted.accepted.binding.request.request_digest,
+                    request.round_digest()
+                );
+            }
+            next = Some(requests.later(round_index + 1));
             assert!(redisplay(&response).is_ok());
         }
     }
@@ -4451,7 +4138,7 @@ fn next_request_nfkd_hidden_selection_completes_distinct_rounds() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_nfkd_hidden_selection();
     let requests = nfkd_hidden_two_round_requests(&selection);
-    let first = prepare_round_zero(
+    let first = prepare_request(
         requests.round_zero.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -4466,17 +4153,16 @@ fn next_request_nfkd_hidden_selection_completes_distinct_rounds() {
     )
     .unwrap()
     .response;
-    let expected_prefix = {
+    {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         assert_eq!(accepted.origin, viewing_api::SelectedOrigin::Passphrase);
         assert_eq!(accepted.generation, selection.generation);
-        AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
-    };
-    let second_request = requests.later(expected_prefix);
+    }
+    let second_request = requests.later();
     let second = prepare_next_request_through_intake(&second_request);
     assert!(redisplay(&first_response).is_err());
-    assert_eq!(second.terminal_cancel(), first.terminal_cancel());
+    assert_ne!(second.terminal_cancel(), first.terminal_cancel());
     let second_review = review(second.review()).unwrap();
     let second_binding = second_review.review_binding();
     drop(second_review);
@@ -4503,7 +4189,7 @@ fn published_successor_remains_counted_until_finish_releases_its_worker() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let requests = independent_two_round_requests();
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         requests.round_zero.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -4534,11 +4220,11 @@ fn published_successor_remains_counted_until_finish_releases_its_worker() {
 }
 
 #[test]
-fn next_request_successor_swap_counts_old_anchor_until_off_lock_drop() {
+fn response_publication_counts_active_identity_after_predecessor_retirement() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let requests = independent_two_round_requests();
-    let first = prepare_round_zero(
+    let first = prepare_request(
         requests.round_zero.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -4553,18 +4239,18 @@ fn next_request_successor_swap_counts_old_anchor_until_off_lock_drop() {
     )
     .unwrap()
     .response;
-    let (expected_prefix, old_prefix, selected_identity) = {
+    let (old_prefix, selected_identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         (
-            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
         )
     };
-    let next = requests.later(expected_prefix);
+    let next = requests.later();
     let second = prepare_next_request_through_intake(&next);
     assert!(redisplay(&first_response).is_err());
+    assert!(old_prefix.upgrade().is_none());
     let review_snapshot = review(second.review()).unwrap();
     let binding = review_snapshot.review_binding();
     drop(review_snapshot);
@@ -4574,13 +4260,13 @@ fn next_request_successor_swap_counts_old_anchor_until_off_lock_drop() {
     let worker = std::thread::spawn(move || finish(lease, &payload));
     wait_for_cleanup_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
 
-    assert!(old_prefix.upgrade().is_some());
+    assert!(old_prefix.upgrade().is_none());
     assert!(selected_identity.upgrade().is_some());
     assert_eq!(
         crate::vault_viewing_invalidate(),
         VaultNativeStatus::Pending
     );
-    assert!(old_prefix.upgrade().is_some());
+    assert!(old_prefix.upgrade().is_none());
     release_cleanup_pause(&PUBLICATION_RETIREMENT_DROP_PAUSE);
     let _response = worker.join().unwrap().unwrap();
     assert!(old_prefix.upgrade().is_none());
@@ -4593,7 +4279,7 @@ fn stale_request_loss_finalizer_cannot_clear_zero_count_terminal_escalation() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let requests = independent_two_round_requests();
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         requests.round_zero,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -4636,7 +4322,7 @@ fn next_request_failed_successor_guard_preserves_prior_and_escalation() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let requests = independent_two_round_requests();
-    let first = prepare_round_zero(
+    let first = prepare_request(
         requests.round_zero.clone(),
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -4651,16 +4337,15 @@ fn next_request_failed_successor_guard_preserves_prior_and_escalation() {
     )
     .unwrap()
     .response;
-    let (expected_prefix, prior, identity) = {
+    let (prior, identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
         (
-            AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
         )
     };
-    let next = requests.later(expected_prefix);
+    let next = requests.later();
     let second = prepare_next_request_through_intake(&next);
     assert!(redisplay(&response).is_err());
     let snapshot = review(second.review()).unwrap();
@@ -4673,7 +4358,10 @@ fn next_request_failed_successor_guard_preserves_prior_and_escalation() {
     {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
-        assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
+        assert_eq!(
+            accepted.delivery,
+            RoundDeliveryState::AwaitingExplicitAcknowledgement
+        );
         assert!(Arc::ptr_eq(&accepted.accepted, &prior.upgrade().unwrap()));
         assert!(Arc::ptr_eq(
             accepted.selected_identity.as_ref().unwrap(),
@@ -4710,7 +4398,7 @@ fn cleanup_preflight_failures_leave_exact_owner_and_intent_unchanged() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -4793,7 +4481,7 @@ fn publication_preflight_faults_leave_the_signing_owner_unpublished() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
         let requests = independent_two_round_requests();
-        let begun = prepare_round_zero(
+        let begun = prepare_request(
             requests.round_zero,
             SpendPolicy::provisional(crate::selected_network()),
             limits(),
@@ -4848,7 +4536,7 @@ fn untimed_round_uses_one_finite_deadline_for_the_signing_action() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -4931,7 +4619,7 @@ fn atomic_time_approval_expiry_exports_no_lease() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -4997,7 +4685,7 @@ fn atomic_time_finish_expiry_exports_no_response() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -5069,7 +4757,7 @@ fn cancelled_redisplay_exports_no_display() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),
@@ -5104,7 +4792,7 @@ fn reset_cannot_destroy_live_round_owner() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::MaximumNoChange);
-    let begun = prepare_round_zero(
+    let begun = prepare_request(
         fixture.request,
         SpendPolicy::provisional(crate::selected_network()),
         limits(),

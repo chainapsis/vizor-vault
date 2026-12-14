@@ -1843,8 +1843,7 @@ fn sum_outputs(outputs: &[SpendOutput], pool: ReviewPool) -> Result<u64, SpendEr
 fn hash_review(review: &SpendReview) -> Result<[u8; 32], SpendError> {
     let encoded = encode_review_cbor(review)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"zcash-offline-signer/spend-review/v3");
-    hasher.update([0]);
+    hasher.update(vault_protocol::hash_domains::SPEND_REVIEW);
     hasher.update(encoded);
     Ok(hasher.finalize().into())
 }
@@ -2376,6 +2375,14 @@ mod tests {
         assert_ne!(refund, one_time);
         enriched.inputs[input].address_source = AddressSource::Standard;
         assert_eq!(encode_review_cbor(&enriched).unwrap(), encoded);
+
+        let mut flag_only = review.review().clone();
+        flag_only.change_index_unusual = !flag_only.change_index_unusual;
+        assert_eq!(encode_review_cbor(&flag_only).unwrap(), encoded);
+        assert_eq!(
+            hash_review(&flag_only).unwrap(),
+            *review.review_hash().as_bytes()
+        );
 
         let mut display_only = review.review().clone();
         let mut zero_output = display_only.outputs[0].clone();

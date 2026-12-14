@@ -77,7 +77,7 @@ impl RoundRetirement {
     pub(super) fn new_preflighted(
         runtime: &mut RoundRuntime,
         session: Option<SessionState>,
-        accepted: Option<Box<AcceptedPrefixOwner>>,
+        accepted: Option<Box<PublishedRequestOwner>>,
         selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
     ) -> Self {
         Self {
@@ -128,7 +128,6 @@ pub(crate) fn preflight_lifecycle_retirement(
 
 #[derive(Clone, Copy)]
 pub(super) enum AcceptedRetirement {
-    PreserveEligible,
     RetainAsLost,
     Detach,
 }
@@ -160,6 +159,7 @@ impl RoundRuntime {
         if self.worker_faulted() {
             return Err(VaultNativeStatus::Internal);
         }
+        self.retire_prepared_receipt();
         let has_session = matches!(session.state, SessionState::Round(_));
         let has_accepted = self.accepted.is_some();
         if !has_session && !has_accepted {
@@ -197,6 +197,7 @@ impl RoundRuntime {
             return Ok(None);
         }
         RoundRetirement::preflight(self)?;
+        self.retire_prepared_receipt();
         let (request_retire, terminal_cancel, owner) = match &session.state {
             SessionState::Round(round) => (
                 round.request_retire().clone(),
@@ -218,7 +219,6 @@ impl RoundRuntime {
         let retired_session = matches!(session.state, SessionState::Round(_))
             .then(|| std::mem::replace(&mut session.state, SessionState::Idle));
         let (accepted, selected_identity) = match accepted_retirement {
-            AcceptedRetirement::PreserveEligible => (None, None),
             AcceptedRetirement::RetainAsLost => {
                 let selected_identity = self.accepted.as_mut().and_then(|accepted| {
                     accepted.delivery = RoundDeliveryState::DeliveryLost;
@@ -294,19 +294,11 @@ pub(super) fn retire_for_request_loss(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
 ) -> Result<Option<RoundRetirement>, VaultNativeStatus> {
-    let preserve_eligible_prior = matches!(
-        &session.state,
-        SessionState::Round(round) if round.preserves_eligible_prior()
-    );
     viewing.round.begin_retirement(
         session,
         viewing.generation,
         ClosingIntent::RequestLoss,
-        if preserve_eligible_prior {
-            AcceptedRetirement::PreserveEligible
-        } else {
-            AcceptedRetirement::RetainAsLost
-        },
+        AcceptedRetirement::RetainAsLost,
     )
 }
 

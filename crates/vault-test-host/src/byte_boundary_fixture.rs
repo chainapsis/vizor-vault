@@ -326,7 +326,7 @@ fn raw_round_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
         crate::round_fixture::single_request(source.clone()).expect("public source request");
     let mut encoder = minicbor::Encoder::new(Vec::new());
     encoder
-        .map(8)
+        .map(4)
         .unwrap()
         .u8(2)
         .unwrap()
@@ -339,18 +339,6 @@ fn raw_round_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
         .u8(4)
         .unwrap()
         .bytes(round.account_commitment().as_bytes())
-        .unwrap()
-        .u8(5)
-        .unwrap()
-        .bytes(round.manifest_digest().as_bytes())
-        .unwrap()
-        .u8(6)
-        .unwrap()
-        .bytes(&round.manifest().unwrap().encode().unwrap())
-        .unwrap()
-        .u8(7)
-        .unwrap()
-        .u32(0)
         .unwrap()
         .u8(9)
         .unwrap()
@@ -373,10 +361,6 @@ fn raw_round_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
         .u8(4)
         .unwrap()
         .bytes(source.request_digest.as_bytes())
-        .unwrap()
-        .u8(10)
-        .unwrap()
-        .bytes(round.round_digest().as_bytes())
         .unwrap();
     encoder.into_writer()
 }

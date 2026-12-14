@@ -38,9 +38,7 @@ use vault_protocol::{
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
     MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, RequestId, SeedFingerprint, SigningRequest,
     SigningResponse, UrFragmentEncoder, UrReassembler,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundRequestReassembler,
         SigningRoundRequestReceiveStatus, SigningRoundResponseReassembler,
@@ -67,9 +65,7 @@ use vault_core::spend::ReviewPool;
 #[cfg(test)]
 use vault_protocol::ActionSignature;
 #[cfg(test)]
-use vault_protocol::signing_round::{
-    AcceptedPrefixDigest, SigningRoundResponse, SigningRoundResponseItem,
-};
+use vault_protocol::signing_round::{SigningRoundResponse, SigningRoundResponseItem};
 
 const TARGET_MEMBERS: usize = 40;
 const TARGET_SIGNATURES: usize = 96;
@@ -201,7 +197,7 @@ fn source_part_review_oracle(
 ) -> Result<serde_json::Value> {
     let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         shape.request.clone(),
@@ -211,30 +207,18 @@ fn source_part_review_oracle(
     let projection = prepared
         .response_projection(FRAGMENT_DATA_BYTES)
         .map_err(|error| anyhow::anyhow!("response projection: {error:?}"))?;
-    let children = shape.request.children();
-    let first_ordinal = children
-        .first()
-        .context("source-part round is empty")?
-        .global_ordinal();
-    let end_ordinal = children
-        .last()
-        .and_then(|child| child.global_ordinal().checked_add(1))
-        .context("source-part round ordinal overflow")?;
     let members = prepared
         .member_reviews()
         .zip(prepared.member_review_hashes())
-        .map(|((global_ordinal, member), (hash_ordinal, review_hash))| {
-            ensure!(
-                global_ordinal == hash_ordinal,
-                "source-part review order changed"
-            );
+        .map(|((ordinal, member), (hash_ordinal, review_hash))| {
+            ensure!(ordinal == hash_ordinal, "source-part review order changed");
             let vault_core::signing_round_verification::SigningMemberReview::Payment(review) =
                 member
             else {
                 anyhow::bail!("source-part round contains a non-payment member")
             };
             Ok(json!({
-                "globalOrdinal": global_ordinal,
+                "ordinal": ordinal,
                 "requestId": hex::encode(review.request_id),
                 "requestDigest": hex::encode(review.request_digest),
                 "reviewHash": hex::encode(review_hash.as_bytes()),
@@ -259,17 +243,13 @@ fn source_part_review_oracle(
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "schema": "seal.signing-round-review-oracle.v1",
-        "profile": "signing_round_v1",
+        "profile": "signing_request",
         "purpose": "payment",
         "operationId": hex::encode(shape.request.operation_id().as_bytes()),
-        "manifestDigest": hex::encode(shape.request.manifest_digest().as_bytes()),
-        "roundIndex": shape.request.round_index(),
-        "roundCount": prepared.round_count(),
-        "firstOrdinal": first_ordinal,
-        "endOrdinal": end_ordinal,
-        "expectedPrefixDigest": shape.request.expected_prefix_digest().map(|value| hex::encode(value.as_bytes())),
-        "projectedPrefixDigest": hex::encode(prepared.projected_prefix_digest()),
-        "finalRound": prepared.final_round(),
+        "requestDigest": hex::encode(shape.request.round_digest().as_bytes()),
+        "network": shape.request.network() as u8,
+        "accountCommitment": hex::encode(shape.request.account_commitment().as_bytes()),
+        "memberCount": shape.request.children().len(),
         "reviewBinding": hex::encode(prepared.review().binding().as_bytes()),
         "projectedResponse": {
             "canonicalBytes": projection.canonical_bytes(),
@@ -479,27 +459,10 @@ fn build_shape_from_variants(
         combined_pczt_bytes <= MAX_PCZT_BYTES,
         "combined PCZT bytes exceed protocol limit"
     );
-    let children = members
-        .iter()
-        .enumerate()
-        .map(|(index, member)| {
-            LogicalManifestChild::new(
-                index as u32,
-                member.request.request_id,
-                member.request.request_digest,
-            )
-        })
-        .collect::<Vec<_>>();
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         operation_id(name),
         pairing.network,
         pairing.account_commitment,
-        children,
-        vec![LogicalManifestRound::new(0, 0, members.len() as u32)],
-        vec![],
-    )?;
-    let request = SigningRoundRequest::round_zero(
-        manifest,
         members
             .iter()
             .enumerate()
@@ -515,7 +478,7 @@ fn build_shape_from_variants(
     );
     let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         request.clone(),
@@ -978,7 +941,7 @@ pub fn verify_response_capture(
     let response_bytes = reassemble_response(&frames)?;
     let context = SigningAccountContext::from_account_export(&pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         request.clone(),
@@ -1002,7 +965,7 @@ pub fn verify_response_capture(
         .enumerate()
     {
         ensure!(
-            request_child.global_ordinal() == index as u32 && original_metadata.ordinal == index,
+            request_child.ordinal() == index as u32 && original_metadata.ordinal == index,
             "response/original order mismatch"
         );
         ensure!(
@@ -1118,7 +1081,7 @@ fn build_signed_test_response(
 ) -> Result<SigningRoundResponse> {
     let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         shape.request.clone(),
@@ -1126,7 +1089,6 @@ fn build_signed_test_response(
     )
     .map_err(|error| anyhow::anyhow!("prepare test response: {error:?}"))?;
     let aggregate = vault_protocol::ReviewHash::new(*prepared.review().binding().as_bytes());
-    let prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
     let review_hashes = prepared.member_review_hashes().collect::<Vec<_>>();
     let required = prepared
         .member_reviews()
@@ -1202,7 +1164,6 @@ fn build_signed_test_response(
     Ok(SigningRoundResponse::new(
         &shape.request,
         aggregate,
-        prefix,
         children,
     )?)
 }
@@ -1254,7 +1215,6 @@ fn limits() -> SigningRoundLimits {
         MAX_SIGNING_ROUND_MEMBERS,
         4096,
         MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
-        8 * 1024 * 1024,
         8 * 1024 * 1024,
         MAX_SIGNING_ROUND_MEMBERS,
     )
@@ -1457,7 +1417,6 @@ mod tests {
         let wrong = SigningRoundResponse::new(
             &generated.comparative.request,
             response.aggregate_review_hash(),
-            response.accepted_prefix_digest(),
             wrong_children,
         )
         .unwrap();
@@ -1477,7 +1436,6 @@ mod tests {
         let reordered = SigningRoundResponse::new(
             &generated.comparative.request,
             response.aggregate_review_hash(),
-            response.accepted_prefix_digest(),
             reordered,
         )
         .unwrap();
@@ -1497,7 +1455,6 @@ mod tests {
             SigningRoundResponse::new(
                 &generated.comparative.request,
                 response.aggregate_review_hash(),
-                response.accepted_prefix_digest(),
                 missing,
             )
             .is_err()

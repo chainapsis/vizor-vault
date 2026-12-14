@@ -1,19 +1,17 @@
 //! Public synthetic codec vectors for shared mobile and Wallet validation.
 //! PCZT filler is structural test data, not an admissible transaction or signature.
-use super::{RequestParts, encode_request_sensitive};
-use crate::logical_manifest::{LogicalManifestDigest, LogicalOperationId};
 use crate::pq_transparent::{
     PqTransparentReassembler, PqTransparentRequest, PqTransparentResponse,
 };
 use crate::signing_round::{
-    AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild,
-    SigningRoundRequestReassembler, SigningRoundResponseReassembler,
+    SigningRoundRequest, SigningRoundRequestChild, SigningRoundRequestReassembler,
+    SigningRoundResponseReassembler,
 };
 use crate::*;
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/qr-transport-boundaries.tsv"
+    "/../../fixtures/qr-independent-request-boundaries.tsv"
 );
 
 struct Vector {
@@ -78,22 +76,48 @@ fn request_bytes(sizes: &[usize]) -> Vec<u8> {
             )
         })
         .collect();
-    let mut request = SigningRoundRequest::later(
-        LogicalOperationId::new([0x31; 32]),
-        NetworkId::Testnet,
-        account,
-        LogicalManifestDigest::new([0x32; 32]),
-        1,
-        AcceptedPrefixDigest::new([0x33; 32]),
-        vec![children[0].clone()],
-    )
-    .unwrap();
-    // Test-only construction of refused wire shapes. The real encoder recomputes
-    // the round digest; each child retains its real SDK-computed request digest.
-    request.children = children;
-    encode_request_sensitive(RequestParts::from(&request))
+    // Raw synthetic encoder deliberately reaches refused count/sum cases.
+    let mut e = minicbor::Encoder::new(Vec::new());
+    e.map(4)
         .unwrap()
-        .to_vec()
+        .u8(2)
+        .unwrap()
+        .bytes(&[0x31; 32])
+        .unwrap()
+        .u8(3)
+        .unwrap()
+        .u8(2)
+        .unwrap()
+        .u8(4)
+        .unwrap()
+        .bytes(account.as_bytes())
+        .unwrap()
+        .u8(9)
+        .unwrap()
+        .array(children.len() as u64)
+        .unwrap();
+    for child in children {
+        let c = child.request();
+        e.map(4)
+            .unwrap()
+            .u8(1)
+            .unwrap()
+            .u32(child.ordinal())
+            .unwrap()
+            .u8(2)
+            .unwrap()
+            .bytes(c.request_id.as_bytes())
+            .unwrap()
+            .u8(3)
+            .unwrap()
+            .bytes(c.pczt())
+            .unwrap()
+            .u8(4)
+            .unwrap()
+            .bytes(c.request_digest.as_bytes())
+            .unwrap();
+    }
+    e.into_writer()
 }
 
 fn generated_fixture() -> String {
