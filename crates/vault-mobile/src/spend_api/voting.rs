@@ -143,6 +143,8 @@ pub(super) fn encode_voting_round_review_json<'a>(
         },
     };
     let bytes = serialize_round_review_json(&wrapper, cap)?;
+    #[cfg(test)]
+    let bytes = mutate_round_projection_for_test(bytes);
     strict_voting_review(&bytes, &projected, &facts, voting)?;
     Ok(bytes)
 }

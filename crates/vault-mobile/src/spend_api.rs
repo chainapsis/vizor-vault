@@ -36,6 +36,35 @@ pub(super) fn fail_next_round_projection(fault: RoundProjectionTestFault) {
     ROUND_PROJECTION_TEST_FAULT.set(Some(fault));
 }
 
+// Mutate only the real serializer's output, immediately before its strict
+// read-back. This hook cannot replace request validation or return a review.
+#[cfg(test)]
+type RoundProjectionMutation = Box<dyn FnOnce(&mut Value)>;
+
+#[cfg(test)]
+thread_local! {
+    static ROUND_PROJECTION_MUTATION: std::cell::RefCell<Option<RoundProjectionMutation>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn mutate_next_round_projection(mutation: RoundProjectionMutation) {
+    ROUND_PROJECTION_MUTATION.with_borrow_mut(|slot| {
+        assert!(slot.is_none(), "unconsumed projection mutation");
+        *slot = Some(mutation);
+    });
+}
+
+#[cfg(test)]
+fn mutate_round_projection_for_test(mut bytes: Zeroizing<Vec<u8>>) -> Zeroizing<Vec<u8>> {
+    if let Some(mutation) = ROUND_PROJECTION_MUTATION.with_borrow_mut(Option::take) {
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        mutation(&mut value);
+        *bytes = serde_json::to_vec(&value).unwrap();
+    }
+    bytes
+}
+
 fn pool(value: ReviewPool) -> &'static str {
     match value {
         ReviewPool::Transparent => "transparent",
@@ -1033,6 +1062,8 @@ fn encode_round_review_json_with_cap<'a>(
         },
     };
     let bytes = serialize_round_review_json(&wrapper, output_cap)?;
+    #[cfg(test)]
+    let bytes = mutate_round_projection_for_test(bytes);
     strict_round_review_json(&bytes, &projected, &facts)?;
     Ok(bytes)
 }
