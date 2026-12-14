@@ -2276,14 +2276,12 @@ void main() {
         messenger.setMockMethodCallHandler(channel, (call) async {
           switch (call.method) {
             case 'oneTimeAddressVerificationRead':
-              // Busy, a malformed reply and the other setting's fault are
+              // Busy, a malformed reply and a generic native failure are
               // all inconclusive. Rechecking them must never write OFF.
               return switch (++reads) {
                 1 => throw PlatformException(code: 'vault_busy'),
                 2 => {'version': 1, 'enabled': 0},
-                3 => throw PlatformException(
-                  code: 'one_time_address_verification_setting_unavailable',
-                ),
+                3 => throw PlatformException(code: 'vault_unavailable'),
                 _ => {'version': 1, 'enabled': true},
               };
             case 'oneTimeAddressVerificationSet':

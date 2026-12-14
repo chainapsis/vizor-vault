@@ -26,7 +26,12 @@ abstract final class ScreenCopy {
   static const quantumStoragePublic =
       'Quantum storage payments are public on chain.';
   static const showQrWithQuantumStorage = 'Show QR with Quantum storage';
-  static const shieldedOnlyInstead = 'Shielded only instead';
+  static const shieldedOnly = 'Shielded only';
+  static const chooseAccountQr =
+      'Choose a QR below, then confirm on this phone.';
+  static const quantumAccountContents =
+      'Includes your account name and Quantum-Safe keys.';
+  static const shieldedAccountContents = 'Includes your account name.';
   static const carriesShielded = 'Shielded';
   static const carriesQuantumStorage = 'Quantum storage';
   static const networkLabel = 'Network';

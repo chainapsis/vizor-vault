@@ -79,11 +79,20 @@ typedef _Harness = ({
 });
 
 /// Connect Vizor Wallet on [network] without a signing setting.
-Future<_Harness> _open(WidgetTester tester, {required int network}) async {
+Future<_Harness> _open(
+  WidgetTester tester, {
+  required int network,
+  Size size = const Size(393, 852),
+  double scale = 1,
+}) async {
   await _selectNetwork(network);
   tester.view
-    ..physicalSize = const Size(393, 852)
+    ..physicalSize = size
     ..devicePixelRatio = 1;
+  tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+  tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+  tester.platformDispatcher.textScaleFactorTestValue = scale;
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   addTearDown(tester.view.reset);
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   final signer = VaultController(CustodyObservationNative());
@@ -144,8 +153,12 @@ Future<Uint8List> _pixels(WidgetTester tester, GlobalKey boundary) async {
 
 void _expectPlainPage() {
   expect(find.text('Show account QR'), findsOneWidget);
+  expect(find.text('Tap Show account QR below.'), findsOneWidget);
+  expect(find.text(ScreenCopy.chooseAccountQr), findsNothing);
+  expect(find.text(ScreenCopy.quantumAccountContents), findsNothing);
+  expect(find.text(ScreenCopy.shieldedAccountContents), findsNothing);
   expect(find.text(ScreenCopy.showQrWithQuantumStorage), findsNothing);
-  expect(find.text(ScreenCopy.shieldedOnlyInstead), findsNothing);
+  expect(find.text(ScreenCopy.shieldedOnly), findsNothing);
   expect(find.text(ScreenCopy.quantumStoragePublic), findsNothing);
   expect(
     vaultControl(VaultSemanticIds.accountExportShieldedOnly),
@@ -156,13 +169,137 @@ void _expectPlainPage() {
 void main() {
   tearDown(() => _selectNetwork(1));
 
+  for (final network in [1, 2]) {
+    testWidgets(
+      'expired account QR points to the available actions on network $network',
+      (tester) async {
+        final harness = await _open(tester, network: network);
+        Future<AccountDisplay> expire() async =>
+            throw const NativeFailure('vault_expired');
+        harness.account.onReveal = expire;
+        harness.account.onQuantumStorageReveal = expire;
+        await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
+        await tester.pumpAndSettle();
+        expect(harness.controller.accountDisplay, isNull);
+        expect(harness.controller.accountAcknowledged, isFalse);
+        expect(
+          find
+              .text(
+                network == 2 ? 'Account QR expired. Choose a QR again.' : 'Account QR expired. Tap Show account QR to show a new QR.',
+              )
+              .hitTestable(),
+          findsOneWidget,
+        );
+        if (network == 1) _expectPlainPage();
+      },
+    );
+  }
+
+  for (final (size, scale) in const [
+    (Size(320, 568), 2.0),
+    (Size(320, 740), 2.0),
+    (Size(393, 852), 1.0),
+  ]) {
+    for (final quantum in [true, false]) {
+      testWidgets(
+        'Testnet $size at $scale reaches ${quantum ? "Quantum storage" : "Shielded only"}',
+        (tester) async {
+          final harness = await _open(
+            tester,
+            network: 2,
+            size: size,
+            scale: scale,
+          );
+          final back = vaultControl(VaultSemanticIds.actionBack);
+          final primary = vaultControl(VaultSemanticIds.accountExportApprove);
+          final alternate = vaultControl(
+            VaultSemanticIds.accountExportShieldedOnly,
+          );
+          final page = find.byType(Scrollable).first;
+          final options = find.ancestor(
+            of: primary,
+            matching: find.byType(Scrollable),
+          );
+          expect(tester.getSize(page).height, greaterThan(0));
+          expect(
+            tester.getRect(back).bottom,
+            lessThanOrEqualTo(tester.getRect(page).top),
+          );
+          expect(
+            tester.getRect(page).bottom,
+            lessThanOrEqualTo(tester.getRect(primary).top),
+          );
+          expect(back.hitTestable(), findsOneWidget);
+          expect(primary.hitTestable(), findsOneWidget);
+          final pinned = tester.getRect(primary);
+          await tester.drag(page, const Offset(0, -120));
+          await tester.pumpAndSettle();
+          expect(tester.getRect(primary), pinned);
+          if (!quantum && scale == 2) {
+            await tester.drag(options, const Offset(0, -400));
+            await tester.pumpAndSettle();
+          }
+          final target = quantum ? primary : alternate;
+          expect(target.hitTestable(), findsOneWidget);
+          expect(
+            tester.getSemantics(target).label,
+            quantum ? 'Show QR with Quantum storage' : 'Shielded only',
+          );
+          expect(back.hitTestable(), findsOneWidget);
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+          expect(
+            harness.account.quantumStorageReveals,
+            hasLength(quantum ? 1 : 0),
+          );
+          expect(harness.account.reveals, hasLength(quantum ? 0 : 1));
+          expect(
+            harness.controller.accountDisplay!.carriesQuantumStorage,
+            quantum,
+          );
+          final qr = find.byKey(const ValueKey('qr-plate-square'));
+          await tester.ensureVisible(qr);
+          await tester.pumpAndSettle();
+          final rect = tester.getRect(qr);
+          final viewport = tester.getRect(
+            find.ancestor(of: qr, matching: find.byType(Scrollable)).first,
+          );
+          expect(rect.width, inInclusiveRange(272, 327));
+          expect(rect.height, rect.width);
+          expect(rect.left, greaterThanOrEqualTo(24));
+          expect(rect.right, lessThanOrEqualTo(size.width - 24));
+          expect(rect.top, greaterThanOrEqualTo(viewport.top));
+          expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
+          final done = vaultControl(VaultSemanticIds.accountExportHide);
+          expect(done.hitTestable(), findsOneWidget);
+          if (quantum) {
+            final badge = find.text(ScreenCopy.carriesQuantumStorage);
+            await tester.ensureVisible(badge);
+            await tester.pumpAndSettle();
+            expect(badge.hitTestable(), findsOneWidget);
+            expect(
+              tester.getRect(badge).right,
+              lessThanOrEqualTo(size.width - 24),
+            );
+          } else {
+            expect(find.text(ScreenCopy.carriesQuantumStorage), findsNothing);
+          }
+          expect(done.hitTestable(), findsOneWidget);
+          await tester.tap(done);
+          await tester.pumpAndSettle();
+          expect(harness.controller.accountDisplay, isNull);
+        },
+      );
+    }
+  }
+
   testWidgets('Testnet offers both account QRs without a signing setting', (
     tester,
   ) async {
     final harness = await _open(tester, network: 2);
     expect(harness.controller.accountQuantumStorageAvailable, isTrue);
     expect(find.text(ScreenCopy.showQrWithQuantumStorage), findsOneWidget);
-    expect(find.text(ScreenCopy.shieldedOnlyInstead), findsOneWidget);
+    expect(find.text(ScreenCopy.shieldedOnly), findsOneWidget);
     await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
     await tester.pumpAndSettle();
     expect(harness.account.reveals, hasLength(1));
@@ -219,14 +356,34 @@ void main() {
   testWidgets('Testnet splits the two account QRs', (tester) async {
     final harness = await _open(tester, network: 2);
     expect(find.text('Show account QR'), findsNothing);
+    expect(
+      find.text('Choose a QR below, then confirm on this phone.'),
+      findsOneWidget,
+    );
+    expect(find.text('Tap Show account QR below.'), findsNothing);
     final primary = vaultControl(VaultSemanticIds.accountExportApprove);
     expect(
       tester.getSemantics(primary).label,
       ScreenCopy.showQrWithQuantumStorage,
     );
     final link = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
+    final keys = find.text('Includes your account name and Quantum-Safe keys.');
+    final name = find.text('Includes your account name.');
+    expect(
+      tester.getRect(keys).top,
+      greaterThanOrEqualTo(tester.getRect(primary).bottom),
+    );
+    expect(
+      tester.getRect(keys).bottom,
+      lessThanOrEqualTo(tester.getRect(link).top),
+    );
+    expect(
+      tester.getRect(name).top,
+      greaterThanOrEqualTo(tester.getRect(link).bottom),
+    );
+    expect(name.hitTestable(), findsOneWidget);
     expect(link.hitTestable(), findsOneWidget);
-    expect(tester.getSemantics(link).label, ScreenCopy.shieldedOnlyInstead);
+    expect(tester.getSemantics(link).label, ScreenCopy.shieldedOnly);
     final note = find.text(ScreenCopy.quantumStoragePublic);
     expect(note, findsOneWidget);
     // One footnote above the primary button, which sits above the link.
@@ -249,7 +406,7 @@ void main() {
     expect(find.text(ScreenCopy.carriesQuantumStorage), findsOneWidget);
   });
 
-  testWidgets('shielded only instead takes the account QR without keys', (
+  testWidgets('shielded only takes the account QR without keys', (
     tester,
   ) async {
     final harness = await _open(tester, network: 2);

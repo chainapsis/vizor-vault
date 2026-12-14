@@ -590,7 +590,9 @@ class AppController extends ChangeNotifier {
   final Future<void> Function() _waitForHiddenFrame;
   final bool _canWaitForHiddenFrame;
   final Future<bool> Function()? prepareExplicitLock;
-  static const _accountExpiredMessage = AppMessage.accountQrExpired;
+  AppMessage get _accountExpiredMessage => accountQuantumStorageAvailable
+      ? AppMessage.accountQrChoiceExpired
+      : AppMessage.accountQrExpired;
   static const _setupCompletedMessage = AppMessage.setupCompleted;
   static const applicationSettingsFailureMessage =
       AppMessage.appSettingsUnavailable;
@@ -627,7 +629,7 @@ class AppController extends ChangeNotifier {
       signing: flow == CredentialFlow.signing ? header : null,
       resultPresentation: switch (flow) {
         CredentialFlow.unlock => entry?.presentation.future,
-        CredentialFlow.account ||
+        CredentialFlow.account => _accountRead?.presentation.future,
         CredentialFlow.phrase => _phraseRead?.presentation.future,
         CredentialFlow.signing => requests.resultPresentation,
         CredentialFlow.setupCreate ||

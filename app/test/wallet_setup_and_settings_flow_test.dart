@@ -197,6 +197,14 @@ void main() {
       expect(find.text('Connect Vizor Wallet'), findsOneWidget);
       expect(find.text('Later'), findsNothing);
       await shot('home-connect');
+      final back = vaultControl(VaultSemanticIds.actionBack);
+      final primary = vaultControl(VaultSemanticIds.accountExportApprove);
+      expect(back.hitTestable(), findsOneWidget);
+      expect(primary.hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(back).bottom,
+        lessThan(tester.getRect(primary).top),
+      );
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.settingsEntry);
       expect(find.text('ABCD EF01'), findsOneWidget);
@@ -240,7 +248,7 @@ void main() {
       settingsPosition.jumpTo(settingsPosition.minScrollExtent);
       await tester.pumpAndSettle();
       await tap(VaultSemanticIds.settingsConnectWallet);
-      expect(find.text('Show account QR'), findsOneWidget);
+      expect(find.text('Show QR with Quantum storage'), findsOneWidget);
       await tap(VaultSemanticIds.actionBack);
       expect(vaultControl(VaultSemanticIds.screenSettings), findsOneWidget);
       await tap(VaultSemanticIds.settingsName);
