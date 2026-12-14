@@ -124,7 +124,7 @@ Map<String, dynamic> _round(
     fields['external_debit_zat'] = 50000;
   }
   final member = Map<String, dynamic>.from(_native(fields) as Map)
-    ..['schema_version'] = 3
+    ..['schema_version'] = 1
     ..['transparent_inputs'] = <Object>[]
     ..['scope'] = {'kind': 'single'}
     ..['review_hash'] = sharedSpendFixtureHandle;

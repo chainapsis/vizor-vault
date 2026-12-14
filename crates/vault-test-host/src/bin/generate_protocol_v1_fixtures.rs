@@ -222,7 +222,7 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
         (
             "vault-core",
             "lib",
-            "spend::tests::schema_three_review_hash_has_a_golden_value",
+            "spend::tests::spend_review_hash_has_a_golden_value",
         ),
         (
             "vault-store",

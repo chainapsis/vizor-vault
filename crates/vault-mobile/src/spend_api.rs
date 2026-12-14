@@ -17,6 +17,7 @@ use vault_core::{
     transparent_inputs::ReviewedTransparentInput, transparent_inputs::TransparentInputScope,
 };
 
+const SIGNING_REVIEW_SCHEMA_VERSION: u8 = 1;
 const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
 #[cfg(test)]
 #[derive(Clone, Copy)]
@@ -913,7 +914,9 @@ impl Write for CappedReviewWriter<'_> {
 }
 
 fn round_projection_preflight(review: &SpendReview) -> Result<(), VaultNativeStatus> {
-    if review.schema_version != 3 || !matches!(review.scope, SpendScope::Single) {
+    if review.schema_version != vault_core::spend::SPEND_REVIEW_SCHEMA_VERSION
+        || !matches!(review.scope, SpendScope::Single)
+    {
         return Err(VaultNativeStatus::BindingMismatch);
     }
     for fixed in [32usize; 7] {
@@ -1077,7 +1080,7 @@ fn encode_round_review_json_with_cap<'a>(
         projected.push(member);
     }
     let wrapper = RoundReviewJson {
-        schema_version: 3,
+        schema_version: SIGNING_REVIEW_SCHEMA_VERSION,
         profile: "signing_request",
         purpose: "payment",
         operation_id: HexBytes(facts.operation_id),
@@ -1244,7 +1247,7 @@ fn decode_round_envelope<Content: serde::de::DeserializeOwned>(
         vault_protocol::NetworkId::Mainnet => JsonNetwork::Mainnet,
         vault_protocol::NetworkId::Testnet => JsonNetwork::Testnet,
     };
-    if value.schema_version != 3
+    if value.schema_version != SIGNING_REVIEW_SCHEMA_VERSION
         || value.profile != "signing_request"
         || value.purpose != purpose
         || value.operation_id != hex::encode(facts.operation_id)
@@ -1379,7 +1382,7 @@ fn strict_round_review_json(
         if envelope.ordinal != expected_ordinal
             || envelope.change_index_unusual != expected_projection.change_index_unusual
             || u32::try_from(index).ok() != Some(envelope.ordinal)
-            || member.schema_version != 3
+            || member.schema_version != vault_core::spend::SPEND_REVIEW_SCHEMA_VERSION
             || member.network
                 != match expected.network {
                     vault_core::ReviewNetwork::Mainnet => JsonNetwork::Mainnet,
@@ -1562,7 +1565,7 @@ mod tests {
         round.children()[0].request().clone()
     }
 
-    fn schema3_review() -> (SpendReview, ReviewHash) {
+    fn payment_review() -> (SpendReview, ReviewHash) {
         // Other ABI tests switch the process network. Keep the fixture,
         // policy and viewing context on the same selection.
         let _serial = crate::global_c_abi_test_guard();
@@ -1580,7 +1583,7 @@ mod tests {
             )
             .unwrap();
         let review = validated.review().clone();
-        assert_eq!(review.schema_version, 3);
+        assert_eq!(review.schema_version, 1);
         (review, *validated.review_hash())
     }
 
@@ -1621,8 +1624,8 @@ mod tests {
     }
 
     #[test]
-    fn round_projection_schema3_preserves_empty_transparent_inputs() {
-        let (review, hash) = schema3_review();
+    fn round_projection_schema1_preserves_empty_transparent_inputs() {
+        let (review, hash) = payment_review();
         let aggregate = [0x11; 32];
         let request_digest = [0x12; 32];
         let bytes = encode_round_review_json(
@@ -1635,11 +1638,11 @@ mod tests {
         )
         .unwrap();
         let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["schema_version"], 2);
-        assert_eq!(value["profile"], "signing_round_v1");
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["profile"], "signing_request");
         assert_eq!(
             value["content"]["members"][0]["review"]["schema_version"],
-            3
+            1
         );
         assert_eq!(
             value["content"]["members"][0]["review"]["transparent_inputs"],
@@ -1649,7 +1652,7 @@ mod tests {
 
     #[test]
     fn round_terminal_change_fact_is_not_inferred_from_member_candidates() {
-        let (mut review, hash) = schema3_review();
+        let (mut review, hash) = payment_review();
         review.change_index_unusual = true;
         let aggregate = [0x11; 32];
         let request_digest = [0x12; 32];
@@ -1698,8 +1701,8 @@ mod tests {
     }
 
     #[test]
-    fn round_projection_schema3_serializes_every_transparent_input_field() {
-        let (mut review, hash) = schema3_review();
+    fn round_projection_schema1_serializes_every_transparent_input_field() {
+        let (mut review, hash) = payment_review();
         review.transparent_inputs.push(ReviewedTransparentInput {
             action_index: 7,
             prevout_txid: [0x21; 32],
@@ -1738,8 +1741,8 @@ mod tests {
     }
 
     #[test]
-    fn round_projection_schema3_rejects_wrong_schema_and_oversized_member() {
-        let (mut review, hash) = schema3_review();
+    fn round_projection_schema1_rejects_wrong_schema_and_oversized_member() {
+        let (mut review, hash) = payment_review();
         review.schema_version = 2;
         assert_eq!(
             encode_round_review_json(
@@ -1753,7 +1756,7 @@ mod tests {
             .unwrap_err(),
             VaultNativeStatus::BindingMismatch
         );
-        review.schema_version = 3;
+        review.schema_version = 1;
         let mut oversized_address = review.clone();
         oversized_address.outputs[0].address = "x".repeat(vault_core::MAX_REVIEW_ADDRESS_BYTES + 1);
         assert_eq!(
@@ -1904,7 +1907,7 @@ mod tests {
 
     #[test]
     fn round_projection_strict_validator_rejects_key_hex_scope_and_ordinal_mutations() {
-        let (mut review, hash) = schema3_review();
+        let (mut review, hash) = payment_review();
         review.transparent_inputs.push(ReviewedTransparentInput {
             action_index: 0,
             prevout_txid: [0x31; 32],
@@ -2031,7 +2034,7 @@ mod tests {
 
     #[test]
     fn round_projection_strict_validator_binds_each_opaque_count_pool_and_presence() {
-        let (mut review, hash) = schema3_review();
+        let (mut review, hash) = payment_review();
         // A controlled projection source isolates JSON equality from transaction
         // admission. These constructed facts are not evidence that a PCZT meets
         // the private, same-Action counterpart predicate.
@@ -2148,7 +2151,7 @@ mod tests {
         let mut reserve = Vec::<u8>::new();
         assert!(reserve.try_reserve_exact(usize::MAX).is_err());
 
-        let (review, hash) = schema3_review();
+        let (review, hash) = payment_review();
         let aggregate = [0x61; 32];
         let request_digest = [0x62; 32];
         let exact = encode_round_review_json_with_cap(

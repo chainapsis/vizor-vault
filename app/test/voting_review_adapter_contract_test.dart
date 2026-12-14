@@ -56,7 +56,7 @@ void main() {
           expect(valid[field], proof[field], reason: field);
         }
         expect(valid['purpose'], 'voting_delegation');
-        expect(valid['schema_version'], 3);
+        expect(valid['schema_version'], 1);
         expect(valid['profile'], 'signing_request');
         expect(valid['member_count'], name == 'single' ? 1 : 2);
         expect(valid.containsKey('expected_prefix_digest'), isFalse);

@@ -53,7 +53,7 @@ void main() {
       expect(valid['operation_id'], proof['request_id']);
       expect(valid['request_digest'], proof['request_digest']);
       expect(valid['member_count'], 1);
-      expect(valid['schema_version'], 3);
+      expect(valid['schema_version'], 1);
       expect(valid['network'], 'testnet');
       expect(valid['purpose'], 'pq_transparent');
       expect(proof['review_hash_version'], 2);

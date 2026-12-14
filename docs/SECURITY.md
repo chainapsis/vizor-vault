@@ -1220,7 +1220,7 @@ A ZIP 374 version 3 PCZT has no network byte, and Regtest
 shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
 its coins are not Testnet coins. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
-cleanup and response rules are those of a signing round. The schema 2 review
+cleanup and response rules are those of a signing round. The schema 1 review
 uses the `pq_transparent` purpose for one round with ordinals [0, 1). Its
 [closed content](../fixtures/app/pq-transparent-reviews.json) carries the
 input kind, amounts, warnings and outputs directly. Native code checks the

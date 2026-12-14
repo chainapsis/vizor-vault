@@ -826,7 +826,9 @@ fn parse_member_review_hashes(
         offset += len;
         let domain = match schema {
             2 => b"zcash-offline-signer/spend-review/v2".as_slice(),
-            3 => b"zcash-offline-signer/spend-review/v3".as_slice(),
+            vault_core::spend::SPEND_REVIEW_SCHEMA_VERSION => {
+                b"zcash-offline-signer/spend-review/v3".as_slice()
+            }
             _ => bail!("unsupported review schema"),
         };
         let mut h = Sha256::new();

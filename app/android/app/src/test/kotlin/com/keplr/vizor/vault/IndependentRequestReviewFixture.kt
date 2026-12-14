@@ -1,7 +1,7 @@
 package com.keplr.vizor.vault
 
 // Lossless typed valid review from the cf16 public ordinary-send exporter.
-// Entire corpus SHA256: c1b439e1b3cd388651b1c274d9ded1cd0db8e3423f0e9f17c65dc0381104564b.
+// Entire corpus SHA256: b020a575d8a7570980a894667bb6e48a7dd5dd7fd10c27167b75761983557784.
 // Adapter contract tests compare this map with the hash-pinned actual capture.
 // Kept separate from the unchanged historical schema2 presentation fixture.
 internal fun currentIndependentPaymentReviewProjection(): Map<String, Any?> = mapOf<String, Any?>(
@@ -154,7 +154,7 @@ internal fun currentIndependentPaymentReviewProjection(): Map<String, Any?> = ma
                         "total_actions" to 4
                     ),
                     "review_hash" to "1f009d48ae97fef7482f0c2c0d25d6a7ebf1325970dcd0d306b0bb1cdc99abd5",
-                    "schema_version" to 3,
+                    "schema_version" to 1,
                     "scope" to mapOf<String, Any?>(
                         "kind" to "single"
                     ),
@@ -203,5 +203,5 @@ internal fun currentIndependentPaymentReviewProjection(): Map<String, Any?> = ma
     "purpose" to "payment",
     "request_digest" to "09c896d9a9386ceb206122406f950ce08eb3b285c52a7ea673e3064bde0587f7",
     "review_binding" to "ff25149ab9dff7eaadfea753b9107ab2a2083ee690dba9a514a19cbd967ae987",
-    "schema_version" to 3
+    "schema_version" to 1
 )

@@ -72,7 +72,7 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
     let bytes = unsafe { std::slice::from_raw_parts(buffer.0.data, buffer.0.len) };
     assert_eq!(bytes, snapshot.review_json());
     let projected: Value = serde_json::from_slice(bytes).unwrap();
-    assert_eq!(projected["schema_version"], 3);
+    assert_eq!(projected["schema_version"], 1);
     assert_eq!(projected["purpose"], "pq_transparent");
     assert_eq!(projected["profile"], "signing_request");
     assert_eq!(projected["member_count"], 1);
@@ -345,7 +345,7 @@ fn export_pq_adapter_contract() {
 #[test]
 fn pq_adapter_contract_matches_live_owner() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/adapter-contracts/pq-review.json");
+        .join("../../fixtures/independent-adapter-contracts/pq-review.json");
     let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(pq_adapter_contract(), expected);
 }

@@ -105,7 +105,7 @@ fn voting_projection_uses_verified_originals_without_openings_or_payment_facts()
         )
         .unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["schema_version"], 3);
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["purpose"], "voting_delegation");
         let content = &value["content"];
         assert_eq!(content.as_object().unwrap().len(), 9);
@@ -178,7 +178,7 @@ fn voting_projection_rejects_purpose_schema_private_fields_and_fact_mutations() 
     .unwrap();
     let facts = facts(&prepared, &request_digest, &binding);
     for mutate in [
-        |v: &mut serde_json::Value| v["schema_version"] = serde_json::json!(1),
+        |v: &mut serde_json::Value| v["schema_version"] = serde_json::json!(3),
         |v: &mut serde_json::Value| v["purpose"] = serde_json::json!("payment"),
         |v: &mut serde_json::Value| v["content"]["real_notes"] = serde_json::json!([]),
         |v: &mut serde_json::Value| v["content"]["ballot_count"] = serde_json::json!(999),

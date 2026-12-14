@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'spend_review.dart';
 import 'review_projection_failure.dart';
 
+const int _roundMemberSchemaVersion = 1;
 const int _maximumReviewJsonBytes = 128 * 1024;
 final RegExp _lowerHex = RegExp(r'^[0-9a-f]+$');
 
@@ -51,7 +52,7 @@ final class NativeSpendReviewIdentity {
   final List<int> shieldedSighash;
 }
 
-/// Immutable presentation adapter for the native schema-2 spend review JSON.
+/// Immutable presentation adapter for the native spend review JSON.
 ///
 /// Decoding verifies shape and agreement with [identity], then delegates all
 /// normalized model and topology checks to [SpendReview.fromVerifiedFacts].
@@ -72,7 +73,7 @@ final class NativeSpendReview {
   }) => NativeSpendReview._decode(
     source,
     identity: identity,
-    expectedSchemaVersion: 3,
+    expectedSchemaVersion: _roundMemberSchemaVersion,
   );
 
   factory NativeSpendReview._decode(
@@ -91,10 +92,12 @@ final class NativeSpendReview {
       final native = _object(jsonDecode(source));
       _requireKeys(
         native,
-        expectedSchemaVersion == 3 ? _roundMemberTopLevelKeys : _topLevelKeys,
+        expectedSchemaVersion == _roundMemberSchemaVersion
+            ? _roundMemberTopLevelKeys
+            : _topLevelKeys,
       );
       if (native['schema_version'] != expectedSchemaVersion) {
-        if (expectedSchemaVersion == 3) {
+        if (expectedSchemaVersion == _roundMemberSchemaVersion) {
           throw const ReviewProjectionFailure(
             ReviewProjectionFailureReason.memberSchema,
           );
@@ -132,7 +135,7 @@ final class NativeSpendReview {
         'effect_hash': effectHash,
         'shielded_sighash': shieldedSighash,
         'inputs': _list(native['inputs']).map(_input).toList(growable: false),
-        if (expectedSchemaVersion == 3)
+        if (expectedSchemaVersion == _roundMemberSchemaVersion)
           'transparent_inputs': _list(native['transparent_inputs'])
               .map(_transparentInput)
               .toList(growable: false),

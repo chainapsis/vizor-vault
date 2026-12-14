@@ -316,7 +316,7 @@ fn export_batch_adapter_contract() {
 #[test]
 fn batch_adapter_contract_matches_live_owner() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/adapter-contracts/batch-review.json");
+        .join("../../fixtures/independent-adapter-contracts/batch-review.json");
     let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(batch_adapter_contract(), expected);
 }

@@ -180,7 +180,7 @@ Map<String, dynamic> _reviewWithOpaqueZero() {
 
 Map<String, dynamic> _shieldingReview() {
   final value = _review();
-  value['schema_version'] = 3;
+  value['schema_version'] = 1;
   value['transparent_inputs'] = [
     {
       'action_index': 0,
@@ -274,10 +274,10 @@ void main() {
   test(
     'strict spend and payment member facts reject unknown consensus branches',
     () {
-      for (final schema in [2, 3]) {
+      for (final schema in [2, 1]) {
         final baseline = _review();
-        if (schema == 3) {
-          baseline['schema_version'] = 3;
+        if (schema == 1) {
+          baseline['schema_version'] = 1;
           baseline['transparent_inputs'] = <Object>[];
         }
         expect(

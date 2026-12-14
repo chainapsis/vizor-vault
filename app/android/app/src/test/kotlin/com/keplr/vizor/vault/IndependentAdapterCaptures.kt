@@ -7,10 +7,10 @@ import org.json.JSONObject
 /** Actual public exporter bytes; historical bundled corpora are never a fallback. */
 internal object IndependentAdapterCaptures {
     private val hashes = mapOf(
-        "ordinary-send-review.json" to "c1b439e1b3cd388651b1c274d9ded1cd0db8e3423f0e9f17c65dc0381104564b",
-        "batch-review.json" to "6ed45f633165b935096a3bd27f624a6739f8cc09b57a45f80cdc917893ef5dc2",
-        "voting-review.json" to "de8b5faa0f0be7c4e68d053600f502a6557221eb24568c3aae7ee6c1f4339cee",
-        "pq-review.json" to "020a3cc28c6cd83ee085f010d8c643ba98c53b6ec856cb9dec7ff3bfe338b33b",
+        "ordinary-send-review.json" to "b020a575d8a7570980a894667bb6e48a7dd5dd7fd10c27167b75761983557784",
+        "batch-review.json" to "0e242c609e7b1a35793cc1a21296d1c0ca9c177b35c1cbb66dae2060f2bdfe14",
+        "voting-review.json" to "eb8f19155d1ad4495e47e10d59f5510f888ab47372d1587cabf59f294f6c9bcb",
+        "pq-review.json" to "da3bc291e736920b373cd3e4e9c34c11ca0c780b258accb8776df515724c8fcf",
     )
 
     fun load(name: String): JSONObject {

@@ -3291,22 +3291,22 @@ fn mixed_request_fragments_fail_closed_without_review_publication() {
 }
 
 #[test]
-fn projection_schema3_freezes_exact_empty_transparent_member_before_publication() {
+fn projection_schema1_freezes_exact_empty_transparent_member_before_publication() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, request, begun) = begin_base();
     let round = complete_intake(begun.scan, &request);
     let snapshot = review(round.review()).unwrap();
     let projection: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
-    assert_eq!(projection["schema_version"], 2);
-    assert_eq!(projection["profile"], "signing_round_v1");
+    assert_eq!(projection["schema_version"], 1);
+    assert_eq!(projection["profile"], "signing_request");
     assert_eq!(
         projection["content"]["members"].as_array().unwrap().len(),
         1
     );
-    assert_eq!(projection["content"]["members"][0]["global_ordinal"], 0);
+    assert_eq!(projection["content"]["members"][0]["ordinal"], 0);
     assert_eq!(
         projection["content"]["members"][0]["review"]["schema_version"],
-        3
+        1
     );
     assert_eq!(
         projection["content"]["members"][0]["review"]["transparent_inputs"],
@@ -3333,7 +3333,7 @@ fn projection_schema3_freezes_exact_empty_transparent_member_before_publication(
 }
 
 #[test]
-fn projection_schema3_owned_transparent_member_contains_all_validated_fields() {
+fn projection_schema1_owned_transparent_member_contains_all_validated_fields() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::OrdinaryTransparentInput).request;

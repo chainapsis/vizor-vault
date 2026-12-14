@@ -43,7 +43,7 @@ void main() {
       ]) {
         expect(valid[field], proof[field], reason: field);
       }
-      expect(valid['schema_version'], 3);
+      expect(valid['schema_version'], 1);
       expect(valid['profile'], 'signing_request');
       expect(valid['member_count'], 2);
       expect(

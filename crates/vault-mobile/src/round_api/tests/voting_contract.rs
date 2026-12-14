@@ -142,7 +142,7 @@ fn capture_voting_with_authority_faults(
     assert_eq!(bytes, snapshot.review_json());
     let projected: Value = serde_json::from_slice(bytes).unwrap();
     assert_eq!(projected["purpose"], "voting_delegation");
-    assert_eq!(projected["schema_version"], 3);
+    assert_eq!(projected["schema_version"], 1);
     assert_eq!(projected["member_count"], request.children().len());
     let proof = {
         let owner = OWNER.get().unwrap().lock().unwrap();
@@ -367,7 +367,7 @@ fn export_voting_adapter_contract() {
 #[test]
 fn voting_adapter_contract_matches_live_owner() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/adapter-contracts/voting-review.json");
+        .join("../../fixtures/independent-adapter-contracts/voting-review.json");
     let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(voting_adapter_contract(), expected);
 }

@@ -437,7 +437,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         },
     ];
     return {
-      'schema_version': 3,
+      'schema_version': 1,
       'profile': 'signing_request',
       'purpose': 'voting_delegation',
       'operation_id': id,
@@ -475,7 +475,7 @@ Map<String, dynamic> signingRoundReviewFixture(
   // a producer capture, a schema upgrade of a historical envelope, or proof of
   // PCZT/hash admission. Real producer tests use independentAdapterCorpus.
   final member = <String, dynamic>{
-    'schema_version': 3,
+    'schema_version': 1,
     for (final key in [
       'request_id',
       'request_digest',
@@ -529,7 +529,7 @@ Map<String, dynamic> signingRoundReviewFixture(
     });
   }
   return {
-    'schema_version': 3,
+    'schema_version': 1,
     'profile': 'signing_request',
     'purpose': 'payment',
     'operation_id': id,

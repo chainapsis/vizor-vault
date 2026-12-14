@@ -220,7 +220,7 @@ pub fn verify_native_producer_response_frames(
 }
 
 /// Write immutable account/request inputs and the independently derived
-/// schema-2 review for one native producer corpus case. This host fixture does
+/// spend review for one native producer corpus case. This host fixture does
 /// not authenticate, sign, prove, or finalize a transaction.
 pub fn write_native_corpus_request_fixture(
     destination: &Path,
@@ -337,7 +337,7 @@ pub fn verify_native_corpus_account_frames(
     verify_frames(path, account_export, 6, UrMessageType::Account)
 }
 
-/// Write the exact public account export, signing request and full schema-2
+/// Write the exact public account export, signing request and full
 /// review for one immutable Immediate migration capture. This fixture proves
 /// transaction effects; it does not prove the producer selected every
 /// spendable note in an online wallet.
@@ -1032,7 +1032,7 @@ mod tests {
                 serde_json::from_slice(&fs::read(directory.path().join("review.json")).unwrap())
                     .unwrap();
             let fixture = validate_fixture(profile).unwrap();
-            assert_eq!(review["schema_version"], 3);
+            assert_eq!(review["schema_version"], 1);
             assert_eq!(
                 review["request_digest"],
                 hex::encode(fixture.validated.request_digest().as_bytes())
@@ -1096,7 +1096,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(keys, REVIEW_KEYS);
             let validated = validate_case(case).unwrap();
-            assert_eq!(review["schema_version"], 3);
+            assert_eq!(review["schema_version"], 1);
             assert_eq!(review["network"], network(case.network()));
             assert_eq!(
                 review["review_hash"],

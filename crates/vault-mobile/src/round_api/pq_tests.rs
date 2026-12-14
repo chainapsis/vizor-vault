@@ -463,7 +463,7 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
 
     // The carrier still owns the same lease, binding and geometry.
     let digest = hex::encode(request.request_digest().as_bytes());
-    assert_eq!(shown["schema_version"], 3);
+    assert_eq!(shown["schema_version"], 1);
     assert_eq!(shown["profile"], "signing_request");
     assert_eq!(shown["purpose"], "pq_transparent");
     assert_eq!(shown["operation_id"], hex::encode([0x51; 32]));
@@ -1181,7 +1181,7 @@ fn the_review_fixture_is_what_rust_shows() {
         let reviewed = review(&request).unwrap();
         let (shown, binding) = reviewed.shown().unwrap();
         assert_eq!(shown.as_object().unwrap().len(), 11);
-        assert_eq!(shown["schema_version"], 3);
+        assert_eq!(shown["schema_version"], 1);
         assert_eq!(shown["profile"], "signing_request");
         assert_eq!(shown["purpose"], "pq_transparent");
         assert_eq!(

@@ -167,7 +167,7 @@
                   "total_actions": 4
                 },
                 "review_hash": "1f009d48ae97fef7482f0c2c0d25d6a7ebf1325970dcd0d306b0bb1cdc99abd5",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -216,7 +216,7 @@
         "purpose": "payment",
         "request_digest": "09c896d9a9386ceb206122406f950ce08eb3b285c52a7ea673e3064bde0587f7",
         "review_binding": "ff25149ab9dff7eaadfea753b9107ab2a2083ee690dba9a514a19cbd967ae987",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -421,7 +421,7 @@
         "purpose": "payment",
         "request_digest": "09c896d9a9386ceb206122406f950ce08eb3b285c52a7ea673e3064bde0587f7",
         "review_binding": "ff25149ab9dff7eaadfea753b9107ab2a2083ee690dba9a514a19cbd967ae987",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -577,7 +577,7 @@
                   "total_actions": 4
                 },
                 "review_hash": "1f009d48ae97fef7482f0c2c0d25d6a7ebf1325970dcd0d306b0bb1cdc99abd5",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -626,7 +626,7 @@
         "purpose": "payment",
         "request_digest": "09c896d9a9386ceb206122406f950ce08eb3b285c52a7ea673e3064bde0587f7",
         "review_binding": "0f25149ab9dff7eaadfea753b9107ab2a2083ee690dba9a514a19cbd967ae987",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -781,7 +781,7 @@
                   "total_actions": 4
                 },
                 "review_hash": "1f009d48ae97fef7482f0c2c0d25d6a7ebf1325970dcd0d306b0bb1cdc99abd5",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -830,7 +830,7 @@
         "purpose": "payment",
         "request_digest": "09c896d9a9386ceb206122406f950ce08eb3b285c52a7ea673e3064bde0587f7",
         "review_binding": "ff25149ab9dff7eaadfea753b9107ab2a2083ee690dba9a514a19cbd967ae987",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -986,7 +986,7 @@
                   "total_actions": 4
                 },
                 "review_hash": "1f009d48ae97fef7482f0c2c0d25d6a7ebf1325970dcd0d306b0bb1cdc99abd5",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1035,7 +1035,7 @@
         "purpose": "payment",
         "request_digest": "09c896d9a9386ceb206122406f950ce08eb3b285c52a7ea673e3064bde0587f7",
         "review_binding": "ff25149ab9dff7eaadfea753b9107ab2a2083ee690dba9a514a19cbd967ae987",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -1191,7 +1191,7 @@
                   "total_actions": 4
                 },
                 "review_hash": "1f009d48ae97fef7482f0c2c0d25d6a7ebf1325970dcd0d306b0bb1cdc99abd5",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1240,7 +1240,7 @@
         "purpose": "payment",
         "request_digest": "09c896d9a9386ceb206122406f950ce08eb3b285c52a7ea673e3064bde0587f7",
         "review_binding": "ff25149ab9dff7eaadfea753b9107ab2a2083ee690dba9a514a19cbd967ae987",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -1396,7 +1396,7 @@
                   "total_actions": 4
                 },
                 "review_hash": "1f009d48ae97fef7482f0c2c0d25d6a7ebf1325970dcd0d306b0bb1cdc99abd5",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1445,7 +1445,7 @@
         "purpose": "payment",
         "request_digest": "09c896d9a9386ceb206122406f950ce08eb3b285c52a7ea673e3064bde0587f7",
         "review_binding": "ff25149ab9dff7eaadfea753b9107ab2a2083ee690dba9a514a19cbd967ae987",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 33
     }

@@ -222,7 +222,7 @@ final class NativeSigningRoundReview {
       final encoded = utf8.encode(jsonEncode(map));
       if (encoded.isEmpty ||
           encoded.length > ResponseLimits.maximumReviewBytes ||
-          _uint(map['schema_version'], 3) != 3 ||
+          _uint(map['schema_version'], 1) != 1 ||
           map['profile'] != 'signing_request') {
         throw const FormatException();
       }

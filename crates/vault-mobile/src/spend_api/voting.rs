@@ -111,7 +111,7 @@ pub(super) fn encode_voting_round_review_json<'a>(
         });
     }
     let wrapper = RoundReviewJson {
-        schema_version: 3,
+        schema_version: SIGNING_REVIEW_SCHEMA_VERSION,
         profile: "signing_request",
         purpose: "voting_delegation",
         operation_id: HexBytes(facts.operation_id),

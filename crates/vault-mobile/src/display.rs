@@ -13,9 +13,9 @@ use vault_protocol::{
 use zeroize::{Zeroize, Zeroizing};
 
 // Presentation JSON is a local native/Dart contract, independent of the
-// versionless QR body. Only the account receipt advances to schema 2 here.
+// versionless QR body.
 const NATIVE_DISPLAY_SCHEMA_VERSION: u8 = 1;
-const ACCOUNT_DISPLAY_SCHEMA_VERSION: u8 = 2;
+const ACCOUNT_DISPLAY_SCHEMA_VERSION: u8 = 1;
 
 pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
 pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 600;
@@ -1432,7 +1432,7 @@ mod tests {
         assert!(display.len() <= MAX_DISPLAY_BYTES);
         let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
         assert_eq!(value["kind"], "account");
-        assert_eq!(value["protocolVersion"], 2);
+        assert_eq!(value["protocolVersion"], 1);
         assert!(value.get("quantumStorage").is_none());
         assert!(value.get("walletStartHeight").is_none());
         assert_eq!(

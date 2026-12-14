@@ -19,7 +19,7 @@ void main() {
     tester,
   ) async {
     final facts = spendReviewFields('three-mixed-recipients');
-    facts['schema_version'] = 3;
+    facts['schema_version'] = 1;
     facts['transparent_inputs'] = <Object>[];
     final outputs = facts['outputs'] as List;
     final transparent = outputs.cast<Map<String, dynamic>>().singleWhere(
