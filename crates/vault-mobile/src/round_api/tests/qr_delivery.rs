@@ -59,7 +59,7 @@ fn setup(case: PublicCase) -> Setup {
         let selection = install_one_time_testnet_selection();
         let raw = std::fs::read(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                "../../fixtures/adapter-contracts/pq-inputs/{family}.request.cbor"
+                "../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/{family}.request.cbor"
             )),
         )
         .unwrap();
@@ -432,7 +432,7 @@ fn truncated_and_mixed_public_qr_streams_retire_only_their_intake() {
                         let other = if family == "send" { "move_in" } else { "send" };
                         let raw = std::fs::read(
                             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                                "../../fixtures/adapter-contracts/pq-inputs/{other}.request.cbor"
+                                "../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/{other}.request.cbor"
                             )),
                         )
                         .unwrap();
