@@ -711,7 +711,15 @@ private final class VaultTestClock {
 /// Drives the current operation codec without a Flutter engine or private data.
 final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   private static let bridges = NSHashTable<NativeBridge>.weakObjects()
-  static var backgroundWorkersDrained: Bool { bridges.allObjects.allSatisfy { !$0.testBackgroundLockIsInFlight } }
+  static var backgroundLockObservers: [NativeBridge] {
+    var observers = bridges.allObjects
+    let shared = NativeBridge.shared
+    if !observers.contains(where: { $0 === shared }) { observers.append(shared) }
+    return observers
+  }
+  static var backgroundWorkersDrained: Bool {
+    backgroundLockObservers.allSatisfy { $0.testBackgroundLockWorkersDrained }
+  }
   private static let roots = NSMapTable<UIViewController, NativeBridgeTestMessenger>(
     keyOptions: .weakMemory, valueOptions: .weakMemory)
   private(set) weak var bridge: NativeBridge?
@@ -744,10 +752,13 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     }
     return nil
   }
-  static func resumeReadiness(for bridge: NativeBridge) {
+  static func resumeReadiness(for bridge: NativeBridge, waitForRelease: Bool = true) {
     let values = roots.objectEnumerator()
     while let peer = values?.nextObject() as? NativeBridgeTestMessenger {
-      if peer.bridge === bridge, peer.automaticPrivacyReady, let tuple = peer.privacyTuple { _ = peer.privacyReady(tuple) }
+      if peer.bridge === bridge, peer.automaticPrivacyReady, let tuple = peer.privacyTuple {
+        if waitForRelease { _ = peer.privacyReady(tuple) }
+        else { peer.secretCall("privacyReady", arguments: tuple) }
+      }
     }
   }
 
@@ -4873,7 +4884,13 @@ final class VaultTests: XCTestCase {
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
+    let competing = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    let competingMessenger = NativeBridgeTestMessenger()
     onMain {
+      competing.testProtectedDataAvailable = { true }
+      competingMessenger.configure(competing, presenter: nil)
+      competing.didBecomeActive()
       bridge.testAllScenesBackground = { true }
       bridge.testProtectedDataAvailable = { true }
       messenger.configure(bridge, presenter: nil)
@@ -4886,17 +4903,29 @@ final class VaultTests: XCTestCase {
     wait(for: [opened], timeout: 8)
 
     let entered = expectation(description: "accepted close waits before its real native commit")
+    let observationLock = NSLock()
+    var claims: [UInt64] = []
+    var steps: [VaultSessionTransitionResult] = []
+    var order: [String] = []
+    var closeReleased = false
     sessions.passphraseCloseStepOverride = { ticket, nowMs in
       let heldFirstClose = sessions.passphraseCloseSteps == 1
       if heldFirstClose {
+        observationLock.lock(); order.append("closeHeld"); observationLock.unlock()
         entered.fulfill()
         XCTAssertEqual(releaseCommit.wait(timeout: .now() + 8), .success)
+        observationLock.lock()
+        XCTAssertEqual(steps.count, 1, "The held close must follow the actual Rust Lock receipt")
+        observationLock.unlock()
       }
       let result = vault_session_transition(7, nowMs, ticket)
       // Only the deliberately held call must join this exact Lock. Later
       // callbacks can be stale after the fresh selection below; the real
       // adapter still validates and fences those callbacks.
-      if heldFirstClose { XCTAssertEqual(result.status, 0) }
+      if heldFirstClose {
+        XCTAssertEqual(result.status, 0)
+        observationLock.lock(); order.append("closeJoined"); observationLock.unlock()
+      }
       return result
     }
     let closed = expectation(description: "close joins the completed device Lock")
@@ -4905,23 +4934,96 @@ final class VaultTests: XCTestCase {
       closed.fulfill()
     } }
     wait(for: [entered], timeout: 8)
-    let locked = expectation(description: "real bridge completes its real Rust Lock")
+    let locked = expectation(description: "a live bridge completes the real Rust Lock")
+    var competingWon = false
+    var notificationFences: Set<ObjectIdentifier> = []
+    let observers = onMainValue { NativeBridgeTestMessenger.backgroundLockObservers }
+    let originalHooks = onMainValue {
+      observers.map { ($0, $0.testSessionLockDidClaim, $0.testSessionLockDidStep,
+        $0.testMultiWalletBackgroundLock, $0.testDeferSessionLockStep, $0.testLifecycleLockDidFence) }
+    }
+    defer {
+      onMain {
+        for (observer, claimed, stepped, beforeStep, deferredStep, didFence) in originalHooks {
+          observer.testSessionLockDidClaim = claimed
+          observer.testSessionLockDidStep = stepped
+          observer.testMultiWalletBackgroundLock = beforeStep
+          observer.testDeferSessionLockStep = deferredStep
+          observer.testLifecycleLockDidFence = didFence
+        }
+      }
+    }
     onMain {
-      bridge.testMultiWalletBackgroundLockDidFinish = { locked.fulfill() }
+      for observer in observers {
+        let isCompeting = observer === competing
+        observer.testSessionLockDidClaim = { ticket in
+          observationLock.lock(); defer { observationLock.unlock() }
+          claims.append(ticket); order.append("claim")
+          if isCompeting { competingWon = true }
+        }
+        observer.testMultiWalletBackgroundLock = {}
+        observer.testDeferSessionLockStep = nil
+        observer.testSessionLockDidStep = { result in
+          observationLock.lock()
+          XCTAssertFalse(closeReleased, "Lock must complete while the accepted close is still held")
+          steps.append(result); order.append("step")
+          let first = steps.count == 1
+          observationLock.unlock()
+          if first { locked.fulfill() }
+        }
+      }
       bridge.willResignActive()
-      NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification,
-                                      object: nil)
-      bridge.didEnterBackground()
+      competing.testDeferSessionLockStep = { resumeStep in
+        // The third fixture already owns the real lease. Join every device
+        // notification fence before scheduling its step, without parking workers.
+        for observer in observers {
+          let identity = ObjectIdentifier(observer)
+          observer.testLifecycleLockDidFence = {
+            observationLock.lock(); defer { observationLock.unlock() }
+            notificationFences.insert(identity)
+          }
+        }
+        NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                        object: nil)
+        let fenced = DispatchGroup()
+        for observer in observers {
+          fenced.enter()
+          observer.testEnqueueRustWork { fenced.leave() }
+        }
+        fenced.notify(queue: .main) {
+          observationLock.lock()
+          XCTAssertTrue(notificationFences.contains(ObjectIdentifier(bridge)))
+          XCTAssertTrue(notificationFences.contains(ObjectIdentifier(competing)))
+          observationLock.unlock()
+          bridge.didEnterBackground()
+          resumeStep()
+        }
+      }
+      competing.testRequestLifecycleLock()
     }
     wait(for: [locked], timeout: 8)
     let allLocksFinished = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { !bridge.testMultiWalletBackgroundLockIsPending &&
-        !NativeBridge.shared.testMultiWalletBackgroundLockIsPending }
+      self.onMainValue { observers.allSatisfy {
+        !$0.testMultiWalletBackgroundLockIsPending && $0.testBackgroundLockWorkersDrained
+      } }
     }, evaluatedWith: nil)
     wait(for: [allLocksFinished], timeout: 8)
+    observationLock.lock()
+    XCTAssertTrue(competingWon)
+    XCTAssertEqual(claims.count, 1)
+    XCTAssertEqual(steps.count, 1)
+    XCTAssertEqual(steps.first?.ticket, claims.first)
+    XCTAssertEqual(steps.first?.status, 0)
+    XCTAssertEqual(steps.first?.flags, 0)
+    XCTAssertEqual(order, ["closeHeld", "claim", "step"])
+    closeReleased = true
+    observationLock.unlock()
     XCTAssertEqual(vault_passphrase_context_status().kind, 0)
     releaseCommit.signal()
     wait(for: [closed], timeout: 8)
+    observationLock.lock()
+    XCTAssertEqual(order, ["closeHeld", "claim", "step", "closeJoined"])
+    observationLock.unlock()
     onMain {
       XCTAssertFalse(coordinator.hasCleanupFault)
       XCTAssertFalse(bridge.testMultiWalletBackgroundLockHasCleanupFault)
@@ -10562,6 +10664,7 @@ final class VaultTests: XCTestCase {
         bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
       }
     }
+    defer { onMain { bridge.testBeforeWalletAdditionTransfer = nil } }
     onMain {
       messenger.configure(bridge, presenter: nil)
       bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
@@ -10595,6 +10698,7 @@ final class VaultTests: XCTestCase {
         bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
       }
     }
+    defer { onMain { bridge.testAfterWalletAdditionTransfer = nil } }
     onMain {
       messenger.configure(bridge, presenter: nil)
       bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
@@ -10708,6 +10812,7 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    defer { onMain { XCTAssertTrue(bridge.testReleaseTerminalSetupFlow()) } }
     let messenger = NativeBridgeTestMessenger()
     let done = expectation(description: "claimed recovery cancelled after revocation")
     var outcome: [String: Any]?
@@ -11227,16 +11332,34 @@ final class VaultTests: XCTestCase {
     let lockStarted = expectation(description: "background selection lock started")
     let lockFinished = expectation(description: "background selection lock finished")
     let allowLock = DispatchSemaphore(value: 0)
+    defer { allowLock.signal() }
+    let orderLock = NSLock()
+    var order: [String] = []
+    let record: (String) -> Void = { stage in
+      orderLock.lock(); defer { orderLock.unlock() }
+      order.append(stage)
+    }
+    let recordedOrder: () -> [String] = {
+      orderLock.lock(); defer { orderLock.unlock() }
+      return order
+    }
     var events: [String: [String: Any]] = [:]
     messenger.outbound = { call in
       if call.method == "sessionState", let arguments = call.arguments as? [String: Any],
          arguments["selection"] as? String == "locking", let revision = arguments["revision"] as? String {
+        if events[revision] == nil { record("retirement") }
         events[revision] = arguments
       }
     }
     bridge.testMultiWalletBackgroundLock = {
+      record("beforeStep")
       lockStarted.fulfill()
-      _ = allowLock.wait(timeout: .now() + 2)
+      XCTAssertEqual(allowLock.wait(timeout: .now() + 2), .success)
+    }
+    bridge.testSessionLockDidClaim = { _ in record("claim") }
+    bridge.testSessionLockDidStep = { result in
+      XCTAssertEqual(result.status, 0)
+      record("step")
     }
     bridge.testMultiWalletBackgroundLockDidFinish = { lockFinished.fulfill() }
     onMain {
@@ -11247,19 +11370,23 @@ final class VaultTests: XCTestCase {
         "A native fullscreen modal must not retire the selected vault")
       bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
       bridge.resetSensitiveState()
-      XCTAssertEqual(events.count, 1,
-        "Actual background must publish selection retirement before Lock drains")
       bridge.resetSensitiveState()
+    }
+    // The lifecycle fence is asynchronous. Inspect publication with the real
+    // executor held before its Rust step, rather than at callback return.
+    wait(for: [lockStarted], timeout: 1)
+    XCTAssertEqual(recordedOrder(), ["retirement", "claim", "beforeStep"])
+    onMain {
       XCTAssertEqual(events.count, 1,
         "A duplicate background callback must not publish a second pending retirement")
+      let event = events.values.first
+      XCTAssertEqual(Set(event?.keys.map { $0 } ?? []), ["version", "revision", "selection", "hidden", "context", "fault", "lockFailed", "addition"])
+      XCTAssertEqual(event?["version"] as? Int, 1)
+      XCTAssertGreaterThan(UInt64(event?["revision"] as? String ?? "") ?? 0, 0)
     }
-    let event = events.values.first
-    XCTAssertEqual(Set(event?.keys.map { $0 } ?? []), ["version", "revision", "selection", "hidden", "context", "fault", "lockFailed", "addition"])
-    XCTAssertEqual(event?["version"] as? Int, 1)
-    XCTAssertGreaterThan(UInt64(event?["revision"] as? String ?? "") ?? 0, 0)
-    wait(for: [lockStarted], timeout: 1)
     allowLock.signal()
     wait(for: [lockFinished], timeout: 1)
+    XCTAssertEqual(recordedOrder(), ["retirement", "claim", "beforeStep", "step"])
   }
 
   func testInspectionChannelGuardFailuresCarryFixedInventoryDiagnostics() {
@@ -12649,11 +12776,12 @@ final class VaultTests: XCTestCase {
   }
 
   private func checkBridgeTestnetBiometrics(returnWhileInactive: Bool, interruption: String? = nil) throws {
-    var bridge: NativeBridge!
+    weak var biometricBridge: NativeBridge?
     let biometricCheck = expectation(description: "selected biometric second factor")
     let resumed = expectation(description: "biometric prompt returns to foreground")
     let (store, _, directory) = try actualMultiWalletStore(
       authenticateBiometricEnrollment: { _, current in
+        guard let bridge = biometricBridge else { throw IOSVaultFailure.inactive }
         self.onMain {
           bridge.willResignActive()
           XCTAssertTrue(current(), "Temporary biometric inactivity must retain the exact Testnet intent")
@@ -12661,7 +12789,10 @@ final class VaultTests: XCTestCase {
           if interruption == "capture" { bridge.revokePrivatePresentation() }
           let resume = {
             bridge.didBecomeActive()
-            DispatchQueue.main.async { NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+            DispatchQueue.main.async {
+              // Let the queued lifecycle continuation and UIKit release reply run.
+              NativeBridgeTestMessenger.resumeReadiness(for: bridge, waitForRelease: false)
+            }
             resumed.fulfill()
           }
           if returnWhileInactive { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: resume) }
@@ -12679,8 +12810,9 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
-    bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
+    biometricBridge = bridge
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
