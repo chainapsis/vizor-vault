@@ -22,7 +22,7 @@ class SigningRoundReviewProjectionTest {
             "schema_version" to 3, "profile" to "signing_request", "purpose" to "voting_delegation",
             "operation_id" to digest, "request_digest" to digest, "network" to "testnet",
             "account_commitment" to digest, "member_count" to memberCount, "review_binding" to digest,
-            "projected_response_geometry" to mapOf("canonical_bytes" to 500, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null),
+            "projected_response_geometry" to mapOf("canonical_bytes" to 601, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null),
             "content" to mapOf("round_id" to digest, "round_name" to "Public synthetic round", "snapshot_height" to 3_500_000,
                 "hotkey_address" to "utest1publicsynthetic", "hotkey_receiver" to "13".repeat(43),
                 "raw_amount_zat" to 19_000_000L * memberCount, "delegated_amount_zat" to 12_500_000L * memberCount, "ballot_count" to memberCount,
@@ -156,15 +156,22 @@ class SigningRoundReviewProjectionTest {
         assertFalse(valid(projection(0)))
     }
 
-    @Test fun derivedRoundProjectionAcceptsFortyFragmentsAndRejectsFortyOne() {
-        fun geometry(count: Any, bytes: Int = 12_651) = mapOf("canonical_bytes" to bytes,
-            "fragment_count" to count, "max_qr_side" to null, "qr_payload_bytes" to null)
-        for (count in listOf(1, 12, 13, 32, 40)) {
-            assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(count) }))
-        }
-        assertTrue(valid(projection(40).also { it["projected_response_geometry"] = geometry(40, 24_000) }))
-        for (count in listOf<Any>(0, -1, 41, 40.0, true, Long.MAX_VALUE)) {
-            assertFalse(valid(projection(40).also { it["projected_response_geometry"] = geometry(count) }))
+    @Test fun paymentAndVotingUseTheirOwnResponseLimits() {
+        for (review in listOf(projection(40), currentIndependentPaymentReviewProjection())) {
+            fun accepts(bytes: Any, frames: Any): Boolean {
+                val geometry = mapOf("canonical_bytes" to bytes, "fragment_count" to frames,
+                    "max_qr_side" to null, "qr_payload_bytes" to null)
+                return validSigningRoundReview(review + ("projected_response_geometry" to geometry),
+                    review["review_binding"] as String) { review["network"] as String }
+            }
+            // Structural ceilings are independent. Rust computes the exact fragment count.
+            for (count in listOf(1, 12, 13, 22, 32)) assertTrue(accepts(12_800, count))
+            for (bad in listOf<Any>(0, -1, 33, 40, 41, 32.0, true, Long.MAX_VALUE)) {
+                assertFalse(accepts(12_800, bad))
+            }
+            for (bad in listOf<Any>(0, -1, 12_801, 24_000, 70 * 1024, 12_800.0, true, Long.MAX_VALUE)) {
+                assertFalse(accepts(bad, 22))
+            }
         }
     }
 
@@ -215,7 +222,7 @@ class SigningRoundReviewProjectionTest {
     }
     @Test fun boundsResponseEnvelopeAndRejectsRetiredPrefixAuthority() {
         fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null)
-        assertTrue(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024) }))
+        assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024) }))
         assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024 + 1) }))
         assertFalse(valid(projection().also { it["expected_prefix_digest"] = "12".repeat(32) }))
         assertFalse(valid(projection().also { it["round_index"] = 1 }))

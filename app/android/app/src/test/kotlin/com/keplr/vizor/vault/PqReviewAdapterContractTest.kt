@@ -79,6 +79,27 @@ class PqReviewAdapterContractTest {
         }
     }
 
+    @Test fun pqUsesItsOwnResponseLimits() {
+        val cases = IndependentAdapterCaptures.load("pq-review.json")
+            .getJSONArray("families").getJSONObject(0).getJSONArray("cases")
+        val source = (0 until cases.length()).map { cases.getJSONObject(it) }
+            .single { it.getString("id") == "valid" }.getJSONObject("review")
+        val review = source.keys().asSequence().associateWith { source.get(it) }
+        val content = source.getJSONObject("content")
+        val fields = content.keys().asSequence().associateWith { content.get(it) }
+        fun accepts(bytes: Int, frames: Int): Boolean {
+            val geometry = mapOf("canonical_bytes" to bytes, "fragment_count" to frames,
+                "max_qr_side" to null, "qr_payload_bytes" to null)
+            return validSigningRoundReview(review + ("content" to fields) +
+                ("projected_response_geometry" to geometry), source.getString("review_binding")) { "testnet" }
+        }
+        assertTrue(accepts(24_000, 40))
+        assertFalse(accepts(24_001, 40))
+        assertFalse(accepts(24_000, 41))
+        assertFalse(accepts(0, 1))
+        assertFalse(accepts(1, 0))
+    }
+
     @Test fun actualFourActionCapturesPass() = runCase("valid")
     @Test fun wrongSchemaIsRejected() = runCase("wrong_schema")
     @Test fun wrongBindingIsRejected() = runCase("wrong_binding")

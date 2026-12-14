@@ -82,6 +82,9 @@ android {
             it.forkEvery = 10
             // Verification must execute tests, not adopt stale XML from a hit.
             it.outputs.upToDateWhen { false }
+            val contracts = rootProject.file("../../fixtures/independent-adapter-contracts")
+            it.inputs.dir(contracts)
+            it.systemProperty("vault.independentAdapterContracts", contracts.absolutePath)
             // Host Android SDK artifacts stay inside this worktree's build cache.
             it.systemProperty(
                 "maven.repo.local",
