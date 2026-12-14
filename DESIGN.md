@@ -457,7 +457,7 @@ radius and a 3-point stroke.
   card child through ReviewFactWithWarning, so no divider separates them.
   Pool signs use the approved shield-Z
   and dashed-circle-Z geometry.
-  A Quantum storage (post-quantum, Testnet only) address card is PayeeCard
+  A Quantum storage (post-quantum) address card is PayeeCard
   with `quantumSafe`: the Quantum-Safe pool sign beside "Quantum storage" in
   primary ink, not the transparent warning ink. Its address and amount are still
   public on chain; the review's info note under the amount says so. The note at
@@ -638,7 +638,7 @@ or authentication callbacks. Do not insert an Opening your wallet page. First My
 entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
-On Testnet, My address shows a Shielded | Quantum-Safe switch above the plate.
+On both networks, My address shows a Shielded | Quantum-Safe switch above the plate.
 Quantum-Safe closes the shielded display and covers the plate with a seal:
 a dark plate whose fixed hexagon is lit from behind by slowly moving light.
 In light mode the plate is white, the
@@ -650,7 +650,7 @@ view leaves the address concealed. Tapping the seal shows the prepared address
 without another credential prompt in the active vault. Once the native display is
 adopted, the light brightens, the hexagon turns 60 degrees and settles, and
 the plate breaks from the centre outward into squares that drift away inside
-the plate over 1.6 s, uncovering the Testnet address of post-quantum key 0; the address text
+the plate over 1.6 s, uncovering the selected network's address of post-quantum key 0; the address text
 then fades in. The QR and address never move. Reduce Motion holds the light
 still and replaces the opening with a 100 ms fade. The owner row reads
 "{wallet} · transparent" beside the Quantum-Safe pool sign, and the view has
@@ -659,10 +659,10 @@ in a row one thumb slides under them over 160 ms. Switching views moves the
 plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
 curve: the view being left steps back 6% and half fades, drawn without its
 address, as the chosen one comes forward. Reduce Motion switches at once.
-On Testnet, Connect Vizor Wallet offers **Show QR with Quantum storage** and
+On both networks, Connect Vizor Wallet offers **Show QR with Quantum storage** and
 **Shielded only** for both base and hidden vaults. The footnote warns that
-Quantum storage payments are public on chain. Mainnet offers only
-**Show account QR**. Each account QR reveal requires the vault's credential and any
+Quantum storage payments are public on chain.
+Each account QR reveal requires the vault's credential and any
 biometric check required by its signing policy. An account QR
 whose native display reports Quantum storage keys shows Shielded and Quantum
 storage pills above its details; one without keys shows none.

@@ -56,7 +56,7 @@ pub(crate) fn encode_pq_transparent_review_json(
             qr_payload_bytes: None,
         },
         PqContent {
-            network: testnet(request.network())?,
+            network: network_name(request.network()),
             account_commitment: HexBytes(account.as_bytes()),
             expiry_height: review.expiry_height(),
             input_kind: match review.spend() {
@@ -102,13 +102,6 @@ pub(crate) fn encode_pq_transparent_review_json(
     Ok((json, total_leaving_zat))
 }
 
-fn testnet(network: NetworkId) -> Result<&'static str, VaultNativeStatus> {
-    match network {
-        NetworkId::Mainnet => Err(VaultNativeStatus::NetworkMismatch),
-        NetworkId::Testnet => Ok("testnet"),
-    }
-}
-
 /// Projects one independently verified post-quantum request and reads the
 /// closed carrier back against those exact source facts before publication.
 fn encode_single_round(
@@ -126,7 +119,7 @@ fn encode_single_round(
         purpose: "pq_transparent",
         operation_id: HexBytes(request_id.as_bytes()),
         request_digest: HexBytes(digest.as_bytes()),
-        network: testnet(network)?,
+        network: network_name(network),
         account_commitment: HexBytes(account_commitment.as_bytes()),
         member_count: 1,
         review_binding: HexBytes(review.as_bytes()),

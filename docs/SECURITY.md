@@ -632,7 +632,7 @@ cancelling the read's token. Each reveal call takes its grant exactly once,
 before pointer or length checks, so argument refusal uses it up too. The call
 checks that same grant after the network and selection. A copy of the record kept after its reveal, kept
 across Lock, or released for another purpose, reveals nothing. The purpose-6 read
-releases the seed once to derive the selected account's Testnet post-quantum
+releases the seed once to derive the selected account's post-quantum
 public keys 0 and 1
 ([key 23](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys)) and
 returns only the account QR of the selected viewing export that carries them,
@@ -1027,12 +1027,11 @@ fingerprint and TEX context. Comparing only account commitment is insufficient.
 No Sapling spending or proof-generation key remains in the process viewing
 context.
 
-During each Testnet viewing installation, hidden open or uncached Testnet
+During viewing installation, hidden open or an uncached network
 switch, Rust derives the account-0, external key-0 Quantum-Safe receive address
 from that same existing seed, before erasing the seed and material. Only its
 zeroizing address string stays beside the matching viewing identity; no PQ
 public keys, secret keys, signer, QR matrices or serialized display are cached.
-Mainnet installs ordinary viewing data with no PQ-address capability.
 The identity and address become ready atomically after token, origin, network,
 activation and generation checks; failed or cancelled derivation publishes neither.
 No keygen runs under viewing/session mutexes. A cached network return or hidden
@@ -1056,7 +1055,7 @@ spends, zero-value padding, and owned or external Ironwood/ordinary transparent
 destinations with exact receiver/script binding. Refuse external Sapling
 recipients, new Sapling funding and net Orchard inflow for every canonical
 payment child. Ordinary receive addresses use only Orchard. The separate
-Quantum-Safe address is available only on Testnet.
+Quantum-Safe address is available on Mainnet and Testnet.
 
 The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
 only its individually verified, unrecoverable zero Orchard counterparts to
@@ -1097,11 +1096,11 @@ before returning the credential result to Flutter. Ordinary reveal
 authorization cannot release a protected record, be reused for signing or
 phrase viewing, or borrow hidden-vault spending authority.
 
-On Testnet, Connect offers both **Show QR with Quantum storage** and
+On both networks, Connect offers both **Show QR with Quantum storage** and
 **Shielded only** for base and hidden accounts. The former requires a
 fresh purpose-6 authorization every time and adds key 23; the latter retains
-the verification-only kind-8 export without key 23. Mainnet offers the plain
-account QR only. Showing the prepared Quantum-Safe receive address requires
+the verification-only kind-8 export without key 23.
+Showing the prepared Quantum-Safe receive address requires
 an explicit tap, with no fresh authorization. Selecting the address type alone
 does not reveal it. Both account QR
 variants expose only bounded QR matrices to Dart. Keep UFVKs and raw account
@@ -1205,19 +1204,18 @@ not formally released; report physical acceptance separately.
 ### Experimental post-quantum transparent signing
 
 Post-quantum transparent (shown to users as Quantum-Safe) signing has no global
-setting, persisted preference or setting-log event. Supported Testnet requests
+setting, persisted preference or setting-log event. Supported requests on both networks
 use the ordinary credential, approval, ownership and consensus checks.
 Status 32 and its setting-unavailable channel code are retired; unknown raw
 status 32 is rejected, without renumbering any remaining status.
 The separate [one-time address verification](#experimental-one-time-address-verification)
 setting, persistence, publication and shared policy checks remain unchanged.
 
-All PQ/Bonsai flows remain limited to Testnet by the Vault's own checks, not
-upstream's: Rust refuses Mainnet at scan, at review and when the seed is used.
-The [configured per-network NU8 expiry floors](ARCHITECTURE.md#validation-and-signing)
-include a proposed Mainnet height pending
-[zcash/zips#1569](https://github.com/zcash/zips/pull/1569). Scheduling ordinary NU8
-is separate from enabling PQ/Bonsai and does not change these Testnet-only checks.
+Mainnet and Testnet share the same PQ/Bonsai policy. The QR header selects
+the decoder. Before protected retrieval, Rust checks the request against the
+selected network and account, including the coin type of each PQ origin.
+Signing repeats those checks and uses the same
+[per-network NU8 expiry floors](ARCHITECTURE.md#validation-and-signing).
 A ZIP 374 version 3 PCZT has no network byte, and Regtest
 shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
 its coins are not Testnet coins. The round owner
@@ -1358,7 +1356,7 @@ zeroizing transient owner. Only approved QR matrices cross Dart; raw keys,
 response bytes and UR text never enter logs, exceptions, clipboard or durable
 storage. Vizor removes proof-generation keys before persisting working/proven
 PCZTs or checkpoints. These are owned-buffer guarantees only.
-App-held Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPrivKey` values live in inline key slots erased on drop. The post-quantum move-in's Testnet `AccountPrivKey` lives in `vault-pq`'s own erasing slot, because that crate forbids `unsafe` and keeps its NU8 key types inside; it relies on the same inline-layout audit, so re-audit both slots together. Copies inside upstream derivation and signing code (including ZIP-32/BIP-32 intermediates, FVK derivation and the randomized `rsk`) remain under the dependency-copy exception; app-owned byte encodings still require zeroizing owners.
+App-held Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPrivKey` values live in inline key slots erased on drop. The post-quantum move-in's `AccountPrivKey` lives in `vault-pq`'s own erasing slot, because that crate forbids `unsafe` and keeps its NU8 key types inside; it relies on the same inline-layout audit, so re-audit both slots together. Copies inside upstream derivation and signing code (including ZIP-32/BIP-32 intermediates, FVK derivation and the randomized `rsk`) remain under the dependency-copy exception; app-owned byte encodings still require zeroizing owners.
 
 ## Recovery, phrase access and hidden passphrases
 

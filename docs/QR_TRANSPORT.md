@@ -8,7 +8,7 @@ transport. Apply the [evidence policy](SECURITY.md#threat-model-and-evidence).
 ## Accepted request intake
 
 - Signing admits `vv-round-request`, and `vv-pq-request` on
-  [Testnet](SECURITY.md#experimental-post-quantum-transparent-signing).
+  [both networks](SECURITY.md#experimental-post-quantum-transparent-signing).
   Both use one owner and the rules below. Refuse flat `vv-sign-request`,
   `vv-batch-request`, linked-TEX and transparent-operation envelopes before
   adoption/review/protected retrieval. TEX dependencies inside rounds remain
@@ -239,10 +239,10 @@ Keep viewing data out of diagnostics.
 
 Use Orchard + Sapling + P2PKH UFVK, EC M, black square modules, white background
 and four-module quiet zone. Account disclosure includes no proof-generation
-key. On Testnet, both base and hidden accounts offer the Quantum-storage
+key. On both networks, base and hidden accounts offer the Quantum-storage
 variant under fresh purpose-6 authorization and the plain variant under its
-existing verification-only authorization. Mainnet offers only plain account QR.
-Ordinary receive addresses use only Orchard. The Testnet Quantum-Safe address
+existing verification-only authorization.
+Ordinary receive addresses use only Orchard. The Quantum-Safe address
 is prepared with its viewing identity and shown after an explicit seal tap,
 without fresh authentication or protected retrieval. Its export kind 3 renders
 only the selected paired address, with the same private publication and cleanup

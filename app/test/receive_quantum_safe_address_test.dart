@@ -28,13 +28,13 @@ Map<String, Object> _frameOf() => {
   'modules': List.generate(21 * 21, (i) => i.isEven ? '1' : '0').join(),
 };
 
-String _quantumSafe(String seed) => 'tutest1${seed * 88}';
-String _shielded(String seed) => 'utest1${seed * 76}';
+String _quantumSafe(String seed) => '${kSignerNetwork == 'mainnet' ? 'tu1' : 'tutest1'}${seed * 88}';
+String _shielded(String seed) => '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${seed * 76}';
 
 Map<String, Object> _quantumSafeReceipt(String seed) => {
   'ok': true,
   'kind': 'pqReceiveAddress',
-  'network': 'testnet',
+  'network': kSignerNetwork,
   'address': _quantumSafe(seed),
   'frame': _frameOf(),
 };
@@ -42,7 +42,7 @@ Map<String, Object> _quantumSafeReceipt(String seed) => {
 Map<String, Object> _shieldedReceipt(String seed) => {
   'ok': true,
   'kind': 'receiveAddress',
-  'network': 'testnet',
+  'network': kSignerNetwork,
   'address': _shielded(seed),
   'frame': _frameOf(),
 };
@@ -184,10 +184,11 @@ void main() {
     );
   });
 
-  test('a Quantum-Safe receipt is refused on Mainnet', () async {
+  test('Mainnet refuses a stale Testnet address', () async {
+    final stale = _quantumSafeReceipt('p');
     await _selectNetwork(1);
     expect(
-      () => AccountDisplay.fromQuantumSafeAddress(_quantumSafeReceipt('p')),
+      () => AccountDisplay.fromQuantumSafeAddress(stale),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -207,14 +208,17 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the switch stays hidden on Mainnet', (tester) async {
+  testWidgets('Mainnet offers the prepared Quantum-Safe address', (tester) async {
     await _selectNetwork(1);
     final h = await _open(tester);
-    expect(h.controller.quantumSafeReceiveAvailable, isFalse);
-    expect(
-      vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
-      findsNothing,
-    );
+    expect(h.controller.quantumSafeReceiveAvailable, isTrue);
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
+    await tester.pumpAndSettle();
+    expect(h.account.quantumSafeReveals, isEmpty);
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal));
+    await tester.pumpAndSettle();
+    expect(h.account.quantumSafeReveals, hasLength(1));
+    expect(h.controller.accountDisplay!.receiveAddress, startsWith('tu1'));
     expect(tester.takeException(), isNull);
   });
 
