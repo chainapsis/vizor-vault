@@ -13,7 +13,6 @@ import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/qr/qr_frame.dart';
 import '../../../core/qr/response_limits.dart';
-import '../../../core/qr/qr_lifetime.dart';
 import '../../../core/review/spend_review.dart';
 
 const _stableErrorCodes = {
@@ -98,13 +97,11 @@ final class SharedSpendScanSession {
   const SharedSpendScanSession._({
     required this.id,
     required this.handle,
-    required this.lifetime,
     required this.stagedFinalCandidate,
     required this.signingRound,
   });
   final String id;
   final String handle;
-  final QrLifetime lifetime;
   final bool stagedFinalCandidate;
   final bool signingRound;
 
@@ -115,7 +112,7 @@ final class SharedSpendScanSession {
         'id',
         'handle',
         'phase',
-        'lifetime',
+
         'stagedFinalCandidate',
         'signingRound',
       });
@@ -130,7 +127,7 @@ final class SharedSpendScanSession {
       return SharedSpendScanSession._(
         id: id,
         handle: _hex64(reply['handle']),
-        lifetime: _lifetime(reply['lifetime']),
+
         stagedFinalCandidate: false,
         signingRound: true,
       );
@@ -147,7 +144,6 @@ final class SharedSpendResponse {
     required this.frameCount,
     required this.coarserFrameCounts,
     required this.repairFrameCount,
-    required this.lifetime,
     required this.isSigningRound,
   });
   final String id;
@@ -159,7 +155,6 @@ final class SharedSpendResponse {
   /// the first one, then the slots where the first cycle's playback continues.
   final List<int> coarserFrameCounts;
   final int repairFrameCount;
-  final QrLifetime lifetime;
 
   /// The first cycle's playback continues after every cycle.
   int get repairSlot =>
@@ -251,21 +246,14 @@ final class SharedSpendScanProgress extends SharedSpendEvent {
     super.id, {
     required this.uniqueFragments,
     required this.expectedFragments,
-    required this.lifetime,
   });
   final int uniqueFragments;
   final int expectedFragments;
-  final QrLifetime lifetime;
 }
 
 final class SharedSpendScanReady extends SharedSpendEvent {
-  const SharedSpendScanReady._(
-    super.id, {
-    required this.handle,
-    required this.lifetime,
-  });
+  const SharedSpendScanReady._(super.id, {required this.handle});
   final String handle;
-  final QrLifetime lifetime;
 }
 
 sealed class SharedReviewReady {
@@ -273,7 +261,6 @@ sealed class SharedReviewReady {
   final String id;
 
   SharedRequestBinding get binding;
-  QrLifetime get lifetime;
   SpendNetwork get network;
   String get accountCommitmentHex;
 }
@@ -289,7 +276,6 @@ final class SharedRoundReviewReady extends SharedReviewReady {
       'reviewId',
       'binding',
       'review',
-      'lifetime',
     }, 'shared_spend_cleanup');
     if (fields['version'] is! int ||
         fields['version'] != 1 ||
@@ -309,7 +295,6 @@ final class SharedRoundReviewReady extends SharedReviewReady {
         fields['review'],
         expectedBinding: binding.reviewBinding,
       ),
-      lifetime: _lifetime(fields['lifetime']),
     );
   }
 
@@ -317,14 +302,11 @@ final class SharedRoundReviewReady extends SharedReviewReady {
     super.id, {
     required this.binding,
     required this.review,
-    required this.lifetime,
   });
 
   @override
   final SharedRoundBinding binding;
   final NativeSigningRoundReview review;
-  @override
-  final QrLifetime lifetime;
 
   @override
   SpendNetwork get network => review.network;
@@ -394,7 +376,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
       'id',
       'handle',
       'phase',
-      'lifetime',
+
       'stagedFinalCandidate',
       'signingRound',
     }, 'invalid_shared_spend_session');
@@ -411,10 +393,6 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
       handle: _requireHex(reply['handle'], 'invalid_shared_spend_session'),
       stagedFinalCandidate: reply['stagedFinalCandidate'] as bool,
       signingRound: true,
-      lifetime: _requireLifetime(
-        reply['lifetime'],
-        'invalid_shared_spend_session',
-      ),
     );
     _roundScanId = id;
     return session;
@@ -467,7 +445,6 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
           'frameCount',
           'coarserFrameCounts',
           'repairFrameCount',
-          'lifetime',
         }, 'shared_spend_cleanup');
         if (fields['phase'] != 'response') {
           throw const NativeFailure('shared_spend_cleanup');
@@ -752,7 +729,6 @@ SharedSpendScanProgress _scanProgress(String id, Object? value) {
   final result = _exactMap(value, const {
     'uniqueFragments',
     'expectedFragments',
-    'lifetime',
   });
   final unique = result['uniqueFragments'];
   final expected = result['expectedFragments'];
@@ -768,17 +744,12 @@ SharedSpendScanProgress _scanProgress(String id, Object? value) {
     id,
     uniqueFragments: unique,
     expectedFragments: expected,
-    lifetime: _lifetime(result['lifetime']),
   );
 }
 
 SharedSpendScanReady _scanReady(String id, Object? value) {
-  final result = _exactMap(value, const {'handle', 'lifetime'});
-  return SharedSpendScanReady._(
-    id,
-    handle: _hex64(result['handle']),
-    lifetime: _lifetime(result['lifetime']),
-  );
+  final result = _exactMap(value, const {'handle'});
+  return SharedSpendScanReady._(id, handle: _hex64(result['handle']));
 }
 
 SharedSpendError _error(String id, Object? value) {
@@ -821,7 +792,6 @@ SharedSpendResponse _response(
     'frameCount',
     'coarserFrameCounts',
     'repairFrameCount',
-    'lifetime',
   });
   final frameCount = reply['frameCount'];
   final rawCoarser = reply['coarserFrameCounts'];
@@ -871,7 +841,6 @@ SharedSpendResponse _response(
     frameCount: frameCount,
     coarserFrameCounts: List.unmodifiable(coarser),
     repairFrameCount: repair,
-    lifetime: _lifetime(reply['lifetime']),
   );
 }
 
@@ -925,20 +894,10 @@ String _requireHex(Object? value, String code) {
   }
 }
 
-QrLifetime _requireLifetime(Object? value, String code) {
-  try {
-    return _lifetime(value);
-  } catch (_) {
-    throw NativeFailure(code);
-  }
-}
-
 String _hex64(Object? value) {
   if (!isPrivateOperationId(value)) throw const FormatException();
   return value as String;
 }
-
-QrLifetime _lifetime(Object? value) => QrLifetime.fromNative(value);
 
 String? _platformErrorCode(String value) {
   if (value == 'unsupported_request' ||

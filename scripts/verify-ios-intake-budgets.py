@@ -92,10 +92,6 @@ verify_build_command = COMMON["verify_build_command"]
 run = COMMON["run"]
 
 
-def _remaining(value, maximum):
-    return type(value) is int and 1 <= value <= maximum
-
-
 def validate_fixture_root(root):
     root = require_real_directory(root, "Intake-budget fixture root")
     inventory = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
@@ -228,9 +224,8 @@ def app_identity(bundle):
 
 
 def _valid_progress(value, unique, expected):
-    return (isinstance(value, dict) and set(value) == {"uniqueFragments", "expectedFragments", "remainingMs"}
-            and value.get("uniqueFragments") == unique and value.get("expectedFragments") == expected
-            and _remaining(value.get("remainingMs"), 120_000))
+    return (isinstance(value, dict) and set(value) == {"uniqueFragments", "expectedFragments"}
+            and value.get("uniqueFragments") == unique and value.get("expectedFragments") == expected)
 
 
 def verify_evidence(evidence, manifest, expected_review):
@@ -308,10 +303,10 @@ def verify_evidence(evidence, manifest, expected_review):
                 or recovery["terminalResponse"] is not None):
             raise RuntimeError(f"Fresh recovery response changed for {name}")
         ready, review = recovery["scanReady"], recovery["review"]
-        if (not isinstance(ready, dict) or set(ready) != {"handle", "remainingMs"}
-                or ready.get("handle") != recovery["handle"] or not _remaining(ready.get("remainingMs"), 300_000)
-                or not isinstance(review, dict) or set(review) != {"review", "binding", "remainingMs"}
-                or review.get("review") != expected_review or not _remaining(review.get("remainingMs"), 300_000)
+        if (not isinstance(ready, dict) or set(ready) != {"handle"}
+                or ready.get("handle") != recovery["handle"]
+                or not isinstance(review, dict) or set(review) != {"review", "binding"}
+                or review.get("review") != expected_review
                 or not isinstance(review.get("binding"), dict)
                 or set(review["binding"]) != REVIEW_BINDING_FIELDS
                 or review["binding"].get("handle") != recovery["handle"]

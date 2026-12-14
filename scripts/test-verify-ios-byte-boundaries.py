@@ -19,11 +19,11 @@ LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-byte-boundaries.py"))
 
 def response_progress(handle, unique, expected):
     return {"ok": True, "handle": handle, "status": "incomplete",
-            "uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+            "uniqueFragments": unique, "expectedFragments": expected}
 
 
 def event_progress(unique, expected):
-    return {"uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+    return {"uniqueFragments": unique, "expectedFragments": expected}
 
 
 def review_owner(case, phase, handle, identifier, spec, review):
@@ -35,8 +35,8 @@ def review_owner(case, phase, handle, identifier, spec, review):
         "eventCount": count + 2,
         "phaseCounts": {"scanProgress": count - 1, "scanReady": 1, "review": 1, "revoked": 1},
         "firstProgress": event_progress(1, count), "lastProgress": event_progress(count - 1, count),
-        "scanReady": {"handle": handle, "remainingMs": 80_000},
-        "review": {"review": copy.deepcopy(review), "binding": binding, "remainingMs": 70_000},
+        "scanReady": {"handle": handle},
+        "review": {"review": copy.deepcopy(review), "binding": binding},
         "error": None, "revoked": {}, "nativeCompletions": count, "cameraEmissions": count,
         "firstResponse": response_progress(handle, 1, count),
         "lastResponse": {"ok": True, "handle": handle, "status": "sharedSpendAccepted"},

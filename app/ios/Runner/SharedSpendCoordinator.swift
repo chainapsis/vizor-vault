@@ -234,7 +234,7 @@ final class IOSSigningRoundLeaseOwner {
     withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) }
     lock.unlock()
   }
-  func rollback(_ body: (VaultNativeToken) -> VaultNativeRollbackResult) -> Bool {
+  func rollback(_ body: (VaultNativeToken) -> UInt32) -> Bool {
     lock.lock()
     guard !closed else { lock.unlock(); return false }
     var copy = token
@@ -242,7 +242,7 @@ final class IOSSigningRoundLeaseOwner {
     withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) }
     lock.unlock()
     defer { withUnsafeMutableBytes(of: &copy) { IOSSharedSpendBytes.erase($0) } }
-    return body(copy).status == 0
+    return body(copy) == 0
   }
 }
 
@@ -709,12 +709,11 @@ final class IOSSigningRoundFrameBuffer {
     result.modules = VaultMobileBuffer(data: nil, len: 0)
     free(owned)
   }
-  func copy(index: Int, metadata: IOSSigningRoundMetadata.Identity,
-            lifetime: IOSQrLifetime, now: TimeInterval) -> Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure> {
+  func copy(index: Int, metadata: IOSSigningRoundMetadata.Identity) -> Result<IOSSharedSpendFrame, IOSVaultFailure> {
     guard !disposed else { return .failure(.native) }
     if result.status != 0 {
       guard result.modules.data == nil, result.modules.len == 0, result.index == 0,
-        result.frame_count == 0, result.side == 0, result.lifetime_kind == 0, result.remaining_ms == 0
+        result.frame_count == 0, result.side == 0
       else { return .failure(.native) }
       switch result.status {
       case 5: return .failure(.expired)
@@ -732,17 +731,15 @@ final class IOSSigningRoundFrameBuffer {
     guard let count = metadata.countForSlot(index),
       result.index == index, result.frame_count == count,
       (21...maximumSide).contains(Int(result.side)), result.side % 4 == 1,
-      let data = result.modules.data, result.modules.len == Int(result.side) * Int(result.side),
-      let observed = lifetime.tightened(kind: result.lifetime_kind, remainingMs: result.remaining_ms, now: now),
-      observed.failure(now: now) == nil else { return .failure(.native) }
+      let data = result.modules.data, result.modules.len == Int(result.side) * Int(result.side) else { return .failure(.native) }
     let bytes = UnsafeBufferPointer(start: data, count: result.modules.len)
     guard bytes.allSatisfy({ $0 == 0x30 || $0 == 0x31 }) else { return .failure(.native) }
-    return .success((IOSSharedSpendFrame(size: Int(result.side), modules: Array(bytes)), observed))
+    return .success(IOSSharedSpendFrame(size: Int(result.side), modules: Array(bytes)))
   }
 }
 
 enum IOSSigningRoundFinishOutcome {
-  case success((VaultRoundResponseHandle, IOSQrLifetime))
+  case success(VaultRoundResponseHandle)
   case failure(IOSVaultFailure)
   /// A successful, well-formed approval lease elapsed before protected admission.
   case approvalLeaseExpired
@@ -754,11 +751,9 @@ enum IOSSigningRoundFinishOutcome {
 final class IOSSigningRoundCoordinator {
   struct Adoption {
     let handle: String
-    let lifetime: IOSQrLifetime
     let stagedFinalCandidate: Bool
-    init(handle: String, lifetime: IOSQrLifetime, stagedFinalCandidate: Bool = false) {
+    init(handle: String, stagedFinalCandidate: Bool = false) {
       self.handle = handle
-      self.lifetime = lifetime
       self.stagedFinalCandidate = stagedFinalCandidate
     }
   }
@@ -769,16 +764,16 @@ final class IOSSigningRoundCoordinator {
   typealias Acknowledge = (VaultNativeToken, @escaping (VaultRoundHiddenAcknowledgeResult) -> Void) -> Void
   typealias DrainIntake = (VaultNativeToken, TimeInterval, @escaping (UInt32) -> Void) -> Void
   typealias Review = (VaultNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
-                      @escaping (Result<(IOSSigningRoundReview, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
-  typealias Finish = (VaultNativeToken, [UInt8], [String: Any]?, TimeInterval, IOSVaultStorageGate.Owner,
+                      @escaping (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void) -> Void
+  typealias Finish = (VaultNativeToken, [UInt8], [String: Any]?, IOSVaultStorageGate.Owner,
                       IOSPhraseDiagnosticTrace, @escaping () -> Void,
                       @escaping (IOSSigningRoundFinishOutcome) -> Void) -> Void
   typealias Redisplay = (VaultRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,
                          IOSPhraseDiagnosticTrace,
-                         @escaping (Result<(IOSSigningRoundMetadata, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
-  typealias Frame = (VaultRoundResponseHandle, Int, IOSSigningRoundMetadata.Identity, IOSQrLifetime,
+                         @escaping (Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void) -> Void
+  typealias Frame = (VaultRoundResponseHandle, Int, IOSSigningRoundMetadata.Identity,
                     IOSVaultStorageGate.Owner, IOSSigningRoundFrameFence, IOSPhraseDiagnosticTrace,
-                    @escaping (Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure>) -> Void) -> Void
+                    @escaping (Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void) -> Void
   typealias Event = ([String: Any]) -> Void
 
   private enum Phase: Equatable {
@@ -795,11 +790,10 @@ final class IOSSigningRoundCoordinator {
     var requestRetire: IOSNativeHandle<VaultNativeToken>?
     var diagnostics: IOSPhraseDiagnosticTrace?
     var preparationCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
-    var lifetime: IOSQrLifetime
     let stagedFinalCandidate: Bool
-    init(alias: String, scan: VaultNativeToken, lifetime: IOSQrLifetime,
+    init(alias: String, scan: VaultNativeToken,
          stagedFinalCandidate: Bool) {
-      self.alias = alias; self.scan = IOSNativeHandle(scan); self.lifetime = lifetime
+      self.alias = alias; self.scan = IOSNativeHandle(scan)
       self.stagedFinalCandidate = stagedFinalCandidate
     }
     func closeHandles() {
@@ -814,14 +808,13 @@ final class IOSSigningRoundCoordinator {
     var frameFence = IOSSigningRoundFrameFence()
     var framePending = false
     var displayId: String?
-    var lifetime: IOSQrLifetime
     let roundIndex: Int
     let diagnostics: IOSPhraseDiagnosticTrace
     init(handle: IOSNativeHandle<VaultRoundResponseHandle>, metadata: IOSSigningRoundMetadata, displayId: String?,
-         lifetime: IOSQrLifetime, roundIndex: Int, diagnostics: IOSPhraseDiagnosticTrace) {
+         roundIndex: Int, diagnostics: IOSPhraseDiagnosticTrace) {
       self.handle = handle; self.metadata = metadata; self.displayId = displayId
       self.metadataIdentity = metadata.identity
-      self.lifetime = lifetime; self.roundIndex = roundIndex
+      self.roundIndex = roundIndex
       self.diagnostics = diagnostics
     }
   }
@@ -903,7 +896,7 @@ final class IOSSigningRoundCoordinator {
   func restoreKeepAwake(begin: (String) -> Bool) {
     precondition(Thread.isMainThread)
     guard !hasCleanupFault, let current = operation, let stage = current.stage,
-          allowsCamera(stage.alias), stage.lifetime.failure(now: now()) == nil else { return }
+          allowsCamera(stage.alias) else { return }
     _ = begin(current.id)
   }
   var hasPrivatePresentation: Bool {
@@ -943,9 +936,7 @@ final class IOSSigningRoundCoordinator {
       return .failure(.storage)
     }
     guard begin.status == 0, nonzero, begin.unique_fragments == 0,
-          begin.expected_fragments == 0, [UInt32(0), 4].contains(begin.frame_state),
-          let lifetime = IOSQrLifetime.capture(
-            kind: begin.lifetime_kind, remainingMs: begin.remaining_ms, now: now()) else {
+          begin.expected_fragments == 0, [UInt32(0), 4].contains(begin.frame_state) else {
       if nonzero { _ = cancelIntake(begin.scan) }
       if operation == nil { storageOwner.close() }
       return .failure(begin.status == 4 ? .busy : begin.status == 7 ? .unavailable : .native)
@@ -978,7 +969,7 @@ final class IOSSigningRoundCoordinator {
       operation = current
     }
     current.stage = Stage(
-      alias: alias, scan: begin.scan, lifetime: lifetime,
+      alias: alias, scan: begin.scan,
       stagedFinalCandidate: stagedFinalCandidate)
     if storageOwner.privateWork == nil && workEffects.bind(VAULT_WORK_SIGNING_ROUND, root: storageOwner,
       protect: { [weak self, weak storageOwner] in
@@ -990,13 +981,12 @@ final class IOSSigningRoundCoordinator {
       return .failure(hasCleanupFault ? .storage : .busy)
     }
     return .success(Adoption(
-      handle: alias, lifetime: lifetime, stagedFinalCandidate: stagedFinalCandidate))
+      handle: alias, stagedFinalCandidate: stagedFinalCandidate))
   }
 
   func adoptUnified(
     id: String,
     result: VaultRoundScanResult,
-    originalLifetime: IOSQrLifetime,
     storageOwner: IOSVaultStorageGate.Owner,
     selectedHandle alias: String,
     stopped: IOSUnifiedCaptureStop?,
@@ -1009,22 +999,14 @@ final class IOSSigningRoundCoordinator {
     let isReady = result.status == 0 && result.frame_state == 3
     guard nonzero, isProgress || isReady,
           (1...512).contains(result.unique_fragments),
-          (1...180).contains(result.expected_fragments),
-          let observed = IOSQrLifetime.capture(
-            kind: result.lifetime_kind, remainingMs: result.remaining_ms, now: now()),
-          let lifetime = originalLifetime.tightened(with: observed) else {
+          (1...180).contains(result.expected_fragments) else {
       if result.status == 9 { hasCleanupFault = true; storageOwner.block() }
       if nonzero, ![UInt32(0), 2, 5].contains(cancelIntake(result.scan)) {
         hasCleanupFault = true; storageOwner.block()
       }
       return .failure(hasCleanupFault ? .storage : (result.status == 5 ? .expired : .native))
     }
-    guard let channelLifetime = lifetime.channelValue(now: now()) else {
-      if ![UInt32(0), 2, 5].contains(cancelIntake(result.scan)) {
-        hasCleanupFault = true; storageOwner.block()
-      }
-      return .failure(hasCleanupFault ? .storage : .expired)
-    }
+
     guard operation == nil, foreground(), !hasCleanupFault, storageOwner.isCurrent,
           storageOwner.privateWork?.kind == VAULT_WORK_UNIFIED_SCAN, storageOwner.privateWork?.live == true,
           IOSSharedSpendBytes.isDigest(alias),
@@ -1036,7 +1018,7 @@ final class IOSSigningRoundCoordinator {
     }
     let current = Operation(id: id, storageOwner: storageOwner)
     let stage = Stage(
-      alias: alias, scan: result.scan, lifetime: lifetime,
+      alias: alias, scan: result.scan,
       stagedFinalCandidate: false)
     current.stage = stage
     operation = current
@@ -1067,7 +1049,7 @@ final class IOSSigningRoundCoordinator {
     return .success(UnifiedAdoption(
       session: [
         "version": 1, "id": id, "handle": alias, "phase": "scanning",
-        "lifetime": channelLifetime, "signingRound": true,
+        "signingRound": true,
         "stagedFinalCandidate": false,
       ],
       requestState: state))
@@ -1118,13 +1100,11 @@ final class IOSSigningRoundCoordinator {
     return true
   }
 
-  /// A live scanning stage stays paused across transient inactivity; its
-  /// original deadline still applies.
+  /// A live scanning stage stays paused across transient inactivity.
   func canPauseCamera(_ alias: String) -> Bool {
     guard !hasCleanupFault, let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning, current.storageOwner.isCurrent,
-          current.storageOwner.privateWork?.live == true,
-          stage.lifetime.failure(now: now()) == nil else { return false }
+          current.storageOwner.privateWork?.live == true else { return false }
     return true
   }
 
@@ -1140,7 +1120,7 @@ final class IOSSigningRoundCoordinator {
     }
     if let failure = IOSVaultFailure.requestRefusal(result.status) {
       let canonical = Self.zero(result.scan) && result.unique_fragments == 0 &&
-        result.expected_fragments == 0 && result.remaining_ms == 0 && result.frame_state == 0
+        result.expected_fragments == 0 && result.frame_state == 0
 
       rollbackStage(current, stage: stage, failure: canonical ? failure : .native)
       return nil
@@ -1150,10 +1130,6 @@ final class IOSSigningRoundCoordinator {
     }
     if result.status == 5 { terminateCurrent(.expired); return nil }
     guard result.status == 0 || result.status == 4 else {
-      rollbackStage(current, stage: stage, failure: .native); return nil
-    }
-    guard let observed = IOSQrLifetime.capture(
-      kind: result.lifetime_kind, remainingMs: result.remaining_ms, now: now()) else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
     guard IOSSharedSpendBytes.sameToken(result.scan, stage.scan.value) else {
@@ -1168,24 +1144,11 @@ final class IOSSigningRoundCoordinator {
     guard isProgress || isReady else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
-    let lifetime: IOSQrLifetime
-    if stage.stagedFinalCandidate && isReady {
-      lifetime = observed
-    } else {
-      guard let tightened = stage.lifetime.tightened(with: observed) else {
-        rollbackStage(current, stage: stage, failure: .native); return nil
-      }
-      lifetime = tightened
-    }
-    stage.lifetime = lifetime
     if isProgress {
-      guard let channelLifetime = lifetime.channelValue(now: now()) else {
-        terminateCurrent(.expired); return nil
-      }
+
       let progress: [String: Any] = [
         "uniqueFragments": result.unique_fragments,
         "expectedFragments": result.expected_fragments,
-        "lifetime": channelLifetime,
       ]
       event(envelope(current, phase: "scanProgress", result: progress))
       return ["ok": true, "handle": alias, "status": "incomplete"]
@@ -1204,10 +1167,7 @@ final class IOSSigningRoundCoordinator {
     precondition(Thread.isMainThread)
     guard let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .awaitingCameraStop else { return false }
-    guard result.status == 0, Self.nonzero(result.hidden),
-          let observedLifetime = IOSQrLifetime.capture(
-            kind: result.lifetime_kind, remainingMs: result.remaining_ms, now: now()),
-          let lifetime = stage.lifetime.tightened(with: observedLifetime) else {
+    guard result.status == 0, Self.nonzero(result.hidden) else {
       if result.status == 9 {
         hasCleanupFault = true; current.storageOwner.block(); terminateCurrent(.storage)
       } else if result.status == 5 {
@@ -1222,12 +1182,9 @@ final class IOSSigningRoundCoordinator {
     }
     stage.hidden = IOSNativeHandle(result.hidden)
     stage.phase = .awaitingHidden
-    stage.lifetime = lifetime
-    guard let channelLifetime = lifetime.channelValue(now: now()) else {
-      terminateCurrent(.expired); return false
-    }
+
     if emitEvent {
-      event(envelope(current, phase: "scanReady", result: ["handle": alias, "lifetime": channelLifetime]))
+      event(envelope(current, phase: "scanReady", result: ["handle": alias]))
     }
     return true
   }
@@ -1260,9 +1217,7 @@ final class IOSSigningRoundCoordinator {
         completion(.failure(.cancelled))
         return
       }
-      guard native.status == 0,
-            let observedLifetime = IOSQrLifetime.capture(
-              kind: native.lifetime_kind, remainingMs: native.remaining_ms, now: self.now()) else {
+      guard native.status == 0 else {
         let failure: IOSVaultFailure
         switch native.status {
         case 5: failure = .expired
@@ -1271,14 +1226,12 @@ final class IOSSigningRoundCoordinator {
         case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30, 31, 32:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
-            Self.zero(native.response.display) && Self.zero(native.response.acknowledgement) &&
-            native.lifetime_kind == 0 && native.remaining_ms == 0
+            Self.zero(native.response.display) && Self.zero(native.response.acknowledgement)
           failure = canonical ? (IOSVaultFailure.requestRefusal(native.status) ?? .native) : .native
         case 21:
           let canonical = native.outcome == 0 && Self.zero(native.review) &&
             Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
-            Self.zero(native.response.display) && Self.zero(native.response.acknowledgement) &&
-            native.lifetime_kind == 0 && native.remaining_ms == 0
+            Self.zero(native.response.display) && Self.zero(native.response.acknowledgement)
           failure = canonical ? .oneTimeAddressVerificationDisabled : .native
         default: failure = .native
         }
@@ -1289,41 +1242,12 @@ final class IOSSigningRoundCoordinator {
         else { self.rollbackStage(current, stage: stage, failure: failure) }
         return
       }
-      let lifetime: IOSQrLifetime
-      if native.outcome == 1 {
-        guard !stage.stagedFinalCandidate,
-              let tightened = stage.lifetime.tightened(with: observedLifetime) else {
-          self.rollbackStage(current, stage: stage, failure: .native)
-          return
-        }
-        lifetime = tightened
-      } else if native.outcome == 2 {
-        guard stage.stagedFinalCandidate, let predecessor = current.response else {
-          self.rollbackStage(current, stage: stage, failure: .native)
-          return
-        }
-        guard predecessor.lifetime.failure(now: self.now()) == nil else {
-          self.rollbackStage(current, stage: stage, failure: .expired)
-          return
-        }
-        guard let selected = stage.lifetime.tightened(with: observedLifetime),
-              let tightened = predecessor.lifetime.tightened(with: selected) else {
-          self.rollbackStage(current, stage: stage, failure: .native)
-          return
-        }
-        predecessor.lifetime = tightened
-        lifetime = tightened
-      } else if native.outcome == 3, stage.stagedFinalCandidate {
-        guard let tightened = stage.lifetime.tightened(with: observedLifetime) else {
-          self.rollbackStage(current, stage: stage, failure: .native)
-          return
-        }
-        lifetime = tightened
-      } else {
+      guard native.outcome == 1 && !stage.stagedFinalCandidate ||
+        native.outcome == 2 && stage.stagedFinalCandidate && current.response != nil ||
+        native.outcome == 3 && stage.stagedFinalCandidate else {
         self.rollbackStage(current, stage: stage, failure: .native)
         return
       }
-      stage.lifetime = lifetime
       if native.outcome == 2 {
         guard Self.zero(native.review), Self.zero(native.request_retire), Self.zero(native.terminal_cancel),
               Self.validResponse(native.response),
@@ -1331,18 +1255,18 @@ final class IOSSigningRoundCoordinator {
               Self.same(native.response, predecessor.handle.value) else {
           completion(.failure(.native)); self.terminateCurrent(.native); return
         }
-        guard let actionDeadline = lifetime.protectedActionDeadline(now: self.now()) else {
+        guard let actionDeadline = IOSProtectedAction.deadline(now: self.now()) else {
           completion(.failure(.expired)); self.terminateCurrent(.expired); return
         }
         self.redisplayProtected(
           native.response, actionDeadline, current.storageOwner, predecessor.diagnostics
         ) { result in
           guard self.operation === current, current.stage === stage else {
-            if case .success(let (metadata, _)) = result { metadata.close() }
+            if case .success(let metadata) = result { metadata.close() }
             return
           }
           if current.lifecycleTerminating {
-            if case .success(let (metadata, _)) = result { metadata.close() }
+            if case .success(let metadata) = result { metadata.close() }
             _ = self.terminateNow(current)
             completion(.failure(.cancelled))
             return
@@ -1351,10 +1275,8 @@ final class IOSSigningRoundCoordinator {
           case .failure(let failure):
             predecessor.diagnostics.fail(failure.diagnosticReason)
             completion(.failure(failure)); self.terminateCurrent(failure)
-          case .success(let (metadata, responseLifetime)):
-            guard let committedLifetime = lifetime.tightened(with: responseLifetime) else {
-              metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
-            }
+          case .success(let metadata):
+
             if metadata.identity != predecessor.metadataIdentity {
               metadata.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
             }
@@ -1367,7 +1289,7 @@ final class IOSSigningRoundCoordinator {
             current.response?.frameFence.close(); current.response?.metadata?.close()
             current.response = Response(
               handle: IOSNativeHandle(predecessor.handle.value), metadata: metadata, displayId: displayId,
-              lifetime: committedLifetime, roundIndex: metadata.roundIndex, diagnostics: predecessor.diagnostics)
+              roundIndex: metadata.roundIndex, diagnostics: predecessor.diagnostics)
             current.stage = nil
             if let pending = current.pendingTermination {
               current.pendingTermination = nil
@@ -1376,11 +1298,8 @@ final class IOSSigningRoundCoordinator {
               completion(.failure(.cancelled))
               return
             }
-            guard var descriptor = self.responseDescriptor(
-              current, displayId: displayId, metadata: metadata.identity,
-              lifetime: committedLifetime, outcome: "replay") else {
-              metadata.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
-            }
+            var descriptor = self.responseDescriptor(
+              current, displayId: displayId, metadata: metadata.identity, outcome: "replay")
             descriptor["id"] = id
             descriptor["ownerId"] = current.id
             completion(.success(descriptor))
@@ -1397,21 +1316,19 @@ final class IOSSigningRoundCoordinator {
       stage.requestRetire = IOSNativeHandle(native.request_retire)
       current.terminalCancel = IOSNativeHandle(native.terminal_cancel)
       stage.phase = .reviewing
-      guard let actionDeadline = lifetime.protectedActionDeadline(now: self.now()) else {
+      guard let actionDeadline = IOSProtectedAction.deadline(now: self.now()) else {
         completion(.failure(.expired)); self.terminateCurrent(.expired); return
       }
       let replacement = native.outcome == 3
       self.review(native.review, actionDeadline, current.storageOwner) { result in
         guard self.operation === current, current.stage === stage, stage.phase == .reviewing else {
-          if case .success(let (review, _)) = result { review.close() }
+          if case .success(let review) = result { review.close() }
           return
         }
         switch result {
         case .failure(let failure): completion(.failure(failure)); self.terminateCurrent(failure)
-        case .success(let (review, reviewLifetime)):
-          guard let tightenedReviewLifetime = stage.lifetime.tightened(with: reviewLifetime) else {
-            review.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
-          }
+        case .success(let review):
+
           guard let reviewId = self.makeAlias() else {
             review.close(); completion(.failure(.native)); self.terminateCurrent(.native); return
           }
@@ -1434,7 +1351,7 @@ final class IOSSigningRoundCoordinator {
           current.response?.frameFence.close(); current.response?.metadata?.close()
           current.response = nil
           current.retainedPrefix = review.roundIndex > 0
-          stage.review = review; stage.reviewId = reviewId; stage.lifetime = tightenedReviewLifetime
+          stage.review = review; stage.reviewId = reviewId
           if let pending = current.pendingTermination {
             current.pendingTermination = nil
             if pending.requestedId != current.id {
@@ -1449,15 +1366,12 @@ final class IOSSigningRoundCoordinator {
           if current.lifecycleTerminating {
             _ = self.terminateNow(current); completion(.failure(.cancelled)); return
           }
-          guard let channelLifetime = tightenedReviewLifetime.channelValue(now: self.now()) else {
-            completion(.failure(.expired)); self.terminateCurrent(.expired); return
-          }
+
           completion(.success([
             "version": 1, "outcome": replacement ? "replaced" : "reviewed",
             "id": id, "ownerId": ownerId,
             "phase": "reviewing", "reviewId": reviewId,
             "binding": review.bindingHex, "review": review.review,
-            "lifetime": channelLifetime,
           ]))
         }
       }
@@ -1482,13 +1396,8 @@ final class IOSSigningRoundCoordinator {
       diagnostics.fail("cancelled")
       completion(.failure(.cancelled)); terminateCurrent(.cancelled); return
     }
-    guard let actionDeadline = stage.lifetime.protectedActionDeadline(now: now()) else {
-      diagnostics.mark("signing-lifetime")
-      diagnostics.fail("expired")
-      completion(.failure(.expired)); terminateCurrent(.expired); return
-    }
     var protectedAdmitted = false
-    finishProtected(reviewToken.value, review.binding, review.pinSigningDetail, actionDeadline, current.storageOwner, diagnostics, {
+    finishProtected(reviewToken.value, review.binding, review.pinSigningDetail, current.storageOwner, diagnostics, {
       guard self.operation === current, current.stage === stage, stage.phase == .reviewing,
             !protectedAdmitted else { return }
       protectedAdmitted = true
@@ -1525,42 +1434,33 @@ final class IOSSigningRoundCoordinator {
             completion(.failure(terminalFailure)); self.terminateCurrent(terminalFailure)
             return
           }
-          guard let lifetimeFailure = stage.lifetime.failure(now: self.now()) else {
-            stage.phase = .reviewing
-            completion(.failure(failure))
-            return
-          }
-          completion(.failure(lifetimeFailure)); self.terminateCurrent(lifetimeFailure)
+          stage.phase = .reviewing
+          completion(.failure(failure))
         } else {
           completion(.failure(failure)); self.terminateCurrent(failure)
         }
-      case .success(let (response, responseLifetime)):
+      case .success(let response):
         let responseOwner = IOSNativeHandle(response)
-        guard let redisplayDeadline = responseLifetime.protectedActionDeadline(now: self.now()) else {
+        guard let redisplayDeadline = IOSProtectedAction.deadline(now: self.now()) else {
           diagnostics.mark("signing-lifetime")
           diagnostics.fail("expired", nativeStatus: 0)
           completion(.failure(.expired)); self.terminateCurrent(.expired); return
         }
         self.redisplayProtected(response, redisplayDeadline, current.storageOwner, diagnostics) { displayed in
           guard self.operation === current, current.stage === stage else {
-            if case .success(let (frames, _)) = displayed { frames.close() }
+            if case .success(let frames) = displayed { frames.close() }
             return
           }
           if current.lifecycleTerminating {
-            if case .success(let (metadata, _)) = displayed { metadata.close() }
+            if case .success(let metadata) = displayed { metadata.close() }
             _ = self.terminateNow(current); completion(.failure(.cancelled)); return
           }
           switch displayed {
           case .failure(let failure):
             diagnostics.fail(failure.diagnosticReason)
             completion(.failure(failure)); self.terminateCurrent(failure)
-          case .success(let (metadata, displayLifetime)):
-            guard let originalLifetime = responseLifetime.tightened(with: displayLifetime),
-              originalLifetime.failure(now: self.now()) == nil else {
-              diagnostics.mark("signing-lifetime")
-              diagnostics.fail("expired", nativeStatus: 0)
-              metadata.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
-            }
+          case .success(let metadata):
+
             guard metadata.matches(review) else {
               diagnostics.mark("signing-metadata-match")
               diagnostics.fail("native", nativeStatus: 0)
@@ -1585,14 +1485,9 @@ final class IOSSigningRoundCoordinator {
             stage.review?.close(); stage.review = nil
             current.stage = nil
             current.response = Response(handle: responseOwner, metadata: metadata, displayId: displayId,
-                                        lifetime: originalLifetime,
                                         roundIndex: review.roundIndex, diagnostics: diagnostics)
-            guard let descriptor = self.responseDescriptor(
-              current, displayId: displayId, metadata: metadata.identity, lifetime: originalLifetime) else {
-              diagnostics.mark("signing-lifetime")
-              diagnostics.fail("expired", nativeStatus: 0)
-              metadata.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
-            }
+            let descriptor = self.responseDescriptor(
+              current, displayId: displayId, metadata: metadata.identity)
             completion(.success(descriptor))
           }
         }
@@ -1607,18 +1502,18 @@ final class IOSSigningRoundCoordinator {
       let response = current.response, response.displayId == displayId,
       let metadata = response.metadata, !metadata.isClosed, !response.framePending,
       let count = metadata.identity.countForSlot(index), foreground(),
-      current.storageOwner.isCurrent, response.lifetime.failure(now: now()) == nil else {
+      current.storageOwner.isCurrent else {
       reply(.failure(operation == nil ? .cancelled : .native)); return
     }
     let fence = response.frameFence
     response.framePending = true
     var replied = false
-    fetchFrame(response.handle.value, index, metadata.identity, response.lifetime, current.storageOwner, fence,
+    fetchFrame(response.handle.value, index, metadata.identity, current.storageOwner, fence,
                response.diagnostics) { result in
       precondition(Thread.isMainThread)
       // A platform adapter owns exactly one callback; reject a broken duplicate
       // without publishing its matrix or altering an already settled generation.
-      guard !replied else { if case .success(let (frame, _)) = result { frame.close() }; return }
+      guard !replied else { if case .success(let frame) = result { frame.close() }; return }
       replied = true
       defer {
         response.framePending = false
@@ -1636,22 +1531,19 @@ final class IOSSigningRoundCoordinator {
       guard self.operation === current, current.id == id, current.response === response,
         response.frameFence === fence, fence.isCurrent, !current.lifecycleTerminating,
         response.displayId == displayId, response.metadata === metadata, !metadata.isClosed,
-        self.foreground(), current.storageOwner.isCurrent,
-        response.lifetime.failure(now: self.now()) == nil else {
-        if case .success(let (frame, _)) = result { frame.close() }
+        self.foreground(), current.storageOwner.isCurrent else {
+        if case .success(let frame) = result { frame.close() }
         reply(.failure(.cancelled)); return
       }
       switch result {
       case .failure(let failure):
         response.diagnostics.fail(failure.diagnosticReason)
         reply(.failure(failure))
-      case .success(let (frame, observed)):
+      case .success(let frame):
         defer { frame.close() }
-        guard let lifetime = response.lifetime.tightened(with: observed),
-          lifetime.failure(now: self.now()) == nil, let modules = frame.typedData() else {
-          reply(.failure(.expired)); return
+        guard let modules = frame.typedData() else {
+          reply(.failure(.native)); return
         }
-        response.lifetime = lifetime
         reply(.success([
           "version": 1, "id": id, "displayId": displayId,
           "index": index, "count": count, "size": frame.size, "modules": modules,
@@ -1679,19 +1571,18 @@ final class IOSSigningRoundCoordinator {
       completion(.failure(.cancelled)); return
     }
     guard !response.framePending, response.metadata == nil, foreground(), current.storageOwner.isCurrent,
-          response.lifetime.failure(now: now()) == nil,
-          let actionDeadline = response.lifetime.protectedActionDeadline(now: now())
+          let actionDeadline = IOSProtectedAction.deadline(now: now())
     else { completion(.failure(.busy)); return }
     redisplayProtected(response.handle.value, actionDeadline, current.storageOwner, response.diagnostics) { result in
       guard self.operation === current, current.response === response else {
-        if case .success(let (metadata, _)) = result { metadata.close() }
+        if case .success(let metadata) = result { metadata.close() }
         return
       }
       switch result {
       case .failure(let failure):
         response.diagnostics.fail(failure.diagnosticReason)
         completion(.failure(failure))
-      case .success(let (metadata, observed)):
+      case .success(let metadata):
         guard metadata.identity == response.metadataIdentity else {
           response.diagnostics.mark("signing-metadata-match")
           response.diagnostics.fail("native", nativeStatus: 0)
@@ -1702,17 +1593,10 @@ final class IOSSigningRoundCoordinator {
           response.diagnostics.fail("native", nativeStatus: 0)
           metadata.close(); completion(.failure(.native)); return
         }
-        guard let lifetime = response.lifetime.tightened(with: observed) else {
-          response.diagnostics.mark("signing-lifetime")
-          response.diagnostics.fail("native", nativeStatus: 0)
-          metadata.close(); completion(.failure(.native)); return
-        }
+
         response.metadata = metadata; response.displayId = displayId; response.frameFence = IOSSigningRoundFrameFence()
-        response.lifetime = lifetime
-        guard let descriptor = self.responseDescriptor(
-          current, displayId: displayId, metadata: metadata.identity, lifetime: lifetime) else {
-          metadata.close(); completion(.failure(.expired)); return
-        }
+        let descriptor = self.responseDescriptor(
+          current, displayId: displayId, metadata: metadata.identity)
         completion(.success(descriptor))
       }
     }
@@ -1879,13 +1763,7 @@ final class IOSSigningRoundCoordinator {
         completion?(.failure(.storage))
         return
       }
-      if stage.stagedFinalCandidate,
-         current.response?.lifetime.failure(now: self.now()) != nil {
-        let terminated = self.terminateNow(current)
-        if case .failure = terminated { completion?(.failure(.storage)) }
-        else { completion?(.failure(failure)) }
-        return
-      }
+
       stage.review?.close()
       if current.lifecycleTerminating {
         _ = self.terminateNow(current)
@@ -1902,7 +1780,7 @@ final class IOSSigningRoundCoordinator {
       self.closeIfEmpty(current)
       completion?(.failure(failure))
     }
-    let cleanupDeadline = now() + IOSQrLifetime.protectedActionSeconds
+    let cleanupDeadline = now() + IOSProtectedAction.seconds
     if drainAsynchronously {
       drainIntake(stage.scan.value, cleanupDeadline, finish)
       return true
@@ -1935,13 +1813,11 @@ final class IOSSigningRoundCoordinator {
   }
 
   private func responseDescriptor(_ current: Operation, displayId: String, metadata: IOSSigningRoundMetadata.Identity,
-                                  lifetime: IOSQrLifetime, outcome: String? = nil) -> [String: Any]? {
-    guard let channelLifetime = lifetime.channelValue(now: now()) else { return nil }
+                                  outcome: String? = nil) -> [String: Any] {
     var value: [String: Any] = [
       "version": 1, "id": current.id, "phase": "response",
       "displayId": displayId, "frameCount": metadata.frameCount,
       "coarserFrameCounts": metadata.coarserFrameCounts, "repairFrameCount": metadata.repairFrameCount,
-      "lifetime": channelLifetime,
     ]
     if let outcome { value["outcome"] = outcome }
     return value

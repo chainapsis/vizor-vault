@@ -643,21 +643,15 @@ pub unsafe extern "C" fn vault_custody_render_account(
             VaultNativeDisplayResult {
                 status: VaultNativeStatus::Ok,
                 display: into_buffer(output),
-                lifetime_kind: 0,
-                remaining_ms: 0,
             }
         }
         Ok(_) => VaultNativeDisplayResult {
             status: VaultNativeStatus::ResponseLimit,
             display: VaultMobileBuffer::empty(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
         },
         Err(status) => VaultNativeDisplayResult {
             status,
             display: VaultMobileBuffer::empty(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
         },
     }
 }

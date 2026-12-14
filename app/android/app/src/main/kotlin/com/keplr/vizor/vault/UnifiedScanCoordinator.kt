@@ -14,7 +14,7 @@ internal interface UnifiedScanNative {
 }
 
 internal interface UnifiedScanTarget {
-    fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray, stop: UnifiedStoppedTransfer,
+    fun address(id: String, lease: NativeLease, address: ByteArray, stop: UnifiedStoppedTransfer,
         network: Int): Result<Map<String, Any?>>
     fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
     fun cameraStopped(id: String, handle: String): Boolean
@@ -50,7 +50,7 @@ internal class AndroidUnifiedScanCoordinator(
     private data class Key(val id: String, val handle: String, val generation: Long) {
         fun base(): Map<String, Any?> = mapOf("version" to 1, "id" to id, "handle" to handle, "generation" to generation)
     }
-    private class Operation(val key: Key, val token: ByteArray, val lifetime: AndroidQrLifetime, val network: Int,
+    private class Operation(val key: Key, val token: ByteArray, val network: Int,
         val purpose: UnifiedScanPurpose) {
         var phase = Phase.SCANNING
         var capture: ScanCaptureRecord? = null
@@ -85,9 +85,9 @@ internal class AndroidUnifiedScanCoordinator(
     fun passiveSelection(id: String) = operation?.let { it.key.id == id && it.selection != null } == true
     fun allowsCamera(handle: String) = operation?.let {
         (it.key.handle == handle && it.phase == Phase.SCANNING || it.selectedHandle == handle && it.phase == Phase.HANDOFF) &&
-            foreground() && !fault && it.lifetime.failure(scheduler.now()) == null
+            foreground() && !fault
     } == true
-    fun cameraLifetime(handle: String): AndroidQrLifetime? = operation?.takeIf { it.key.handle == handle }?.lifetime
+    fun ownsCamera(handle: String) = operation?.key?.handle == handle
     fun captureSourceGeneration(handle: String): Long? = operation?.takeIf {
         it.key.handle == handle && it.phase == Phase.SCANNING && !fault
     }?.key?.generation
@@ -101,15 +101,15 @@ internal class AndroidUnifiedScanCoordinator(
         val alias = unifiedIdentity(identity()) ?: fail(VaultFailureCode.STORAGE)
         if (generation == Long.MAX_VALUE) { fault = true; fail(VaultFailureCode.STORAGE) }
         val key = Key(id, alias, ++generation)
-        val begun = try { consumeUnifiedLease(native.begin(), scheduler.now()) }
+        val begun = try { consumeUnifiedLease(native.begin()) }
         catch (failure: Exception) { if (failure !is VaultBeginRejection) fault = true; throw failure }
         val network = native.selectedNetwork()
         if (network !in 1..2) { native.cancel(begun.lease); fail(VaultFailureCode.NATIVE) }
-        val current = Operation(key, begun.lease, begun.lifetime, network, purpose).also { operation = it }
+        val current = Operation(key, begun.lease, network, purpose).also { operation = it }
         try {
             if (!registerCamera(alias) || !beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
             live(current)
-            current.key.base() + mapOf("phase" to "scanning", "lifetime" to lifetime(current))
+            current.key.base() + mapOf("phase" to "scanning")
         } catch (failure: Exception) { current.unpublished = true; retire(current, code(failure)); throw failure }
     }
 
@@ -181,7 +181,7 @@ internal class AndroidUnifiedScanCoordinator(
                 if (operation === current && current.phase == Phase.STOPPING) try {
                     live(current); capture.failure?.let(::fail)
                     current.phase = Phase.CANDIDATE
-                    emit(current, "candidate", mapOf("lifetime" to lifetime(current)))
+                    emit(current, "candidate", emptyMap())
                 } catch (failure: Exception) { retire(current, code(failure)) }
             } } else stop(current)
             return true
@@ -201,7 +201,7 @@ internal class AndroidUnifiedScanCoordinator(
                     live(current)
                     if (capture?.closedAndDrained != true || result.getOrThrow().admission != current.frameAdmission) fail(VaultFailureCode.STORAGE)
                     current.phase = Phase.CANDIDATE
-                    emit(current, "candidate", mapOf("lifetime" to lifetime(current)))
+                    emit(current, "candidate", emptyMap())
                 } catch (failure: Exception) { retire(current, code(failure)) }
                 if (current.phase == Phase.CLOSING) drain(current)
             }
@@ -220,39 +220,35 @@ internal class AndroidUnifiedScanCoordinator(
             if (active.phase != Phase.CANDIDATE) fail(VaultFailureCode.BUSY)
             val capture = active.capture ?: fail(VaultFailureCode.STORAGE)
             val bytes = active.frame ?: fail(VaultFailureCode.STORAGE)
-            val observedAt = scheduler.now()
             active.phase = Phase.TRANSFERRING; active.transferRunning = true
             var ready = false
             var progress: Map<String, Int>? = null
-            var selectedLifetime: AndroidQrLifetime = active.lifetime
             val selection = checkNotNull(active.inputSelection)
             val session = try {
                 if (selection == "request") when (active.requestType) {
                     VaultUrMessageType.ROUND_REQUEST -> UnifiedRoundAdoption.consume(
-                        native.adoptRound(active.token, bytes), active.lifetime, scheduler.now(),
+                        native.adoptRound(active.token, bytes),
                     ).use { round ->
                         if (round.scan.contentEquals(active.token)) fail(VaultFailureCode.STORAGE)
                         active.selection = selection; ready = round.ready
                         active.selectedRequestReady = ready
-                        selectedLifetime = round.lifetime
                         progress = mapOf("uniqueFragments" to round.unique, "expectedFragments" to round.expected)
                         try { target.round(active.key.id, round, capture, active.phase == Phase.TRANSFERRING && foreground()).getOrThrow() }
                         finally { active.selectedHandle = capture.selectedBinding?.handle }
                     }
                     else -> fail(VaultFailureCode.UNSUPPORTED_REQUEST)
-                } else consumeUnifiedLease(native.adoptAddress(active.token, bytes), scheduler.now()).use { lease ->
+                } else consumeUnifiedLease(native.adoptAddress(active.token, bytes)).use { lease ->
                     if (lease.lease.contentEquals(active.token) || !capture.closedAndDrained) fail(VaultFailureCode.STORAGE)
                     active.selection = selection
-                    active.selectedHandle = lease.lease.joinToString("") { "%02x".format(it) }
-                    selectedLifetime = tighten(active.lifetime, lease.lifetime)
                     val stopped = UnifiedCaptureStop(active.key.handle, capture.source.admission).transfer(capture.source.admission)
-                    target.address(active.key.id, AndroidQrLifetimeLease(lease.lease, selectedLifetime), bytes, stopped, active.network).getOrThrow()
+                    try { target.address(active.key.id, lease, bytes, stopped, active.network).getOrThrow() }
+                    finally { active.selectedHandle = stopped.selectedHandle }
                 }
             } finally { bytes.fill(0); active.frame = null }
             val handle = unifiedIdentity(session["handle"])?.takeIf { it != active.key.handle } ?: fail(VaultFailureCode.STORAGE)
-            if (active.selectedHandle != null && active.selectedHandle != handle) fail(VaultFailureCode.STORAGE)
+            if (active.selectedHandle != handle) fail(VaultFailureCode.STORAGE)
             active.selectedHandle = handle
-            validateSession(active, session, selection, observedAt)
+            validateSession(active, session, selection)
             if (selection == "request") {
                 val binding = capture.selectedBinding ?: fail(VaultFailureCode.STORAGE)
                 if (binding.handle != handle || !installConsumer(capture, binding)) fail(VaultFailureCode.STORAGE)
@@ -262,18 +258,17 @@ internal class AndroidUnifiedScanCoordinator(
                     outcome.getOrThrow(); live(active)
                     if (active.phase != Phase.TRANSFERRING || !target.current(active.key.id, selection, handle)) fail(VaultFailureCode.CANCELLED)
                     if (ready && (!capture.closedAndDrained || !target.cameraStopped(active.key.id, handle))) fail(VaultFailureCode.STORAGE)
-                    val currentLifetime = if (selection == "request") {
+                    if (selection == "request") {
                         val key = capture.selectedBinding ?: fail(VaultFailureCode.STORAGE)
-                        val snapshot = capture.selectedMailbox?.read(key, scheduler.now()) ?: fail(VaultFailureCode.STORAGE)
+                        val snapshot = capture.selectedMailbox?.read(key) ?: fail(VaultFailureCode.STORAGE)
                         if (snapshot["phase"] != if (ready) "scanReady" else "scanning") {
                             fail(VaultFailureCode.entries.firstOrNull { it.name.lowercase(Locale.ROOT) == snapshot["code"] } ?: VaultFailureCode.STORAGE)
                         }
-                        snapshot["lifetime"] ?: fail(VaultFailureCode.EXPIRED)
-                    } else selectedLifetime.channelValue(scheduler.now()) ?: fail(VaultFailureCode.EXPIRED)
+                    }
                     selected(active.key.id, selection)
                     active.phase = Phase.HANDOFF
                     val reply = active.key.base().toMutableMap()
-                    reply["selection"] = selection; reply["session"] = session + ("lifetime" to currentLifetime)
+                    reply["selection"] = selection; reply["session"] = session
                     if (selection == "request") { reply["requestState"] = if (ready) "scanReady" else "scanning"; reply["progress"] = progress }
                     completion(Result.success(reply))
                 } catch (failure: Exception) { retire(active, code(failure)); completion(Result.failure(failure)) }
@@ -336,8 +331,7 @@ internal class AndroidUnifiedScanCoordinator(
     fun restoreKeepAwake() {
         scheduler.requireMain()
         val current = operation ?: return
-        if (!fault && current.phase == Phase.SCANNING && !current.wakeReleased && foreground() &&
-            current.lifetime.failure(scheduler.now()) == null) beginKeepAwake(current.key.id)
+        if (!fault && current.phase == Phase.SCANNING && !current.wakeReleased && foreground()) beginKeepAwake(current.key.id)
     }
     fun cameraFailure(handle: String, code: VaultFailureCode) { operation?.takeIf { it.key.handle == handle }?.let { retire(it, code) } }
     fun unsupported(handle: String) { operation?.takeIf { it.key.handle == handle && it.phase == Phase.SCANNING }?.let { guidance(it, "unsupported_qr" to null) } }
@@ -346,7 +340,7 @@ internal class AndroidUnifiedScanCoordinator(
     private fun retire(current: Operation, reason: VaultFailureCode, terminalCode: String? = null, userCancelled: Boolean = false) {
         if (operation !== current) return
         if (reason == VaultFailureCode.STORAGE) fault = true
-        val userCancellation = userCancelled && !fault && current.lifetime.failure(scheduler.now()) == null
+        val userCancellation = userCancelled && !fault
         if (current.phase == Phase.CLOSING) { if (!userCancellation) { current.userCancellation = false; protect() }; return }
         current.userCancellation = userCancellation
         current.phase = Phase.CLOSING
@@ -414,11 +408,9 @@ internal class AndroidUnifiedScanCoordinator(
     private fun exact(command: UnifiedScanCommand) = matching(command) ?: fail(VaultFailureCode.CANCELLED)
     private fun base(command: UnifiedScanCommand) = Key(command.id, command.handle.orEmpty(), command.generation ?: 0).base()
     private fun emit(current: Operation, phase: String, result: Map<String, Any?>) = event(current.key.base() + mapOf("phase" to phase, "result" to result))
-    private fun lifetime(current: Operation) = current.lifetime.channelValue(scheduler.now()) ?: fail(VaultFailureCode.EXPIRED)
     private fun live(current: Operation) {
         if (operation !== current || !foreground()) fail(VaultFailureCode.CANCELLED)
         if (fault) fail(VaultFailureCode.STORAGE)
-        current.lifetime.failure(scheduler.now())?.let(::fail)
     }
     private fun sizeGuidance(detected: Int, selected: Int): Pair<String, String?> = when {
         detected == 3 -> "address_too_long_unavailable_network" to "regtest"
@@ -434,25 +426,14 @@ internal class AndroidUnifiedScanCoordinator(
         current.lastGuidance = value
         emit(current, "unsupported", mapOf("code" to value.first, "detectedNetwork" to value.second))
     }
-    private fun tighten(original: AndroidQrLifetime, observed: AndroidQrLifetime) = when {
-        original is AndroidQrLifetime.Untimed && observed is AndroidQrLifetime.Untimed -> original
-        original is AndroidQrLifetime.Timed && observed is AndroidQrLifetime.Timed -> AndroidQrLifetime.Timed(minOf(original.deadline, observed.deadline))
-        else -> fail(VaultFailureCode.STORAGE)
-    }
     private fun code(failure: Exception) = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
-    private fun validateSession(current: Operation, session: Map<String, Any?>, selection: String, observedAt: Long) {
-        val fields = setOf("version", "id", "handle", "lifetime") +
+    private fun validateSession(current: Operation, session: Map<String, Any?>, selection: String) {
+        val fields = setOf("version", "id", "handle") +
             if (selection == "request") setOf("phase", "stagedFinalCandidate", "signingRound") else emptySet()
         if (session.keys != fields || session["version"] !is Int || session["version"] != 1 || session["id"] != current.key.id ||
             selection == "request" && (session["phase"] != "scanning" || session["stagedFinalCandidate"] != false ||
                 session["signingRound"] != (current.requestType == VaultUrMessageType.ROUND_REQUEST))) fail(VaultFailureCode.STORAGE)
-        val life = session["lifetime"] as? Map<*, *> ?: fail(VaultFailureCode.STORAGE)
-        if (!AndroidQrLifetime.validatesChannelValue(life)) fail(VaultFailureCode.STORAGE)
-        when (val original = current.lifetime) {
-            AndroidQrLifetime.Untimed -> if (life["kind"] != "untimed") fail(VaultFailureCode.STORAGE)
-            is AndroidQrLifetime.Timed -> if (life["kind"] != "timed" ||
-                (life["remainingMs"] as Int) > checkNotNull(original.remainingMilliseconds(observedAt))) fail(VaultFailureCode.STORAGE)
-        }
+
     }
     private fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
 }

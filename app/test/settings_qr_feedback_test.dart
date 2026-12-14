@@ -10,8 +10,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
-import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -235,10 +233,7 @@ void main() {
         (tester) async {
           final rig = await rigFor(tester);
           if (hidden) await rig.app.openPassphraseWallet();
-          final display = AccountDisplay.fromNative(
-            fixture(),
-            lifetime: const UntimedQrLifetime(),
-          );
+          final display = AccountDisplay.fromNative(fixture());
           rig.account.onReveal = () async => display;
           rig.app.selectSection(AppSection.home);
           rig.app.openAccountReveal();
@@ -253,8 +248,8 @@ void main() {
               presentationService: _Presentation(),
             ),
           );
-          expect(rig.app.hasTimedAccountDisplay, isFalse);
-          expect(find.byType(QrTimeLeftPill), findsNothing);
+
+          expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionBack), findsNothing);
           if (hidden) {

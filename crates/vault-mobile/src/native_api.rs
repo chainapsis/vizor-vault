@@ -2,24 +2,6 @@
 
 use super::*;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VaultNativeRollbackResult {
-    pub status: VaultNativeStatus,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
-}
-
-impl VaultNativeRollbackResult {
-    pub(crate) const fn failure(status: VaultNativeStatus) -> Self {
-        Self {
-            status,
-            lifetime_kind: 0,
-            remaining_ms: 0,
-        }
-    }
-}
-
 /// An owned native capability. Borrow it for checks and clone only when another
 /// owner must outlive the call. The platform owns its copy across the C ABI.
 #[repr(C)]
@@ -153,11 +135,16 @@ pub struct VaultNativeFinishResult {
 pub struct VaultNativeDisplayResult {
     pub status: VaultNativeStatus,
     pub display: VaultMobileBuffer,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 impl VaultNativeLeaseResult {
+    pub(super) fn success(lease: VaultNativeToken) -> Self {
+        Self {
+            status: VaultNativeStatus::Ok,
+            lease,
+        }
+    }
+
     pub(super) fn failure(status: VaultNativeStatus) -> Self {
         Self {
             status,

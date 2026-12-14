@@ -102,7 +102,6 @@ internal class QrCameraView(
     private var closed = false
     private var unifiedBindingAttempted = false
 
-    private val timeout = Runnable { fatal("camera_timeout") }
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -160,12 +159,7 @@ internal class QrCameraView(
             fatal("camera_permission")
             return
         }
-        val lifetime = activity.cameraLifetime(admission)
-        if (lifetime == null) { fatal("camera_stale"); return }
-        lifetime.remainingMilliseconds(android.os.SystemClock.elapsedRealtime())?.let { remaining ->
-            if (remaining <= 0) { fatal("camera_timeout"); return }
-            mainHandler.postDelayed(timeout, remaining.toLong())
-        }
+        if (!activity.ownsCamera(admission)) { fatal("camera_stale"); return }
         val providerFuture = try { ProcessCameraProvider.getInstance(activity) }
         catch (_: Throwable) { startupDebt?.close(); startupDebt = null; fatal("camera_unavailable"); return }
         providerPending = true
@@ -640,7 +634,6 @@ internal class QrCameraView(
         if (endpoint == null) workerLease?.retire()
         record.observeEndpointRetired(record.source)
         addressOpenObserver?.close(); addressOpenObserver = null
-        mainHandler.removeCallbacks(timeout)
         val state = camera?.cameraInfo?.cameraState
         try {
             analysis?.clearAnalyzer()

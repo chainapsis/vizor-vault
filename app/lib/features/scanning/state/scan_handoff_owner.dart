@@ -1,6 +1,5 @@
 import '../../../core/native/native_client.dart';
 import '../../../core/native/private_operation.dart';
-import '../../../core/qr/qr_lifetime.dart';
 import '../../address_check/state/address_controller.dart';
 import '../../signing/state/shared_request_controller.dart';
 import '../native/unified_scan_client.dart';
@@ -24,7 +23,7 @@ final class _PreparedScanSelection implements PreparedUnifiedSelection {
   final void Function(SelectedScanSnapshot state)
   _preserveSelectedTerminalCause;
   final String? Function(SelectedScanSnapshot state) _applySelectedState;
-  final void Function(QrLifetime maximumLifetime) _commit;
+  final void Function() _commit;
   final Future<PrivateCloseOutcome> Function(NativeFailure? failure) _cleanup;
 
   @override
@@ -42,7 +41,7 @@ final class _PreparedScanSelection implements PreparedUnifiedSelection {
       _applySelectedState(state);
 
   @override
-  void commit(QrLifetime maximumLifetime) => _commit(maximumLifetime);
+  void commit() => _commit();
 
   @override
   Future<PrivateCloseOutcome> cleanup({NativeFailure? failure}) =>
@@ -72,7 +71,7 @@ final class ScanCloseAttempt {
 enum ScanSettlement { none, cleanupFailed, released, contextRefused }
 
 /// Joins existing child owners to App admission and presentation effects.
-/// The scan engine still owns native delivery, deadlines and reconciliation;
+/// The scan engine still owns native delivery and reconciliation;
 /// AppController still owns lease authority, lifecycle and route publication.
 final class ScanHandoffOwner {
   ScanHandoffOwner({
@@ -148,10 +147,9 @@ final class ScanHandoffOwner {
                 requests.preserveUnifiedSelectedTerminalCause(adoption, state),
             applySelectedState: (state) =>
                 requests.applyUnifiedSelectedState(adoption, state),
-            commit: (maximumLifetime) {
+            commit: () {
               final preparedCommit = requests.prepareUnifiedSelectionCommit(
                 adoption,
-                maximumLifetime,
               );
               transfer(PrivateOperationKind.request);
               requests.commitUnifiedSelection(preparedCommit);
@@ -174,10 +172,9 @@ final class ScanHandoffOwner {
               throw const NativeFailure('invalid_unified_scan_selection'),
           applySelectedState: (_) =>
               throw const NativeFailure('invalid_unified_scan_selection'),
-          commit: (maximumLifetime) {
+          commit: () {
             final preparedCommit = addresses.prepareUnifiedSelectionCommit(
               adoption,
-              maximumLifetime,
             );
             transfer(PrivateOperationKind.address);
             addresses.commitUnifiedSelection(preparedCommit);

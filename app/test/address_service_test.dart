@@ -58,12 +58,7 @@ void main() {
       methods.add(call.method);
       expect(call.arguments, {'version': 1, 'id': id});
       return call.method == 'startVaultAddressScan'
-          ? {
-              'version': 1,
-              'id': id,
-              'handle': handle,
-              'lifetime': {'kind': 'untimed'},
-            }
+          ? {'version': 1, 'id': id, 'handle': handle}
           : reply();
     });
     final session = await service.start(id);
@@ -183,7 +178,6 @@ void main() {
           'version': 1,
           'id': id,
           'handle': '0' * 64,
-          'lifetime': {'kind': 'untimed'},
         }, id),
         throwsA(isA<NativeFailure>()),
       );

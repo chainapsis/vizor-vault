@@ -607,8 +607,7 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow {
                 activity.nativeVault.exportAccount("01".repeat(32)) { result ->
                     result.fold({ exported ->
-                        check(exported.second == AndroidQrLifetime.Untimed)
-                        account = exported.first
+                        account = exported
                     }, { accountFailure = it as VaultFailure })
                 }
             }

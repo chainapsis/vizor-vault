@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import '../native/camera_permission_client.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/privacy_event_client.dart';
-import '../../../core/qr/qr_lifetime.dart';
 import '../native/unified_scan_client.dart';
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/native/private_operation.dart';
@@ -38,7 +37,7 @@ abstract interface class PreparedUnifiedSelection {
   int get selectedStateEpoch;
   void preserveSelectedTerminalCause(SelectedScanSnapshot state);
   String? applySelectedState(SelectedScanSnapshot state);
-  void commit(QrLifetime maximumLifetime);
+  void commit();
   Future<PrivateCloseOutcome> cleanup({NativeFailure? failure});
 }
 
@@ -53,8 +52,6 @@ final class _UnifiedOperation {
   final UnifiedScanPurpose purpose;
   Future<UnifiedScanSession>? start;
   UnifiedScanSession? session;
-  QrLifetime? lifetime;
-  Duration? deadline;
   PreparedUnifiedSelection? prepared;
   bool preparedCommitted = false;
   bool privacyStartedCleanup = false;
@@ -82,21 +79,14 @@ final class _ApplicationSettingsReturn {
   bool requestCompleted = false;
 }
 
-Duration Function() _unifiedClock() {
-  final watch = Stopwatch()..start();
-  return () => watch.elapsed;
-}
-
 final class UnifiedScanController extends ChangeNotifier {
   UnifiedScanController(
     this._service, {
     required this.prepareSelection,
     required Future<void> Function() waitForHiddenFrame,
     CameraPermissionClient? camera,
-    Duration Function()? now,
   }) : _hiddenFrame = waitForHiddenFrame,
-       _camera = camera ?? PlatformCameraPermissionClient(),
-       _now = now ?? _unifiedClock() {
+       _camera = camera ?? PlatformCameraPermissionClient() {
     _events = _service.events.listen(_acceptEvent, onError: _acceptEventError);
     _selectedHints = _service.selectedStateHints.listen(_acceptSelectedHint);
     _privacy = _service.privacyRevocations.listen((id) {
@@ -188,7 +178,6 @@ final class UnifiedScanController extends ChangeNotifier {
     ..._nativeCameraResultCodes,
     'invalid_camera_result',
     'invalid_unified_scan_event',
-    'invalid_unified_scan_lifetime',
     'invalid_unified_scan_progress',
     'invalid_unified_scan_reply',
     'invalid_unified_scan_selection',
@@ -199,7 +188,6 @@ final class UnifiedScanController extends ChangeNotifier {
   final UnifiedSelectionPreparer prepareSelection;
   final Future<void> Function() _hiddenFrame;
   final CameraPermissionClient _camera;
-  final Duration Function() _now;
   late final StreamSubscription<UnifiedScanEvent> _events;
   late final StreamSubscription<SelectedScanStateHint> _selectedHints;
   late final StreamSubscription<String> _privacy;
@@ -207,7 +195,6 @@ final class UnifiedScanController extends ChangeNotifier {
   _UnifiedOperation? _operation;
   UnifiedScanPurpose _purpose = UnifiedScanPurpose.any;
   UnifiedScanPurpose get purpose => _purpose;
-  Timer? _timeout;
   Completer<void>? _resume;
   int _generation = 0;
   bool _active = true;
@@ -216,7 +203,7 @@ final class UnifiedScanController extends ChangeNotifier {
   PrivateCloseOutcome? _settledOutcome;
   UnifiedScanFailureNotice? _terminalFailure;
   UnifiedScanEvent? _inactiveEvent;
-  bool _inactiveCandidateObserved = false;
+
   _SelectedReconciliation? _selectedReconciliation;
   _ApplicationSettingsReturn? _applicationSettingsReturn;
 
@@ -349,7 +336,7 @@ final class UnifiedScanController extends ChangeNotifier {
     _settledOutcome = null;
     _terminalFailure = null;
     _inactiveEvent = null;
-    _inactiveCandidateObserved = false;
+
     final generation = ++_generation;
     phase = UnifiedScanPhase.permission;
     message = null;
@@ -392,11 +379,7 @@ final class UnifiedScanController extends ChangeNotifier {
         throw const NativeFailure('invalid_unified_scan_session');
       }
       current.session = session;
-      _observeLifetime(current, session.lifetime);
-      if (_expired(current)) {
-        await _closeForFailure(current, const NativeFailure('expired'));
-        return;
-      }
+
       phase = UnifiedScanPhase.scanning;
       _notify();
     } catch (failure) {
@@ -480,31 +463,16 @@ final class UnifiedScanController extends ChangeNotifier {
   void _retainInactiveEvent(UnifiedScanEvent event, _UnifiedOperation current) {
     if (event is UnifiedScanError || event is UnifiedScanInvalid) {
       _inactiveEvent = event;
-      _inactiveCandidateObserved = false;
     } else if (event is UnifiedScanCandidate &&
         (_inactiveEvent == null || _inactiveEvent is UnifiedScanUnsupported)) {
-      try {
-        // Native remaining time is a receipt-time snapshot. Tighten the
-        // absolute deadline now so inactive residence cannot renew it.
-        _observeLifetime(current, event.lifetime);
-      } catch (failure) {
-        unawaited(_closeForFailure(current, failure));
-        return;
-      }
       _inactiveEvent = event;
-      _inactiveCandidateObserved = true;
     } else if (event is UnifiedScanUnsupported &&
         (_inactiveEvent == null || _inactiveEvent is UnifiedScanUnsupported)) {
       _inactiveEvent = event;
-      _inactiveCandidateObserved = false;
     }
   }
 
-  void _processEvent(
-    UnifiedScanEvent event,
-    _UnifiedOperation current, {
-    bool candidateLifetimeObserved = false,
-  }) {
+  void _processEvent(UnifiedScanEvent event, _UnifiedOperation current) {
     switch (event) {
       case UnifiedScanUnsupported(:final code, :final detectedNetwork):
         if (phase != UnifiedScanPhase.scanning) return;
@@ -513,20 +481,9 @@ final class UnifiedScanController extends ChangeNotifier {
           message = guidance;
           _notify();
         }
-      case UnifiedScanCandidate(:final lifetime):
+      case UnifiedScanCandidate():
         if (phase != UnifiedScanPhase.scanning) return;
-        if (!candidateLifetimeObserved) {
-          try {
-            _observeLifetime(current, lifetime);
-          } catch (failure) {
-            unawaited(_closeForFailure(current, failure));
-            return;
-          }
-        }
-        if (_expired(current)) {
-          unawaited(_closeForFailure(current, const NativeFailure('expired')));
-          return;
-        }
+
         phase = UnifiedScanPhase.candidate;
         message = null;
         _notify();
@@ -582,19 +539,13 @@ final class UnifiedScanController extends ChangeNotifier {
 
   Future<void> _adopt(_UnifiedOperation current, int generation) async {
     try {
-      final selection = await _service.adopt(
-        current.session!,
-        _remainingLifetime(current),
-      );
-      // Keep the current result across transient inactivity; retirement and
-      // expiry wake this wait and still fail the original admission checks.
-      while (_current(current, generation) && !_active && !_expired(current)) {
+      final selection = await _service.adopt(current.session!);
+      // Keep the current result across transient inactivity; retirement wakes
+      // this wait and still fails the original admission checks.
+      while (_current(current, generation) && !_active) {
         await (_resume ??= Completer<void>()).future;
       }
-      if (!_current(current, generation) || !_active || _expired(current)) {
-        if (_current(current, generation) && _expired(current)) {
-          await _closeForFailure(current, const NativeFailure('expired'));
-        }
+      if (!_current(current, generation) || !_active) {
         return;
       }
       if (current.purpose == UnifiedScanPurpose.address &&
@@ -618,30 +569,24 @@ final class UnifiedScanController extends ChangeNotifier {
       }
       phase = UnifiedScanPhase.adopting;
       _notify();
-      // Keep the current result across transient inactivity; retirement and
-      // expiry wake this wait and still fail the original admission checks.
-      while (_current(current, generation) && !_active && !_expired(current)) {
+      // Keep the current result across transient inactivity; retirement wakes
+      // this wait and still fails the original admission checks.
+      while (_current(current, generation) && !_active) {
         await (_resume ??= Completer<void>()).future;
       }
-      if (!_current(current, generation) || !_active || _expired(current)) {
-        if (_current(current, generation) && _expired(current)) {
-          await _closeForFailure(current, const NativeFailure('expired'));
-        }
+      if (!_current(current, generation) || !_active) {
         return;
       }
       await _service.acknowledgeSelection(current.session!, selection);
-      // Keep the current result across transient inactivity; retirement and
-      // expiry wake this wait and still fail the original admission checks.
-      while (_current(current, generation) && !_active && !_expired(current)) {
+      // Keep the current result across transient inactivity; retirement wakes
+      // this wait and still fails the original admission checks.
+      while (_current(current, generation) && !_active) {
         await (_resume ??= Completer<void>()).future;
       }
-      if (!_current(current, generation) || !_active || _expired(current)) {
-        if (_current(current, generation) && _expired(current)) {
-          await _closeForFailure(current, const NativeFailure('expired'));
-        }
+      if (!_current(current, generation) || !_active) {
         return;
       }
-      prepared.commit(_remainingLifetime(current));
+      prepared.commit();
       current.preparedCommitted = true;
       if (selection case final UnifiedRequestSelection request) {
         final selectedEpoch = prepared.selectedStateEpoch;
@@ -670,8 +615,7 @@ final class UnifiedScanController extends ChangeNotifier {
           );
         }
       }
-      _timeout?.cancel();
-      _timeout = null;
+
       if (identical(_operation, current)) _operation = null;
       phase = UnifiedScanPhase.idle;
       message = null;
@@ -883,10 +827,9 @@ final class UnifiedScanController extends ChangeNotifier {
     if (current?.cleanup case final pending?) return pending;
     if (current != null || phase == UnifiedScanPhase.permission) ++_generation;
     _wake();
-    _timeout?.cancel();
-    _timeout = null;
+
     _inactiveEvent = null;
-    _inactiveCandidateObserved = false;
+
     this.message = message;
     if (current == null) {
       _settledOutcome = _cleanupFault
@@ -961,68 +904,6 @@ final class UnifiedScanController extends ChangeNotifier {
         : PrivateCloseOutcome.released;
     _notify();
     done.complete();
-  }
-
-  void _observeLifetime(_UnifiedOperation operation, QrLifetime lifetime) {
-    final current = operation.lifetime;
-    if (current != null &&
-        (current is UntimedQrLifetime) != (lifetime is UntimedQrLifetime)) {
-      throw const NativeFailure('invalid_unified_scan_lifetime');
-    }
-    if (current is TimedQrLifetime &&
-        lifetime is TimedQrLifetime &&
-        lifetime.remaining > current.remaining) {
-      throw const NativeFailure('invalid_unified_scan_lifetime');
-    }
-    operation.lifetime = lifetime;
-    if (lifetime case TimedQrLifetime(:final remaining)) {
-      final candidate = _now() + remaining;
-      final deadline = operation.deadline;
-      operation.deadline = deadline == null || candidate < deadline
-          ? candidate
-          : deadline;
-      _armDeadline(operation);
-    }
-  }
-
-  void _armDeadline(_UnifiedOperation operation) {
-    final deadline = operation.deadline;
-    if (deadline == null) return;
-    _timeout?.cancel();
-    final remaining = deadline - _now();
-    if (remaining <= Duration.zero) {
-      scheduleMicrotask(
-        () => unawaited(
-          _closeForFailure(operation, const NativeFailure('expired')),
-        ),
-      );
-      return;
-    }
-    _timeout = Timer(remaining, () {
-      if (identical(_operation, operation)) {
-        unawaited(_closeForFailure(operation, const NativeFailure('expired')));
-      }
-    });
-  }
-
-  bool _expired(_UnifiedOperation operation) => switch (operation.deadline) {
-    final deadline? when _now() >= deadline => true,
-    _ => false,
-  };
-
-  QrLifetime _remainingLifetime(_UnifiedOperation operation) {
-    if (operation.lifetime is UntimedQrLifetime) {
-      return const UntimedQrLifetime();
-    }
-    final deadline = operation.deadline;
-    if (deadline == null) {
-      throw const NativeFailure('invalid_unified_scan_lifetime');
-    }
-    final remaining = deadline - _now();
-    if (remaining <= Duration.zero) {
-      throw const NativeFailure('expired');
-    }
-    return TimedQrLifetime(remaining);
   }
 
   Future<void> _closeForFailure(
@@ -1142,22 +1023,15 @@ final class UnifiedScanController extends ChangeNotifier {
       if (selected != null) {
         scheduleMicrotask(() => unawaited(_queueSelectedRead(selected)));
       }
-      if (_operation case final current? when _expired(current)) {
-        unawaited(_closeForFailure(current, const NativeFailure('expired')));
-        return;
-      }
+
       final deferred = _inactiveEvent;
-      final candidateLifetimeObserved = _inactiveCandidateObserved;
+
       _inactiveEvent = null;
-      _inactiveCandidateObserved = false;
+
       if (deferred != null) {
         final current = _operation;
         if (current != null) {
-          _processEvent(
-            deferred,
-            current,
-            candidateLifetimeObserved: candidateLifetimeObserved,
-          );
+          _processEvent(deferred, current);
         }
       } else {
         _notify();
@@ -1184,7 +1058,7 @@ final class UnifiedScanController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _applicationSettingsReturn = null;
-    _timeout?.cancel();
+
     unawaited(_events.cancel());
     unawaited(_selectedHints.cancel());
     unawaited(_privacy.cancel());

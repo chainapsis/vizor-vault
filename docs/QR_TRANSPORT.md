@@ -30,7 +30,7 @@ Flutter's [ScanHandoffOwner](../app/lib/features/scanning/state/scan_handoff_own
 assembles prepared request/address selections and sequences scan close effects.
 AppController retains admission, the same private-operation lease, lifecycle
 classification and route publication. UnifiedScanController retains native
-delivery, reconciliation and deadlines; the selected child retains cleanup
+delivery and reconciliation; the selected child retains cleanup
 and rendered-content confirmation. This Dart separation changes no native
 capture or hidden-frame acknowledgement boundary below.
 
@@ -58,7 +58,7 @@ capture or hidden-frame acknowledgement boundary below.
 - Privacy/capture, exit, cancellation, expiry, background, replacement and lost
   reply cleanup remove pixels and join pending image/video work before terminal
   hidden ACK or root release. Stale callbacks cannot affect a successor. The
-  finite camera-start budget never renews the QR lifetime.
+  finite camera-start budget cannot replace or revive the presentation owner.
 - Images, textures and raw fragments never enter Dart, storage, diagnostics or
   accessibility. Only the deliberately verified full-address result crosses
   into Dart for address presentation.
@@ -77,14 +77,15 @@ Retained responses, replay and dependent continuations preserve exact request,
 round and account bindings. Complete final-candidate classification selects the
 original replay or fresh replacement owner before ready/hidden publication.
 The temporary intake role never reaches review, response or protected action.
-No closed, expired or retired owner can be revived by redisplay, retry, privacy
+No closed or retired owner can be revived by redisplay, retry, privacy
 cover or frame activity. Cleanup and hidden-frame barriers settle before another
 private operation. Home offers no completion notice or response redisplay.
 
-Local replies encode `lifetime:{kind:"untimed"}` with C/JNI tag 2 and zero
-remaining time. Reassemblers use monotonic elapsed time from one epoch and
-reject regression in untimed mode. Transaction expiry and all fragment,
-attempt, allocation and action caps remain independent.
+Local replies carry the exact owner and binding descriptors without a QR
+lifetime tag or remaining-time field. Reassemblers use monotonic elapsed time
+from one epoch and reject clock regression without imposing a presentation
+deadline. Transaction expiry and all fragment, attempt, allocation and action
+caps remain independent.
 
 Protected read/authentication/signing actions keep a finite 120s cap. Setup,
 recovery/passphrase input and cleanup budgets follow the
@@ -113,7 +114,7 @@ independently. P2SH, Sprout and unknown receivers remain unsupported, bounded
 transparent misses are inconclusive, and whole-address ownership requires every
 present receiver category to be supported and owned. Peer identity is unproven.
 
-The captured lifetime spans scan, verification, derivation and presentation.
+The exact scan owner binds verification, derivation and presentation.
 Exact Rust cancellation/worker drain precedes result delivery. Revoke,
 rendered-hidden frame and matching native ACK precede another private action or
 Home inventory refresh. Stale cancellation or results preserve a successor.
@@ -133,7 +134,7 @@ caps, not measured device capacity; do not raise them from fixture success.
 | Ingest attempts, including duplicates | 2,048 | 512 |
 | Cumulative UR text | 2 MiB | 512 KiB |
 | Envelope / signer PCZT | 70 KiB / 64 KiB aggregate | 70 KiB / 64 KiB where applicable |
-| QR lifetime | Untimed | Untimed |
+| QR display retirement | Exact owner exit or revocation | Exact owner exit or revocation |
 
 Native scan results and one-member review are capped at 128 KiB; round review
 at 256 KiB. Reject oversized/non-ASCII input before Rust parsing. A bounded
@@ -246,7 +247,7 @@ See the [account schema](../crates/vault-protocol/PROTOCOL.md#vv-account).
 ## Native signed-response QR conversion
 
 Convert only the canonical response of the current completed round lease.
-Verify retained response hash, approved bindings and original lifetime, reserve
+Verify retained response hash, approved bindings and the current owner, reserve
 one conversion and recheck owner after generation. Dart cannot supply arbitrary
 response bytes; raw CBOR stays native. EC M, square binary modules and explicit
 white quiet zone are mandatory. Like the account QR, the UR is drawn in uppercase.
