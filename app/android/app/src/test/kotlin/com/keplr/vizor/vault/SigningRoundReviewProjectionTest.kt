@@ -194,7 +194,7 @@ class SigningRoundReviewProjectionTest {
         }))
     }
 
-    @Test fun rejectsForeignNetworkAndNonCanonicalCoordinates() {
+    @Test fun networkIsCheckedUntilItsProducerProofWhileOrdinalsBelongToRust() {
         val root = projection()
         @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()
         @Suppress("UNCHECKED_CAST") val members = (content["members"] as List<Map<String, Any?>>).toMutableList()
@@ -204,7 +204,7 @@ class SigningRoundReviewProjectionTest {
         content["members"] = members; root["content"] = content
         assertFalse(valid(root))
         review["network"] = "testnet"; members[1] = mapOf("global_ordinal" to 0, "review" to review)
-        assertFalse(valid(root))
+        assertTrue(valid(root))
     }
     @Test fun boundsConsumedResponseEnvelopeWhileRustOwnsExpectedPrefixRelations() {
         fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null)

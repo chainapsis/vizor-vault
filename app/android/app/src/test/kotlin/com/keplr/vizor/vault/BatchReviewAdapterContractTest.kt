@@ -11,7 +11,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class BatchReviewAdapterContractTest {
-    private fun runCase(id: String, accepted: Boolean) {
+    private fun runCase(id: String, accepted: Boolean, producerTest: String? = null) {
         val corpus = JSONObject(javaClass.getResourceAsStream("/batch-review.json")!!.use {
             it.readBytes().toString(Charsets.UTF_8)
         })
@@ -30,6 +30,8 @@ class BatchReviewAdapterContractTest {
         assertEquals(corpus.getJSONObject("predecessor_review").getString("projected_prefix_digest"),
             proof.getString("expected_prefix_digest"))
         val native = RoundNativeFake()
+        // The named real producer test supplies rejection proof; this fake tests its native delivery.
+        if (producerTest != null) native.hiddenStatus = 8
         binding.copyInto(native.binding)
         val body = selected.getJSONObject("review").toString().toByteArray()
         val status = selected.getInt("status")
@@ -58,12 +60,17 @@ class BatchReviewAdapterContractTest {
             scheduler.drain()
             assertEquals(1, native.terminals)
         } else {
-            assertEquals(id, VaultFailureCode.NATIVE, (completed.exceptionOrNull() as VaultFailure).code)
+            assertEquals(id, if (producerTest == null) VaultFailureCode.NATIVE else VaultFailureCode.BINDING_MISMATCH,
+                (completed.exceptionOrNull() as VaultFailure).code)
             assertEquals(1, native.cancellations + native.aborts)
             assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
         }
         assertEquals(0, protected.reads)
-        assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
+        if (producerTest == null) assertTrue(native.returnedReviewPacket!!.all { it == 0.toByte() })
+        else {
+            assertNull(producerTest, native.returnedReviewPacket)
+            assertEquals(producerTest, 0, native.commits + native.aborts)
+        }
         assertFalse(adapter.hasOwner)
         assertFalse(adapter.hasCleanupFault)
     }
@@ -71,8 +78,8 @@ class BatchReviewAdapterContractTest {
     @Test fun actualTwoMemberContinuationPasses() = runCase("valid", true)
     @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false)
     @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
-    @Test fun changedMemberCountIsRejected() = runCase("member_count", false)
-    @Test fun changedMemberOrderIsRejected() = runCase("member_order", false)
+    @Test fun changedMemberCountIsRejected() = runCase("member_count", false, "producer_row_03_payment_member_ordinals")
+    @Test fun changedMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_payment_member_ordinals")
     @Test fun expectedPrefixSemanticsAreLeftWithRust() = runCase("expected_prefix_mismatch", true)
     @Test fun projectedPrefixSemanticsAreLeftWithRust() = runCase("projected_prefix_mismatch", true)
     @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false)

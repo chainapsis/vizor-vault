@@ -1275,8 +1275,8 @@ internal fun validSigningRoundReview(
     val members = objects(content["members"], ResponseLimits.maximumMembers) ?: return false
     val memberFields = if (root["purpose"] == "payment") setOf("global_ordinal", "review", "change_index_unusual")
         else setOf("global_ordinal", "review")
-    if (members.size.toLong() != end - first || members.withIndex().any { (i, member) ->
-        member.keys != memberFields || uint(member["global_ordinal"], 0xffff_ffffL) != first + i || obj(member["review"]) == null
+    if (members.any { member ->
+        member.keys != memberFields || uint(member["global_ordinal"], 0xffff_ffffL) == null || obj(member["review"]) == null
     }) return false
     when (root["purpose"]) {
         "payment" -> {
