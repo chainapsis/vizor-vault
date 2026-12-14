@@ -19,7 +19,7 @@ import 'package:vizor_vault/features/wallet/state/account_display_name_controlle
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
-import 'support/sapling_payment_display_fixtures.dart';
+import 'support/independent_native_review_fixtures.dart';
 
 NativeSigningRoundReview decode(Map<String, dynamic> source) =>
     NativeSigningRoundReview.fromNative(
@@ -27,8 +27,103 @@ NativeSigningRoundReview decode(Map<String, dynamic> source) =>
       expectedBinding: source['review_binding'] as String,
     );
 
+NativeSigningRoundReview _currentSaplingTransparentReview({
+  required bool owned,
+}) {
+  final path = owned
+      ? 'payments/owned-transparent.json'
+      : 'payments/transparent.json';
+  final capture = independentNativeReview(path);
+  final review = NativeSigningRoundReview.fromNative(
+    capture.review,
+    expectedBinding: capture.binding,
+  );
+  expect(review.operationId, capture.ownerId);
+  expect(review.requestDigest, capture.review['request_digest']);
+  expect(review.reviewBinding, capture.binding);
+  expect(review.network.name, capture.network);
+  expect(review.network.name, 'testnet');
+  expect(review.memberCount, 1);
+  expect(review.members.single.ordinal, 0);
+  capture.verifyUnchanged();
+  addTearDown(() {
+    capture.verifyUnchanged();
+    independentNativeReview(path).verifyUnchanged();
+  });
+  return review;
+}
+
 void main() {
   setUpAll(loadCaptureFonts);
+  for (final (owned, filename, expected, bytes, request) in [
+    (
+      false,
+      'sapling-payment-transparent-native-review.json',
+      '76a13d34e2a9115c292479296ba6aa2ef829c4a94eb2425a65bfec26f2d94f83',
+      6428,
+      '011cbb7f8e256f28a863bfc9e9a50e8866dabf61ddd2fa7428ddfb565423cb90',
+    ),
+    (
+      true,
+      'sapling-payment-owned-transparent-native-review.json',
+      '570e84f778362e658b4c2db37fa825631c0081fe47beee60666f41c0ee47971c',
+      6437,
+      'c96cfe6cc1604924d9a89d53912a00e4d197ef7f2ee8e96952a60b5bb4fd8bf1',
+    ),
+  ]) {
+    test(
+      'historical Sapling transparent owned=$owned fixture keeps provenance and is refused',
+      () {
+        _currentSaplingTransparentReview(owned: owned);
+        final file = File('../fixtures/app/$filename');
+        final source = file.readAsStringSync();
+        final provenanceFile = File(
+          '../fixtures/app/sapling-payment-native-review.provenance.json',
+        );
+        final provenanceSource = provenanceFile.readAsStringSync();
+        final provenance = jsonDecode(provenanceSource) as Map<String, dynamic>;
+        final entry = (provenance['fixtures'] as List).cast<Map>().singleWhere(
+          (entry) => entry['name'] == filename,
+        );
+        String hashOf(File value) {
+          final result = Process.runSync('python3', [
+            '-c',
+            'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+            value.path,
+          ]);
+          expect(result.exitCode, 0);
+          return (result.stdout as String).trim();
+        }
+
+        expect(hashOf(file), expected);
+        expect(file.lengthSync(), bytes);
+        expect(
+          hashOf(provenanceFile),
+          '6ae984cbecc09f8362f6c6174e99a47351a68ab7be5d19847486ff37b369d273',
+        );
+        expect(provenance['syntheticOnly'], isTrue);
+        expect(provenance['source'], 'core-only e1e686ff');
+        expect(
+          provenance['producer'],
+          'vault-mobile sapling_payments_project_native_destination_and_debit',
+        );
+        expect(entry['reviewSha256'], expected);
+        expect(entry['requestSha256'], request);
+        final old = jsonDecode(source) as Map<String, dynamic>;
+        expect(old['schema_version'], 2);
+        expect(
+          () => NativeSigningRoundReview.fromNative(
+            old,
+            expectedBinding: old['review_binding'] as String,
+          ),
+          throwsFormatException,
+        );
+        expect(file.readAsStringSync(), source);
+        expect(provenanceFile.readAsStringSync(), provenanceSource);
+      },
+    );
+  }
+
   testWidgets(
     'review identity matches sibling values and Round details alignment',
     (tester) async {
@@ -234,9 +329,7 @@ void main() {
     testWidgets('public transparent recipient owned=$owned keeps its warning', (
       tester,
     ) async {
-      final round = decode(
-        publicSaplingPaymentReview(owned ? 'owned-transparent' : 'transparent'),
-      );
+      final round = _currentSaplingTransparentReview(owned: owned);
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
