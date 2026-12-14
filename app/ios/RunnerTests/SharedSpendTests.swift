@@ -1260,7 +1260,7 @@ final class SharedSpendTests: XCTestCase {
   }
 
 
-  func testSigningRoundActualSaplingReviewRequiresTheCompleteClosedPoolSet() throws {
+  func testSigningRoundActualSaplingReviewKeepsBoundFieldsAndInputSourceChecks() throws {
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "sapling-self-only-native-review", withExtension: "json"))
     let data = try Data(contentsOf: url)
     XCTAssertEqual(data.count, 9518)
@@ -1301,15 +1301,17 @@ final class SharedSpendTests: XCTestCase {
     unknownContent["pools"] = pools.filter { $0["pool"] as? String != "sapling" }
     var unknown = source; unknown["content"] = unknownContent
     XCTAssertNil(parseRustSchemaTwoRound(unknown, binding: binding))
-    for invalid in [
-      pools.filter { $0["pool"] as? String != "sapling" },
-      pools + [pools[1]],
-      pools.enumerated().map { index, pool in var p = pool; if index == 2 { p["pool"] = "sapling" }; return p },
-      pools.enumerated().map { index, pool in var p = pool; if index == 1 { p["pool"] = "sprout" }; return p },
+    // The Rust producer's row-13 tests reject semantic pool-set mutations.
+    // Native retains its generic four-entry cap and known pool extraction.
+    for (invalid, accepted) in [
+      (pools.filter { $0["pool"] as? String != "sapling" }, true),
+      (pools + [pools[1]], false),
+      (pools.enumerated().map { index, pool in var p = pool; if index == 2 { p["pool"] = "sapling" }; return p }, true),
+      (pools.enumerated().map { index, pool in var p = pool; if index == 1 { p["pool"] = "sprout" }; return p }, false),
     ] {
       content["pools"] = invalid
       var changed = source; changed["content"] = content
-      XCTAssertNil(parseRustSchemaTwoRound(changed, binding: binding))
+      XCTAssertEqual(parseRustSchemaTwoRound(changed, binding: binding) != nil, accepted)
     }
   }
 

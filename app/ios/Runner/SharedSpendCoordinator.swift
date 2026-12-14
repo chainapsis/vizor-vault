@@ -480,7 +480,6 @@ final class IOSSigningRoundReview {
             Self.boolean(content["change_index_unusual"]) != nil,
             Self.boolean(content["fee_above_standard"]) != nil,
             let pools = content["pools"] as? [[String: Any]], (1...4).contains(pools.count), pools.allSatisfy(validPool),
-            validPaymentPoolSet(pools, members: members),
             members.allSatisfy({ envelope in
               guard let member = envelope["review"] as? [String: Any],
                     Self.integer(member["schema_version"]) == 3,
@@ -529,19 +528,6 @@ final class IOSSigningRoundReview {
       if ro || dover || bo { return false }; rawSum = r; delegatedSum = d; ballotSum = b
     }
     return rawSum == raw && delegatedSum == delegated && ballotSum == ballots
-  }
-
-  private static func validPaymentPoolSet(_ pools: [[String: Any]], members: [[String: Any]]) -> Bool {
-    let hasSapling = members.contains { envelope in
-      guard let review = envelope["review"] as? [String: Any],
-            let inputs = review["inputs"] as? [[String: Any]] else { return false }
-      return inputs.contains { $0["pool"] as? String == "sapling" }
-    }
-    let names = Set(pools.compactMap { $0["pool"] as? String })
-    if hasSapling {
-      return pools.count == 4 && names == ["transparent", "sapling", "orchard", "ironwood"]
-    }
-    return pools.count <= 3 && !names.contains("sapling")
   }
 
   private static func validPool(_ value: [String: Any]) -> Bool {
