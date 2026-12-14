@@ -311,6 +311,16 @@ final class IOSSigningRoundReviewBuffer {
 /// Strict public review and the exact 32-byte approval binding returned by the
 /// canonical signing-round ABI.
 final class IOSSigningRoundReview {
+  // Purpose-specific response policy; the generated platform ceilings also
+  // cover unclassified metadata and must not replace these admission bounds.
+  private static func responseLimits(for purpose: String) -> (bytes: Int, frames: Int)? {
+    switch purpose {
+    case "payment", "voting_delegation": return (12_800, 32)
+    case "pq_transparent": return (24_000, 40)
+    default: return nil
+    }
+  }
+
   private static let fields: Set<String> = [
     "schema_version", "profile", "purpose", "operation_id", "request_digest", "network",
     "account_commitment", "member_count", "review_binding", "projected_response_geometry", "content",
@@ -336,13 +346,14 @@ final class IOSSigningRoundReview {
           Self.digest(review["review_binding"]),
           review["review_binding"] as? String == IOSSharedSpendBytes.hex(binding),
           let count = Self.uint(review["member_count"], maximum: IOSSigningRoundLimits.maximumMembers), count > 0,
+          let purpose = review["purpose"] as? String,
+          let responseLimits = Self.responseLimits(for: purpose),
           let geometry = review["projected_response_geometry"] as? [String: Any],
           Set(geometry.keys) == ["canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes"],
-          Self.uint(geometry["canonical_bytes"], maximum: IOSSigningRoundLimits.maximumEnvelopeBytes)
+          Self.uint(geometry["canonical_bytes"], maximum: responseLimits.bytes)
             .map({ $0 > 0 }) == true,
-          Self.integer(geometry["fragment_count"]).map({ $0 > 0 && $0 <= IOSSigningRoundLimits.maximumFrames }) == true,
+          Self.integer(geometry["fragment_count"]).map({ $0 > 0 && $0 <= responseLimits.frames }) == true,
           geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull,
-          let purpose = review["purpose"] as? String,
           let content = review["content"] as? [String: Any],
           Self.validContent(content, purpose: purpose, count: count,
             network: review["network"] as! String, account: review["account_commitment"] as! String)
@@ -615,6 +626,8 @@ final class IOSSigningRoundMetadata {
   }
 
   func matches(_ review: IOSSigningRoundReview) -> Bool {
+    // A validated review already applies its purpose-specific byte/frame caps.
+    // Unclassified metadata is publishable only with that exact projection.
     guard !isClosed, operationId == review.operationId, identity.requestDigest == review.requestDigest,
       identity.aggregateReviewHash == review.bindingHex,
       review.memberCount == identity.itemCount,

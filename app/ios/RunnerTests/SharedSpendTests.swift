@@ -753,8 +753,11 @@ final class SharedSpendTests: XCTestCase {
     ] { var value = exact; value[key] = bad; XCTAssertNil(parseRoundFrames(value), "\(key): \(bad)") }
     var eager = exact; eager["frames"] = [["size":21,"modules":String(repeating:"0",count:441)]]
     XCTAssertNil(parseRoundFrames(eager))
+    // This parser has no purpose. Structural acceptance alone cannot authorize
+    // publication; matches(_:) requires a family-bounded captured review.
     var maximum = exact; maximum["frameCount"] = 40; maximum["maxSide"] = 117; maximum["canonicalBytes"] = 70 * 1024
     XCTAssertNotNil(parseRoundFrames(maximum))
+    XCTAssertFalse(parseRoundFrames(maximum)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
     XCTAssertTrue(parseRoundFrames(exact)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
     var wrong = exact; wrong["aggregateReviewHash"] = String(repeating:"00",count:32)
     XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
@@ -801,14 +804,16 @@ final class SharedSpendTests: XCTestCase {
 
     var derivedAtLimit = fixture.review
     var geometry = derivedAtLimit["projected_response_geometry"] as! [String: Any]
-    geometry["fragment_count"] = 40
+    // Synthetic adapter cap control, not a new producer/encoder capture.
+    geometry["canonical_bytes"] = 12_800
+    geometry["fragment_count"] = 32
     derivedAtLimit["projected_response_geometry"] = geometry
     let reviewAtLimit = try! XCTUnwrap(
       parseRequestReview(derivedAtLimit, binding: fixture.binding)
     )
 
     var finalAtLimit = roundFrameEnvelope(
-      frameCount: 40, maxSide: 117, canonicalBytes: geometry["canonical_bytes"] as! Int
+      frameCount: 32, maxSide: 117, canonicalBytes: geometry["canonical_bytes"] as! Int
     )
     finalAtLimit["operationId"] = derivedAtLimit["operation_id"]
     finalAtLimit["aggregateReviewHash"] = derivedAtLimit["review_binding"]
@@ -817,12 +822,12 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertTrue(metadataAtLimit.matches(reviewAtLimit))
 
     var derivedOneOver = derivedAtLimit
-    geometry["fragment_count"] = 41
+    geometry["fragment_count"] = 33
     derivedOneOver["projected_response_geometry"] = geometry
     XCTAssertNil(parseRequestReview(derivedOneOver, binding: fixture.binding))
 
     var wrongProjection = finalAtLimit
-    wrongProjection["frameCount"] = 39
+    wrongProjection["frameCount"] = 31
     XCTAssertFalse(try! XCTUnwrap(parseRoundFrames(wrongProjection)).matches(reviewAtLimit))
     wrongProjection = finalAtLimit
     wrongProjection["canonicalBytes"] = (geometry["canonical_bytes"] as! Int) + 1
@@ -831,6 +836,86 @@ final class SharedSpendTests: XCTestCase {
     var wrongSide = finalAtLimit
     wrongSide["maxSide"] = 121
     XCTAssertNil(parseRoundFrames(wrongSide))
+  }
+
+  private func assertResponseFamilyBounds(
+    _ source: [String: Any], binding: [UInt8], bytes: Int, frames: Int,
+    file: StaticString = #filePath, line: UInt = #line
+  ) throws {
+    func projection(_ byteCount: Int, _ frameCount: Int) -> [String: Any] {
+      var value = source
+      value["projected_response_geometry"] = [
+        "canonical_bytes": byteCount, "fragment_count": frameCount,
+        "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
+      ]
+      return value
+    }
+    // These controls test adapter admission and exact metadata matching. The
+    // encoder owns 600-byte fragment derivation (22 at the ordinary byte cap).
+    for (byteCount, frameCount) in [(1, 1), (bytes, (bytes + 599) / 600), (bytes, frames)] {
+      let parsed = try XCTUnwrap(parseRequestReview(projection(byteCount, frameCount), binding: binding),
+        file: file, line: line)
+      var metadata = roundFrameEnvelope(frameCount: frameCount, maxSide: 117, canonicalBytes: byteCount)
+      metadata["operationId"] = source["operation_id"]
+      metadata["requestDigest"] = source["request_digest"]
+      metadata["aggregateReviewHash"] = source["review_binding"]
+      metadata["itemCount"] = source["member_count"]
+      XCTAssertTrue(try XCTUnwrap(parseRoundFrames(metadata), file: file, line: line).matches(parsed),
+        file: file, line: line)
+      for (key, mismatch) in [("canonicalBytes", byteCount + 1), ("frameCount", frameCount == 1 ? 2 : frameCount - 1)] {
+        var wrong = metadata; wrong[key] = mismatch
+        XCTAssertFalse(try XCTUnwrap(parseRoundFrames(wrong), file: file, line: line).matches(parsed),
+          key, file: file, line: line)
+      }
+    }
+    for (byteCount, frameCount) in [(0, 1), (1, 0), (bytes + 1, frames), (bytes, frames + 1),
+                                   (70 * 1024, 40)] {
+      XCTAssertNil(parseRequestReview(projection(byteCount, frameCount), binding: binding),
+        "bytes=\(byteCount), frames=\(frameCount)", file: file, line: line)
+    }
+    for key in ["max_qr_side", "qr_payload_bytes"] {
+      var value = projection(bytes, frames)
+      var geometry = value["projected_response_geometry"] as! [String: Any]
+      geometry.removeValue(forKey: key); value["projected_response_geometry"] = geometry
+      XCTAssertNil(parseRequestReview(value, binding: binding), key, file: file, line: line)
+      geometry[key] = 1; value["projected_response_geometry"] = geometry
+      XCTAssertNil(parseRequestReview(value, binding: binding), key, file: file, line: line)
+    }
+  }
+
+  func testPaymentResponseFamilyByteAndFrameBoundaries() throws {
+    let fixture = currentPaymentFixture()
+    try assertResponseFamilyBounds(fixture.review, binding: fixture.binding, bytes: 12_800, frames: 32)
+  }
+
+  func testVotingResponseFamilyByteAndFrameBoundaries() throws {
+    try assertResponseFamilyBounds(votingRoundProjection(),
+      binding: [UInt8](repeating: 0x12, count: 32), bytes: 12_800, frames: 32)
+  }
+
+  func testSyntheticPqResponseFamilyByteAndFrameBoundaries() throws {
+    // Explicitly synthetic common-DTO controls on the selected network. The
+    // immutable Testnet producer captures remain untouched; this is not PQ
+    // cryptographic acceptance or a Mainnet policy claim.
+    let digest = String(repeating: "12", count: 32)
+    let value: [String: Any] = [
+      "schema_version": 3, "profile": "signing_request", "purpose": "pq_transparent",
+      "operation_id": digest, "request_digest": digest, "review_binding": digest,
+      "network": IOSVaultNetwork.selected.label, "account_commitment": digest, "member_count": 1,
+      "projected_response_geometry": [
+        "canonical_bytes": 1, "fragment_count": 1,
+        "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
+      ],
+      "content": [
+        "network": IOSVaultNetwork.selected.label, "account_commitment": digest,
+        "expiry_height": 1, "input_kind": "transparent", "input_zat": 10_001,
+        "action": "move_in", "headline_zat": 1, "recipient_count": 1,
+        "fee_zat": 10_000, "fee_above_standard": false, "change_index_unusual": false,
+        "total_leaving_zat": 10_001, "kept_zat": 0, "outputs": [Any](),
+      ],
+    ]
+    try assertResponseFamilyBounds(value, binding: [UInt8](repeating: 0x12, count: 32),
+      bytes: 24_000, frames: 40)
   }
 
   func testSigningRoundIndexedCFrameChecksASCIIShapeAndDisposesOnce() {
@@ -1115,7 +1200,8 @@ final class SharedSpendTests: XCTestCase {
   func testSigningRoundReviewAcceptsVotingPerBundleFloorAndPublicIdentity() {
     var value = votingRoundProjection()
     var geometry = value["projected_response_geometry"] as! [String: Any]
-    geometry["canonical_bytes"] = 70 * 1024
+    geometry["canonical_bytes"] = 12_800
+    geometry["fragment_count"] = 22
     value["projected_response_geometry"] = geometry
     let parsed = parseVotingRound(value)
     XCTAssertEqual(parsed?.review["purpose"] as? String, "voting_delegation")
@@ -1232,7 +1318,7 @@ final class SharedSpendTests: XCTestCase {
 
     var oversizedCanonical = votingRoundProjection()
     var geometry = oversizedCanonical["projected_response_geometry"] as! [String: Any]
-    geometry["canonical_bytes"] = 70 * 1024 + 1
+    geometry["canonical_bytes"] = 12_800 + 1
     oversizedCanonical["projected_response_geometry"] = geometry
     XCTAssertNil(parseVotingRound(oversizedCanonical))
   }
