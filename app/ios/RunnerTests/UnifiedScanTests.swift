@@ -357,13 +357,7 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testTypedRequestRefusalAtFirstRoundFrameFailsBeforeSelectedCapture() throws {
-    for (status, failure): (UInt32, IOSVaultFailure) in [
-      (1, .invalidInput), (3, .bindingMismatch), (8, .signingFailed),
-      (11, .networkMismatch), (13, .resourceLimit), (19, .unsupportedAddress), (27, .externalSaplingRecipient), (28, .orchardInflow), (29, .saplingNewFunds), (30, .mixedPurpose),
-      (20, .consensusBranchExpiry), (31, .expiryOutOfRange), (21, .oneTimeAddressVerificationDisabled),
-      (22, .unsupportedRequest), (23, .unsupportedVersion),
-      (26, .roundContinuationUnavailable), (32, .pqTransparentSigningDisabled),
-    ] {
+    for status: UInt32 in [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundFailure(status)
       let started = try rig.coordinator.start(id: id, purpose: .any).get()
@@ -374,15 +368,15 @@ final class UnifiedScanTests: XCTestCase {
       var result: Result<[String: Any], IOSVaultFailure>?
       rig.coordinator.acknowledgeHidden(
         startedCommand(started, method: "adoptUnifiedScan")) { result = $0 }
-      XCTAssertEqual(result?.failure, failure)
+      XCTAssertEqual(result?.failure, .rustStatus(status))
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
       XCTAssertFalse(rig.coordinator.ownsSelectedCapture(handle: selected))
       retireNewAdmission(rig, response: started)
-      let expectedCode = failure.channelCode.replacingOccurrences(of: "vault_", with: "")
       XCTAssertTrue(rig.events.contains {
         $0["phase"] as? String == "error" &&
-          ($0["result"] as? [String: Any])?["code"] as? String == expectedCode
+          ($0["result"] as? [String: Any])?["nativeStatus"] as? UInt32 == status &&
+          ($0["result"] as? [String: Any])?["code"] == nil
       })
     }
   }
@@ -410,7 +404,7 @@ final class UnifiedScanTests: XCTestCase {
     rig.coordinator.acknowledgeHidden(
       startedCommand(started, method: "adoptUnifiedScan")
     ) { adoption = $0 }
-    XCTAssertEqual(adoption?.failure, .resourceLimit)
+    XCTAssertEqual(adoption?.failure, .rustStatus(13))
     XCTAssertEqual(rig.prepareRoundCalls, 0)
     XCTAssertEqual(rig.roundAdoptCalls, 0)
     XCTAssertEqual(rig.selectedCancels, 0)
@@ -421,8 +415,9 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(rig.neutralCancels, 1)
     XCTAssertEqual(rig.events.last?["phase"] as? String, "error")
     XCTAssertEqual(
-      (rig.events.last?["result"] as? [String: Any])?["code"] as? String,
-      "resource_limit")
+      (rig.events.last?["result"] as? [String: Any])?["nativeStatus"] as? UInt32,
+      13)
+    XCTAssertNil((rig.events.last?["result"] as? [String: Any])?["code"])
     let record = try XCTUnwrap(rig.captureRecord)
     XCTAssertTrue(record.captureClosedAppDrained)
     XCTAssertFalse(record.hiddenAndRootReleased)

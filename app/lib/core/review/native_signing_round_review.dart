@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../qr/response_limits.dart';
 import 'native_spend_review.dart';
 import 'spend_review.dart';
+import 'review_projection_failure.dart';
 
 const _maximumMoney = 2100000000000000;
 const _maximumRoundNameBytes = 384;
@@ -305,6 +306,8 @@ final class NativeSigningRoundReview {
         projectedResponseBytes: projectedBytes,
         projectedResponseFragments: projectedFragments,
       );
+    } on ReviewProjectionFailure {
+      rethrow;
     } catch (_) {
       throw const FormatException('Invalid native signing round review');
     }
@@ -603,7 +606,9 @@ _PaymentContent _payment(
   if (feeAboveStandard is! bool ||
       members.any((member) => member.review.review.feeAboveStandard) !=
           feeAboveStandard) {
-    throw const FormatException();
+    throw const ReviewProjectionFailure(
+      ReviewProjectionFailureReason.aggregateFeeFlag,
+    );
   }
   final changeIndexUnusual = content['change_index_unusual'];
   if (changeIndexUnusual is! bool ||

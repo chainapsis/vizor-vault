@@ -27,7 +27,17 @@ internal class VaultFailure(
     val cancelledByUser: Boolean = false,
     /** The failure keeps its code, but ends viewing as a custody fault on a fresh read does. */
     val invalidatesViewing: Boolean = false,
+    /** Rust u32 status, without a platform-owned display-name translation. */
+    val nativeStatus: Long? = null,
 ) : Exception(code.name)
+
+internal fun nativeStatusFailure(status: Int, invalidatesViewing: Boolean = false) =
+    VaultFailure(VaultFailureCode.NATIVE, invalidatesViewing = invalidatesViewing,
+        nativeStatus = status.toLong() and 0xffff_ffffL)
+
+internal fun VaultFailure.signingErrorResult(): Map<String, Any?> =
+    if (nativeStatus != null) mapOf("nativeStatus" to nativeStatus)
+    else mapOf("code" to code.name.lowercase(java.util.Locale.ROOT))
 
 internal enum class AndroidVaultProfile(val wireId: String, val tag: Byte, val keyLevel: Int) {
     STRONGBOX("android-strongbox", 1, 2),

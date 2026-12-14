@@ -1,3 +1,5 @@
+import '../../../core/native/generated/vault_native_status.dart';
+
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -18,7 +20,10 @@ import '../../../core/copy/controller_messages.dart';
 import 'request_phase.dart';
 import '../../../core/native/private_operation.dart';
 
-const _responseFailureCodes = {
+final _responseFailureCodes = {
+  ...VaultNativeStatus.values
+      .map((status) => status.refusalName)
+      .whereType<String>(),
   ...biometricPolicyChangeCodes,
   'unified_scan_unavailable',
   'invalid_selected_scan_state',
@@ -52,25 +57,7 @@ const _responseFailureCodes = {
   'custody_corrupt',
   'storage',
   'native',
-  'invalid_input',
-  'binding_mismatch',
-  'mixed_purpose',
-  'signing_failed',
-  'pq_transparent_not_owned',
   'camera_permission',
-  'network_mismatch',
-  'resource_limit',
-  'unsupported_request',
-  'unsupported_version',
-  'unsupported_address',
-  'external_sapling_recipient',
-  'orchard_inflow',
-  'sapling_new_funds',
-  'one_time_address_verification_disabled',
-  'pq_transparent_signing_disabled',
-  'consensus_branch_expiry',
-  'expiry_out_of_range',
-  'round_continuation_unavailable',
 };
 
 final class _SharedRequestOperation {
@@ -1719,6 +1706,11 @@ final class SharedRequestController extends ChangeNotifier {
     _notify();
   }
 
+  bool _matchesRequestRefusal(Object failure, VaultNativeStatus status) =>
+      failure is NativeFailure &&
+      (failure.nativeStatus == status ||
+          failure.nativeStatus == null && failure.code == status.refusalName);
+
   ControllerMessage _failureMessage(
     Object failure, {
     bool signing = false,
@@ -1740,41 +1732,115 @@ final class SharedRequestController extends ChangeNotifier {
     NativeFailure(code: 'camera_permission') => const ControllerMessage(
       ControllerMessageCode.cameraPermissionRequired,
     ),
-    NativeFailure(code: 'invalid_input') => invalidInputMessage,
-    NativeFailure(code: 'binding_mismatch') => bindingMismatchMessage,
-    NativeFailure(code: 'mixed_purpose') when !signing => mixedPurposeMessage,
-    NativeFailure(code: 'signing_failed') => signingFailedMessage,
-    NativeFailure(code: 'pq_transparent_not_owned') =>
+    NativeFailure()
+        when _matchesRequestRefusal(failure, VaultNativeStatus.invalidInput) =>
+      invalidInputMessage,
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.bindingMismatch,
+        ) =>
+      bindingMismatchMessage,
+    NativeFailure()
+        when _matchesRequestRefusal(failure, VaultNativeStatus.mixedPurpose) &&
+            (!signing) =>
+      mixedPurposeMessage,
+    NativeFailure()
+        when _matchesRequestRefusal(failure, VaultNativeStatus.signingFailed) =>
+      signingFailedMessage,
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.pqTransparentNotOwned,
+        ) =>
       quantumStorageNotOwnedMessage,
-    NativeFailure(code: 'network_mismatch')
-        when !signing &&
-            (phase == RequestPhase.scanning ||
-                phase == RequestPhase.verifying) =>
+    NativeFailure()
+        when _matchesRequestRefusal(
+              failure,
+              VaultNativeStatus.networkMismatch,
+            ) &&
+            (!signing &&
+                (phase == RequestPhase.scanning ||
+                    phase == RequestPhase.verifying)) =>
       requestNetworkMismatchMessage,
-    NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
-    NativeFailure(code: 'resource_limit') when !signing => resourceLimitMessage,
-    NativeFailure(code: 'unsupported_request') => const ControllerMessage(
-      ControllerMessageCode.unsupportedRequest,
-    ),
-    NativeFailure(code: 'unsupported_version') => const ControllerMessage(
-      ControllerMessageCode.unsupportedRequestVersion,
-    ),
-    NativeFailure(code: 'external_sapling_recipient') when !signing =>
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.networkMismatch,
+        ) =>
+      wrongNetworkMessage,
+    NativeFailure()
+        when _matchesRequestRefusal(failure, VaultNativeStatus.resourceLimit) &&
+            (!signing) =>
+      resourceLimitMessage,
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.unsupportedRequest,
+        ) =>
+      const ControllerMessage(ControllerMessageCode.unsupportedRequest),
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.unsupportedVersion,
+        ) =>
+      const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
+    NativeFailure()
+        when _matchesRequestRefusal(
+              failure,
+              VaultNativeStatus.externalSaplingRecipient,
+            ) &&
+            (!signing) =>
       externalSaplingRecipientMessage,
-    NativeFailure(code: 'orchard_inflow') when !signing => orchardInflowMessage,
-    NativeFailure(code: 'sapling_new_funds') when !signing =>
+    NativeFailure()
+        when _matchesRequestRefusal(failure, VaultNativeStatus.orchardInflow) &&
+            (!signing) =>
+      orchardInflowMessage,
+    NativeFailure()
+        when _matchesRequestRefusal(
+              failure,
+              VaultNativeStatus.saplingNewFunds,
+            ) &&
+            (!signing) =>
       saplingNewFundsMessage,
-    NativeFailure(code: 'unsupported_address') when !signing =>
+    NativeFailure()
+        when _matchesRequestRefusal(
+              failure,
+              VaultNativeStatus.unsupportedSapling,
+            ) &&
+            (!signing) =>
       unsupportedAddressMessage,
-    NativeFailure(code: 'one_time_address_verification_disabled') =>
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.oneTimeAddressVerificationDisabled,
+        ) =>
       oneTimeAddressVerificationDisabledMessage,
-    NativeFailure(code: 'pq_transparent_signing_disabled') =>
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.pqTransparentSigningDisabled,
+        ) =>
       pqTransparentSigningDisabledMessage,
-    NativeFailure(code: 'consensus_branch_expiry') when !signing =>
+    NativeFailure()
+        when _matchesRequestRefusal(
+              failure,
+              VaultNativeStatus.consensusBranchExpiry,
+            ) &&
+            (!signing) =>
       consensusBranchExpiryMessage,
-    NativeFailure(code: 'expiry_out_of_range') when !signing =>
+    NativeFailure()
+        when _matchesRequestRefusal(
+              failure,
+              VaultNativeStatus.expiryOutOfRange,
+            ) &&
+            (!signing) =>
       expiryOutOfRangeMessage,
-    NativeFailure(code: 'round_continuation_unavailable') =>
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.roundContinuationUnavailable,
+        ) =>
       const ControllerMessage(
         ControllerMessageCode.roundContinuationUnavailable,
       ),
