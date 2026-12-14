@@ -5,6 +5,13 @@
 //! The crate has no database, network, proving, finalization, or broadcast dependency.
 
 #[cfg(test)]
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[cfg(test)]
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+
+#[cfg(test)]
 #[path = "../../test-support/wire_binding_vectors.rs"]
 mod wire_binding_vectors;
 

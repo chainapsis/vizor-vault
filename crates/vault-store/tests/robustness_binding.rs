@@ -2,6 +2,8 @@
 //! Existing public signing-round corpus; no real wallet or native custody.
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 use proptest::prelude::*;
 use std::path::{Path, PathBuf};
 use vault_core::{

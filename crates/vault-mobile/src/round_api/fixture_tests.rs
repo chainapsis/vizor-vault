@@ -1,5 +1,4 @@
-#[path = "../../../test-support/current_account.rs"]
-mod current_account;
+use crate::current_account;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};

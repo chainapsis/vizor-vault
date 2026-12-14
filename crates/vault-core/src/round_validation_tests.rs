@@ -1,6 +1,5 @@
-#[path = "../../test-support/current_account.rs"]
-mod current_account;
 use super::*;
+use crate::current_account;
 use crate::governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key};
 use vault_protocol::{
     Message, RequestId, UrMessageType, logical_manifest::LogicalOperationId,

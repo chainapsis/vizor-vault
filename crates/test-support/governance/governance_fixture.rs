@@ -1,8 +1,7 @@
-#[path = "../current_account.rs"]
-mod current_account;
 use super::SigningAccountContext;
 use super::context_key;
 use super::support::context;
+use crate::current_account;
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
 use vault_protocol::{Message, UrMessageType};
