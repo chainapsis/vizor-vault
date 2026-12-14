@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -9,9 +11,11 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/testnet_badge.dart';
@@ -30,6 +34,7 @@ void main() {
   const native = MethodChannel('com.keplr.vizor.vault/native');
   late int network, epoch;
   late List<MethodCall> calls;
+  MemoryVaultService? displayVault;
   Future<Object?> Function(MethodCall)? reply;
   setUpAll(() async {
     await loadCaptureFonts();
@@ -40,6 +45,7 @@ void main() {
     epoch = signerNetworkState.epoch + 1;
     calls = [];
     reply = null;
+    displayVault = null;
     WalletSelectionController.observe('0100000000000000');
     mockCredentialMethods(binding.defaultBinaryMessenger, native, (call) async {
       calls.add(call);
@@ -48,6 +54,16 @@ void main() {
       }
       if (call.method == 'walletSelectionSession') {
         return {'version': 1, 'session': '0100000000000000'};
+      }
+      if (call.method == 'selectedWalletDisplayIdentity') {
+        final hidden =
+            displayVault!.sessions.current?.context.kind ==
+            WalletContextKind.passphrase;
+        return DisplayProjectionFixture(
+          shortId: 'ABCD EF01',
+          avatar: 2,
+          name: hidden ? 'Valiant Pioneer' : 'Daily spending',
+        ).wire;
       }
       if (call.method == 'networkSwitch') {
         if (reply != null) return reply!(call);
@@ -71,14 +87,15 @@ void main() {
     EditorStore? names,
   }) async {
     final signer = VaultController(CustodyObservationNative());
-    late final MemoryVaultService selectedVault;
+    final selectedVault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'ios-keychain-device-passcode',
+    );
+    displayVault = selectedVault;
     final app = AppController(
       signer,
       credentialOperations: const TerminalCredentialRunner(),
-      vaultService: selectedVault = MemoryVaultService(
-        state: VaultState.locked,
-        profile: 'ios-keychain-device-passcode',
-      ),
+      vaultService: selectedVault,
       // The platform publishes passphrase and vault replies on one session stream.
       passphraseService: PassphraseFake(sessions: selectedVault.sessions),
       accountDisplayNameStore:
@@ -157,11 +174,28 @@ void main() {
             original,
             reason: 'Settings row moved on frame $frame',
           );
-          expect(find.text('Daily spending'), findsOneWidget);
+          // The target network's saved name has not been confirmed yet.
+          expect(find.text('Daily spending'), findsNothing);
+          final pendingProfile = tester.widget<Semantics>(
+            vaultControl(VaultSemanticIds.settingsName),
+          );
+          expect(pendingProfile.properties.label, ShellCopy.loading);
+          expect(pendingProfile.properties.enabled, isFalse);
         }
         expect(app.accountNames.busy, isTrue);
         profile.complete(names.stored);
         await tester.pumpAndSettle();
+        expect(app.accountNames.busy, isFalse);
+        for (var frame = 0; frame < 24; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(
+            tester.getRect(row),
+            original,
+            reason:
+                'Settings row moved after name confirmation on frame $frame',
+          );
+          expect(find.text('Daily spending'), findsOneWidget);
+        }
         expect(tester.getRect(row), original);
         expect(state(tester).toggled, isFalse);
         expect(
@@ -228,6 +262,7 @@ void main() {
         await finish(tester, app.openPassphraseWallet());
         await mount(tester, app, platform);
         expect(app.hasPassphraseWallet, isTrue);
+        expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
         expect(state(tester).toggled, isTrue);
         expect(state(tester).enabled, isTrue);
         expect(state(tester).hint, isNull);
@@ -287,6 +322,8 @@ void main() {
       expect(find.byType(TestnetBadge), findsOneWidget);
       expect(tester.getRect(lock), before);
       await finish(tester, app.openPassphraseWallet());
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       expect(find.byType(TestnetBadge), findsOneWidget);
       expect(find.text('Hidden vault'), findsNothing);
       expect(tester.getRect(lock), before);

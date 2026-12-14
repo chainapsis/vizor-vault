@@ -617,7 +617,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 enterPublicTestWalletPasscode(activity, setPasscode = false)
                 await { account != null }
                 val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
-                check(account!!.contentEquals(expected))
+                AccountExportEvidence.verify(account!!, expected, checkNotNull(activity.pairingContextName))
                 mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
                 await { !activity.nativeVault.isBusy }
                 check(account!!.all { it == 0.toByte() })
@@ -1836,7 +1836,7 @@ class RecoveryInstrumentation : Instrumentation() {
         activity: E2EMainActivity,
         case: String = "base-ordinary-ironwood",
         equivalentCase: String? = "base-owned-transparent-two-round",
-    ): String {
+    ): JSONObject {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
@@ -1880,13 +1880,17 @@ class RecoveryInstrumentation : Instrumentation() {
             check(expectedAccount.contentEquals(equivalent))
         }
         val exported = activity.pairingContextExport ?: error("Missing signing-round pairing context")
-        check(exported.contentEquals(expectedAccount))
-        val exportedSha256 = sha256(exported)
+        AccountExportEvidence.verify(exported, expectedAccount, checkNotNull(activity.pairingContextName))
+        val evidence = JSONObject()
+            .put("exportSha256", sha256(exported))
+            .put("identitySha256", sha256(expectedAccount))
+            .put("name", checkNotNull(activity.pairingContextName))
+            .put("exportBase64", android.util.Base64.encodeToString(exported, android.util.Base64.NO_WRAP))
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
         exported.fill(0)
         activity.pairingContextExport = null
-        return exportedSha256
+        return evidence
     }
 
     private fun currentSharedSigningAction(): String {
@@ -2976,7 +2980,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 )))
                 .put("network", "testnet")
                 .put("profile", signingRoundProfile ?: "all")
-                .put("pairingSha256", pairingSha256)
+                .put("pairingSha256", pairingSha256.getString("exportSha256"))
+                .put("pairing", pairingSha256)
                 .put("hiddenOpen", hiddenOpenEvidence ?: JSONObject.NULL)
                 .put("hiddenPairing", hiddenPairingEvidence ?: JSONObject.NULL)
                 .put("hiddenBackground", hiddenBackgroundEvidence ?: JSONObject.NULL)
@@ -3614,7 +3619,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     "vault custody", "authentication", "decoded camera frames",
                 )))
                 .put("network", "testnet")
-                .put("pairingSha256", pairingSha256)
+                .put("pairingSha256", pairingSha256.getString("exportSha256"))
                 .put("reviewBackgroundOwnerAbsent", true)
                 .put("reviewBackgroundProtectedReads", 1)
                 .put("reviewBackgroundAuthenticationEvents", 0)
@@ -5221,7 +5226,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(account.getString("sha256") == sha256(expected))
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated pairing context")
-        check(exported.contentEquals(expected))
+        AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
         exported.fill(0)
@@ -5289,7 +5294,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(sourceAccount.getString("sha256") == sha256(expected))
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated corpus pairing context")
-        check(exported.contentEquals(expected))
+        AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
+        val actualExportSha256 = sha256(exported)
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
         exported.fill(0)
@@ -5298,7 +5304,8 @@ class RecoveryInstrumentation : Instrumentation() {
         return JSONObject()
             .put("producerCommit", generatedManifest.getJSONObject("source").getString("producer_commit"))
             .put("corpusIndexSha256", generatedManifest.getJSONObject("source").getString("corpus_index_sha256"))
-            .put("pairingSha256", sha256(expected))
+            .put("pairingSha256", actualExportSha256)
+            .put("pairingIdentitySha256", sha256(expected))
             .put("requestSha256", sha256(request))
             .put(
                 "expectedReviewSha256",
@@ -5365,7 +5372,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(requestFrames.getJSONArray("frames").length() == expectedFrames)
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated Immediate pairing context")
-        check(exported.contentEquals(expected))
+        AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))
+        val actualExportSha256 = sha256(exported)
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
         exported.fill(0)
@@ -5374,7 +5382,8 @@ class RecoveryInstrumentation : Instrumentation() {
         return JSONObject()
             .put("producerCommit", generatedManifest.getJSONObject("source").getString("producer_commit"))
             .put("corpusIndexSha256", generatedManifest.getJSONObject("source").getString("corpus_index_sha256"))
-            .put("pairingSha256", sha256(expected))
+            .put("pairingSha256", actualExportSha256)
+            .put("pairingIdentitySha256", sha256(expected))
             .put("requestSha256", sha256(request))
             .put(
                 "expectedReviewSha256",
@@ -9248,7 +9257,7 @@ class RecoveryInstrumentation : Instrumentation() {
             when (id) {
                 R.id.vault_native_recovery_primary -> words.continueBackup()
                 R.id.vault_native_phrase_done -> words.hide()
-                R.id.vault_native_recovery_close, R.id.vault_native_phrase_close -> words.back()
+                R.id.vault_native_recovery_close -> words.back()
                 else -> error("A native control cannot drive the Flutter word display")
             }
             return

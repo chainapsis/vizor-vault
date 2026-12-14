@@ -1,4 +1,5 @@
 import 'wallet_context_fixture.dart';
+import 'account_display_native_fake.dart';
 import 'credential_terminal_fixture.dart';
 
 import 'dart:async';
@@ -88,6 +89,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   Future<SharedSpendResponse> Function(String id, bool signingRound)?
   onRedisplay;
   Future<void> Function(String id)? onTerminate;
+  int displayLookupCalls = 0;
+  Future<Object?> Function()? onDisplayLookup;
 
   @override
   Stream<SharedSpendEvent> get events => _events.stream;
@@ -276,6 +279,12 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   }
 
   Future<Object?> _handleChannelCall(MethodCall call) async {
+    if (call.method == 'selectedWalletDisplayIdentity') {
+      displayLookupCalls++;
+      if (onDisplayLookup != null) return await onDisplayLookup!();
+    }
+    final display = accountDisplayNativeReply(call);
+    if (display != null) return display;
     channelCalls.add(call);
     final arguments = Map<String, dynamic>.from(call.arguments as Map);
     final id = arguments['id'] as String;

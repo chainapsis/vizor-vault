@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -19,6 +20,7 @@ import 'support/request_fakes.dart';
 import 'account_service_test.dart' show fixture;
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/account_display_native_fake.dart';
 
 typedef _ProductRig = ({
   AppController app,
@@ -216,9 +218,31 @@ Map<String, String> _controlPlacements(
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-  setUp(
-    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
-  );
+  setUp(() {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.keplr.vizor.vault/native'),
+      (call) async {
+        final display = accountDisplayNativeReply(call);
+        if (display != null) return display;
+        if (call.method == 'beginQrPresentation' ||
+            call.method == 'endQrPresentation') {
+          final fields = call.arguments as Map;
+          expect(fields['version'], 1);
+          expect(
+            fields['id'],
+            isA<String>().having((id) => id.isNotEmpty, 'nonempty id', isTrue),
+          );
+          return {
+            'version': 1,
+            'id': fields['id'],
+            'status': call.method == 'beginQrPresentation' ? 'active' : 'ended',
+          };
+        }
+        throw MissingPluginException(call.method);
+      },
+    );
+  });
 
   const productScenarios = {
     'protection': ['Check again'],
@@ -229,7 +253,7 @@ void main() {
     'account-reveal': ['Done'],
     'receive-verified': ['Done'],
     'security': ['Auto-lock'],
-    'settings': ['Name and picture'],
+    'settings': ['ABCD EF01'],
     'storage-fault': ['Review recovery steps'],
     'removal': ['Slide to remove'],
   };

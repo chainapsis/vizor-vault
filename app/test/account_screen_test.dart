@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:vizor_vault/core/copy/vault_copy.dart';
@@ -62,6 +64,8 @@ void main() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('com.keplr.vizor.vault/native'),
       (call) async {
+        final display = accountDisplayNativeReply(call);
+        if (display != null) return display;
         final arguments = Map<String, dynamic>.from(call.arguments as Map);
         return switch (call.method) {
           'beginQrPresentation' => {

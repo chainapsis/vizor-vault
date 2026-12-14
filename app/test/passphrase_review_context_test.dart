@@ -40,7 +40,7 @@ void main() {
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(16),
                       child: VaultIdentityScope(
-                        name: hidden ? 'Vault 1' : (alias).customLabel!,
+                        name: hidden ? 'Calm Owl' : (alias).customLabel!,
                         shortId: null,
                         child: SigningIntentReview(
                           amountZat: voting
@@ -66,7 +66,7 @@ void main() {
             );
             expect(
               from.textSpan!.toPlainText(),
-              hidden ? 'From Vault 1' : 'From Hidden vault',
+              hidden ? 'From Calm Owl' : 'From Hidden vault',
             );
             expect(find.text('Hidden vault'), findsNothing);
             if (hidden) {

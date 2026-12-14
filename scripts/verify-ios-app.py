@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import shutil
 import subprocess
@@ -53,7 +54,8 @@ def source_identity():
     files += [ROOT / name for name in ("app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
               "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/Runner.xcodeproj/xcshareddata/xcschemes/RunnerAppE2E.xcscheme",
               "scripts/verify-ios-app.py", "scripts/prepare-ios-app-e2e.py", "scripts/verify-android-recovery.py",
-              "scripts/verify-ios-native-vault.py", "scripts/decode-qr-raster.swift", "scripts/receive-address-qr.swift")]
+              "scripts/verify-ios-native-vault.py", "scripts/decode-qr-raster.swift", "scripts/receive-address-qr.swift",
+              "scripts/verify-ios-public-word-grid.swift")]
     return {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(set(files))}
 
 
@@ -84,84 +86,153 @@ def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
         raise RuntimeError("The required app UI test was not the passing test")
 
 
-def verify_native_evidence(evidence):
-    if set(evidence) != {"schema", "captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "nativeCreations", "protectedReads", "corruptFixtureReads", "postFaultCustody", "cameraAuthorization", "retirementReceipts", "retirementEmptyObservations"} or evidence["schema"] != "vault.ios-app-review.v1":
-        raise RuntimeError("Invalid iOS app evidence schema")
-    list_keys = ("captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops",
-                 "sharedSpendRenderEvents", "authenticationEvents", "retirementReceipts",
-                 "retirementEmptyObservations")
-    if any(not isinstance(evidence[key], list) for key in list_keys):
-        raise RuntimeError("Invalid iOS app evidence list schema")
-    if evidence["captures"] or evidence["sharedSpendEvents"] or evidence["sharedSpendCameraStops"] or evidence["sharedSpendRenderEvents"]:
-        raise RuntimeError("Basic iOS app evidence unexpectedly includes a signing operation")
-    verify_authentication_events(evidence["authenticationEvents"])
-    for key, value in {"nativeCreations": 2, "protectedReads": 8, "corruptFixtureReads": 1, "cameraAuthorization": 3}.items():
-        if type(evidence[key]) is not int or evidence[key] != value:
-            raise RuntimeError("Expected native creation, fresh protected reads and authorized camera")
-    verify_post_fault_custody(evidence["postFaultCustody"])
-    verify_retirement_receipts(evidence["retirementReceipts"], evidence["retirementEmptyObservations"])
+# Shared-budget reset/refund policy: docs/SECURITY.md:542-551. Initial setup's
+# unmatched duplicate probe uses the reset at the first successful network PIN.
+# Later correct PINs refund their own reservation within that same hour.
+BASIC_CHECKPOINTS = [
+    ("coldPending", 0, 0), ("coldHome", 3, 0), ("accountHidden", 1, 0), ("addresses", 0, 0),
+    ("phraseCancelled", 0, 0), ("phraseWrong", 1, 1), ("phraseDone", 2, 1), ("phraseClosed", 2, 1),
+    ("phraseInterrupted", 2, 1), ("keep", 0, 1), ("removeBack", 0, 1), ("removeBackRetry", 0, 1),
+    # Zero-slot observations also validate the unclaimed root. Removal adds
+    # cover settlement to deletion. Empty entry observes inventory, attach,
+    # readiness and release. Restore adds preflight, preparation and submission
+    # to authorization, commit and the two network reads.
+    ("removed", 2, 1), ("emptyPending", 4, 1), ("restored", 7, 2),
+    ("faultInjected", 0, 2), ("faultPending", 0, 2), ("fault", 1, 2), ("guide", 0, 2),
+    ("guideBackground", 0, 2), ("faultBack", 0, 2), ("faultBackground", 0, 2),
+    ("coldFaultPending", 0, 2), ("coldFault", 1, 2),
+]
+
+
+def verify_basic_recovery_gate(gate):
+    if not isinstance(gate, dict) or set(gate) != {"schema", "checkpoints", "addresses", "authenticationEvents", "processes"} or \
+            gate["schema"] != "vault.ios-basic-recovery-gate.v1" or gate["authenticationEvents"] != []:
+        raise RuntimeError("Invalid current-store BasicRecovery evidence or legacy authentication ledger")
+    processes = gate["processes"]
+    endings = ("initialRestore", "removed", "faultBackground", "coldFault")
+    if not isinstance(processes, list) or len(processes) != len(endings):
+        raise RuntimeError("Missing BasicRecovery process evidence")
+    for record, step in zip(processes, endings):
+        counts = {"captures": 0, "sharedSpendEvents": 0, "sharedSpendCameraStops": 0,
+                  "sharedSpendRenderEvents": 0, "authenticationEvents": 0,
+                  "nativeAdditions": int(step == "initialRestore")}
+        if not isinstance(record, dict) or set(record) != set(counts) | {"step", "signedResponse"} or \
+                record["step"] != step or record["signedResponse"] is not False or \
+                any(type(record[k]) is not int or record[k] != v for k, v in counts.items()):
+            raise RuntimeError(f"Unexpected signing, authentication or creation evidence at {step}")
+    checkpoints = gate["checkpoints"]
+    keys = {"step", "protectedReads", "readDelta", "attemptFailures", "rootSha256",
+            "documentSha256", "documentBytes", "documentInode", "nativeIdle",
+            "phraseDisclosures", "faultCoverObservations", "faultOffset"}
+    if not isinstance(checkpoints, list) or len(checkpoints) != len(BASIC_CHECKPOINTS):
+        raise RuntimeError("Missing exact current-store checkpoints")
+    by_step = {}
+    root = None
+    fault_document = None
+    fault_inode = None
+    reads = 0
+    disclosures = 0
+    for record, (step, delta, failures) in zip(checkpoints, BASIC_CHECKPOINTS):
+        if not isinstance(record, dict) or set(record) != keys or record["step"] != step:
+            raise RuntimeError("Reordered or substituted current-store checkpoint")
+        by_step[step] = record
+        if step in ("coldPending", "emptyPending", "coldFaultPending"):
+            reads = 0
+            disclosures = 0
+        reads += delta
+        if step in ("phraseDone", "phraseClosed", "phraseInterrupted"):
+            disclosures += 1
+        covers = 1 if step in ("guideBackground", "faultBack") else 2 if step == "faultBackground" else 0
+        expected = {"protectedReads": reads, "readDelta": delta,
+                    "attemptFailures": failures,
+                    "documentBytes": 1652, "phraseDisclosures": disclosures,
+                    "faultCoverObservations": covers}
+        if any(type(record[key]) is not int or record[key] != value for key, value in expected.items()):
+            raise RuntimeError(f"Unexpected exact read, attempt, disclosure or cover count at {step}")
+        if type(record["documentInode"]) is not int or record["documentInode"] == 0:
+            raise RuntimeError("Missing actual document inode")
+        for key in ("rootSha256", "documentSha256"):
+            if not isinstance(record[key], str) or re.fullmatch(r"[0-9a-f]{64}", record[key]) is None:
+                raise RuntimeError("Missing bounded synthetic custody digest")
+        root = root or record["rootSha256"]
+        if record["rootSha256"] != root:
+            raise RuntimeError("Root64 was removed, replaced or corrupted")
+        idle = step not in ("coldPending", "phraseWrong", "faultPending", "coldFaultPending")
+        if record["nativeIdle"] is not idle:
+            raise RuntimeError("Unexpected native owner observation")
+        if step == "faultInjected":
+            fault_document = record["documentSha256"]
+            fault_inode = record["documentInode"]
+            if fault_document == by_step["restored"]["documentSha256"]:
+                raise RuntimeError("Document fault did not change the actual document")
+        if fault_document is not None:
+            if record["documentSha256"] != fault_document or record["documentInode"] != fault_inode or \
+                    type(record["faultOffset"]) is not int or record["faultOffset"] != 12:
+                raise RuntimeError("Fault document was repaired, removed, replaced or changed")
+            if step not in ("faultPending", "coldFaultPending") and record["nativeIdle"] is not True:
+                raise RuntimeError("A postfault native owner did not settle")
+        elif record["faultOffset"] is not None:
+            raise RuntimeError("Unexpected fault before healthy retirement and restore")
+    for first, last in [("coldPending", "coldHome"), ("coldHome", "accountHidden"),
+                        ("accountHidden", "addresses"), ("addresses", "phraseCancelled"),
+                        ("phraseCancelled", "phraseWrong"), ("phraseWrong", "phraseDone"),
+                        ("phraseDone", "phraseClosed"), ("phraseClosed", "phraseInterrupted"),
+                        ("phraseInterrupted", "keep"), ("keep", "removeBack"),
+                        ("removeBack", "removeBackRetry"), ("removed", "emptyPending")]:
+        if by_step[first]["documentSha256"] != by_step[last]["documentSha256"] or \
+                by_step[first]["documentInode"] != by_step[last]["documentInode"]:
+            raise RuntimeError("Read, denial, cancellation or cold restart changed the wallet document")
+    if by_step["removeBackRetry"]["documentSha256"] == by_step["removed"]["documentSha256"] or \
+            by_step["emptyPending"]["documentSha256"] == by_step["restored"]["documentSha256"]:
+        raise RuntimeError("Healthy retirement or fresh restore did not change the actual document")
     checkers = runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))
-    checkers["verify_native_address_captures"](evidence["addressCaptures"])
+    checkers["verify_native_address_captures"](gate["addresses"])
 
 
-def verify_authentication_events(events):
-    expected_sources = [
-        "allow",  # cold reopen of the restored synthetic record
-        "deny", "allow",
-        "deny", "allow", "allow", "allow", "corruptFixture",
-    ]
-    if not isinstance(events, list) or len(events) != len(expected_sources) * 2:
-        raise RuntimeError("Missing exact basic-flow authentication ownership evidence")
-    for index, source in enumerate(expected_sources, start=1):
-        if events[(index - 1) * 2] != {"sequence": index, "event": "presented"} or \
-                events[(index - 1) * 2 + 1] != {"sequence": index, "event": "resolved", "source": source}:
-            raise RuntimeError("Basic-flow authentication evidence is reordered or substituted")
+def verify_native_evidence(evidence, gate):
+    keys = {"schema", "captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops",
+            "sharedSpendRenderEvents", "authenticationEvents", "nativeCreations", "protectedReads",
+            "corruptFixtureReads", "postFaultCustody", "cameraAuthorization", "retirementReceipts",
+            "retirementEmptyObservations"}
+    if not isinstance(evidence, dict) or set(evidence) != keys or evidence["schema"] != "vault.ios-app-review.v1":
+        raise RuntimeError("Invalid iOS app evidence schema")
+    for key in ("captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops",
+                "sharedSpendRenderEvents", "authenticationEvents", "retirementReceipts",
+                "retirementEmptyObservations"):
+        if evidence[key] != []:
+            raise RuntimeError("Unexpected legacy/signing evidence in the final cold-fault process")
+    for key, value in {"nativeCreations": 1, "protectedReads": 1, "corruptFixtureReads": 0,
+                       "cameraAuthorization": 3}.items():
+        if type(evidence[key]) is not int or evidence[key] != value:
+            raise RuntimeError("Unexpected final-process custody/camera observation")
+    if evidence["postFaultCustody"] != {}:
+        raise RuntimeError("Legacy corrupt-Root fixture must remain unused")
+    verify_basic_recovery_gate(gate)
 
 
-def verify_post_fault_custody(receipt):
-    if not isinstance(receipt, dict) or set(receipt) != {"inspections", "inventory", "expectationPresent", "recordIsCorruptFixture"}:
-        raise RuntimeError("Invalid post-guidance custody inspection")
-    if type(receipt["inspections"]) is not int or receipt["inspections"] != 2 or receipt["inventory"] != "locked":
-        raise RuntimeError("Expected fresh custody observations after guidance and Back")
-    if receipt["expectationPresent"] is not True or receipt["recordIsCorruptFixture"] is not True:
-        raise RuntimeError("Fault guidance removed or replaced synthetic custody")
+def verify_custody_fault_cases(cases):
+    expected = {"schema": "vault.ios-custody-fault-ui.v2", "syntheticOnly": True,
+                "fault": "corrupt", "custodyRetained": True,
+                "expectedNativeCode": "vault_custody_corrupt", "classificationSource": "flutterCorruptSurface",
+                "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide",
+                          "exposureGuide", "background", "back", "coldRelaunch"]}
+    if not isinstance(cases, dict) or cases != expected or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
+        raise RuntimeError("Missing actual Flutter custody-corrupt surface and cold-relaunch assertions")
 
 
 def verify_phrase_cases(cases):
     if not isinstance(cases, dict) or set(cases) != {"syntheticOnly", "cases", "wordCounts"} or cases["syntheticOnly"] is not True:
         raise RuntimeError("Invalid native phrase UI evidence")
-    if cases["cases"] != ["denied", "allWords", "hide", "background"]:
+    if cases["cases"] != ["credentialBack", "wrongPIN", "allWords", "hide", "background"]:
         raise RuntimeError("Missing native phrase UI cases")
     if cases["wordCounts"] != [24] or any(type(count) is not int for count in cases["wordCounts"]):
-        raise RuntimeError("The phrase grid must contain exactly 24 native words")
-
-
-def verify_retirement_receipts(receipts, observations):
-    keys = {"status", "protectedReadsBefore", "protectedReadsAfter", "removalsBefore", "removalsAfter", "creations", "preconfirmBytesUnchanged", "custodyAbsent", "expectationAbsent"}
-    if not isinstance(receipts, list) or len(receipts) != 4:
-        raise RuntimeError("Missing exact native retirement receipts")
-    for i, receipt in enumerate(receipts):
-        removed = i >= 2
-        expected = {"protectedReadsBefore": [7, 7, 8, 8][i], "protectedReadsAfter": [7, 7, 8, 8][i],
-                    "removalsBefore": [0, 0, 0, 1][i], "removalsAfter": [0, 0, 1, 2][i], "creations": [1, 1, 1, 2][i]}
-        if not isinstance(receipt, dict) or set(receipt) != keys or receipt["status"] != ("removed" if removed else "cancelled") or \
-                receipt["preconfirmBytesUnchanged"] is not (not removed) or receipt["custodyAbsent"] is not removed or receipt["expectationAbsent"] is not removed or \
-                any(type(receipt[k]) is not int or receipt[k] != v for k, v in expected.items()):
-            raise RuntimeError("Retirement changed custody before confirmation or read protected data")
-    if not isinstance(observations, list) or len(observations) != 2:
-        raise RuntimeError("Missing fresh empty inventories after exact removal")
-    for i, observation in enumerate(observations, start=1):
-        expected = {"removals": i, "protectedReads": 8, "creations": i}
-        if not isinstance(observation, dict) or set(observation) != {*expected, "expectationAbsent", "custodyAbsent"} or \
-                any(type(observation[k]) is not int or observation[k] != v for k, v in expected.items()) or \
-                observation["expectationAbsent"] is not True or observation["custodyAbsent"] is not True:
-            raise RuntimeError("Empty observation does not match the current removed custody")
+        raise RuntimeError("The phrase grid must contain exactly 24 positions without word-bearing accessibility values")
 
 
 def verify_retirement_cases(value):
     if not isinstance(value, dict) or set(value) != {"schema", "syntheticOnly", "cases"} or \
-            value["schema"] != "vault.ios-retirement-app.v1" or value["syntheticOnly"] is not True or \
-            value["cases"] != ["flutterConsent", "keepBeforeApproval", "credentialBack", "credentialBackRetry", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "noProtectedReadDuringRemoval"]:
+            value["schema"] != "vault.ios-retirement-app.v2" or value["syntheticOnly"] is not True or \
+            value["cases"] != ["flutterConsent", "keepBeforeApproval", "credentialBack", "credentialBackRetry", "healthyVault", "freshEmptyAfterRemoval", "freshRestore", "corruptDocumentPreserved"]:
         raise RuntimeError("Missing live Flutter-consent/native-credential retirement UI evidence")
 
 
@@ -236,7 +307,12 @@ def main():
     if not 1 <= evidence_file.stat().st_size <= 256 * 1024:
         raise RuntimeError("Missing or oversized native app evidence")
     evidence = json.loads(evidence_file.read_text())
-    verify_native_evidence(evidence)
+    gate_file = data_path / "Documents/vault-basic-recovery-gate.json"
+    if not 1 <= gate_file.stat().st_size <= 64 * 1024:
+        raise RuntimeError("Missing or oversized current-store BasicRecovery gate")
+    gate = json.loads(gate_file.read_text())
+    verify_native_evidence(evidence, gate)
+    shutil.copyfile(gate_file, current / "basic-recovery-gate.json")
     shutil.copyfile(evidence_file, current / "native-evidence.json")
     addresses = after / "vault-app-e2e/receive-qr-decoded.json"
     runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_address_qr_input"](json.loads(addresses.read_text()))
@@ -245,21 +321,33 @@ def main():
     if signed_response.exists():
         raise RuntimeError("Basic iOS app lane unexpectedly produced a signing response")
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
-    account_qr = current / "account-context-qr"
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", account_qr], timeout=180)
-    account_frames = json.loads((account_qr / "frames.json").read_text())["frames"]
-    account_cbor = account_qr / "account-export.cbor"
-    if not isinstance(account_frames, list) or len(account_frames) != 1 or \
-            not 1 <= account_cbor.stat().st_size <= 2048:
-        raise RuntimeError("Protected account-context fixture exceeds its source bounds")
-    for index in range(1, len(account_frames) + 1):
-        capture = export_attachment(result, REQUIRED_TEST, f"*app-account-{index}*", 16 * 1024 * 1024)
+    pairing_qr = current / "pairing-context-qr"
+    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", pairing_qr], timeout=180)
+    pairing_frames = json.loads((pairing_qr / "frames.json").read_text())["frames"]
+    pairing_cbor = pairing_qr / "account-export.cbor"
+    if not isinstance(pairing_frames, list) or not 1 <= len(pairing_frames) <= 6 or \
+            not 1 <= pairing_cbor.stat().st_size <= 2048:
+        raise RuntimeError("Strict account-context fixture exceeds its source bounds")
+    captures = json.loads(export_attachment(result, REQUIRED_TEST, "*app-account-capture_*.json", 4096))
+    if set(captures) != {"schema", "frameCount", "sampleCount"} or \
+            captures["schema"] != "vault.ios-account-qr-captures.v1" or \
+            type(captures["frameCount"]) is not int or captures["frameCount"] != len(pairing_frames) or \
+            type(captures["sampleCount"]) is not int or not 1 <= captures["sampleCount"] <= 80 or \
+            (len(pairing_frames) == 1 and captures["sampleCount"] != 1) or \
+            (len(pairing_frames) > 1 and captures["sampleCount"] < 2):
+        raise RuntimeError("Invalid account QR capture receipt")
+    total_capture_bytes = 0
+    for index in range(1, captures["sampleCount"] + 1):
+        capture = export_attachment(result, REQUIRED_TEST, f"*app-account-sample-{index}_*.png", 16 * 1024 * 1024)
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Account pairing QR app capture is not PNG")
-        (account_qr / f"frame-{index - 1:03}.png").write_bytes(capture)
-    run(["swift", ROOT / "scripts/decode-qr-raster.swift", account_qr], timeout=180)
+        total_capture_bytes += len(capture)
+        if total_capture_bytes > 96 * 1024 * 1024:
+            raise RuntimeError("Account QR captures exceed the aggregate raster budget")
+        (pairing_qr / f"capture-{index - 1:03}.png").write_bytes(capture)
+    run(["swift", ROOT / "scripts/decode-qr-raster.swift", pairing_qr, "--account-captures"], timeout=180)
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
-         account_qr / "decoded-frames.json", account_cbor], timeout=180)
+         pairing_qr / "decoded-frames.json", pairing_cbor], timeout=180)
     for name in ("rotated_external", "internal_change", "other_account"):
         capture = export_attachment(result, REQUIRED_TEST, f"*app-address-{name}*", 16 * 1024 * 1024)
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -269,11 +357,15 @@ def main():
     if not phrase_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
         raise RuntimeError("Native phrase app capture is not PNG")
     (current / "phrase-view.png").write_bytes(phrase_pixels)
+    cells = export_attachment(result, REQUIRED_TEST, "*app-phrase-cells_*.json", 4096)
+    (current / "phrase-cells.json").write_bytes(cells)
+    run(["swift", ROOT / "scripts/verify-ios-public-word-grid.swift",
+         current / "phrase-view.png", current / "phrase-cells.json"], timeout=120)
     phrase_cases = export_attachment(result, REQUIRED_TEST, "*app-phrase-cases*", 4096)
     verify_phrase_cases(json.loads(phrase_cases))
     (current / "phrase-cases.json").write_bytes(phrase_cases)
     fault_cases = export_attachment(result, REQUIRED_TEST, "*app-custody-fault-cases*", 4096)
-    runpy.run_path(str(ROOT / "scripts/verify-android-recovery.py"))["verify_custody_fault_cases"](json.loads(fault_cases))
+    verify_custody_fault_cases(json.loads(fault_cases))
     (current / "custody-fault-cases.json").write_bytes(fault_cases)
     fault_pixels = export_attachment(result, REQUIRED_TEST, "*app-custody-fault-view*", 16 * 1024 * 1024)
     if not fault_pixels.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -291,7 +383,7 @@ def main():
               "installedAppHashes": expected, "xcresult": str(result.relative_to(ROOT)),
               "nativeEvidence": str((current / "native-evidence.json").relative_to(ROOT)),
               "verified": ["actual Flutter setup and native recovery controls", "fresh native inventory and locked Home",
-                           "account reveal denial and actual QR pixels decoded to the canonical protected account export before hide",
+                           "fresh account reveal and actual QR pixels decoded to the canonical protected account-export CBOR before hide",
                            "no request review, signing operation or signing response in the basic lane"],
               "syntheticCustodyOnly": True,
               "notEstablished": ["LocalAuthentication or system Keychain custody", "physical complete-file-protection enforcement (synthetic Simulator observation)", "AVFoundation sensor capture or pixel decoding",
@@ -300,20 +392,20 @@ def main():
                            "native address purpose and stop acknowledgement before process-view ownership verification",
                            "actual Flutter external, internal-change and not-owned results with no address authentication",
                            "full canonical address and fixed profile displayed before hidden ACK and locked Home"]
-    report["verified"] += ["deliberate Flutter phrase warning and fresh native authentication denial",
-                           "four native pages with exactly six public-fixture words each, including a Previous/Next round trip; no text input",
+    report["verified"] += ["deliberate protected phrase request and actual credential Back with zero protected reads",
+                           "24 rendered public fixture words in order with position-only accessibility and no text input",
                            "Done, hide and actual Simulator Home/background/return conceal words before closure"]
     report["phraseCaptureSha256"] = hashlib.sha256(phrase_pixels).hexdigest()
     report["phraseCases"] = str((current / "phrase-cases.json").relative_to(ROOT))
     report["custodyFaultCases"] = str((current / "custody-fault-cases.json").relative_to(ROOT))
     report["custodyFaultCaptureSha256"] = hashlib.sha256(fault_pixels).hexdigest()
-    report["verified"] += ["central protected-record validation rejects one persistent corrupt public fixture while metadata remains valid",
-                           "typed storage fault has no public retry; distinct device-fault and phrase-exposure guidance survives background and Back"]
+    report["verified"] += ["actual offset-12 authenticated-document fault consumes exactly one Root64 read and reaches the Flutter custody-corrupt surface",
+                           "fault guidance/background/cold relaunch preserve the exact corrupted document and Root64; actual native cover is observed on background"]
     report["retirementCases"] = str((current / "retirement-cases.json").relative_to(ROOT))
     report["retirementCaptureSha256"] = hashlib.sha256(retirement_pixels).hexdigest()
-    report["verified"] += ["Flutter removal consent and Keep before approval; native credential Back and retry produce two exact cancelled receipts with unchanged fixture and marker bytes",
-                           "corrupt and healthy native retirement produce exact receipts and fresh empty observations without protected reads",
-                           "actual Flutter clears established and semantic fault state only after removal and restores a fresh vault in the same engine"]
+    report["verified"] += ["Flutter removal consent/Keep and repeated native credential Back preserve the document and perform zero protected reads",
+                           "healthy removal consumes exactly one credential Root64 read; cold empty entry and fresh restore retain Root64",
+                           "one wrong protected-action PIN charges exactly one encrypted-counter attempt and discloses no words; terminal corrupted custody is never force-deleted"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print("iOS basic Flutter recovery, account, address, phrase and retirement flow passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")

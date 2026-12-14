@@ -745,6 +745,18 @@ def main():
     assert library.vault_viewing_status() == 0
     assert library.vault_network_state().network == selected_network.network
 
+    # Command 11 reads the selected slot independently of command 27/export.
+    presentation = wallet_call(11)
+    assert presentation["outcome"] == 0 and len(presentation["extra"]) == 149
+    name_length = int.from_bytes(presentation["extra"][:2], "big")
+    assert 1 <= name_length <= 64
+    selected_name = presentation["extra"][2:2 + name_length]
+    selected_name.decode("utf-8")
+    assert presentation["extra"][2 + name_length:130] == bytes(128 - name_length)
+    assert expected_mobile_export[0] == 0xa5
+    text_head = bytes([0x60 + name_length]) if name_length < 24 else bytes([0x78, name_length])
+    expected_named_export = b"\xa6" + expected_mobile_export[1:] + b"\x15" + text_head + selected_name
+
     display_session = wallet_call(15)["extra"]
     display_context = library.vault_passphrase_context_status()
     assert display_context.status == 0 and display_context.generation > 0
@@ -756,7 +768,7 @@ def main():
         b"vizor-vault/display-identity/v1\x00" + display_account[6]
     ).digest()
     display_hex = display_digest[:4].hex().upper()
-    expected_display = (display_hex[:4] + " " + display_hex[4:]).encode("ascii") + bytes([display_digest[0] % 15 + 1])
+    expected_display = (display_hex[:4] + " " + display_hex[4:]).encode("ascii") + bytes([display_digest[0] % 15 + 1]) + selected_name
     assert projection == {"outcome": 0, "wait": 0, "token": bytes(32),
                           "counter": b"", "document": b"", "extra": expected_display}
     assert wallet_call(27, token=display_session, kind=b"\x01")["outcome"] != 0
@@ -800,9 +812,11 @@ def main():
             assert library.vault_custody_export_cancel(reserved.lease) in (0, 5, 6)
 
     export_status, mobile_export = export_once()
-    assert export_status == 0 and mobile_export == expected_mobile_export
+    assert export_status == 0 and mobile_export == expected_named_export
     mobile_fields, _ = decode_account_export(mobile_export)
-    expected_fields, _ = decode_account_export(expected_mobile_export)
+    expected_fields, _ = decode_account_export(expected_named_export)
+    assert set(mobile_fields) == {2, 3, 4, 5, 6, 21}
+    assert mobile_fields[21].encode("utf-8") == selected_name
     assert mobile_fields == expected_fields
     assert 1 not in mobile_fields and 20 not in mobile_fields
     assert payload == original_payload
@@ -817,7 +831,7 @@ def main():
         assert prepare_viewing(rejected_install.install, corrupted) == 1
         assert library.vault_viewing_install_cancel(rejected_install.install) == 0
         assert library.vault_viewing_status() == 0
-        assert export_once() == (0, expected_mobile_export)
+        assert export_once() == (0, expected_named_export)
         corrupted[:] = bytes(len(corrupted))
     wallet_pin[:] = bytes(len(wallet_pin))
     wallet_root[:] = bytes(len(wallet_root))

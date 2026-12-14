@@ -289,8 +289,9 @@ fn annotate_native_account_export(source: &[u8]) -> Result<Vec<u8>> {
     let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), source)
         .context("decode packaged account export")?;
     ensure!(
-        matches!(message, Message::AccountExport(_)),
-        "packaged account type"
+        matches!(&message, Message::AccountExport(account)
+            if account.display_name.is_none() && account.pq_keys.is_none()),
+        "packaged fixture must contain only account identity; runtime names are checked separately"
     );
     ensure!(
         message.encode()? == source,

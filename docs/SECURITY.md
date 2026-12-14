@@ -398,17 +398,22 @@ and slot checks, the three-mistake budget across all 24 rounds, completion
 proof, cleanup and lifecycle protection. No correct slot before answering,
 dictionary index, root, native token or read grant reaches Dart.
 
-Keep one route-local disposable choice owner and selected ordinal, clear them
-before advance/cancel/hide, and dispose late replies. On a wrong answer,
-immediately dispose the choices and clear the selected ordinal. Feedback shows
-only the current position and remaining mistakes; it retains no wrong option
-or earlier answer. No history, restoration,
-word-derived identifiers, clipboard or diagnostic words/hashes. Dropping Dart,
-layout, semantics or transport references is not erasure. Android options have
-ordinal-only accessibility; iOS keeps the native word-title label without an
-extra word value/hint/announcement. Feedback adds no option result, selection,
-enabled/disabled or checked semantics. Announce only public remaining tries
-after a wrong answer. Flutter sets no per-node Android data-sensitive flag. On
+Keep one route-local disposable choice owner and selected ordinal. After a
+wrong pick, keep the five options visible through the existing shake/haptic
+feedback and same-position reshuffle; show the remaining attempts, never an
+empty option frame or red/X answer mark. Retain wrong-picked words only in
+Dart for the current position, render them grey and reject their selection.
+Clear those references on position advance, exhausted-quiz restart, cancel,
+hide and dispose; retire the old choice owner when its replacement arrives,
+and dispose late replies. Keep correct-answer feedback unchanged. No history
+beyond that position, restoration, word-derived identifiers, clipboard or
+diagnostic words/hashes. Dropping Dart, layout, semantics or transport
+references is not erasure. Android options have ordinal-only accessibility;
+iOS keeps the native word-title label without an extra word value/hint or
+word announcement. Wrong-picked options append public unavailable state to
+that label, expose disabled state and have no button, tap or keyboard action.
+Feedback adds no selected or checked semantics. Announce only public remaining
+tries after a wrong answer. Flutter sets no per-node Android data-sensitive flag. On
 API 33 and lower that is the same accepted W delta: non-tool services can see
 ordinal-only nodes. On API 34 and higher the decor view's
 `filterTouchesWhenObscured` marks the tree data-sensitive, and non-tool
@@ -920,6 +925,13 @@ fence/fault continues to block replacement custody work.
 
 ## Bootstrap inventory and custody faults
 
+Dart's [WalletSessionProjectionOwner](../app/lib/features/wallet/state/wallet_session_projection_owner.dart)
+owns received session/inventory facts, display publication generations, public
+vault counts and storage-problem projections. AppController retains native work,
+OS-event classification, read scheduling, private-operation admission, cleanup,
+presentation timers and route changes. The projection observes those current
+coordination facts without creating another session or authentication cache.
+
 `vaultInventory` returns only `empty`, `locked`, `missing`, `inconsistent`,
 `corrupt` or `unavailable`, plus the known profile for locked storage. It cannot
 read secrets, initialize/delete keys, repair storage, reset sessions or launch
@@ -1037,11 +1049,20 @@ credential and, when selected in **Ask before signing**, its biometric second
 factor. This reveal-only authorization uses the shared attempt budget and binds
 the selected account, network, generations, activation, owner and original
 deadline. Cancellation or failure shows no QR.
+The stored name is included in either account QR as informational key 21 (at
+most 64 UTF-8 bytes at a valid original grapheme boundary); if no nonempty
+prefix fits, including a first grapheme over 64 bytes, the native persona is used.
+Hidden contexts use a stable, device-secret-derived persona name with the same
+distribution as generated base names.
+Empty stored base names use their own derived persona. Neither account identity nor
+key 23 includes this label. No birthday or start height is added.
 
-Generating the ordinary account QR uses only the selected viewing identity
-and reads no seed. For this QR, credential verification releases nothing,
-derives nothing from slot plaintext and issues no protected-read grant.
-It may authenticate/decrypt a slot inside
+Plain account QR generation needs both the selected viewing identity and its
+selected slot's name/derivation metadata, and reads no seed. The PQ account QR
+path separately requires its existing authorized protected read to derive the
+public Quantum storage keys; this is not authority held by plain reveal.
+Credential verification releases nothing, derives nothing from slot plaintext
+and issues no protected-read grant. It may authenticate/decrypt a slot inside
 Rust solely to verify the credential, immediately zeroizing every owned
 plaintext buffer on every exit. It derives no seed or key from that plaintext
 and reports success or failure to the reveal flow. When a successful check
@@ -1441,18 +1462,35 @@ It does not promise that an open hidden vault is indistinguishable in those
 conditions.
 
 - The return confirmation can show the base vault's actual name. Opening a
-  hidden vault retains that name for the `Return to ...?` title
-  ([app_controller.dart:3188](../app/lib/app/app_controller.dart#L3188),
-  [settings_screen.dart:337](../app/lib/features/settings/screens/settings_screen.dart#L337)).
+  hidden vault retains that name in memory for the `Return to ...?` title,
+  including a base-empty persona; it never captures the hidden persona and
+  clears this return destination when the hidden context ends
+  ([WalletDisplayOwner](../app/lib/features/wallet/state/wallet_display_owner.dart),
+  [Settings return confirmation](../app/lib/features/settings/screens/settings_screen.dart)).
 - Six Settings entries remain visible but open the same `Not available in
   this vault` sheet: profile, Show secret passphrase, Unlock method, Ask before
-  signing, Remove this vault and Testnet. The hidden-context selector and sheet
-  are at
-  [settings_screen.dart:639](../app/lib/features/settings/screens/settings_screen.dart#L639)
-  and [settings_screen.dart:317](../app/lib/features/settings/screens/settings_screen.dart#L317);
-  the row guards are at lines 690, 724, 790, 807, 977 and 887 of that file.
-- A hidden vault uses the `Vault N` default name and an account-derived avatar,
-  rather than the base vault's saved name or picture. Someone who remembers a
+  signing, Remove this vault and Testnet. Their selector, sheet and row guards remain in the
+  [Settings screen](../app/lib/features/settings/screens/settings_screen.dart).
+- A hidden vault uses its device-private derived `<Adjective> <Archetype>`
+  persona and an account-derived avatar, rather than the base vault's saved
+  name or picture. The same native persona labels its account QR and all live
+  context titles; a base slot with an empty stored name follows this rule too.
+  While a hidden projection is unavailable, name-bearing UI and reveal are
+  unavailable. Manual opening retries that exact projection once, with each
+  read bounded to five seconds inside its existing 15-second presentation
+  deadline. Foreground reloading uses the same two bounded reads. Both close
+  or refuse the hidden context if the reads still fail; no alternate title
+  admits it. An empty base name also requires its current native persona:
+  Home and the account/receive QR actions stay unavailable until it is confirmed.
+  Its required read retries once with the same bounds, then exposes a retry
+  instead of an indefinite loading profile. Hidden and base-empty Settings use
+  the same title-free pending card. A confirmed saved base alias remains usable
+  if its optional ID/avatar read fails; that lookup retries once with the same
+  five-second bounds and live-context fences, without becoming a name
+  dependency. Privacy-cover release does not confirm a persona.
+  Only the resulting string reaches Dart, in the exact live display context:
+  no profile write, preference, cache file, retained-presentation store or log
+  is added. The name retires with the context. Someone who remembers a
   customized base presentation can notice the difference
   ([app_controller.dart:1605](../app/lib/app/app_controller.dart#L1605),
   [app_controller.dart:1493](../app/lib/app/app_controller.dart#L1493)).
@@ -1505,6 +1543,12 @@ mutex, including during hidden open/close; an old projection request cannot
 read a successor context even when its selected slot is unchanged. Native
 adapters require the canonical positive uint64 generation string from Flutter.
 Lock and context retirement also prevent stale results from painting another vault.
+
+Flutter's [WalletDisplayOwner](../app/lib/features/wallet/state/wallet_display_owner.dart)
+owns transient lookup retries and Home/Settings display state. Its inputs observe
+the [session projection's](#bootstrap-inventory-and-custody-faults) native context
+and publication epoch; it does not close
+native contexts or grant disclosure, editing or signing admission.
 
 ### Local security activity
 

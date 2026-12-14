@@ -5,7 +5,7 @@ use super::fixture_tests::{InstalledSelection, install_base_selection, public_bi
 use super::pq_tests::{
     self, HIDDEN, assert_retired, completes, enable, open_hidden_vault, take, wallet,
 };
-use super::tests::install_one_time_testnet_selection as install_testnet;
+
 use super::*;
 use crate::{
     pq_transparent_api::AFTER_PQ_DERIVATION, pq_transparent_policy::POLICY,
@@ -23,6 +23,89 @@ use vault_store::{
     },
     passphrase::NativePassphrase,
 };
+
+// Account disclosure now needs the actual selected native slot, including its
+// stored label and device-local metadata key, rather than only a viewing mock.
+fn install_testnet() -> InstalledSelection {
+    use crate::viewing_api::wallet_selection as selection;
+    use vault_store::multi_wallet::*;
+    let root = RootRecord::generate().unwrap();
+    let mut document = VaultDocument::empty(&root).unwrap();
+    let clock = Clock {
+        boot: [1; 16],
+        milliseconds: 0,
+    };
+    let mut budget = AttemptBudget::fresh(root.store_id(), clock);
+    let reserved = budget.begin(AttemptKind::Duplicate, clock, &root).unwrap();
+    let persisted = reserved.checkpoint().to_vec();
+    let mut attempt = budget.acknowledge_reserved(reserved, &persisted).unwrap();
+    let plain =
+        WalletPlaintext::from_material(public_bip39_vault(NetworkId::Mainnet), "Public fixture", 0)
+            .unwrap();
+    let opened = document
+        .add_opened(
+            &Passcode::from_digits(b"123456").unwrap(),
+            plain,
+            &mut attempt,
+        )
+        .unwrap();
+    budget.complete(attempt, clock).unwrap();
+    let write = document.prepare_write(&root).unwrap();
+    let stored = write.bytes().to_vec();
+    let committed = write.acknowledge(&stored).unwrap();
+    let switch = selection::begin_switch().unwrap();
+    assert_eq!(
+        selection::commit_switch(switch, opened, &committed),
+        VaultNativeStatus::Ok
+    );
+    // Reuse the reviewed network fixture transition once a real slot is active.
+    let payload = Zeroizing::new(
+        public_bip39_vault(NetworkId::Mainnet)
+            .protected_payload()
+            .unwrap()
+            .to_vec(),
+    );
+    // SAFETY: The immutable fixture generation lives through the call.
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let switch = crate::viewing_api::network::begin_with_verified_fixture(
+        NetworkId::Testnet as u32,
+        &[1; 32],
+    );
+    assert_eq!(switch.status, VaultNativeStatus::Ok);
+    if switch.requires_read != 0 {
+        // The by-value ABI owns a zeroizing copy; the caller keeps its token until commit.
+        // SAFETY: The test-owned public record remains readable for this call.
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(
+                    switch.token.clone(),
+                    payload.as_ptr(),
+                    payload.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+    }
+    assert_eq!(
+        crate::vault_network_switch_commit(switch.token),
+        VaultNativeStatus::Ok
+    );
+    let snapshot = crate::viewing_api::snapshot().unwrap();
+    InstalledSelection {
+        material: public_bip39_vault(NetworkId::Testnet),
+        payload,
+        generation: snapshot.generation,
+        account_commitment: snapshot
+            .identity
+            .signing_account()
+            .account_context()
+            .account_commitment(),
+        hidden_context: None,
+    }
+}
 
 /// The account QR after an unused protected read of the record for it, as native
 /// code calls it.
@@ -149,6 +232,8 @@ fn the_account_qr_without_keys_is_unchanged_with_the_setting_on() {
             .process_viewing_identity()
             .unwrap()
             .account_export()
+            .unwrap()
+            .with_display_name(Some("Public fixture".to_owned()))
             .unwrap(),
     )
     .encode()

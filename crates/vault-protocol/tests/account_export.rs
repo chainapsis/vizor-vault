@@ -23,6 +23,66 @@ fn decode(bytes: &[u8]) -> Result<Message, Error> {
     Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes)
 }
 
+#[test]
+fn single_account_producers_match_the_receiver_data_limit() {
+    // The review's structural fixture: a 961-byte UFVK, 64-byte name and ten
+    // synthetic keys encode to 1,537 bytes. This is not a real viewing account.
+    for ufvk_bytes in [960usize, 961] {
+        let message = Message::AccountExport(
+            AccountExport::new(
+                NetworkId::Testnet,
+                0,
+                SeedFingerprint([0x51; 32]),
+                format!("uview1{}", "a".repeat(ufvk_bytes - 6)),
+            )
+            .unwrap()
+            .with_display_name(Some("n".repeat(64)))
+            .unwrap()
+            .with_pq_keys(Some(keys(10))),
+        );
+        let body = message.encode().unwrap();
+        assert_eq!(body.len(), ufvk_bytes + 576);
+        assert_eq!(decode(&body).unwrap().encode().unwrap(), body);
+        for producer in [
+            UrFragmentEncoder::for_account(&message),
+            UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &body, 600),
+            UrFragmentEncoder::new(&message, 600),
+        ] {
+            if body.len() == 1537 {
+                assert_eq!(producer.map(|_| ()), Err(Error::FragmentDataLimit(1537)));
+            } else {
+                let mut encoder = producer.unwrap();
+                assert_eq!(encoder.fragment_count(), 1);
+                let frame = encoder.next_fragment().unwrap();
+                let (kind, data) = ur::decode(&frame).unwrap();
+                assert_eq!(kind, ur::ur::Kind::SinglePart);
+                assert_eq!(data.len(), 1536);
+                assert!(matches!(
+                    UrReassembler::new_untimed().receive(&frame, Duration::ZERO),
+                    Ok(ReceiveStatus::Complete(_))
+                ));
+            }
+        }
+        for count in [2usize, 4, 8] {
+            let mut encoder =
+                UrFragmentEncoder::for_account_multipart(&message, body.len().div_ceil(count))
+                    .unwrap();
+            assert_eq!(encoder.fragment_count(), count);
+            let mut receiver = UrReassembler::new_untimed();
+            let mut complete = None;
+            for _ in 0..count {
+                let frame = encoder.next_fragment().unwrap();
+                if let ReceiveStatus::Complete(decoded) =
+                    receiver.receive(&frame, Duration::ZERO).unwrap()
+                {
+                    complete = Some(decoded);
+                }
+            }
+            assert_eq!(complete.unwrap().encode().unwrap(), body);
+        }
+    }
+}
+
 fn fixture(name: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/account-export")

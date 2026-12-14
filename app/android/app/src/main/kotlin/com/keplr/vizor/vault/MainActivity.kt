@@ -2676,8 +2676,8 @@ open class MainActivity : FlutterActivity() {
                         if (!isForeground || request == null) {
                             result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
                         } else try {
-                            val (shortId, avatar) = WalletPresentation.selectedDisplayIdentity(request.first, request.second)
-                            result.success(mapOf("version" to 2, "shortId" to shortId, "avatar" to avatar))
+                            val (shortId, avatar, name) = WalletPresentation.selectedDisplayIdentity(request.first, request.second)
+                            result.success(mapOf("version" to 2, "shortId" to shortId, "avatar" to avatar, "name" to name))
                         } catch (_: Exception) {
                             result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
                         } finally { request.first.fill(0) }

@@ -1,4 +1,5 @@
 import 'support/credential_terminal_fixture.dart';
+import 'support/account_display_native_fake.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -48,6 +49,8 @@ void main() {
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         mockCredentialMethods(messenger, _sharedChannel, (call) async {
+          final display = accountDisplayNativeReply(call);
+          if (display != null) return display;
           calls.add(call);
           final arguments = Map<String, dynamic>.from(call.arguments as Map);
           final id = arguments['id'] as String;
@@ -444,6 +447,8 @@ Future<Object?> _sharedReply(
   List<MethodCall> calls,
   RecordingSharedSpendService service,
 ) async {
+  final display = accountDisplayNativeReply(call);
+  if (display != null) return display;
   calls.add(call);
   final arguments = Map<String, dynamic>.from(call.arguments as Map);
   final id = arguments['id'] as String;
