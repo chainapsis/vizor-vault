@@ -246,9 +246,8 @@ fn valid_kind_mask(kind: AddressKind, mask: u32) -> bool {
         return false;
     }
     match kind {
-        AddressKind::Ua => {
-            mask & (ORCHARD | SAPLING | OTHER) != 0 && mask & (P2PKH | P2SH) != (P2PKH | P2SH)
-        }
+        // ZIP 316 R2 permits a lone transparent receiver, never both kinds.
+        AddressKind::Ua => mask & (P2PKH | P2SH) != (P2PKH | P2SH),
         AddressKind::P2pkh | AddressKind::Tex => mask == P2PKH,
         AddressKind::P2sh => mask == P2SH,
         AddressKind::Sapling => mask == SAPLING,

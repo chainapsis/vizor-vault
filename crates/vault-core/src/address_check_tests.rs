@@ -583,6 +583,74 @@ fn cancellation_before_work_each_chunk_and_before_completion_returns_no_result()
     assert!(matches!(result, Err(AddressCheckError::Cancelled)));
     assert_eq!(calls, 2);
 }
+fn check_transparent_only_ua(f: &Fixture, receiver: Receiver, mask: u32, verdict: AddressVerdict) {
+    use unified::{Revision, Uitem};
+
+    let item = Uitem::Data(receiver);
+    assert!(unified::Address::try_from_items(Revision::R0, vec![item.clone()]).is_err());
+    let ua = unified::Address::try_from_items(Revision::R2, vec![item]).unwrap();
+    for net in [NetworkType::Main, NetworkType::Test, NetworkType::Regtest] {
+        let address = ua.encode(&net);
+        let recognized = recognize_address(&address).unwrap();
+        assert_eq!(recognized.category, RecognitionCategory::Valid);
+        assert_eq!(recognized.kind, Some(AddressKind::Ua));
+        assert_eq!(recognized.detected_network, Some(net.into()));
+        assert_eq!(recognized.receiver_mask, mask);
+        let search = net == f.net && mask == P2PKH;
+        let result = verify_address(&f.account, &address, |progress| {
+            if !search {
+                assert_eq!(progress.branch_derivations, 0);
+                assert_eq!(progress.child_derivations, 0);
+            }
+            true
+        })
+        .unwrap();
+        let evidence = result.evidence();
+        assert_eq!(evidence.kind, AddressKind::Ua);
+        assert_eq!(evidence.receiver_mask, mask);
+        assert_eq!(evidence.unsupported_mask, mask & P2SH);
+        assert_eq!(
+            evidence.search_limit,
+            if search { TRANSPARENT_SEARCH_LIMIT } else { 0 }
+        );
+        assert_eq!(
+            result.verdict(),
+            if net == f.net {
+                verdict
+            } else if net == NetworkType::Regtest {
+                AddressVerdict::UnavailableNetwork
+            } else {
+                AddressVerdict::WrongNetwork
+            }
+        );
+    }
+}
+
+#[test]
+fn r2_lone_p2pkh_checks_both_scopes_and_keeps_a_bounded_miss_inconclusive() {
+    for f in fixtures() {
+        for (scope, index, verdict) in [
+            (0, 0, AddressVerdict::OwnedReceive),
+            (1, 0, AddressVerdict::OwnedChange),
+            (0, TRANSPARENT_SEARCH_LIMIT, AddressVerdict::Inconclusive),
+        ] {
+            check_transparent_only_ua(&f, Receiver::P2pkh(f.hash(scope, index)), P2PKH, verdict);
+        }
+    }
+}
+
+#[test]
+fn r2_lone_p2sh_never_establishes_ownership_even_with_an_owned_key_hash() {
+    for f in fixtures() {
+        check_transparent_only_ua(
+            &f,
+            Receiver::P2sh(f.hash(0, 0)),
+            P2SH,
+            AddressVerdict::Unsupported,
+        );
+    }
+}
+
 #[test]
 fn newly_recognized_pq_receivers_and_metadata_do_not_establish_ordinary_ownership() {
     use unified::{MetadataItem, PqReceiver, PqScheme, Revision, Uitem};
@@ -664,6 +732,7 @@ fn evidence_rejects_impossible_states_and_never_verifies_unsupported_coverage() 
                             search_limit: bound,
                         };
                         if let Ok(v) = e.verdict() {
+                            assert_ne!(mask & (P2PKH | P2SH), P2PKH | P2SH);
                             assert_ne!(t, ComponentState::Foreign);
                             assert_ne!(o, ComponentState::NotFoundInWindow);
                             assert_eq!(bound, if mask & P2PKH != 0 { 256 } else { 0 });

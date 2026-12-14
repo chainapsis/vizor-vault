@@ -165,7 +165,7 @@ final class IOSAddressVerificationResult {
 
 private func legalAddressKindMask(_ kind: UInt32, _ mask: UInt32) -> Bool {
   switch kind {
-  case 1: return (1...0x1f).contains(mask) && mask & 0x15 != 0 && mask & 0x0a != 0x0a
+  case 1: return (1...0x1f).contains(mask) && mask & 0x0a != 0x0a
   case 2, 4: return mask == 2
   case 3: return mask == 8
   case 5: return mask == 4
