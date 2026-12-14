@@ -417,10 +417,10 @@ fn a_misstated_bundle_is_refused() {
     let after_value = address + 44 + value;
     let end = unsigned.pczt.len();
     let cases = [
-        ("dummy key", address - 732),
-        ("commitment", address - 729),
-        ("ephemeral key", address - 697),
-        ("kind of ciphertext", address - 665),
+        ("dummy key", address - 730),
+        ("commitment", address - 728),
+        ("ephemeral key", address - 696),
+        ("ciphertext length", address - 664),
         ("note ciphertext", address - 662),
         ("memo ciphertext", address - 610),
         ("ciphertext tag", address - 83),

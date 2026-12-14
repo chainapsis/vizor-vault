@@ -99,7 +99,7 @@ fn the_receive_address_is_the_first_key_and_a_coin_paid_to_it_can_be_spent() {
 }
 
 /// Key 0 of account 0 of the public seed 00..1f, from the wallet recovery vectors at
-/// zakura-core/wallet-libraries 03ec5e85
+/// zakura-core/wallet-libraries baf6b11f
 /// (`librustzcash/zcash_client_backend/src/pq_transparent/bonsai_recovery_vectors.txt`).
 /// Testnet and Regtest share the keys; the vectors give both addresses.
 #[test]

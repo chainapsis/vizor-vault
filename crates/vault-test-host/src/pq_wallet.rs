@@ -24,7 +24,7 @@ use pq_primitives::transaction::{
     Authorized, Transaction, TransactionData, TxVersion,
     builder::{BuildConfig, Builder, BundlePadding, PcztParts},
     fees::zip317::FeeRule,
-    pq::pczt::{KeyOrigin, KeyTree},
+    pq::pczt::KeyOrigin,
     v7::{PqTxOut, pq_outpoint},
 };
 use pq_protocol::{
@@ -92,12 +92,26 @@ pub struct Origin {
 
 impl From<Origin> for KeyOrigin {
     fn from(origin: Origin) -> Self {
+        let path = if origin.zip_number == 48 {
+            vec![
+                origin.coin_type,
+                origin.account,
+                origin.branch,
+                0,
+                origin.key_index,
+            ]
+        } else {
+            vec![
+                origin.coin_type,
+                origin.account,
+                origin.branch,
+                origin.key_index,
+            ]
+        };
         Self::new(
             origin.seed_fingerprint,
-            origin.coin_type,
-            origin.account,
-            KeyTree::from_parts(origin.zip_number, origin.branch),
-            origin.key_index,
+            origin.zip_number,
+            path,
             origin.scheme,
             origin.mode,
         )
@@ -730,7 +744,16 @@ impl PqWallet {
             .pq_transparent()
             .inputs()
             .iter()
-            .map(|input| input.key_origins().values().next().map(KeyOrigin::index))
+            .map(|input| {
+                input
+                    .key_origins()
+                    .values()
+                    .next()
+                    .and_then(|origin| match origin.path() {
+                        [_, _, _, index] => Some(*index),
+                        _ => None,
+                    })
+            })
             .collect();
         unsigned.finish(|request| {
             let index = indices[request.pq_input()]

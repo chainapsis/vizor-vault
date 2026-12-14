@@ -217,12 +217,18 @@ fn missing_and_foreign_input_origins_are_refused() {
         assert_eq!(refusal(&payment), expected, "{origin:?}");
     }
     // Upstream's roles refuse an index of 2^31 and Mainnet's coin type in a Testnet
-    // PCZT. Its parser keeps the first as it is and refuses the second.
+    // PCZT. Its parser refuses both before signing.
     let mut payment = wallet.payment().unwrap();
     payment.inputs[0].origin = Some(with(ours, |o| o.key_index = 7));
     let unsigned = wallet.build(&payment).unwrap();
     let named = |coin_type: u32, index: u32| {
-        let numbers = [varint(333u32), varint(coin_type), vec![0, 0], varint(index)];
+        let numbers = [
+            varint(333u32),
+            vec![4],
+            varint(coin_type),
+            vec![0, 0],
+            varint(index),
+        ];
         [ours.seed_fingerprint.to_vec(), numbers.concat()].concat()
     };
     for patched in [named(1, 1 << 31), named(133, 7)] {
@@ -637,7 +643,7 @@ fn what_review_cannot_show_is_refused_in_a_wallet_built_request() {
     let origin = [
         &ours.seed_fingerprint[..],
         &varint(333u32),
-        &[1, 0, 0, 0, 1, 0],
+        &[4, 1, 0, 0, 0, 1, 0],
     ]
     .concat();
     let end = [&origin[..], &[0; 5]].concat();

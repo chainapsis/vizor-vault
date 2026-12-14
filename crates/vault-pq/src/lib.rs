@@ -44,7 +44,7 @@ use zcash_address::{
 use zcash_primitives::transaction::{
     Transaction,
     fees::zip317::{GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_OUTPUT_SIZE},
-    pq::pczt::{KeyOrigin, KeyTree, Output as PqOutput, ParseError},
+    pq::pczt::{KeyOrigin, Output as PqOutput, ParseError},
     v7::PqTxOut,
 };
 use zcash_protocol::{
@@ -671,20 +671,21 @@ fn commitment(public_key: &[u8]) -> Result<[u8; 32], PqError> {
 /// Accepts a key origin that names a key this account could derive.
 fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Result<Claim, PqError> {
     let policy = PqKeyPolicy::first_slice();
-    let external = KeyTree::SingleKey {
-        scope: u32::from(PqKeyScope::External.code()),
+    let [coin_type, account_id, scope, index] = origin.path() else {
+        return Err(PqError::KeyOrigin);
     };
     if *origin.seed_fingerprint() != account.seed_fingerprint
-        || origin.coin_type() != testnet::COIN_TYPE
-        || origin.account() != u32::from(AccountId::ZERO)
-        || origin.tree() != external
+        || origin.zip_number() != ZIP_333
+        || *coin_type != testnet::COIN_TYPE
+        || *account_id != u32::from(AccountId::ZERO)
+        || *scope != u32::from(PqKeyScope::External.code())
         || origin.scheme() != policy.scheme.code()
         || origin.mode() != policy.profile.code()
     {
         return Err(PqError::KeyOrigin);
     }
     // A key range excludes its end, so the last index cannot be derived.
-    let index = PqKeyIndex::new(origin.index())
+    let index = PqKeyIndex::new(*index)
         .filter(|index| *index != PqKeyIndex::MAX)
         .ok_or(PqError::KeyOrigin)?;
     Ok(Claim {
@@ -806,8 +807,7 @@ fn outputs(
 fn own_key(account: &PqAccount, output: &PqOutput) -> Result<Option<Claim>, PqError> {
     let mut own = None;
     for (public_key, origin) in output.key_origins() {
-        if *origin.seed_fingerprint() != account.seed_fingerprint
-            || origin.tree().zip_number() != ZIP_333
+        if *origin.seed_fingerprint() != account.seed_fingerprint || origin.zip_number() != ZIP_333
         {
             continue;
         }
@@ -883,9 +883,10 @@ mod upstream_vectors {
     use super::*;
 
     /// Index, public key and commitment for account 0 of the public seed 00..1f, from the
-    /// wallet recovery vectors at zakura-core/wallet-libraries 03ec5e85
+    /// wallet recovery vectors at zakura-core/wallet-libraries baf6b11f
     /// (`librustzcash/zcash_client_backend/src/pq_transparent/bonsai_recovery_vectors.txt`,
-    /// regular Bonsai, zpq-blake2-160 0.4.0-rc.2). Testnet and Regtest share these keys.
+    /// regular Bonsai). The rc.3 signer preserves these keys; Testnet and Regtest
+    /// share them.
     const VECTORS: [(u32, &str, &str); 2] = [
         (
             0,

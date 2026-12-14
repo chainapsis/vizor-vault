@@ -32,14 +32,12 @@ const SINGLE_KEY_BODY_BYTES: usize = 42;
 const TESTNET_COIN_TYPE: u64 = 1;
 // ZIP 374. Version 4 was the format before it.
 const PCZT_VERSION: u32 = 3;
-// A key origin's numbers: ZIP, coin type, account, branch and index.
-const KEY_ORIGIN_NUMBERS: usize = 5;
+// Bound even other participants' derivation paths before walking their elements.
+const MAX_KEY_ORIGIN_PATH: usize = 8;
 const ORCHARD_ADDRESS_BYTES: usize = 43;
 const ORCHARD_VIEWING_KEY_BYTES: usize = 96;
 // A Merkle path of 32 hashes.
 const WITNESS_BYTES: usize = 32 * 32;
-// The wire's first kind of ciphertext: already encrypted.
-const ENCRYPTED: u64 = 0;
 // Spends, outputs and cross-address transfers enabled, as upstream builds it.
 const IRONWOOD_FLAGS: u8 = 0b111;
 // The wire's second note version, which is 3.
@@ -342,11 +340,11 @@ impl<'a> Reader<'a> {
     }
 
     fn ironwood_action(&mut self) -> Result<SealedNote<'a>, PqError> {
-        self.required_array::<32>()?; // cv_net
+        self.array::<32>()?; // cv_net
 
         // Spend. Nothing here relies on it.
-        let nullifier = self.required_array()?;
-        self.required_array::<32>()?; // rk
+        let nullifier = self.array()?;
+        self.array::<32>()?; // rk
         self.required_array::<64>()?; // spend_auth_sig
         self.required_array::<ORCHARD_ADDRESS_BYTES>()?; // recipient
         self.required()?;
@@ -363,9 +361,9 @@ impl<'a> Reader<'a> {
         self.absent_collection()?; // proprietary
 
         // Output.
-        let cmx = self.required_array()?;
+        let cmx = self.array()?;
         let ephemeral_key = self.array()?;
-        if self.varint()? != ENCRYPTED || self.varint()? != ENC_CIPHERTEXT_SIZE as u64 {
+        if self.varint()? != ENC_CIPHERTEXT_SIZE as u64 {
             return Err(PqError::Unsupported);
         }
         let enc_ciphertext = self.array()?;
@@ -394,8 +392,9 @@ impl<'a> Reader<'a> {
     /// Skips a key origin. Whether the account can derive the key is decided later.
     fn key_origin(&mut self) -> Result<(), PqError> {
         self.take(32)?; // seed_fingerprint
-        for _ in 0..KEY_ORIGIN_NUMBERS {
-            self.varint()?;
+        self.varint()?; // zip_number
+        for _ in 0..self.count(MAX_KEY_ORIGIN_PATH)? {
+            u32::try_from(self.varint()?).map_err(|_| PqError::Malformed)?;
         }
         self.take(2)?; // scheme, mode
         Ok(())
@@ -457,7 +456,7 @@ mod tests {
     /// A ZIP 374 key origin: seed, ZIP 333, Testnet, account 0, external branch, key 0,
     /// Bonsai, single key.
     fn origin(seed: u8) -> Vec<u8> {
-        [&[seed; 32][..], &[0xcd, 0x02, 1, 0, 0, 0, 1, 0]].concat()
+        [&[seed; 32][..], &[0xcd, 0x02, 4, 1, 0, 0, 0, 1, 0]].concat()
     }
 
     /// The fields of one unsigned post-quantum input, in wire order.
@@ -525,6 +524,38 @@ mod tests {
         }
         let longer = [payment(&pq_input(), &pq_output()), vec![0]].concat();
         assert_eq!(pczt(&longer), Err(PqError::Malformed));
+    }
+
+    #[test]
+    fn path_list_origins_are_bounded_before_reading_the_path() {
+        let read = |count: u8, path: &[u8]| {
+            let bytes = [&[7; 32][..], &[0xcd, 0x02, count], path, &[1, 0]].concat();
+            let mut reader = Reader { bytes: &bytes };
+            reader.key_origin().map(|()| reader.bytes.len())
+        };
+        assert_eq!(read(4, &[1, 0, 0, 0]), Ok(0));
+        assert_eq!(read(8, &[0; 8]), Ok(0));
+        assert_eq!(read(9, &[]), Err(PqError::ResourceLimit));
+    }
+
+    #[test]
+    fn version_three_ironwood_uses_fixed_commitments_and_byte_ciphertexts() {
+        let mut fields = ironwood_action();
+        for name in ["cv_net", "nullifier", "rk", "cmx"] {
+            fields = with(fields, name, &[3; 32]);
+        }
+        fields = with(
+            fields,
+            "ciphertext",
+            &[vec![0xc4, 0x04], vec![5; 580]].concat(),
+        );
+        let bytes = bytes_of(&fields);
+        let mut reader = Reader { bytes: &bytes };
+        let note = reader.ironwood_action().unwrap();
+        assert_eq!(note.nullifier, &[3; 32]);
+        assert_eq!(note.cmx, &[3; 32]);
+        assert_eq!(note.enc_ciphertext, &[5; 580]);
+        assert!(reader.bytes.is_empty());
     }
 
     #[test]
@@ -798,9 +829,9 @@ mod tests {
         let absent = |name| (name, vec![0]);
         let present = |name, bytes: usize| (name, [vec![1], vec![3; bytes]].concat());
         vec![
-            present("cv_net", 32),
-            present("nullifier", 32),
-            present("rk", 32),
+            ("cv_net", vec![3; 32]),
+            ("nullifier", vec![3; 32]),
+            ("rk", vec![3; 32]),
             present("spend signature", 64),
             present("spend recipient", 43),
             ("spend value", vec![1, 0]),
@@ -812,9 +843,9 @@ mod tests {
             absent("spend path"),
             absent("dummy key"),
             absent("spend proprietary"),
-            present("cmx", 32),
+            ("cmx", vec![3; 32]),
             ("ephemeral key", vec![4; 32]),
-            ("ciphertext", [vec![0, 0xc4, 0x04], vec![5; 580]].concat()),
+            ("ciphertext", [vec![0xc4, 0x04], vec![5; 580]].concat()),
             ("outgoing ciphertext", [vec![80], vec![3; 80]].concat()),
             present("recipient", 43),
             ("value", vec![1, 9]),
@@ -872,8 +903,8 @@ mod tests {
         for (name, claim) in [
             ("spend proprietary", HUGE.to_vec()),
             ("proprietary", HUGE.to_vec()),
-            ("ciphertext", [&[0][..], &HUGE].concat()),
-            ("ciphertext", vec![0, 52]),
+            ("ciphertext", HUGE.to_vec()),
+            ("ciphertext", vec![52]),
             ("outgoing ciphertext", HUGE.to_vec()),
             ("outgoing ciphertext", vec![0]),
             ("flags", vec![3]),
@@ -907,7 +938,7 @@ mod tests {
         assert_eq!(read(&origin(7)), Ok(0));
         let other = [
             &[7; 32][..],
-            &[0xcd, 0x02, 0x85, 0x01, 5, 1, 0x80, 0x01, 2, 1],
+            &[0xcd, 0x02, 4, 0x85, 0x01, 5, 1, 0x80, 0x01, 2, 1],
         ]
         .concat();
         assert_eq!(read(&other), Ok(0));
