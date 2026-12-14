@@ -16,15 +16,22 @@ class AutoLockTest {
         class Timer(val due: Long, val body: () -> Unit) { var cancelled = false }
         val timers = mutableListOf<Timer>()
         val main = mutableListOf<() -> Unit>()
+        val workers = mutableListOf<() -> Unit>()
         override fun now() = time
         override fun requireMain() = Unit
-        override fun worker(body: () -> Unit) = error("No protected worker")
+        override fun worker(body: () -> Unit) { workers += body }
         override fun main(body: () -> Unit) { main += body }
         override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable {
             val timer = Timer(time + milliseconds, body).also(timers::add)
             return AutoCloseable { timer.cancelled = true }
         }
-        fun drain() { while (main.isNotEmpty()) main.removeAt(0).invoke() }
+        fun drainWorkers() { while (workers.isNotEmpty()) workers.removeAt(0).invoke() }
+        fun drain() {
+            while (workers.isNotEmpty() || main.isNotEmpty()) {
+                drainWorkers()
+                while (main.isNotEmpty()) main.removeAt(0).invoke()
+            }
+        }
     }
 
     /** Scripted stand-in for the Rust owner; its rule is tested in vault-mobile. */
@@ -45,7 +52,7 @@ class AutoLockTest {
         var fences = 0
         var locks = 0
         val owner = AndroidAutoLockOwner({ if (unreadable) error("Unavailable setting") else delay },
-            { safe }, clock, { fences++ }, machine::report)
+            { safe }, clock, { { fences++; Unit } }, machine = machine::report)
         val activity = Any()
         init { owner.attach(activity) { locks++ }; owner.start(activity); machine.events.clear() }
         fun background() { owner.stop(activity) }
@@ -70,7 +77,7 @@ class AutoLockTest {
             assertEquals(expected, f.machine.events.single().delay)
         }
         val f = Fixture()
-        val owner = AndroidAutoLockOwner({ 30 }, { error("Unavailable power state") }, f.clock, {}, f.machine::report)
+        val owner = AndroidAutoLockOwner({ 30 }, { error("Unavailable power state") }, f.clock, { {} }, machine = f.machine::report)
         owner.checkBeforeAdmission()
         assertFalse(f.machine.events.single().safe)
     }
@@ -87,11 +94,13 @@ class AutoLockTest {
         assertEquals(0, f.fences)
     }
 
-    @Test fun aLockAnswerFencesSynchronouslyOnceAndDeliversToTheLastHost() {
+    @Test fun aLockAnswerClosesAdmissionOnceBeforeDeferredFenceAndDelivery() {
         val f = Fixture(); f.lockOn(AutoLockEvent.ADMISSION, AutoLockEvent.LOCK_NOW)
         assertFalse(f.owner.checkBeforeAdmission()); f.owner.lockImmediately(); assertFalse(f.owner.checkBeforeAdmission())
-        assertEquals(1, f.fences); assertEquals(0, f.locks) // Admission closes before queued lock/drain.
+        assertEquals(0, f.fences); assertEquals(0, f.locks)
+        f.lockOn(); assertFalse(f.owner.checkBeforeAdmission())
         f.clock.drain(); assertEquals(1, f.locks)
+        f.lockOn(AutoLockEvent.ADMISSION, AutoLockEvent.LOCK_NOW)
         assertFalse(f.owner.checkBeforeAdmission()); f.clock.drain()
         assertEquals(1, f.fences); assertEquals(1, f.locks)
         f.lockOn(); assertTrue(f.owner.checkBeforeAdmission())
@@ -137,18 +146,22 @@ class AutoLockTest {
     }
 
     @Test fun expiredSelectionCannotStartANativeStoreUseWhileLockDeliveryIsQueued() {
-        val clock = Clock(); val admission = TestSessionDriver().selection(); val activity = Any()
-        val owner = AndroidAutoLockOwner({ 30 }, { true }, clock, admission::fence) { code, _, _, _, _ ->
+        val clock = Clock(); val driver = TestSessionDriver(); val activity = Any()
+        lateinit var owner: AndroidAutoLockOwner
+        val admission = SessionSelection(driver, { 0L }, {}, { owner.checkBeforeAdmission() })
+        owner = AndroidAutoLockOwner({ 30 }, { true }, clock, admission::prepareFence) { code, _, _, _, _ ->
             AutoLockDecision(code == AutoLockEvent.ADMISSION) }
         owner.attach(activity) {}; owner.start(activity); owner.stop(activity)
         owner.checkBeforeAdmission()
-        assertEquals(VaultFailureCode.BUSY,
+        assertEquals(VaultFailureCode.INACTIVE,
             assertThrows(VaultFailure::class.java) { admission.admit { fail("Expired selection admitted a protected read") } }.code)
+        clock.drainWorkers()
+        assertEquals(4, driver.call(SessionCommand.ADMISSION_BEGIN, 0, 0).status)
     }
 
     @Test fun aRetiredDeliveryCannotIssueALockAgainstAFreshNativeSelection() {
         val admission = TestSessionDriver().selection(); val clock = Clock(); var locks = 0; var expired = true
-        val owner = AndroidAutoLockOwner({ 30 }, { true }, clock, admission::fence) { code, _, _, _, _ ->
+        val owner = AndroidAutoLockOwner({ 30 }, { true }, clock, admission::prepareFence) { code, _, _, _, _ ->
             AutoLockDecision(expired && code == AutoLockEvent.ADMISSION) }
         val activity = Any()
         owner.attach(activity) {
@@ -158,7 +171,7 @@ class AutoLockTest {
             }
         }
         owner.start(activity); owner.stop(activity)
-        owner.checkBeforeAdmission(); assertTrue(admission.isDraining()); expired = false
+        owner.checkBeforeAdmission(); clock.drainWorkers(); assertTrue(admission.isDraining()); expired = false
         // Resume's existing lock retry drained this exact fence before a new unlock.
         val ticket = checkNotNull(admission.begin()); admission.complete(ticket, true)
         owner.start(activity); clock.drain(); assertEquals(0, locks)
@@ -168,7 +181,8 @@ class AutoLockTest {
         val f = Fixture(); val other = Any(); f.lockOn(AutoLockEvent.LOCK_NOW)
         f.owner.attach(other) {}; f.owner.start(other)
         assertFalse(f.owner.detach(f.activity)); assertEquals(0, f.fences)
-        assertTrue(f.owner.detach(other)); assertEquals(1, f.fences)
+        assertTrue(f.owner.detach(other)); assertEquals(0, f.fences)
+        f.clock.drain(); assertEquals(1, f.fences)
     }
 
     @Test fun onlyCanonicalPreferenceRecordsRoundTripAndAbsenceMeans30() {
