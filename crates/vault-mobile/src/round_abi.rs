@@ -1718,6 +1718,11 @@ mod tests {
         let (begun, record) = c_begin_to_review(false);
         let reviewed = vault_custody_round_review(begun.review.clone());
         assert_eq!(reviewed.status, VaultNativeStatus::Ok);
+        // SAFETY: this review owns a readable allocation until it is freed below.
+        let review: serde_json::Value = serde_json::from_slice(unsafe {
+            std::slice::from_raw_parts(reviewed.review_json.data, reviewed.review_json.len)
+        })
+        .unwrap();
         // SAFETY: ownership of this exact Rust allocation is released once.
         unsafe { crate::vault_mobile_free(reviewed.review_json) };
 
@@ -1814,7 +1819,6 @@ mod tests {
                 .cloned()
                 .collect::<std::collections::BTreeSet<_>>(),
             [
-                "acceptedPrefixDigest",
                 "aggregateReviewHash",
                 "canonicalBytes",
                 "coarserFrameCounts",
@@ -1826,12 +1830,27 @@ mod tests {
                 "operationId",
                 "protocolVersion",
                 "repairFrameCount",
-                "roundDigest",
-                "roundIndex",
+                "requestDigest",
             ]
             .into_iter()
             .map(str::to_owned)
             .collect()
+        );
+        assert_eq!(metadata["operationId"], review["operation_id"]);
+        assert_eq!(metadata["requestDigest"], review["request_digest"]);
+        assert_eq!(metadata["aggregateReviewHash"], review["review_binding"]);
+        assert_eq!(
+            metadata["aggregateReviewHash"],
+            hex::encode(reviewed.review_binding)
+        );
+        assert_eq!(metadata["itemCount"], review["member_count"]);
+        assert_eq!(
+            metadata["canonicalBytes"],
+            review["projected_response_geometry"]["canonical_bytes"]
+        );
+        assert_eq!(
+            metadata["frameCount"],
+            review["projected_response_geometry"]["fragment_count"]
         );
         assert!(metadata.get("frames").is_none());
         let frame_count = u32::try_from(metadata["frameCount"].as_u64().unwrap()).unwrap();

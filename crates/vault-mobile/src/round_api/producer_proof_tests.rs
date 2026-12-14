@@ -1209,10 +1209,6 @@ fn prove_pq(family: &str) {
     use vault_protocol::pq_transparent::PqTransparentRequest;
     let _guard = crate::lock_process_owner_for_test();
     let selection = super::super::tests::install_one_time_testnet_selection();
-    assert_eq!(
-        crate::vault_pq_transparent_signing_policy_set(1),
-        VaultNativeStatus::Ok
-    );
     let predecessor = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
