@@ -25,7 +25,7 @@ class AccountDisplay {
   });
   final String? receiveAddress;
 
-  /// The Testnet Bonsai address of post-quantum key 0, not a shielded one.
+  /// The selected network’s Bonsai address of post-quantum key 0, not a shielded one.
   final bool quantumSafe;
 
   /// The account QR also carries the account's Quantum storage keys, as native
@@ -103,12 +103,11 @@ class AccountDisplay {
   factory AccountDisplay.fromQuantumSafeAddress(Map<String, dynamic> source) {
     const keys = {'ok', 'kind', 'network', 'address', 'frame'};
     final address = source['address'];
-    if (kSignerNetwork != 'testnet' ||
-        source.length != keys.length ||
+    if (source.length != keys.length ||
         !keys.every(source.containsKey) ||
         source['ok'] != true ||
         source['kind'] != 'pqReceiveAddress' ||
-        source['network'] != 'testnet' ||
+        source['network'] != kSignerNetwork ||
         address is! String ||
         address.length < 8 ||
         address.length > 128) {
@@ -146,9 +145,7 @@ class AccountDisplay {
                 key != 'coarserFrames' &&
                 key != 'quantumStorage',
           ) ||
-          (quantumStorage &&
-              (source['quantumStorage'] != true ||
-                  kSignerNetwork != 'testnet')) ||
+          (quantumStorage && source['quantumStorage'] != true) ||
           source['ok'] != true ||
           source['kind'] != 'account' ||
           source['protocolVersion'] is! int ||

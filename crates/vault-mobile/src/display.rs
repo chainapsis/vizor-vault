@@ -219,7 +219,7 @@ fn account_bytes_display_for_network(
     };
     SigningAccountContext::from_account_export(account).map_err(|_| StableError::InvalidAccount)?;
     let quantum_storage = account.pq_keys.is_some();
-    if account.network != network || (quantum_storage && network != NetworkId::Testnet) {
+    if account.network != network {
         return Err(StableError::WrongNetwork);
     }
     let canonical = message
@@ -1647,15 +1647,99 @@ mod tests {
         }
     }
 
+    // Render supplied canonical bytes without minting a protected read grant.
+    fn render_public_account(
+        message: Message,
+    ) -> Result<serde_json::Value, crate::VaultNativeStatus> {
+        use crate::VaultNativeStatus;
+        use crate::viewing_api::wallet_selection::reopen_attempts_on_this_thread as reads;
+        use vault_store::native_vault::seed_derivations_on_this_thread as derivations;
+
+        let bytes = message.encode_sensitive().unwrap();
+        let before = (reads(), derivations());
+        // SAFETY: The canonical map outlives the synchronous render call.
+        let result = unsafe { crate::vault_custody_render_account(bytes.as_ptr(), bytes.len()) };
+        let shown = if result.status == VaultNativeStatus::Ok {
+            assert!(!result.display.data.is_null() && result.display.len != 0);
+            // SAFETY: Parse to an owned value while the returned allocation is
+            // live, then return the allocation exactly once even on a parse error.
+            let parsed = unsafe {
+                let data = std::slice::from_raw_parts(result.display.data, result.display.len);
+                let parsed = serde_json::from_slice::<serde_json::Value>(data);
+                crate::vault_mobile_free(result.display);
+                parsed
+            };
+            Ok(parsed.unwrap())
+        } else {
+            assert!(result.display.data.is_null() && result.display.len == 0);
+            Err(result.status)
+        };
+        assert_eq!((reads(), derivations()), before);
+        shown
+    }
+
     #[test]
-    fn mainnet_account_displays_refuse_quantum_storage_keys() {
+    fn keyed_accounts_require_the_selected_network() {
+        use crate::VaultNativeStatus;
+
         let _guard = crate::global_c_abi_test_guard();
-        assert_eq!(selected_network(), NetworkId::Mainnet);
-        let bytes = with_keys(NetworkId::Mainnet, None, 2).encode().unwrap();
-        assert!(matches!(
-            account_bytes_display(&bytes),
-            Err(StableError::WrongNetwork)
-        ));
+        let mut words = [0; WORD_COUNT];
+        words[23] = 102;
+        let payload = VaultDraft::restore(&words)
+            .unwrap()
+            .complete_restore()
+            .unwrap()
+            .protected_payload()
+            .unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        for selected in [NetworkId::Mainnet, NetworkId::Testnet] {
+            if selected == NetworkId::Testnet {
+                let switch = crate::viewing_api::network::begin_with_verified_fixture(
+                    selected as u32,
+                    &[1; 32],
+                );
+                assert_eq!(switch.status, VaultNativeStatus::Ok);
+                // SAFETY: The public record remains immutable and live for the call.
+                let status = unsafe {
+                    crate::vault_network_switch_prepare(
+                        switch.token.clone(),
+                        payload.as_ptr(),
+                        payload.len(),
+                    )
+                };
+                assert_eq!(status, VaultNativeStatus::Ok);
+                assert_eq!(
+                    crate::vault_network_switch_commit(switch.token),
+                    VaultNativeStatus::Ok
+                );
+            }
+            assert_eq!(selected_network(), selected);
+            for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+                for keyed in [false, true] {
+                    let message = if keyed {
+                        with_keys(network, None, 2)
+                    } else {
+                        public_account_message(network)
+                    };
+                    let result = render_public_account(message);
+                    if selected != network {
+                        assert_eq!(result.err(), Some(VaultNativeStatus::NetworkMismatch));
+                        continue;
+                    }
+                    let shown = result.unwrap();
+                    let label = match network {
+                        NetworkId::Mainnet => "mainnet",
+                        NetworkId::Testnet => "testnet",
+                    };
+                    assert!(shown["network"] == label);
+                    if keyed {
+                        assert!(shown["quantumStorage"] == true);
+                    } else {
+                        assert!(shown.get("quantumStorage").is_none());
+                    }
+                }
+            }
+        }
     }
 
     /// The display says that the QR carries keys from the QR itself.

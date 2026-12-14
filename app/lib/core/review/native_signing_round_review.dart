@@ -834,7 +834,7 @@ NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
   });
   final network = _network(content['network']);
   final outputs = _list(content['outputs'], _maximumPqOutputs);
-  if (network != SpendNetwork.testnet || outputs.isEmpty) {
+  if (outputs.isEmpty) {
     throw const FormatException();
   }
   return NativePqTransparentContent._(

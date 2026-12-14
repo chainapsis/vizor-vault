@@ -8152,7 +8152,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testActualQuantumSafeAddressRefusesMainnetThenShowsPreparedTestnetKeyZero() throws {
+  func testActualQuantumSafeAddressShowsPreparedKeyZeroOnBothNetworks() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
     func switchNetwork(_ target: IOSVaultNetwork) { switchSelectedNetwork(coordinator, store, to: target) }
@@ -8164,10 +8164,13 @@ final class VaultTests: XCTestCase {
     }
     onMain { coordinator.didBecomeActive() }
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
-    // Rust reports Mainnet selected as unavailable, which is no custody signal.
-    XCTAssertNil(revealQuantumSafe(coordinator, expected: .unavailable))
+    let mainBytes = try XCTUnwrap(revealQuantumSafe(coordinator))
+    let main = try XCTUnwrap(JSONSerialization.jsonObject(with: mainBytes) as? [String: Any])
+    XCTAssertEqual(main["network"] as? String, "mainnet")
+    XCTAssertEqual(main["kind"] as? String, "pqReceiveAddress")
+    XCTAssertTrue(try XCTUnwrap(main["address"] as? String).hasPrefix("tu1"))
     XCTAssertEqual(sessions.viewingInvalidations, 0)
-    XCTAssertEqual(sessions.viewingStatus(), 0, "Mainnet refusal keeps the vault's viewing context")
+    XCTAssertEqual(sessions.viewingStatus(), 0)
 
     switchNetwork(.testnet)
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
@@ -8184,7 +8187,7 @@ final class VaultTests: XCTestCase {
     let size = try XCTUnwrap(frame["size"] as? Int)
     XCTAssertEqual((frame["modules"] as? String)?.count, size * size)
     XCTAssertEqual(revealQuantumSafe(coordinator), bytes, "Every reveal displays the same prepared address")
-    XCTAssertEqual(sessions.pairingExports, 2)
+    XCTAssertEqual(sessions.pairingExports, 3)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -8350,7 +8353,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testActualQuantumSafeAccountRefusesMainnetThenShowsTheAccountQrWithKeys() throws {
+  func testActualQuantumSafeAccountShowsKeysOnBothNetworks() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
     func switchNetwork(_ target: IOSVaultNetwork) { switchSelectedNetwork(coordinator, store, to: target) }
@@ -8362,9 +8365,12 @@ final class VaultTests: XCTestCase {
     }
     onMain { coordinator.didBecomeActive() }
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
-    XCTAssertNil(revealQuantumSafe(coordinator, account: true, expected: .unavailable))
+    let mainBytes = try XCTUnwrap(revealQuantumSafe(coordinator, account: true))
+    let main = try XCTUnwrap(JSONSerialization.jsonObject(with: mainBytes) as? [String: Any])
+    XCTAssertEqual(main["network"] as? String, "mainnet")
+    XCTAssertEqual(main["quantumStorage"] as? Bool, true)
     XCTAssertEqual(sessions.viewingInvalidations, 0)
-    XCTAssertEqual(sessions.viewingStatus(), 0, "Mainnet refusal keeps the vault's viewing context")
+    XCTAssertEqual(sessions.viewingStatus(), 0)
 
     switchNetwork(.testnet)
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
@@ -13883,17 +13889,20 @@ final class VaultTests: XCTestCase {
       "Showing the Quantum-Safe address leaves no Security log entry")
   }
 
-  func testBridgeQuantumSafeAddressMainnetRefusalNeedsNoPINAndLeavesNoDisplay() throws {
+  func testBridgeQuantumSafeAddressMainnetNeedsNoPINOrProtectedRead() throws {
     let context = try preparedBridgePhrase()
     defer { closeBridgePhrase(context) }
     let reads = context.keychain.readPolicies.count
     let arguments: [String: Any] = ["version": 1, "id": context.id]
-    XCTAssertEqual((bridgeCall(context.messenger, "revealQuantumSafeAddress", arguments) as? FlutterError)?.code,
-      "vault_unavailable")
+    let reply = try XCTUnwrap(bridgeCall(context.messenger, "revealQuantumSafeAddress", arguments) as? [String: Any])
+    let bytes = try XCTUnwrap((reply["display"] as? FlutterStandardTypedData)?.data)
+    let display = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    XCTAssertEqual(display["network"] as? String, "mainnet")
+    XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
     XCTAssertNil(onMainValue { context.messenger.credentialChallenge })
     XCTAssertEqual(context.keychain.readPolicies.count, reads)
-    XCTAssertEqual((bridgeCall(context.messenger, "readAccountReveal", arguments) as? FlutterError)?.code,
-      "vault_cancelled")
+    XCTAssertEqual((bridgeCall(context.messenger, "cancelAccountReveal", arguments) as? [String: Any])?["status"]
+      as? String, "closed")
     XCTAssertFalse(context.coordinator.hasCleanupFault)
   }
 

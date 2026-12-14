@@ -90,7 +90,7 @@ void main() {
             );
             final show = vaultControl(VaultSemanticIds.accountExportApprove);
             expect(show.hitTestable(), findsOneWidget);
-            expect(tester.getSemantics(show).label, 'Show account QR');
+            expect(tester.getSemantics(show).label, 'Show QR with Quantum storage');
             await tester.ensureVisible(notice);
             await tester.pumpAndSettle();
             expect(rig.app.accountMessage, same(message));
@@ -100,7 +100,7 @@ void main() {
               boundaryKey: boundary,
               scenario: 'connect-failure-large-text',
               viewport: viewport,
-              primaryControls: const ['Show account QR'],
+              primaryControls: const ['Show QR with Quantum storage'],
               evidence: const {
                 'fixture': 'public account reveal unavailable reply',
                 'nativeAuthenticationExecuted': false,
@@ -136,7 +136,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      tester.getTopLeft(find.text('Tap Show account QR below.')).dy,
+      tester.getTopLeft(find.text('Choose a QR below, then confirm on this phone.')).dy,
       lessThan(tester.getTopLeft(find.text('Scan the QR.')).dy),
     );
     expect(find.textContaining('November 2026'), findsNothing);
@@ -174,7 +174,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final show = vaultControl(VaultSemanticIds.accountExportApprove);
+      final show = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
       final button = vaultControlAncestor<VaultButton>(
         VaultSemanticIds.accountExportApprove,
       );

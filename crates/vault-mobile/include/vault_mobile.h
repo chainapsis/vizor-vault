@@ -487,12 +487,12 @@ uint32_t vault_custody_validate(const uint8_t *input, size_t len);
 /* Validate canonical custody before native-selected network derivation:
  * 0 valid, 1 invalid. Grants no request or signing authority. */
 uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
-/* The selected account QR with Testnet Quantum storage keys 0 and 1 (key 23).
+/* The selected account QR with Quantum storage keys 0 and 1 (key 23).
  * Requires the 80-byte protected record from a fresh purpose-6 read. Its
  * one-use grant binds the exact record digest, selected wallet action, session
  * and deadline; cancellation, release, replacement and Lock withdraw it.
  * The call takes the grant before pointer/length validation. Hidden contexts
- * use their own native passphrase. Mainnet is unavailable before PQ seed use.
+ * use their own native passphrase.
  * Caller keeps the bytes stable for the call and clears them afterward.
  * Receive-address display instead uses viewing-only export kind 3. */
 VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size_t len);

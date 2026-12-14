@@ -23,15 +23,12 @@ use zcash_primitives::transaction::{
     sighash::{SignableInput, V7SignatureHashes},
     v7::V7Fields,
 };
-use zcash_protocol::{
-    consensus::{BranchId, TestNetwork},
-    value::ZatBalance,
-};
+use zcash_protocol::{consensus::BranchId, value::ZatBalance};
 use zeroize::Zeroize as _;
 use zip32::AccountId;
 
 use crate::{
-    Claim, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
+    Claim, Network, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
     transparent_key::{self, Key},
 };
 
@@ -206,13 +203,13 @@ impl Drop for AccountKeySlot {
 /// Signs every input. The caller has proven every claim.
 pub(crate) fn sign(
     seed: &[u8],
+    params: Network,
     request: &PqTransparentRequest,
     inputs: &[Input],
 ) -> Result<PqTransparentResponse, PqError> {
     let mut slot = AccountKeySlot(MaybeUninit::uninit());
     let account = slot.hold(
-        AccountPrivKey::from_seed(&TestNetwork, seed, AccountId::ZERO)
-            .map_err(|_| PqError::Signing)?,
+        AccountPrivKey::from_seed(&params, seed, AccountId::ZERO).map_err(|_| PqError::Signing)?,
     );
     // Growing the vector would leave copies of its signatures behind.
     let mut signatures = Vec::with_capacity(inputs.len());
@@ -307,8 +304,9 @@ mod tests {
     #[test]
     fn a_move_in_does_not_depend_on_how_own_key_outputs_are_shown() {
         let (wallet, request, _) = move_in();
-        let target = crate::nu8_target().unwrap();
-        let pczt = Pczt::parse(request.pczt(), &TestNetwork, target).unwrap();
+        let params = account(&wallet).params();
+        let target = crate::nu8_target(params).unwrap();
+        let pczt = Pczt::parse(request.pczt(), &params, target).unwrap();
         let (mut outputs, claims) =
             crate::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
         // Clearing a display claim cannot replace the independently checked origins.
@@ -330,7 +328,8 @@ mod tests {
         // then the second is not ours.
         let first = inputs[0].key.public_key;
         inputs[1].key.public_key = first;
-        let (signed, held, erased) = slots(|| sign(wallet.seed(), &request, &inputs));
+        let (signed, held, erased) =
+            slots(|| sign(wallet.seed(), account(&wallet).params(), &request, &inputs));
         assert_eq!(signed.unwrap_err(), PqError::NotOwned);
         assert_eq!((held, erased), (1, 1));
     }

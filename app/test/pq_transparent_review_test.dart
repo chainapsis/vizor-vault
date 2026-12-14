@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -274,7 +276,7 @@ void main() {
     'PQ keeps closed fields, types, resource bounds and the carrier binding',
     () {
       final changes = <String, void Function(Map<String, dynamic>)>{
-        'mainnet': (v) => v['network'] = 'mainnet',
+        'unknown network': (v) => v['network'] = 'regtest',
         'account': (v) => v['account_commitment'] = 'ab',
         'unknown input': (v) => v['input_kind'] = 'other',
         'unknown action': (v) => v['action'] = 'other',
@@ -412,6 +414,36 @@ void main() {
       },
     );
   }
+
+  testWidgets('Mainnet transaction details show the network and ZEC', (tester) async {
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    Future<void> select(int network) async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'networkState');
+        return {'version': 1, 'network': network, 'epoch': signerNetworkState.epoch + 1};
+      });
+      await verifyNativeSignerNetwork();
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+
+    final previous = signerNetworkState.network;
+    addTearDown(() => select(previous));
+    await select(1);
+    final source = _review();
+    source['content']['network'] = 'mainnet';
+    await tester.pumpWidget(MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: PqTransparentDetailsScreen(
+        review: _parse(source).pqTransparent!,
+        walletName: 'Public vault',
+        onBack: () {},
+      ),
+    ));
+    expect(row(tester, ScreenCopy.networkLabel).value, ScreenCopy.zcashMainnet);
+    expect(row(tester, 'Fee').value, '0.00265 ZEC');
+    expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
+  });
 
   testWidgets('Transaction details names the vault and the network', (
     tester,

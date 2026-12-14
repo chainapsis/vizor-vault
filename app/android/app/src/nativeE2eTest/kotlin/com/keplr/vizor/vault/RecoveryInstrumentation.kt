@@ -4633,7 +4633,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.pairingContextExport?.fill(0)
             activity.pairingContextExport = null
         }
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
     }
 
     private fun authorizeAccountDisclosure(activity: E2EMainActivity) {
@@ -5204,7 +5204,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
@@ -5243,7 +5243,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
@@ -5326,7 +5326,7 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
         check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val root = "native-immediate-producer/$case"
@@ -8605,7 +8605,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         shown(FlutterControlId.ACTION_BACK) &&
                         flutterScreenNode(FlutterScreenId.ACCOUNT_QR)?.isVisibleToUser != true
                 }
-                // Do not activate Show account QR or enter native authorization.
+                // Do not activate either account QR choice or enter native authorization.
                 clickFlutter(FlutterControlId.ACTION_BACK)
                 awaitSharedSpendHome()
             }
@@ -8699,13 +8699,13 @@ class RecoveryInstrumentation : Instrumentation() {
         node: AccessibilityNodeInfo,
     ): String {
         val lines = accessibilityLines(node)
-        val labels = if (id == FlutterControlId.ACCOUNT_EXPORT_APPROVE) {
+        val labels = if (id == FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY) {
             lines
         } else {
             lines.map { it.substringBefore(", ") }
         }
         val expected = when (id) {
-            FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex("^Show account QR$")
+            FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex("^Shielded only$")
             FlutterControlId.PHRASE_APPROVE -> Regex("^Slide to view secret passphrase$")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(

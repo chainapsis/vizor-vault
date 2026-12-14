@@ -3399,16 +3399,13 @@ class AppController extends ChangeNotifier {
   /// My address shows the Quantum-Safe address instead of the shielded one.
   bool get receiveQuantumSafe => _showReceiveAddress && _receiveQuantumSafe;
 
-  /// Quantum-Safe receive is available for the selected Testnet context.
-  bool get quantumSafeReceiveAvailable =>
-      _showReceiveAddress && _quantumSafeAvailable;
+  /// Quantum-Safe receive is available for the selected viewing context.
+  bool get quantumSafeReceiveAvailable => _showReceiveAddress;
 
   /// Connect Vizor Wallet offers the account QR with Quantum storage keys
   /// beside the shielded-only one, under the same conditions.
-  bool get accountQuantumStorageAvailable =>
-      !_showReceiveAddress && _quantumSafeAvailable;
+  bool get accountQuantumStorageAvailable => !_showReceiveAddress;
 
-  bool get _quantumSafeAvailable => kSignerNetwork == 'testnet';
   bool get waitingForReceiveAddress =>
       stage == AppStage.accountReveal &&
       _showReceiveAddress &&

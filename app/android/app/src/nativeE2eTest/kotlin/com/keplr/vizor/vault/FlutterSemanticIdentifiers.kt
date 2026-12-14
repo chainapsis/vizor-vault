@@ -64,6 +64,7 @@ internal enum class FlutterControlId(override val value: String) : FlutterContro
     RECOVERY_STEPS("vault.recovery.steps"),
     RECOVERY_EXPOSURE("vault.recovery.exposure"),
     ACCOUNT_EXPORT_APPROVE("vault.account_export.approve"),
+    ACCOUNT_EXPORT_SHIELDED_ONLY("vault.account_export.shielded_only"),
     ACCOUNT_EXPORT_HIDE("vault.account_export.hide"),
     REVIEW_APPROVE("vault.review.approve"),
     REVIEW_TRANSACTION_DETAILS("vault.review.transaction_details"),

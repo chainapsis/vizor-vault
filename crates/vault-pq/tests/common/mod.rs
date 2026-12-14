@@ -8,6 +8,7 @@ use vault_pq::{PqAccount, PqReview, review};
 use vault_protocol::{AccountCommitment, NetworkId, pq_transparent::PqTransparentRequest};
 use vault_test_host::pq_wallet::PqWallet;
 
+pub const NETWORKS: [NetworkId; 2] = [NetworkId::Mainnet, NetworkId::Testnet];
 pub const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
 /// Testnet NU8 activation: the earliest expiry a post-quantum request may carry.
 pub const TESTNET_NU8: u32 = 4_726_000;
@@ -71,4 +72,44 @@ pub fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 pub fn with_fee_plus_one(pczt: &[u8], fee: u64) -> Vec<u8> {
     let global = |fee: u64| [varint(fee), vec![0, 1, 0, 0, 1]].concat();
     replace_once(pczt, &global(fee), &global(fee + 1))
+}
+
+/// Derive the real public account export independently of the PQ host's key helpers.
+pub fn selected(network: NetworkId) -> (PqWallet, PqAccount) {
+    let wallet = PqWallet::public_on(network, "").unwrap();
+    let export = vault_test_host::round_fixture::account_from_seed(network, wallet.seed()).unwrap();
+    let context = vault_core::AccountContext::from_account_export(&export).unwrap();
+    let account = PqAccount {
+        network,
+        commitment: export.account_commitment,
+        seed_fingerprint: *export.seed_fingerprint.as_bytes(),
+        transparent_account: context.transparent_account_pubkey(),
+        orchard_viewing_key: context.orchard_fvk_bytes(),
+    };
+    assert!(account.transparent_account == wallet.account_public_key().unwrap());
+    assert!(account.orchard_viewing_key == wallet.orchard_viewing_key().unwrap());
+    (wallet, account)
+}
+
+pub fn envelope(
+    account: &PqAccount,
+    unsigned: &vault_test_host::pq_wallet::Unsigned,
+) -> PqTransparentRequest {
+    with_pczt(account, unsigned, &unsigned.pczt)
+}
+
+pub fn with_pczt(
+    account: &PqAccount,
+    unsigned: &vault_test_host::pq_wallet::Unsigned,
+    pczt: &[u8],
+) -> PqTransparentRequest {
+    let funding: Vec<_> = unsigned.funding.iter().map(Vec::as_slice).collect();
+    PqTransparentRequest::new(
+        vault_protocol::RequestId::new([9; 32]),
+        account.network,
+        account.commitment,
+        pczt,
+        &funding,
+    )
+    .unwrap()
 }
