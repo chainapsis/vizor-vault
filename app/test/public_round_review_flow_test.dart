@@ -7,6 +7,15 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
+import 'package:vizor_vault/core/review/native_signing_round_review.dart';
+import 'package:vizor_vault/core/review/spend_review.dart';
+import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
+import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
+import 'package:vizor_vault/features/signing/review/review_presentation.dart';
+import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
@@ -30,6 +39,8 @@ import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
+import 'support/independent_native_review_fixtures.dart';
+import 'support/vault_semantic_finders.dart';
 
 final _base = Map<String, dynamic>.from(
   ((jsonDecode(
@@ -108,30 +119,6 @@ const _cases = <_Case>[
     canonical: true,
     voting: false,
     round: 1,
-  ),
-  (
-    id: 'plain-transparent',
-    flow: 'Transparent payment',
-    fixture: '@output-roles/plain-t-mainnet.native-review.json',
-    canonical: true,
-    voting: false,
-    round: 0,
-  ),
-  (
-    id: 'tex',
-    flow: 'Linked TEX',
-    fixture: '@signing_round_owned_transparent_review.json',
-    canonical: true,
-    voting: false,
-    round: 1,
-  ),
-  (
-    id: 'one-time-input',
-    flow: 'One-time input',
-    fixture: '@signing_round_one_time_mixed_review.json',
-    canonical: true,
-    voting: false,
-    round: 0,
   ),
 ];
 
@@ -230,31 +217,22 @@ class _Rig {
           ? jsonDecode(
               File('../fixtures/app/spend_v2_review.json').readAsStringSync(),
             ) as Map<String, dynamic>
-          : scenario.fixture == null || scenario.fixture!.startsWith('@')
+          : scenario.fixture == null
           ? _base
           : _nativeReview(scenario.fixture!),
       canonicalRound: scenario.canonical,
       roundReviewBuilder: scenario.canonical
-          ? (id) => scenario.fixture?.startsWith('@') == true
-                ? (jsonDecode(
-                      File('../fixtures/app/${scenario.fixture!.substring(1)}')
-                          .readAsStringSync(),
-                    ) as Map<String, dynamic>
-                    ..['operation_id'] = id
-                    ..['review_binding'] = sharedSpendFixtureHandle)
-                : _round(
-                    scenario.voting
-                        ? service.votingRoundReview(
-                            id,
-                            memberCount: scenario.id == 'voting-single' ? 1 : 2,
-                          )
-                        : scenario.id == 'shielding'
-                        ? shieldingRoundForDisplay(
-                            service.defaultRoundReview(id),
-                          )
-                        : service.defaultRoundReview(id),
-                    scenario,
-                  )
+          ? (id) => _round(
+              scenario.voting
+                  ? service.votingRoundReview(
+                      id,
+                      memberCount: scenario.id == 'voting-single' ? 1 : 2,
+                    )
+                  : scenario.id == 'shielding'
+                  ? shieldingRoundForDisplay(service.defaultRoundReview(id))
+                  : service.defaultRoundReview(id),
+              scenario,
+            )
           : null,
     );
     final publicFrame = jsonDecode(
@@ -411,6 +389,212 @@ class _Rig {
   }
 }
 
+String _hex(List<int> bytes) =>
+    bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+
+String _wireName(Enum value) => value.name.replaceAllMapped(
+  RegExp('[A-Z]'),
+  (match) => '_${match[0]!.toLowerCase()}',
+);
+
+void _expectCaptureFacts(
+  IndependentNativeReviewFixture capture,
+  NativeSigningRoundReview decoded,
+) {
+  final raw = capture.review;
+  final content = raw['content'] as Map;
+  final member = ((content['members'] as List).single as Map)['review'] as Map;
+  final actual = decoded.members.single.review;
+  expect(decoded.operationId, capture.ownerId);
+  expect(decoded.requestDigest, raw['request_digest']);
+  expect(decoded.reviewBinding, capture.binding);
+  expect(decoded.network.name, capture.network);
+  expect(decoded.accountCommitmentHex, raw['account_commitment']);
+  expect(decoded.memberCount, 1);
+  expect(decoded.members.single.ordinal, 0);
+  expect(decoded.intermediates, isEmpty);
+  expect(actual.review.scope, isA<SingleSpendScope>());
+  expect(_hex(actual.identity.requestId), member['request_id']);
+  expect(_hex(actual.identity.requestDigest), member['request_digest']);
+  expect(_hex(actual.identity.accountCommitment), member['account_commitment']);
+  expect(_hex(actual.identity.reviewHash), member['review_hash']);
+  expect(_hex(actual.identity.effectHash), member['effect_hash']);
+  expect(_hex(actual.identity.shieldedSighash), member['shielded_sighash']);
+  expect(decoded.feeZat, content['fee_zat']);
+  expect(decoded.totalLeavingZat, content['total_leaving_zat']);
+  final geometry = raw['projected_response_geometry'] as Map;
+  expect(decoded.projectedResponseBytes, geometry['canonical_bytes']);
+  expect(decoded.projectedResponseFragments, geometry['fragment_count']);
+  expect(
+    actual.review.inputs.map((input) => [
+      input.pool.name,
+      input.valueZat,
+      _wireName(input.authorization),
+      _wireName(input.addressSource),
+    ]).toList(),
+    (member['inputs'] as List).cast<Map>().map((input) => [
+      input['pool'], input['value_zat'], input['authorization'],
+      input['address_source'],
+    ]).toList(),
+  );
+  expect(
+    actual.review.transparentInputs.map((input) => [
+      input.scope.name, input.valueZat, input.childIndex,
+    ]).toList(),
+    (member['transparent_inputs'] as List).cast<Map>().map((input) => [
+      input['scope'], input['value_zat'], input['child_index'],
+    ]).toList(),
+  );
+  expect(
+    actual.review.outputs.map((output) => [
+      output.pool.name, _wireName(output.role), output.addressKind.name,
+      output.amountZat,
+    ]).toList(),
+    (member['outputs'] as List).cast<Map>().map((output) => [
+      output['pool'], output['role'], output['address_kind'], output['amount_zat'],
+    ]).toList(),
+  );
+  if (capture.path.startsWith('payments/') ||
+      capture.path.startsWith('sapling-')) {
+    expect(capture.network, 'testnet');
+    expect(
+      actual.review.inputs.any((input) =>
+        input.pool == SpendPool.sapling &&
+        input.authorization == SpendInputAuthorization.required),
+      isTrue,
+    );
+  }
+  if (capture.path == 'mixed.json') {
+    expect(actual.review.inputs.map((input) => input.addressSource), [
+      SpendInputAddressSource.refund,
+      SpendInputAddressSource.oneTime,
+      SpendInputAddressSource.standard,
+    ]);
+  } else if (capture.path == 'plain-t-mainnet.json' ||
+      capture.path == 'owned-transparent.json') {
+    expect(capture.network, 'mainnet');
+    expect(actual.review.transparentInputs.single.scope,
+      capture.path == 'plain-t-mainnet.json'
+          ? SpendTransparentInputScope.external
+          : SpendTransparentInputScope.ephemeral);
+    expect(actual.review.paymentDestinations.single.addressKind,
+      capture.path == 'plain-t-mainnet.json'
+          ? SpendAddressKind.transparent
+          : SpendAddressKind.tex);
+  }
+  capture.verifyUnchanged();
+}
+
+Future<void> _selectCaptureNetwork(String network) async {
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    expect(call.method, 'networkState');
+    expect(call.arguments, isNull);
+    return {
+      'version': 1,
+      'network': network == 'mainnet' ? 1 : 2,
+      'epoch': signerNetworkState.epoch + 1,
+    };
+  });
+  try {
+    await verifyNativeSignerNetwork();
+    expect(signerNetworkState.name, network);
+  } finally {
+    messenger.setMockMethodCallHandler(channel, null);
+  }
+}
+
+// Direct captured-model/controller/widget proof. AppController route transfer,
+// native QR intake and signing are deliberately not simulated by this rig.
+final class _NativeCaptureRig {
+  _NativeCaptureRig(this.capture) {
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) {
+        expectSync(id == capture.ownerId, isTrue);
+        capture.verifyUnchanged();
+        return capture.review;
+      },
+    );
+    service.onScanAcknowledge = (id) async {
+      expectSync(id == capture.ownerId, isTrue);
+      await verification.future;
+    };
+    service.transformReply = (method, value) {
+      return method == 'terminateSigningOperation'
+          ? termination.future.then((_) => value)
+          : value;
+    };
+    controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _Camera(Future<bool>.value(true)),
+    );
+  }
+
+  final IndependentNativeReviewFixture capture;
+  late final RecordingSharedSpendService service;
+  late final SharedRequestController controller;
+  final verification = Completer<void>();
+  final presentation = Completer<void>();
+  final termination = Completer<void>();
+  var presentationCalls = 0;
+  var disposed = false;
+
+  Future<void> adopt(WidgetTester tester) async {
+    await _selectCaptureNetwork(capture.network);
+    service.installChannel();
+    final session = SharedSpendScanSession.fromUnifiedReply({
+      'version': 1,
+      'id': capture.ownerId,
+      'handle': sharedSpendFixtureHandle,
+      'phase': 'scanning',
+      'replacementCandidate': false,
+      'signingRound': true,
+    }, capture.ownerId);
+    final adoption = controller.prepareUnifiedSelection(
+      session,
+      UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1, 'expectedFragments': 1,
+      }),
+      confirmPresentation: () {
+        presentationCalls++;
+        return presentation.future;
+      },
+    );
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(adoption),
+    );
+    await _pump(tester);
+    expect(controller.phase, RequestPhase.verifying);
+    expect(controller.review, isNull);
+    expect(service.roundScanAcknowledgements, [capture.ownerId]);
+    expect(controller.operationId, capture.ownerId);
+    expect(controller.stableScanHandle, sharedSpendFixtureHandle);
+    expect(service.starts, isEmpty);
+  }
+
+  Future<void> dispose(WidgetTester tester) async {
+    if (disposed) return;
+    if (!verification.isCompleted) verification.complete();
+    if (!presentation.isCompleted) presentation.complete();
+    if (!termination.isCompleted) termination.complete();
+    if (controller.hasOwner) {
+      final closing = controller.close(terminal: true);
+      await _pump(tester);
+      await closing;
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await service.dispose();
+    capture.verifyUnchanged();
+    disposed = true;
+  }
+}
+
 Future<void> _pump(WidgetTester tester) async {
   for (var i = 0; i < 5; i++) {
     await tester.pump(const Duration(milliseconds: 5));
@@ -444,11 +628,208 @@ void main() {
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
+  for (final path in independentNativeReviewPaths) {
+    test('current native payment preserves immutable facts: $path', () {
+      final capture = independentNativeReview(path);
+      final decoded = NativeSigningRoundReview.fromNative(
+        capture.review,
+        expectedBinding: capture.binding,
+      );
+      _expectCaptureFacts(capture, decoded);
+      final wrongBinding =
+          '${capture.binding.startsWith('0') ? '1' : '0'}'
+          '${capture.binding.substring(1)}';
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          capture.review,
+          expectedBinding: wrongBinding,
+        ),
+        throwsFormatException,
+      );
+      capture.verifyUnchanged();
+    });
+  }
+
+  test('current native loader rejects unknown and basename-only keys', () {
+    for (final path in ['../mixed.json', 'transparent.json', 'unknown.json']) {
+      expect(() => independentNativeReview(path), throwsArgumentError);
+    }
+    final tex = independentNativeReview('owned-transparent.json');
+    final sapling = independentNativeReview('payments/owned-transparent.json');
+    expect(tex.network, 'mainnet');
+    expect(sapling.network, 'testnet');
+    expect(tex.review['request_digest'], isNot(sapling.review['request_digest']));
+    tex.verifyUnchanged();
+    sapling.verifyUnchanged();
+  });
+
+  for (final (path, checksum) in const [
+    (
+      'output-roles/plain-t-mainnet.native-review.json',
+      '574ef6d0e36fc2cc8c04bc631ef76227d3de639d193c6c2113a7d54fb8596a10',
+    ),
+    (
+      'signing_round_owned_transparent_review.json',
+      '8b5d0e60033c5350d1185a6a08c89ee40bcd1a96e88044e67f075918ce63ff31',
+    ),
+    (
+      'signing_round_one_time_mixed_review.json',
+      '26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542',
+    ),
+  ]) {
+    test('historical native payment stays refused: $path', () {
+      final file = File('../fixtures/app/$path');
+      final source = file.readAsStringSync();
+      final hash = Process.runSync('python3', [
+        '-c',
+        'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+        file.path,
+      ]);
+      expect(hash.exitCode, 0);
+      expect((hash.stdout as String).trim(), checksum);
+      final raw = jsonDecode(source) as Map<String, dynamic>;
+      expect(raw['schema_version'], 2);
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          raw,
+          expectedBinding: raw['review_binding'] as String,
+        ),
+        throwsFormatException,
+      );
+      expect(file.readAsStringSync(), source);
+    });
+  }
+
+  for (final path in [
+    'plain-t-mainnet.json',
+    'owned-transparent.json',
+    'mixed.json',
+  ]) {
+    testWidgets('current native public review keeps owner and cleanup: $path', (
+      tester,
+    ) async {
+      _viewport(tester, _views.first);
+      final capture = independentNativeReview(path);
+      final rig = _NativeCaptureRig(capture);
+      addTearDown(() => rig.dispose(tester));
+      await rig.adopt(tester);
+      expect(rig.controller.protectedReadSerial, 0);
+      expect(rig.service.approvals, isEmpty);
+      rig.verification.complete();
+      await _pump(tester);
+      expect(rig.controller.phase, RequestPhase.reviewing);
+      final ready = rig.controller.review! as SharedRoundReviewReady;
+      expect(ready.id, capture.ownerId);
+      expect(ready.binding.reviewBinding, capture.binding);
+      _expectCaptureFacts(capture, ready.review);
+      expect(rig.controller.presentationPending, isTrue);
+      expect(rig.controller.canApprove, isFalse);
+      await rig.controller.approve();
+      expect(rig.service.approvals, isEmpty);
+      expect(rig.controller.protectedReadSerial, 0);
+
+      await tester.pumpWidget(MaterialApp(
+        theme: buildAppTheme(_views.first.brightness),
+        home: SharedRequestScreen(
+          controller: rig.controller,
+          onExit: () => rig.controller.close(terminal: true),
+          presentationService: _Presentation(),
+        ),
+      ));
+      await _pump(tester);
+      expect(rig.presentationCalls, 1);
+      expect(rig.controller.presentationPending, isTrue);
+      rig.presentation.complete();
+      await tester.pumpAndSettle();
+      expect(rig.controller.presentationPending, isFalse);
+      expect(rig.controller.canApprove, isTrue);
+      expect(rig.controller.review, same(ready));
+      final unit = capture.network == 'mainnet' ? 'ZEC' : 'TAZ';
+      final amount = formatReviewZecAmount(ready.review.paymentOutputZat);
+      expect(tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+        'Slide to send $amount $unit');
+      expect(vaultControl(VaultSemanticIds.reviewSource), findsOneWidget);
+      expect(find.text('Request 1 of 2'), findsNothing);
+      expect(find.text('Request 2 of 2'), findsNothing);
+      expect(find.textContaining('Continues'), findsNothing);
+      expect(vaultControl(VaultSemanticIds.actionScanNextRequest), findsNothing);
+      expect(find.text(ScreenCopy.publicRecipientCaution),
+        path == 'mixed.json' ? findsNothing : findsOneWidget);
+
+      final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.text(capture.network == 'mainnet'
+          ? ScreenCopy.zcashMainnet : ScreenCopy.zcashTestnet), findsWidgets);
+      expect(find.text(path == 'mixed.json'
+          ? 'Stays shielded' : '1 output is transparent'), findsOneWidget);
+      expect(rig.controller.review, same(ready));
+      _expectCaptureFacts(capture, ready.review);
+      final back = find.text('Back to review');
+      await tester.ensureVisible(back);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(rig.service.approvals, isEmpty);
+      expect(rig.controller.protectedReadSerial, 0);
+      expect(rig.controller.response, isNull);
+      expect(rig.service.frameRequests, isEmpty);
+
+      final closing = rig.controller.close(terminal: true);
+      await _pump(tester);
+      expect(rig.controller.phase, RequestPhase.closing);
+      expect(rig.controller.hasOwner, isTrue);
+      expect(rig.service.terminated, [capture.ownerId]);
+      final terminal = rig.service.channelCalls.singleWhere(
+        (call) => call.method == 'terminateSigningOperation');
+      expect(terminal.arguments, {'version': 1, 'id': capture.ownerId});
+      rig.termination.complete();
+      await _pump(tester);
+      await closing;
+      expect(rig.controller.hasOwner, isFalse);
+      expect(rig.controller.phase, RequestPhase.idle);
+      expect(rig.service.roundScanAcknowledgements, [capture.ownerId]);
+      expect(rig.service.cancelCalls, isEmpty);
+      expect(tester.takeException(), isNull);
+      await rig.dispose(tester);
+    });
+  }
+
+  testWidgets('current native reviewed foreign owner fails closed', (tester) async {
+    final capture = independentNativeReview('plain-t-mainnet.json');
+    _expectCaptureFacts(capture, NativeSigningRoundReview.fromNative(
+      capture.review, expectedBinding: capture.binding));
+    final rig = _NativeCaptureRig(capture);
+    addTearDown(() => rig.dispose(tester));
+    final original = rig.service.transformReply;
+    rig.service.transformReply = (method, value) =>
+        method == 'acknowledgeSigningScanHidden'
+            ? {...value as Map, 'ownerId': 'cd' * 32}
+            : original!(method, value);
+    await rig.adopt(tester);
+    rig.presentation.complete();
+    rig.verification.complete();
+    await _pump(tester);
+    expect(rig.controller.phase, RequestPhase.idle);
+    expect(rig.controller.responseFailureCode, 'invalid_shared_spend_event');
+    expect(rig.controller.hasOwner, isFalse);
+    expect(rig.controller.review, isNull);
+    expect(rig.controller.response, isNull);
+    expect(rig.controller.protectedReadSerial, 0);
+    expect(rig.service.approvals, isEmpty);
+    expect(rig.service.frameRequests, isEmpty);
+    expect(rig.service.cancelCalls, [
+      (id: capture.ownerId, handle: sharedSpendFixtureHandle),
+    ]);
+    expect(rig.service.terminated, isEmpty);
+    capture.verifyUnchanged();
+    await rig.dispose(tester);
+  });
+
   for (final scene in _cases.where(
     (scene) => const {
       'max-send',
       'migration-private-round-2',
-      'one-time-input',
     }.contains(scene.id),
   )) {
     testWidgets(
