@@ -3,10 +3,46 @@ import CryptoKit
 import UIKit
 @testable import Runner
 
+func observedWipes(_ action: () throws -> Void) rethrows -> [Int] {
+  var lengths: [Int] = []
+  try IOSSharedSpendBytes.$observeErase.withValue({ count, cleared in
+    XCTAssertTrue(cleared)
+    lengths.append(count)
+  }, operation: action)
+  return lengths
+}
+
 final class SharedSpendTests: XCTestCase {
   private func onMain(_ body: () -> Void) {
     if Thread.isMainThread { body() }
     else { DispatchQueue.main.sync(execute: body) }
+  }
+
+  func testHandleRetiresBothResponseTokensAndErasesAThrowingBorrow() throws {
+    let handle = IOSNativeHandle(roundReplay(10).response)
+    let wipes = try observedWipes {
+      XCTAssertThrowsError(try handle.withValue { pair -> Bool in
+        handle.close()
+        XCTAssertTrue(IOSSharedSpendBytes.sameToken(pair.display, token(10)))
+        XCTAssertTrue(IOSSharedSpendBytes.sameToken(pair.acknowledgement, token(11)))
+        throw IOSVaultFailure.cancelled
+      })
+      handle.close()
+      XCTAssertNil(handle.withValue { _ in true })
+    }
+    XCTAssertEqual(wipes, Array(repeating: MemoryLayout<VaultRoundResponseHandle>.size, count: 2))
+  }
+
+  func testHandleDeinitErasesTokenAndComparisonChecksEveryByte() {
+    let wipes = observedWipes {
+      let handle = IOSNativeHandle(token())
+      for index in 0..<MemoryLayout<VaultNativeToken>.size {
+        var other = token()
+        withUnsafeMutableBytes(of: &other) { $0[index] ^= 1 }
+        XCTAssertFalse(IOSSharedSpendBytes.sameToken(handle.value, other))
+      }
+    }
+    XCTAssertEqual(wipes, [MemoryLayout<VaultNativeToken>.size])
   }
 
 
@@ -598,7 +634,7 @@ final class SharedSpendTests: XCTestCase {
         let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           foreground: { true },
           acknowledge: { _, _ in }, review: { _, _, _, _ in },
-          finish: { _, _, _, _, _, _ in }, redisplay: { _, _, _, _, _ in },
+          finish: { _, _, _, _, _, admit, _ in admit(); }, redisplay: { _, _, _, _, _ in },
           frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
           cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
           clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
@@ -630,7 +666,7 @@ final class SharedSpendTests: XCTestCase {
         let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           now: { 100 }, foreground: { true },
           acknowledge: { _, _ in }, review: { _, _, _, _ in },
-          finish: { _, _, _, _, _, _ in }, redisplay: { _, _, _, _, _ in },
+          finish: { _, _, _, _, _, admit, _ in admit(); }, redisplay: { _, _, _, _, _ in },
           frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
           cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
           clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
@@ -1044,7 +1080,7 @@ final class SharedSpendTests: XCTestCase {
     let cases = try XCTUnwrap(fixture["cases"] as? [String: [String: Any]])
     let binding = [UInt8](repeating: 0x54, count: 32)
     for (name, amount) in [
-      "payment": "0.00765", "move_in": "0.00015", "move_out": "0.00265", "shielding": "0.00275",
+      "payment": "0.015", "move_in": "0.025", "move_out": "0.00265", "shielding": "0.00275",
     ] {
       let review = try XCTUnwrap(cases[name])
       let content = try XCTUnwrap(review["content"] as? [String: Any])
@@ -1076,7 +1112,7 @@ final class SharedSpendTests: XCTestCase {
       let aliases = ["1", "2", "3"].map { String(repeating: $0, count: 64) }
       var nextAlias = 0
       var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
-      var finishCompletion: ((Result<VaultRoundResponseHandle, IOSVaultFailure>) -> Void)?
+      var finishCompletion: ((IOSSigningRoundFinishOutcome) -> Void)?
       var events: [[String: Any]] = []
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
@@ -1084,7 +1120,7 @@ final class SharedSpendTests: XCTestCase {
       let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { 100 }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in completion(.success(held)) },
-        finish: { _, _, _, _, _, completion in finishCompletion = completion },
+        finish: { _, _, _, _, _, admit, completion in admit(); finishCompletion = completion },
         redisplay: { _, _, _, _, completion in completion(.failure(.unavailable)) },
         frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
         concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
@@ -1137,7 +1173,7 @@ final class SharedSpendTests: XCTestCase {
             done(result)
           },
           review: { _, _, _, done in XCTFail("Failed intake must not review"); done(.failure(.native)) },
-          finish: { _, _, _, _, _, done in XCTFail("Failed intake must not authenticate/sign"); done(.failure(.native)) },
+          finish: { _, _, _, _, _, admit, done in admit(); XCTFail("Failed intake must not authenticate/sign"); done(.failure(.native)) },
           redisplay: { _, _, _, _, done in XCTFail("Failed intake must not redisplay"); done(.failure(.native)) },
           frame: { _, _, _, _, _, _, done in XCTFail("Failed intake must not display"); done(.failure(.native)) },
           cancelIntake: { _ in cancelled += 1; return 0 }, concealRequest: { _ in XCTFail("No review token"); return 0 },
@@ -1147,9 +1183,12 @@ final class SharedSpendTests: XCTestCase {
         let adopted = try! coordinator.adopt(id: id, begin: self.roundScan(10), storageOwner: owner).get()
         _ = coordinator.acceptFrame(self.roundScan(10, state: 3, unique: 1, expected: 1), handle: adopted.handle)
         XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, result: self.roundHidden(11), completeCamera: { true }))
-        coordinator.acknowledgeHidden(id: id, handle: adopted.handle) { result in
-          completions += 1; observed = result.failure
+        let wipes = observedWipes {
+          coordinator.acknowledgeHidden(id: id, handle: adopted.handle) { result in
+            completions += 1; observed = result.failure
+          }
         }
+        XCTAssertTrue(wipes.contains(MemoryLayout<VaultRoundHiddenAcknowledgeResult>.size))
         XCTAssertEqual(observed, expected, "Native status \(status)")
         XCTAssertEqual(completions, 1); XCTAssertEqual(cancelled, 1)
         XCTAssertFalse(coordinator.hasOwner)
@@ -1194,7 +1233,7 @@ final class SharedSpendTests: XCTestCase {
         now: { clock }, foreground: { foreground },
         acknowledge: { _, _ in XCTFail("no hidden acknowledgement") },
         review: { _, _, _, _ in XCTFail("no review") },
-        finish: { _, _, _, _, _, _ in XCTFail("no approval") },
+        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("no approval") },
         redisplay: { _, _, _, _, _ in XCTFail("no response") },
         frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in },
@@ -1245,7 +1284,7 @@ final class SharedSpendTests: XCTestCase {
             operationId: String(repeating: "ab", count: 32), roundIndex: 0
           )))
         },
-        finish: { _, _, _, _, _, completion in
+        finish: { _, _, _, _, _, admit, completion in admit();
           completion(.success(self.roundReplay(12).response))
         },
         redisplay: { _, _, _, _, completion in
@@ -1331,6 +1370,7 @@ final class SharedSpendTests: XCTestCase {
         var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
         var reviewOperationId = String(repeating: "ab", count: 32)
         var reviewRoundIndex = 0
+        var deliverReview: (() -> Void)?
         var clock: TimeInterval = 100
         let gate = IOSVaultStorageGate()
         let owner = try! gate.reserveOwner()
@@ -1338,11 +1378,10 @@ final class SharedSpendTests: XCTestCase {
           now: { clock }, foreground: { true },
           acknowledge: { _, completion in acknowledgement = completion },
           review: { _, _, _, completion in
-            completion(.success(self.roundReview(
-              operationId: reviewOperationId, roundIndex: reviewRoundIndex
-            )))
+            let review = self.roundReview(operationId: reviewOperationId, roundIndex: reviewRoundIndex)
+            deliverReview = { completion(.success(review)) }
           },
-          finish: { _, _, _, _, _, completion in
+          finish: { _, _, _, _, _, admit, completion in admit();
             completion(.success(self.roundReplay(12).response))
           },
           redisplay: { _, _, _, _, completion in
@@ -1375,6 +1414,8 @@ final class SharedSpendTests: XCTestCase {
           reviewed = try? $0.get()
         }
         acknowledgement?(roundReviewed(12))
+        deliverReview?()
+        deliverReview = nil
         var signed: [String: Any]?
         coordinator.finish(
           id: id,
@@ -1406,7 +1447,13 @@ final class SharedSpendTests: XCTestCase {
         coordinator.acknowledgeHidden(id: id, handle: second.handle) {
           replacement = try? $0.get()
         }
-        acknowledgement?(roundReviewed(22, outcome: 3))
+        let wipes = observedWipes {
+          acknowledgement?(roundReviewed(22, outcome: 3))
+        }
+        XCTAssertTrue(wipes.contains(MemoryLayout<VaultRoundHiddenAcknowledgeResult>.size))
+        XCTAssertNil(replacement)
+        deliverReview?()
+        deliverReview = nil
 
         XCTAssertEqual(replacement?["outcome"] as? String, "replaced")
         XCTAssertNotEqual(replacement?["ownerId"] as? String, id)
@@ -1436,7 +1483,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, completion in
           completion(.success(self.roundReview(operationId: operationId, roundIndex: 0, fragmentCount: 32)))
         },
-        finish: { _, _, _, _, _, completion in
+        finish: { _, _, _, _, _, admit, completion in admit();
           completion(.success(self.roundReplay(30).response))
         },
         redisplay: { _, _, _, _, completion in
@@ -1548,7 +1595,7 @@ final class SharedSpendTests: XCTestCase {
             operationId: operationId, roundIndex: 0
           )))
         },
-        finish: { _, _, _, _, _, completion in
+        finish: { _, _, _, _, _, admit, completion in admit();
           completion(.success(self.roundReplay(30).response))
         },
         redisplay: { _, _, _, _, completion in
@@ -1613,7 +1660,7 @@ final class SharedSpendTests: XCTestCase {
       var nextAlias = 0
       var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var reviewCompletion: ((Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void)?
-      var finishCompletion: ((Result<VaultRoundResponseHandle, IOSVaultFailure>) -> Void)?
+      var finishCompletion: ((IOSSigningRoundFinishOutcome) -> Void)?
       var requestRetireCount = 0
       var terminalCount = 0
       let gate = IOSVaultStorageGate()
@@ -1621,7 +1668,7 @@ final class SharedSpendTests: XCTestCase {
       let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in reviewCompletion = completion },
-        finish: { _, _, _, _, _, completion in finishCompletion = completion },
+        finish: { _, _, _, _, _, admit, completion in admit(); finishCompletion = completion },
         redisplay: { _, _, _, _, completion in
           completion(.success(self.roundFrames()))
         },
@@ -1692,8 +1739,36 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testSigningRoundCancellationRetainsFrozenReviewForFreshRetry() {
+    checkSigningRoundFinishFailure(.cancelled, hasPrior: true)
+  }
+
+  func testExpiredApprovalBeforeAdmissionKeepsPriorRoundUntilReviewCancellation() {
+    checkSigningRoundFinishFailure(.expired, hasPrior: true, approvalStatus: 0)
+  }
+
+  func testExpiredApprovalBeforeAdmissionCancelsCleanlyWithoutAPriorRound() {
+    checkSigningRoundFinishFailure(.expired, hasPrior: false, approvalStatus: 0)
+  }
+
+  func testNativeExpiredApprovalRefusalTerminatesPriorRound() {
+    checkSigningRoundFinishFailure(.expired, hasPrior: true, approvalStatus: 5)
+  }
+
+  func testNativeExpiredApprovalRefusalTerminatesWithoutPriorRound() {
+    checkSigningRoundFinishFailure(.expired, hasPrior: false, approvalStatus: 5)
+  }
+
+  func testNativeBusyApprovalPreservesCredentialTerminalReplyWithPriorRound() {
+    checkSigningRoundFinishFailure(.busy, hasPrior: true, approvalStatus: 4)
+  }
+
+  func testNativeBusyApprovalPreservesCredentialTerminalReplyWithoutPriorRound() {
+    checkSigningRoundFinishFailure(.busy, hasPrior: false, approvalStatus: 4)
+  }
+
+  private func checkSigningRoundFinishFailure(_ failure: IOSVaultFailure, hasPrior: Bool,
+                                            approvalStatus: UInt32? = nil) {
     onMain {
-      for failure in [IOSVaultFailure.cancelled] {
       let id = String(repeating: "a", count: 64)
       let operationId = String(repeating: "ab", count: 32)
       let aliases = ["1", "2", "3", "4", "5", "6"].map {
@@ -1702,19 +1777,30 @@ final class SharedSpendTests: XCTestCase {
       var nextAlias = 0
       var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var reviewCompletion: ((Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void)?
-      var finishCompletion: ((Result<VaultRoundResponseHandle, IOSVaultFailure>) -> Void)?
+      var finishCompletion: ((IOSSigningRoundFinishOutcome) -> Void)?
       var requestRetireCount = 0
       var terminalCount = 0
       var now: TimeInterval = 100
       var finishAttempts = 0
+      var admissions = 0
+      var events: [[String: Any]] = []
       var redisplayRoundIndex = 0
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
+      let approvalFixture = approvalStatus.map { VaultTests.signingApprovalFixture(status: $0) }
       let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { now }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in reviewCompletion = completion },
-        finish: { _, _, _, _, _, completion in
-          finishAttempts += 1; finishCompletion = completion
+        finish: { token, binding, detail, _, diagnostics, admit, completion in
+          let firstPrior = hasPrior && finishAttempts == 0
+          finishAttempts += 1
+          if let (vault, _) = approvalFixture, !firstPrior {
+            vault.finishSigningRound(review: token, binding: binding, pinDisplayDetail: detail,
+              admitted: admit, diagnostics: diagnostics, completion: completion)
+            return
+          }
+          if failure != .expired || firstPrior { admit() }
+          finishCompletion = completion
         },
         redisplay: { _, _, _, _, completion in
           completion(.success(self.roundFrames(roundIndex: redisplayRoundIndex)))
@@ -1724,9 +1810,10 @@ final class SharedSpendTests: XCTestCase {
         terminalCancel: { _ in terminalCount += 1; return 0 },
         clearCamera: { _ in },
         makeAlias: { defer { nextAlias += 1 }; return aliases[nextAlias] },
-        event: { _ in }
+        event: { events.append($0) }
       )
 
+      if hasPrior {
       let first = try! coordinator.adopt(
         id: id, begin: roundScan(30), storageOwner: owner
       ).get()
@@ -1746,12 +1833,13 @@ final class SharedSpendTests: XCTestCase {
       coordinator.finish(
         id: id,
         reviewId: firstReview!["reviewId"] as! String,
-        binding: firstReview!["binding"] as! String
-      ) { firstResponse = try? $0.get() }
+        binding: firstReview!["binding"] as! String,
+        admitted: { admissions += 1 }) { firstResponse = try? $0.get() }
       finishCompletion?(.success(roundReplay(32).response))
       XCTAssertEqual(try! coordinator.concealResponse(
         id: id, displayId: firstResponse!["displayId"] as! String
       ).get()["status"] as? String, "hidden")
+      }
 
       let second = try! coordinator.adopt(
         id: id, begin: roundScan(40), storageOwner: owner
@@ -1765,20 +1853,82 @@ final class SharedSpendTests: XCTestCase {
       var reviewed: [String: Any]?
       coordinator.acknowledgeHidden(id: id, handle: second.handle) { reviewed = try? $0.get() }
       acknowledgement?(roundReviewed(42))
-      reviewCompletion?(.success(roundReview(operationId: operationId)))
+      reviewCompletion?(.success(roundReview(operationId: operationId, roundIndex: hasPrior ? 1 : 0)))
 
       XCTAssertEqual(reviewed?["ownerId"] as? String, id)
+      if let status = approvalStatus {
+        let bridge = VaultTests.signingBridgeFixture(coordinator, ownerID: id)
+        let peer = NativeBridgeTestMessenger()
+        peer.configure(bridge, presenter: nil); bridge.didBecomeActive()
+        var rawReply: Any?
+        peer.startReply = { rawReply = $0 }
+        var reply: Any?
+        peer.call("finishSharedSpend", arguments: ["version": 1, "id": id,
+          "reviewId": reviewed!["reviewId"]!, "binding": reviewed!["binding"]!]) { reply = $0 }
+        if status == 0 {
+          XCTAssertEqual((reply as? FlutterError)?.code, "vault_expired")
+          XCTAssertFalse(events.contains { ["error", "revoked"].contains($0["phase"] as? String ?? "") })
+        } else {
+          XCTAssertEqual((reply as? FlutterError)?.code, status == 4 ? "vault_busy" : "vault_expired")
+          let terminal = rawReply as? [String: Any] ?? [:]
+          XCTAssertEqual(terminal["version"] as? Int, 1)
+          XCTAssertNotNil(terminal["operation"] as? String)
+          XCTAssertEqual(terminal["next"] as? String, "failed")
+          XCTAssertEqual(terminal["code"] as? String, status == 4 ? "busy" : "expired")
+          XCTAssertNil(terminal["phase"], "A purpose error dictionary changes the Dart error code")
+          XCTAssertNil(terminal["result"])
+          XCTAssertTrue(events.contains { $0["phase"] as? String == "error" })
+        }
+        XCTAssertNil(peer.credentialChallenge)
+        var cancelReply: Any?
+        peer.call("cancelSharedSpendReview", arguments: ["version": 1, "id": id,
+          "reviewId": reviewed!["reviewId"]!]) { cancelReply = $0 }
+        let cancelled = cancelReply as? [String: Any] ?? [:]
+        XCTAssertEqual(cancelled["status"] as? String, status == 0 ? "cancelled" : "absent")
+        XCTAssertEqual(cancelled["retained"] as? Bool, status == 0 && hasPrior)
+        XCTAssertEqual(requestRetireCount, status == 0 ? 1 : 0)
+        XCTAssertEqual(terminalCount, status == 0 ? 0 : 1)
+        XCTAssertEqual(admissions, hasPrior ? 1 : 0)
+        XCTAssertTrue(coordinator.canStart(id: id))
+        approvalFixture?.1()
+        return
+      }
       var finishFailure: IOSVaultFailure?
       coordinator.finish(
         id: id,
         reviewId: reviewed!["reviewId"] as! String,
-        binding: reviewed!["binding"] as! String
-      ) { finishFailure = $0.failure }
+        binding: reviewed!["binding"] as! String,
+        admitted: { admissions += 1 }) { finishFailure = $0.failure }
       now = 110
       finishCompletion?(.failure(failure))
       XCTAssertEqual(finishFailure, failure)
       XCTAssertEqual(requestRetireCount, 0)
       XCTAssertEqual(terminalCount, 0)
+      if failure == .expired {
+        XCTAssertEqual(admissions, hasPrior ? 1 : 0, "Late approval expiry must precede credential admission")
+        XCTAssertFalse(coordinator.hasCleanupFault)
+        XCTAssertFalse(events.contains { ["error", "revoked"].contains($0["phase"] as? String ?? "") })
+        let bridge = VaultTests.signingBridgeFixture(coordinator, ownerID: id)
+        let peer = NativeBridgeTestMessenger()
+        peer.configure(bridge, presenter: nil); bridge.didBecomeActive()
+        var expiredReply: Any?
+        peer.call("finishSharedSpend", arguments: ["version": 1, "id": id,
+          "reviewId": reviewed!["reviewId"]!, "binding": reviewed!["binding"]!]) { expiredReply = $0 }
+        finishCompletion?(.failure(.expired))
+        XCTAssertEqual((expiredReply as? FlutterError)?.code, "vault_expired",
+          "The real bridge must return an ordinary pre-admission error")
+        XCTAssertNil(peer.credentialChallenge)
+        var cancelReply: Any?
+        peer.call("cancelSharedSpendReview", arguments: ["version": 1, "id": id,
+          "reviewId": reviewed!["reviewId"]!]) { cancelReply = $0 }
+        let cancelled = cancelReply as? [String: Any] ?? [:]
+        XCTAssertEqual(cancelled["status"] as? String, "cancelled")
+        XCTAssertEqual(cancelled["retained"] as? Bool, hasPrior)
+        XCTAssertEqual(requestRetireCount, 1)
+        XCTAssertEqual(terminalCount, 0)
+        XCTAssertTrue(coordinator.canStart(id: id))
+        return
+      }
       XCTAssertFalse(coordinator.canStart(id: id))
       var redisplayFailure: IOSVaultFailure?
       coordinator.redisplayResponse(id: id) { redisplayFailure = $0.failure }
@@ -1797,7 +1947,6 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertNil(finishFailure)
       XCTAssertEqual(retriedResponse?["phase"] as? String, "response")
       XCTAssertEqual(terminalCount, 0)
-      }
     }
   }
 
@@ -1809,7 +1958,7 @@ final class SharedSpendTests: XCTestCase {
         now: { 100 }, foreground: { true },
         acknowledge: { _, done in done(self.roundHiddenFailure(9)) },
         review: { _, _, _, _ in XCTFail("Storage failure cannot produce a review") },
-        finish: { _, _, _, _, _, _ in XCTFail("Storage failure cannot sign") },
+        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("Storage failure cannot sign") },
         redisplay: { _, _, _, _, _ in XCTFail("No response exists") },
         frame: { _, _, _, _, _, _, _ in XCTFail("No response frame exists") },
         cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
@@ -1862,7 +2011,7 @@ final class SharedSpendTests: XCTestCase {
       let rounds = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { now }, foreground: { true }, acknowledge: { _, done in acknowledgement = done },
         review: { _, _, _, done in reviewCompletion = done },
-        finish: { _, _, _, _, _, done in
+        finish: { _, _, _, _, _, admit, done in admit();
           finishAttempts += 1
           let prompt = IOSCredentialPrompt(purpose: .authorize) { result in
             if case .failure(let failure) = result { drain = { done(.failure(exit == "expired" ? .expired : failure)) } }
@@ -1936,7 +2085,7 @@ final class SharedSpendTests: XCTestCase {
           reviewCalls += 1
           completion(.success(self.roundReview(operationId: operationId)))
         },
-        finish: { _, _, _, _, _, completion in
+        finish: { _, _, _, _, _, admit, completion in admit();
           finishCalls += 1
           completion(.success(response))
         },
@@ -2072,7 +2221,7 @@ final class SharedSpendTests: XCTestCase {
         let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           foreground: { true }, acknowledge: { _, _ in XCTFail("no review") },
           review: { _, _, _, _ in XCTFail("no protected read") },
-          finish: { _, _, _, _, _, _ in XCTFail("no signature") },
+          finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("no signature") },
           redisplay: { _, _, _, _, _ in XCTFail("no redisplay") },
           frame: { _, _, _, _, _, _, _ in XCTFail("no frame") },
           cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
@@ -2117,7 +2266,7 @@ final class SharedSpendTests: XCTestCase {
           foreground: { true },
           acknowledge: { _, _ in XCTFail("unsupported request must not expose a review") },
           review: { _, _, _, _ in XCTFail("unsupported request must not read protected review") },
-          finish: { _, _, _, _, _, _ in XCTFail("unsupported request must not authenticate or sign") },
+          finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("unsupported request must not authenticate or sign") },
           redisplay: { _, _, _, _, _ in XCTFail("unsupported request must not publish a response") },
           frame: { _, _, _, _, _, _, _ in XCTFail("unsupported request must not publish a frame") },
           cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
@@ -2178,7 +2327,7 @@ final class SharedSpendTests: XCTestCase {
             operationId: String(repeating: "ab", count: 32), roundIndex: 0
           )))
         },
-        finish: { _, _, _, _, _, completion in
+        finish: { _, _, _, _, _, admit, completion in admit();
           completion(.success(self.roundReplay(42).response))
         },
         redisplay: { _, _, _, _, completion in
@@ -2273,7 +2422,7 @@ final class SharedSpendTests: XCTestCase {
         now: { 100 }, foreground: { true },
         acknowledge: { _, _ in XCTFail("Partial scanning must not acknowledge a request") },
         review: { _, _, _, _ in XCTFail("Partial scanning must not expose a review") },
-        finish: { _, _, _, _, _, _ in XCTFail("Partial scanning must not sign") },
+        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("Partial scanning must not sign") },
         redisplay: { _, _, _, _, _ in XCTFail("Partial scanning must not publish a response") },
         frame: { _, _, _, _, _, _, _ in XCTFail("Partial scanning must not publish a frame") },
         cancelIntake: { _ in directCancels += 1; return 2 },
@@ -2296,7 +2445,8 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(work.pending.count, 1)
       XCTAssertEqual(owner.privateWork?.kind, VAULT_WORK_SIGNING_ROUND)
 
-      drainCompletion?(0)
+      let wipes = observedWipes { drainCompletion?(0) }
+      XCTAssertTrue(wipes.contains(MemoryLayout<VaultNativeToken>.size))
 
       XCTAssertEqual(try! termination!.get()["status"] as? String, "closed")
       XCTAssertEqual(directCancels, 1)
@@ -2317,7 +2467,7 @@ final class SharedSpendTests: XCTestCase {
         now: { 100 }, foreground: { true },
         acknowledge: { _, _ in XCTFail("Partial scanning must not acknowledge a request") },
         review: { _, _, _, _ in XCTFail("Partial scanning must not expose a review") },
-        finish: { _, _, _, _, _, _ in XCTFail("Partial scanning must not sign") },
+        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("Partial scanning must not sign") },
         redisplay: { _, _, _, _, _ in XCTFail("Partial scanning must not publish a response") },
         frame: { _, _, _, _, _, _, _ in XCTFail("Partial scanning must not publish a frame") },
         cancelIntake: { _ in XCTFail("A failed drain must not retry on the caller"); return 9 },
@@ -2354,7 +2504,7 @@ final class SharedSpendTests: XCTestCase {
         now: { 100 }, foreground: { true },
         acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, _ in XCTFail("A cancelled preparation must not expose a review") },
-        finish: { _, _, _, _, _, _ in XCTFail("A cancelled preparation must not sign") },
+        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("A cancelled preparation must not sign") },
         redisplay: { _, _, _, _, _ in XCTFail("A cancelled preparation must not publish a response") },
         frame: { _, _, _, _, _, _, _ in XCTFail("A cancelled preparation must not publish a frame") },
         cancelIntake: { _ in directCancels += 1; return 2 },

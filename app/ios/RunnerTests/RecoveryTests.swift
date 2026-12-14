@@ -315,6 +315,25 @@ final class RecoveryTests: XCTestCase {
     return IOSSetupFlowRequest.parse(command, value)!
   }
 
+  func testDraftLeaseResultErasedOnSuccessAndFailure() throws {
+    let created = try observedWipes {
+      let session = try IOSRecoverySession(mode: .create)
+      _ = session.close()
+    }
+    XCTAssertTrue(created.contains(MemoryLayout<VaultNativeLeaseResult>.size))
+    let native = RecoveryFaultNative()
+    native.restoreStatus = 5
+    let session = try IOSRecoverySession(mode: .restore, native: native)
+    defer { _ = session.close() }
+    let submitted = [UInt8](repeating: 0, count: 48)
+    let refused = try observedWipes {
+      XCTAssertThrowsError(try submitted.withUnsafeBufferPointer { try session.adoptRestoreIndices($0) }) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .expired)
+      }
+    }
+    XCTAssertTrue(refused.contains(MemoryLayout<VaultNativeLeaseResult>.size))
+  }
+
   func testFlutterRestoreErasesIndicesOnEveryNonChecksumFailure() throws {
     var submitted = [UInt8](repeating: 0, count: 48)
     for position in 0..<24 { submitted[position * 2 + 1] = UInt8(position) }

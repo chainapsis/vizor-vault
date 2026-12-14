@@ -89,6 +89,26 @@ internal class AndroidSigningRoundAdapter(
         val terminalWaiters = mutableListOf<(Result<Boolean>) -> Unit>()
         fun erase() { scan.fill(0); hidden?.fill(0) }
     }
+    /** The hidden reply lends these arrays to validation until the operation adopts them. */
+    private class PendingRoundHandles {
+        val handle = ByteArray(32)
+        val retire = ByteArray(32)
+        val terminal = ByteArray(32)
+        val pair = ByteArray(64)
+        val binding = ByteArray(32)
+
+        fun eraseUnclaimed(current: Operation) {
+            // The terminal can transfer before review construction completes.
+            if (current.terminal !== terminal) terminal.fill(0)
+            if (current.review?.handle !== handle) {
+                handle.fill(0)
+                retire.fill(0)
+                binding.fill(0)
+            }
+            // Replay only compares this pair with the retained response.
+            pair.fill(0)
+        }
+    }
     private class Review(
         val id: String, val handle: ByteArray, val retire: ByteArray,
         val binding: ByteArray, val prior: Boolean, val roundIndex: Long,
@@ -337,14 +357,15 @@ internal class AndroidSigningRoundAdapter(
                         return@synchronized
                     }
                     val result = prepared.mapCatching { packet ->
+                        val pending = PendingRoundHandles()
                         try {
                             requirePacket(packet, 168)
                             val value = ByteBuffer.wrap(packet); value.int
                             val outcome = value.int
-                            val handle = ByteArray(32).also(value::get)
-                            val retire = ByteArray(32).also(value::get)
-                            val terminal = ByteArray(32).also(value::get)
-                            val pair = ByteArray(64).also(value::get)
+                            val handle = pending.handle.also(value::get)
+                            val retire = pending.retire.also(value::get)
+                            val terminal = pending.terminal.also(value::get)
+                            val pair = pending.pair.also(value::get)
                             when (outcome) {
                                 1 -> if (stage.stagedFinalCandidate) fail(VaultFailureCode.NATIVE)
                                 2 -> if (!stage.stagedFinalCandidate || current.response == null) fail(VaultFailureCode.NATIVE)
@@ -365,7 +386,7 @@ internal class AndroidSigningRoundAdapter(
                                     val returned = ByteArray(32).also(r::get)
                                     val exact = returned.contentEquals(handle); returned.fill(0)
                                     if (!exact) fail(VaultFailureCode.NATIVE)
-                                    val binding = ByteArray(32).also(r::get)
+                                    val binding = pending.binding.also(r::get)
                                     val root = decodeObject(reviewPacket.copyOfRange(68, reviewPacket.size))
                                     if (!validSigningRoundReview(root, binding.hex())) fail(VaultFailureCode.NATIVE)
                                     binding to root
@@ -401,11 +422,13 @@ internal class AndroidSigningRoundAdapter(
                                 requirePair(pair)
                                 val held = current.response ?: fail(VaultFailureCode.NATIVE)
                                 if (!held.pair.contentEquals(pair)) fail(VaultFailureCode.NATIVE)
-                                pair.fill(0)
                                 current.phase = Phase.IDLE
                                 responseReply(current) + mapOf("outcome" to "replay", "ownerId" to current.id)
                             } else fail(VaultFailureCode.NATIVE)
-                        } finally { packet.fill(0) }
+                        } finally {
+                            pending.eraseUnclaimed(current)
+                            packet.fill(0)
+                        }
                     }
                     if (result.isSuccess) {
                         val queued = stage.terminalWaiters.toList()
@@ -442,9 +465,11 @@ internal class AndroidSigningRoundAdapter(
             try {
                 requirePacket(packet, 40)
                 val value = ByteBuffer.wrap(packet); value.position(36)
+                // Validate the bounded action deadline before creating a lease owner.
+                requireTokenAt(packet, 4)
                 val deadline = protectedActionDeadline(scheduler.now(), value.int.toLong())
                     ?: fail(VaultFailureCode.NATIVE)
-                packet.copyOfRange(4, 36).also(::requireToken) to deadline
+                packet.copyOfRange(4, 36) to deadline
             } finally { packet.fill(0) }
         }
         if (approved.isFailure) { terminate(id) { completion(Result.failure(approved.exceptionOrNull()!!)) }; return }
@@ -482,16 +507,21 @@ internal class AndroidSigningRoundAdapter(
                     return@synchronized
                 }
                 val replied = result.mapCatching { bytes ->
+                    val pair = ByteArray(64)
                     try {
                         if (bytes.size != 64) fail(VaultFailureCode.NATIVE)
-                        val pair = bytes.copyOfRange(0, 64).also(::requirePair)
+                        bytes.copyInto(pair, endIndex = pair.size)
+                        requirePair(pair)
                         current.response = Response(pair, review.roundIndex,
                             review.prefix, review.itemCount, review.canonicalBytes, review.frameCount)
                         current.review?.erase(); current.review = null
                         current.lease?.fill(0); current.lease = null
                         current.phase = Phase.IDLE
                         responseReply(current)
-                    } finally { bytes.fill(0) }
+                    } finally {
+                        if (current.response?.pair !== pair) pair.fill(0)
+                        bytes.fill(0)
+                    }
                 }
                 if (replied.isFailure) {
                     // After admission the credential reply is closed, so a request refusal's
@@ -850,8 +880,18 @@ internal class AndroidSigningRoundAdapter(
     }
     private fun requirePacket(packet: ByteArray, size: Int) { if (packet.size != size) fail(VaultFailureCode.NATIVE); requireStatus(packet) }
     private fun requireStatus(packet: ByteArray) { if (packet.size < 4) fail(VaultFailureCode.NATIVE); val status = ByteBuffer.wrap(packet).int; if (status != 0) fail(statusCode(status)) }
-    private fun requireToken(token: ByteArray) { if (token.size != 32 || token.all { it == 0.toByte() }) fail(VaultFailureCode.NATIVE) }
-    private fun requirePair(pair: ByteArray) { if (pair.size != 64) fail(VaultFailureCode.NATIVE); requireToken(pair.copyOfRange(0, 32)); requireToken(pair.copyOfRange(32, 64)) }
+    private fun requireTokenAt(bytes: ByteArray, offset: Int) {
+        if ((offset until offset + 32).all { bytes[it] == 0.toByte() }) fail(VaultFailureCode.NATIVE)
+    }
+    private fun requireToken(token: ByteArray) {
+        if (token.size != 32) fail(VaultFailureCode.NATIVE)
+        requireTokenAt(token, 0)
+    }
+    private fun requirePair(pair: ByteArray) {
+        if (pair.size != 64) fail(VaultFailureCode.NATIVE)
+        requireTokenAt(pair, 0)
+        requireTokenAt(pair, 32)
+    }
     private fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
     private fun <T> failure(code: VaultFailureCode): Result<T> = Result.failure(VaultFailure(code))
     private fun statusCode(status: Int): VaultFailureCode = vaultRequestRefusals[status] ?: when (status) {

@@ -197,6 +197,21 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(h.comparisons, 1)
   }
 
+  func testCredentialTransportErasesItsCopyWhileTheChallengeStaysActive() throws {
+    let h = OperationHarness()
+    let wipes = try observedWipes {
+      try autoreleasepool {
+        try h.start()
+        let transport = try XCTUnwrap(h.replies.last?["token"] as? FlutterStandardTypedData)
+        h.replies.removeAll()
+        XCTAssertEqual(transport.data.count, 32)
+        XCTAssertTrue(transport.data.contains { $0 != 0 })
+      }
+    }
+    XCTAssertTrue(h.owner.hasPrivateWork)
+    XCTAssertTrue(wipes.contains(32))
+  }
+
   func testWrongOperationAndTokenDoNotCancelOrCompareTheCurrentOwner() throws {
     let h = OperationHarness()
     try h.start()

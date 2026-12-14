@@ -97,7 +97,7 @@ fn an_own_transparent_address_is_proven_and_shown_as_ours() {
         };
         // Proven, so it needs no claim.
         assert_eq!(output.kind(), PqOutputKind::TransparentChange);
-        assert!(output.stays_in_account() && !output.is_claimed_change());
+        assert!(output.stays_in_account() && !output.is_claimed_own_key());
         assert!(output.address().starts_with("tm"));
         assert_eq!(output.value(), COIN_VALUE - unsigned.fee);
         assert_eq!(completed(&unsigned), wallet.sign_itself(&unsigned).unwrap());
@@ -191,7 +191,7 @@ fn a_false_transparent_path_is_refused() {
 }
 
 #[test]
-fn only_what_is_proven_or_claimed_ours_stays() {
+fn only_verified_returns_stay_and_external_pq_own_payments_leave() {
     let wallet = wallet();
     // A recipient, then our own address, then change back to the spent key.
     let mut payment = wallet.payment().unwrap();
@@ -210,7 +210,7 @@ fn only_what_is_proven_or_claimed_ours_stays() {
         [
             (PqOutputKind::Transparent, false),
             (PqOutputKind::TransparentChange, true),
-            (PqOutputKind::PqTransparent, true),
+            (PqOutputKind::PqTransparent, false),
         ]
     );
     assert_eq!(completed(&unsigned), wallet.sign_itself(&unsigned).unwrap());
@@ -264,7 +264,7 @@ fn an_own_shielded_address_is_proven_and_shown_as_ours() {
             panic!("one output");
         };
         assert_eq!(output.kind(), PqOutputKind::Shielded);
-        assert!(output.stays_in_account() && !output.is_claimed_change());
+        assert!(output.stays_in_account() && !output.is_claimed_own_key());
         assert!(output.address().starts_with("utest1"));
         assert_eq!(output.value(), COIN_VALUE - unsigned.fee);
 
@@ -295,7 +295,7 @@ fn shielding_beside_other_outputs_is_reviewed_in_full() {
         kinds,
         [
             (PqOutputKind::Transparent, false),
-            (PqOutputKind::PqTransparent, true),
+            (PqOutputKind::PqTransparent, false),
             (PqOutputKind::Shielded, true),
         ]
     );

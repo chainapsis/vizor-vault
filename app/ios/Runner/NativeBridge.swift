@@ -581,15 +581,22 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     },
     acknowledge: { [unowned self] hidden, completion in
       let ticket = self.rustAdmission.ticket()
+      let handle = IOSNativeHandle(hidden)
       self.rustQueue.async {
-        let native = self.rustAdmission.dispatch(ticket) { vault_round_acknowledge_hidden(hidden) }
+        let reply = self.rustAdmission.dispatch(ticket) {
+          var native = vault_round_acknowledge_hidden(handle.value)
+          defer { withUnsafeMutableBytes(of: &native) { IOSSharedSpendBytes.erase($0) } }
+          return IOSNativeHandle(native)
+        }
+        handle.close()
         DispatchQueue.main.async {
-          if let native {
+          if let reply {
+            defer { reply.close() }
             #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
             IOSAppE2E.recordSigningRoundHiddenAcknowledgement(
-              status: native.status, outcome: native.outcome)
+              status: reply.value.status, outcome: reply.value.outcome)
             #endif
-            completion(native)
+            completion(reply.value)
           }
           else {
             var failure = VaultRoundHiddenAcknowledgeResult()
@@ -608,11 +615,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         self.vault.reviewSigningRound(token: token, deadline: deadline, completion: completion)
       }
     },
-    finish: { [unowned self] review, binding, pinDetail, owner, diagnostics, completion in
+    finish: { [unowned self] review, binding, pinDetail, owner, diagnostics, admitted, completion in
       self.vault.withStorageOwner(owner) {
         self.vault.finishSigningRound(
           review: review, binding: binding, pinDisplayDetail: pinDetail,
-          diagnostics: diagnostics, completion: completion)
+          admitted: admitted, diagnostics: diagnostics, completion: completion)
       }
     },
     redisplay: { [unowned self] response, deadline, owner, diagnostics, completion in
@@ -636,11 +643,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       return self.rustAdmission.transition { vault_round_cancel_intake(scan) }
     },
     drainIntake: { [unowned self] scan, deadline, completion in
+      let handle = IOSNativeHandle(scan)
       self.rustQueue.async {
-        var status = self.rustAdmission.transition { vault_round_cancel_intake(scan) }
+        defer { handle.close() }
+        var status = self.rustAdmission.transition { vault_round_cancel_intake(handle.value) }
         while status == 4, IOSMonotonicClock.now() < deadline {
           Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
-          status = self.rustAdmission.transition { vault_round_cancel_intake(scan) }
+          status = self.rustAdmission.transition { vault_round_cancel_intake(handle.value) }
         }
         DispatchQueue.main.async { completion(status) }
       }
@@ -1475,7 +1484,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       if method == "recoveryInput.begin" {
         let token = try owner.beginInput(operation)
         defer { token.erase() }
-        reply(response("input", ["token": FlutterStandardTypedData(bytes: Data(bytes: token.pointer, count: token.count))]))
+        reply(response("input", ["token": FlutterStandardTypedData(bytes: token.transportCopy())]))
       } else {
         let outcome: Result<Bool, IOSVaultFailure>? = packet.withInput(fields["token"]) { token in
           packet.withInput(fields["indices"]) { indices in
@@ -2207,19 +2216,23 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
       let bytes = Array(fragment.utf8)
       let admissionTicket = rustAdmission.ticket()
+      let scanHandle = IOSNativeHandle(token)
       rustQueue.async {
-        let scan: VaultRoundScanResult? = self.rustAdmission.dispatch(admissionTicket) {
+        let reply: IOSNativeHandle<VaultRoundScanResult>? = self.rustAdmission.dispatch(admissionTicket) {
           guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
                 self.cameraAdmissions.isActive(admission) else { return nil }
-          return bytes.withUnsafeBufferPointer {
-            vault_round_scan_frame(token, $0.baseAddress, $0.count)
+          var scan = bytes.withUnsafeBufferPointer {
+            vault_round_scan_frame(scanHandle.value, $0.baseAddress, $0.count)
           }
+          defer { withUnsafeMutableBytes(of: &scan) { IOSSharedSpendBytes.erase($0) } }
+          return IOSNativeHandle(scan)
         } ?? nil
+        scanHandle.close()
         DispatchQueue.main.async {
-          defer { frameUse.close() }
+          defer { reply?.close(); frameUse.close() }
           guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
                 self.rustAdmission.isCurrent(admissionTicket), self.cameraAdmissions.isActive(admission),
-                let scan, let value = self.signingRounds.acceptFrame(scan, handle: handle),
+                let reply, let value = self.signingRounds.acceptFrame(reply.value, handle: handle),
                 let response = Self.jsonData(value),
                 IOSQrCameraResponse.classify(response) != .invalid else {
             self.releaseCamera(admission)
@@ -2411,7 +2424,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     precondition(Thread.isMainThread)
     if admission.purpose == .requestReview, signingRounds.ownsHandle(admission.handle),
        let token = signingRounds.token(for: admission.handle) {
-      let native = rustAdmission.transition { vault_round_camera_stopped(token) }
+      var native = rustAdmission.transition { vault_round_camera_stopped(token) }
+      defer { withUnsafeMutableBytes(of: &native) { IOSSharedSpendBytes.erase($0) } }
       return signingRounds.cameraStopped(handle: admission.handle, result: native) {
         if self.unifiedScans.selectedCaptureClosed(handle: admission.handle) {
           return true
@@ -4068,12 +4082,24 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard scanPreviewPresentation.isAbsent(id: request.id) else {
         result(Self.sharedSpendError(id: request.id, failure: .busy)); return
       }
+      var protectedAdmitted = false
+      var approvalRefused = false
       signingRounds.finish(id: request.id, reviewId: request.reviewId, binding: request.binding,
-        admitted: { self.credentialOperations.didAdmitSecurityOwner() }) { completion in
+        admitted: {
+          protectedAdmitted = true
+          self.credentialOperations.didAdmitSecurityOwner()
+        }, refused: {
+          approvalRefused = true
+          self.credentialOperations.requireTerminalStartReply()
+        }) { completion in
         switch completion {
-        case .failure(let failure): result(Self.sharedSpendError(
-          id: request.id, failure: failure,
-          diagnostic: self.signingRounds.diagnostic(id: request.id)))
+        case .failure(let failure):
+          if failure == .expired, !protectedAdmitted, !approvalRefused {
+            result(Self.flutterError(code: "vault_expired", message: "Review expired. Scan a new request."))
+          } else {
+            result(Self.sharedSpendError(id: request.id, failure: failure,
+              diagnostic: self.signingRounds.diagnostic(id: request.id)))
+          }
         case .success(let response):
           self.responseDisplayId = response["displayId"] as? String
           result(response)

@@ -2,11 +2,10 @@ use super::*;
 use crate::pq_transparent_api::PqPrepared;
 use vault_protocol::pq_transparent::PqTransparentRequest;
 
-#[derive(Clone, Copy)]
 enum GuardedPhase {
-    Preparing([u8; HANDLE_BYTES]),
-    Approving([u8; HANDLE_BYTES]),
-    Signing([u8; HANDLE_BYTES]),
+    Preparing(VaultNativeToken),
+    Approving(VaultNativeToken),
+    Signing(VaultNativeToken),
 }
 
 struct ExactPhaseGuard {
@@ -51,15 +50,15 @@ impl Drop for ExactPhaseGuard {
             let RoundSession::Active(active) = round.as_ref() else {
                 return None;
             };
-            let exact = match (&active.phase, self.phase) {
+            let exact = match (&active.phase, &self.phase) {
                 (ActiveRoundPhase::Preparing(value), GuardedPhase::Preparing(handle)) => {
-                    value.handle == handle
+                    &value.handle == handle
                 }
                 (ActiveRoundPhase::Approving(value), GuardedPhase::Approving(reservation)) => {
-                    value.reservation == reservation
+                    &value.reservation == reservation
                 }
                 (ActiveRoundPhase::Signing(value), GuardedPhase::Signing(handle)) => {
-                    value.handle == handle
+                    &value.handle == handle
                 }
                 _ => false,
             };
@@ -72,8 +71,10 @@ impl Drop for ExactPhaseGuard {
             let marker = ClosingRoundIdentity::from(viewing.round.closing.as_ref()?);
             Some((retirement, marker))
         })();
-        let marker = retirement.as_ref().map(|(_, marker)| *marker);
-        drop(retirement);
+        let marker = retirement.map(|(retirement, marker)| {
+            drop(retirement);
+            marker
+        });
         drop(self.claim.take());
         #[cfg(test)]
         pause_cleanup_once_for_test(&EXACT_GUARD_FINAL_FENCE_PAUSE);
@@ -194,7 +195,7 @@ fn prepare_round(
                     selected_identity: Arc::clone(selected),
                     generation,
                     origin: accepted.origin,
-                    terminal_cancel: accepted.terminal_cancel,
+                    terminal_cancel: accepted.terminal_cancel.clone(),
                 };
                 (
                     ActiveLineage::Continuation(anchor),
@@ -213,9 +214,9 @@ fn prepare_round(
         session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
             lineage,
             phase: ActiveRoundPhase::Preparing(RoundPreparing {
-                handle,
-                request_retire,
-                terminal_cancel,
+                handle: handle.clone(),
+                request_retire: request_retire.clone(),
+                terminal_cancel: terminal_cancel.clone(),
                 request: request_identity,
                 opened_at,
                 generation,
@@ -248,13 +249,13 @@ pub(super) struct PreparationWork {
     pub(super) policy: crate::branch_admission::RoundAdmission,
     pub(super) limits: SigningRoundLimits,
     pub(super) request_identity: RoundRequestIdentity,
-    pub(super) handle: [u8; HANDLE_BYTES],
-    pub(super) request_retire: [u8; HANDLE_BYTES],
-    pub(super) terminal_cancel: [u8; HANDLE_BYTES],
+    pub(super) handle: VaultNativeToken,
+    pub(super) request_retire: VaultNativeToken,
+    pub(super) terminal_cancel: VaultNativeToken,
     pub(super) opened_at: Instant,
     pub(super) generation: u64,
     pub(super) prior: Option<Arc<ComputedSigningPrefix>>,
-    pub(super) intake_scan: Option<[u8; HANDLE_BYTES]>,
+    pub(super) intake_scan: Option<VaultNativeToken>,
 }
 
 struct ReviewedRequest {
@@ -433,7 +434,7 @@ pub(super) fn complete_preparation(
     work: PreparationWork,
     claim: RoundWorkerClaim,
 ) -> Result<RoundBegin, VaultNativeStatus> {
-    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Preparing(work.handle), claim);
+    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Preparing(work.handle.clone()), claim);
     let payload_probe = WorkerPayloadProbe::new();
     let PreparationWork {
         request,
@@ -483,9 +484,9 @@ pub(super) fn complete_preparation(
             return Err(VaultNativeStatus::ViewingStale);
         }
         round.phase = ActiveRoundPhase::Reviewing(Box::new(RoundReviewing {
-            handle,
-            request_retire,
-            terminal_cancel,
+            handle: handle.clone(),
+            request_retire: request_retire.clone(),
+            terminal_cancel: terminal_cancel.clone(),
             opened_at,
             generation,
             binding,
@@ -510,8 +511,11 @@ pub(super) fn complete_staged_preparation(
     classification: RoundRequestClassification,
     claim: RoundWorkerClaim,
 ) -> Result<RoundBegin, VaultNativeStatus> {
-    let scan = work.intake_scan.ok_or(VaultNativeStatus::Internal)?;
-    let stage_guard = ExactStageGuard::new(scan, work.handle, claim)?;
+    let scan = work
+        .intake_scan
+        .clone()
+        .ok_or(VaultNativeStatus::Internal)?;
+    let stage_guard = ExactStageGuard::new(scan, work.handle.clone(), claim)?;
     let payload_probe = WorkerPayloadProbe::new();
     let PreparationWork {
         request,
@@ -635,7 +639,7 @@ pub(super) fn complete_staged_preparation(
                 selected_identity: Arc::clone(&selected),
                 generation,
                 origin,
-                terminal_cancel,
+                terminal_cancel: terminal_cancel.clone(),
             })
         } else {
             ActiveLineage::RoundZero
@@ -643,9 +647,9 @@ pub(super) fn complete_staged_preparation(
         session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
             lineage,
             phase: ActiveRoundPhase::Reviewing(Box::new(RoundReviewing {
-                handle,
-                request_retire,
-                terminal_cancel,
+                handle: handle.clone(),
+                request_retire: request_retire.clone(),
+                terminal_cancel: terminal_cancel.clone(),
                 opened_at,
                 generation,
                 binding,
@@ -669,7 +673,7 @@ pub(super) fn complete_staged_preparation(
     })
 }
 
-pub fn review(handle: RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNativeStatus> {
+pub fn review(handle: &RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
@@ -707,7 +711,7 @@ pub fn review(handle: RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNat
 }
 
 pub fn approve(
-    handle: RoundReviewHandle,
+    handle: &RoundReviewHandle,
     observed: RoundReviewBinding,
 ) -> Result<RoundApproveResult, VaultNativeStatus> {
     if expire_round_if_needed()? {
@@ -747,10 +751,10 @@ pub fn approve(
         let claim = arm_worker(&mut viewing, identity, None)?;
         let action_deadline = protected_action_deadline()?;
         let replacement = RoundApproving {
-            reservation,
-            handle: value.handle,
-            request_retire: value.request_retire,
-            terminal_cancel: value.terminal_cancel,
+            reservation: reservation.clone(),
+            handle: value.handle.clone(),
+            request_retire: value.request_retire.clone(),
+            terminal_cancel: value.terminal_cancel.clone(),
             opened_at: value.opened_at,
             deadline: action_deadline,
             generation: value.generation,
@@ -777,7 +781,7 @@ pub fn approve(
             claim,
         )
     };
-    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Approving(reservation), claim);
+    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Approving(reservation.clone()), claim);
     let (operation, lease) = prepared.approve(observed)?;
     #[cfg(test)]
     pause_cleanup_once_for_test(&APPROVE_FINAL_FENCE_PAUSE);
@@ -814,8 +818,8 @@ pub fn approve(
         }
         let remaining_ms = positive_remaining_ms(marker.4)?;
         let expected_geometry = review.geometry;
-        let mut held = Zeroizing::new([0; HANDLE_BYTES]);
-        lease.copy_into(&mut held);
+        let mut held = VaultNativeToken::default();
+        lease.copy_into(&mut held.bytes);
         round.phase = ActiveRoundPhase::Authorizing(Box::new(RoundAuthorizing {
             handle: marker.0,
             request_retire: marker.1,
@@ -833,8 +837,8 @@ pub fn approve(
     };
     let claim = phase_guard.disarm();
     drop(claim);
-    let mut exported = Zeroizing::new([0; HANDLE_BYTES]);
-    lease.copy_into(&mut exported);
+    let mut exported = VaultNativeToken::default();
+    lease.copy_into(&mut exported.bytes);
     Ok(RoundApproveResult {
         lease: RoundLease(exported),
         action_remaining_ms: remaining_ms,
@@ -862,17 +866,17 @@ pub fn rollback_authorization(lease: RoundLease) -> Result<(), VaultNativeStatus
     let ActiveRoundPhase::Authorizing(value) = &round.phase else {
         return Err(VaultNativeStatus::InvalidLease);
     };
-    if *value.lease != *lease.0 {
+    if value.lease != lease.0 {
         return Err(VaultNativeStatus::InvalidLease);
     }
     if value.generation != viewing.generation {
         return Err(VaultNativeStatus::ViewingStale);
     }
     let placeholder = RoundApproving {
-        reservation: [0; HANDLE_BYTES],
-        handle: value.handle,
-        request_retire: value.request_retire,
-        terminal_cancel: value.terminal_cancel,
+        reservation: VaultNativeToken::default(),
+        handle: VaultNativeToken::default(),
+        request_retire: VaultNativeToken::default(),
+        terminal_cancel: VaultNativeToken::default(),
         opened_at: value.opened_at,
         deadline: value.deadline,
         generation: value.generation,
@@ -898,7 +902,7 @@ pub fn rollback_authorization(lease: RoundLease) -> Result<(), VaultNativeStatus
 }
 
 pub(crate) fn approve_observed(
-    handle: RoundReviewHandle,
+    handle: &RoundReviewHandle,
     observed: &[u8; 32],
 ) -> Result<RoundApproveResult, VaultNativeStatus> {
     let snapshot = review(handle)?;
@@ -939,7 +943,7 @@ pub fn finish(
         let ActiveRoundPhase::Authorizing(value) = &round.phase else {
             return Err(VaultNativeStatus::InvalidLease);
         };
-        if *value.lease != *lease.0 {
+        if value.lease != lease.0 {
             return Err(VaultNativeStatus::InvalidLease);
         }
         value.binding.experimental.check()?;
@@ -948,14 +952,14 @@ pub fn finish(
         }
         let claim = arm_worker(&mut viewing, identity, Some(authorization))?;
         let replacement = RoundSigning {
-            handle: value.handle,
-            request_retire: value.request_retire,
-            terminal_cancel: value.terminal_cancel,
+            handle: value.handle.clone(),
+            request_retire: value.request_retire.clone(),
+            terminal_cancel: value.terminal_cancel.clone(),
             opened_at: value.opened_at,
             deadline: value.deadline,
             generation: value.generation,
             binding: value.binding,
-            lease: Zeroizing::new(*value.lease),
+            lease: lease.0.clone(),
             expected_geometry: value.expected_geometry,
         };
         let ActiveRoundPhase::Authorizing(value) =
@@ -978,7 +982,7 @@ pub fn finish(
             claim,
         )
     };
-    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Signing(marker.0), claim);
+    let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Signing(marker.0.clone()), claim);
     let payload_probe = WorkerPayloadProbe::new();
     let operation = operation;
     let lease = lease;
@@ -1051,7 +1055,7 @@ pub fn finish(
             return Err(VaultNativeStatus::ViewingStale);
         };
         if current.handle != marker.0
-            || *current.lease != *lease.0
+            || current.lease != lease.0
             || current.binding != marker.5
             || current.opened_at >= current.deadline
             || current.deadline != marker.3
@@ -1065,10 +1069,10 @@ pub fn finish(
         let responded = RoundSession::Responded(RoundRespondedSession {
             published: Arc::clone(&accepted),
             value: RoundResponded {
-                handle: marker.0,
-                request_retire: marker.1,
-                terminal_cancel: marker.2,
-                acknowledgement,
+                handle: marker.0.clone(),
+                request_retire: marker.1.clone(),
+                terminal_cancel: marker.2.clone(),
+                acknowledgement: acknowledgement.clone(),
                 generation: marker.4,
                 binding: marker.5,
                 response,
@@ -1085,7 +1089,7 @@ pub fn finish(
         };
         let retired_session =
             std::mem::replace(&mut session.state, SessionState::Round(Box::new(responded)));
-        let retired_accepted = viewing.round.accepted.replace(accepted_owner);
+        let retired_accepted = viewing.round.accepted.replace(Box::new(accepted_owner));
         let retirement = RoundRetirement::new_preflighted(
             &mut viewing.round,
             Some(retired_session),

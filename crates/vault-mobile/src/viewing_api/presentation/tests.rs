@@ -24,7 +24,7 @@ fn open_hidden(payload: &[u8]) {
     unsafe {
         assert_eq!(
             vault_passphrase_context_submit(
-                begin.context,
+                begin.context.clone(),
                 phrase.as_ptr(),
                 phrase.len(),
                 phrase.as_ptr(),
@@ -34,7 +34,7 @@ fn open_hidden(payload: &[u8]) {
         );
         assert_eq!(
             vault_custody_passphrase_context_prepare(
-                begin.context,
+                begin.context.clone(),
                 payload.as_ptr(),
                 payload.len()
             ),
