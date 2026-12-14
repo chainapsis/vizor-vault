@@ -11,14 +11,15 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
-    MAX_ENVELOPE_BYTES, NetworkId, PoolId, ReassemblyLifetime, RequestDigest, RequestId,
-    STANDARD_UR_ADMISSION, UrFragmentEncoder, UrMessageType, domain_hash,
+    NetworkId, PoolId, ReassemblyLifetime, RequestDigest, RequestId, UrFragmentEncoder,
+    UrMessageType, domain_hash,
     map_cbor::{Schema, fields},
     map_codec::{
         array_values, bytes, digest, fixed, key, read_signatures, signatures as write_signatures,
         small, start, uint,
     },
-    sensitive::{CountingWriter, SensitiveWriter},
+    sensitive::{CountingWriter, SensitiveWriter, copy_bytes},
+    signing_limits,
 };
 
 /// Post-quantum inputs in one request, and so signatures in one response.
@@ -39,10 +40,10 @@ fn encode_exact(
     let writer: &mut dyn Write<Error = ()> = &mut counter;
     body(&mut Encoder::new(writer))?;
     let length = counter.len();
-    if length > MAX_ENVELOPE_BYTES {
+    if length > signing_limits().response_and_pq.envelope_bytes {
         return Err(Error::EnvelopeTooLarge(length));
     }
-    let mut output = SensitiveWriter::with_capacity(length);
+    let mut output = SensitiveWriter::try_with_capacity(length)?;
     let writer: &mut dyn Write<Error = ()> = &mut output;
     body(&mut Encoder::new(writer))?;
     output.finish().map_err(|_| Error::CborEncode)
@@ -77,6 +78,28 @@ impl Drop for PqTransparentRequest {
     }
 }
 
+fn write_request<'a, W: Write>(
+    e: &mut Encoder<W>,
+    id: RequestId,
+    network: NetworkId,
+    account: AccountCommitment,
+    pczt: &[u8],
+    funding: impl ExactSizeIterator<Item = &'a [u8]>,
+) -> Result<(), Error> {
+    start(e, 5)?;
+    digest(e, 2, id.as_bytes())?;
+    uint(e, 3, network as u64)?;
+    digest(e, 4, account.as_bytes())?;
+    digest(e, 5, pczt)?;
+    key(e, 6)?;
+    e.array(funding.len() as u64)
+        .map_err(|_| Error::CborEncode)?;
+    for tx in funding {
+        e.bytes(tx).map_err(|_| Error::CborEncode)?;
+    }
+    Ok(())
+}
+
 impl PqTransparentRequest {
     pub fn new(
         request_id: RequestId,
@@ -91,23 +114,45 @@ impl PqTransparentRequest {
         if pczt.len() > MAX_PQ_PCZT_BYTES {
             return Err(Error::PcztTooLarge(pczt.len()));
         }
-        if funding.iter().any(|tx| tx.is_empty()) {
-            return Err(Error::CborShape);
-        }
-        if funding.len() > MAX_PQ_FUNDING_TRANSACTIONS
+        if funding.len() > signing_limits().pq_inputs
             || funding.iter().any(|tx| tx.len() > MAX_PQ_FUNDING_BYTES)
         {
             return Err(Error::ResourceLimit);
+        }
+        if funding.iter().any(|tx| tx.is_empty()) {
+            return Err(Error::CborShape);
+        }
+        // Measure the full map on borrowed slices before retaining any payload.
+        // The digest preimage alone omits five map keys.
+        let mut counter = Encoder::new(CountingWriter::default());
+        write_request(
+            &mut counter,
+            request_id,
+            network,
+            account_commitment,
+            pczt,
+            funding.iter().copied(),
+        )?;
+        let length = counter.into_writer().len();
+        if length > UrMessageType::PqRequest.admission().envelope_bytes {
+            return Err(Error::EnvelopeTooLarge(length));
         }
         // Built once so that the digest covers exactly the retained bytes.
         let mut request = Self {
             request_id,
             network,
             account_commitment,
-            pczt: pczt.to_vec(),
-            funding: funding.iter().map(|tx| tx.to_vec()).collect(),
+            pczt: copy_bytes(pczt)?,
+            funding: Vec::new(),
             request_digest: RequestDigest::new([0; 32]),
         };
+        request
+            .funding
+            .try_reserve_exact(funding.len())
+            .map_err(|_| Error::ResourceLimit)?;
+        for tx in funding {
+            request.funding.push(copy_bytes(tx)?);
+        }
         request.request_digest = request.compute_digest()?;
         Ok(request)
     }
@@ -161,18 +206,14 @@ impl PqTransparentRequest {
 
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         encode_exact(|e| {
-            start(e, 5)?;
-            digest(e, 2, self.request_id.as_bytes())?;
-            uint(e, 3, self.network as u64)?;
-            digest(e, 4, self.account_commitment.as_bytes())?;
-            digest(e, 5, &self.pczt)?;
-            key(e, 6)?;
-            e.array(self.funding.len() as u64)
-                .map_err(|_| Error::CborEncode)?;
-            for tx in &self.funding {
-                e.bytes(tx).map_err(|_| Error::CborEncode)?;
-            }
-            Ok(())
+            write_request(
+                e,
+                self.request_id,
+                self.network,
+                self.account_commitment,
+                &self.pczt,
+                self.funding(),
+            )
         })
     }
 
@@ -180,7 +221,7 @@ impl PqTransparentRequest {
         check_envelope(body)?;
         let f = fields(body, Schema::PqRequest)?;
         let mut funding = Vec::new();
-        for raw in array_values(f.require(6)?, MAX_PQ_FUNDING_TRANSACTIONS)? {
+        for raw in array_values(f.require(6)?, signing_limits().pq_inputs)? {
             funding.push(Decoder::new(raw).bytes().map_err(|_| Error::CborDecode)?);
         }
         Self::new(
@@ -202,7 +243,7 @@ pub struct PqInputSignature {
 
 impl PqInputSignature {
     pub fn new(input_index: u32, signature: &[u8]) -> Result<Self, Error> {
-        if input_index as usize >= MAX_PQ_INPUTS {
+        if input_index as usize >= signing_limits().pq_inputs {
             return Err(Error::ResourceLimit);
         }
         if signature.len() != PQ_SIGNATURE_BYTES {
@@ -212,7 +253,7 @@ impl PqInputSignature {
         }
         Ok(Self {
             input_index,
-            signature: signature.to_vec(),
+            signature: copy_bytes(signature)?,
         })
     }
 
@@ -252,7 +293,7 @@ impl Signatures {
     fn validate(&self) -> Result<(), Error> {
         match self {
             Self::Pq(values) => {
-                if values.is_empty() || values.len() > MAX_PQ_INPUTS {
+                if values.is_empty() || values.len() > signing_limits().pq_inputs {
                     return Err(Error::ActionSignatureCount(values.len()));
                 }
                 let indices = values.iter().map(|value| value.input_index as usize);
@@ -399,7 +440,11 @@ impl PqTransparentResponse {
 
 fn read_pq_signatures(bytes: &[u8]) -> Result<Vec<PqInputSignature>, Error> {
     let mut signatures = Vec::new();
-    for raw in array_values(bytes, MAX_PQ_INPUTS)? {
+    let items = array_values(bytes, signing_limits().pq_inputs)?;
+    signatures
+        .try_reserve_exact(items.len())
+        .map_err(|_| Error::ResourceLimit)?;
+    for raw in items {
         let mut d = Decoder::new(raw);
         if d.array().map_err(|_| Error::CborDecode)? != Some(2) {
             return Err(Error::CborShape);
@@ -412,7 +457,7 @@ fn read_pq_signatures(bytes: &[u8]) -> Result<Vec<PqInputSignature>, Error> {
 }
 
 fn check_envelope(body: &[u8]) -> Result<(), Error> {
-    if body.is_empty() || body.len() > MAX_ENVELOPE_BYTES {
+    if body.is_empty() || body.len() > signing_limits().response_and_pq.envelope_bytes {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
     Ok(())
@@ -426,7 +471,7 @@ impl UrFragmentEncoder {
         Self::from_public_envelope(
             std::mem::take(&mut *request.encode()?),
             fragment_data_bytes,
-            STANDARD_UR_ADMISSION,
+            UrMessageType::PqRequest.admission(),
             UrMessageType::PqRequest.as_str(),
         )
     }
@@ -492,7 +537,7 @@ impl<T> PqTransparentReassembler<T> {
         decode: fn(&[u8]) -> Result<T, Error>,
     ) -> Self {
         Self {
-            inner: BoundedUrReassembler::new(lifetime, STANDARD_UR_ADMISSION).with_family(family),
+            inner: BoundedUrReassembler::new(lifetime, family.admission()).with_family(family),
             decode,
         }
     }

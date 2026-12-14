@@ -1,6 +1,16 @@
 use minicbor::encode::Write;
 use zeroize::{Zeroize, Zeroizing};
 
+/// Copy directly into a checked allocation for a zeroizing owner.
+pub(crate) fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, crate::Error> {
+    let mut owned = Vec::new();
+    owned
+        .try_reserve_exact(bytes.len())
+        .map_err(|_| crate::Error::ResourceLimit)?;
+    owned.extend_from_slice(bytes);
+    Ok(owned)
+}
+
 /// Counts canonical CBOR bytes without retaining the encoded value.
 #[derive(Default)]
 pub(crate) struct CountingWriter {
@@ -32,6 +42,17 @@ pub(crate) struct SensitiveWriter {
 }
 
 impl SensitiveWriter {
+    pub(crate) fn try_with_capacity(limit: usize) -> Result<Self, crate::Error> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(limit)
+            .map_err(|_| crate::Error::ResourceLimit)?;
+        Ok(Self {
+            bytes: Some(Zeroizing::new(bytes)),
+            limit,
+        })
+    }
+
     pub(crate) fn with_capacity(limit: usize) -> Self {
         Self {
             bytes: Some(Zeroizing::new(Vec::with_capacity(limit))),

@@ -3,12 +3,10 @@
 //! or signing authority. No manifest or cross-request state is accepted.
 use crate::{
     AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
-    MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
-    MAX_SIGNING_ROUND_MEMBERS, NetworkId, PoolId, ReviewHash, SIGNING_ROUND_REQUEST_UR_ADMISSION,
-    STANDARD_UR_ADMISSION, ScopedSaplingProofKey, SigningRequest,
+    NetworkId, PoolId, ReviewHash, ScopedSaplingProofKey, SigningRequest, UrMessageType,
     logical_manifest::LogicalOperationId,
     sensitive::{CountingWriter, SensitiveWriter},
-    validate_action_signatures,
+    signing_limits, validate_action_signatures,
 };
 use minicbor::Encoder;
 use sha2::{Digest as _, Sha256};
@@ -47,7 +45,7 @@ impl SigningRoundRequestReassembler {
         Self {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Timed,
-                SIGNING_ROUND_REQUEST_UR_ADMISSION,
+                UrMessageType::RoundRequest.admission(),
             )
             .with_family(crate::UrMessageType::RoundRequest),
         }
@@ -60,7 +58,7 @@ impl SigningRoundRequestReassembler {
         Self {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Untimed,
-                SIGNING_ROUND_REQUEST_UR_ADMISSION,
+                UrMessageType::RoundRequest.admission(),
             )
             .with_family(crate::UrMessageType::RoundRequest),
         }
@@ -146,7 +144,7 @@ impl SigningRoundResponseReassembler {
         Self {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Timed,
-                STANDARD_UR_ADMISSION,
+                UrMessageType::RoundResponse.admission(),
             )
             .with_family(crate::UrMessageType::RoundResponse),
         }
@@ -159,7 +157,7 @@ impl SigningRoundResponseReassembler {
         Self {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Untimed,
-                STANDARD_UR_ADMISSION,
+                UrMessageType::RoundResponse.admission(),
             )
             .with_family(crate::UrMessageType::RoundResponse),
         }
@@ -294,10 +292,10 @@ impl SigningRoundRequest {
         let mut counter = Encoder::new(CountingWriter::default());
         encode_request_body(&mut counter, self)?;
         let len = counter.into_writer().len();
-        if len > MAX_ENVELOPE_BYTES {
+        if len > UrMessageType::RoundRequest.admission().envelope_bytes {
             return Err(Error::EnvelopeTooLarge(len));
         }
-        let mut e = Encoder::new(SensitiveWriter::with_capacity(len));
+        let mut e = Encoder::new(SensitiveWriter::try_with_capacity(len)?);
         encode_request_body(&mut e, self)?;
         e.into_writer().finish().map_err(|_| Error::CborEncode)
     }
@@ -453,11 +451,17 @@ fn validate_request_shape(
     account: AccountCommitment,
     children: &[SigningRoundRequestChild],
 ) -> Result<(), Error> {
-    if children.is_empty() || children.len() > MAX_SIGNING_ROUND_MEMBERS {
+    let limits = signing_limits();
+    if children.is_empty() || children.len() > limits.members {
         return Err(invalid("request member count"));
     }
-    let mut ids = HashSet::with_capacity(children.len());
-    let mut hashes = HashSet::with_capacity(children.len());
+    let mut ids = HashSet::new();
+    let mut hashes = HashSet::new();
+    ids.try_reserve(children.len())
+        .map_err(|_| Error::ResourceLimit)?;
+    hashes
+        .try_reserve(children.len())
+        .map_err(|_| Error::ResourceLimit)?;
     let mut total = 0usize;
     for (ordinal, child) in children.iter().enumerate() {
         if child.ordinal as usize != ordinal {
@@ -478,7 +482,7 @@ fn validate_request_shape(
         total = total
             .checked_add(child.request.pczt().len())
             .ok_or(Error::ResourceLimit)?;
-        if total > MAX_PCZT_BYTES {
+        if total > limits.total_pczt {
             return Err(Error::ResourceLimit);
         }
         if !ids.insert(child.request.request_id) || !hashes.insert(child.request.request_digest) {
@@ -495,7 +499,9 @@ fn compute_request_digest(
 ) -> Result<SigningRoundDigest, Error> {
     let mut count = Encoder::new(CountingWriter::default());
     encode_request_preimage(&mut count, operation_id, network, account, children)?;
-    let mut e = Encoder::new(SensitiveWriter::with_capacity(count.into_writer().len()));
+    let mut e = Encoder::new(SensitiveWriter::try_with_capacity(
+        count.into_writer().len(),
+    )?);
     encode_request_preimage(&mut e, operation_id, network, account, children)?;
     let bytes = e.into_writer().finish().map_err(|_| Error::CborEncode)?;
     let mut hash = Sha256::new();
@@ -561,10 +567,10 @@ pub(crate) fn encode_response_sensitive(
     let mut count = Encoder::new(CountingWriter::default());
     encode_response_parts(&mut count, r)?;
     let len = count.into_writer().len();
-    if len > MAX_ENVELOPE_BYTES {
+    if len > UrMessageType::RoundResponse.admission().envelope_bytes {
         return Err(Error::EnvelopeTooLarge(len));
     }
-    let mut e = Encoder::new(SensitiveWriter::with_capacity(len));
+    let mut e = Encoder::new(SensitiveWriter::try_with_capacity(len)?);
     encode_response_parts(&mut e, r)?;
     e.into_writer().finish().map_err(|_| Error::CborEncode)
 }
@@ -577,7 +583,8 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
     if value.children.is_empty() {
         return Err(invalid("empty round"));
     }
-    if value.children.len() > MAX_SIGNING_ROUND_MEMBERS {
+    let limits = signing_limits();
+    if value.children.len() > limits.members {
         return Err(invalid("too many round members"));
     }
     let mut signature_count = 0usize;
@@ -591,7 +598,7 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
         signature_count = signature_count
             .checked_add(child.signatures.len())
             .ok_or(Error::ActionSignatureCount(usize::MAX))?;
-        if signature_count > MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES {
+        if signature_count > limits.signatures {
             return Err(Error::ActionSignatureCount(signature_count));
         }
     }
