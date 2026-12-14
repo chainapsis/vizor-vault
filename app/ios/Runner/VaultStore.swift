@@ -1848,7 +1848,8 @@ struct IOSAccountReveal {
       result.append(byte)
       index = end
     }
-    return result.count == 32 ? result : nil
+    guard result.count == 32, result.contains(where: { $0 != 0 }) else { return nil }
+    return result
   }
 }
 
@@ -2932,7 +2933,7 @@ final class IOSVaultCoordinator {
   ) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
-    guard let intent = IOSAccountReveal.intentBytes(id), intent.contains(where: { $0 != 0 }) else {
+    guard let intent = IOSAccountReveal.intentBytes(id) else {
       completion(.failure(.native)); return
     }
     var token = VaultNativeToken()

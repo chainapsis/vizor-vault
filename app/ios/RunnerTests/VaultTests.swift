@@ -7477,6 +7477,7 @@ final class VaultTests: XCTestCase {
     for value in invalid { XCTAssertNil(IOSAccountReveal.parse(value)) }
     XCTAssertNil(IOSAccountReveal.intentBytes(id.uppercased()))
     XCTAssertNil(IOSAccountReveal.intentBytes(id + "0"))
+    XCTAssertNil(IOSAccountReveal.intentBytes(String(repeating: "0", count: 64)))
   }
 
   func testCapturedAccountBiometricRetirementEndsOriginalActionAndOnlyFreshActionUsesCredential() throws {
@@ -7677,6 +7678,69 @@ final class VaultTests: XCTestCase {
     wait(for: [drained], timeout: 8)
     XCTAssertEqual(callbacks, 1)
     XCTAssertEqual(sessions.pairingCancelledLeases, [captured.lease])
+  }
+
+  func testInvalidRevealIdsNeverBeginOrFaultAndEachExportCanRetry() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
+    defer {
+      if IOSVaultNetwork.selected != .mainnet { switchSelectedNetwork(coordinator, store, to: .mainnet) }
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    switchSelectedNetwork(coordinator, store, to: .testnet)
+    let malformed = [String(Self.accountRevealId.dropLast()), Self.accountRevealId.uppercased(),
+      String(repeating: "g", count: 64), String(repeating: "0", count: 64)]
+    for kind in [IOSAccountExportKind.account, .receiveAddress, .pqReceiveAddress] {
+      func reveal(_ id: String, completion: @escaping IOSVaultCoordinator.AccountExportCompletion) {
+        if kind == .pqReceiveAddress {
+          coordinator.revealQuantumSafeAddress(id: id, completion: completion)
+        } else {
+          coordinator.exportAccount(id: id, kind: kind, completion: completion)
+        }
+      }
+      let begins = sessions.pairingExportBegins.count
+      let invalidations = sessions.viewingInvalidations
+      onMain {
+        for id in malformed {
+          var failure: IOSVaultFailure?
+          reveal(id) { failure = $0.failure }
+          XCTAssertEqual(failure, .native)
+          XCTAssertEqual(sessions.pairingExportBegins.count, begins)
+          XCTAssertEqual(sessions.viewingInvalidations, invalidations)
+          XCTAssertFalse(coordinator.hasCleanupFault)
+          XCTAssertFalse(coordinator.isBusy)
+        }
+      }
+      let ready = expectation(description: "valid reveal after rejected IDs")
+      onMain {
+        reveal(String(repeating: "0", count: 63) + "1") { result in
+          XCTAssertNil(result.failure)
+          XCTAssertNotNil((try? result.get())?.withBytes { $0.count })
+          ready.fulfill()
+        }
+      }
+      wait(for: [ready], timeout: 8)
+      XCTAssertEqual(sessions.pairingExportBegins.count, begins + 1)
+      XCTAssertEqual(sessions.pairingExportBegins.last?.0, kind.rawValue)
+      discard(coordinator)
+    }
+  }
+
+  func testUnexpectedInvalidInputAfterExportBeginStillFaultsCustody() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    onMain { coordinator.didBecomeActive() }
+    sessions.pairingExportBeginOverride = {
+      VaultNativeLeaseResult(status: 1, lease: VaultNativeToken())
+    }
+    XCTAssertNil(export(coordinator, expected: .storage))
+    XCTAssertEqual(sessions.pairingExportBegins.count, 1)
+    XCTAssertTrue(coordinator.hasCleanupFault)
+    XCTAssertNil(export(coordinator, expected: .storage))
+    XCTAssertEqual(sessions.pairingExportBegins.count, 1)
   }
 
   func testActualReceiveAddressNeverRequestsAccountAuthorization() throws {
