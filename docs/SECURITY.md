@@ -1156,6 +1156,15 @@ reassembly, decoding, parsing, action execution and rendering. Request IDs and
 checksums are transport bindings, not peer authentication. Vizor must verify
 the signed response against its original PCZT and all scoped key relations.
 
+The [native review reservation](../crates/vault-mobile/src/round_abi.rs#L40-L55)
+caps each round at 5,120 facts and 2,787,347 accounted bytes independently
+of the member and signature counts. The [review JSON limits](QR_TRANSPORT.md#bounds)
+apply separately to each member and the wrapped round.
+The [response schedule](../crates/vault-protocol/src/lib.rs#L187-L216)
+shares the receiver's fragment and attempt budgets across all offered QR
+densities and the repair tail. Repeated primary frames consume attempts
+even when they add no unique fragments.
+
 ### QR presentation and protected actions
 
 Image ownership and capture/hidden acknowledgements follow the
@@ -1222,13 +1231,18 @@ A ZIP 374 version 3 PCZT has no network byte, and Regtest
 shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
 its coins are not Testnet coins. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
-cleanup and response rules are those of a signing round. The schema 2 review
-uses the `pq_transparent` purpose for one round with ordinals [0, 1). Its
-[closed content](../fixtures/app/pq-transparent-reviews.json) carries the
-input kind, amounts, warnings and outputs directly. Native code checks the
-round envelope and content keys. iOS also checks the fee and total leaving
-for the PIN prompt. Flutter decodes the bounded fields and maps the action
-and output roles to screen copy. Rust alone admits the transaction.
+cleanup and response rules are those of a signing round.
+The [Rust review](../crates/vault-mobile/src/round_api/tests/pq_contract.rs#L87-L106)
+uses schema 3, profile `signing_request` and purpose `pq_transparent` for
+one member without round ordinals. Android, iOS and Flutter still expect
+the [schema 2 envelope](../fixtures/app/pq-transparent-reviews.json) with
+profile `signing_round_v1` and ordinals [0, 1). The platform checks reject
+the schema 3 review before approval.
+
+For schema 2, native code checks the round envelope and content keys.
+iOS also checks the fee and total leaving for the PIN prompt. Flutter
+decodes the bounded fields and maps the action and output roles to screen
+copy. Rust alone admits the transaction.
 `vault-protocol` defines the public post-quantum request, response and
 account-key formats. `vault-pq` keeps its upstream cryptographic types
 private. `vault-store` and `vault-mobile` use the vault crates' own types
@@ -1237,7 +1251,7 @@ for custody and signing.
 The account QR with Quantum storage keys spends nothing. It carries the selected
 account export's network, account index 0, ZIP 32 seed fingerprint, canonical
 Orchard + Sapling + P2PKH UFVK and account ID, plus public keys 0 and 1 in
-information key 23 ([account encoder](../crates/vault-protocol/src/map_codec.rs#L116)).
+information key 23 ([account encoder](../crates/vault-protocol/src/map_codec.rs#L138-L141)).
 The keys let the wallet construct and watch addresses for those two keys;
 the UFVK still discloses the account's viewing authority. A hidden account uses
 its native session's extra word for both the account export and these public
