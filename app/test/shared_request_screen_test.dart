@@ -4386,6 +4386,53 @@ void main() {
     });
   }
 
+  testWidgets('independent voting response offers only Done', (tester) async {
+    configureCaptureViewport(tester, captureViewports.first, safeArea: true);
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {
+        ...service.votingRoundReview(id),
+        'roundCount': 2,
+        'final_round': false,
+      },
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await controller.start();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(captureViewports.first.brightness),
+        home: SharedRequestScreen(
+          controller: controller,
+          onExit: controller.close,
+          cameraBuilder: _CameraPreview().build,
+          presentationService: _PresentationService(),
+        ),
+      ),
+    );
+    service.emitScanReady(controller.operationId!);
+    await _pumpFrames(tester);
+    await _finishScanCompletion(tester);
+    expect(controller.phase, RequestPhase.reviewing);
+    await controller.approve();
+    await _pumpFrames(tester, count: 12);
+    expect(controller.phase, RequestPhase.responded);
+    expect(find.text('Done').hitTestable(), findsOneWidget);
+    expect(find.text('Sign next round'), findsNothing);
+    expect(find.text('Scan next request'), findsNothing);
+    expect(vaultControl('vault.action.scan_next_request'), findsNothing);
+    expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+  });
+
   for (final (viewport, platform) in [
     for (final viewport in captureViewports) (viewport, null),
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android])
