@@ -137,6 +137,12 @@ class ExecutionReceipts(unittest.TestCase):
         self.assertEqual(rows["android.jvm.e2e"]["format"], "junit")
         self.assertIn("-only-testing:RunnerTests", rows["ios.runner-tests"]["argv"])
         self.assertNotIn("-only-testing:SharedSpendTests", rows["ios.runner-tests"]["argv"])
+        entry_point = Path(__file__).with_name("verify.sh").read_text()
+        import re
+        calls = re.findall(r"run_check ([a-z0-9_.-]+)", entry_point)
+        self.assertEqual(set(calls), set(rows))
+        self.assertEqual(len(calls), len(set(calls)), "every registry command is wired once")
+        self.assertIsNone(re.search(r"^\s*(?:cargo (?:test|fmt|build|clippy|run)|fvm |python3 scripts/)", entry_point, re.MULTILINE))
 
     def test_command_filter_and_other_report_path_are_refused(self):
         argv = ["fvm", "flutter", "test", "--no-pub", "--file-reporter", "@flutter-reporter"]
@@ -161,6 +167,37 @@ class ExecutionReceipts(unittest.TestCase):
         (root / "source.txt").write_text("after")
         with self.assertRaisesRegex(ValueError, "source changed"):
             checks.run_registered(root, directory, "one", [sys.executable, "-c", "pass"], root)
+
+    def test_finish_writes_failed_and_unrun_rows_and_preserves_parent_exit(self):
+        root = self.directory
+        manifest = {"source": {"synthetic": True}, "expected": {"one": {}, "two": {}},
+                    "registryDelta": {"removed": [], "changed": []}, "unmappedPaths": []}
+        checks.write_json(root / "run.json", manifest)
+        checks.execute_step(root, "one", [sys.executable, "-c", "raise SystemExit(7)"], root)
+        report = checks.finish_run(root, manifest, parent_exit=7, current_source={"synthetic": True})
+        self.assertIn("one", report["failedChecks"])
+        self.assertIn("two", report["notRunChecks"])
+        self.assertEqual(report["parentExitCode"], 7)
+        self.assertFalse(report["complete"])
+        self.assertTrue((root / "report.json").is_file())
+        self.assertTrue((root / "report.md").is_file())
+
+    def test_unusable_receipt_fails_collector_and_does_not_pass_execution(self):
+        root = self.directory
+        manifest = {"source": {}, "expected": {"one": {}}, "registryDelta": {"removed": [], "changed": []}, "unmappedPaths": []}
+        receipt = checks.execute_step(root, "one", [sys.executable, "-c", "pass"], root)
+        (root / receipt["log"]).write_text("changed")
+        report = checks.finish_run(root, manifest, parent_exit=0, current_source={})
+        self.assertEqual(report["checks"]["one"]["status"], "NOT_RUN")
+        self.assertEqual(report["checks"]["one.collector"]["status"], "FAILED")
+
+    def test_source_change_prevents_a_previous_pass_from_becoming_candidate_pass(self):
+        root = self.directory
+        manifest = {"source": {"sha": "old"}, "expected": {"one": {}}, "registryDelta": {"removed": [], "changed": []}, "unmappedPaths": []}
+        checks.execute_step(root, "one", [sys.executable, "-c", "pass"], root)
+        report = checks.finish_run(root, manifest, parent_exit=0, current_source={"sha": "changed"})
+        self.assertEqual(report["checks"]["one"]["status"], "NOT_RUN")
+        self.assertEqual(report["checks"]["source.integrity"]["status"], "FAILED")
 
 
 class FrameworkEvidence(unittest.TestCase):

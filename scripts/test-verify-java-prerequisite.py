@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import tempfile
 import unittest
+import sys
 
 
 class JavaPrerequisiteTests(unittest.TestCase):
@@ -18,6 +19,13 @@ class JavaPrerequisiteTests(unittest.TestCase):
         (self.root / "scripts").mkdir()
         (self.root / "app").mkdir()
         shutil.copyfile(Path(__file__).with_name("verify.sh"), self.root / "scripts/verify.sh")
+        for name in ("required-checks.py", "required-checks.json"):
+            shutil.copyfile(Path(__file__).with_name(name), self.root / "scripts" / name)
+        (self.root / ".gitignore").write_text("artifacts/\nbuild-started\n")
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "fixture"], cwd=self.root, check=True)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.marker = self.root / "build-started"
@@ -33,6 +41,11 @@ class JavaPrerequisiteTests(unittest.TestCase):
                 self.bin / name,
                 '#!/bin/sh\nprintf started > "$VAULT_JAVA_TEST_MARKER"\nexit 42\n',
             )
+        # Reporting is setup, not build work. Let its real CLI run so an early
+        # JDK rejection also has FAILED/NOT_RUN evidence.
+        self.executable(self.bin / "python3", '#!/bin/sh\ncase "$*" in\n'
+                        '*scripts/required-checks.py*) exec ' + shlex.quote(sys.executable) + ' "$@" ;;\n'
+                        '*) printf started > "$VAULT_JAVA_TEST_MARKER"; exit 42 ;;\nesac\n')
 
     @staticmethod
     def executable(path, text):
@@ -69,6 +82,8 @@ class JavaPrerequisiteTests(unittest.TestCase):
                     self.assertIn("JDK 21", result.stderr)
                     self.assertIn(f"found {version}", result.stderr)
                     self.assertFalse(self.marker.exists())
+                    reports = sorted((self.root / "artifacts/required-checks").glob("*/report.json"))
+                    self.assertTrue(reports, "preflight failure must retain a required-check report")
 
     def test_invalid_java_home_does_not_fall_back_to_path_java(self):
         self.java("21", home=False)

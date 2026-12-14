@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -87,7 +88,11 @@ def execute_step(directory, check_id, argv, cwd):
     receipt_path = directory / (check_id + ".json")
     if receipt_path.exists():
         raise ValueError("duplicate step: " + check_id)
-    identity = {"id": check_id, "argv": argv, "cwd": str(cwd), "started": utc_now()}
+    identity = {"id": check_id, "argv": argv, "cwd": str(cwd), "started": utc_now(),
+                "executable": shutil.which(argv[0]),
+                "environment": {key: os.environ.get(key) for key in (
+                    "PATH", "JAVA_HOME", "GRADLE_USER_HOME", "CARGO_TARGET_DIR", "RUSTUP_TOOLCHAIN",
+                    "DEVELOPER_DIR", "FLUTTER_ROOT", "CARGO_BUILD_JOBS")}}
     try:
         with started.open("x") as output:
             json.dump(identity, output)
@@ -212,7 +217,10 @@ def match_argv(template, argv, root, directory):
             if not path.is_relative_to((root / "artifacts").resolve()):
                 return False
         elif expected == "@target":
-            if actual != str(root / "target") and actual != str(root / "target/third-party"):
+            if actual != str(root / "target"):
+                return False
+        elif expected == "@third-party-target":
+            if actual != str(root / "target/third-party"):
                 return False
         elif expected == "@flutter-reporter":
             if actual != "json:" + str(directory / "flutter-events.jsonl"):
@@ -222,6 +230,9 @@ def match_argv(template, argv, root, directory):
                 return False
         elif expected == "@config":
             if not Path(actual).is_file():
+                return False
+        elif expected == "@output":
+            if Path(actual).exists():
                 return False
         elif expected != actual:
             return False
@@ -273,6 +284,8 @@ def initialize(root, directory, base, lane):
 
 def run_registered(root, directory, check_id, argv, cwd):
     manifest = json.loads((directory / "run.json").read_text())
+    if manifest["root"] != str(root):
+        raise ValueError("run belongs to another checkout")
     if manifest["source"] != source_identity(root):
         raise ValueError("source changed since run initialization")
     specification = manifest["expected"][check_id]
@@ -286,7 +299,43 @@ def run_registered(root, directory, check_id, argv, cwd):
         prior = read_step(directory, prerequisite)
         if not prior or prior["status"] != "PASSED":
             raise ValueError("prerequisite did not pass: " + prerequisite)
-    return execute_step(directory, check_id, argv, cwd)
+    if specification.get("format") == "flutter" and (directory / "flutter-events.jsonl").exists():
+        raise ValueError("Flutter reporter path must be new")
+    if specification.get("format") == "xcresult" and Path(argv[argv.index("-resultBundlePath") + 1]).exists():
+        raise ValueError("xcresult bundle path must be new")
+    receipt = execute_step(directory, check_id, argv, cwd)
+    try:
+        artifacts = []
+        if specification.get("format") == "flutter":
+            artifacts = [directory / "flutter-events.jsonl"]
+        elif specification.get("format") == "junit":
+            variant = "testE2eUnitTest" if check_id.endswith("e2e") else "testDebugUnitTest"
+            locations = [root / "app/build/app/test-results" / variant,
+                         root / "app/android/app/build/test-results" / variant]
+            available = [path for path in locations if list(path.glob("TEST-*.xml"))]
+            if len(available) != 1:
+                raise ValueError("missing or ambiguous JVM output directory")
+            destination = directory / (check_id + ".xml")
+            destination.mkdir()
+            for path in sorted(available[0].glob("TEST-*.xml")):
+                if path.stat().st_mtime < datetime.fromisoformat(receipt["started"]).timestamp():
+                    raise ValueError("stale JVM report: " + path.name)
+                target = destination / path.name
+                shutil.copyfile(path, target)
+                artifacts.append(target)
+        elif specification.get("format") == "xcresult":
+            bundle = argv[argv.index("-resultBundlePath") + 1]
+            for kind in ("summary", "tests"):
+                path = directory / (check_id + "." + kind + ".json")
+                value = subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results", kind,
+                                                 "--path", bundle, "--compact"])
+                path.write_bytes(value)
+                artifacts.append(path)
+        receipt["artifacts"] = {str(path.relative_to(directory)): digest(path) for path in artifacts}
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        receipt["collectorError"] = str(error)
+    write_json(directory / (check_id + ".json"), receipt)
+    return receipt
 
 
 def parse_flutter(path):
@@ -487,3 +536,149 @@ def parse_xcresult(summary, tree):
     if not cases:
         gaps.append("zero_tests")
     return {"outcomes": list(cases.values()), "complete": not gaps, "gaps": gaps}
+
+
+def collect_step(directory, check_id, specification, receipt):
+    if receipt.get("collectorError"):
+        raise ValueError(receipt["collectorError"])
+    for name, expected in receipt.get("artifacts", {}).items():
+        path = (directory / name).resolve()
+        if not path.is_relative_to(directory.resolve()) or digest(path) != expected:
+            raise ValueError("artifact hash mismatch: " + name)
+    kind = specification.get("format", "exit")
+    if kind == "exit":
+        return None
+    raw = (directory / receipt["log"]).read_text(errors="replace")
+    if kind == "flutter":
+        if "flutter-events.jsonl" not in receipt.get("artifacts", {}):
+            raise ValueError("missing fresh Flutter artifact")
+        return parse_flutter(directory / "flutter-events.jsonl")
+    if kind == "junit":
+        files = [directory / path for path in receipt.get("artifacts", {}) if path.endswith(".xml")]
+        return parse_junit(files, "e2e" if check_id.endswith("e2e") else "debug")
+    if kind == "xcresult":
+        names = [check_id + ".summary.json", check_id + ".tests.json"]
+        if not set(names).issubset(receipt.get("artifacts", {})):
+            raise ValueError("missing xcresult inventory")
+        return parse_xcresult(*(json.loads((directory / name).read_text()) for name in names))
+    if kind == "rust":
+        return parse_rust(raw)
+    if kind == "unittest":
+        totals = re.findall(r"Ran (\d+) tests? in ", raw)
+        complete = bool(totals and int(totals[-1]) > 0 and re.search(r"^(OK|FAILED)\b", raw, re.MULTILINE))
+        return {"outcomes": [], "complete": complete, "gaps": [] if complete else ["missing_unittest_summary"],
+                "testCount": int(totals[-1]) if totals else 0, "evidenceLevel": "unfiltered_unittest_summary"}
+    raise ValueError("unknown artifact format: " + kind)
+
+
+def finish_run(directory, manifest, parent_exit, current_source):
+    expected, receipts, inventories = dict(manifest["expected"]), {}, {}
+    source_matches = current_source == manifest["source"]
+    expected["source.integrity"] = {}
+    expected["lane.execution"] = {}
+    receipts["lane.execution"] = {"status": "PASSED" if parent_exit == 0 else "FAILED",
+                                   "exitCode": parent_exit, "reason": "original_lane_exit"}
+    receipts["source.integrity"] = {"status": "PASSED" if source_matches else "FAILED",
+                                    "reason": "source_unchanged" if source_matches else "source_changed_during_run"}
+    expected["registry.mapping"] = {}
+    receipts["registry.mapping"] = {"status": "FAILED" if manifest["unmappedPaths"] else "PASSED",
+                                    "unmappedPaths": manifest["unmappedPaths"], "delta": manifest["registryDelta"]}
+    for check_id, specification in manifest["expected"].items():
+        collector_id = check_id + ".collector"
+        expected[collector_id] = {"required": specification.get("required", True)}
+        try:
+            receipt = read_step(directory, check_id)
+            if not receipt:
+                continue
+            receipts[check_id] = receipt
+            if receipt["status"] == "NOT_RUN":
+                continue
+            result = collect_step(directory, check_id, specification, receipt)
+            if not source_matches:
+                if receipt["status"] == "PASSED":
+                    receipts[check_id] = {**receipt, "status": "NOT_RUN", "reason": "source_changed_during_run"}
+                raise ValueError("artifact belongs to a source that changed during execution")
+            receipts[collector_id] = {"status": "PASSED" if result is None or result["complete"] else "FAILED",
+                                      "gaps": result["gaps"] if result else []}
+            if result is None:
+                continue
+            inventories[check_id] = result
+            coverage_id = check_id + ".coverage"
+            expected[coverage_id] = {"required": specification.get("required", True)}
+            rows = result["outcomes"]
+            coverage = check_coverage(rows, []) if specification.get("format") != "unittest" else {"status": "PASSED"}
+            if not result["complete"]:
+                coverage = {"status": "NOT_RUN", "reason": "incomplete_evidence", "gaps": result["gaps"]}
+            elif any(row["status"] == "FAILED" for row in rows):
+                coverage["status"] = "FAILED"
+            receipts[coverage_id] = coverage
+            for index, suffix in enumerate(specification.get("anchorSuffixes", [])):
+                anchor_id = coverage_id + ".anchor-" + str(index)
+                expected[anchor_id] = {"required": specification.get("required", True)}
+                actual = [row for row in rows if row["id"].endswith(suffix)]
+                receipts[anchor_id] = {**check_coverage(actual, [row["id"] for row in actual]), "anchorSuffix": suffix}
+            write_json(directory / (check_id + ".outcomes.json"), result)
+        except (ValueError, OSError, KeyError, ET.ParseError) as error:
+            # A corrupt collector never supplies a synthetic passing execution.
+            if receipts.get(check_id, {}).get("status") != "FAILED":
+                receipts[check_id] = {"status": "NOT_RUN", "reason": "unusable_evidence"}
+            receipts[collector_id] = {"status": "FAILED", "reason": str(error)}
+    expected["comparison.failure-names"] = {}
+    receipts["comparison.failure-names"] = {"status": "NOT_RUN", "reason": "baseline_not_imported"}
+    report = {**build_report(expected, receipts), "parentExitCode": parent_exit,
+              "source": manifest["source"], "sourceAtFinish": current_source,
+              "ended": utc_now(), "baseSha": manifest.get("baseSha"), "inventories": inventories}
+    write_json(directory / "report.json", report)
+    lines = ["# Required checks", "", "Parent exit: " + str(parent_exit), "",
+             "Complete: " + str(report["complete"]).lower(), "",
+             "| Check | Required | Result | Reason |", "| --- | --- | --- | --- |"]
+    for name, row in report["checks"].items():
+        reason = str(row.get("reason", "")).replace("|", "\\|").replace("\n", " ")
+        lines.append(f"| {name} | {row['required']} | {row['status']} | {reason} |")
+    (directory / "report.md").write_text("\n".join(lines) + "\n")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init")
+    init.add_argument("--run", type=Path, required=True)
+    init.add_argument("--base", required=True)
+    init.add_argument("--lane", choices=("host", "android", "android-e2e", "ios", "ios-tests", "signing-ui", "all"), required=True)
+    resume = commands.add_parser("resume")
+    resume.add_argument("--run", type=Path, required=True)
+    step = commands.add_parser("step")
+    step.add_argument("--run", type=Path, required=True)
+    step.add_argument("--id", required=True)
+    step.add_argument("--cwd", type=Path, required=True)
+    step.add_argument("argv", nargs=argparse.REMAINDER)
+    finish = commands.add_parser("finish")
+    finish.add_argument("--run", type=Path, required=True)
+    finish.add_argument("--parent-exit", type=int, required=True)
+    args = parser.parse_args()
+    directory = args.run.resolve()
+    if args.command == "init":
+        initialize(ROOT, directory, args.base, args.lane)
+    elif args.command == "resume":
+        manifest = json.loads((directory / "run.json").read_text())
+        if manifest["root"] != str(ROOT) or manifest["source"] != source_identity(ROOT):
+            raise ValueError("run source/checkout differs from current source")
+    elif args.command == "step":
+        argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+        receipt = run_registered(ROOT, directory, args.id, argv, args.cwd.resolve())
+        return receipt["exitCode"] if receipt["exitCode"] >= 0 else 128 - receipt["exitCode"]
+    else:
+        manifest = json.loads((directory / "run.json").read_text())
+        report = finish_run(directory, manifest, args.parent_exit, source_identity(ROOT))
+        print("Required-check report: " + str(directory / "report.md"))
+        return 0 if report["complete"] else 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
+        print("Required-check evidence error: " + str(error), file=sys.stderr)
+        sys.exit(125)
