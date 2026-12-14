@@ -1165,6 +1165,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testMultiWalletBackgroundLock: (() throws -> Void)?
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   var testExplicitLockDeadlineCreated: ((DispatchWorkItem) -> Void)?
+  var testBeforeLifecycleLockFence: (() -> Void)?
+  var testSessionLockDidStep: ((VaultSessionTransitionResult) -> Void)?
   var testEntrySelectionSession: (() throws -> IOSWalletSelectionSession)?
 
   var testPrepareSetupBiometricEnrollment: ((
@@ -1951,6 +1953,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     precondition(Thread.isMainThread)
     let wasPending = sessionLockPending
     if !wasPending { sessionLockNeedsExplicitRetry = false }
+    #if DEBUG
+    testBeforeLifecycleLockFence?()
+    #endif
     guard sessionTransitions.call(.fence).status == 0 else {
       privacyCover.require(republish: true)
       return
@@ -2107,6 +2112,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         failure.ticket = lease
         closed = failure
       }
+      #if DEBUG
+      self.testSessionLockDidStep?(closed)
+      #endif
       DispatchQueue.main.async {
         self.sessionLockReply = (lease, closed)
         let callbacks = self.sessionLockWaiters.removeValue(forKey: lease) ?? []
