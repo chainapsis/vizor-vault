@@ -118,6 +118,10 @@ SELECTED_PIN_TESTS = [
 ]
 
 SIGNING_TESTS = [
+    "SharedSpendTests/testLiveOrdinarySendAdapterMutations()",
+    "SharedSpendTests/testActualIndependentBatchAdapterMutations()",
+    "SharedSpendTests/testActualSingleAndMultiVotingAdapterMutations()",
+    "SharedSpendTests/testActualPqAdapterMutations()",
     "VaultTests/testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume()",
     "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",

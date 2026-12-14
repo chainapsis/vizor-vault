@@ -230,10 +230,10 @@
 		F10000000000000200000001 /* UnifiedScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanTests.swift; sourceTree = "<group>"; };
 		F10000000000000200000002 /* UnifiedScanCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanCoordinator.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000093 /* round-review-schema2.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "round-review-schema2.json"; sourceTree = "<group>"; };
-		19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/adapter-contracts/ordinary-send-review.json"; sourceTree = SOURCE_ROOT; };
-		19BE12D04B7E0ABF35DBE402 /* batch-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/adapter-contracts/batch-review.json"; sourceTree = SOURCE_ROOT; };
-		19BE12D04B7E0ABF35DBE502 /* voting-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/adapter-contracts/voting-review.json"; sourceTree = SOURCE_ROOT; };
-		19BE12D04B7E0ABF35DBE602 /* pq-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/adapter-contracts/pq-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/independent-adapter-contracts/ordinary-send-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE402 /* batch-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/independent-adapter-contracts/batch-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE502 /* voting-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/independent-adapter-contracts/voting-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE602 /* pq-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/independent-adapter-contracts/pq-review.json"; sourceTree = SOURCE_ROOT; };
 		7D4F5449564B000200000001 /* one-time-mixed-round-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "one-time-mixed-round-review.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
 		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
