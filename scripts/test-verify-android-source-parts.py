@@ -70,7 +70,7 @@ class AndroidSourcePartTests(unittest.TestCase):
                 "requestOwnersAfter": 0, "cameraOwnersAfter": 0,
                 "cameraStarts": 1, "cameraStops": 1,
                 "reviewProtectedReads": 0,
-                "reviewNativeCalls": 0,
+                "reviewNativeCalls": 1 if accepted else 0,
                 "signProtectedReads": 0, "finishCalls": 0, "renderCalls": 0,
                 "responseRetained": False, "frameRetained": False, "cleanupFault": False,
             })
@@ -87,6 +87,14 @@ class AndroidSourcePartTests(unittest.TestCase):
 
     def test_exact_app_evidence_contract_passes(self):
         self.assertEqual(API["verify_evidence"](self.evidence()), self.evidence())
+
+    def test_native_review_count_matches_admission(self):
+        for index, wrong_count in ((0, 0), (1, 1), (2, 0), (0, 2), (2, True)):
+            with self.subTest(index=index, count=wrong_count):
+                evidence = self.evidence()
+                evidence["cases"][index]["reviewNativeCalls"] = wrong_count
+                with self.assertRaisesRegex(RuntimeError, "native path"):
+                    API["verify_evidence"](evidence)
 
     def test_first_frame_rejection_and_cleanup_are_mandatory(self):
         for mutate in (
@@ -249,7 +257,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('Return to Vizor Wallet to prepare a new request.', boundary)
         self.assertIn('awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review transactions")', boundary)
         self.assertIn("activity::signingRoundReviewSnapshot", boundary)
-        self.assertIn('runtime.getInt("reviewNativeCalls") == 0', boundary)
+        self.assertIn('runtime.getInt("reviewNativeCalls") == if (accepted) 1 else 0', boundary)
         self.assertNotIn('awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review migration")', boundary)
         self.assertNotIn('awaitFlutter("Review transactions")', boundary)
         self.assertNotIn('awaitFlutter("Review migration")', boundary)

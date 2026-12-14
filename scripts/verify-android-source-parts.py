@@ -229,7 +229,8 @@ def verify_evidence(value):
             raise RuntimeError(f"Android source-part terminal changed for {item['id']}")
         if item["cameraStarts"] != 1 or item["cameraStops"] != 1 or \
                 item["reviewProtectedReads"] != 0 or \
-                item["reviewNativeCalls"] != 0 or item["legacySpendReviewCalls"] != 0:
+                type(item["reviewNativeCalls"]) is not int or \
+                item["reviewNativeCalls"] != int(accepted) or item["legacySpendReviewCalls"] != 0:
             raise RuntimeError(f"Android source-part native path changed for {item['id']}")
         for field in (
             "requestOwnersAfter", "cameraOwnersAfter", "signProtectedReads", "finishCalls",
