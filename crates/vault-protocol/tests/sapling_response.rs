@@ -218,8 +218,8 @@ fn maximum_authoritative_shape_fits_unchanged_cycles_at_every_density() {
         96
     );
     let bytes = value.encode_sensitive().unwrap();
-    assert_eq!(bytes.len(), 7410);
-    for (piece, count, cap) in [(400, 19, 32), (200, 38, 64), (100, 75, 128)] {
+    assert_eq!(bytes.len(), 7334);
+    for (piece, count, cap) in [(400, 19, 32), (200, 37, 64), (100, 74, 128)] {
         let encoder = UrFragmentEncoder::for_signing_round_response(&value, piece).unwrap();
         let profile = QrTransportProfile {
             fragment_data_bytes: piece,

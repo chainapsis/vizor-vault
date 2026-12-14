@@ -1,6 +1,8 @@
 //! Generated public inputs only; no custody material or platform adapters.
 #[path = "support/retained_round_facts.rs"]
 mod retained;
+#[path = "support/retained_response_facts.rs"]
+mod retained_response_facts;
 #[path = "support/round_messages.rs"]
 mod round_messages;
 use std::time::Duration;
@@ -77,7 +79,7 @@ fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
                                 .unwrap(),
                             id,
                         );
-                        let response = retained::structural_response(
+                        let response = retained_response_facts::structural_response(
                             &std::fs::read(path.join(format!("rounds/{round:03}-response.cbor")))
                                 .unwrap(),
                             &request,

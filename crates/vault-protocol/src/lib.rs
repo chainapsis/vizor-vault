@@ -1817,7 +1817,6 @@ fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidIndependentSpendBundle(&'static str),
-    InvalidLogicalManifest(&'static str),
     InvalidSigningRound(&'static str),
     InvalidTransparentOperation(&'static str),
     InvalidAccountIndex(u32),
@@ -2217,3 +2216,6 @@ mod boundary_tests {
         assert!(reassembler.inner.seen.is_empty());
     }
 }
+
+#[cfg(test)]
+mod qr_boundary_vectors;

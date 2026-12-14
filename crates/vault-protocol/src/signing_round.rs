@@ -121,14 +121,13 @@ pub enum SigningRoundResponseReceiveStatus {
 /// Reassembles only closed-codec [`SigningRoundResponse`] values.
 ///
 /// This shares the global transport's byte, fragment, attempt, duplicate and
-/// timeout limits without admitting the eleven-field envelope to
-/// [`crate::Message`]. Any error clears the pending session. Callers must pass
+/// timeout limits using the same typed [`crate::Message`] dispatch. Any error clears the pending session. Callers must pass
 /// nondecreasing elapsed time measured from one monotonic epoch for the
 /// lifetime of a pending session. The inherited guard rejects any receive time
 /// before the preceding receive time.
 ///
 /// Completion proves only canonical structural decoding. It does not verify
-/// signatures, PCZT facts, request or prefix bindings, or checkpoints. It also
+/// signatures, PCZT facts, request/review bindings or Wallet checkpoints. It also
 /// does not prove erasure of the inherited receive decoder, allocator, camera,
 /// or operating-system copies.
 pub struct SigningRoundResponseReassembler {
@@ -397,6 +396,9 @@ impl SigningRoundResponse {
         }
     }
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        if !self.sapling_proof_keys.is_empty() {
+            return Err(invalid("sensitive response requires zeroizing encoding"));
+        }
         Ok(std::mem::take(&mut *self.encode_sensitive()?))
     }
     pub fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {

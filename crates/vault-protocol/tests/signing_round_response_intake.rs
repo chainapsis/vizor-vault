@@ -1,3 +1,5 @@
+#[path = "support/retained_response_facts.rs"]
+mod retained_response_facts;
 use std::{fs, path::PathBuf, time::Duration};
 
 use vault_protocol::{
@@ -33,7 +35,7 @@ fn fixture_rounds() -> Vec<(SigningRoundRequest, SigningRoundResponse)> {
             let mut id = [0x91; 32];
             id[0] = rounds.len() as u8;
             let request = retained::request(&request, id);
-            let response = retained::structural_response(&response, &request);
+            let response = retained_response_facts::structural_response(&response, &request);
             rounds.push((request, response));
         }
     }
