@@ -6,8 +6,7 @@
 //! to the account's own transparent or shielded balance.
 //!
 //! Testnet only, by this crate's own checks: review and signing refuse any account or
-//! request that is not Testnet, and no value of this crate describes Mainnet. NU8 also
-//! has no Mainnet activation height yet.
+//! request that is not Testnet, and no value of this crate describes Mainnet.
 //!
 //! Review and signing run the same checks over the same request bytes. A review
 //! commits to the whole request; signing recomputes it and refuses any difference.

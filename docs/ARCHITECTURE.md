@@ -634,12 +634,16 @@ Signing API success alone is not semantic validation.
 Admission selects exactly NU6.3, NU7 or NU8 from bounded PCZT data. Unknown or
 mixed round branches fail closed. Governance also binds the selected network's
 snapshot-height branch. Nonzero NU7 expiry before that network's activation is
-invalid; zero keeps its consensus no-expiry meaning. NU8 activates on Testnet
-at height 4,726,000 and has no Mainnet height. On Testnet its expiry must be at
-least that height. On Mainnet it cannot activate before NU7, so its expiry must be
-at least the NU7 activation height. Zero or a height above 499,999,999 is refused
-as out of range. Signer-side NU7 and NU8 support does not establish
-support in the pinned online voting producer.
+invalid; zero keeps its consensus no-expiry meaning. NU8 expiry must be at least
+the configured NU8 activation height for the selected network: 4,726,000 on
+Testnet, and the proposed 3,685,000 on Mainnet, pending
+[zcash/zips#1569](https://github.com/zcash/zips/pull/1569). The Mainnet height is
+owned by `NU8_MAINNET_ACTIVATION_HEIGHT` in the patched protocol schedule.
+Zero or a height above 499,999,999 is refused as out of range. Scheduling
+ordinary NU8 does not enable PQ/Bonsai on Mainnet; those flows remain
+[Testnet-only](SECURITY.md#experimental-post-quantum-transparent-signing).
+Signer-side NU7 and NU8 support does not establish support in the pinned online
+voting producer.
 
 Reference-vector shape does not limit the current validator to one input,
 recipient or change output. Ordinary self/Max and multiple-owned-output cases,
