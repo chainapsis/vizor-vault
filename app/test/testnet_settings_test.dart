@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -57,12 +59,11 @@ void main() {
         final hidden =
             displayVault!.sessions.current?.context.kind ==
             WalletContextKind.passphrase;
-        return {
-          'version': 2,
-          'shortId': 'ABCD EF01',
-          'avatar': 2,
-          'name': hidden ? 'Valiant Pioneer' : 'Daily spending',
-        };
+        return DisplayProjectionFixture(
+          shortId: 'ABCD EF01',
+          avatar: 2,
+          name: hidden ? 'Valiant Pioneer' : 'Daily spending',
+        ).wire;
       }
       if (call.method == 'networkSwitch') {
         if (reply != null) return reply!(call);

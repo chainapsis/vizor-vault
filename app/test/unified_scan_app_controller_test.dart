@@ -21,6 +21,7 @@ import 'package:vizor_vault/features/signing/state/shared_request_controller.dar
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
+import 'support/wallet_display_lookup_fake.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -103,6 +104,7 @@ final class _Rig {
     request.installChannel();
     app = AppController(
       signer,
+      displayLookupClient: displayLookup,
       passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
 
@@ -122,6 +124,9 @@ final class _Rig {
   }
 
   final signer = VaultController(CustodyObservationNative());
+  final displayLookup = WalletDisplayLookupFake.withNativeSelection(
+    reply: const DisplayProjectionFixture.defaultReply(),
+  );
   final vault = MemoryVaultService(
     state: VaultState.locked,
     profile: 'android-strongbox',
@@ -181,6 +186,23 @@ void main() {
     }
     rigs.clear();
   });
+
+  test(
+    'camera intake is independent of the native display reply handler',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      rig.request.onDisplayLookup = () async =>
+          throw StateError('Camera fixture must not read display wire data');
+      await rig.ready();
+      await rig.app.openUnifiedScan();
+      expect(rig.app.stage, AppStage.unifiedScan);
+      expect(rig.unifiedCamera.permissions, 1);
+      expect(rig.unified.starts, hasLength(1));
+      expect(rig.request.displayLookupCalls, 0);
+      expect(rig.displayLookup.reads, isNotEmpty);
+    },
+  );
 
   test(
     'scan exit retires the native owner before its presentation ends',

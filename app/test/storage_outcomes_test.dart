@@ -20,14 +20,17 @@ class _StoragePresentation extends AppController {
     required bool recoveryEligible,
     required this.inspectable,
     this.problem,
-  }) : super(initialStage: AppStage.storageBlocked) {
-    inventory = VaultInventory.fromNative({
-      'version': 1,
-      'state': recoveryEligible ? 'locked' : 'unavailable',
-      if (recoveryEligible) 'profile': 'android-strongbox',
-      'recoveryEligible': recoveryEligible,
-    });
-  }
+  }) : observedInventory = VaultInventory.fromNative({
+         'version': 1,
+         'state': recoveryEligible ? 'locked' : 'unavailable',
+         if (recoveryEligible) 'profile': 'android-strongbox',
+         'recoveryEligible': recoveryEligible,
+       }),
+       super(initialStage: AppStage.storageBlocked);
+
+  final VaultInventory observedInventory;
+  @override
+  VaultInventory get inventory => observedInventory;
 
   final bool inspectable;
   final VaultProblem? problem;

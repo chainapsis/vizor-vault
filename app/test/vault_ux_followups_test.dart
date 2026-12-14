@@ -196,7 +196,7 @@ void main() {
               ),
             )
             .kind,
-        foundation.VaultButtonKind.secondary,
+        foundation.VaultButtonKind.primary,
       );
       await capture('request-wrong-network', [ScreenCopy.close]);
       await tester.tap(vaultControl(VaultSemanticIds.actionCloseRequest));
@@ -216,7 +216,7 @@ void main() {
       );
       expect(find.text(ScreenCopy.backToHome), findsNothing);
       expect(find.byType(VaultSheetContents), findsOneWidget);
-      expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(
         vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
         findsOneWidget,
@@ -225,6 +225,7 @@ void main() {
         find.byType(VaultSheetContents),
       );
       expect(header.closeLabel, ScreenCopy.close);
+      expect(header.closeIdentifier, VaultSemanticIds.requestCancel);
       expect(header.onClose, isNotNull);
       await capture('request-camera-permission', [
         ScreenCopy.openSettings,
@@ -599,8 +600,9 @@ void main() {
     final semantics = tester.ensureSemantics();
     try {
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: const Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
                 VaultProblemKind.unavailable,
@@ -642,6 +644,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: SingleChildScrollView(
             child: VaultProblemDetails(
@@ -689,6 +692,7 @@ void main() {
       });
       await tester.pumpWidget(
         MaterialApp(
+          theme: buildAppTheme(Brightness.light),
           home: Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
@@ -717,8 +721,9 @@ void main() {
     'authenticated entry code alone enables collapsed support details',
     (tester) async {
       await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: const Scaffold(
             body: VaultProblemDetails(
               problem: VaultProblem.observation(
                 VaultProblemKind.unavailable,

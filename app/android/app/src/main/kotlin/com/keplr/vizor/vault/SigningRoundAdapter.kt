@@ -473,11 +473,14 @@ internal class AndroidSigningRoundAdapter(
                 requireTokenAt(packet, 4)
                 val deadline = protectedActionDeadline(scheduler.now(), value.int.toLong())
                     ?: fail(VaultFailureCode.NATIVE)
+                // A valid budget can elapse between validation and the lease copy.
+                if (scheduler.now() >= deadline) return@runCatching null
                 packet.copyOfRange(4, 36) to deadline
             } finally { packet.fill(0) }
         }
         if (approved.isFailure) { terminate(id) { completion(Result.failure(approved.exceptionOrNull()!!)) }; return }
         val (lease, actionDeadline) = approved.getOrThrow()
+            ?: return completion(failure(VaultFailureCode.EXPIRED))
         current.lease = lease; current.phase = Phase.AUTH
         try { admitted() } catch (failure: Exception) {
             terminate(id) { completion(Result.failure(failure)) }

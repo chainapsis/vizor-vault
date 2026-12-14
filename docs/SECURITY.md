@@ -398,17 +398,22 @@ and slot checks, the three-mistake budget across all 24 rounds, completion
 proof, cleanup and lifecycle protection. No correct slot before answering,
 dictionary index, root, native token or read grant reaches Dart.
 
-Keep one route-local disposable choice owner and selected ordinal, clear them
-before advance/cancel/hide, and dispose late replies. On a wrong answer,
-immediately dispose the choices and clear the selected ordinal. Feedback shows
-only the current position and remaining mistakes; it retains no wrong option
-or earlier answer. No history, restoration,
-word-derived identifiers, clipboard or diagnostic words/hashes. Dropping Dart,
-layout, semantics or transport references is not erasure. Android options have
-ordinal-only accessibility; iOS keeps the native word-title label without an
-extra word value/hint/announcement. Feedback adds no option result, selection,
-enabled/disabled or checked semantics. Announce only public remaining tries
-after a wrong answer. Flutter sets no per-node Android data-sensitive flag. On
+Keep one route-local disposable choice owner and selected ordinal. After a
+wrong pick, keep the five options visible through the existing shake/haptic
+feedback and same-position reshuffle; show the remaining attempts, never an
+empty option frame or red/X answer mark. Retain wrong-picked words only in
+Dart for the current position, render them grey and reject their selection.
+Clear those references on position advance, exhausted-quiz restart, cancel,
+hide and dispose; retire the old choice owner when its replacement arrives,
+and dispose late replies. Keep correct-answer feedback unchanged. No history
+beyond that position, restoration, word-derived identifiers, clipboard or
+diagnostic words/hashes. Dropping Dart, layout, semantics or transport
+references is not erasure. Android options have ordinal-only accessibility;
+iOS keeps the native word-title label without an extra word value/hint or
+word announcement. Wrong-picked options append public unavailable state to
+that label, expose disabled state and have no button, tap or keyboard action.
+Feedback adds no selected or checked semantics. Announce only public remaining
+tries after a wrong answer. Flutter sets no per-node Android data-sensitive flag. On
 API 33 and lower that is the same accepted W delta: non-tool services can see
 ordinal-only nodes. On API 34 and higher the decor view's
 `filterTouchesWhenObscured` marks the tree data-sensitive, and non-tool
@@ -920,6 +925,13 @@ fence/fault continues to block replacement custody work.
 
 ## Bootstrap inventory and custody faults
 
+Dart's [WalletSessionProjectionOwner](../app/lib/features/wallet/state/wallet_session_projection_owner.dart)
+owns received session/inventory facts, display publication generations, public
+vault counts and storage-problem projections. AppController retains native work,
+OS-event classification, read scheduling, private-operation admission, cleanup,
+presentation timers and route changes. The projection observes those current
+coordination facts without creating another session or authentication cache.
+
 `vaultInventory` returns only `empty`, `locked`, `missing`, `inconsistent`,
 `corrupt` or `unavailable`, plus the known profile for locked storage. It cannot
 read secrets, initialize/delete keys, repair storage, reset sessions or launch
@@ -1178,9 +1190,13 @@ mid-request. The request still captures the native claim before review and
 rechecks it at approval, before the seed is used and before returning a
 response; these checks refuse with `32` only as defence in depth.
 
-All are limited to Testnet by the Vault's own checks, not upstream's: Rust
-refuses Mainnet at scan, at review and when the seed is used. NU8 has no Mainnet
-activation height yet. A ZIP 374 version 3 PCZT has no network byte, and Regtest
+All PQ/Bonsai flows remain limited to Testnet by the Vault's own checks, not
+upstream's: Rust refuses Mainnet at scan, at review and when the seed is used.
+The [configured per-network NU8 expiry floors](ARCHITECTURE.md#validation-and-signing)
+include a proposed Mainnet height pending
+[zcash/zips#1569](https://github.com/zcash/zips/pull/1569). Scheduling ordinary NU8
+is separate from enabling PQ/Bonsai and does not change these Testnet-only checks.
+A ZIP 374 version 3 PCZT has no network byte, and Regtest
 shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
 its coins are not Testnet coins. The round owner
 carries the request, so its session, lease, expiry, cancellation, privacy cover,
@@ -1308,7 +1324,7 @@ incoming notes and detecting spends. It never reveals `ask` or independently
 authorizes a spend. The full DFVK was disclosed at pairing, but a Sapling round
 repeats its scoped viewing/proving disclosure on every signing response. The
 existing response warning is "Anyone who scans this can see this vault's Sapling
-activity." ([copy](../app/lib/core/copy/screen_copy.dart#L650),
+activity." ([copy](../app/lib/core/copy/screen_copy.dart#L648),
 [response display](../app/lib/features/signing/screens/shared_request_screen.dart#L1085)).
 Preserve ordinary response ownership and concealment. Scope restriction does not
 make the disclosed key revocable or single-use.
@@ -1449,15 +1465,12 @@ conditions.
   hidden vault retains that name in memory for the `Return to ...?` title,
   including a base-empty persona; it never captures the hidden persona and
   clears this return destination when the hidden context ends
-  ([app_controller.dart:3273](../app/lib/app/app_controller.dart#L3273),
-  [settings_screen.dart:363](../app/lib/features/settings/screens/settings_screen.dart#L363)).
+  ([WalletDisplayOwner](../app/lib/features/wallet/state/wallet_display_owner.dart),
+  [Settings return confirmation](../app/lib/features/settings/screens/settings_screen.dart)).
 - Six Settings entries remain visible but open the same `Not available in
   this vault` sheet: profile, Show secret passphrase, Unlock method, Ask before
-  signing, Remove this vault and Testnet. The hidden-context selector and sheet
-  are at
-  [settings_screen.dart:639](../app/lib/features/settings/screens/settings_screen.dart#L639)
-  and [settings_screen.dart:317](../app/lib/features/settings/screens/settings_screen.dart#L317);
-  the row guards are at lines 690, 724, 790, 807, 977 and 887 of that file.
+  signing, Remove this vault and Testnet. Their selector, sheet and row guards remain in the
+  [Settings screen](../app/lib/features/settings/screens/settings_screen.dart).
 - A hidden vault uses its device-private derived `<Adjective> <Archetype>`
   persona and an account-derived avatar, rather than the base vault's saved
   name or picture. The same native persona labels its account QR and all live
@@ -1530,6 +1543,12 @@ mutex, including during hidden open/close; an old projection request cannot
 read a successor context even when its selected slot is unchanged. Native
 adapters require the canonical positive uint64 generation string from Flutter.
 Lock and context retirement also prevent stale results from painting another vault.
+
+Flutter's [WalletDisplayOwner](../app/lib/features/wallet/state/wallet_display_owner.dart)
+owns transient lookup retries and Home/Settings display state. Its inputs observe
+the [session projection's](#bootstrap-inventory-and-custody-faults) native context
+and publication epoch; it does not close
+native contexts or grant disclosure, editing or signing admission.
 
 ### Local security activity
 

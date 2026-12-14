@@ -21,6 +21,11 @@ final class WalletDisplayIdentity {
           'session': session,
           'viewingGeneration': viewingGeneration,
         });
+    return WalletDisplayIdentity.fromNative(value);
+  }
+
+  /// The canonical native display shape, without selection or custody authority.
+  factory WalletDisplayIdentity.fromNative(Map<String, Object?>? value) {
     final id = value?['shortId'];
     final avatar = value?['avatar'];
     final name = value?['name'];

@@ -1,3 +1,7 @@
+import 'support/wallet_display_lookup_fake.dart';
+
+import 'package:vizor_vault/core/wallet/wallet_display_identity.dart';
+
 import 'package:vizor_vault/features/account/native/account_client.dart';
 
 import 'support/current_account_display_fixture.dart';
@@ -97,15 +101,7 @@ class _Rig {
         return {'version': 1, 'session': selectionSession};
       }
       if (call.method == 'selectedWalletDisplayIdentity') {
-        if (onDisplayRead != null) return await onDisplayRead!();
-        return {
-          'version': 2,
-          'shortId': 'ABCD EF01',
-          'avatar': 2,
-          'name': passphrase.selected == WalletContextKind.passphrase
-              ? 'Valiant Pioneer'
-              : 'Moonlit Envoy',
-        };
+        throw StateError('Display lookup must use its injected fixture');
       }
       if (call.method == 'selectedWalletSummary') {
         return {'version': 2, 'number': 1, 'count': walletCount};
@@ -147,6 +143,22 @@ class _Rig {
       accountService: accounts,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
+      displayLookupClient:
+          WalletDisplayLookupFake.withNativeSelection(
+              reply: const DisplayProjectionFixture.defaultReply(),
+            )
+            ..onRead = (_) async {
+              if (onDisplayRead != null) {
+                return WalletDisplayIdentity.fromNative(
+                  (await onDisplayRead!()) as Map<String, Object?>?,
+                );
+              }
+              return DisplayProjectionFixture.defaultReply(
+                name: passphrase.selected == WalletContextKind.passphrase
+                    ? 'Valiant Pioneer'
+                    : 'Moonlit Envoy',
+              ).identity;
+            },
       oneTimeAddressVerificationService: qr,
     );
     addTearDown(() async {
@@ -284,12 +296,11 @@ void main() {
           var reads = 0;
           r.onDisplayRead = () async {
             if (hidden && !r.app.hasPassphraseWallet) {
-              return {
-                'version': 2,
-                'shortId': 'ABCD EF01',
-                'avatar': 2,
-                'name': 'Moonlit Envoy',
-              };
+              return DisplayProjectionFixture(
+                shortId: 'ABCD EF01',
+                avatar: 2,
+                name: 'Moonlit Envoy',
+              ).wire;
             }
             reads++;
             return await delayed.future;
@@ -347,19 +358,21 @@ void main() {
             await t.pump();
             expect(r.passphrase.closures, hasLength(1));
             expect(r.app.hasPassphraseWallet, isFalse);
-            delayed.complete({
-              'version': 2,
-              'shortId': 'ABCD EF01',
-              'avatar': 2,
-              'name': 'Valiant Pioneer',
-            });
+            delayed.complete(
+              DisplayProjectionFixture(
+                shortId: 'ABCD EF01',
+                avatar: 2,
+                name: 'Valiant Pioneer',
+              ).wire,
+            );
           } else {
-            delayed.complete({
-              'version': 2,
-              'shortId': 'ABCD EF01',
-              'avatar': 2,
-              'name': hidden ? 'Valiant Pioneer' : 'Moonlit Envoy',
-            });
+            delayed.complete(
+              DisplayProjectionFixture(
+                shortId: 'ABCD EF01',
+                avatar: 2,
+                name: hidden ? 'Valiant Pioneer' : 'Moonlit Envoy',
+              ).wire,
+            );
           }
           await t.pumpAndSettle();
           expect(
@@ -485,12 +498,13 @@ void main() {
         }
         r.onDisplayRead = null;
         if (!pending.isCompleted) {
-          pending.complete({
-            'version': 2,
-            'shortId': 'ABCD EF01',
-            'avatar': 2,
-            'name': 'Moonlit Envoy',
-          });
+          pending.complete(
+            DisplayProjectionFixture(
+              shortId: 'ABCD EF01',
+              avatar: 2,
+              name: 'Moonlit Envoy',
+            ).wire,
+          );
         }
         await r.finish(t, r.app.refreshInventory());
         await t.pumpAndSettle();
@@ -585,12 +599,13 @@ void main() {
         await t.pump();
         expect(row, findsOneWidget);
         expect(find.text('5 of 5'), findsOneWidget);
-        retry.complete({
-          'version': 2,
-          'shortId': 'ABCD EF01',
-          'avatar': 2,
-          'name': 'Moonlit Envoy',
-        });
+        retry.complete(
+          DisplayProjectionFixture(
+            shortId: 'ABCD EF01',
+            avatar: 2,
+            name: 'Moonlit Envoy',
+          ).wire,
+        );
         await t.pumpAndSettle();
         expect(reads, 2);
         expect(r.nameRow(t), 'Main');
@@ -643,24 +658,26 @@ void main() {
           isTrue,
         );
         expect(find.text(ShellCopy.couldnTLoadTapToRetry), findsNothing);
-        retry.complete({
-          'version': 2,
-          'shortId': 'ABCD EF01',
-          'avatar': 2,
-          'name': 'Moonlit Envoy',
-        });
+        retry.complete(
+          DisplayProjectionFixture(
+            shortId: 'ABCD EF01',
+            avatar: 2,
+            name: 'Moonlit Envoy',
+          ).wire,
+        );
         await t.pumpAndSettle();
         expect(r.nameRow(t), 'Main');
         expect(find.text('ABCD EF01'), findsOneWidget);
         expect(r.app.accountAvatar, AccountAvatar.profile02);
         expect(r.app.canOpenAccountReveal, isTrue);
         if (!first.isCompleted) {
-          first.complete({
-            'version': 2,
-            'shortId': '1111 2222',
-            'avatar': 3,
-            'name': 'Late Persona',
-          });
+          first.complete(
+            DisplayProjectionFixture(
+              shortId: '1111 2222',
+              avatar: 3,
+              name: 'Late Persona',
+            ).wire,
+          );
         }
         await t.pumpAndSettle();
         expect(r.app.walletDisplayIdentity!.shortId, 'ABCD EF01');
@@ -1070,12 +1087,11 @@ void main() {
     r.onDisplayRead = () async {
       reads++;
       if (reads == 1) return await first.future;
-      return {
-        'version': 2,
-        'shortId': '1111 2222',
-        'avatar': 3,
-        'name': 'Another Slot',
-      };
+      return DisplayProjectionFixture(
+        shortId: '1111 2222',
+        avatar: 3,
+        name: 'Another Slot',
+      ).wire;
     };
     await r.mount(t, name: 'Main');
     r.selectionSession = '0200000000000000';

@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
 
 import 'dart:async';
@@ -168,12 +170,11 @@ void main() {
             'session': '0100000000000000',
             'viewingGeneration': vault.sessions.current!.context.generation,
           });
-          return {
-            'version': 2,
-            'shortId': 'A3B6 9B12',
-            'avatar': 6,
-            'name': 'Calm Owl',
-          };
+          return DisplayProjectionFixture(
+            shortId: 'A3B6 9B12',
+            avatar: 6,
+            name: 'Calm Owl',
+          ).wire;
         }
         if (call.method == 'vaultAvatarRead') {
           expect(call.arguments, {'version': 1});

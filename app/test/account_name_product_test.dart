@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -78,14 +80,13 @@ Future<void> pumpLockedProduct(
       };
     }
     if (call.method == 'selectedWalletDisplayIdentity') {
-      return {
-        'version': 2,
-        'shortId': 'ABCD EF01',
-        'avatar': 2,
-        'name': passphrase?.selected == WalletContextKind.passphrase
+      return DisplayProjectionFixture(
+        shortId: 'ABCD EF01',
+        avatar: 2,
+        name: passphrase?.selected == WalletContextKind.passphrase
             ? 'Valiant Pioneer'
             : 'Moonlit Envoy',
-      };
+      ).wire;
     }
     if (call.method == 'selectedWalletSummary') {
       return {'version': 2, 'number': 1, 'count': 1};

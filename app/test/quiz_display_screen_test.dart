@@ -96,7 +96,7 @@ void main() {
     );
   }
   testWidgets(
-    'pending advance keeps empty option frames and the spent public tries count',
+    'pending retry retains the five options and the spent public tries count',
     (tester) async {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final native = QuizDisplayActor()..feedback = QuizFeedback.wrong;
@@ -132,18 +132,19 @@ void main() {
       String? tries() => tester.widget<Semantics>(counter).properties.label;
       expect(tries(), '2 wrong picks left');
       await tester.pump(const Duration(milliseconds: 520));
-      expect(first.disposed, isTrue);
-      expect(quiz.choices, isNull);
+      expect(first.disposed, isFalse);
+      expect(quiz.choices, same(first));
       expect(tries(), '2 wrong picks left');
       expect([
         for (var i = 0; i < 5; i++) tester.getRect(rows.at(i)),
       ], original);
       for (final word in quizCanaries) {
-        expect(find.text(word), findsNothing);
+        expect(find.text(word), findsOneWidget);
       }
       final next = publicQuizChoices(quizFrame(revision: 11, tries: 2));
       native.heldAdvance!.complete(next);
       await tester.pump();
+      expect(first.disposed, isTrue);
       expect(tries(), '2 wrong picks left');
       expect([
         for (var i = 0; i < 5; i++) tester.getRect(rows.at(i)),
@@ -568,12 +569,16 @@ void main() {
               "2 wrong picks left",
             );
             for (var i = 0; i < 5; i++) {
-              expect(find.text(quizCanaries[i]), findsNothing);
+              expect(find.text(quizCanaries[i]), findsOneWidget);
               expect(
                 find.bySemanticsIdentifier("vault.quizDisplay.option.${i + 1}"),
-                findsNothing,
+                findsOneWidget,
               );
             }
+            final after = tester.getSemantics(option).getSemanticsData();
+            expect(after.flagsCollection.isEnabled, Tristate.isFalse);
+            expect(after.flagsCollection.isButton, isFalse);
+            expect(after.hasAction(SemanticsAction.tap), isFalse);
           } else {
             final after = tester.getSemantics(option).getSemanticsData();
             expect(after.label, before.label);

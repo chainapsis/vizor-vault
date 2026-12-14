@@ -7,6 +7,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
@@ -122,18 +124,15 @@ void main() {
             'session': '0100000000000000',
           },
           'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-          'selectedWalletDisplayIdentity' => {
-            'version': 2,
-            'name': passphrase.selected == WalletContextKind.passphrase
+          'selectedWalletDisplayIdentity' => DisplayProjectionFixture(
+            name: passphrase.selected == WalletContextKind.passphrase
                 ? 'Calm Owl'
                 : 'Bright Fox',
-            'shortId': passphrase.selected == WalletContextKind.passphrase
+            shortId: passphrase.selected == WalletContextKind.passphrase
                 ? '6A6D D350'
                 : 'A3B6 9B12',
-            'avatar': passphrase.selected == WalletContextKind.passphrase
-                ? 2
-                : 6,
-          },
+            avatar: passphrase.selected == WalletContextKind.passphrase ? 2 : 6,
+          ).wire,
           _ => throw MissingPluginException(),
         },
       );

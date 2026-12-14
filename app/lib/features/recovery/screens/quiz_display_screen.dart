@@ -81,7 +81,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
       if (choices == null) {
         _wordsEntrance.stop();
         _wordsEntrance.value = 0;
-      } else if (VaultMotion.reduced(context)) {
+      } else if (controller.hasWrongPicks || VaultMotion.reduced(context)) {
         _wordsEntrance.value = 1;
       } else {
         _wordsEntrance.forward(from: 0);
@@ -141,6 +141,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
             position: i,
             entrance: _wordsOpacity,
             feedback: controller.selected == i + 1 ? answer?.feedback : null,
+            unavailable: controller.isWrongPick(i + 1),
             onChoose: owner == null
                 ? null
                 : () => unawaited(controller.choose(i + 1)),
@@ -276,12 +277,14 @@ class _QuizOption extends StatefulWidget {
     required this.position,
     required this.entrance,
     required this.feedback,
+    required this.unavailable,
     required this.onChoose,
   });
   final OwnedQuizChoices? owner;
   final int position;
   final Animation<double> entrance;
   final QuizFeedback? feedback;
+  final bool unavailable;
   final VoidCallback? onChoose;
   @override
   State<_QuizOption> createState() => _QuizOptionState();
@@ -300,28 +303,33 @@ class _QuizOptionState extends State<_QuizOption> {
     final feedback = widget.feedback;
     final current = owner;
     final words = current?.disposed == false ? current : null;
-    final choose = words == null ? null : widget.onChoose;
+    final unavailable = widget.unavailable;
+    final choose = words == null || unavailable ? null : widget.onChoose;
     final colors = context.colors;
     final correct = feedback == QuizFeedback.correct;
-    final ink = correct ? colors.ok : colors.ink;
-    // Keep action semantics unchanged while the controller fences duplicate taps.
-    // Native feedback changes only the drawable, not the option's AX result state.
+    final ink = unavailable
+        ? colors.inkSecondary
+        : correct
+        ? colors.ok
+        : colors.ink;
+    final label = words == null
+        ? null
+        : Theme.of(context).platform == TargetPlatform.iOS
+        ? words.word(position)
+        : 'Option ${position + 1}';
     return Semantics(
       identifier: words == null
           ? null
           : 'vault.quizDisplay.option.${position + 1}',
       container: true,
-      button: words != null,
+      button: words != null && !unavailable,
+      enabled: unavailable ? false : null,
       sortKey: OrdinalSortKey(position.toDouble()),
-      label: words == null
-          ? null
-          : Theme.of(context).platform == TargetPlatform.iOS
-          ? words.word(position)
-          : 'Option ${position + 1}',
+      label: unavailable ? '$label, unavailable' : label,
       onTap: choose,
       excludeSemantics: true,
       child: FocusableActionDetector(
-        enabled: words != null,
+        enabled: words != null && !unavailable,
         includeFocusSemantics: false,
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(
@@ -352,7 +360,9 @@ class _QuizOptionState extends State<_QuizOption> {
               constraints: const BoxConstraints(minHeight: 58),
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               decoration: BoxDecoration(
-                color: correct
+                color: unavailable
+                    ? colors.surfaceSunken
+                    : correct
                     ? colors.okSoft
                     : _pressed
                     ? colors.surfaceSunken

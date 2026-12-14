@@ -90,6 +90,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   Future<SharedSpendResponse> Function(String id, bool signingRound)?
   onRedisplay;
   Future<void> Function(String id)? onTerminate;
+  int displayLookupCalls = 0;
+  Future<Object?> Function()? onDisplayLookup;
 
   @override
   Stream<SharedSpendEvent> get events => _events.stream;
@@ -283,6 +285,10 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   }
 
   Future<Object?> _handleChannelCall(MethodCall call) async {
+    if (call.method == 'selectedWalletDisplayIdentity') {
+      displayLookupCalls++;
+      if (onDisplayLookup != null) return await onDisplayLookup!();
+    }
     final display = accountDisplayNativeReply(call);
     if (display != null) return display;
     channelCalls.add(call);

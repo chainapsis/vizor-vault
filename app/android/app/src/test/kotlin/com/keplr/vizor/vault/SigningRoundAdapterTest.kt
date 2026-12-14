@@ -1018,6 +1018,25 @@ class SigningRoundAdapterTest {
         }
     }
 
+    @Test fun validElapsedActionDeadlineRefusesWithoutAdmissionOrTermination() {
+        val f = Fixture()
+        val review = f.reviewed()
+        // A valid protected-action budget reaches its deadline on the next read.
+        f.scheduler.tick = 1
+        f.native.actionRemaining = 1
+        var code: VaultFailureCode? = null
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String,
+            admitted = { fail("unexpected credential admission") }) {
+            assertTrue(f.native.approvalPacket!!.all { byte -> byte == 0.toByte() })
+            code = (it.exceptionOrNull() as VaultFailure).code
+        }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.EXPIRED, code)
+        assertEquals(0, f.protected.reads)
+        assertEquals(0, f.native.terminals)
+        assertFalse(f.events.any { it["phase"] in listOf("revoked", "error") })
+    }
+
     @Test fun transferredHandlesLiveUntilTheirRespectiveOwnersRetire() {
         val f = Fixture()
         val review = f.reviewed()
