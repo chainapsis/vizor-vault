@@ -33,6 +33,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 
 VALID_STATUSES = {"PASSED", "FAILED", "NOT_RUN"}
+RUN_ENVIRONMENT = ("VAULT_REQUIRED_CHECK_RUN", "VAULT_REQUIRED_CHECK_BASE", "VAULT_REQUIRED_CHECK_BASELINE")
 
 
 def build_report(expected, receipts):
@@ -116,7 +117,11 @@ def execute_step(directory, check_id, argv, cwd):
     before = time.monotonic()
     with log.open("xb") as output:
         try:
-            with subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+            child_environment = dict(os.environ)
+            for name in RUN_ENVIRONMENT:
+                child_environment.pop(name, None)
+            with subprocess.Popen(argv, cwd=cwd, env=child_environment,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
                 for chunk in iter(lambda: child.stdout.read1(65536), b""):
                     output.write(chunk)
                     output.flush()
@@ -263,7 +268,7 @@ def initialize(root, directory, base, lane):
         validate_registry(old)
     else:
         old = {"schema": 1, "checks": [], "contracts": {}}
-    changed = set(os.fsdecode(name) for name in git(root, "diff", "--name-only", "-z", base_sha, "--").split(b"\0") if name)
+    changed = set(os.fsdecode(name) for name in git(root, "diff", "--no-renames", "--name-only", "-z", base_sha, "--").split(b"\0") if name)
     changed.update(os.fsdecode(name) for name in git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0") if name)
     contracts = {**old["contracts"], **registry["contracts"]}
     # Keep both sides of changed mappings, rather than letting the new mapping
@@ -325,6 +330,8 @@ def run_registered(root, directory, check_id, argv, cwd):
             artifacts = [directory / "flutter-events.jsonl"]
         elif specification.get("format") == "junit":
             variant = "testE2eUnitTest" if check_id.endswith("e2e") else "testDebugUnitTest"
+            receipt["testTaskExecution"] = gradle_task_execution(
+                (directory / receipt["log"]).read_text(errors="replace"), ":app:" + variant)
             locations = [root / "app/build/app/test-results" / variant,
                          root / "app/android/app/build/test-results" / variant]
             available = [path for path in locations if list(path.glob("TEST-*.xml"))]
@@ -455,30 +462,45 @@ def parse_junit(paths, variant):
 def parse_rust(raw):
     outcomes, gaps = [], []
     binary, pending, summaries = "unknown", [], 0
+    opened, declared = False, None
     for line in raw.splitlines():
         stripped = line.strip()
         if stripped.startswith(("Running ", "Doc-tests ")):
-            if pending:
+            if opened:
                 gaps.append("missing_summary:" + binary)
-                pending = []
+            pending, declared, opened = [], None, True
             binary = stripped.split(" (", 1)[0]
+        count = re.fullmatch(r"running (\d+) tests?", stripped)
+        if count:
+            if not opened:
+                gaps.append("count_without_binary:" + binary)
+            if declared is not None:
+                gaps.append("duplicate_test_count:" + binary)
+            declared = int(count.group(1))
         match = re.fullmatch(r"test (.+?) \.\.\. (ok|FAILED|ignored)(?:,.*)?", stripped)
         if match:
+            if not opened:
+                gaps.append("outcome_without_binary:" + binary)
             name, result = match.groups()
             row = {"id": binary + "::" + name, "status": {"ok": "PASSED", "FAILED": "FAILED", "ignored": "SKIPPED"}[result], "cause": ""}
             outcomes.append(row)
             pending.append(row)
         summary = re.search(r"test result: .*? (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out", stripped)
         if summary:
+            if not opened:
+                gaps.append("summary_without_binary:" + binary)
             passed, failed, ignored, measured, filtered = map(int, summary.groups())
             observed = Counter(row["status"] for row in pending)
             if (passed, failed, ignored) != (observed["PASSED"], observed["FAILED"], observed["SKIPPED"]):
                 gaps.append("summary_mismatch:" + binary)
             if filtered or measured:
                 gaps.append("filtered_or_measured_tests:" + binary)
+            if declared is not None and declared != len(pending):
+                gaps.append("declared_count_mismatch:" + binary)
             pending = []
+            opened, declared = False, None
             summaries += 1
-    if pending or not summaries:
+    if opened or pending or not summaries:
         gaps.append("missing_terminal_summary")
     if not outcomes:
         gaps.append("zero_tests")
@@ -489,6 +511,17 @@ def parse_rust(raw):
         if row["status"] == "FAILED":
             row["cause"] = failure
     return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps}
+
+
+def gradle_task_execution(raw, task):
+    states = []
+    for line in raw.splitlines():
+        match = re.fullmatch(r"> Task " + re.escape(task) + r"(?: (\S+))?", line.strip())
+        if match:
+            states.append(match.group(1) or "EXECUTED")
+    if len(states) != 1:
+        return {"executed": False, "state": "missing" if not states else "ambiguous"}
+    return {"executed": states[0] in ("EXECUTED", "FAILED"), "state": states[0]}
 
 
 def compare_outcomes(before, after):
@@ -575,6 +608,10 @@ def collect_step(directory, check_id, specification, receipt):
             raise ValueError("missing fresh Flutter artifact")
         return parse_flutter(directory / "flutter-events.jsonl")
     if kind == "junit":
+        task = ":app:testE2eUnitTest" if check_id.endswith("e2e") else ":app:testDebugUnitTest"
+        execution = gradle_task_execution(raw, task)
+        if not execution["executed"]:
+            raise ValueError("test_task_not_executed:" + execution["state"])
         files = [directory / path for path in receipt.get("artifacts", {}) if path.endswith(".xml")]
         return parse_junit(files, "e2e" if check_id.endswith("e2e") else "debug")
     if kind == "xcresult":
@@ -584,6 +621,11 @@ def collect_step(directory, check_id, specification, receipt):
         return parse_xcresult(*(json.loads((directory / name).read_text()) for name in names))
     if kind == "rust":
         return parse_rust(raw)
+    if kind == "labels":
+        labels = re.findall(r"^ok: (.+)$", raw, re.MULTILINE)
+        complete = sorted(labels) == sorted(specification["expectedLabels"])
+        return {"outcomes": [{"id": label, "status": "PASSED", "cause": ""} for label in labels],
+                "complete": complete, "gaps": [] if complete else ["missing_duplicate_or_unknown_labels"]}
     if kind == "unittest":
         totals = re.findall(r"Ran (\d+) tests? in ", raw)
         complete = bool(totals and int(totals[-1]) > 0 and re.search(r"^(OK|FAILED)\b", raw, re.MULTILINE))
@@ -705,6 +747,11 @@ def finish_run(directory, manifest, parent_exit, current_source, baseline=None):
     for check_id, specification in manifest["expected"].items():
         collector_id = check_id + ".collector"
         expected[collector_id] = {"required": specification.get("required", True)}
+        coverage_id = check_id + ".coverage"
+        has_coverage = specification.get("format", "exit") != "exit"
+        if has_coverage:
+            expected[coverage_id] = {"required": specification.get("required", True)}
+        valid_receipt = False
         try:
             receipt = read_step(directory, check_id)
             if not receipt:
@@ -712,6 +759,7 @@ def finish_run(directory, manifest, parent_exit, current_source, baseline=None):
             receipts[check_id] = receipt
             if receipt["status"] == "NOT_RUN":
                 continue
+            valid_receipt = True
             result = collect_step(directory, check_id, specification, receipt)
             if not source_matches:
                 if receipt["status"] == "PASSED":
@@ -722,7 +770,6 @@ def finish_run(directory, manifest, parent_exit, current_source, baseline=None):
             if result is None:
                 continue
             inventories[check_id] = result
-            coverage_id = check_id + ".coverage"
             expected[coverage_id] = {"required": specification.get("required", True)}
             rows = result["outcomes"]
             coverage = check_coverage(rows, []) if specification.get("format") != "unittest" else {"status": "PASSED"}
@@ -744,9 +791,11 @@ def finish_run(directory, manifest, parent_exit, current_source, baseline=None):
             write_json(directory / (check_id + ".outcomes.json"), result)
         except (ValueError, OSError, KeyError, ET.ParseError) as error:
             # A corrupt collector never supplies a synthetic passing execution.
-            if receipts.get(check_id, {}).get("status") != "FAILED":
+            if (not valid_receipt or not source_matches) and receipts.get(check_id, {}).get("status") != "FAILED":
                 receipts[check_id] = {"status": "NOT_RUN", "reason": "unusable_evidence"}
             receipts[collector_id] = {"status": "FAILED", "reason": str(error)}
+            if has_coverage:
+                receipts[coverage_id] = {"status": "NOT_RUN", "reason": "unusable_evidence"}
     expected["comparison.failure-names"] = {}
     receipts["comparison.failure-names"] = {"status": "NOT_RUN", "reason": "baseline_not_imported"}
     if baseline and source_matches:

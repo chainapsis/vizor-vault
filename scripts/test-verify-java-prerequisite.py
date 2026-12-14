@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import unittest
 import sys
+from unittest import mock
+import json
 
 
 class JavaPrerequisiteTests(unittest.TestCase):
@@ -34,7 +36,8 @@ class JavaPrerequisiteTests(unittest.TestCase):
             "PATH": f"{self.bin}{os.pathsep}{os.defpath}",
             "VAULT_JAVA_TEST_MARKER": str(self.marker),
         }
-        for name in ("JAVA_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"):
+        for name in ("JAVA_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "VAULT_REQUIRED_CHECK_RUN",
+                     "VAULT_REQUIRED_CHECK_BASE", "VAULT_REQUIRED_CHECK_BASELINE"):
             self.env.pop(name, None)
         for name in ("fvm", "python3"):
             self.executable(
@@ -71,6 +74,25 @@ class JavaPrerequisiteTests(unittest.TestCase):
             ["bash", str(self.root / "scripts/verify.sh"), lane],
             env=self.env, capture_output=True, text=True, check=False,
         )
+
+    def test_outer_required_check_environment_is_not_inherited(self):
+        outer = self.root / "artifacts/outer-run"
+        outer.mkdir(parents=True)
+        (outer / "run.json").write_text(json.dumps({"root": "/another-checkout", "source": {}}))
+        names = {"VAULT_REQUIRED_CHECK_RUN": str(outer),
+                 "VAULT_REQUIRED_CHECK_BASE": "outer-only-base",
+                 "VAULT_REQUIRED_CHECK_BASELINE": str(outer / "baseline.json")}
+        with mock.patch.dict(os.environ, names):
+            fixture = JavaPrerequisiteTests()
+            fixture.setUp()
+        try:
+            fixture.java("21")
+            result = fixture.run_lane("android")
+            self.assertEqual(result.returncode, 42, result.stderr)
+            for name in names:
+                self.assertNotIn(name, fixture.env)
+        finally:
+            fixture.doCleanups()
 
     def test_old_java_stops_android_and_all_before_build_work(self):
         for version in ("1.8", "17"):

@@ -311,5 +311,101 @@ class FrameworkEvidence(unittest.TestCase):
         self.assertEqual(report["failedChecks"], ["execution"])
 
 
+class ReviewRegressions(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-review-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+
+    def repo(self, name, registry, files):
+        root = self.directory / name
+        (root / "scripts").mkdir(parents=True)
+        (root / "scripts/required-checks.json").write_text(json.dumps(registry))
+        (root / ".gitignore").write_text("app/build/\n")
+        for name, content in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            if name.endswith("gradlew"):
+                path.chmod(0o755)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "fixture"], cwd=root, check=True)
+        return root
+
+    def test_rename_selects_original_and_new_contracts(self):
+        registry = {"schema": 1, "contracts": {"wire": ["fixtures/*"], "tooling": ["scripts/*"]}, "checks": [
+            {"id": "host.one", "lane": "host", "argv": ["true"], "contracts": ["tooling"]},
+            {"id": "android.jvm.debug", "lane": "android", "argv": ["true"], "contracts": ["wire"]}]}
+        for committed in (False, True):
+            with self.subTest(committed=committed):
+                root = self.repo("rename-" + str(committed), registry, {"fixtures/example.txt": "same"})
+                subprocess.run(["git", "config", "diff.renames", "true"], cwd=root, check=True)
+                base = checks.git(root, "rev-parse", "HEAD").decode().strip()
+                subprocess.run(["git", "mv", "fixtures/example.txt", "scripts/example.txt"], cwd=root, check=True)
+                if committed:
+                    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                    "commit", "-qm", "rename"], cwd=root, check=True)
+                manifest = checks.initialize(root, self.directory / ("run-" + str(committed)), base, "host")
+                self.assertIn("fixtures/example.txt", manifest["changedPaths"])
+                self.assertIn("scripts/example.txt", manifest["changedPaths"])
+                self.assertTrue(manifest["expected"]["android.jvm.debug"]["required"])
+
+    def test_fresh_xml_from_unexecuted_gradle_task_is_not_coverage(self):
+        for state in ("FROM-CACHE", "UP-TO-DATE", "SKIPPED", "NO-SOURCE", "missing", "EXECUTED", "FAILED"):
+            with self.subTest(state=state):
+                task = "testE2eUnitTest"
+                command = ["./gradlew", ":app:" + task]
+                registry = {"schema": 1, "contracts": {}, "checks": [{
+                    "id": "android.jvm.e2e", "lane": "android-e2e", "cwd": "app/android",
+                    "argv": command, "format": "junit"}]}
+                line = "> Task :app:" + task + ("" if state == "EXECUTED" else " " + state) if state != "missing" else "BUILD SUCCESSFUL"
+                xml = ('<testsuite tests="1" failures="1" errors="0" skipped="0"><testcase classname="Example" name="one"><failure message="expected 7"/></testcase></testsuite>'
+                       if state == "FAILED" else '<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase classname="Example" name="one"/></testsuite>')
+                stand_in = ("#!" + sys.executable + "\nfrom pathlib import Path\n" +
+                    "p=Path('../build/app/test-results/testE2eUnitTest/TEST-example.xml')\n" +
+                    "p.parent.mkdir(parents=True,exist_ok=True)\n" +
+                    "p.write_text(" + repr(xml) + ")\n" +
+                    "print(" + repr(line) + ")\n" + ("raise SystemExit(7)\n" if state == "FAILED" else ""))
+                root = self.repo("gradle-" + state, registry, {"app/android/gradlew": stand_in})
+                directory = self.directory / ("receipt-" + state)
+                manifest = checks.initialize(root, directory, "HEAD", "android-e2e")
+                receipt = checks.run_registered(root, directory, "android.jvm.e2e", command, root / "app/android")
+                self.assertEqual(receipt["exitCode"], 7 if state == "FAILED" else 0, "keep the actual command exit")
+                report = checks.finish_run(directory, manifest, receipt["exitCode"], checks.source_identity(root))
+                self.assertEqual(report["checks"]["android.jvm.e2e"]["status"], "FAILED" if state == "FAILED" else "PASSED")
+                actual_execution = state in ("EXECUTED", "FAILED")
+                self.assertEqual(report["checks"]["android.jvm.e2e.coverage"]["status"],
+                                 ("FAILED" if state == "FAILED" else "PASSED") if actual_execution else "NOT_RUN")
+                self.assertEqual(report["checks"]["android.jvm.e2e.collector"]["status"], "PASSED" if actual_execution else "FAILED")
+
+    def test_actual_status_labels_pass_through_finish(self):
+        root = Path(__file__).resolve().parents[1]
+        specification = next(row for row in checks.load_registry(root)["checks"]
+                             if row["id"] == "host.test-check-native-status-table")
+        check_id = specification["id"]
+        checks.execute_step(self.directory, check_id,
+                            [sys.executable, "scripts/test-check-native-status-table.py"], root)
+        manifest = {"source": {}, "expected": {check_id: specification},
+                    "registryDelta": {}, "unmappedPaths": []}
+        report = checks.finish_run(self.directory, manifest, 0, {})
+        self.assertEqual(report["checks"][check_id + ".collector"]["status"], "PASSED")
+        self.assertEqual(report["checks"][check_id + ".coverage"]["status"], "PASSED")
+
+    def test_second_rust_binary_without_any_outcome_is_incomplete(self):
+        first = ('Running unittests src/lib.rs (target/debug/deps/first)\nrunning 1 test\n'
+                 'test owner::required ... ok\n'
+                 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n')
+        for second in ('Running tests/second.rs (target/debug/deps/second)\nrunning 3 tests\n',
+                       'Running tests/second.rs (target/debug/deps/second)\n',
+                       'Running tests/second.rs (target/debug/deps/second)\nrunning 0 tests\n'):
+            with self.subTest(second=second):
+                result = checks.parse_rust(first + second)
+                self.assertFalse(result["complete"])
+                baseline = {"requestedSha": "base", "scope": "full", "format": "rust", "variant": "host", "result": result}
+                self.assertEqual(checks.compare_inventory(baseline, checks.parse_rust(first), "base", "rust", "host")["status"], "NOT_RUN")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
