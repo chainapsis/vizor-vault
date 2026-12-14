@@ -616,6 +616,8 @@ open class MainActivity : FlutterActivity() {
         { NativeBridge.signerNetwork() }, RustPrivateWork(RustPrivateWork.ADDRESS_SCAN),
         { id -> checkNotNull(nativeScope?.takeIf { it.kind == ScopeKind.ADDRESS && it.id == id }?.owner?.privateWork) },
     ) }
+    internal open fun signingRoundNative(): SigningRoundNative = DirectSigningRoundNative
+
     private val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
         SystemVaultScheduler(), nativeVault, { isForeground },
         { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle, CameraPurpose.SHARED_SPEND) } },
@@ -624,6 +626,7 @@ open class MainActivity : FlutterActivity() {
         beginKeepAwake = requestKeepAwake::begin,
         endKeepAwake = { requestKeepAwake.end(it) },
         approvalPresentationClear = frozenPreview::absent,
+        native = signingRoundNative(),
     ) }
     private val unifiedScans: AndroidUnifiedScanCoordinator by lazy { AndroidUnifiedScanCoordinator(
         SystemVaultScheduler(),

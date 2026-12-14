@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Host-only contract tests for the Android source-part boundary verifier."""
 
-import copy
 import hashlib
 import json
 from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 
@@ -15,22 +15,48 @@ ROOT = Path(__file__).resolve().parents[1]
 API = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 
 
-def carrier(name, parts, data_bytes):
-    frames = [f"ur:bytes/{name}/{index:04d}" for index in range(parts)]
-    value = {
-        "schema": "seal.source-part-carrier.v1", "syntheticOnly": True,
-        "frames": frames, "primarySourceParts": parts, "fragmentDataBytes": data_bytes,
-    }
-    return json.dumps(value, indent=2).encode()
-
-
 class AndroidSourcePartTests(unittest.TestCase):
+    def test_checked_in_capture_and_account_are_bound_to_source_identity(self):
+        root = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
+        account = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
+        manifest, files = API["verify_fixture"](root)
+        self.assertEqual(set(files), {
+            "manifest.json", "request.cbor", "expected-review-oracle.json",
+            "at-source-limit/frames.json", "over-source-limit/frames.json", "recovery-request/frames.json",
+        })
+        hashes = API["source_identity"]()
+        for name, data in files.items():
+            self.assertEqual(hashes[str((root / name).relative_to(ROOT))], hashlib.sha256(data).hexdigest())
+        self.assertEqual(hashes[str(account.relative_to(ROOT))], manifest["sourceAccountExportSha256"])
+        self.assertEqual(manifest["urTypes"], {
+            "account": "vv-account", "roundRequest": "vv-round-request", "roundResponse": "vv-round-response",
+        })
+        self.assertEqual(len(files["request.cbor"]), 66025)
+        self.assertEqual(json.loads(files["expected-review-oracle.json"])["profile"], "signing_request")
+        for case, count in zip(manifest["cases"], (180, 181, 83)):
+            carrier = json.loads(files[case["frames"]])
+            self.assertEqual(carrier["urType"], manifest["urTypes"]["roundRequest"])
+            self.assertEqual(len(carrier["frames"]), count)
+
+    def test_account_and_each_capture_digest_are_mandatory(self):
+        root = API["CAPTURE"]
+        verify = API["verify_fixture"]
+        for target in [API["ACCOUNT_EXPORT"], *(p for p in root.rglob("*") if p.is_file())]:
+            def changed(path, maximum):
+                data = API["read_regular"](path, maximum)
+                return data + b" " if path == target else data
+
+            with self.subTest(file=target.relative_to(ROOT)), \
+                    mock.patch.dict(verify.__globals__, read_regular=changed), \
+                    self.assertRaises(RuntimeError):
+                verify(root)
+
     def evidence(self):
         cases = []
         for index, (identifier, parts, delivered, accepted) in enumerate((
             ("at_source_limit", 180, 180, True),
             ("over_source_limit", 181, 1, False),
-            ("recovery_request", 88, 88, True),
+            ("recovery_request", 83, 83, True),
         )):
             cases.append({
                 "id": identifier,
@@ -52,7 +78,7 @@ class AndroidSourcePartTests(unittest.TestCase):
             "schema": "vault.android-source-part-boundary.v1",
             "syntheticCustodyOnly": True, "decodedFramesInjected": True,
             "fixtureSchema": "seal.source-part-boundary-fixtures.v2",
-            "sourceBuilder": "public-testnet-paired-orchard-transparent-signing-round-v1",
+            "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
             "accountCommitment": API["ACCOUNT_COMMITMENT"], "requestSha256": API["REQUEST_SHA256"],
             "reviewOracleSha256": API["REVIEW_ORACLE_SHA256"],
             "sameCanonicalRequestForEveryCarrier": True,
@@ -64,6 +90,11 @@ class AndroidSourcePartTests(unittest.TestCase):
 
     def test_first_frame_rejection_and_cleanup_are_mandatory(self):
         for mutate in (
+            lambda value: value.__setitem__("sourceBuilder", "public-testnet-paired-orchard-transparent-signing-round-v1"),
+            lambda value: value.__setitem__("accountCommitment", "0" * 64),
+            lambda value: value.__setitem__("requestSha256", "0" * 64),
+            lambda value: value.__setitem__("reviewOracleSha256", "0" * 64),
+            lambda value: value["cases"][2].update(sourceParts=88, deliveredFrames=88),
             lambda value: value["cases"][1].__setitem__("deliveredFrames", 181),
             lambda value: value["cases"][1].__setitem__("resourceLimitError", False),
             lambda value: value["cases"][1].__setitem__("resourceLimitCopy", False),
@@ -81,13 +112,16 @@ class AndroidSourcePartTests(unittest.TestCase):
                 API["verify_evidence"](evidence)
 
     def test_transport_material_is_forbidden_from_evidence(self):
+        for carrier in ("ur:bytes/secret", "UR:VV-ROUND-REQUEST/1-83/secret"):
+            with self.assertRaisesRegex(RuntimeError, "carrier"):
+                API["reject_sensitive"]({"nested": [carrier]})
         evidence = self.evidence()
         evidence["cases"][0]["frames"] = ["ur:bytes/secret"]
         with self.assertRaisesRegex(RuntimeError, "shape|transport"):
             API["verify_evidence"](evidence)
 
     def test_apk_must_contain_only_exact_generated_fixture_files(self):
-        files = {"manifest.json": b"manifest", "request.cbor": b"request"}
+        _, files = API["verify_fixture"](API["CAPTURE"])
         with tempfile.TemporaryDirectory() as temporary:
             apk = Path(temporary) / "app.apk"
             with zipfile.ZipFile(apk, "w") as archive:

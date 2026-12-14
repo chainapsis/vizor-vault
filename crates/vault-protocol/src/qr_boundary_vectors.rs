@@ -1,5 +1,7 @@
 //! Public synthetic codec vectors for shared mobile and Wallet validation.
 //! PCZT filler is structural test data, not an admissible transaction or signature.
+#[path = "../../test-support/domain_vector.rs"]
+mod domain_vector;
 use crate::pq_transparent::{
     PqTransparentReassembler, PqTransparentRequest, PqTransparentResponse,
 };
@@ -11,7 +13,7 @@ use crate::*;
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/qr-independent-request-boundaries.tsv"
+    "/../../fixtures/hash-domains-v1/qr-independent-request-boundaries.tsv"
 );
 
 struct Vector {
@@ -216,13 +218,7 @@ fn generated_fixture() -> String {
 #[test]
 fn shared_fixture_matches_current_codec() {
     let expected = generated_fixture();
-    if std::env::var_os("VAULT_WRITE_QR_BOUNDARY_FIXTURE").is_some() {
-        std::fs::write(FIXTURE, &expected).unwrap();
-    }
-    assert!(
-        std::fs::read_to_string(FIXTURE).unwrap() == expected,
-        "shared fixture drift; regenerate with VAULT_WRITE_QR_BOUNDARY_FIXTURE=1"
-    );
+    domain_vector::assert_vector("qr-independent-request-boundaries.tsv", expected.as_bytes());
 }
 
 #[test]
@@ -233,7 +229,7 @@ fn single_part_piece_data_boundaries() {
         let (kind, payload) = ur::decode(&row.data).unwrap();
         assert_eq!(kind, ur::ur::Kind::SinglePart);
         assert_eq!(payload.len(), row.size);
-        let checked = preflight(&row.data, MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS);
+        let checked = preflight(&row.data, SIGNING_ROUND_REQUEST_UR_ADMISSION);
         if row.expected_preflight == "accepted" {
             assert!(checked.is_ok());
         } else {
@@ -406,7 +402,7 @@ fn mixed_case_and_non_ascii_boundaries() {
     assert_eq!(mixed.expected_decode, "not_applicable");
     assert_eq!(mixed.expected_public_receiver, "invalid_ur_framing");
     assert!(matches!(
-        preflight(&mixed.data, MAX_FRAGMENT_COUNT),
+        preflight(&mixed.data, STANDARD_UR_ADMISSION),
         Err(Error::InvalidUrFraming)
     ));
     assert_eq!(mixed.data.len(), mixed.size);
@@ -428,7 +424,7 @@ fn mixed_case_and_non_ascii_boundaries() {
     assert_eq!(text.data.encode_utf16().count(), text.size);
     assert_eq!(text.data.len(), text.size * 3);
     assert!(matches!(
-        preflight(&text.data, MAX_FRAGMENT_COUNT),
+        preflight(&text.data, STANDARD_UR_ADMISSION),
         Err(Error::InvalidUrFraming)
     ));
     assert_eq!(

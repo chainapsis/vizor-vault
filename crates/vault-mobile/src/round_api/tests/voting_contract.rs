@@ -357,17 +357,18 @@ fn export_voting_adapter_contract() {
     let output =
         std::path::PathBuf::from(std::env::var_os("VAULT_VOTING_CONTRACT_EXPORT_PATH").unwrap());
     assert!(output.is_absolute());
-    std::fs::write(
-        output,
-        serde_json::to_vec_pretty(&voting_adapter_contract()).unwrap(),
-    )
-    .unwrap();
+    use std::io::Write;
+    let bytes = serde_json::to_vec_pretty(&voting_adapter_contract()).unwrap();
+    std::fs::File::create_new(output)
+        .unwrap()
+        .write_all(&bytes)
+        .unwrap();
 }
 
 #[test]
 fn voting_adapter_contract_matches_live_owner() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/independent-adapter-contracts/voting-review.json");
+        .join("../../fixtures/hash-domains-v1/adapter-contracts/voting-review.json");
     let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(voting_adapter_contract(), expected);
 }

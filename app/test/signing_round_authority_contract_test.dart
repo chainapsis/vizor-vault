@@ -13,7 +13,7 @@ import 'support/credential_terminal_fixture.dart';
 Iterable<(String, Map<String, dynamic>, String)> publicReviews() sync* {
   for (final name in ['ordinary-send', 'batch', 'voting', 'pq']) {
     final root = jsonDecode(
-      File('../fixtures/adapter-contracts/$name-review.json')
+      File('../fixtures/hash-domains-v1/adapter-contracts/$name-review.json')
           .readAsStringSync(),
     ) as Map<String, dynamic>;
     if (root['public_fixture'] != true ||

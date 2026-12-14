@@ -82,6 +82,7 @@
 		7D5345414C00000100000005 /* account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000005 /* account-export.cbor */; };
 		7D5345414C00000100000006 /* request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000006 /* request.cbor */; };
 		7D5345414C0000010000000D /* request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000D /* request-frames.json */; };
+		439A26150000000100000001 /* independent-native-reviews in Resources */ = {isa = PBXBuildFile; fileRef = 439A26150000000200000001 /* independent-native-reviews */; };
 		7D54524E5350000100000045 /* transparent-operation-native-vault in Resources */ = {isa = PBXBuildFile; fileRef = 7D54524E5350000200000045 /* transparent-operation-native-vault */; };
 		7D5345414C00000100000021 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
 		7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000050 /* mainnet-account-export.cbor */; };
@@ -238,6 +239,7 @@
 		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
 		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
 		7D5345414C0000020000000D /* request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/request-frames.json"; sourceTree = "<group>"; };
+		439A26150000000200000001 /* independent-native-reviews */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../fixtures/independent-native-reviews"; sourceTree = SOURCE_ROOT; };
 		7D54524E5350000200000045 /* transparent-operation-native-vault */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../fixtures/transparent-operations/shield-ephemeral-testnet"; sourceTree = "<group>"; };
 		7D5345414C00000200000021 /* receive-addresses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/receive-addresses.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000050 /* mainnet-account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"; sourceTree = "<group>"; };
@@ -341,6 +343,7 @@
 				7D5345414C00000200000005 /* account-export.cbor */,
 				7D5345414C00000200000006 /* request.cbor */,
 				7D5345414C0000020000000D /* request-frames.json */,
+				439A26150000000200000001 /* independent-native-reviews */,
 				7D54524E5350000200000045 /* transparent-operation-native-vault */,
 				7D5345414C00000200000021 /* receive-addresses.json */,
 				7D5345414C00000200000050 /* mainnet-account-export.cbor */,
@@ -611,6 +614,7 @@
 				7D5345414C00000100000005 /* account-export.cbor in Resources */,
 				7D5345414C00000100000006 /* request.cbor in Resources */,
 				7D5345414C0000010000000D /* request-frames.json in Resources */,
+				439A26150000000100000001 /* independent-native-reviews in Resources */,
 				7D54524E5350000100000045 /* transparent-operation-native-vault in Resources */,
 				7D5345414C00000100000021 /* receive-addresses.json in Resources */,
 				7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */,

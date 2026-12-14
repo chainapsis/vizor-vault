@@ -615,8 +615,10 @@ final class IOSSigningRoundMetadata {
           let coarser = Self.schedule(value["coarserFrameCounts"], after: count),
           let repair = Self.integer(value["repairFrameCount"]),
           // Bound the repair tail by the unique fragments left after all cycles.
-          case let budget = IOSSigningRoundLimits.responseUniqueFragments - count - coarser.reduce(0, +),
-          budget >= 0, repair >= 0, repair <= IOSSigningRoundLimits.repairSlotsPerFragment * budget
+          case let originals = count + coarser.reduce(0, +),
+          case let budget = IOSSigningRoundLimits.responseUniqueFragments - originals,
+          budget >= 0, repair >= 0, repair <= IOSSigningRoundLimits.repairSlotsPerFragment * budget,
+          repair <= IOSSigningRoundLimits.maximumResponseSlots - originals
     else { return nil }
     identity = Identity(operationId: value["operationId"] as! String,
       requestDigest: value["requestDigest"] as! String, aggregateReviewHash: value["aggregateReviewHash"] as! String,
@@ -995,8 +997,8 @@ final class IOSSigningRoundCoordinator {
     let isProgress = result.status == 4 && [UInt32(1), 2].contains(result.frame_state)
     let isReady = result.status == 0 && result.frame_state == 3
     guard nonzero, isProgress || isReady,
-          (1...512).contains(result.unique_fragments),
-          (1...180).contains(result.expected_fragments) else {
+          (1...UInt32(IOSSigningRoundLimits.requestUniqueFragments)).contains(result.unique_fragments),
+          (1...UInt32(IOSSigningRoundLimits.requestSourceParts)).contains(result.expected_fragments) else {
       if result.status == 9 { hasCleanupFault = true; storageOwner.block() }
       if nonzero, ![UInt32(0), 2, 5].contains(cancelIntake(result.scan)) {
         hasCleanupFault = true; storageOwner.block()
@@ -1137,8 +1139,8 @@ final class IOSSigningRoundCoordinator {
     guard IOSSharedSpendBytes.sameToken(result.scan, stage.scan.value) else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
-    guard (1...512).contains(result.unique_fragments),
-          (1...180).contains(result.expected_fragments) else {
+    guard (1...UInt32(IOSSigningRoundLimits.requestUniqueFragments)).contains(result.unique_fragments),
+          (1...UInt32(IOSSigningRoundLimits.requestSourceParts)).contains(result.expected_fragments) else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
     let isProgress = result.status == 4 && [UInt32(1), 2].contains(result.frame_state)

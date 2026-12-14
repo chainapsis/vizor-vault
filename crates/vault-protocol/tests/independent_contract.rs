@@ -229,7 +229,7 @@ fn request_hash_matches_exact_domain_and_deterministic_preimage_and_binds_author
     }
     let preimage = e.into_writer();
     let mut h = Sha256::new();
-    h.update(b"vizor-vault/independent-request/v1\0");
+    h.update(vault_protocol::hash_domains::INDEPENDENT_REQUEST);
     h.update(&preimage);
     assert_eq!(r.round_digest().as_bytes(), &<[u8; 32]>::from(h.finalize()));
     let changed = SigningRoundRequest::new(

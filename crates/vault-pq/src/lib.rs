@@ -60,7 +60,6 @@ use zcash_protocol::{
 use zeroize::{Zeroize as _, Zeroizing};
 use zip32::AccountId;
 
-const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/pq-transparent-review/v2\0";
 /// The ZIP that defines the single-key tree this account's keys derive in.
 const ZIP_333: u32 = 333;
 
@@ -888,7 +887,7 @@ fn review_hash(
 ) -> Result<ReviewHash, PqError> {
     let length = |value: usize| u32::try_from(value).map_err(|_| PqError::ResourceLimit);
     let mut hash = Sha256::new();
-    hash.update(REVIEW_DOMAIN);
+    hash.update(vault_protocol::hash_domains::PQ_REVIEW);
     hash.update(request.request_digest().as_bytes());
     let (spend_kind, digests): (u8, Vec<_>) = match signing {
         Signing::PqCoins(coins) => (1, coins.iter().map(|coin| coin.message.digest).collect()),

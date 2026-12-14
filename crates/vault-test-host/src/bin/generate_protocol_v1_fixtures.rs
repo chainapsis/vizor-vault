@@ -93,7 +93,7 @@ fn main() -> Result<()> {
 fn stage_existing_public_families(source_root: &Path, inputs: &Path, stage: &Path) -> Result<()> {
     let status = Command::new("cargo")
         .current_dir(source_root)
-        .env("VAULT_PROTOCOL_V1_STAGED_ROOT", stage)
+        .env_remove("VAULT_PROTOCOL_V1_STAGED_ROOT")
         .args([
             "run",
             "--locked",
@@ -406,6 +406,7 @@ fn stage_runtime_inputs(source_root: &Path, stage: &Path) -> Result<()> {
             "--",
         ])
         .arg(&signing_round)
+        .arg(runtime.join("app-faults"))
         .stdin(Stdio::null())
         .status()
         .context("package signing-round app runtime inputs")?;
@@ -499,6 +500,7 @@ fn write_root_manifest(stage: &Path) -> Result<()> {
                     "root": RUNTIME_INPUTS,
                     "compiledAccount": format!("{RUNTIME_INPUTS}/compiled-account"),
                     "requestQr": format!("{RUNTIME_INPUTS}/request-qr"),
+                    "appFaults": format!("{RUNTIME_INPUTS}/app-faults"),
 
                     "intakeBudgets": format!("{RUNTIME_INPUTS}/intake-budgets"),
                     "byteBoundaries": format!("{RUNTIME_INPUTS}/byte-boundaries"),

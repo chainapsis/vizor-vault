@@ -1,4 +1,7 @@
 //! Public synthetic producer facts, never production custody material.
+use crate::current_account;
+#[path = "../../../test-support/domain_vector.rs"]
+mod domain_vector;
 use super::*;
 use pczt::Pczt;
 use serde_with::{As, Same};
@@ -17,7 +20,7 @@ fn limits() -> SigningRoundLimits {
 fn account(path: &Path) -> SigningAccountContext {
     let Message::AccountExport(e) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &std::fs::read(path).unwrap(),
+        &current_account::encoded(&std::fs::read(path).unwrap()),
     )
     .unwrap() else {
         panic!("public account")
@@ -415,21 +418,16 @@ fn real_linked_producer_retains_raw_true_and_binds_terminal_false() {
         .collect::<Vec<_>>();
     let preimage = super::review_binding::test_preimage(&req, &refs, p.review());
     let mut hash = Sha256::new();
-    hash.update(b"vizor-vault/independent-review/v1\0");
+    hash.update(vault_protocol::hash_domains::INDEPENDENT_REVIEW);
     hash.update(&preimage);
     assert_eq!(
         *p.review().binding().as_bytes(),
         <[u8; 32]>::from(hash.finalize())
     );
     let vector = serde_json::json!({"request":hex(&req.encode().unwrap()),"hreq":hex(req.round_digest().as_bytes()),"review_preimage":hex(&preimage),"hreview":hex(p.review().binding().as_bytes()),"member0_review_hash":hex(p.state.members[0].review_hash().as_bytes()),"raw":true,"terminal":false,"aggregate":false});
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/independent-request-differing-flags.json");
-    if std::env::var_os("VAULT_WRITE_INDEPENDENT_VECTOR").is_some() {
-        std::fs::write(&path, serde_json::to_string_pretty(&vector).unwrap() + "\n").unwrap();
-    }
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap(),
-        vector
+    domain_vector::assert_vector(
+        "independent-request-differing-flags.json",
+        (serde_json::to_string_pretty(&vector).unwrap() + "\n").as_bytes(),
     );
     let mut state = p.state;
     state.review.member_change_index_reviews[0].unusual = true;

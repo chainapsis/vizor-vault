@@ -28,18 +28,31 @@ pub(crate) struct ResponseLimit {
     pub(crate) bytes: usize,
 }
 
-/// An ordinary round keeps the limit it had before post-quantum responses. At 600 bytes a
-/// frame the byte bound binds first, at 22 frames.
-pub(crate) const SIGNING_ROUND_RESPONSE_LIMIT: ResponseLimit = ResponseLimit {
-    frames: 32,
-    bytes: 12_800,
+// Both response families always display 600-byte primaries, including
+// replies to narrow requests. Coarser cycles retain their independent cap.
+const fn response_limit(frames: usize, bytes: usize) -> ResponseLimit {
+    if vault_protocol::UNIFIED_SIGNING_QUALIFIED {
+        ResponseLimit {
+            frames: vault_protocol::MAX_SIGNING_ENVELOPE_BYTES
+                .div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES),
+            bytes: vault_protocol::MAX_SIGNING_ENVELOPE_BYTES,
+        }
+    } else {
+        ResponseLimit { frames, bytes }
+    }
+}
+
+pub(crate) const SIGNING_ROUND_RESPONSE_LIMIT: ResponseLimit = response_limit(32, 12_800);
+pub(crate) const PQ_TRANSPARENT_RESPONSE_LIMIT: ResponseLimit = response_limit(40, 24_000);
+pub(crate) const MAX_PLAYBACK_FRAMES: usize = {
+    let coarse = vault_protocol::MAX_FRAGMENT_COUNT as usize;
+    let primary = SIGNING_ROUND_RESPONSE_LIMIT.frames;
+    let pq = PQ_TRANSPARENT_RESPONSE_LIMIT.frames;
+    let larger = if primary > pq { primary } else { pq };
+    if larger > coarse { larger } else { coarse }
 };
-/// A response of three post-quantum signatures (23,524 bytes) is 40 frames. Phones read
-/// 40 frames at the response's interval; docs/QR_TRANSPORT.md has the measurement.
-pub(crate) const PQ_TRANSPARENT_RESPONSE_LIMIT: ResponseLimit = ResponseLimit {
-    frames: 40,
-    bytes: 24_000,
-};
+const _: () =
+    assert!(MAX_PLAYBACK_FRAMES <= vault_protocol::MAX_SIGNING_RESPONSE_SOURCE_PARTS as usize);
 pub(super) const MAX_SIDE: usize = 117;
 pub(super) const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
 const COARSER_PIECE_BYTES: [usize; 2] = [200, 100];
@@ -368,7 +381,7 @@ fn response_geometry(
     // A repair frame's text grows only with its sequence number, so the one with the largest
     // is the widest that playback shows.
     let widest = encoder
-        .repair_tail(ResponseSchedule::new(canonical_bytes).repair_budget())
+        .repair_tail(ResponseSchedule::new(canonical_bytes)?.repair_budget())
         .map_err(|_| StableError::TransportLimit)?
         .into_iter()
         .max()
@@ -396,7 +409,7 @@ pub(crate) fn signing_round_response_display(
     response: &SigningRoundResponse,
     geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
-    let schedule = ResponseSchedule::new(geometry.canonical_bytes);
+    let schedule = ResponseSchedule::new(geometry.canonical_bytes)?;
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
@@ -423,7 +436,7 @@ pub(crate) fn pq_response_display(
     geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
     let request_digest = hex::encode(request_digest.as_bytes());
-    let schedule = ResponseSchedule::new(geometry.canonical_bytes);
+    let schedule = ResponseSchedule::new(geometry.canonical_bytes)?;
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
@@ -457,10 +470,9 @@ pub(crate) struct ResponseSchedule {
 }
 
 impl ResponseSchedule {
-    /// Equal-sized cycles are omitted, and so is any beyond the fragment cap. The repair
-    /// budget is the fragments that one receiver admits less every frame of the cycles, so
-    /// all of a response's frames fit one scan, even across a density change.
-    pub(crate) fn new(canonical_bytes: usize) -> Self {
+    /// Charge every offered cycle, even when only the primary plays. The
+    /// protocol accounts for repeated originals and unique repairs together.
+    pub(crate) fn new(canonical_bytes: usize) -> Result<Self, StableError> {
         let primary = canonical_bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
         let (mut coarser, mut coarser_len, mut previous) =
             ([(0, 0); COARSER_PIECE_BYTES.len()], 0, primary);
@@ -475,21 +487,17 @@ impl ResponseSchedule {
                 previous = count;
             }
         }
-        // A primary cycle past the fragment cap is not shown, so it takes no budget.
-        let shown = if primary <= vault_protocol::MAX_FRAGMENT_COUNT as usize {
-            primary
-        } else {
-            0
-        };
-        let cycles = shown + coarser[..coarser_len].iter().map(|(_, n)| n).sum::<usize>();
-        let repair_budget = vault_protocol::MAX_UNIQUE_FRAGMENTS.saturating_sub(cycles);
-        Self {
+        let counts = coarser.map(|(_, count)| count);
+        let repair_budget =
+            vault_protocol::signing_response_repair_budget(primary, &counts[..coarser_len])
+                .map_err(|_| StableError::TransportLimit)?;
+        Ok(Self {
             primary,
             coarser,
             coarser_len,
             repair_budget,
             repair_frames: vault_protocol::repair_tail_len(primary, repair_budget),
-        }
+        })
     }
 
     pub(crate) fn coarser_frame_counts(&self) -> impl Iterator<Item = usize> + '_ {
@@ -513,7 +521,6 @@ impl ResponseSchedule {
     /// repair tail, at positions from the primary frame count; the coarser cycles have none.
     pub(crate) fn slot(&self, mut index: usize) -> Option<(usize, usize, usize)> {
         let cycles = std::iter::once((SPEND_RESPONSE_FRAGMENT_BYTES, self.primary))
-            .filter(|(_, count)| *count <= vault_protocol::MAX_FRAGMENT_COUNT as usize)
             .chain(self.coarser[..self.coarser_len].iter().copied());
         for (piece_size, count) in cycles {
             if index < count {
@@ -533,7 +540,7 @@ pub(crate) fn signing_round_response_slot(
     canonical_bytes: usize,
     index: usize,
 ) -> Option<(usize, usize, usize)> {
-    ResponseSchedule::new(canonical_bytes).slot(index)
+    ResponseSchedule::new(canonical_bytes).ok()?.slot(index)
 }
 
 pub(crate) fn signing_round_response_frame(
@@ -561,7 +568,7 @@ fn response_frame(
     index: usize,
     encoder: ResponseEncoder<'_>,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    let schedule = ResponseSchedule::new(expected.canonical_bytes);
+    let schedule = ResponseSchedule::new(expected.canonical_bytes)?;
     let (piece_size, count, position) = schedule.slot(index).ok_or(StableError::InvalidInput)?;
     let encoder = encoder(piece_size).map_err(|_| StableError::TransportLimit)?;
     if encoder.fragment_count() != count {
@@ -675,6 +682,9 @@ fn bounded_output_with_limit(
 
 #[cfg(test)]
 mod limits_tests;
+
+#[cfg(test)]
+mod producer_tests;
 
 #[cfg(test)]
 mod tests {
@@ -844,7 +854,7 @@ mod tests {
         }
         // Then the primary playback continues: one primary frame in every three, with 42
         // repair frames between them.
-        assert_eq!(ResponseSchedule::new(bytes).repair_budget(), 42);
+        assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 42);
         for index in 0..63 {
             assert_eq!(
                 signing_round_response_slot(bytes, 214 + index),
@@ -865,7 +875,7 @@ mod tests {
                 Some((size, count, count - 1))
             );
         }
-        assert_eq!(ResponseSchedule::new(bytes).repair_budget(), 96);
+        assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 96);
         assert_eq!(signing_round_response_slot(bytes, 160), Some((600, 40, 40)));
         assert_eq!(
             signing_round_response_slot(bytes, 273),
@@ -875,9 +885,19 @@ mod tests {
         // A receiver admits every unique frame of any response in one scan.
         for bytes in 1..=PQ_TRANSPARENT_RESPONSE_LIMIT.bytes {
             let primary = bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
-            let schedule = ResponseSchedule::new(bytes);
+            let schedule = ResponseSchedule::new(bytes).unwrap();
             let cycles: usize = primary + schedule.coarser_frame_counts().sum::<usize>();
             let tail = schedule.repair_frame_count();
+            // Preserve the qualified schedule, including repeats, at every
+            // currently admitted byte length.
+            let previous_budget = 256 - cycles;
+            assert_eq!(
+                tail,
+                vault_protocol::repair_tail_len(primary, previous_budget)
+            );
+            if primary > 1 {
+                assert_eq!(schedule.repair_budget(), previous_budget);
+            }
             let repairs = tail - tail / vault_protocol::repair_interval(primary);
             assert!(cycles + repairs <= vault_protocol::MAX_UNIQUE_FRAGMENTS);
         }
@@ -958,7 +978,7 @@ mod tests {
         let cases: Vec<_> = shapes
             .into_iter()
             .map(|bytes| {
-                let schedule = ResponseSchedule::new(bytes);
+                let schedule = ResponseSchedule::new(bytes).unwrap();
                 let slots = (0..)
                     .take_while(|index| schedule.slot(*index).is_some())
                     .count();
@@ -1295,9 +1315,9 @@ mod tests {
     #[test]
     fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
         for (shape, expected_bytes, expected_frames) in [
-            (SigningRoundCapacityShape::LowIndices, 6_882, 12),
-            (SigningRoundCapacityShape::HighIndices, 6_978, 12),
-            (SigningRoundCapacityShape::WiderIndices, 7_266, 13),
+            (SigningRoundCapacityShape::LowIndices, 6_810, 12),
+            (SigningRoundCapacityShape::HighIndices, 6_906, 12),
+            (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
         ] {
             let fixture = signing_round_capacity_fixture(shape);
             let geometry = signing_round_response_geometry(&fixture.response).unwrap();
@@ -1488,8 +1508,16 @@ mod tests {
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
             let message = public_account_message(network);
             let bytes = message.encode().unwrap();
+            let source: &[u8] = match network {
+                NetworkId::Mainnet => {
+                    include_bytes!("../../../fixtures/sapling-viewing-account/mainnet-account.cbor")
+                }
+                NetworkId::Testnet => {
+                    include_bytes!("../../../fixtures/sapling-viewing-account/testnet-account.cbor")
+                }
+            };
             assert_eq!(
-                hex::encode(Sha256::digest(&bytes)),
+                hex::encode(Sha256::digest(source)),
                 match network {
                     NetworkId::Mainnet => {
                         "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
@@ -1500,6 +1528,7 @@ mod tests {
                 },
                 "public Orchard+Sapling+transparent account vector changed",
             );
+            assert_eq!(bytes, crate::current_account::encoded(source));
             let levels = account_density_frames(&message, bytes.len()).unwrap();
             for ((frames, expected_count), expected_side_order) in
                 levels.iter().zip(ACCOUNT_DENSITY_FRAME_COUNTS).zip(0..)
@@ -1520,9 +1549,9 @@ mod tests {
     fn the_account_has_the_id_it_had_with_a_start_height() {
         let former = Message::decode_for_ur_type(
             UrMessageType::Account.as_str(),
-            include_bytes!(
+            &crate::current_account::encoded(include_bytes!(
                 "../../../fixtures/sapling-viewing-account/mainnet-wallet-start-419200-account.cbor"
-            ),
+            )),
         )
         .unwrap();
         let current = public_account_message(NetworkId::Mainnet);
@@ -1723,8 +1752,9 @@ mod tests {
         let _process_owner = crate::global_c_abi_test_guard();
         assert!(account_display("").is_err());
         assert!(account_display(&"00".repeat(MAX_ACCOUNT_BYTES + 1)).is_err());
+        let encoded = crate::current_account::encoded(ACCOUNT);
         let Message::AccountExport(account) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &encoded).unwrap()
         else {
             panic!()
         };
@@ -1760,11 +1790,11 @@ mod tests {
         }
         let request = include_bytes!("../../../fixtures/native-vault/request.cbor");
         assert!(account_display(&hex::encode(request)).is_err());
-        let mut trailing = ACCOUNT.to_vec();
+        let mut trailing = encoded.clone();
         trailing.push(0);
         assert!(account_display(&hex::encode(trailing)).is_err());
         assert!(matches!(
-            account_display(&hex::encode(ACCOUNT)),
+            account_display(&hex::encode(encoded)),
             Err(StableError::InvalidAccount) | Err(StableError::WrongNetwork)
         ));
     }

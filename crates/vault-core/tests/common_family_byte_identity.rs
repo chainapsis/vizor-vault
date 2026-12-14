@@ -1,3 +1,7 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -80,6 +84,11 @@ fn frozen_accounts_keep_bytes_and_former_chained_envelopes_are_rejected() {
             );
             continue;
         }
+        assert_eq!(
+            Message::decode_for_ur_type(kind.as_str(), &bytes),
+            Err(vault_protocol::Error::AccountCommitmentMismatch)
+        );
+        let bytes = current_account::encoded(&bytes);
         let decoded = Message::decode_for_ur_type(kind.as_str(), &bytes).unwrap();
         assert_eq!(decoded.encode().unwrap(), bytes, "{}", path.display());
     }

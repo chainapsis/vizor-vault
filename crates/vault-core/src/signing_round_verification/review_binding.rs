@@ -32,7 +32,9 @@ pub(super) fn independent_review_binding(
         length: 0,
         bound,
     };
-    writer.hash.update(b"vizor-vault/independent-review/v1\0");
+    writer
+        .hash
+        .update(vault_protocol::hash_domains::INDEPENDENT_REVIEW);
     encode_review(&mut Encoder::new(&mut writer), request, members, review)
         .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
     Ok(SigningRoundReviewBinding(writer.hash.finalize().into()))

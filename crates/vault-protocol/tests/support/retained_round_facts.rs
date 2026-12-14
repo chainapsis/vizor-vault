@@ -1,6 +1,7 @@
 //! Test-only extraction of public retained transaction/signature facts.
 //! This does not admit a former wire format to the product decoder and does
 //! not certify the old aggregate hash/signatures under the independent review.
+use crate::domain_capture;
 use minicbor::Decoder;
 use vault_protocol::{
     AccountCommitment, NetworkId, RequestId, SigningRequest,
@@ -9,6 +10,7 @@ use vault_protocol::{
 };
 
 pub fn request(body: &[u8], independent_id: [u8; 32]) -> SigningRoundRequest {
+    let mut pins = domain_capture::fields(body).into_iter();
     let mut d = Decoder::new(body);
     let mut network = None;
     let mut account = None;
@@ -17,8 +19,9 @@ pub fn request(body: &[u8], independent_id: [u8; 32]) -> SigningRoundRequest {
         match d.u8().unwrap() {
             3 => network = Some(NetworkId::try_from(d.u8().unwrap()).unwrap()),
             4 => {
+                assert_eq!(d.bytes().unwrap().len(), 32);
                 account = Some(AccountCommitment::new(
-                    d.bytes().unwrap().try_into().unwrap(),
+                    pins.next().unwrap().try_into().unwrap(),
                 ))
             }
             9 => {
@@ -43,7 +46,11 @@ pub fn request(body: &[u8], independent_id: [u8; 32]) -> SigningRoundRequest {
                         pczt.unwrap(),
                     )
                     .unwrap();
-                    assert_eq!(request.request_digest.as_bytes().as_slice(), hash.unwrap());
+                    assert_eq!(hash.unwrap().len(), 32);
+                    assert_eq!(
+                        request.request_digest.as_bytes().as_slice(),
+                        pins.next().unwrap()
+                    );
                     members.push(SigningRoundRequestChild::new(ordinal as u32, request));
                 }
             }
@@ -52,6 +59,7 @@ pub fn request(body: &[u8], independent_id: [u8; 32]) -> SigningRoundRequest {
             }
         }
     }
+    assert!(pins.next().is_none());
     SigningRoundRequest::new(
         LogicalOperationId::new(independent_id),
         network.unwrap(),

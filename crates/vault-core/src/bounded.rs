@@ -1136,8 +1136,9 @@ mod tests {
             bytes.resize(bytes.len() + usize::from(count), 0);
             let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
             let state = PreflightState::default();
-            let error = pczt::sapling::Bundle::deserialize(Limited::new(&mut deserializer, &state))
-                .expect_err("elements are deliberately absent");
+            let error =
+                <pczt::sapling::Bundle>::deserialize(Limited::new(&mut deserializer, &state))
+                    .expect_err("elements are deliberately absent");
             assert_eq!(state.exceeded.get(), exceeds);
             if exceeds {
                 assert_eq!(error, postcard::Error::SerdeDeCustom);

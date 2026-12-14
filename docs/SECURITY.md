@@ -1147,7 +1147,9 @@ authority. Keep its keys and encoded bytes in zeroizing owners while the
 response is available for display or replay. Clear them when the response
 owner retires and its outstanding work drains.
 
-Preserve the public PCZT/CBOR/UR wire and protocol hash tags. Apply the bounds
+Preserve the public PCZT/CBOR/UR wire and use the
+[Vault-owned v1 hash domains](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
+Apply the bounds
 and ownership rules in [QR_TRANSPORT.md](QR_TRANSPORT.md#bounds) and
 [PROTOCOL.md](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits) before allocation and during
 reassembly, decoding, parsing, action execution and rendering. Request IDs and
@@ -1277,7 +1279,7 @@ the seed before the review would mean authenticating twice. Instead:
   headline; a move-in remains a move-in and includes that payment in its
   headline. The full address is shown for every output. Review warns when a
   returning transparent output's index is unusually high.
-- The version 2 approved review hash commits to the whole request, spend kind,
+- The version 1 approved review hash commits to the whole request, spend kind,
   input value, fee, expiry, each output's kind, role, value and address, and the
   derived action, headline amount, recipient count, value kept and total
   leaving. `vault-pq` derives these facts; the host cannot supply them

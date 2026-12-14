@@ -12,6 +12,432 @@ func observedWipes(_ action: () throws -> Void) rethrows -> [Int] {
   return lengths
 }
 
+// Public synthetic inputs only. Pin the manifest independently of bundle contents.
+enum NativePaymentFixtures {
+  typealias Object = [String: Any]
+  enum Failure: Error { case inventory, identity, projection, network, control }
+
+  private struct Fact {
+    let path: String
+    let network: String
+    let geometry: [Int]
+    let amounts: [Int] // fee, external payment, total leaving
+    let pools: [String]
+    let inputs: [String]
+    let transparentScopes: [String]
+    let outputs: [String] // pool, role, address kind, amount, receiver length
+    let receiverKinds: [String]
+    let display: String?
+  }
+
+  private static let expected: [Fact] = [
+    Fact(path: "mixed.json", network: "testnet", geometry: [353, 1],
+         amounts: [15000, 250000, 265000],
+         pools: ["transparent", "orchard", "ironwood"],
+         inputs: ["ironwood:refund:required:120000", "ironwood:one_time:required:100000", "ironwood:standard:required:110000"],
+         transparentScopes: [],
+         outputs: ["ironwood:owned_internal:unified:65000:43", "ironwood:external_payment:unified:250000:43"],
+         receiverKinds: ["orchard", "orchard"], display: nil),
+    Fact(path: "owned-external.json", network: "mainnet", geometry: [284, 1],
+         amounts: [20000, 10000, 20000],
+         pools: ["transparent", "orchard", "ironwood"],
+         inputs: ["orchard:standard:required:0", "orchard:standard:required:100000", "ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0"],
+         transparentScopes: [],
+         outputs: ["orchard:owned_internal:unified:70000:43", "ironwood:owned_external_payment:unified:10000:43"],
+         receiverKinds: ["orchard", "orchard"], display: "0.0002 ZEC"),
+    Fact(path: "owned-transparent.json", network: "mainnet", geometry: [215, 1],
+         amounts: [10000, 75000, 85000],
+         pools: ["transparent", "orchard", "ironwood"],
+         inputs: [],
+         transparentScopes: ["ephemeral"],
+         outputs: ["transparent:external_payment:tex:75000:25"],
+         receiverKinds: ["transparent"], display: "0.00085 ZEC"),
+    Fact(path: "payments/external-ironwood.json", network: "testnet", geometry: [422, 1],
+         amounts: [20000, 1980000, 2000000],
+         pools: ["transparent", "sapling", "orchard", "ironwood"],
+         inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
+         transparentScopes: [],
+         outputs: ["ironwood:owned_internal:unified:0:43", "ironwood:external_payment:unified:1980000:43", "sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43"],
+         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: nil),
+    Fact(path: "payments/owned-transparent.json", network: "testnet", geometry: [422, 1],
+         amounts: [15000, 1985000, 15000],
+         pools: ["transparent", "sapling", "orchard", "ironwood"],
+         inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
+         transparentScopes: [],
+         outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:owned_external_payment:transparent:1985000:25"],
+         receiverKinds: ["sapling", "sapling", "transparent"], display: nil),
+    Fact(path: "payments/transparent.json", network: "testnet", geometry: [422, 1],
+         amounts: [15000, 1985000, 2000000],
+         pools: ["transparent", "sapling", "orchard", "ironwood"],
+         inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
+         transparentScopes: [],
+         outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:25"],
+         receiverKinds: ["sapling", "sapling", "transparent"], display: nil),
+    Fact(path: "payments/transparent-script-hash.json", network: "testnet", geometry: [422, 1],
+         amounts: [15000, 1985000, 2000000],
+         pools: ["transparent", "sapling", "orchard", "ironwood"],
+         inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
+         transparentScopes: [],
+         outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:23"],
+         receiverKinds: ["sapling", "sapling", "transparent"], display: nil),
+    Fact(path: "plain-t-mainnet.json", network: "mainnet", geometry: [215, 1],
+         amounts: [15000, 100000, 115000],
+         pools: ["transparent", "orchard", "ironwood"],
+         inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0"],
+         transparentScopes: ["external"],
+         outputs: ["ironwood:owned_internal:unified:135000:43", "transparent:external_payment:transparent:100000:25"],
+         receiverKinds: ["orchard", "transparent"], display: "0.00115 ZEC"),
+    Fact(path: "sapling-consolidation.json", network: "testnet", geometry: [422, 1],
+         amounts: [10000, 1990000, 10000],
+         pools: ["transparent", "sapling", "orchard", "ironwood"],
+         inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
+         transparentScopes: [],
+         outputs: ["sapling:owned_external_payment:sapling:1990000:43", "sapling:owned_internal:sapling:0:43"],
+         receiverKinds: ["sapling", "sapling"], display: nil),
+    Fact(path: "sapling-self.json", network: "testnet", geometry: [422, 1],
+         amounts: [20000, 0, 20000],
+         pools: ["transparent", "sapling", "orchard", "ironwood"],
+         inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
+         transparentScopes: [],
+         outputs: ["ironwood:owned_internal:unified:0:43", "ironwood:owned_internal:unified:1980000:43", "sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43"],
+         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: nil),
+  ]
+
+  private struct Sample {
+    let fact: Fact
+    let bytes: Data
+    let raw: Object
+    let binding: [UInt8]
+  }
+
+  private static func hash(_ bytes: Data) -> String {
+    SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func object(_ data: Data) throws -> Object {
+    guard let value = (try? JSONSerialization.jsonObject(with: data)) as? Object else {
+      throw Failure.inventory
+    }
+    return value
+  }
+
+  private static func files() throws -> [String: Data] {
+    let root = try XCTUnwrap(Bundle(for: SharedSpendTests.self).resourceURL)
+      .appendingPathComponent("independent-native-reviews", isDirectory: true)
+    let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+    var result: [String: Data] = [:]
+    func readDirectory(_ directory: URL, prefix: String) throws {
+      let attrs = try directory.resourceValues(forKeys: keys)
+      guard attrs.isDirectory == true, attrs.isSymbolicLink == false else { throw Failure.inventory }
+      let urls = try FileManager.default.contentsOfDirectory(
+        at: directory, includingPropertiesForKeys: Array(keys), options: [])
+      for url in urls {
+        let path = prefix + url.lastPathComponent
+        if path == "payments" {
+          try readDirectory(url, prefix: "payments/")
+          continue
+        }
+        let attrs = try url.resourceValues(forKeys: keys)
+        guard path == "manifest.json" || expected.contains(where: { $0.path == path }),
+              result[path] == nil, attrs.isRegularFile == true, attrs.isSymbolicLink == false,
+              let size = attrs.fileSize, (1...IOSSigningRoundLimits.maximumReviewBytes).contains(size)
+        else { throw Failure.inventory }
+        result[path] = try Data(contentsOf: url)
+      }
+    }
+    try readDirectory(root, prefix: "")
+    return result
+  }
+
+  private static func validate(_ files: [String: Data], reportOn: IOSVaultNetwork? = nil) throws -> [Sample] {
+    let paths = Set(expected.map(\.path))
+    if let network = reportOn, let missing = expected.first(where: { files[$0.path] == nil }) {
+      XCTFail("Native payment \(network.label) \(missing.path) missing from bundle")
+      throw Failure.inventory
+    }
+    guard paths.count == 10, expected.count == 10,
+          Set(files.keys) == paths.union(["manifest.json"]),
+          let data = files["manifest.json"],
+          hash(data) == "ffca3423e292034bbc8c007ae6b04edf5531bf8e343a51b5b41e23f7c067046d"
+    else { throw Failure.inventory }
+    let manifest = try object(data)
+    return try verifyRows(manifest, paths: paths, files: files, reportOn: reportOn)
+  }
+
+  private static func verifyRows(_ manifest: Object, paths: Set<String>, files: [String: Data],
+                                 reportOn: IOSVaultNetwork? = nil) throws -> [Sample] {
+    guard manifest["synthetic_only"] as? Bool == true,
+          let pins = manifest["pins"] as? Object,
+          let producers = pins["producers"] as? [String: Object],
+          producers["nine"]?["commit"] as? String == "39754aae4e96870d71bda8a01030d327f2dbb48c",
+          producers["plain"]?["commit"] as? String == "6c37a8fb6b590a992730d558866078931c4782e5",
+          let rows = manifest["reviews"] as? [Object], rows.count == 10,
+          Set(rows.compactMap { $0["path"] as? String }) == paths
+    else { throw Failure.inventory }
+    return try expected.map { fact in
+      var phase = "manifest row or raw bytes"
+      defer {
+        if let network = reportOn, !phase.isEmpty {
+          XCTFail("Native payment \(network.label) \(fact.path) failed at \(phase)")
+        }
+      }
+      guard let row = rows.first(where: { $0["path"] as? String == fact.path }),
+            let data = files[fact.path], data.count == row["bytes"] as? Int,
+            hash(data) == row["sha256"] as? String else { throw Failure.inventory }
+      phase = "identity"
+      let verified = try sample(fact, data, row)
+      phase = ""
+      return verified
+    }
+  }
+
+  private static func sample(_ fact: Fact, _ data: Data, _ row: Object) throws -> Sample {
+    let raw = try object(data)
+    guard row["network"] as? String == fact.network,
+          row["producer"] as? String == (fact.path == "plain-t-mainnet.json" ? "plain" : "nine"),
+          row["purpose"] as? String == "payment", row["profile"] as? String == "signing_request",
+          row["schema_version"] as? Int == 3, raw["schema_version"] as? Int == 3,
+          raw["member_count"] as? Int == 1,
+          let hex = row["review_binding"] as? String, hex.utf8.count == 64, hex.count == 64
+    else { throw Failure.identity }
+    for field in ["network", "profile", "purpose", "request_digest", "review_binding"] {
+      guard let value = row[field] as? String, raw[field] as? String == value else { throw Failure.identity }
+    }
+    var binding = [UInt8]()
+    for index in stride(from: 0, to: 64, by: 2) {
+      let start = hex.index(hex.startIndex, offsetBy: index)
+      guard let byte = UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16) else {
+        throw Failure.identity
+      }
+      binding.append(byte)
+    }
+    return Sample(fact: fact, bytes: data, raw: raw, binding: binding)
+  }
+
+  static func checkInventory() throws {
+    let original = try files()
+    let corpus = try validate(original)
+    guard corpus.filter({ $0.fact.network == "mainnet" }).count == 3,
+          corpus.filter({ $0.fact.network == "testnet" }).count == 7 else { throw Failure.inventory }
+    let root = "owned-transparent.json"
+    let nested = "payments/owned-transparent.json"
+    var swapped = original
+    swapped[root] = original[nested]
+    swapped[nested] = original[root]
+    var missing = original
+    missing[nested] = nil
+    var changed = original
+    changed[root]?.append(0)
+    var sameLength = original
+    var flipped = try XCTUnwrap(original[root])
+    // Change a charge digit while retaining valid JSON, length and root identity.
+    let fee = try XCTUnwrap(flipped.range(of: Data(#""fee_zat":10000"#.utf8)))
+    flipped[fee.upperBound - 1] = 49
+    _ = try object(flipped)
+    sameLength[root] = flipped
+    for bad in [swapped, missing, changed, sameLength] {
+      do { _ = try validate(bad); throw Failure.control } catch Failure.inventory {}
+    }
+    let manifest = try object(try XCTUnwrap(original["manifest.json"]))
+    let rows = try XCTUnwrap(manifest["reviews"] as? [Object])
+    var incomplete = manifest
+    incomplete["reviews"] = Array(rows.dropLast())
+    do {
+      _ = try verifyRows(incomplete, paths: Set(expected.map(\.path)), files: original)
+      throw Failure.control
+    } catch Failure.inventory {}
+    var row = try XCTUnwrap(rows.first { $0["path"] as? String == root })
+    let other = try XCTUnwrap(rows.first { $0["path"] as? String == nested })
+    let tex = try XCTUnwrap(corpus.first { $0.fact.path == root })
+    row["review_binding"] = other["review_binding"]
+    do { _ = try sample(tex.fact, tex.bytes, row); throw Failure.control } catch Failure.identity {}
+  }
+
+  private static func parse(_ bytes: Data, _ binding: [UInt8]) -> IOSSigningRoundReview? {
+    bytes.withUnsafeBytes { buffer in
+      IOSSigningRoundReview(bytes: buffer.bindMemory(to: UInt8.self), binding: binding)
+    }
+  }
+
+  static func checkPayments(on network: IOSVaultNetwork, ready: () -> Bool) throws {
+    let samples: [Sample]
+    do {
+      samples = try validate(files(), reportOn: network)
+    } catch {
+      XCTFail("Native payment \(network.label) failed at bundle preflight")
+      throw Failure.inventory
+    }
+    var positive = 0
+    var refused = 0
+    let matching = samples.filter { $0.fact.network == network.label }
+    let opposite = samples.filter { $0.fact.network != network.label }
+    for item in matching + opposite {
+      // Only the fixed public path, selected network and stage may reach diagnostics.
+      let label = "Native payment \(network.label) \(item.fact.path)"
+      var phase = "selection"
+      var outcome: String?
+      defer {
+        if let outcome { print("\(label) \(outcome)") }
+        else { XCTFail("\(label) failed at \(phase)") }
+      }
+      guard ready(), IOSVaultNetwork.selected == network else { throw Failure.network }
+      phase = "raw parse"
+      let parsed = parse(item.bytes, item.binding)
+      defer { parsed?.close() }
+      if item.fact.network != network.label {
+        guard parsed == nil else { throw Failure.network }
+        outcome = "refused"
+        refused += 1
+        continue
+      }
+      guard let review = parsed else { throw Failure.projection }
+      phase = "bound projection"
+      guard review.binding == item.binding,
+            review.operationId == item.raw["operation_id"] as? String,
+            review.requestDigest == item.raw["request_digest"] as? String,
+            review.memberCount == 1,
+            NSDictionary(dictionary: review.review).isEqual(to: item.raw)
+      else { throw Failure.projection }
+      phase = "payment facts and PIN detail"
+      try checkFacts(review, item.fact)
+      phase = "derived controls"
+      try controls(item, ready: ready)
+      outcome = "matched"
+      positive += 1
+    }
+    guard positive == (network == .mainnet ? 3 : 7), refused == 10 - positive, ready()
+    else {
+      XCTFail("Native payment \(network.label) failed at final inventory or readiness")
+      throw Failure.network
+    }
+  }
+
+  private static func checkFacts(_ review: IOSSigningRoundReview, _ fact: Fact) throws {
+    let root = review.review
+    guard let g = root["projected_response_geometry"] as? Object,
+          g["canonical_bytes"] as? Int == fact.geometry[0], g["fragment_count"] as? Int == fact.geometry[1],
+          let c = root["content"] as? Object, let members = c["members"] as? [Object],
+          members.count == 1, members[0]["ordinal"] as? Int == 0,
+          let m = members[0]["review"] as? Object, m["schema_version"] as? Int == 3,
+          m["network"] as? String == fact.network,
+          let account = root["account_commitment"] as? String, m["account_commitment"] as? String == account,
+          c["fee_zat"] as? Int == fact.amounts[0], m["fee_zat"] as? Int == fact.amounts[0],
+          m["external_payment_zat"] as? Int == fact.amounts[1],
+          c["total_leaving_zat"] as? Int == fact.amounts[2], m["external_debit_zat"] as? Int == fact.amounts[2],
+          (c["verified_intermediates"] as? [Object])?.isEmpty == true,
+          let pools = c["pools"] as? [Object], pools.count == fact.pools.count,
+          pools.compactMap({ $0["pool"] as? String }) == fact.pools,
+          let inputs = m["inputs"] as? [Object], inputs.count == fact.inputs.count,
+          let transparent = m["transparent_inputs"] as? [Object], transparent.count == fact.transparentScopes.count,
+          transparent.compactMap({ $0["scope"] as? String }) == fact.transparentScopes,
+          let outputs = m["outputs"] as? [Object], outputs.count == fact.outputs.count,
+          outputs.count == fact.receiverKinds.count else { throw Failure.projection }
+    for (i, input) in inputs.enumerated() {
+      guard let pool = input["pool"] as? String, let source = input["address_source"] as? String,
+            let auth = input["authorization"] as? String, let value = input["value_zat"] as? Int,
+            "\(pool):\(source):\(auth):\(value)" == fact.inputs[i] else { throw Failure.projection }
+    }
+    for (i, output) in outputs.enumerated() {
+      guard let pool = output["pool"] as? String, let role = output["role"] as? String,
+            let address = output["address_kind"] as? String, let amount = output["amount_zat"] as? Int,
+            let hex = output["receiver_hex"] as? String, hex.utf8.count.isMultiple(of: 2),
+            "\(pool):\(role):\(address):\(amount):\(hex.utf8.count / 2)" == fact.outputs[i],
+            output["receiver_kind"] as? String == fact.receiverKinds[i] else { throw Failure.projection }
+    }
+    if let display = fact.display {
+      guard let detail = review.pinSigningDetail, detail.count == 2,
+            detail["kind"] as? String == "amount", detail["display"] as? String == display
+      else { throw Failure.projection }
+    } else if review.pinSigningDetail != nil { throw Failure.projection }
+  }
+
+  // Mutations exercise the Swift projection only. The pinned raw bytes stay intact.
+  private static func controls(_ item: Sample, ready: () -> Bool) throws {
+    func expect(_ value: Object, accepted: Bool = false, binding: [UInt8]? = nil) throws {
+      guard ready(), IOSVaultNetwork.selected.label == item.fact.network else { throw Failure.network }
+      let bytes = try JSONSerialization.data(withJSONObject: value)
+      let parsed = parse(bytes, binding ?? item.binding)
+      defer { parsed?.close() }
+      guard (parsed != nil) == accepted else { throw Failure.control }
+      if let parsed {
+        do { try checkFacts(parsed, item.fact); throw Failure.control } catch Failure.projection {}
+      }
+    }
+    let raw = item.raw
+    var wrong = item.binding
+    wrong[0] ^= 1
+    try expect(raw, binding: wrong)
+    for (key, value) in [("schema_version", 2), ("profile", "signing_round_v1"), ("member_count", 2),
+                         ("request_digest", nil)] as [(String, Any?)] {
+      var changed = raw
+      changed[key] = value
+      try expect(changed)
+    }
+    for key in ["manifest_digest", "round_index", "roundCount", "first_ordinal", "end_ordinal",
+                "expected_prefix_digest", "projected_prefix_digest", "final_round", "extra"] {
+      var changed = raw
+      changed[key] = NSNull()
+      try expect(changed)
+    }
+    for (key, value) in [("canonical_bytes", 12_801), ("fragment_count", 33)] {
+      var changed = raw
+      var geometry = try XCTUnwrap(raw["projected_response_geometry"] as? Object)
+      geometry[key] = value
+      changed["projected_response_geometry"] = geometry
+      try expect(changed)
+    }
+    let content = try XCTUnwrap(raw["content"] as? Object)
+    let members = try XCTUnwrap(content["members"] as? [Object])
+    let first = try XCTUnwrap(members.first)
+    let member = try XCTUnwrap(first["review"] as? Object)
+    func alter(_ key: String, _ value: Any, accepted: Bool = false) throws {
+      var root = raw
+      var copy = content
+      copy[key] = value
+      root["content"] = copy
+      try expect(root, accepted: accepted)
+    }
+    func child(_ key: String, _ value: Any) throws {
+      var envelope = first
+      var copy = member
+      copy[key] = value
+      envelope["review"] = copy
+      try alter("members", [envelope])
+    }
+    var misplaced = first
+    misplaced["ordinal"] = 1
+    try alter("members", [misplaced])
+    try alter("fee_above_standard", 0)
+    try child("change_index_unusual", 1)
+    try child("network", item.fact.network == "mainnet" ? "testnet" : "mainnet")
+    let account = try XCTUnwrap(member["account_commitment"] as? String)
+    try child("account_commitment", (account.first == "0" ? "1" : "0") + String(account.dropFirst()))
+
+    guard item.fact.path == "sapling-self.json" else { return }
+    let inputs = try XCTUnwrap(member["inputs"] as? [Object])
+    let index = try XCTUnwrap(inputs.firstIndex { $0["pool"] as? String == "sapling" })
+    for source in ["one_time", "refund"] {
+      var altered = inputs
+      altered[index]["address_source"] = source
+      try child("inputs", altered)
+    }
+    var unknown = inputs
+    unknown[index]["pool"] = "sprout"
+    try child("inputs", unknown)
+    let pools = try XCTUnwrap(content["pools"] as? [Object])
+    guard pools.count == 4 else { throw Failure.projection }
+    var altered = pools
+    altered[1]["pool"] = "sprout"
+    try alter("pools", altered)
+    try alter("pools", pools + [pools[1]])
+    // The parser caps known rows. The separate fixture oracle requires the exact set.
+    altered = pools
+    altered[2]["pool"] = "sapling"
+    try alter("pools", altered, accepted: true)
+    try alter("pools", pools.filter { $0["pool"] as? String != "sapling" }, accepted: true)
+  }
+}
+
 enum IndependentAdapterCaptures {
   static func load(_ name: String) throws -> [String: Any] {
     let hashes = [
@@ -144,6 +570,14 @@ enum PqReviewAdapterContract {
 }
 
 final class SharedSpendTests: XCTestCase {
+  func testIndependentNativeReviewBundleMatchesPinnedManifest() throws {
+    try NativePaymentFixtures.checkInventory()
+  }
+
+  func testIndependentNativePaymentsOnSelectedMainnet() throws {
+    try NativePaymentFixtures.checkPayments(on: .mainnet) { IOSVaultNetwork.selected == .mainnet }
+  }
+
   func testReboundMessengerRejectsTheOldRoundReviewReply() throws {
     let corpus = try OrdinarySendAdapterContract.load()
     let valid = try XCTUnwrap(corpus.cases.first { $0["id"] as? String == "valid" })

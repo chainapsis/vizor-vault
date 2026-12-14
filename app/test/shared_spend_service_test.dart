@@ -64,7 +64,12 @@ void main() {
           'replacementCandidate': false,
           'signingRound': true,
         },
-        'cancelSigningScan' => {'version': 1, 'id': _id, 'status': 'revoked'},
+        'cancelSigningScan' => {
+          'version': 1,
+          'id': _id,
+          'status': 'revoked',
+          'retained': false,
+        },
         _ => throw StateError('Unexpected method'),
       };
     });
@@ -142,7 +147,12 @@ void main() {
             'size': 21,
             'modules': Uint8List.fromList(('0' * (21 * 21)).codeUnits),
           },
-          'cancelSigningScan' => {'version': 1, 'id': _id, 'status': 'revoked'},
+          'cancelSigningScan' => {
+            'version': 1,
+            'id': _id,
+            'status': 'revoked',
+            'retained': false,
+          },
           'acknowledgeSharedSpendHidden' => {
             'version': 1,
             'id': _id,
