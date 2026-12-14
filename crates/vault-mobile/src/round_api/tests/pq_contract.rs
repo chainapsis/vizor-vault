@@ -46,8 +46,20 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
         authority_faults.then(super::super::fixture_tests::retired_review_capability);
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
-    let raw = std::fs::read(input_root().join(format!("{family}.request.cbor"))).unwrap();
+    let name = format!("{family}.request.cbor");
+    let source = std::fs::read(input_root().join(&name)).unwrap();
+    let original = PqTransparentRequest::decode(&source).unwrap();
+    let raw = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs")
+            .join(name),
+    )
+    .unwrap();
     let request = PqTransparentRequest::decode(&raw).unwrap();
+    assert_eq!(request.request_id(), original.request_id());
+    assert_eq!(request.network(), original.network());
+    assert_eq!(request.pczt(), original.pczt());
+    assert!(request.funding().eq(original.funding()));
     assert_eq!(request.encode().unwrap().as_slice(), raw);
     assert_eq!(request.network(), NetworkId::Testnet);
     assert_eq!(request.account_commitment(), testnet_account(None));
@@ -172,7 +184,7 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
         json!({"request_id": hex::encode(request.request_id().as_bytes()),
             "request_digest": hex::encode(request.request_digest().as_bytes()),
             "account_commitment": hex::encode(request.account_commitment().as_bytes()),
-            "review_binding": hex::encode(facts.hash().as_bytes()), "review_hash_version": 2,
+            "review_binding": hex::encode(facts.hash().as_bytes()), "review_hash_version": 1,
             "outputs": outputs, "action": action, "input_zat": facts.input_value(),
             "headline_zat": facts.headline_value(), "recipient_count": facts.recipient_count(),
             "kept_zat": facts.kept_value(), "total_leaving_zat": facts.total_leaving()})
@@ -335,17 +347,18 @@ fn export_pq_adapter_contract() {
     let output =
         std::path::PathBuf::from(std::env::var_os("VAULT_PQ_CONTRACT_EXPORT_PATH").unwrap());
     assert!(output.is_absolute());
-    std::fs::write(
-        output,
-        serde_json::to_vec_pretty(&pq_adapter_contract()).unwrap(),
-    )
-    .unwrap();
+    use std::io::Write;
+    let bytes = serde_json::to_vec_pretty(&pq_adapter_contract()).unwrap();
+    std::fs::File::create_new(output)
+        .unwrap()
+        .write_all(&bytes)
+        .unwrap();
 }
 
 #[test]
 fn pq_adapter_contract_matches_live_owner() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/adapter-contracts/pq-review.json");
+        .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-review.json");
     let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(pq_adapter_contract(), expected);
 }
