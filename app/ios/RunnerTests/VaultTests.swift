@@ -4932,48 +4932,32 @@ final class VaultTests: XCTestCase {
     } }
     wait(for: [entered], timeout: 8)
     let locked = expectation(description: "a live bridge completes the real Rust Lock")
-    let executorStarted = expectation(description: "one bridge owns the real Lock executor")
-    let queuesPassedFence = expectation(description: "all bridge queues passed the device-lock fences")
-    let allowLock = DispatchSemaphore(value: 0)
-    defer { allowLock.signal() }
-    let competingClaimed = expectation(description: "a third fixture wins the shared Rust executor")
-    let allowOtherFences = DispatchSemaphore(value: 0)
+    var competingWon = false
     let observers = onMainValue { NativeBridgeTestMessenger.backgroundLockObservers }
-    let otherObservers = observers.filter { $0 !== competing }
-    queuesPassedFence.expectedFulfillmentCount = observers.count
-    defer { otherObservers.forEach { _ in allowOtherFences.signal() } }
     let originalHooks = onMainValue {
-      observers.map { ($0, $0.testSessionLockDidClaim, $0.testSessionLockDidStep, $0.testMultiWalletBackgroundLock) }
+      observers.map { ($0, $0.testSessionLockDidClaim, $0.testSessionLockDidStep,
+        $0.testMultiWalletBackgroundLock, $0.testDeferSessionLockStep) }
     }
     defer {
       onMain {
-        for (observer, claimed, stepped, beforeStep) in originalHooks {
+        for (observer, claimed, stepped, beforeStep, deferredStep) in originalHooks {
           observer.testSessionLockDidClaim = claimed
           observer.testSessionLockDidStep = stepped
           observer.testMultiWalletBackgroundLock = beforeStep
+          observer.testDeferSessionLockStep = deferredStep
         }
       }
     }
     onMain {
-      // Make a third fixture win deterministically. Every other notification
-      // observer fences while that executor is held before its real Rust step.
-      for observer in otherObservers {
-        observer.testEnqueueRustWork {
-          XCTAssertEqual(allowOtherFences.wait(timeout: .now() + 8), .success)
-        }
-      }
       for observer in observers {
         let isCompeting = observer === competing
         observer.testSessionLockDidClaim = { ticket in
-          observationLock.lock()
+          observationLock.lock(); defer { observationLock.unlock() }
           claims.append(ticket); order.append("claim")
-          observationLock.unlock()
-          if isCompeting { competingClaimed.fulfill() }
+          if isCompeting { competingWon = true }
         }
-        observer.testMultiWalletBackgroundLock = {
-          executorStarted.fulfill()
-          XCTAssertEqual(allowLock.wait(timeout: .now() + 8), .success)
-        }
+        observer.testMultiWalletBackgroundLock = {}
+        observer.testDeferSessionLockStep = nil
         observer.testSessionLockDidStep = { result in
           observationLock.lock()
           XCTAssertFalse(closeReleased, "Lock must complete while the accepted close is still held")
@@ -4984,20 +4968,22 @@ final class VaultTests: XCTestCase {
         }
       }
       bridge.willResignActive()
-      NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification,
-                                      object: nil)
-      bridge.didEnterBackground()
-      // Hold the executor until all observers have fenced this same pending
-      // request. Any live bridge may claim it; Rust grants one lease.
-      for observer in observers {
-        observer.testEnqueueRustWork { queuesPassedFence.fulfill() }
+      competing.testDeferSessionLockStep = { resumeStep in
+        // The third fixture already owns the real lease. Join every device
+        // notification fence before scheduling its step, without parking workers.
+        NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                        object: nil)
+        bridge.didEnterBackground()
+        let fenced = DispatchGroup()
+        for observer in observers {
+          fenced.enter()
+          observer.testEnqueueRustWork { fenced.leave() }
+        }
+        fenced.notify(queue: .main, execute: resumeStep)
       }
+      competing.testRequestLifecycleLock()
     }
-    wait(for: [competingClaimed], timeout: 8)
-    otherObservers.forEach { _ in allowOtherFences.signal() }
-    wait(for: [queuesPassedFence], timeout: 8)
-    allowLock.signal()
-    wait(for: [executorStarted, locked], timeout: 8)
+    wait(for: [locked], timeout: 8)
     let allLocksFinished = expectation(for: NSPredicate { _, _ in
       self.onMainValue { observers.allSatisfy {
         !$0.testMultiWalletBackgroundLockIsPending && $0.testBackgroundLockWorkersDrained
@@ -5005,6 +4991,7 @@ final class VaultTests: XCTestCase {
     }, evaluatedWith: nil)
     wait(for: [allLocksFinished], timeout: 8)
     observationLock.lock()
+    XCTAssertTrue(competingWon)
     XCTAssertEqual(claims.count, 1)
     XCTAssertEqual(steps.count, 1)
     XCTAssertEqual(steps.first?.ticket, claims.first)
