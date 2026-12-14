@@ -388,7 +388,7 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRustSchemaTwoRound(review, binding: corpus.binding)
-      let accepted = ["valid", "expected_prefix_mismatch", "projected_prefix_mismatch"].contains(id)
+      let accepted = ["valid", "expected_prefix_mismatch", "projected_prefix_mismatch", "conflicting_fee_flag"].contains(id)
       XCTAssertEqual(parsed != nil, accepted, id)
       if let parsed {
         // Rust owns prefix meaning; native forwards its bounded projection unchanged.
@@ -405,7 +405,7 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRustSchemaTwoRound(review, binding: corpus.binding)
-      let accepted = id == "valid" || id == "missing_ownership_claim"
+      let accepted = ["valid", "missing_ownership_claim", "conflicting_fee_flag"].contains(id)
       XCTAssertEqual(parsed != nil, accepted, id)
       if let parsed {
         // Native forwards the missing output role unchanged; Dart refuses that projection.
@@ -1375,7 +1375,7 @@ final class SharedSpendTests: XCTestCase {
     for bad: Any in [NSNull(), "unknown", "oneTime", 0, true] { XCTAssertNil(parse(bad)) }
   }
 
-  func testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean() {
+  func testPaymentRoundFeeWarningExtractsBooleansWithoutRecomputingRustPolicy() {
     let fixture = rustSchemaTwoRoundFixture()
     func parse(_ top: Any?, _ memberFlag: Any?) -> IOSSigningRoundReview? {
       var value = fixture.review
@@ -1390,9 +1390,9 @@ final class SharedSpendTests: XCTestCase {
       value["content"] = content
       return parseRustSchemaTwoRound(value, binding: fixture.binding)
     }
-    // Parser controls only; native remains the authority for the fee policy.
+    // producer_row_09_payment_fee_warning rejects mismatched facts before prepare returns.
     for flag in [false, true] { XCTAssertNotNil(parse(flag, flag)) }
-    XCTAssertNil(parse(false, true)); XCTAssertNil(parse(true, false))
+    XCTAssertNotNil(parse(false, true)); XCTAssertNotNil(parse(true, false))
     XCTAssertNil(parse(nil, false)); XCTAssertNil(parse(false, nil))
     for bad: Any in [NSNull(), 0, 1, "false"] {
       XCTAssertNil(parse(bad, false)); XCTAssertNil(parse(false, bad))

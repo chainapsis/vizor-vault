@@ -478,11 +478,7 @@ final class IOSSigningRoundReview {
       guard Set(content.keys) == ["fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members"],
             uint(content["fee_zat"]) != nil, uint(content["total_leaving_zat"]) != nil,
             Self.boolean(content["change_index_unusual"]) != nil,
-            let feeAboveStandard = Self.boolean(content["fee_above_standard"]),
-            feeAboveStandard == members.contains(where: { envelope in
-              guard let member = envelope["review"] as? [String: Any] else { return false }
-              return Self.boolean(member["fee_above_standard"]) == true
-            }),
+            Self.boolean(content["fee_above_standard"]) != nil,
             let pools = content["pools"] as? [[String: Any]], (1...4).contains(pools.count), pools.allSatisfy(validPool),
             validPaymentPoolSet(pools, members: members),
             members.allSatisfy({ envelope in
