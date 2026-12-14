@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""Required-check results must describe execution, not only a parent exit."""
+import importlib.util
+from pathlib import Path
+import unittest
+import tempfile
+import sys
+import json
+import subprocess
+
+spec = importlib.util.spec_from_file_location("required_checks", Path(__file__).with_name("required-checks.py"))
+checks = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checks)
+
+
+class RequiredOutcomes(unittest.TestCase):
+    def test_silently_deleted_check_with_successful_parent_is_not_run(self):
+        report = checks.build_report({"wire": {}, "name": {}}, {"wire": {"status": "PASSED"}})
+        self.assertEqual(report["checks"]["name"]["status"], "NOT_RUN")
+        self.assertEqual(report["notRunChecks"], ["name"])
+        self.assertFalse(report["complete"])
+
+    def test_executed_failing_check_is_failed_even_with_known_baseline(self):
+        report = checks.build_report({"flutter": {}}, {"flutter": {"status": "FAILED", "exitCode": 1, "baselineEquivalent": True}})
+        self.assertEqual(report["checks"]["flutter"]["status"], "FAILED")
+        self.assertEqual(report["failedChecks"], ["flutter"])
+        self.assertEqual(report["checks"]["flutter"]["exitCode"], 1)
+
+    def test_failure_and_unreached_checks_are_reported_together(self):
+        report = checks.build_report({"flutter": {}, "jvm": {}, "ios": {}},
+                                     {"flutter": {"status": "FAILED", "exitCode": 1}})
+        self.assertEqual(report["failedChecks"], ["flutter"])
+        self.assertEqual(report["notRunChecks"], ["jvm", "ios"])
+        self.assertFalse(report["complete"])
+
+    def test_observed_nonzero_cannot_be_overridden_by_a_pass(self):
+        report = checks.build_report({"native": {}},
+                                     {"native": {"status": "PASSED", "exitCode": 65}})
+        self.assertEqual(report["checks"]["native"]["status"], "FAILED")
+        self.assertEqual(report["checks"]["native"]["exitCode"], 65)
+
+    def test_required_coverage_gap_and_failed_collector_are_distinct(self):
+        report = checks.build_report({"coverage": {}, "collector": {}}, {
+            "coverage": {"status": "NOT_RUN", "reason": "missing_required_anchor"},
+            "collector": {"status": "FAILED", "exitCode": 2},
+        })
+        self.assertEqual(report["failedChecks"], ["collector"])
+        self.assertEqual(report["notRunChecks"], ["coverage"])
+
+    def test_unselected_scope_is_visible_without_blocking_completeness(self):
+        report = checks.build_report({"host": {}, "ios": {
+            "required": False, "selectionReason": "no_native_contract_change"}},
+            {"host": {"status": "PASSED", "exitCode": 0}})
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["checks"]["ios"]["status"], "NOT_RUN")
+        self.assertEqual(report["checks"]["ios"]["selectionReason"], "no_native_contract_change")
+
+    def test_bad_status_and_unknown_check_are_not_accepted(self):
+        for receipts in ({"host": {"status": "SKIPPED"}}, {"other": {"status": "PASSED"}}):
+            with self.subTest(receipts=receipts), self.assertRaises(ValueError):
+                checks.build_report({"host": {}}, receipts)
+
+    def test_only_actual_required_passes_complete_the_report(self):
+        report = checks.build_report({"one": {}, "two": {}}, {
+            "one": {"status": "PASSED", "exitCode": 0},
+            "two": {"status": "PASSED", "exitCode": 0},
+        })
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["failedChecks"], [])
+        self.assertEqual(report["notRunChecks"], [])
+
+
+class ExecutionReceipts(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vault-required-checks-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+
+    def test_child_failure_preserves_exit_and_both_output_streams(self):
+        receipt = checks.execute_step(self.directory, "example", [sys.executable, "-c",
+            "import sys; print('out'); print('err', file=sys.stderr); sys.exit(7)"], self.directory)
+        self.assertEqual(receipt["exitCode"], 7)
+        self.assertEqual(receipt["status"], "FAILED")
+        raw = (self.directory / receipt["log"]).read_text()
+        self.assertIn("out", raw)
+        self.assertIn("err", raw)
+        self.assertEqual(checks.read_step(self.directory, "example")["exitCode"], 7)
+
+    def test_deleted_call_is_not_a_pass_and_duplicate_call_is_refused(self):
+        checks.execute_step(self.directory, "one", [sys.executable, "-c", "pass"], self.directory)
+        with self.assertRaises(ValueError):
+            checks.execute_step(self.directory, "one", [sys.executable, "-c", "pass"], self.directory)
+        self.assertIsNone(checks.read_step(self.directory, "missing"))
+
+    def test_started_without_completion_is_not_run(self):
+        (self.directory / "one.started.json").write_text('{}')
+        self.assertEqual(checks.read_step(self.directory, "one")["status"], "NOT_RUN")
+
+    def test_changed_log_is_not_usable(self):
+        receipt = checks.execute_step(self.directory, "one", [sys.executable, "-c", "pass"], self.directory)
+        (self.directory / receipt["log"]).write_text("substituted")
+        with self.assertRaises(ValueError):
+            checks.read_step(self.directory, "one")
+
+    def test_exit_zero_without_required_anchor_is_not_coverage(self):
+        outcomes = [{"id": "suite/other", "status": "PASSED"}]
+        result = checks.check_coverage(outcomes, ["suite/required"])
+        self.assertEqual(result["status"], "NOT_RUN")
+        self.assertEqual(result["missing"], ["suite/required"])
+
+    def test_ignored_anchor_and_empty_test_selection_are_not_coverage(self):
+        for outcomes in ([], [{"id": "suite/required", "status": "SKIPPED"}]):
+            result = checks.check_coverage(outcomes, ["suite/required"])
+            self.assertEqual(result["status"], "NOT_RUN")
+        self.assertEqual(checks.check_coverage([{"id": "exporter", "status": "SKIPPED"}], [])["status"], "NOT_RUN")
+
+    def test_required_assertion_failure_is_failed(self):
+        result = checks.check_coverage([{"id": "suite/required", "status": "FAILED"}], ["suite/required"])
+        self.assertEqual(result["status"], "FAILED")
+
+    def test_registry_rejects_duplicate_ids_and_dangling_dependencies(self):
+        for rows in ([{"id": "one"}, {"id": "one"}],
+                     [{"id": "one", "prerequisites": ["missing"]}]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                checks.validate_registry({"schema": 1, "checks": rows, "contracts": {}})
+
+    def test_registry_removal_cannot_silently_relax_a_base_check(self):
+        baseline = {"schema": 1, "contracts": {}, "checks": [{"id": "one", "lane": "host", "argv": ["true"]}]}
+        head = {"schema": 1, "contracts": {}, "checks": []}
+        self.assertEqual(checks.registry_delta(baseline, head)["removed"], ["one"])
+
+    def test_real_registry_covers_current_check_entry_points(self):
+        registry = checks.load_registry(Path(__file__).resolve().parents[1])
+        rows = {row["id"]: row for row in registry["checks"]}
+        self.assertEqual(rows["host.wire-protocol"]["argv"], ["cargo", "test", "--locked", "-p", "vault-protocol"])
+        self.assertEqual(rows["host.name-boundary"]["argv"], ["python3", "-I", "-B", "scripts/test-account-qr-name-boundary.py", "-v"])
+        self.assertEqual(rows["android.jvm.debug"]["format"], "junit")
+        self.assertEqual(rows["android.jvm.e2e"]["format"], "junit")
+        self.assertIn("-only-testing:RunnerTests", rows["ios.runner-tests"]["argv"])
+        self.assertNotIn("-only-testing:SharedSpendTests", rows["ios.runner-tests"]["argv"])
+        entry_point = Path(__file__).with_name("verify.sh").read_text()
+        import re
+        calls = re.findall(r"run_check ([a-z0-9_.-]+)", entry_point)
+        self.assertEqual(set(calls), set(rows))
+        self.assertEqual(len(calls), len(set(calls)), "every registry command is wired once")
+        self.assertIsNone(re.search(r"^\s*(?:cargo (?:test|fmt|build|clippy|run)|fvm |python3 scripts/)", entry_point, re.MULTILINE))
+
+    def test_command_filter_and_other_report_path_are_refused(self):
+        argv = ["fvm", "flutter", "test", "--no-pub", "--file-reporter", "@flutter-reporter"]
+        actual = argv[:-1] + ["json:" + str(self.directory / "flutter-events.jsonl")]
+        self.assertTrue(checks.match_argv(argv, actual, self.directory, self.directory))
+        self.assertFalse(checks.match_argv(argv, actual + ["--plain-name", "one"], self.directory, self.directory))
+        self.assertFalse(checks.match_argv(argv, actual[:-1] + ["json:/old/events.jsonl"], self.directory, self.directory))
+
+    def test_source_change_stops_a_later_step_and_run_directory_cannot_be_reused(self):
+        root = self.directory / "repo"
+        (root / "scripts").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / "source.txt").write_text("before")
+        (root / "scripts/required-checks.json").write_text(json.dumps({"schema": 1, "contracts": {}, "checks": [
+            {"id": "one", "lane": "host", "cwd": ".", "argv": [sys.executable, "-c", "pass"]}]}))
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture"], cwd=root, check=True)
+        directory = self.directory / "run"
+        checks.initialize(root, directory, "HEAD", "host")
+        with self.assertRaises(ValueError):
+            checks.initialize(root, directory, "HEAD", "host")
+        (root / "source.txt").write_text("after")
+        with self.assertRaisesRegex(ValueError, "source changed"):
+            checks.run_registered(root, directory, "one", [sys.executable, "-c", "pass"], root)
+
+    def test_finish_writes_failed_and_unrun_rows_and_preserves_parent_exit(self):
+        root = self.directory
+        manifest = {"source": {"synthetic": True}, "expected": {"one": {}, "two": {}},
+                    "registryDelta": {"removed": [], "changed": []}, "unmappedPaths": []}
+        checks.write_json(root / "run.json", manifest)
+        checks.execute_step(root, "one", [sys.executable, "-c", "raise SystemExit(7)"], root)
+        report = checks.finish_run(root, manifest, parent_exit=7, current_source={"synthetic": True})
+        self.assertIn("one", report["failedChecks"])
+        self.assertIn("two", report["notRunChecks"])
+        self.assertEqual(report["parentExitCode"], 7)
+        self.assertFalse(report["complete"])
+        self.assertTrue((root / "report.json").is_file())
+        self.assertTrue((root / "report.md").is_file())
+
+    def test_unusable_receipt_fails_collector_and_does_not_pass_execution(self):
+        root = self.directory
+        manifest = {"source": {}, "expected": {"one": {}}, "registryDelta": {"removed": [], "changed": []}, "unmappedPaths": []}
+        receipt = checks.execute_step(root, "one", [sys.executable, "-c", "pass"], root)
+        (root / receipt["log"]).write_text("changed")
+        report = checks.finish_run(root, manifest, parent_exit=0, current_source={})
+        self.assertEqual(report["checks"]["one"]["status"], "NOT_RUN")
+        self.assertEqual(report["checks"]["one.collector"]["status"], "FAILED")
+
+    def test_source_change_prevents_a_previous_pass_from_becoming_candidate_pass(self):
+        root = self.directory
+        manifest = {"source": {"sha": "old"}, "expected": {"one": {}}, "registryDelta": {"removed": [], "changed": []}, "unmappedPaths": []}
+        checks.execute_step(root, "one", [sys.executable, "-c", "pass"], root)
+        report = checks.finish_run(root, manifest, parent_exit=0, current_source={"sha": "changed"})
+        self.assertEqual(report["checks"]["one"]["status"], "NOT_RUN")
+        self.assertEqual(report["checks"]["source.integrity"]["status"], "FAILED")
+
+
+class FrameworkEvidence(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-evidence-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+
+    def flutter(self, *, complete=True, finish=True, duplicate=False, failure=False):
+        events = [
+            {"type": "start"},
+            {"type": "suite", "suite": {"id": 0, "path": "/checkout/app/test/example_test.dart"}},
+            {"type": "testStart", "test": {"id": 1, "name": "same name", "suiteID": 0}},
+        ]
+        if failure:
+            events.append({"type": "error", "testID": 1, "error": "Expected: 2, Actual: 1", "stackTrace": "source.dart:12"})
+        if finish:
+            events.append({"type": "testDone", "testID": 1, "result": "failure" if failure else "success", "skipped": False, "hidden": False})
+        if duplicate:
+            events.append(events[-1])
+        if complete:
+            events.append({"type": "done", "success": not failure})
+        path = self.directory / "events.jsonl"
+        path.write_text("\n".join(json.dumps(row) for row in events) + "\n")
+        return checks.parse_flutter(path)
+
+    def test_flutter_requires_done_and_every_test_done(self):
+        self.assertTrue(self.flutter()["complete"])
+        self.assertFalse(self.flutter(complete=False)["complete"])
+        self.assertFalse(self.flutter(finish=False)["complete"])
+        with self.assertRaises(ValueError):
+            self.flutter(duplicate=True)
+
+    def test_flutter_keeps_full_identity_and_failure_cause(self):
+        outcome = self.flutter(failure=True)["outcomes"][0]
+        self.assertEqual(outcome["id"], "test/example_test.dart: same name")
+        self.assertEqual(outcome["status"], "FAILED")
+        self.assertIn("Expected: 2, Actual: 1", outcome["cause"])
+
+    def test_same_name_and_count_with_changed_cause_fails_comparison(self):
+        before = [{"id": "same", "status": "FAILED", "cause": "expected 1"}]
+        after = [{"id": "same", "status": "FAILED", "cause": "expected 2"}]
+        self.assertEqual(checks.compare_outcomes(before, after)["status"], "FAILED")
+        self.assertEqual(checks.compare_outcomes(before, before)["status"], "PASSED")
+
+    def test_removed_duplicate_or_new_skip_cannot_look_like_improvement(self):
+        row = {"id": "same", "status": "PASSED", "cause": ""}
+        self.assertEqual(checks.compare_outcomes([row, row], [row])["status"], "FAILED")
+        self.assertEqual(checks.compare_outcomes([row], [{**row, "status": "SKIPPED"}])["status"], "FAILED")
+
+    def test_junit_retains_variant_and_assertion_even_without_native_validator(self):
+        path = self.directory / "TEST-example.xml"
+        path.write_text('<testsuite tests="2" failures="1" errors="0" skipped="0"><testcase classname="Example" name="one"/><testcase classname="Example" name="two"><failure message="different value">expected 7</failure></testcase></testsuite>')
+        result = checks.parse_junit([path], "e2e")
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["outcomes"][1]["id"], "e2e:Example/two")
+        self.assertEqual(result["outcomes"][1]["status"], "FAILED")
+        self.assertIn("expected 7", result["outcomes"][1]["cause"])
+
+    def test_junit_count_mismatch_and_zero_tests_are_not_complete(self):
+        path = self.directory / "TEST-example.xml"
+        for text in ('<testsuite tests="3" failures="0" errors="0" skipped="0"><testcase classname="Example" name="one"/></testsuite>',
+                     '<testsuite tests="0" failures="0" errors="0" skipped="0"/>'):
+            path.write_text(text)
+            self.assertFalse(checks.parse_junit([path], "debug")["complete"])
+
+    def test_rust_needs_individual_tests_and_terminal_summary(self):
+        raw = 'Running unittests src/lib.rs (target/debug/deps/example)\ntest owner::required ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n'
+        self.assertTrue(checks.parse_rust(raw)["complete"])
+        self.assertFalse(checks.parse_rust(raw.split('test result:')[0])["complete"])
+        self.assertFalse(checks.parse_rust('test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0s')["complete"])
+
+    def test_xcresult_failed_case_survives_missing_success_validator(self):
+        summary = {"passedTests": 1, "failedTests": 1, "skippedTests": 0, "totalTestCount": 2,
+                   "testFailures": [{"testIdentifierString": "Example/two()", "failureText": "expected success"}]}
+        tree = {"testNodes": [{"nodeType": "Test Case", "nodeIdentifier": "Example/one()", "result": "Passed"},
+                              {"nodeType": "Test Case", "nodeIdentifier": "Example/two()", "result": "Failed"}]}
+        result = checks.parse_xcresult(summary, tree)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["outcomes"][1]["status"], "FAILED")
+        self.assertIn("expected success", result["outcomes"][1]["cause"])
+
+    def test_xcresult_count_and_duplicate_id_mismatch_are_rejected(self):
+        summary = {"passedTests": 2, "failedTests": 0, "skippedTests": 0, "totalTestCount": 2}
+        case = {"nodeType": "Test Case", "nodeIdentifier": "Example/one()", "result": "Passed"}
+        self.assertFalse(checks.parse_xcresult(summary, {"testNodes": [case]})["complete"])
+        with self.assertRaises(ValueError):
+            checks.parse_xcresult(summary, {"testNodes": [case, case]})
+
+    def test_baseline_source_or_variant_mismatch_is_not_run(self):
+        item = {"requestedSha": "base", "scope": "full", "format": "junit", "variant": "debug",
+                "result": {"complete": True, "outcomes": [{"id": "debug:Example/one", "status": "PASSED"}]}}
+        result = item["result"]
+        self.assertEqual(checks.compare_inventory(item, result, "different", "junit", "debug")["status"], "NOT_RUN")
+        self.assertEqual(checks.compare_inventory(item, result, "base", "junit", "e2e")["status"], "NOT_RUN")
+
+    def test_selected_ios_result_cannot_supply_full_baseline(self):
+        item = {"requestedSha": "base", "scope": "selected", "format": "xcresult", "variant": "RunnerTests",
+                "result": {"complete": True, "outcomes": [{"id": "Example/one()", "status": "PASSED"}]}}
+        self.assertEqual(checks.compare_inventory(item, item["result"], "base", "xcresult", "RunnerTests")["status"], "NOT_RUN")
+
+    def test_baseline_equality_is_independent_of_candidate_execution_failure(self):
+        rows = [{"id": "same", "status": "FAILED", "cause": "Expected 1"}]
+        item = {"requestedSha": "base", "scope": "full", "format": "flutter", "variant": "host",
+                "result": {"complete": True, "outcomes": rows}}
+        comparison = checks.compare_inventory(item, item["result"], "base", "flutter", "host")
+        self.assertEqual(comparison["status"], "PASSED")
+        report = checks.build_report({"execution": {}, "comparison": {}}, {
+            "execution": {"status": "FAILED", "exitCode": 1}, "comparison": comparison})
+        self.assertEqual(report["failedChecks"], ["execution"])
+
+
+class ReviewRegressions(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-review-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+
+    def repo(self, name, registry, files):
+        root = self.directory / name
+        (root / "scripts").mkdir(parents=True)
+        (root / "scripts/required-checks.json").write_text(json.dumps(registry))
+        (root / ".gitignore").write_text("app/build/\n")
+        for name, content in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            if name.endswith("gradlew"):
+                path.chmod(0o755)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "fixture"], cwd=root, check=True)
+        return root
+
+    def test_rename_selects_original_and_new_contracts(self):
+        registry = {"schema": 1, "contracts": {"wire": ["fixtures/*"], "tooling": ["scripts/*"]}, "checks": [
+            {"id": "host.one", "lane": "host", "argv": ["true"], "contracts": ["tooling"]},
+            {"id": "android.jvm.debug", "lane": "android", "argv": ["true"], "contracts": ["wire"]}]}
+        for committed in (False, True):
+            with self.subTest(committed=committed):
+                root = self.repo("rename-" + str(committed), registry, {"fixtures/example.txt": "same"})
+                subprocess.run(["git", "config", "diff.renames", "true"], cwd=root, check=True)
+                base = checks.git(root, "rev-parse", "HEAD").decode().strip()
+                subprocess.run(["git", "mv", "fixtures/example.txt", "scripts/example.txt"], cwd=root, check=True)
+                if committed:
+                    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                    "commit", "-qm", "rename"], cwd=root, check=True)
+                manifest = checks.initialize(root, self.directory / ("run-" + str(committed)), base, "host")
+                self.assertIn("fixtures/example.txt", manifest["changedPaths"])
+                self.assertIn("scripts/example.txt", manifest["changedPaths"])
+                self.assertTrue(manifest["expected"]["android.jvm.debug"]["required"])
+
+    def test_fresh_xml_from_unexecuted_gradle_task_is_not_coverage(self):
+        for state in ("FROM-CACHE", "UP-TO-DATE", "SKIPPED", "NO-SOURCE", "missing", "EXECUTED", "FAILED"):
+            with self.subTest(state=state):
+                task = "testE2eUnitTest"
+                command = ["./gradlew", ":app:" + task]
+                registry = {"schema": 1, "contracts": {}, "checks": [{
+                    "id": "android.jvm.e2e", "lane": "android-e2e", "cwd": "app/android",
+                    "argv": command, "format": "junit"}]}
+                line = "> Task :app:" + task + ("" if state == "EXECUTED" else " " + state) if state != "missing" else "BUILD SUCCESSFUL"
+                xml = ('<testsuite tests="1" failures="1" errors="0" skipped="0"><testcase classname="Example" name="one"><failure message="expected 7"/></testcase></testsuite>'
+                       if state == "FAILED" else '<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase classname="Example" name="one"/></testsuite>')
+                stand_in = ("#!" + sys.executable + "\nfrom pathlib import Path\n" +
+                    "p=Path('../build/app/test-results/testE2eUnitTest/TEST-example.xml')\n" +
+                    "p.parent.mkdir(parents=True,exist_ok=True)\n" +
+                    "p.write_text(" + repr(xml) + ")\n" +
+                    "print(" + repr(line) + ")\n" + ("raise SystemExit(7)\n" if state == "FAILED" else ""))
+                root = self.repo("gradle-" + state, registry, {"app/android/gradlew": stand_in})
+                directory = self.directory / ("receipt-" + state)
+                manifest = checks.initialize(root, directory, "HEAD", "android-e2e")
+                receipt = checks.run_registered(root, directory, "android.jvm.e2e", command, root / "app/android")
+                self.assertEqual(receipt["exitCode"], 7 if state == "FAILED" else 0, "keep the actual command exit")
+                report = checks.finish_run(directory, manifest, receipt["exitCode"], checks.source_identity(root))
+                self.assertEqual(report["checks"]["android.jvm.e2e"]["status"], "FAILED" if state == "FAILED" else "PASSED")
+                actual_execution = state in ("EXECUTED", "FAILED")
+                self.assertEqual(report["checks"]["android.jvm.e2e.coverage"]["status"],
+                                 ("FAILED" if state == "FAILED" else "PASSED") if actual_execution else "NOT_RUN")
+                self.assertEqual(report["checks"]["android.jvm.e2e.collector"]["status"], "PASSED" if actual_execution else "FAILED")
+
+    def test_actual_status_labels_pass_through_finish(self):
+        root = Path(__file__).resolve().parents[1]
+        specification = next(row for row in checks.load_registry(root)["checks"]
+                             if row["id"] == "host.test-check-native-status-table")
+        check_id = specification["id"]
+        checks.execute_step(self.directory, check_id,
+                            [sys.executable, "scripts/test-check-native-status-table.py"], root)
+        manifest = {"source": {}, "expected": {check_id: specification},
+                    "registryDelta": {}, "unmappedPaths": []}
+        report = checks.finish_run(self.directory, manifest, 0, {})
+        self.assertEqual(report["checks"][check_id + ".collector"]["status"], "PASSED")
+        self.assertEqual(report["checks"][check_id + ".coverage"]["status"], "PASSED")
+
+    def test_second_rust_binary_without_any_outcome_is_incomplete(self):
+        first = ('Running unittests src/lib.rs (target/debug/deps/first)\nrunning 1 test\n'
+                 'test owner::required ... ok\n'
+                 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n')
+        for second in ('Running tests/second.rs (target/debug/deps/second)\nrunning 3 tests\n',
+                       'Running tests/second.rs (target/debug/deps/second)\n',
+                       'Running tests/second.rs (target/debug/deps/second)\nrunning 0 tests\n'):
+            with self.subTest(second=second):
+                result = checks.parse_rust(first + second)
+                self.assertFalse(result["complete"])
+                baseline = {"requestedSha": "base", "scope": "full", "format": "rust", "variant": "host", "result": result}
+                self.assertEqual(checks.compare_inventory(baseline, checks.parse_rust(first), "base", "rust", "host")["status"], "NOT_RUN")
+
+    @staticmethod
+    def rustdoc_groups():
+        first = ('running 1 test\n'
+                 'test crates/example/src/lib.rs - Example (line 10) - compile ... ok\n'
+                 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n')
+        second = ('running 1 test\n'
+                  'test crates/example/src/lib.rs - Example (line 20) - compile fail ... ok\n'
+                  'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n')
+        footer = 'all doctests ran in 0.53s; merged doctests compilation took 0.15s\n'
+        return 'Doc-tests example\n', first, second, footer
+
+    def test_rustdoc_split_compile_groups_each_require_their_own_summary(self):
+        # Observed with the pinned toolchain: one Doc-tests header, separate
+        # compile and compile-fail groups, then the rustdoc completion footer.
+        header, first, second, footer = self.rustdoc_groups()
+        result = checks.parse_rust(header + first + second + footer)
+        self.assertTrue(result["complete"], result["gaps"])
+        self.assertEqual(len(result["outcomes"]), 2)
+        self.assertFalse(checks.parse_rust(header + first + 'running 6 tests\n')["complete"])
+        self.assertFalse(checks.parse_rust(header + first + second.split('test result:')[0])["complete"])
+        # Ordinary test binaries still need their own Running header.
+        ordinary = 'Running unittests src/lib.rs (target/debug/deps/example)\n' + first
+        self.assertFalse(checks.parse_rust(ordinary + second + footer)["complete"])
+
+    def assert_unusable_rustdoc(self, raw, label):
+        parsed = checks.parse_rust(raw)
+        self.assertFalse(parsed["complete"], parsed)
+        baseline = {"requestedSha": "base", "scope": "full", "format": "rust", "variant": "host", "result": parsed}
+        self.assertEqual(checks.compare_inventory(baseline, parsed, "base", "rust", "host")["status"], "NOT_RUN")
+        directory = self.directory / label
+        checks.execute_step(directory, "host.docs", [sys.executable, "-c", "print(" + repr(raw) + ")"], self.directory)
+        manifest = {"source": {}, "expected": {"host.docs": {"format": "rust"}},
+                    "registryDelta": {}, "unmappedPaths": []}
+        report = checks.finish_run(directory, manifest, 0, {})
+        self.assertEqual(report["checks"]["host.docs"]["status"], "PASSED")
+        self.assertEqual(report["checks"]["host.docs.collector"]["status"], "FAILED")
+        self.assertEqual(report["checks"]["host.docs.coverage"]["status"], "NOT_RUN")
+
+    def test_rustdoc_rejects_repeated_group_before_and_after_footer(self):
+        header, first, second, footer = self.rustdoc_groups()
+        variants = (header + first + second + second + footer,
+                    header + first + second + footer + second,
+                    header + first + first + second + footer)
+        for index, raw in enumerate(variants):
+            with self.subTest(index=index):
+                self.assert_unusable_rustdoc(raw, "duplicate-" + str(index))
+
+    def test_rustdoc_rejects_headerless_ordinary_group_before_and_after_footer(self):
+        header, first, second, footer = self.rustdoc_groups()
+        ordinary = ('running 1 test\ntest ordinary::not_a_doctest ... ok\n'
+                    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n')
+        for index, raw in enumerate((header + first + second + ordinary + footer,
+                                     header + first + second + footer + ordinary)):
+            with self.subTest(index=index):
+                self.assert_unusable_rustdoc(raw, "ordinary-" + str(index))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
