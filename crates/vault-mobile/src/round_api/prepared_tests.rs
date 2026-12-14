@@ -518,3 +518,62 @@ fn commit_rechecks_selected_generation_and_accepted_delivery_before_rotation() {
     assert!(!redisplay(&response).unwrap().metadata().is_empty());
     assert_eq!(abort_prepared(&candidate.candidate), Ok(true));
 }
+
+#[test]
+fn review_regression_original_scan_cancel_cannot_miss_an_overlapping_commit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (scan, candidate, _, _) = stage(abi_next_request_replacement);
+    arm_pause(&INTAKE_CLEANUP_SELECTION_PAUSE);
+    let cancel_scan = RoundScanHandle(scan.scan.0.clone());
+    let canceller = std::thread::spawn(move || cancel_intake(&cancel_scan));
+    wait_for_pause(&INTAKE_CLEANUP_SELECTION_PAUSE);
+    let committed = commit_prepared(&candidate.candidate, candidate.binding.as_bytes());
+    release_pause(&INTAKE_CLEANUP_SELECTION_PAUSE);
+    let cancelled = canceller.join().unwrap();
+    let live_commit = matches!(
+        prepared_state(&candidate.candidate),
+        Ok(RoundPreparedState::Committed(_))
+    );
+    // Either cancellation wins before commit, or it retires the exact committed
+    // handoff. It must never report absence while that same receipt stays live.
+    assert!(
+        !(cancelled == Err(VaultNativeStatus::InvalidHandle) && live_commit),
+        "original-scan cancel missed its own live committed handoff"
+    );
+    assert!(cancelled.is_ok() || cancelled == Err(VaultNativeStatus::Pending));
+    if committed.is_ok() {
+        assert!(!live_commit);
+    }
+}
+
+fn assert_early_preparation_error_keeps_payload_counted(fault: u8, expected: VaultNativeStatus) {
+    let _guard = crate::lock_process_owner_for_test();
+    WORKER_DRAIN_VIOLATIONS.with(|violations| violations.set(0));
+    let (scan, fragments, response, terminal) = abi_next_request_successor();
+    for fragment in fragments {
+        scan_frame(&scan.scan, &fragment).unwrap();
+    }
+    let hidden = camera_stopped(&scan.scan).unwrap().hidden;
+    DEFERRED_PREPARATION_FAULT.with(|value| value.set(fault));
+    assert!(matches!(prepare_hidden(&hidden), Err(status) if status == expected));
+    let violations = WORKER_DRAIN_VIOLATIONS.with(|value| value.get());
+    // Guard construction can fail before installing a rollback guard. Join the
+    // exact scan normally; do not reset the owner to make the assertion pass.
+    let _ = cancel_intake(&scan.scan);
+    assert!(!redisplay(&response).unwrap().metadata().is_empty());
+    terminal_cancel(&terminal).unwrap();
+    assert_eq!(
+        violations, 0,
+        "worker claim released while its actual request/prior payload was still owned"
+    );
+}
+
+#[test]
+fn review_regression_guard_construction_error_drops_payload_before_worker_claim() {
+    assert_early_preparation_error_keeps_payload_counted(1, VaultNativeStatus::ViewingStale);
+}
+
+#[test]
+fn review_regression_candidate_handle_error_drops_payload_before_worker_claim() {
+    assert_early_preparation_error_keeps_payload_counted(2, VaultNativeStatus::Unavailable);
+}

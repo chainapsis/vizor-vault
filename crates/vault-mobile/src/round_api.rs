@@ -100,6 +100,27 @@ static PUBLICATION_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, st
     OnceLock::new();
 
 #[cfg(test)]
+static INTAKE_CLEANUP_SELECTION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    static DEFERRED_PREPARATION_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn take_deferred_preparation_fault(expected: u8) -> bool {
+    DEFERRED_PREPARATION_FAULT.with(|fault| {
+        if fault.get() == expected {
+            fault.set(0);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+#[cfg(test)]
 static FINISH_AUTHORIZATION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
 

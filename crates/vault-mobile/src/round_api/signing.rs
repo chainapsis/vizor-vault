@@ -697,18 +697,67 @@ impl DeferredGuard {
     }
 }
 
+// Test instrumentation owns the real request and prior prefix, rather than a
+// free-standing marker whose destructor can run before the payload it measures.
+#[cfg(test)]
+struct DeferredWorkProbe {
+    work: Option<PreparationWork>,
+    probe: Option<WorkerPayloadProbe>,
+}
+
+#[cfg(test)]
+impl DeferredWorkProbe {
+    fn new(work: PreparationWork) -> Self {
+        Self {
+            work: Some(work),
+            probe: Some(WorkerPayloadProbe::new()),
+        }
+    }
+
+    fn into_work(mut self) -> PreparationWork {
+        self.work.take().expect("instrumented preparation work")
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Deref for DeferredWorkProbe {
+    type Target = PreparationWork;
+    fn deref(&self) -> &PreparationWork {
+        self.work.as_ref().expect("instrumented preparation work")
+    }
+}
+
+#[cfg(test)]
+impl Drop for DeferredWorkProbe {
+    fn drop(&mut self) {
+        drop(self.work.take());
+        drop(self.probe.take());
+    }
+}
+
 pub(super) fn complete_deferred_preparation(
     work: PreparationWork,
     classification: RoundRequestClassification,
     staged: bool,
     claim: RoundWorkerClaim,
 ) -> Result<RoundPreparedBegin, VaultNativeStatus> {
+    #[cfg(test)]
+    let work = DeferredWorkProbe::new(work);
+    let guard_handle = work.handle.clone();
+    #[cfg(test)]
+    let guard_handle = if take_deferred_preparation_fault(1) {
+        VaultNativeToken {
+            bytes: [0; HANDLE_BYTES],
+        }
+    } else {
+        guard_handle
+    };
     let guard = if staged {
         DeferredGuard::Staged(Box::new(ExactStageGuard::new(
             work.intake_scan
                 .clone()
                 .ok_or(VaultNativeStatus::Internal)?,
-            work.handle.clone(),
+            guard_handle,
             claim,
         )?))
     } else {
@@ -718,7 +767,13 @@ pub(super) fn complete_deferred_preparation(
         ))
     };
     let payload_probe = WorkerPayloadProbe::new();
+    #[cfg(test)]
+    if take_deferred_preparation_fault(2) {
+        return Err(VaultNativeStatus::Unavailable);
+    }
     let candidate_token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+    #[cfg(test)]
+    let work = work.into_work();
     let PreparationWork {
         request,
         policy,

@@ -1172,6 +1172,8 @@ pub fn cancel_intake(scan: &RoundScanHandle) -> Result<(), VaultNativeStatus> {
             Err(VaultNativeStatus::Pending)
         };
     }
+    #[cfg(test)]
+    pause_cleanup_once_for_test(&INTAKE_CLEANUP_SELECTION_PAUSE);
     let staged_cleanup = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
