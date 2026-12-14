@@ -351,6 +351,7 @@ open class MainActivity : FlutterActivity() {
     }
     // This is a native worker resource, not selected-session authority.
     private var sessionLockTask: SessionSelection.Lease? = null
+    private var lifecycleFenceAfterTaskPending = false
     // Scheduling only: retain one foreground request behind the current executor.
     private var lifecycleLockForegroundRetryPending = false
     // Exact executor reply fan-out only; Rust still owns admission and success.
@@ -396,9 +397,22 @@ open class MainActivity : FlutterActivity() {
 
     private fun shutdownLifecycleLockOwner() {
         lifecycleLockForegroundRetryPending = false
+        lifecycleFenceAfterTaskPending = false
         sessionLockTask?.let(sessionSelection::abandon)
         sessionLockTask = null
         probeExecutor.shutdownNow()
+    }
+
+    private fun settleSessionLockTask(lease: SessionSelection.Lease): Boolean {
+        if (sessionLockTask?.id != lease.id) return false
+        sessionLockTask = null
+        if (lifecycleFenceAfterTaskPending) {
+            lifecycleFenceAfterTaskPending = false
+            accountHandler.post {
+                if (!probeExecutor.isShutdown && sessionSelection.isDraining()) lockWalletForLifecycle()
+            }
+        }
+        return true
     }
 
     /** One scheduled executor drives exact Rust steps. Deadline and completion
@@ -440,7 +454,14 @@ open class MainActivity : FlutterActivity() {
         qrPresentation.revokeAll()
         // Native completion may precede its main-thread terminal callback.
         // Join that still-owned task instead of claiming a second Lock in the gap.
-        if (sessionSelection.requiresExplicitLockRetry() || sessionLockTask != null) return
+        if (sessionSelection.requiresExplicitLockRetry()) return
+        sessionLockTask?.let { task ->
+            // A completed Rust receipt can still be joining native cleanup.
+            // Preserve a distinct new fence until that exact task settles.
+            if (sessionLockReply?.let { it.first == task.id && it.second.status == 0 } == true &&
+                sessionSelection.isDraining()) lifecycleFenceAfterTaskPending = true
+            return
+        }
         val lease = try { sessionSelection.begin() } catch (_: Exception) {
             runOnUiThread(::showWalletLockFailureGuidance); return
         } ?: return
@@ -449,8 +470,7 @@ open class MainActivity : FlutterActivity() {
         runOnUiThread { privateWorkEffects.applyRetirements(); publishSessionRetirement() }
         driveSessionLock(lease) { result ->
             runOnUiThread {
-                if (sessionLockTask?.id != lease.id) return@runOnUiThread
-                sessionLockTask = null
+                if (!settleSessionLockTask(lease)) return@runOnUiThread
                 if (result.status == 0) {
                     if (sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                 } else if (result.status != 15) {
@@ -512,7 +532,7 @@ open class MainActivity : FlutterActivity() {
             replied = true
             deadline?.let(accountHandler::removeCallbacks)
             val replaced = sessionLockTask != null && sessionLockTask?.id != lease.id
-            if (sessionLockTask?.id == lease.id) sessionLockTask = null
+            settleSessionLockTask(lease)
             if (replaced || closed.status == 15 ||
                 closed.status == 0 && !sessionSelection.current(lease)) {
                 result.error("vault_inactive", "Wallet lock was interrupted.", null); return
@@ -534,7 +554,7 @@ open class MainActivity : FlutterActivity() {
                 expire?.invoke()
                 if (!replied) {
                     replied = true
-                    if (sessionLockTask?.id == lease.id) sessionLockTask = null
+                    settleSessionLockTask(lease)
                     sessionSelection.failed(lease)
                     showWalletLockFailureGuidance()
                     result.error(if (cleanup == true && !custodyFault) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)

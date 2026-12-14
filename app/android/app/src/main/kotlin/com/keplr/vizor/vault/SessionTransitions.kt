@@ -63,7 +63,7 @@ internal class SessionSelection(
     data class Lease(val id: Long)
     // Process-lived request policy survives Activity recreation. This never
     // grants admission or attests a drain; those remain Rust facts.
-    private data class LockRequest(val generation: Long, val explicitRetry: Boolean)
+    private data class LockRequest(val generation: Long, val explicitRetry: Boolean, val lease: Lease? = null)
     private val lockRequest = AtomicReference(LockRequest(0, false))
     fun requiresExplicitLockRetry(): Boolean {
         val request = lockRequest.get()
@@ -84,14 +84,20 @@ internal class SessionSelection(
         return {
             synchronized(this) {
                 val wasPending = isDraining()
+                // A newer admitted request may have finished before this worker
+                // ran. Reconcile its exact receipt while it is still current:
+                // installing a fresh fence invalidates that native receipt.
+                val latest = lockRequest.get()
+                val completed = if (!wasPending && latest !== request &&
+                    latest.lease?.let(::current) == true) latest else request
                 command(SessionCommand.LOCK_FENCE)
-                if (!wasPending) lockRequest.compareAndSet(request, request.copy(explicitRetry = false))
+                if (!wasPending) lockRequest.compareAndSet(completed, completed.copy(explicitRetry = false))
             }
         }
     }
     fun beginExplicit(joining: Lease? = null): Lease? {
         val lease = joining ?: begin() ?: return null
-        lockRequest.updateAndGet { LockRequest(it.generation + 1, true) }
+        lockRequest.updateAndGet { LockRequest(it.generation + 1, true, lease) }
         return lease
     }
     fun begin(): Lease? {

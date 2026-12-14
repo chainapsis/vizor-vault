@@ -56,7 +56,13 @@ internal class AndroidAutoLockOwner(
         return activities.isEmpty().also {
             if (it) {
                 lockImmediately()
-                if (delivery == null) scheduler.worker(withoutHost)
+                if (delivery == null) scheduler.main {
+                    // onDestroy releases the outgoing Activity lease before this
+                    // main-loop handoff can offer it to the process worker.
+                    synchronized(this) {
+                        if (activities.isEmpty()) scheduler.worker(withoutHost)
+                    }
+                }
             }
         }
     }
