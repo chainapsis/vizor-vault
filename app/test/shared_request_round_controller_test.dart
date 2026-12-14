@@ -16,6 +16,7 @@ import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'support/independent_adapter_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
 
@@ -328,13 +329,17 @@ void main() {
           primaryCount,
           (slot, count) => slot + count,
         );
-        late final RecordingSharedSpendService service;
-        service = RecordingSharedSpendService(
+        // A synthetic 32-frame projection fits PQ. Payment is capped at 12,800 bytes.
+        final service = RecordingSharedSpendService(
           canonicalRound: true,
-          roundReviewBuilder: (id) {
-            final review = service.defaultRoundReview(id);
+          roundReviewBuilder: (_) {
+            final review = independentReviewCapture(
+              'pq-review.json',
+              family: 'send',
+            );
             review['projected_response_geometry'] = {
               ...review['projected_response_geometry'] as Map<String, dynamic>,
+              'canonical_bytes': primaryCount * 600,
               'fragment_count': primaryCount,
             };
             return review;
@@ -668,7 +673,8 @@ void main() {
 
   test('in-flow concealment retains the logical id for next scan', () async {
     final service = RecordingSharedSpendService(canonicalRound: true)
-      ..installChannel();
+      ..installChannel()
+      ..transformReply = _retainResponseOnScanCancel;
     final controller = SharedRequestController(
       service,
       waitForHiddenFrame: () async {},
@@ -882,7 +888,10 @@ void main() {
 
     expect(find.text('Show to Vizor Wallet'), findsOneWidget);
     expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-    await tester.tap(vaultControl(VaultSemanticIds.actionScanNextRequest));
+    expect(vaultControl(VaultSemanticIds.actionScanNextRequest), findsNothing);
+    expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+    // Exercise retained-owner replay independently of the terminal Done action.
+    await controller.hideResponse(completedNormally: true);
     await tester.pump();
     expect(controller.phase, RequestPhase.idle);
 
@@ -893,7 +902,7 @@ void main() {
     expect(find.text('Request 2 of 3'), findsNothing);
     expect(
       find.byKey(const ValueKey('shared-scan-context-slot')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       tester
@@ -1008,7 +1017,8 @@ void main() {
     'closing a failed successor keeps its retained owner until terminal exit',
     () async {
       final service = RecordingSharedSpendService(canonicalRound: true)
-        ..installChannel();
+        ..installChannel()
+        ..transformReply = _retainResponseOnScanCancel;
       final controller = SharedRequestController(
         service,
         waitForHiddenFrame: () async {},
@@ -1341,6 +1351,9 @@ Future<void> _pumpWidgetFrames(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 16));
   }
 }
+
+Object? _retainResponseOnScanCancel(String method, Object? reply) =>
+    method == 'cancelSigningScan' ? {...reply as Map, 'retained': true} : reply;
 
 Future<void> _startRetainedSuccessor(
   SharedRequestController controller,
