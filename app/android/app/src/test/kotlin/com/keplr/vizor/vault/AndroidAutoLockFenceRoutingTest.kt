@@ -17,6 +17,54 @@ import org.robolectric.util.ReflectionHelpers
     WorkFlutterEngine::class, WorkDartExecutor::class, WorkActivity::class,
     WorkNativeBridge::class, WorkLogObserver::class])
 class AndroidAutoLockFenceRoutingTest {
+    @Test fun aForegroundRetryJoinsTheTaskWhoseNativeReceiptIsAwaitingMainDelivery() {
+        WorkNativeBridge.__staticInitializer__()
+        val activity = testMainActivityController().get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val completed = java.util.concurrent.CountDownLatch(1)
+        val finishAfterPendingRead = java.util.concurrent.atomic.AtomicBoolean(false)
+        val claims = java.util.concurrent.atomic.AtomicInteger()
+        val driver = TestSessionDriver()
+        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+            if (command == SessionCommand.LOCK_STEP) {
+                entered.countDown()
+                check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                driver.call(command, now, ticket).also { completed.countDown() }
+            } else {
+                driver.call(command, now, ticket).also { response ->
+                    if (command == SessionCommand.LOCK_CLAIM && response.status == 0) claims.incrementAndGet()
+                    if (command == SessionCommand.STATE && finishAfterPendingRead.compareAndSet(true, false)) {
+                        check(response.lockPending)
+                        release.countDown()
+                        check(completed.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                    }
+                }
+            }
+        }, { 0L }, {}, { true })
+        try {
+            MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle")
+                .apply { isAccessible = true }.invoke(activity)
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            val original = ReflectionHelpers.getField<SessionSelection.Lease>(activity, "sessionLockTask")
+            finishAfterPendingRead.set(true)
+            MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground")
+                .apply { isAccessible = true }.invoke(activity)
+            assertEquals("The pending observation raced a completed native step into a second claim", 1, claims.get())
+            assertEquals(original, ReflectionHelpers.getField<SessionSelection.Lease>(activity, "sessionLockTask"))
+            awaitActivityLockWorker(activity)
+            assertEquals(1, claims.get())
+            assertFalse(activity.sessionSelection.isDraining())
+        } finally {
+            release.countDown()
+            awaitActivityLockWorker(activity)
+            MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+                .apply { isAccessible = true }.invoke(activity)
+        }
+    }
+
     @Test fun theFirstLifecycleRustStepRunsOffTheMainThread() {
         WorkNativeBridge.__staticInitializer__()
         val activity = testMainActivityController().get()
