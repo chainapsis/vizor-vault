@@ -513,6 +513,8 @@ internal class AndroidSigningRoundAdapter(
                 requireToken(candidate)
                 // Keep the exact capability even if later descriptor validation fails.
                 stage.candidate = candidate
+                if (outcome == 1 && stage.stagedFinalCandidate ||
+                    outcome == 3 && !stage.stagedFinalCandidate) fail(VaultFailureCode.NATIVE)
                 requireToken(retire); requireToken(terminal); requireToken(binding)
                 if (bytes !in 1..ResponseLimits.maximumReviewBytes || pair.any { it != 0.toByte() }) {
                     fail(VaultFailureCode.NATIVE)
