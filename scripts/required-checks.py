@@ -263,7 +263,8 @@ def initialize(root, directory, base, lane):
         previous = by_id.get(row["id"], {})
         by_id[row["id"]] = {**row,
             "contracts": sorted(set(previous.get("contracts", [])) | set(row.get("contracts", []))),
-            "anchorSuffixes": sorted(set(previous.get("anchorSuffixes", [])) | set(row.get("anchorSuffixes", [])))}
+            "anchorSuffixes": sorted(set(previous.get("anchorSuffixes", [])) | set(row.get("anchorSuffixes", []))),
+            "anchorPrefixes": sorted(set(previous.get("anchorPrefixes", [])) | set(row.get("anchorPrefixes", [])))}
     expected = {}
     for check_id, row in by_id.items():
         required = lane == "all" or row["lane"] == lane or bool(set(row.get("contracts", [])) & set(selected))
@@ -566,12 +567,109 @@ def collect_step(directory, check_id, specification, receipt):
     if kind == "unittest":
         totals = re.findall(r"Ran (\d+) tests? in ", raw)
         complete = bool(totals and int(totals[-1]) > 0 and re.search(r"^(OK|FAILED)\b", raw, re.MULTILINE))
-        return {"outcomes": [], "complete": complete, "gaps": [] if complete else ["missing_unittest_summary"],
-                "testCount": int(totals[-1]) if totals else 0, "evidenceLevel": "unfiltered_unittest_summary"}
+        outcomes = []
+        for name, container, result in re.findall(r"^(test\w+) \(([^)]+)\) \.\.\. (ok|FAIL|ERROR|skipped[^\n]*)$", raw, re.MULTILINE):
+            container = container.removeprefix("__main__.").removesuffix("." + name)
+            outcomes.append({"id": container + "/" + name,
+                             "status": "PASSED" if result == "ok" else "SKIPPED" if result.startswith("skipped") else "FAILED",
+                             "cause": raw.partition("======================================================================")[2] if result in ("FAIL", "ERROR") else ""})
+        return {"outcomes": outcomes, "complete": complete, "gaps": [] if complete else ["missing_unittest_summary"],
+                "testCount": int(totals[-1]) if totals else 0,
+                "evidenceLevel": "per_method" if outcomes else "unfiltered_unittest_summary"}
     raise ValueError("unknown artifact format: " + kind)
 
 
-def finish_run(directory, manifest, parent_exit, current_source):
+def variant_for(check_id, kind):
+    return ("e2e" if check_id.endswith("e2e") else "debug") if kind == "junit" else "RunnerTests" if kind == "xcresult" else "host"
+
+
+def compare_inventory(baseline, candidate, requested_sha, kind, variant):
+    if baseline.get("requestedSha") != requested_sha:
+        return {"status": "NOT_RUN", "reason": "baseline_source_mismatch"}
+    if baseline.get("format") != kind or baseline.get("variant") != variant:
+        return {"status": "NOT_RUN", "reason": "baseline_variant_mismatch"}
+    if baseline.get("scope") != "full":
+        return {"status": "NOT_RUN", "reason": "baseline_scope_partial"}
+    before = baseline["result"]
+    if not before["complete"] or not candidate["complete"]:
+        return {"status": "NOT_RUN", "reason": "incomplete_evidence"}
+    return compare_outcomes(before["outcomes"], candidate["outcomes"])
+
+
+def collect_external(root, check_id, artifact, provenance, source, requested_source, kind, scope, exit_code, output):
+    """Import explicitly supplied historical evidence without re-running it.
+
+    Source/scope/exit are the caller's receipt attribution. Keep the original
+    receipt and artifact hashes, actual SHA and requested SHA, and independently
+    verify any tree-equivalent alias. This never imports a candidate execution.
+    """
+    specification = next(row for row in load_registry(root)["checks"] if row["id"] == check_id)
+    if specification["format"] != kind:
+        raise ValueError("external artifact format differs from registry")
+    actual = git(root, "rev-parse", source + "^{commit}").decode().strip()
+    requested = git(root, "rev-parse", requested_source + "^{commit}").decode().strip()
+    actual_tree = git(root, "rev-parse", actual + "^{tree}").decode().strip()
+    requested_tree = git(root, "rev-parse", requested + "^{tree}").decode().strip()
+    if actual_tree != requested_tree:
+        raise ValueError("historical source is not tree-equivalent to requested source")
+    paths = [provenance.resolve()]
+    if kind == "flutter":
+        paths.append(artifact.resolve())
+        result = parse_flutter(artifact)
+    elif kind == "rust":
+        paths.append(artifact.resolve())
+        result = parse_rust(artifact.read_text())
+    elif kind == "junit":
+        files = sorted(artifact.glob("TEST-*.xml"))
+        paths.extend(path.resolve() for path in files)
+        result = parse_junit(files, variant_for(check_id, kind))
+    elif kind == "xcresult":
+        values = [json.loads(subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results", part,
+                  "--path", str(artifact), "--compact"])) for part in ("summary", "tests")]
+        result = parse_xcresult(*values)
+        paths.extend(path.resolve() for path in artifact.rglob("*") if path.is_file())
+    else:
+        raise ValueError("external import requires per-test framework evidence")
+    item = {"sourceSha": actual, "sourceTree": actual_tree, "requestedSha": requested,
+            "treeEquivalent": actual != requested, "format": kind, "variant": variant_for(check_id, kind),
+            "scope": scope, "exitCode": exit_code, "attribution": "caller_supplied_original_receipt",
+            "inputs": {str(path): digest(path) for path in paths}, "result": result}
+    bundle = json.loads(output.read_text()) if output.exists() else {"schema": 1, "checks": {}}
+    if bundle.get("schema") != 1 or check_id in bundle["checks"]:
+        raise ValueError("unsupported or duplicate historical evidence")
+    bundle["checks"][check_id] = item
+    write_json(output, bundle)
+    return item
+
+
+def compare_baseline(root, baseline_path, manifest, inventories):
+    bundle = json.loads(baseline_path.read_text())
+    if bundle.get("schema") != 1:
+        raise ValueError("unsupported baseline schema")
+    comparisons = {}
+    for check_id, specification in manifest["expected"].items():
+        kind = specification.get("format")
+        if not specification.get("required", True) or kind not in ("rust", "flutter", "junit", "xcresult"):
+            continue
+        before, after = bundle["checks"].get(check_id), inventories.get(check_id)
+        if not before or not after:
+            comparisons[check_id] = {"status": "NOT_RUN", "reason": "missing_baseline" if not before else "candidate_not_run"}
+            continue
+        for name, expected_hash in before["inputs"].items():
+            if digest(Path(name)) != expected_hash:
+                raise ValueError("historical artifact changed: " + name)
+        actual_tree = git(root, "rev-parse", before["sourceSha"] + "^{tree}").decode().strip()
+        requested_tree = git(root, "rev-parse", manifest["baseSha"] + "^{tree}").decode().strip()
+        if actual_tree != before["sourceTree"] or actual_tree != requested_tree:
+            comparisons[check_id] = {"status": "NOT_RUN", "reason": "baseline_source_mismatch"}
+            continue
+        comparisons[check_id] = compare_inventory(before, after, manifest["baseSha"], kind, variant_for(check_id, kind))
+    statuses = [row["status"] for row in comparisons.values()]
+    status = "FAILED" if "FAILED" in statuses else "NOT_RUN" if not statuses or "NOT_RUN" in statuses else "PASSED"
+    return {"status": status, "comparisons": comparisons, "baselineSha256": digest(baseline_path)}
+
+
+def finish_run(directory, manifest, parent_exit, current_source, baseline=None):
     expected, receipts, inventories = dict(manifest["expected"]), {}, {}
     source_matches = current_source == manifest["source"]
     expected["source.integrity"] = {}
@@ -617,6 +715,11 @@ def finish_run(directory, manifest, parent_exit, current_source):
                 expected[anchor_id] = {"required": specification.get("required", True)}
                 actual = [row for row in rows if row["id"].endswith(suffix)]
                 receipts[anchor_id] = {**check_coverage(actual, [row["id"] for row in actual]), "anchorSuffix": suffix}
+            for index, prefix in enumerate(specification.get("anchorPrefixes", [])):
+                anchor_id = coverage_id + ".file-" + str(index)
+                expected[anchor_id] = {"required": specification.get("required", True)}
+                actual = [row for row in rows if row["id"].startswith(prefix) and not row.get("hidden") and ": loading " not in row["id"]]
+                receipts[anchor_id] = {**check_coverage(actual, [row["id"] for row in actual]), "anchorPrefix": prefix}
             write_json(directory / (check_id + ".outcomes.json"), result)
         except (ValueError, OSError, KeyError, ET.ParseError) as error:
             # A corrupt collector never supplies a synthetic passing execution.
@@ -625,6 +728,13 @@ def finish_run(directory, manifest, parent_exit, current_source):
             receipts[collector_id] = {"status": "FAILED", "reason": str(error)}
     expected["comparison.failure-names"] = {}
     receipts["comparison.failure-names"] = {"status": "NOT_RUN", "reason": "baseline_not_imported"}
+    if baseline and source_matches:
+        try:
+            receipts["comparison.failure-names"] = compare_baseline(Path(manifest["root"]), baseline, manifest, inventories)
+        except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
+            expected["comparison.collector"] = {}
+            receipts["comparison.collector"] = {"status": "FAILED", "reason": str(error)}
+            receipts["comparison.failure-names"] = {"status": "NOT_RUN", "reason": "unusable_baseline"}
     report = {**build_report(expected, receipts), "parentExitCode": parent_exit,
               "source": manifest["source"], "sourceAtFinish": current_source,
               "ended": utc_now(), "baseSha": manifest.get("baseSha"), "inventories": inventories}
@@ -656,7 +766,22 @@ def main():
     finish = commands.add_parser("finish")
     finish.add_argument("--run", type=Path, required=True)
     finish.add_argument("--parent-exit", type=int, required=True)
+    finish.add_argument("--baseline", type=Path, default=os.environ.get("VAULT_REQUIRED_CHECK_BASELINE"))
+    collect = commands.add_parser("collect")
+    collect.add_argument("--check", required=True)
+    collect.add_argument("--artifact", type=Path, required=True)
+    collect.add_argument("--provenance", type=Path, required=True)
+    collect.add_argument("--source", required=True)
+    collect.add_argument("--requested-source", required=True)
+    collect.add_argument("--format", choices=("flutter", "junit", "rust", "xcresult"), required=True)
+    collect.add_argument("--scope", choices=("full", "selected"), required=True)
+    collect.add_argument("--exit-code", type=int, required=True)
+    collect.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "collect":
+        collect_external(ROOT, args.check, args.artifact, args.provenance, args.source,
+                         args.requested_source, args.format, args.scope, args.exit_code, args.output)
+        return 0
     directory = args.run.resolve()
     if args.command == "init":
         initialize(ROOT, directory, args.base, args.lane)
@@ -670,7 +795,7 @@ def main():
         return receipt["exitCode"] if receipt["exitCode"] >= 0 else 128 - receipt["exitCode"]
     else:
         manifest = json.loads((directory / "run.json").read_text())
-        report = finish_run(directory, manifest, args.parent_exit, source_identity(ROOT))
+        report = finish_run(directory, manifest, args.parent_exit, source_identity(ROOT), args.baseline)
         print("Required-check report: " + str(directory / "report.md"))
         return 0 if report["complete"] else 1
     return 0

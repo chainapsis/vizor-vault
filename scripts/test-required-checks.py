@@ -132,7 +132,7 @@ class ExecutionReceipts(unittest.TestCase):
         registry = checks.load_registry(Path(__file__).resolve().parents[1])
         rows = {row["id"]: row for row in registry["checks"]}
         self.assertEqual(rows["host.wire-protocol"]["argv"], ["cargo", "test", "--locked", "-p", "vault-protocol"])
-        self.assertEqual(rows["host.name-boundary"]["argv"], ["python3", "-I", "-B", "scripts/test-account-qr-name-boundary.py"])
+        self.assertEqual(rows["host.name-boundary"]["argv"], ["python3", "-I", "-B", "scripts/test-account-qr-name-boundary.py", "-v"])
         self.assertEqual(rows["android.jvm.debug"]["format"], "junit")
         self.assertEqual(rows["android.jvm.e2e"]["format"], "junit")
         self.assertIn("-only-testing:RunnerTests", rows["ios.runner-tests"]["argv"])
@@ -286,6 +286,28 @@ class FrameworkEvidence(unittest.TestCase):
         self.assertFalse(checks.parse_xcresult(summary, {"testNodes": [case]})["complete"])
         with self.assertRaises(ValueError):
             checks.parse_xcresult(summary, {"testNodes": [case, case]})
+
+    def test_baseline_source_or_variant_mismatch_is_not_run(self):
+        item = {"requestedSha": "base", "scope": "full", "format": "junit", "variant": "debug",
+                "result": {"complete": True, "outcomes": [{"id": "debug:Example/one", "status": "PASSED"}]}}
+        result = item["result"]
+        self.assertEqual(checks.compare_inventory(item, result, "different", "junit", "debug")["status"], "NOT_RUN")
+        self.assertEqual(checks.compare_inventory(item, result, "base", "junit", "e2e")["status"], "NOT_RUN")
+
+    def test_selected_ios_result_cannot_supply_full_baseline(self):
+        item = {"requestedSha": "base", "scope": "selected", "format": "xcresult", "variant": "RunnerTests",
+                "result": {"complete": True, "outcomes": [{"id": "Example/one()", "status": "PASSED"}]}}
+        self.assertEqual(checks.compare_inventory(item, item["result"], "base", "xcresult", "RunnerTests")["status"], "NOT_RUN")
+
+    def test_baseline_equality_is_independent_of_candidate_execution_failure(self):
+        rows = [{"id": "same", "status": "FAILED", "cause": "Expected 1"}]
+        item = {"requestedSha": "base", "scope": "full", "format": "flutter", "variant": "host",
+                "result": {"complete": True, "outcomes": rows}}
+        comparison = checks.compare_inventory(item, item["result"], "base", "flutter", "host")
+        self.assertEqual(comparison["status"], "PASSED")
+        report = checks.build_report({"execution": {}, "comparison": {}}, {
+            "execution": {"status": "FAILED", "exitCode": 1}, "comparison": comparison})
+        self.assertEqual(report["failedChecks"], ["execution"])
 
 
 if __name__ == "__main__":

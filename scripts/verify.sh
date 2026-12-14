@@ -71,7 +71,7 @@ fi
 
 if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.registry-selftest python3 -I -B scripts/test-required-checks.py
-  run_check host.name-boundary python3 -I -B scripts/test-account-qr-name-boundary.py
+  run_check host.name-boundary python3 -I -B scripts/test-account-qr-name-boundary.py -v
   run_check host.wire-protocol cargo test --locked -p vault-protocol
   run_check host.test-verify-java-prerequisite python3 scripts/test-verify-java-prerequisite.py
   run_check host.test-native-vault-catalog python3 scripts/test-native-vault-catalog.py
