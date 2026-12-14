@@ -18,6 +18,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 const _id = 'abababababababababababababababababababababababababababababababab';
@@ -25,18 +26,38 @@ const _id = 'abababababababababababababababababababababababababababababababab';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('historical owned-transparent continuation is refused', () {
+    final source = jsonDecode(
+      File('../fixtures/app/signing_round_owned_transparent_review.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(source['schema_version'], 2);
+    expect(
+      () => NativeSigningRoundReview.fromNative(
+        source, expectedBinding: source['review_binding'] as String),
+      throwsFormatException,
+    );
+  });
+
   testWidgets(
-    'single-member continuation retains prior-round dependency details',
+    'synthetic same-request dependency retains transaction details',
     (tester) async {
-      final source = jsonDecode(
-        File('../fixtures/app/signing_round_owned_transparent_review.json')
-            .readAsStringSync(),
-      ) as Map<String, dynamic>;
+      // Only a widget projection: this added edge is not producer evidence.
+      final source = independentReviewCapture('batch-review.json');
+      final content = source['content'] as Map<String, dynamic>;
+      final first = (content['members'] as List).first as Map;
+      final output = ((first['review'] as Map)['outputs'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((value) => value['role'] == 'owned_internal');
+      content['verified_intermediates'] = [
+        {'parent_ordinal': 0, 'pool': output['pool'],
+          'action_index': output['action_index'], 'value_zat': output['amount_zat']},
+      ];
       final review = NativeSigningRoundReview.fromNative(
         source,
         expectedBinding: source['review_binding'] as String,
       );
-      expect(review.members.length, 1);
+      expect(review.members.map((member) => member.ordinal), [0, 1]);
       expect(review.intermediates, isNotEmpty);
       await tester.pumpWidget(_frame(review));
       await tester.ensureVisible(

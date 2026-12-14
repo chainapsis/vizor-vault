@@ -1073,7 +1073,6 @@ void main() {
   test('adopts a verified replacement owner before approval', () async {
     final service = RecordingSharedSpendService(
       canonicalRound: true,
-      roundOwnerId: _replacementOwnerId,
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -1090,9 +1089,32 @@ void main() {
     final previousId = controller.operationId!;
     service.emitScanReady(previousId);
     await _flush();
+    expect(controller.operationId, previousId);
+    await controller.approve();
+    await controller.hideResponse();
+    expect(controller.hasOwner, isTrue);
 
+    final successorHandle = 'c3' * 32;
+    service.transformReply = (method, value) {
+      if (method == 'startSigningScan') {
+        return {...value as Map, 'replacementCandidate': true,
+          'handle': successorHandle};
+      }
+      if (method == 'acknowledgeSigningScanHidden') {
+        return {...service.adoptedReviewReply(_replacementOwnerId),
+          'id': previousId, 'outcome': 'replaced'};
+      }
+      return value;
+    };
+    await controller.start();
+    expect(controller.operationId, previousId);
+    service.emitScanReady(previousId, handle: successorHandle);
+    await _flush();
+
+    expect(controller.phase, RequestPhase.reviewing);
     expect(controller.operationId, _replacementOwnerId);
     await controller.approve();
+    expect(service.approvals, [previousId, _replacementOwnerId]);
     final finish = service.channelCalls.lastWhere(
       (call) => call.method == 'finishSharedSpend',
     );

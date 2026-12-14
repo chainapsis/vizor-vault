@@ -60,60 +60,68 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
-  test('in-flow concealment keeps the round', () async {
-    final service = RecordingSharedSpendService(canonicalRound: true)
-      ..installChannel();
+  for (final retained in [true, false]) {
+    test('in-flow concealment follows native successor retention: $retained', () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      service.transformReply = (method, value) => method == 'cancelSigningScan'
+          ? {...value as Map, 'retained': retained}
+          : value;
 
-    final controller = SharedRequestController(
-      service,
-      waitForHiddenFrame: () async {},
-      camera: RequestCamera(),
-    );
-    addTearDown(() async {
-      await controller.close(terminal: true);
-      controller.dispose();
-      await service.dispose();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: RequestCamera(),
+      );
+      addTearDown(() async {
+        await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await _sign(controller, service);
+      final id = controller.operationId!;
+      final response = controller.response!;
+      final source = controller.responseSource!;
+      final reads = controller.protectedReadSerial;
+      final hiding = controller.hideResponse(completedNormally: true);
+      await controller.redisplayResponse();
+      await hiding;
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.hasOwner, isTrue);
+      expect(controller.canStart, isTrue);
+      expect(controller.hasUnconfirmedResponse, isFalse);
+      expect(controller.canRedisplayResponse, isFalse);
+      expect(controller.response, isNull);
+      expect(controller.responseSource, isNull);
+      expect(source.isClosed, isTrue);
+      expect(service.concealedResponses, [
+        (id: id, displayId: response.displayId),
+      ]);
+
+      await controller.redisplayResponse();
+      expect(service.redisplays, isEmpty);
+      expect(service.starts, [id]);
+      expect(service.approvals, [id]);
+      expect(controller.protectedReadSerial, reads);
+      expect(service.terminated, isEmpty);
+
+      await controller.start();
+      expect(controller.phase, RequestPhase.scanning);
+      expect(controller.operationId, id);
+      await controller.close();
+      expect(controller.hasOwner, retained);
+      expect(controller.operationId, retained ? id : isNull);
+      expect(service.cancelCalls.single.id, id);
+      expect(service.cancelCalls.single.handle, sharedSpendFixtureHandle);
+      expect(controller.hasUnconfirmedResponse, isFalse);
+      expect(controller.canRedisplayResponse, isFalse);
+      await controller.redisplayResponse();
+      expect(service.redisplays, isEmpty);
+      expect(service.starts, [id, id]);
+      expect(service.approvals, [id]);
+      expect(service.terminated, isEmpty);
     });
-    await _sign(controller, service);
-    final id = controller.operationId!;
-    final response = controller.response!;
-    final source = controller.responseSource!;
-    final reads = controller.protectedReadSerial;
-    final hiding = controller.hideResponse(completedNormally: true);
-    await controller.redisplayResponse();
-    await hiding;
-    expect(controller.phase, RequestPhase.idle);
-    expect(controller.hasOwner, isTrue);
-    expect(controller.canStart, isTrue);
-    expect(controller.hasUnconfirmedResponse, isFalse);
-    expect(controller.canRedisplayResponse, isFalse);
-    expect(controller.response, isNull);
-    expect(controller.responseSource, isNull);
-    expect(source.isClosed, isTrue);
-    expect(service.concealedResponses, [
-      (id: id, displayId: response.displayId),
-    ]);
-
-    await controller.redisplayResponse();
-    expect(service.redisplays, isEmpty);
-    expect(service.starts, [id]);
-    expect(service.approvals, [id]);
-    expect(controller.protectedReadSerial, reads);
-    expect(service.terminated, isEmpty);
-
-    await controller.start();
-    expect(controller.phase, RequestPhase.scanning);
-    expect(controller.operationId, id);
-    await controller.close();
-    expect(controller.hasOwner, isTrue);
-    expect(controller.hasUnconfirmedResponse, isFalse);
-    expect(controller.canRedisplayResponse, isFalse);
-    await controller.redisplayResponse();
-    expect(service.redisplays, isEmpty);
-    expect(service.starts, [id, id]);
-    expect(service.approvals, [id]);
-    expect(service.terminated, isEmpty);
-  });
+  }
 
   test(
     'pre-Done redisplay keeps the exact owner across former deadlines',
@@ -515,6 +523,13 @@ void main() {
       expect(app.requests.operationId, isNot(id));
       expect(service.starts, [id, app.requests.operationId]);
       expect(app.requests.response, isNull);
+
+      final freshId = app.requests.operationId!;
+      final freshClosing = app.requests.close(terminal: true);
+      await tester.pumpAndSettle();
+      await freshClosing;
+      expect(service.terminated, [id, freshId]);
+      expect(app.requests.hasOwner, isFalse);
     },
   );
 

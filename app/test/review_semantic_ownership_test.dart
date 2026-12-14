@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 
+import 'support/independent_adapter_fixtures.dart';
+
 // Derive one-field mutations from the immutable public captures. Their
 // parent case ids stay explicit: these are not replacement golden captures.
 typedef Mutation = (String, List<Object>, Object?);
@@ -34,15 +36,29 @@ void main() {
       );
     }
   });
-  Map<String, dynamic> corpus(String name) => jsonDecode(
-    File('../fixtures/adapter-contracts/$name-review.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
+  Map<String, dynamic> corpus(String name) =>
+      independentAdapterCorpus('$name-review.json');
   Map<String, dynamic> valid(Map<String, dynamic> family) =>
       (family['cases'] as List).cast<Map<String, dynamic>>().singleWhere(
             (value) => value['id'] == 'valid',
           )['review']
           as Map<String, dynamic>;
   for (final name in ['ordinary-send', 'batch', 'voting', 'pq']) {
+    final historical = jsonDecode(
+      File('../fixtures/adapter-contracts/$name-review.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    for (final family in (historical['families'] as List? ?? [historical])
+        .cast<Map<String, dynamic>>()) {
+      test('historical $name/${family['family'] ?? 'single'} schema 2 is refused', () {
+        final review = valid(family);
+        expect(review['schema_version'], 2);
+        expect(
+          () => NativeSigningRoundReview.fromNative(
+            review, expectedBinding: review['review_binding'] as String),
+          throwsFormatException,
+        );
+      });
+    }
     final root = corpus(name);
     if (root['public_fixture'] != true ||
         (root['normalized_fields'] as List).isNotEmpty) {
@@ -50,6 +66,12 @@ void main() {
     }
     for (final family
         in (root['families'] as List? ?? [root]).cast<Map<String, dynamic>>()) {
+      test('current $name/${family['family'] ?? 'single'} unmodified capture parses', () {
+        final review = valid(family);
+        expect(review['schema_version'], 3);
+        NativeSigningRoundReview.fromNative(
+          review, expectedBinding: review['review_binding'] as String);
+      });
       for (final entry
           in (family['cases'] as List).cast<Map<String, dynamic>>()) {
         record(
@@ -75,11 +97,22 @@ void main() {
   final member = <Object>['content', 'members', 0, 'review'];
   final second = <Object>['content', 'members', 1, 'review'];
   final envelope = <Object>['content', 'members', 0];
+  final common = <Mutation>[
+    ('outer schema', ['schema_version'], 2),
+    ('outer profile', ['profile'], 'signing_round_v1'),
+    ('outer member count zero', ['member_count'], 0),
+    ('outer unknown network', ['network'], 'unknown'),
+    ('outer account digest', ['account_commitment'], '11'),
+    ('outer operation digest', ['operation_id'], '11'),
+    ('outer request digest', ['request_digest'], '11'),
+    ('outer binding digest', ['review_binding'], '11'),
+    ('geometry zero bytes', ['projected_response_geometry', 'canonical_bytes'], 0),
+    ('geometry zero frames', ['projected_response_geometry', 'fragment_count'], 0),
+    for (final key in ['roundCount', 'final_round', 'expected_prefix_digest',
+      'first_ordinal', 'end_ordinal'])
+      ('retired outer field $key', [key], 0),
+  ];
   final payment = <Mutation>[
-    ('round count zero', ['roundCount'], 0),
-    ('round count below index', ['roundCount'], 0),
-    ('round final flag contradiction', ['final_round'], false),
-    ('round zero unexpected prefix', ['expected_prefix_digest'], '11' * 32),
     ('content unknown field', ['content', 'unexpected'], true),
     ('member envelope unknown field', [...envelope, 'unexpected'], true),
     ('member review unknown field', [...member, 'unexpected'], true),
@@ -136,7 +169,7 @@ void main() {
     (
       'opaque unknown pool',
       [...member, 'opaque_zero_outputs', 0, 'pool'],
-      'sapling',
+      'unknown',
     ),
     (
       'opaque duplicate pool',
@@ -286,6 +319,7 @@ void main() {
     List<Mutation> mutations,
   ) {
     test('$parent unmodified capture parses', () {
+      expect(review['schema_version'], 3);
       NativeSigningRoundReview.fromNative(
         review,
         expectedBinding: review['review_binding'] as String,
@@ -293,12 +327,17 @@ void main() {
     });
     for (final (name, path, value) in mutations) {
       test('$parent derived mutation: $name', () {
+        // Every mutant has its own accepted current control, so rejection
+        // cannot pass solely because the parent envelope is obsolete.
+        NativeSigningRoundReview.fromNative(
+          review, expectedBinding: review['review_binding'] as String);
         final copy = jsonDecode(jsonEncode(review)) as Map<String, dynamic>;
         dynamic target = copy;
         for (final key in path.take(path.length - 1)) {
           target = target[key];
         }
         target[path.last] = value;
+        expect(copy, isNot(equals(review)), reason: 'Mutation must change its parent');
         record(
           '$parent/derived:$name',
           copy,
@@ -317,18 +356,15 @@ void main() {
     }
   }
 
-  rejects('ordinary-send/valid', ordinary, payment);
+  rejects('ordinary-send/valid', ordinary, [...common, ...payment]);
   rejects('batch/valid', batch, [
-    ('continuation missing prefix', ['expected_prefix_digest'], null),
-    ('continuation final flag contradiction', ['final_round'], false),
+    ...common,
     ('member order', ['content', 'members', 0, 'ordinal'], 2),
     ('mixed payment network', [...second, 'network'], 'testnet'),
   ]);
-  rejects('voting/multi/valid', voting, vote);
+  rejects('voting/multi/valid', voting, [...common, ...vote]);
   rejects('pq/send/valid', pq, [
-    ('single round requirement', ['roundCount'], 2),
-    ('first ordinal requirement', ['first_ordinal'], 1),
-    ('end ordinal requirement', ['end_ordinal'], 2),
+    ...common,
     ('content unknown field', ['content', 'unexpected'], true),
     ('fee string', ['content', 'fee_zat'], '0'),
     ('total above money', ['content', 'total_leaving_zat'], 2100000000000001),
