@@ -146,7 +146,7 @@ enum PqReviewAction { send, moveIn, moveOut, shielding }
 
 enum PqInputKind { transparent, quantumSafe }
 
-enum PqOutputRole { recipient, claimedChange, verifiedReturn }
+enum PqOutputRole { recipient, ownAddressPayment, verifiedReturn }
 
 final class NativePqTransparentOutput {
   const NativePqTransparentOutput._({
@@ -879,7 +879,7 @@ NativePqTransparentOutput _pqOutput(Object? value) {
     amountZat: _positiveMoney(output['amount_zat']),
     role: switch (output['role']) {
       'recipient' => PqOutputRole.recipient,
-      'claimed_change' => PqOutputRole.claimedChange,
+      'own_address_payment' => PqOutputRole.ownAddressPayment,
       'verified_return' => PqOutputRole.verifiedReturn,
       _ => throw const FormatException(),
     },
