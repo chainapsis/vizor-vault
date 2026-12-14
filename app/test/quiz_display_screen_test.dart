@@ -96,7 +96,7 @@ void main() {
     );
   }
   testWidgets(
-    'pending advance keeps empty option frames and the spent public tries count',
+    'pending retry retains the five options and the spent public tries count',
     (tester) async {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final native = QuizDisplayActor()..feedback = QuizFeedback.wrong;
@@ -132,18 +132,19 @@ void main() {
       String? tries() => tester.widget<Semantics>(counter).properties.label;
       expect(tries(), '2 wrong picks left');
       await tester.pump(const Duration(milliseconds: 520));
-      expect(first.disposed, isTrue);
-      expect(quiz.choices, isNull);
+      expect(first.disposed, isFalse);
+      expect(quiz.choices, same(first));
       expect(tries(), '2 wrong picks left');
       expect([
         for (var i = 0; i < 5; i++) tester.getRect(rows.at(i)),
       ], original);
       for (final word in quizCanaries) {
-        expect(find.text(word), findsNothing);
+        expect(find.text(word), findsOneWidget);
       }
       final next = publicQuizChoices(quizFrame(revision: 11, tries: 2));
       native.heldAdvance!.complete(next);
       await tester.pump();
+      expect(first.disposed, isTrue);
       expect(tries(), '2 wrong picks left');
       expect([
         for (var i = 0; i < 5; i++) tester.getRect(rows.at(i)),
@@ -522,7 +523,7 @@ void main() {
     }
     for (final feedback in QuizFeedback.values) {
       testWidgets(
-        'Q ${platform.name} ${feedback.name} feedback changes paint without option AX state',
+        'Q ${platform.name} ${feedback.name} feedback preserves only permitted option content and AX state',
         (tester) async {
           binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
           final semantics = tester.ensureSemantics();
@@ -550,16 +551,43 @@ void main() {
           final before = tester.getSemantics(option).getSemanticsData();
           await tester.tap(option);
           await tester.pump();
-          await tester.tap(option);
+          await quiz.choose(1);
           await tester.pump();
           expect(native.answers, 1);
-          final after = tester.getSemantics(option).getSemanticsData();
-          expect(after.label, before.label);
-          expect(after.value, before.value);
-          expect(after.hint, before.hint);
-          expect(after.tooltip, before.tooltip);
-          expect(after.flagsCollection, before.flagsCollection);
-          expect(after.actions, before.actions);
+          if (feedback == QuizFeedback.wrong) {
+            expect(quizHeading(1), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey("vault.quizDisplay.tries")),
+              findsOneWidget,
+            );
+            expect(
+              tester
+                  .getSemantics(
+                    find.byKey(const ValueKey("vault.quizDisplay.tries")),
+                  )
+                  .label,
+              "2 wrong picks left",
+            );
+            for (var i = 0; i < 5; i++) {
+              expect(find.text(quizCanaries[i]), findsOneWidget);
+              expect(
+                find.bySemanticsIdentifier("vault.quizDisplay.option.${i + 1}"),
+                findsOneWidget,
+              );
+            }
+            final after = tester.getSemantics(option).getSemanticsData();
+            expect(after.flagsCollection.isEnabled, Tristate.isFalse);
+            expect(after.flagsCollection.isButton, isFalse);
+            expect(after.hasAction(SemanticsAction.tap), isFalse);
+          } else {
+            final after = tester.getSemantics(option).getSemanticsData();
+            expect(after.label, before.label);
+            expect(after.value, before.value);
+            expect(after.hint, before.hint);
+            expect(after.tooltip, before.tooltip);
+            expect(after.flagsCollection, before.flagsCollection);
+            expect(after.actions, before.actions);
+          }
           expect(quiz.answer?.feedback, feedback);
           expect(
             find.bySemanticsIdentifier('vault.quizDisplay.feedback'),

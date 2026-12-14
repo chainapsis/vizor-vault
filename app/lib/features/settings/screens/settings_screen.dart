@@ -266,35 +266,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   _ProfileSummary _currentProfile() {
     if (_retainingNetworkProfile) return _networkProfile!.profile;
-    final unavailable =
-        controller.hasViewingContext && !controller.hasPassphraseWallet;
-    return (
-      name: controller.hasPassphraseWallet
-          ? controller.homeWalletName
-          : controller.accountNames.busy
-          ? ShellCopy.loading
-          : controller.accountNameAvailable
-          ? controller.homeWalletName
-          : controller.settingsAccountNamePresentation?.customLabel ??
-                (unavailable
-                    ? ShellCopy.couldnTLoadTapToRetry
-                    : controller.homeWalletName),
-      detail:
-          unavailable &&
-              controller.accountAvatars.allowed &&
-              !controller.accountAvatars.available &&
-              !controller.accountAvatars.loading
-          ? ShellCopy.imageUnavailableTapToRetry
-          : 'Name and picture',
-      avatar: controller.hasPassphraseWallet
-          ? controller.homeAvatar
-          : controller.accountAvatar,
-      nameIsNotice:
-          unavailable &&
-          !controller.accountNames.busy &&
-          !controller.accountNameAvailable &&
-          controller.settingsAccountNamePresentation?.customLabel == null,
-    );
+    return controller.displayOwner.settingsProfile;
   }
 
   Future<T?> _showBoundSheet<T>({
@@ -362,7 +334,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _confirmReturn() async {
     final token = controller.walletDisplayContextToken;
-    final baseName = controller.returnVaultName ?? 'Vault';
+    final name = controller.returnVaultName;
+    final baseName = name == null || name.isEmpty ? 'Vault' : name;
     final confirmed = await _showBoundSheet<bool>(
       title: 'Return to $baseName?',
       content: (sheetContext) => Column(
@@ -620,11 +593,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _networkSelectionFailed = false;
       // The native switch keeps this exact vault selected. Retain only public
       // profile paint while inventory and target-network metadata are reread.
-      _networkProfile = (
-        epoch: epoch,
-        profile: _currentProfile(),
-        walletName: controller.homeWalletName,
-      );
+      // A derived base-empty persona belongs only to the live context DTO.
+      // Only an actual saved base profile may enter retained network paint.
+      _networkProfile = controller.accountNames.value.isDefault
+          ? null
+          : (
+              epoch: epoch,
+              profile: _currentProfile(),
+              walletName: controller.homeWalletName,
+            );
     });
     try {
       final session = await controller.captureNetworkEdit();
@@ -696,6 +673,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     builder: (context, _) {
       final c = context.colors;
       final profile = _currentProfile();
+      // Only a required native persona waits for this projection. A confirmed
+      // saved base alias remains usable if its optional ID/avatar read fails.
+      final personaFailed = controller.basePersonaNameFailed;
+      final profilePending = controller.displayOwner.profilePending;
       final hiddenPresentation =
           controller.hasPassphraseWallet ||
           (controller.closingPassphrasePresentation &&
@@ -750,13 +731,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
             content: _entryContent([
               _ProfileCard(
-                name: profile.name,
-                detail: profile.detail,
-                shortId: controller.walletDisplayIdentity?.shortId,
-                avatar: profile.avatar,
+                loading: profilePending,
+                name: personaFailed
+                    ? ShellCopy.couldnTLoadTapToRetry
+                    : profile.name,
+                detail: personaFailed ? ShellCopy.checkWallet : profile.detail,
+                shortId: personaFailed
+                    ? null
+                    : controller.walletDisplayIdentity?.shortId,
+                avatar: personaFailed ? null : profile.avatar,
                 avatarSize: _avatarSize,
-                nameIsNotice: profile.nameIsNotice,
-                onPressed: hidden
+                nameIsNotice: personaFailed || profile.nameIsNotice,
+                onPressed: profilePending
+                    ? null
+                    : personaFailed
+                    ? controller.busy
+                          ? null
+                          : () => unawaited(controller.refreshInventory())
+                    : hidden
                     ? explainHidden
                     : controller.canManageWallet &&
                           controller.hasViewingContext &&
@@ -1329,6 +1321,7 @@ class _Section extends StatelessWidget {
 
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard({
+    required this.loading,
     required this.name,
     required this.detail,
     required this.shortId,
@@ -1337,6 +1330,7 @@ class _ProfileCard extends StatelessWidget {
     required this.nameIsNotice,
     required this.onPressed,
   });
+  final bool loading;
   final String name, detail;
   final String? shortId;
   final AccountAvatar? avatar;
@@ -1348,6 +1342,61 @@ class _ProfileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
+    if (loading) {
+      return Semantics(
+        identifier: VaultSemanticIds.settingsName,
+        label: ShellCopy.loading,
+        enabled: false,
+        container: true,
+        excludeSemantics: true,
+        child: Container(
+          padding: const EdgeInsets.all(18),
+          decoration: ShapeDecoration(
+            color: c.surface,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(VaultRadius.card),
+            ),
+            shadows: VaultShadows.raised(c),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: avatarSize,
+                height: avatarSize,
+                decoration: BoxDecoration(
+                  color: c.surfaceSunken,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FractionallySizedBox(
+                      widthFactor: .6,
+                      child: ColoredBox(
+                        color: c.surfaceSunken,
+                        child: const SizedBox(height: 20),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    FractionallySizedBox(
+                      widthFactor: .4,
+                      child: ColoredBox(
+                        color: c.surfaceSunken,
+                        child: const SizedBox(height: 14),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Pressable(
       identifier: VaultSemanticIds.settingsName,
       semanticLabel: [

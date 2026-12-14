@@ -1,3 +1,8 @@
+import 'support/account_display_native_fake.dart';
+import 'support/account_name_fakes.dart' show EditorStore;
+
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+
 import 'support/credential_terminal_fixture.dart';
 import 'support/setup_test_steps.dart';
 
@@ -245,7 +250,9 @@ void main() {
   }
 
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  var optionalProfileUnavailable = false;
   setUp(() {
+    optionalProfileUnavailable = false;
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     // These shell scenarios use unknown public lock advice. Resolve that OS
     // query explicitly instead of relying on a spinner to advance its timeout.
@@ -255,7 +262,12 @@ void main() {
         if (call.method == 'readScreenLockAdvice') {
           return {'version': 1, 'state': 'unknown'};
         }
-        throw MissingPluginException();
+        if (optionalProfileUnavailable &&
+            call.method == 'selectedWalletDisplayIdentity') {
+          throw PlatformException(code: 'vault_inactive');
+        }
+        return accountDisplayNativeReply(call) ??
+            (throw MissingPluginException(call.method));
       },
     );
     addTearDown(
@@ -911,6 +923,7 @@ void main() {
   testWidgets('existing and failed bootstrap inventories bypass empty setup', (
     tester,
   ) async {
+    optionalProfileUnavailable = true;
     final native = ProductNative();
     final signer = _controller(native);
     addTearDown(signer.dispose);
@@ -924,6 +937,8 @@ void main() {
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(sessions: vault.sessions),
         key: const ValueKey('locked'),
+        accountDisplayNameStore: EditorStore()
+          ..stored = AccountDisplayName.fromLocalInput('Main'),
         controller: signer,
         vaultService: vault,
       ),
@@ -1502,6 +1517,7 @@ void main() {
       double textScale = 1,
       Brightness brightness = Brightness.light,
       bool deferReceive = false,
+      AccountDisplayNameClient? nameStore,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -1523,6 +1539,7 @@ void main() {
           ..onReceiveAddressReveal = deferReceive
               ? () async => throw const NativeFailure('vault_busy')
               : null,
+        accountDisplayNameStore: nameStore,
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
@@ -2083,7 +2100,12 @@ void main() {
     testWidgets('keeps merged Settings facts and removal reachable', (
       tester,
     ) async {
-      await pumpLockedHome(tester);
+      optionalProfileUnavailable = true;
+      await pumpLockedHome(
+        tester,
+        nameStore: EditorStore()
+          ..stored = AccountDisplayName.fromLocalInput('Main'),
+      );
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
@@ -2142,7 +2164,9 @@ void main() {
               'build': 'd9',
               'supportedNetworkUpgrade': 'public upgrade',
             },
-            _ => null,
+            _ =>
+              accountDisplayNativeReply(call) ??
+                  (throw MissingPluginException(call.method)),
           };
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -2214,7 +2238,8 @@ void main() {
               }
               return {'version': 1, 'enabled': enabled};
           }
-          return null;
+          return accountDisplayNativeReply(call) ??
+              (throw MissingPluginException(call.method));
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await pumpLockedHome(tester);
@@ -2283,7 +2308,8 @@ void main() {
                 'supportedNetworkUpgrade': 'public upgrade',
               };
           }
-          return null;
+          return accountDisplayNativeReply(call) ??
+              (throw MissingPluginException(call.method));
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await pumpLockedHome(tester);

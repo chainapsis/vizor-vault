@@ -1,6 +1,9 @@
 use vault_core::{
     Error, NetworkId, SupportedConsensusBranch as Branch, spend::SpendPolicy as Policy,
 };
+use zcash_protocol::consensus::{
+    NU8_MAINNET_ACTIVATION_HEIGHT, Network, NetworkUpgrade, Parameters as _,
+};
 
 #[test]
 fn signing_branch_admission_is_closed_and_policies_remain_exact() {
@@ -78,11 +81,22 @@ fn nu8_is_admitted_by_its_exact_branch_id() {
 
 #[test]
 fn nu8_expiry_is_bounded_by_its_floor_and_the_node_maximum() {
-    // Testnet schedules NU8, so its floor is the NU8 activation height. Mainnet has
-    // no NU8 height, so NU8 cannot start before NU7 there.
+    // Each network's NU8 floor follows its activation schedule.
     for (network, nu7, floor) in [
-        (NetworkId::Mainnet, 3_543_405, 3_543_405),
-        (NetworkId::Testnet, 4_465_026, 4_726_000),
+        (
+            NetworkId::Mainnet,
+            3_543_405,
+            u32::from(NU8_MAINNET_ACTIVATION_HEIGHT),
+        ),
+        (
+            NetworkId::Testnet,
+            4_465_026,
+            u32::from(
+                Network::TestNetwork
+                    .activation_height(NetworkUpgrade::Nu8)
+                    .unwrap(),
+            ),
+        ),
     ] {
         for expiry in [1, nu7, floor - 1] {
             if expiry >= floor {

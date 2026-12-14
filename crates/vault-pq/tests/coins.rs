@@ -242,7 +242,10 @@ fn change_goes_no_higher_than_the_highest_spent_key() {
             payment.outputs[1].origin = Some(wallet.origin(index).unwrap());
             let request = export(&wallet.build(&payment).unwrap());
             if accepted {
-                assert!(accept(&request).outputs()[1].is_claimed_change(), "{index}");
+                assert!(
+                    accept(&request).outputs()[1].is_claimed_own_key(),
+                    "{index}"
+                );
             } else {
                 assert_eq!(refusal_for(&request), PqError::KeyOrigin);
             }
@@ -251,17 +254,17 @@ fn change_goes_no_higher_than_the_highest_spent_key() {
 }
 
 #[test]
-fn moving_within_quantum_storage_keeps_the_pq_source() {
+fn paying_an_own_external_key_is_a_send_from_the_pq_source() {
     let wallet = wallet();
     let mut payment = wallet.payment().unwrap();
     payment.outputs.remove(0);
     let review = accept(&export(&wallet.build(&payment).unwrap()));
     assert!(matches!(review.spend(), PqSpend::PqCoins { .. }));
-    assert_eq!(review.action(), PqAction::MoveIn);
-    assert_eq!(review.outputs()[0].role(), PqOutputRole::ClaimedChange);
+    assert_eq!(review.action(), PqAction::Send);
+    assert_eq!(review.outputs()[0].role(), PqOutputRole::OwnAddressPayment);
     assert_eq!(review.headline_value(), COIN_VALUE - review.fee());
-    assert_eq!(review.kept_value(), review.headline_value());
-    assert_eq!(review.total_leaving(), review.fee());
+    assert_eq!(review.kept_value(), 0);
+    assert_eq!(review.total_leaving(), COIN_VALUE);
 }
 
 #[test]

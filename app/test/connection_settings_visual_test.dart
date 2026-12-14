@@ -15,6 +15,7 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/account_avatar_fakes.dart';
+import 'support/account_display_native_fake.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
@@ -78,9 +79,9 @@ void main() {
         ),
       ];
   const homeStates = <({String name, bool pending, String heading})>[
-    (name: 'created', pending: true, heading: 'Wallet'),
-    (name: 'restored', pending: true, heading: 'Wallet'),
-    (name: 'established', pending: false, heading: 'Wallet'),
+    (name: 'created', pending: true, heading: defaultAccountDisplayName),
+    (name: 'restored', pending: true, heading: defaultAccountDisplayName),
+    (name: 'established', pending: false, heading: defaultAccountDisplayName),
   ];
 
   for (final variant in variants) {
@@ -178,7 +179,15 @@ void main() {
         if (homeState.name == 'established') {
           controller.selectSection(AppSection.settings);
           await tester.pumpAndSettle();
-          expect(find.text('Name and picture'), findsOneWidget);
+          final profile = vaultControl(VaultSemanticIds.settingsName);
+          expect(
+            find.descendant(of: profile, matching: find.text('ABCD EF01')),
+            findsOneWidget,
+          );
+          expect(
+            tester.widget<Semantics>(profile).properties.label,
+            contains('Name and picture'),
+          );
           expect(tester.takeException(), isNull);
           await tester.runAsync(
             () => _capture(boundary, 'settings-${variant.name}'),

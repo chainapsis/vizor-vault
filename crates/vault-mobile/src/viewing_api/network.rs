@@ -325,7 +325,7 @@ pub unsafe extern "C" fn vault_network_authorization_begin(
         }
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
         owner.network.authorization = Some(SwitchAuthorization {
-            token: Zeroizing::new(token),
+            token: Zeroizing::new(token.bytes),
             opened_at: Instant::now(),
             source_epoch: activation_epoch(),
             source_generation: owner.generation,
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn vault_network_authorization_begin(
             custody_generation: generation,
             verified: false,
         });
-        Ok(VaultNativeToken { bytes: token })
+        Ok(token)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal));
     match result {
@@ -477,7 +477,7 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         // Consume even for a cached target; replay never reaches staging.
         owner.network.authorization = None;
         owner.network.pending = Some(PendingSwitch {
-            token: Zeroizing::new(token),
+            token: Zeroizing::new(token.bytes),
             opened_at: Instant::now(),
             source_epoch: ACTIVATION_EPOCH.load(Ordering::Acquire),
             source_generation: owner.generation,
@@ -490,7 +490,7 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         });
         Ok(VaultNetworkSwitchResult {
             status: VaultNativeStatus::Ok,
-            token: VaultNativeToken { bytes: token },
+            token,
             requires_read: u32::from(requires_read),
         })
     })
@@ -498,10 +498,10 @@ pub unsafe extern "C" fn vault_network_switch_begin(
     result.unwrap_or_else(VaultNetworkSwitchResult::failure)
 }
 
-fn check_pending(
-    owner: &ViewingOwner,
-    token: VaultNativeToken,
-) -> Result<&PendingSwitch, VaultNativeStatus> {
+fn check_pending<'a>(
+    owner: &'a ViewingOwner,
+    token: &VaultNativeToken,
+) -> Result<&'a PendingSwitch, VaultNativeStatus> {
     let pending = owner
         .network
         .pending
@@ -525,11 +525,11 @@ fn check_pending(
 
 /// Only the exact, live network intent may inspect the selected slot while its
 /// activation is pending. Other wallet actions retain the ordinary mutation fence.
-pub(super) fn permits_selected_binding(owner: &ViewingOwner, token: VaultNativeToken) -> bool {
+pub(super) fn permits_selected_binding(owner: &ViewingOwner, token: &VaultNativeToken) -> bool {
     check_pending(owner, token).is_ok()
 }
 
-pub(super) fn permits_selected_read(owner: &ViewingOwner, token: VaultNativeToken) -> bool {
+pub(super) fn permits_selected_read(owner: &ViewingOwner, token: &VaultNativeToken) -> bool {
     check_pending(owner, token)
         .is_ok_and(|pending| !pending.preparing && pending.identity.is_none())
 }
@@ -577,7 +577,7 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
         }
         let (target, source_base) = {
             let mut owner = healthy_lock()?;
-            let pending = check_pending(&owner, token)?;
+            let pending = check_pending(&owner, &token)?;
             if pending.preparing || pending.identity.is_some() {
                 return Err(VaultNativeStatus::Pending);
             }
@@ -629,12 +629,12 @@ pub unsafe extern "C" fn vault_network_switch_prepare(
             .pending
             .as_mut()
             .ok_or(VaultNativeStatus::InvalidLease)?;
-        if *pending.token != token.bytes {
+        if *pending.token != guard.token.bytes {
             return Err(VaultNativeStatus::InvalidLease);
         }
         pending.preparing = false;
         guard.completed = true;
-        if let Err(status) = check_pending(&owner, token) {
+        if let Err(status) = check_pending(&owner, &guard.token) {
             if owner
                 .network
                 .pending
@@ -714,7 +714,7 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
-        let pending = check_pending(&owner, token)?;
+        let pending = check_pending(&owner, &token)?;
         if pending.preparing || pending.identity.is_none() {
             return Err(VaultNativeStatus::Pending);
         }
@@ -819,7 +819,7 @@ pub(crate) fn begin_with_verified_fixture(
         let mut owner = owner().lock().unwrap();
         let token = random_handle().unwrap();
         owner.network.authorization = Some(SwitchAuthorization {
-            token: Zeroizing::new(token),
+            token: Zeroizing::new(token.bytes),
             opened_at: Instant::now(),
             source_epoch: activation_epoch(),
             source_generation: owner.generation,
@@ -827,7 +827,7 @@ pub(crate) fn begin_with_verified_fixture(
             custody_generation: *generation,
             verified: true,
         });
-        Some(Zeroizing::new(token))
+        Some(Zeroizing::new(token.bytes))
     } else {
         None
     };
@@ -904,14 +904,14 @@ mod tests {
         assert_eq!(begin.status, VaultNativeStatus::Ok);
         assert_eq!(begin.requires_read, 1);
         assert_eq!(
-            vault_network_switch_commit(begin.token),
+            vault_network_switch_commit(begin.token.clone()),
             VaultNativeStatus::Pending
         );
         assert_eq!(vault_network_state().network, 1);
         assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
         let testnet = payload(NetworkId::Mainnet);
         assert_eq!(
-            prepare(begin.token, testnet.as_slice()),
+            prepare(begin.token.clone(), testnet.as_slice()),
             VaultNativeStatus::Ok
         );
         assert_eq!(vault_network_state().network, 1);
@@ -939,7 +939,7 @@ mod tests {
         let testnet = payload(NetworkId::Mainnet);
         let first = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(
-            prepare(first.token, testnet.as_slice()),
+            prepare(first.token.clone(), testnet.as_slice()),
             VaultNativeStatus::Ok
         );
         assert_eq!(
@@ -976,11 +976,11 @@ mod tests {
         let target = begin(NetworkId::Testnet, &[1; 32]);
         let bytes = payload(NetworkId::Mainnet);
         assert_eq!(
-            prepare(target.token, bytes.as_slice()),
+            prepare(target.token.clone(), bytes.as_slice()),
             VaultNativeStatus::Ok
         );
         assert_eq!(
-            vault_network_switch_cancel(target.token),
+            vault_network_switch_cancel(target.token.clone()),
             VaultNativeStatus::Ok
         );
         assert_eq!(vault_network_state().network, 1);
@@ -1004,7 +1004,7 @@ mod tests {
         let epoch = vault_network_state().epoch;
         let target = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(
-            prepare(target.token, corrupt.as_slice()),
+            prepare(target.token.clone(), corrupt.as_slice()),
             VaultNativeStatus::InvalidInput
         );
         assert_eq!(
@@ -1029,10 +1029,10 @@ mod tests {
         }
         let owner = healthy_lock().unwrap();
         assert_eq!(
-            check_pending(&owner, target.token).err(),
+            check_pending(&owner, &target.token).err(),
             Some(VaultNativeStatus::ViewingStale)
         );
-        assert!(!permits_selected_binding(&owner, target.token));
+        assert!(!permits_selected_binding(&owner, &target.token));
         drop(owner);
         assert_eq!(
             vault_network_switch_cancel(target.token),
@@ -1059,7 +1059,7 @@ mod tests {
             vault_network_switch_cancel(old.token),
             VaultNativeStatus::Ok
         );
-        assert!(check_pending(&healthy_lock().unwrap(), next.token).is_ok());
+        assert!(check_pending(&healthy_lock().unwrap(), &next.token).is_ok());
         assert_eq!(
             vault_network_switch_cancel(next.token),
             VaultNativeStatus::Ok
@@ -1081,7 +1081,7 @@ mod tests {
             .unwrap()
             .opened_at = Instant::now() - INSTALL_TIMEOUT;
         assert_eq!(
-            vault_network_switch_commit(target.token),
+            vault_network_switch_commit(target.token.clone()),
             VaultNativeStatus::InvalidLease
         );
         assert_eq!(
@@ -1106,7 +1106,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 vault_passphrase_context_submit(
-                    hidden.context,
+                    hidden.context.clone(),
                     phrase.as_ptr(),
                     phrase.len(),
                     phrase.as_ptr(),
@@ -1118,7 +1118,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 vault_custody_passphrase_context_prepare(
-                    hidden.context,
+                    hidden.context.clone(),
                     bytes.as_ptr(),
                     bytes.len(),
                 )
@@ -1171,7 +1171,7 @@ mod tests {
             VaultNativeStatus::Pending
         );
         assert_eq!(
-            prepare(pending.token, bytes.as_slice()),
+            prepare(pending.token.clone(), bytes.as_slice()),
             VaultNativeStatus::Ok
         );
         assert_eq!(
@@ -1202,7 +1202,7 @@ mod tests {
         let bytes = install_mainnet();
         let target = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(
-            prepare(target.token, bytes.as_slice()),
+            prepare(target.token.clone(), bytes.as_slice()),
             VaultNativeStatus::Ok
         );
         assert_eq!(
@@ -1265,12 +1265,12 @@ mod tests {
         };
         let staged = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(
-            prepare(staged.token, bytes.as_slice()),
+            prepare(staged.token.clone(), bytes.as_slice()),
             VaultNativeStatus::Ok
         );
         inject();
         assert_eq!(
-            vault_network_switch_commit(staged.token),
+            vault_network_switch_commit(staged.token.clone()),
             VaultNativeStatus::BindingMismatch
         );
         owner().lock().unwrap().active_hidden = None;
@@ -1281,7 +1281,7 @@ mod tests {
         let unstaged = begin(NetworkId::Testnet, &[1; 32]);
         inject();
         assert_eq!(
-            prepare(unstaged.token, bytes.as_slice()),
+            prepare(unstaged.token.clone(), bytes.as_slice()),
             VaultNativeStatus::BindingMismatch
         );
         owner().lock().unwrap().active_hidden = None;
@@ -1300,12 +1300,12 @@ mod tests {
         let pending = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(pending.status, VaultNativeStatus::Ok);
         assert_eq!(
-            prepare(pending.token, bytes.as_slice()),
+            prepare(pending.token.clone(), bytes.as_slice()),
             VaultNativeStatus::Ok
         );
         let lease = entry();
         assert_eq!(
-            vault_network_switch_commit(pending.token),
+            vault_network_switch_commit(pending.token.clone()),
             VaultNativeStatus::Pending
         );
         let (started, ready) = std::sync::mpsc::channel();
@@ -1338,11 +1338,11 @@ mod tests {
         let target = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(target.requires_read, 1);
         assert_eq!(
-            prepare(target.token, bytes.as_slice()),
+            prepare(target.token.clone(), bytes.as_slice()),
             VaultNativeStatus::Ok
         );
         assert_eq!(
-            vault_network_switch_commit(target.token),
+            vault_network_switch_commit(target.token.clone()),
             VaultNativeStatus::Ok
         );
         let epoch = vault_network_state().epoch;
@@ -1380,7 +1380,7 @@ mod tests {
         let first = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(first.requires_read, 1);
         assert_eq!(
-            prepare(first.token, bytes.as_slice()),
+            prepare(first.token.clone(), bytes.as_slice()),
             VaultNativeStatus::Ok
         );
         assert_eq!(
@@ -1407,7 +1407,7 @@ mod tests {
         let bytes = install_mainnet();
         let target = begin(NetworkId::Testnet, &[1; 32]);
         assert_eq!(
-            prepare(target.token, bytes.as_slice()),
+            prepare(target.token.clone(), bytes.as_slice()),
             VaultNativeStatus::Ok
         );
         assert_eq!(
@@ -1425,7 +1425,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 vault_passphrase_context_submit(
-                    hidden.context,
+                    hidden.context.clone(),
                     passphrase.as_ptr(),
                     passphrase.len(),
                     passphrase.as_ptr(),
@@ -1437,7 +1437,7 @@ mod tests {
         assert_eq!(
             unsafe {
                 vault_custody_passphrase_context_prepare(
-                    hidden.context,
+                    hidden.context.clone(),
                     bytes.as_ptr(),
                     bytes.len(),
                 )

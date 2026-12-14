@@ -150,7 +150,8 @@ final class IOSRecoverySession {
     }
     if mode == .create {
       do {
-        try takeDraft(native.create())
+        var result = native.create()
+        try takeDraft(&result)
         try readWords()
       }
       catch { let cleanup = close(); throw cleanup.failure ?? error }
@@ -259,7 +260,8 @@ final class IOSRecoverySession {
   func beginConfirmation() throws {
     try requireLive()
     guard mode == .restore, readyForConfirmation else { throw IOSVaultFailure.corrupt }
-    try takeDraft(indices.borrow { native.restore($0) })
+    var result = indices.borrow { native.restore($0) }
+    try takeDraft(&result)
     erasePrefix()
     phase = .readyToProtect
   }
@@ -485,7 +487,8 @@ final class IOSRecoverySession {
     quizComplete = false; quizWrong = false; quizTriesLeft = 3
     selectedCount = 0; prefixLength = 0
   }
-  private func takeDraft(_ result: VaultNativeLeaseResult) throws {
+  private func takeDraft(_ result: inout VaultNativeLeaseResult) throws {
+    defer { withUnsafeMutableBytes(of: &result) { IOSSharedSpendBytes.erase($0) } }
     guard result.status == 0 else {
       // Every failed begin leaves this caller without a draft. In particular,
       // Pending belongs to another owner and must never trigger global reset.
@@ -497,12 +500,11 @@ final class IOSRecoverySession {
       default: throw IOSVaultFailure.native
       }
     }
-    var lease = result.lease
-    guard withUnsafeBytes(of: &lease, { $0.contains { $0 != 0 } }) else {
+    guard withUnsafeBytes(of: result.lease, { $0.contains { $0 != 0 } }) else {
       if !native.reset() { throw failCleanup() }
       throw IOSVaultFailure.native
     }
-    token = lease
+    token = result.lease
     try requireLive()
   }
   private func failCleanup() -> IOSVaultFailure {

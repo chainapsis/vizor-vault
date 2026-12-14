@@ -102,7 +102,8 @@ fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError> {
     Ok(keys)
 }
 
-/// Requires every output to stay in the account.
+/// Requires every output to pay the account's keys, independently of the
+/// conservative review classification of an external PQ payment as leaving.
 /// Transparent change must return to the address of an input, all of which are
 /// proven ours. The transparent outputs come first in both lists. Every post-quantum
 /// output must claim this seed's key: `outputs` makes one claim for each that does.
@@ -310,14 +311,14 @@ mod tests {
         let pczt = Pczt::parse(request.pczt(), &TestNetwork, target).unwrap();
         let (mut outputs, claims) =
             crate::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
-        // How OWN_KEY_OUTPUT_STAYS_IN_ACCOUNT = false shows the claimed output.
+        // Clearing a display claim cannot replace the independently checked origins.
         for output in &mut outputs {
-            output.claimed_change = false;
+            output.claimed_own_key = false;
         }
         keep(&pczt, &mut outputs, &claims).unwrap();
         // An output without a claim leaves the account, however it is shown.
         for output in &mut outputs {
-            output.claimed_change = true;
+            output.claimed_own_key = true;
         }
         assert_eq!(keep(&pczt, &mut outputs, &[]), Err(PqError::KeyOrigin));
     }

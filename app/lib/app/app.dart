@@ -2,6 +2,8 @@ import '../features/settings/native/app_appearance_client.dart';
 
 import 'dart:async';
 
+import '../core/wallet/wallet_display_lookup_client.dart';
+
 import '../core/design/widgets/keyboard_toolbar.dart';
 import '../core/design/widgets/vault_identity.dart';
 import '../core/design/widgets/step_progress.dart';
@@ -56,6 +58,7 @@ class VaultApp extends StatefulWidget {
     this.retirementService,
     this.accountService,
     this.accountDisplayNameStore,
+    this.displayLookupClient,
     this.sharedSpendService,
     this.requestCameraService,
     this.addressService,
@@ -79,6 +82,7 @@ class VaultApp extends StatefulWidget {
   final RetirementClient? retirementService;
   final AccountClient? accountService;
   final AccountDisplayNameClient? accountDisplayNameStore;
+  final WalletDisplayLookupClient? displayLookupClient;
 
   final SigningRoundClient? sharedSpendService;
   final CameraPermissionClient? requestCameraService;
@@ -123,6 +127,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     retirementService: widget.retirementService,
     accountService: widget.accountService,
     accountDisplayNameStore: widget.accountDisplayNameStore,
+    displayLookupClient: widget.displayLookupClient,
     sharedSpendService: widget.sharedSpendService,
     requestCameraService: widget.requestCameraService,
     addressService: widget.addressService,

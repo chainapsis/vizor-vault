@@ -521,6 +521,10 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   var cancellations = 0
   var cancellationResults: [UInt32] = []
   var roundReviews = 0
+  var roundApprovalOverride: ((VaultNativeToken, UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult)?
+  func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult {
+    roundApprovalOverride?(review, binding) ?? vault_round_approve(review, binding.baseAddress, binding.count)
+  }
   var roundReviewOverride: ((VaultNativeToken) -> VaultRoundReviewResult)?
   var phraseBeginOverride: (() -> VaultPhraseBeginResult)?
   var phraseWriteOverride: ((UnsafeMutableBufferPointer<UInt8>) -> UInt32)?
@@ -722,6 +726,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   private var connections: [Int64: String] = [:]
   private var nextConnection: Int64 = 1
   var outbound: ((FlutterMethodCall) -> Void)?
+  var startReply: ((Any?) -> Void)?
   var outboundReply: ((FlutterMethodCall, @escaping (Any?) -> Void) -> Void)?
   var automaticPrivacyReady = true
   private(set) var privacyTuple: [String: Any]?
@@ -917,6 +922,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     guard let handler = handlers[NativeBridge.channelName] else { XCTFail("Native channel was not configured"); return }
     handler(codec.encode(FlutterMethodCall(methodName: method, arguments: arguments))) { [weak self] reply in
       let value = reply.flatMap { codec.decodeEnvelope($0) }
+      self?.startReply?(value)
       if let step = value as? [String: Any], step["next"] != nil { self?.receiveStep(step) }
       else {
         if let operation { self?.pending[operation] = nil }
@@ -957,6 +963,53 @@ func testSetupPrivateWork() -> IOSPrivateWorkRegistration {
 }
 
 final class VaultTests: XCTestCase {
+  func testApprovalExpiringBeforeProtectedAdmissionDoesNotFaultCustody() {
+    checkApprovalLifetimeBoundary(kind: IOSQrLifetime.timedTag, expected: .expired, faulted: false)
+  }
+
+  func testMalformedSuccessfulApprovalStillFaultsBeforeProtectedRead() {
+    checkApprovalLifetimeBoundary(kind: 0, expected: .storage, faulted: true)
+  }
+
+  private func checkApprovalLifetimeBoundary(kind: UInt32, expected: IOSVaultFailure, faulted: Bool) {
+    onMain {
+      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+      var approvalReturned = false, clockReads = 0
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+        testExpectations: SyntheticVaultExpectations(), now: {
+          guard approvalReturned else { return 100 }
+          clockReads += 1
+          return clockReads == 1 ? 100 : 101
+        }, sessions: sessions)
+      sessions.roundApprovalOverride = { _, binding in
+        XCTAssertEqual(binding.count, 32)
+        var result = VaultRoundLeaseResult()
+        result.status = 0
+        result.lifetime_kind = kind
+        result.remaining_ms = 1
+        withUnsafeMutableBytes(of: &result.lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x34) }
+        approvalReturned = true
+        return result
+      }
+      coordinator.didBecomeActive()
+      var review = VaultNativeToken()
+      withUnsafeMutableBytes(of: &review) { $0.initializeMemory(as: UInt8.self, repeating: 0x23) }
+      var failure: IOSVaultFailure?
+      var admissions = 0
+      coordinator.finishSigningRound(review: review, binding: [UInt8](repeating: 7, count: 32),
+        pinDisplayDetail: nil, deadline: 120, admitted: { admissions += 1 },
+        diagnostics: IOSPhraseDiagnosticTrace(signing: true)) {
+          if case .failure(let value) = $0 { failure = value }
+          else if case .approvalLeaseExpired = $0 { failure = .expired }
+          else { XCTFail("An expired or malformed approval cannot sign") }
+        }
+      XCTAssertEqual(failure, expected)
+      XCTAssertEqual(admissions, 0)
+      XCTAssertEqual(coordinator.hasCleanupFault, faulted)
+      XCTAssertEqual(sessions.viewingInvalidations, faulted ? 1 : 0)
+      XCTAssertTrue(keychain.readPolicies.isEmpty, "No protected Keychain read or prompt may start")
+    }
+  }
   static func syntheticSessionSnapshot() -> IOSSessionSnapshot {
     var revision: UInt64 = 0
     var faulted = false
@@ -988,6 +1041,34 @@ final class VaultTests: XCTestCase {
     return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission,
       testPresentationSafe: { true }, testSigningRounds: rounds,
       testSessionSnapshot: syntheticSessionSnapshot())
+  }
+
+  /// Runs the real approval/deadline mapping while keeping custody synthetic.
+  static func signingApprovalFixture(status: UInt32) -> (IOSVaultCoordinator, () -> Void) {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    var returned = false, clockReads = 0
+    let vault = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(), now: {
+        guard returned else { return 100 }
+        clockReads += 1
+        return clockReads == 1 ? 100 : 101
+      }, sessions: sessions)
+    sessions.roundApprovalOverride = { _, _ in
+      var result = VaultRoundLeaseResult()
+      result.status = status
+      if status == 0 {
+        result.lifetime_kind = IOSQrLifetime.timedTag
+        result.remaining_ms = 1
+        withUnsafeMutableBytes(of: &result.lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x34) }
+      }
+      returned = true
+      return result
+    }
+    vault.didBecomeActive()
+    return (vault, {
+      XCTAssertFalse(vault.hasCleanupFault)
+      XCTAssertTrue(keychain.readPolicies.isEmpty, "Approval refusal/elapsed lease cannot read custody")
+    })
   }
 
   func testSessionProjectionPrecedesMainChannelReply() {
@@ -3529,6 +3610,30 @@ final class VaultTests: XCTestCase {
       removal.close()
       XCTFail("Unexpected removal admission", file: file, line: line)
     } catch { XCTAssertEqual(error as? IOSVaultFailure, expected, file: file, line: line) }
+  }
+
+  func testRetiringReviewErasesTheIntentBeforeWorkerDelivery() {
+    let sessions = FaultVaultSessions()
+    sessions.roundReviewOverride = { _ in
+      var refused = VaultRoundReviewResult()
+      refused.status = 2
+      return refused
+    }
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
+      storageGate: IOSVaultStorageGate(), sessions: sessions)
+    let drained = expectation(description: "review drained")
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
+        XCTAssertEqual($0.failure, .cancelled)
+      }
+      let wipes = observedWipes { coordinator.cancel { _ in drained.fulfill() } }
+      XCTAssertTrue(wipes.contains(MemoryLayout<VaultNativeToken>.size))
+    }
+    wait(for: [drained], timeout: 8)
   }
 
   func testSigningRoundReviewHonorsExactStorageOwnerAndExclusiveAdmission() throws {
@@ -7733,7 +7838,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(on, off, "The shielded account QR display is byte-identical")
     XCTAssertEqual(sessions.renderedPairings.count, 2)
     XCTAssertEqual(sessions.renderedPairings[0], sessions.renderedPairings[1])
-    XCTAssertEqual(sessions.renderedPairings[1].first, 0xa5, "Five keys: no key 23")
+    let plainAccount = try TestAccountExport(sessions.renderedPairings[1])
+    XCTAssertEqual(sessions.renderedPairings[1].first, 0xa6, "Six keys: 2–6 and 21; no 22/23")
+    XCTAssertEqual(plainAccount.displayName, try store.selectedPresentation().name)
+    XCTAssertEqual(plainAccount.fieldCount, 6)
     let display = try XCTUnwrap(JSONSerialization.jsonObject(with: on) as? [String: Any])
     XCTAssertNil(display["quantumStorage"])
     XCTAssertEqual(protectedReads, 0, "No protected read is requested")
@@ -7748,7 +7856,7 @@ final class VaultTests: XCTestCase {
   func testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead() throws {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let (coordinator, _, directory) = try actualMultiWalletCoordinator(
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions, testLegacyKeychain: keychain)
     defer { try? FileManager.default.removeItem(at: directory) }
     onMain { coordinator.didBecomeActive() }
@@ -7768,18 +7876,31 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(account.seedFingerprint.count, 32)
     XCTAssertEqual(account.accountCommitment.count, 32)
 
-    XCTAssertEqual(pairingBytes.first, 0xa5)
-    var removedVersion = Data([0xa6, 1, 1])
+    XCTAssertEqual(pairingBytes.first, 0xa6)
+    XCTAssertEqual(account.fieldCount, 6)
+    XCTAssertEqual(account.displayName, try store.selectedPresentation().name)
+    // Preserve a separate five-key receiver fixture. Every mutation declares
+    // its actual entry count and keeps canonical key order except the duplicate.
+    XCTAssertNoThrow(try TestAccountExport(account.identityBytes))
+    let nameField = pairingBytes.dropFirst(account.identityBytes.count)
+    var removedVersion = Data([0xa7, 1, 1])
     removedVersion.append(pairingBytes.dropFirst())
     XCTAssertThrowsError(try TestAccountExport(removedVersion))
-    var removedSoftware = Data([0xa6])
-    removedSoftware.append(pairingBytes.dropFirst())
+    var removedSoftware = Data([0xa7])
+    removedSoftware.append(account.identityBytes.dropFirst())
     removedSoftware.append(contentsOf: [20, 0x83, 1, 0, 0])
+    removedSoftware.append(nameField)
     XCTAssertThrowsError(try TestAccountExport(removedSoftware))
-    var namedAccount = Data([0xa6])
-    namedAccount.append(pairingBytes.dropFirst())
-    namedAccount.append(contentsOf: [21, 0x61, 0x61])
-    XCTAssertNoThrow(try TestAccountExport(namedAccount))
+    var duplicateName = Data([0xa7])
+    duplicateName.append(pairingBytes.dropFirst())
+    duplicateName.append(nameField)
+    XCTAssertThrowsError(try TestAccountExport(duplicateName))
+    for field in [UInt8(22), UInt8(23)] {
+      var forbiddenCapability = Data([0xa7])
+      forbiddenCapability.append(pairingBytes.dropFirst())
+      forbiddenCapability.append(contentsOf: [field, 0])
+      XCTAssertThrowsError(try TestAccountExport(forbiddenCapability))
+    }
 
     let display = try XCTUnwrap(
       JSONSerialization.jsonObject(with: displayBytes) as? [String: Any]
@@ -13950,6 +14071,9 @@ private struct TestCborReader {
 }
 
 private struct TestAccountExport {
+  let fieldCount: Int
+  let displayName: String?
+  let identityBytes: Data
   let network: Int
   let seedFingerprint: Data
   let accountCommitment: Data
@@ -13957,7 +14081,8 @@ private struct TestAccountExport {
   init(_ bytes: Data) throws {
     var reader = TestCborReader(bytes)
     let fields = try reader.map()
-    guard (5...6).contains(fields),
+    fieldCount = fields
+    guard (5...8).contains(fields),
           try reader.unsigned() == 2 else { throw TestPairingDecodeError.invalid }
     network = try reader.unsigned()
     guard [1, 2].contains(network),
@@ -13969,6 +14094,8 @@ private struct TestAccountExport {
     guard !ufvk.isEmpty, ufvk.utf8.count <= 1024,
           try reader.unsigned() == 6 else { throw TestPairingDecodeError.invalid }
     accountCommitment = try reader.data()
+    identityBytes = Data([0xa5]) + bytes.dropFirst().prefix(reader.offset - 1)
+    var name: String?
     var lastKey = 6
     for _ in 5..<fields {
       let key = try reader.unsigned()
@@ -13976,10 +14103,13 @@ private struct TestAccountExport {
       lastKey = key
       switch key {
       case 21:
-        guard try reader.string().utf8.count <= 64 else { throw TestPairingDecodeError.invalid }
+        let value = try reader.string()
+        guard !value.isEmpty, value.utf8.count <= 64 else { throw TestPairingDecodeError.invalid }
+        name = value
       default: throw TestPairingDecodeError.invalid
       }
     }
+    displayName = name
     try reader.finish()
     guard seedFingerprint.count == 32, accountCommitment.count == 32 else {
       throw TestPairingDecodeError.invalid

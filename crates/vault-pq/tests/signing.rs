@@ -77,11 +77,11 @@ fn the_wallet_completes_the_transaction_it_would_have_signed_itself() {
     assert_eq!(payment.kind(), PqOutputKind::Transparent);
     assert!(payment.address().starts_with("tm"));
     assert_eq!(payment.value(), SEND_VALUE);
-    assert!(!payment.is_claimed_change());
+    assert!(!payment.is_claimed_own_key());
     assert_eq!(change.kind(), PqOutputKind::PqTransparent);
     assert!(change.address().starts_with("tutest1"));
     assert_eq!(change.value(), COIN_VALUE - SEND_VALUE - unsigned.fee);
-    assert!(change.is_claimed_change());
+    assert!(change.is_claimed_own_key());
 
     let response = sign(wallet.seed(), account(), &request, review.hash()).unwrap();
     let response = PqTransparentResponse::decode(&response.encode().unwrap()).unwrap();
@@ -122,7 +122,7 @@ fn unclaimed_outputs_are_payments_shown_with_their_address() {
         };
         assert_eq!(output.kind(), kind);
         assert!(output.address().starts_with(prefix), "{prefix}");
-        assert!(!output.is_claimed_change());
+        assert!(!output.is_claimed_own_key());
         assert_eq!(output.value() + review.fee(), COIN_VALUE);
         let response = sign(wallet.seed(), account(), &request, review.hash()).unwrap();
         assert_eq!(
@@ -272,7 +272,7 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
     let forged = export(&wallet.build(&forged).unwrap());
     // Shown with its address, as a claim.
     let shown = accept(&forged);
-    assert!(shown.outputs()[1].is_claimed_change());
+    assert!(shown.outputs()[1].is_claimed_own_key());
     assert!(shown.outputs()[1].address().starts_with("tutest1"));
     assert_eq!(refusal_after_approval(&forged), PqError::NotOwned);
     // Our origin for a key the output does not pay.
@@ -281,7 +281,7 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
     // Another seed's origin: ZIP 374 has a signer ignore it, so this is a payment.
     let theirs = to_change(foreign.commitment(0).unwrap(), theirs);
     let shown = accept(&export(&wallet.build(&theirs).unwrap()));
-    assert!(!shown.outputs()[1].is_claimed_change());
+    assert!(!shown.outputs()[1].is_claimed_own_key());
     // Change goes no higher than a spent key, where a restored wallet finds it.
     for (index, accepted) in [(0, true), (1, true), (2, false), (10, false)] {
         let mut payment = to_change(
@@ -291,7 +291,10 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
         payment.inputs = vec![wallet.input(1).unwrap()];
         let request = export(&wallet.build(&payment).unwrap());
         if accepted {
-            assert!(accept(&request).outputs()[1].is_claimed_change(), "{index}");
+            assert!(
+                accept(&request).outputs()[1].is_claimed_own_key(),
+                "{index}"
+            );
         } else {
             assert_eq!(refusal_for(account(), &request), PqError::KeyOrigin);
         }
@@ -544,7 +547,7 @@ fn an_approval_signs_only_the_request_it_reviewed() {
     let mut unclaimed = wallet.payment().unwrap();
     unclaimed.outputs[1].origin = None;
     let unclaimed = export(&wallet.build(&unclaimed).unwrap());
-    assert!(!accept(&unclaimed).outputs()[1].is_claimed_change());
+    assert!(!accept(&unclaimed).outputs()[1].is_claimed_own_key());
     others.push(unclaimed);
     for request in &others {
         accept(request);

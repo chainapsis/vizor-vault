@@ -112,7 +112,7 @@ void main() {
     expect(capacity.actions, hasLength(1));
     expect(
       tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
-      ResultTone.warn,
+      ResultTone.neutral,
     );
     expect(tester.getTopLeft(find.byWidget(capacity.actions.single)).dx, 24);
     expect(

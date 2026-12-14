@@ -6,10 +6,15 @@ import 'package:flutter/foundation.dart';
 
 import 'vault_name_policy.g.dart' as policy;
 
-/// A display-only alias entered locally on this signer.
+/// A display-only local label. Saved base aliases and the native, transient
+/// persona of a hidden or base-empty context are presentation only. A derived
+/// persona must never be saved through AccountDisplayNameClient or retained
+/// presentation storage; it belongs to the live native display projection.
 ///
-/// It is never an account identity, commitment, authorization input, export
-/// field, or host-provided label.
+/// It is never an account identity, commitment, authorization input, or
+/// host-provided label.
+/// The stored name or native derived persona is also sent as a bounded
+/// informational account QR label.
 final class AccountDisplayName {
   /// Check bounds and hidden characters before projecting a Rust-validated label.
   factory AccountDisplayName.fromStoredName(String input) {

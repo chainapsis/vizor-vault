@@ -1,4 +1,7 @@
 import 'package:flutter/services.dart';
+
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
@@ -239,11 +242,11 @@ void main() {
             'session': '0100000000000000',
           },
           'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-          'selectedWalletDisplayIdentity' => {
-            'version': 2,
-            'shortId': '6A6D D350',
-            'avatar': 2,
-          },
+          'selectedWalletDisplayIdentity' => const DisplayProjectionFixture(
+            shortId: '6A6D D350',
+            name: 'Calm Owl',
+            avatar: 2,
+          ).wire,
           _ => throw MissingPluginException(),
         },
       );
@@ -266,7 +269,7 @@ void main() {
       expect(find.text('Close now'), findsNothing);
       expect(find.textContaining('Closes when'), findsNothing);
       expect(find.text('Hidden vault'), findsNothing);
-      await tester.tap(find.text('Vault 1'));
+      await tester.tap(find.text('Calm Owl'));
       await tester.pumpAndSettle();
       expect(rig.passphrase.closures, isEmpty);
       expect(rig.app.hasPassphraseWallet, isTrue);
