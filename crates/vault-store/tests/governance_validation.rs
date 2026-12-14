@@ -824,22 +824,38 @@ fn synthetic_not_production_voting_nu7_dispatch_requires_snapshot_pczt_policy_tr
 }
 
 #[test]
-fn synthetic_nu8_governance_follows_the_snapshot_height() {
+fn synthetic_nu8_governance_matches_the_sdk_snapshot_branch_rule() {
     use vault_core::governance::GovernanceValidationError;
     use vault_protocol::NetworkId;
+    use zcash_protocol::consensus::{
+        NU8_MAINNET_ACTIVATION_HEIGHT, Network, NetworkUpgrade, Parameters as _,
+    };
 
     const ERAS: [SupportedConsensusBranch; 2] =
-        [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8];
-    // Mainnet has no NU8 height, so no snapshot there selects NU8.
+        [SupportedConsensusBranch::Nu8, SupportedConsensusBranch::Nu7];
+    // Branch-edited SDK fixtures exercise the snapshot rule, not the Wallet TX1 producer.
     for (fixture, network, nu8) in [
-        (&FIXTURES[0], NetworkId::Mainnet, None),
-        (&FIXTURES[4], NetworkId::Testnet, Some(4_726_000u32)),
+        (
+            &FIXTURES[0],
+            NetworkId::Mainnet,
+            u32::from(NU8_MAINNET_ACTIVATION_HEIGHT),
+        ),
+        (
+            &FIXTURES[4],
+            NetworkId::Testnet,
+            u32::from(
+                Network::TestNetwork
+                    .activation_height(NetworkUpgrade::Nu8)
+                    .unwrap(),
+            ),
+        ),
     ] {
         let account = account(fixture);
-        for height in [4_725_999, 4_726_000, 5_500_000] {
-            let snapshot_branch = match nu8 {
-                Some(activation) if height >= activation => SupportedConsensusBranch::Nu8,
-                _ => SupportedConsensusBranch::Nu7,
+        for height in [nu8 - 1, nu8, nu8 + 1] {
+            let snapshot_branch = if height >= nu8 {
+                SupportedConsensusBranch::Nu8
+            } else {
+                SupportedConsensusBranch::Nu7
             };
             for pczt_branch in ERAS {
                 for policy_branch in ERAS {
@@ -853,8 +869,9 @@ fn synthetic_nu8_governance_follows_the_snapshot_height() {
                     let case = format!(
                         "{network:?} {height} pczt={pczt_branch:?} policy={policy_branch:?}"
                     );
+                    eprintln!("GOVERNANCE {case}: {:?}", result.as_ref().err());
                     if pczt_branch == snapshot_branch && policy_branch == snapshot_branch {
-                        assert!(result.is_ok(), "{case}");
+                        assert!(result.is_ok(), "{case}: {:?}", result.as_ref().err());
                     } else {
                         assert!(
                             matches!(result, Err(GovernanceValidationError::Snapshot)),

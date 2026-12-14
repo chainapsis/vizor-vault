@@ -696,7 +696,7 @@ fn request_close(now: u64) -> Result<(u64, bool), VaultNativeStatus> {
 fn close_step(id: u64, now: u64) -> VaultNativeStatus {
     enum Action {
         Begin,
-        Commit(Zeroizing<VaultNativeToken>),
+        Commit(VaultNativeToken),
         Switch(u64),
     }
     let action = (|| {
@@ -743,7 +743,7 @@ fn close_step(id: u64, now: u64) -> VaultNativeStatus {
                     bytes: *closing.token,
                 });
             match token {
-                Some(token) => Action::Commit(Zeroizing::new(token)),
+                Some(token) => Action::Commit(token),
                 None => {
                     owner
                         .session_control
@@ -773,7 +773,7 @@ fn close_step(id: u64, now: u64) -> VaultNativeStatus {
             begun.close.zeroize();
             (status, status == VaultNativeStatus::Ok)
         }
-        Action::Commit(token) => (vault_passphrase_context_close_commit(*token), false),
+        Action::Commit(token) => (vault_passphrase_context_close_commit(token), false),
         Action::Switch(epoch) => (invalidate_viewing(Some(epoch), false), false),
     };
     let mut owner = match healthy_lock() {

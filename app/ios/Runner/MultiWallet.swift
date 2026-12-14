@@ -14,7 +14,32 @@ final class IOSWalletBytes {
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) throws -> T) rethrows -> T {
     try body(UnsafeBufferPointer(start:pointer,count:count))
   }
-  func erase() { _ = memset_s(pointer,max(1,count),0,max(1,count)) }
+  func erase() {
+    IOSSharedSpendBytes.erase(UnsafeMutableRawBufferPointer(start: pointer, count: max(1, count)))
+  }
+
+  /// All Data aliases share this allocation until the last consumer releases it.
+  func erasingData() -> Data {
+    Data(bytesNoCopy: pointer, count: count, deallocator: .custom { [self] _, _ in erase() })
+  }
+
+  /// The channel may retain its own copy after the source capability is retired.
+  func transportCopy() -> Data {
+    let copy = IOSWalletBytes(count: count)
+    copy.pointer.update(from: pointer, count: count)
+    return copy.erasingData()
+  }
+
+  static func tokenData(_ token: VaultNativeToken, prefix: UInt8? = nil) -> Data {
+    withUnsafeBytes(of: token) { bytes in
+      let offset = prefix == nil ? 0 : 1
+      let storage = IOSWalletBytes(count: offset + bytes.count)
+      if let prefix { storage.pointer[0] = prefix }
+      UnsafeMutableRawBufferPointer(start: storage.pointer + offset, count: bytes.count)
+        .copyMemory(from: bytes)
+      return storage.erasingData()
+    }
+  }
   deinit { erase(); pointer.deallocate() }
 }
 
@@ -62,21 +87,10 @@ final class IOSWalletReply {
     self.outcome=outcome;self.waitMs=(0..<8).reduce(0) { ($0 << 8) | UInt64(pointer[4+$1]) }
     let tokenStorage = IOSWalletBytes(count: 32)
     tokenStorage.pointer.update(from: pointer.advanced(by: 12), count: 32)
-    self.token = Self.ownedTokenData(tokenStorage); self.ranges = ranges
+    self.token = tokenStorage.erasingData(); self.ranges = ranges
     self.buffer=allocation
     allocation=VaultMobileBuffer(data:nil,len:0)
   }
-  private static func ownedTokenData(_ storage: IOSWalletBytes) -> Data {
-    // Token aliases share a separate allocation, never a Rust packet subpointer.
-    // The last Data owner erases it; IOSWalletBytes then frees its own allocation.
-    Data(bytesNoCopy: storage.pointer, count: storage.count,
-         deallocator: .custom { _, _ in storage.erase() })
-  }
-  #if DEBUG
-  static func testOwnedTokenData(_ storage: IOSWalletBytes) -> Data {
-    ownedTokenData(storage)
-  }
-  #endif
   var counter: Data { publicBytes(0) }
   var document: Data { publicBytes(1) }
   var hasToken: Bool { token.contains { $0 != 0 } }
@@ -214,9 +228,7 @@ enum IOSSelectedReauthorizationPurpose: UInt8 {
   case pqAccountQr = 6
 
   func intent(token: VaultNativeToken) -> Data {
-    var value = Data([rawValue])
-    withUnsafeBytes(of: token) { value.append(contentsOf: $0) }
-    return value
+    IOSWalletBytes.tokenData(token, prefix: rawValue)
   }
 }
 
@@ -1794,8 +1806,7 @@ final class IOSMultiWalletStore {
   ) throws -> IOSWalletAttemptResult {
     guard current() else { throw IOSVaultFailure.cancelled }
     _ = try IOSWalletAdditionMetadata(metadata)
-    let draftToken = withUnsafeBytes(of: draftToken) { Data($0) }
-    guard draftToken.count == 32, draftToken.contains(where: { $0 != 0 }),
+    guard withUnsafeBytes(of: draftToken, { $0.count == 32 && $0.contains { $0 != 0 } }),
           authorization.count == 32, authorization.contains(where: { $0 != 0 }) else {
       throw IOSVaultFailure.invalidInput
     }
@@ -1813,7 +1824,7 @@ final class IOSMultiWalletStore {
           throw IOSVaultFailure.storage
         }
         let staged = try answers.withDraftAnswers { answerBytes in
-          try draftToken.withUnsafeBytes { draftBytes in
+          try withUnsafeBytes(of: draftToken) { draftBytes in
             try IOSWalletNative.call(
               14, root: root, document: authorizedDocument, counter: authorizedCounter,
               pin: answerBytes, material: draftBytes.bindMemory(to: UInt8.self),

@@ -62,7 +62,7 @@ zcash_protocol = { package = "zakura-protocol", version = "=5.4.0", default-feat
 # ZIP-32 account ids, scopes, diversifiers and seed fingerprints. zcash/zip32; MIT OR Apache-2.0.
 zip32 = { version = "=0.2.1", default-features = false }
 # Clears owned seed, key, signature and payload buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
-zeroize = "1.9.1"
+zeroize = { version = "1.9.1", features = ["serde"] }
 # Immutable transaction validation and viewing contexts. This workspace.
 vault-core = { path = "../vault-core" }
 # Experimental post-quantum transparent review and signing. This workspace.

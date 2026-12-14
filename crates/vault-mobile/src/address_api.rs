@@ -216,17 +216,17 @@ impl SessionOwner {
         }
         let handle = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
         self.state = SessionState::Address(AddressSession {
-            handle,
+            handle: handle.bytes,
             lifetime,
             stage: AddressStage::Scanning,
             unified_selection: None,
         });
-        Ok(VaultNativeToken { bytes: handle })
+        Ok(handle)
     }
 
     fn address_claim(
         &mut self,
-        handle: VaultNativeToken,
+        handle: &VaultNativeToken,
         now: Instant,
     ) -> Result<(), VaultNativeStatus> {
         if self.is_expired(now) {
@@ -248,7 +248,7 @@ impl SessionOwner {
 
     fn address_commit(
         &mut self,
-        handle: VaultNativeToken,
+        handle: &VaultNativeToken,
         computed: Result<VaultAddressVerificationResult, VaultNativeStatus>,
         now: Instant,
     ) -> Result<VaultAddressVerificationResult, VaultNativeStatus> {
@@ -276,7 +276,7 @@ impl SessionOwner {
 
     fn address_publish(
         &mut self,
-        handle: VaultNativeToken,
+        handle: &VaultNativeToken,
         computed: Result<VaultAddressVerificationResult, VaultNativeStatus>,
         viewing_current: bool,
         now: Instant,
@@ -297,7 +297,7 @@ impl SessionOwner {
 
     fn address_unified_selection(
         &self,
-        handle: VaultNativeToken,
+        handle: &VaultNativeToken,
     ) -> Result<Option<unified_scan_api::UnifiedSelection>, VaultNativeStatus> {
         let SessionState::Address(current) = &self.state else {
             return Err(VaultNativeStatus::InvalidHandle);
@@ -328,18 +328,18 @@ pub(super) fn adopt_unified_locked(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
     neutral: VaultNativeToken,
-    handle: [u8; HANDLE_BYTES],
+    handle: VaultNativeToken,
 ) -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeStatus> {
-    unified_scan_api::validate_transfer_locked(viewing, session, neutral, Instant::now())?;
+    unified_scan_api::validate_transfer_locked(viewing, session, &neutral, Instant::now())?;
     let unified = unified_scan_api::take_transfer_locked(session, neutral);
     let lifetime = unified.lifetime;
     session.state = SessionState::Address(AddressSession {
-        handle,
+        handle: handle.bytes,
         lifetime,
         stage: AddressStage::Scanning,
         unified_selection: Some(unified.selection),
     });
-    Ok((VaultNativeToken { bytes: handle }, lifetime))
+    Ok((handle, lifetime))
 }
 
 fn map_check_error(error: AddressCheckError) -> VaultNativeStatus {
@@ -432,28 +432,28 @@ pub unsafe extern "C" fn vault_custody_verify_address(
         let address = candidate(unsafe { std::slice::from_raw_parts(address, address_len) })?;
         let _retirement = viewing_api::RetirementOnDrop;
         let unified_selection = native_api::with_owner(|owner| {
-            owner.address_claim(handle, Instant::now())?;
-            owner.address_unified_selection(handle)
+            owner.address_claim(&handle, Instant::now())?;
+            owner.address_unified_selection(&handle)
         })??;
         admitted = true;
         if let Some(selection) = unified_selection {
             let result = compute(
                 selection.identity.signing_account().account_context(),
                 address,
-                |_| unified_scan_api::address_compute_is_current(&selection, handle),
+                |_| unified_scan_api::address_compute_is_current(&selection, &handle),
             );
             unified_scan_api::with_address_publication_fence(&selection, |owner, current| {
-                owner.address_publish(handle, result, current, Instant::now())
+                owner.address_publish(&handle, result, current, Instant::now())
             })?
         } else {
             let viewing = viewing_api::snapshot()?;
             let result = compute(
                 viewing.identity.signing_account().account_context(),
                 address,
-                |_| viewing_api::address_compute_is_current(&viewing, handle),
+                |_| viewing_api::address_compute_is_current(&viewing, &handle),
             );
             viewing_api::with_address_publication_fence(viewing.generation, |owner, current| {
-                owner.address_publish(handle, result, current, Instant::now())
+                owner.address_publish(&handle, result, current, Instant::now())
             })?
         }
     }))
@@ -554,9 +554,9 @@ mod tests {
                 .unwrap();
             let address = case["address"].as_str().unwrap();
             candidate(address.as_bytes()).unwrap();
-            owner.address_claim(token, now).unwrap();
+            owner.address_claim(&token, now).unwrap();
             let result = owner
-                .address_commit(token, compute_payload(payload.as_slice(), address), now)
+                .address_commit(&token, compute_payload(payload.as_slice(), address), now)
                 .unwrap();
             assert_eq!(result.status, VaultNativeStatus::Ok);
             assert_eq!(
@@ -578,11 +578,11 @@ mod tests {
                     .all(|byte| *byte == 0)
             );
             assert_eq!(
-                owner.address_claim(token, now),
+                owner.address_claim(&token, now),
                 Err(VaultNativeStatus::Pending)
             );
-            assert_eq!(owner.active_handle(), Some(token.bytes));
-            owner.cancel_handle(token.bytes, now).unwrap();
+            assert_eq!(owner.active_handle(), Some(&token.bytes));
+            owner.cancel_handle(&token.bytes, now).unwrap();
         }
     }
 
@@ -633,10 +633,10 @@ mod tests {
                 qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
             )
             .unwrap();
-        owner.address_claim(token, now).unwrap();
+        owner.address_claim(&token, now).unwrap();
         let result = owner
             .address_commit(
-                token,
+                &token,
                 compute_payload(own.as_slice(), &foreign_address),
                 now,
             )
@@ -673,8 +673,9 @@ mod tests {
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         let address = vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1];
         // SAFETY: The test-owned bytes remain readable for this call.
-        let result =
-            unsafe { vault_custody_verify_address(begun.lease, address.as_ptr(), address.len()) };
+        let result = unsafe {
+            vault_custody_verify_address(begun.lease.clone(), address.as_ptr(), address.len())
+        };
         assert_eq!(result.status, VaultNativeStatus::ResourceLimit);
         assert_eq!(
             crate::vault_native_cancel_handle(begun.lease),
@@ -693,18 +694,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            owner.address_claim(VaultNativeToken { bytes: [0; 32] }, now),
+            owner.address_claim(&VaultNativeToken { bytes: [0; 32] }, now),
             Err(VaultNativeStatus::InvalidHandle)
         );
-        owner.address_claim(token, now).unwrap();
+        owner.address_claim(&token, now).unwrap();
         assert_eq!(
-            owner.address_claim(token, now),
+            owner.address_claim(&token, now),
             Err(VaultNativeStatus::Pending)
         );
         assert!(
             matches!(&owner.state, SessionState::Address(current) if current.stage == AddressStage::Verifying)
         );
-        assert_eq!(owner.active_handle(), Some(token.bytes));
+        assert_eq!(owner.active_handle(), Some(&token.bytes));
     }
 
     #[test]
@@ -720,16 +721,16 @@ mod tests {
                 .unwrap();
             if at_claim {
                 assert_eq!(
-                    owner.address_claim(token, now + SESSION_TIMEOUT),
+                    owner.address_claim(&token, now + SESSION_TIMEOUT),
                     Err(VaultNativeStatus::Expired)
                 );
             } else {
                 owner
-                    .address_claim(token, now + SESSION_TIMEOUT - Duration::from_millis(1))
+                    .address_claim(&token, now + SESSION_TIMEOUT - Duration::from_millis(1))
                     .unwrap();
                 assert_eq!(
                     owner
-                        .address_commit(token, Ok(synthetic_completed()), now + SESSION_TIMEOUT)
+                        .address_commit(&token, Ok(synthetic_completed()), now + SESSION_TIMEOUT)
                         .err(),
                     Some(VaultNativeStatus::Expired)
                 );
@@ -748,9 +749,9 @@ mod tests {
                 qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
             )
             .unwrap();
-        owner.address_claim(old, now).unwrap();
+        owner.address_claim(&old, now).unwrap();
         let computed = compute_payload(payload().as_slice(), &address());
-        owner.cancel_handle(old.bytes, now).unwrap();
+        owner.cancel_handle(&old.bytes, now).unwrap();
         let replacement = owner
             .address_begin(
                 now,
@@ -759,12 +760,12 @@ mod tests {
             .unwrap();
         assert_ne!(old.bytes, replacement.bytes);
         assert_eq!(
-            owner.address_commit(old, computed, now).err(),
+            owner.address_commit(&old, computed, now).err(),
             Some(VaultNativeStatus::InvalidHandle)
         );
-        assert_eq!(owner.active_handle(), Some(replacement.bytes));
-        assert!(owner.cancel_handle(old.bytes, now).is_err());
-        assert_eq!(owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(owner.active_handle(), Some(&replacement.bytes));
+        assert!(owner.cancel_handle(&old.bytes, now).is_err());
+        assert_eq!(owner.active_handle(), Some(&replacement.bytes));
     }
 
     #[test]
@@ -777,8 +778,8 @@ mod tests {
                 qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
             )
             .unwrap();
-        owner.address_claim(stale, now).unwrap();
-        owner.cancel_handle(stale.bytes, now).unwrap();
+        owner.address_claim(&stale, now).unwrap();
+        owner.cancel_handle(&stale.bytes, now).unwrap();
         let replacement = owner
             .address_begin(
                 now,
@@ -788,11 +789,11 @@ mod tests {
 
         assert_eq!(
             owner
-                .address_publish(stale, Err(VaultNativeStatus::ViewingStale), true, now,)
+                .address_publish(&stale, Err(VaultNativeStatus::ViewingStale), true, now,)
                 .err(),
             Some(VaultNativeStatus::ViewingStale)
         );
-        assert_eq!(owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(owner.active_handle(), Some(&replacement.bytes));
     }
 
     #[test]
@@ -805,12 +806,12 @@ mod tests {
                 qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
             )
             .unwrap();
-        owner.address_claim(token, now).unwrap();
+        owner.address_claim(&token, now).unwrap();
         let mut bytes = payload();
         bytes[48] ^= 1;
         assert_eq!(
             owner
-                .address_commit(token, compute_payload(bytes.as_slice(), &address()), now)
+                .address_commit(&token, compute_payload(bytes.as_slice(), &address()), now)
                 .err(),
             Some(VaultNativeStatus::InvalidInput)
         );
@@ -846,7 +847,7 @@ mod tests {
                 .err(),
             Some(VaultNativeStatus::Pending)
         );
-        assert_eq!(owner.active_handle(), Some(token.bytes));
+        assert_eq!(owner.active_handle(), Some(&token.bytes));
     }
 
     #[test]
@@ -861,7 +862,7 @@ mod tests {
             let mut cancelled = false;
             let delivered: Result<(), _> = deliver_address_result(
                 result,
-                handle,
+                handle.clone(),
                 |_, bytes| {
                     assert_eq!(bytes.len(), 556);
                     Err(VaultNativeStatus::Internal)
@@ -927,7 +928,7 @@ mod tests {
                 qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
             )
             .unwrap();
-        owner.cancel_handle(stale.bytes, now).unwrap();
+        owner.cancel_handle(&stale.bytes, now).unwrap();
         let replacement = owner
             .address_begin(
                 now,
@@ -940,7 +941,7 @@ mod tests {
             |_, _| Err(VaultNativeStatus::Unavailable),
             |exact| {
                 owner
-                    .cancel_handle(exact.bytes, now)
+                    .cancel_handle(&exact.bytes, now)
                     .map(|_| VaultNativeStatus::Ok)
                     .unwrap_or_else(|error| match error {
                         StableError::InvalidHandle => VaultNativeStatus::InvalidHandle,
@@ -950,7 +951,7 @@ mod tests {
             },
         );
         assert_eq!(delivered, Err(VaultNativeStatus::Unavailable));
-        assert_eq!(owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(owner.active_handle(), Some(&replacement.bytes));
     }
 }
 
