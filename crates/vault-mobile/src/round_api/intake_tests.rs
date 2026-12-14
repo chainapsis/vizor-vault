@@ -2920,6 +2920,111 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     terminal_cancel(terminal).unwrap();
 }
 
+fn assert_decode_boundary_retains_predecessor(
+    fixture: fn() -> (
+        RoundScanBegin,
+        Vec<String>,
+        RoundResponseHandle,
+        RoundTerminalCancelToken,
+    ),
+) {
+    let _guard = crate::lock_process_owner_for_test();
+    let (staged, fragments, response, _) = fixture();
+    let original_metadata = Zeroizing::new(redisplay(&response).unwrap().metadata().to_vec());
+    let (payload, published, retire, terminal, generation, origin) = {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!("live round")
+        };
+        let RoundSession::Staging(staging) = round.as_ref() else {
+            panic!("staged fixture")
+        };
+        (
+            Arc::downgrade(&staging.predecessor.value.response),
+            Arc::downgrade(&accepted.accepted),
+            staging.predecessor.value.request_retire.clone(),
+            staging.predecessor.value.terminal_cancel.clone(),
+            accepted.generation,
+            accepted.origin,
+        )
+    };
+    for fragment in fragments {
+        scan_frame(&staged.scan, &fragment).unwrap();
+    }
+    let hidden = camera_stopped(&staged.scan).unwrap().hidden;
+    // Baseline characterization: the existing entry commits before native
+    // decode. The new prepared entry must keep these exact resources instead.
+    let candidate = reviewed(acknowledge_hidden(&hidden).unwrap());
+    let mut violations = Vec::new();
+    if payload.upgrade().is_none() {
+        violations.push("predecessor response destroyed before decode acceptance");
+    }
+    let exact_predecessor = {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        match (&viewing.round.accepted, &owner.state) {
+            (Some(accepted), SessionState::Round(round)) => match round.as_ref() {
+                RoundSession::Staging(staging) => {
+                    published.ptr_eq(&Arc::downgrade(&accepted.accepted))
+                        && payload.ptr_eq(&Arc::downgrade(&staging.predecessor.value.response))
+                        && staging.predecessor.value.request_retire == retire
+                        && staging.predecessor.value.terminal_cancel == terminal
+                        && accepted.generation == generation
+                        && accepted.origin == origin
+                        && accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    };
+    if !exact_predecessor {
+        violations.push("exact predecessor owner or delivery state rotated before commit");
+    }
+    match redisplay(&response) {
+        Ok(snapshot) if snapshot.metadata() == original_metadata.as_slice() => {}
+        _ => violations.push("exact original response cannot redisplay before commit"),
+    }
+    let snapshot = review(candidate.review()).unwrap();
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    if approve(candidate.review(), binding).is_ok() {
+        violations.push("approval lease issued before native decode commit");
+    }
+    assert!(
+        violations.is_empty(),
+        "decode boundary violations: {violations:?}"
+    );
+}
+
+#[test]
+fn prepared_successor_retains_predecessor_until_decode_commit() {
+    assert_decode_boundary_retains_predecessor(abi_next_request_successor);
+}
+
+#[test]
+fn prepared_replacement_retains_predecessor_until_decode_commit() {
+    assert_decode_boundary_retains_predecessor(abi_next_request_replacement);
+}
+
+#[test]
+fn prepared_initial_review_cannot_approve_before_decode_commit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, scan) = begin_base();
+    feed(&scan.scan, &request);
+    let hidden = camera_stopped(&scan.scan).unwrap().hidden;
+    let candidate = reviewed(acknowledge_hidden(&hidden).unwrap());
+    let snapshot = review(candidate.review()).unwrap();
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    assert!(
+        approve(candidate.review(), binding).is_err(),
+        "approval lease issued before native decode commit"
+    );
+}
+
 pub(crate) fn abi_next_request_successor() -> (
     RoundScanBegin,
     Vec<String>,
