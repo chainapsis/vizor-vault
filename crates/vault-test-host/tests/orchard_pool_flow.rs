@@ -1,7 +1,6 @@
 //! Public producer regressions for the post-NU6.3 Orchard turnstile.
 
 use std::convert::Infallible;
-use vault_core::consensus_parameters::NU8_MAINNET_ACTIVATION_HEIGHT;
 
 use incrementalmerkletree::Retention;
 use orchard::keys::{FullViewingKey, Scope, SpendingKey};
@@ -45,6 +44,7 @@ use zcash_protocol::{
     value::Zatoshis,
 };
 
+const NU8_MAINNET_ACTIVATION_HEIGHT: u32 = 3_685_000;
 const INPUT: u64 = 1_000_000;
 const FEE: u64 = 30_000;
 

@@ -11,23 +11,23 @@ use zeroize::Zeroize;
 mod sealed {
     pub trait InlineKey {}
 
-    // zakura-sapling-crypto 7.0.0-alpha.8: extended metadata/chain code/diversifier key,
+    // zakura-sapling-crypto 7.0.0: extended metadata/chain code/diversifier key,
     // expanded ask/nsk/ovk are all inline. The signing key's
     // nested scalar and verification point also own no indirect resources.
     impl InlineKey for sapling::zip32::ExtendedSpendingKey {}
     impl InlineKey for sapling::keys::ExpandedSpendingKey {}
 
-    // zakura-orchard 7.0.0-alpha.8: SpendingKey is a Copy wrapper around [u8; 32]
+    // zakura-orchard 7.0.0: SpendingKey is a Copy wrapper around [u8; 32]
     // with no Drop, so each use would otherwise leave an unerased copy.
     impl InlineKey for orchard::keys::SpendingKey {}
 
-    // zakura-orchard 7.0.0-alpha.8 with backend-halo2: SpendAuthorizingKey wraps the
-    // crate's redpallas SigningKey, an enum over the Copy zakura-reddsa 7.0.0-alpha.8
+    // zakura-orchard 7.0.0 with backend-halo2: SpendAuthorizingKey wraps the
+    // crate's redpallas SigningKey, an enum over the Copy zakura-reddsa 7.0.0
     // (pallas-pasta) SigningKey. Its Fq scalar ([u64; 4]), Ep point (three Fp
     // [u64; 4] coordinates) and [u8; 32] encoding are inline, without Drop.
     impl InlineKey for orchard::keys::SpendAuthorizingKey {}
 
-    // zakura-transparent 7.0.0-alpha.8 AccountPrivKey wraps bip32 0.6.0
+    // zakura-transparent 7.0.0 AccountPrivKey wraps bip32 0.6.0
     // ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>. Its secret scalar,
     // depth, parent fingerprint, child number and chain code are inline,
     // without allocations, references or nested destructors.
