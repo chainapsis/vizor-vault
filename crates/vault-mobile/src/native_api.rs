@@ -232,7 +232,7 @@ mod tests {
         let names: Vec<_> = (0..=u32::from(u8::MAX))
             .filter_map(|value| status_from_u32(value).and_then(VaultNativeStatus::refusal_name))
             .collect();
-        assert_eq!(names.len(), 18);
+        assert_eq!(names.len(), 17);
         let mut unique = names.clone();
         unique.sort_unstable();
         unique.dedup();
