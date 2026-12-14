@@ -27,22 +27,11 @@ fn raw_pczt(value: Value) -> Vec<u8> {
 mod fixture_support;
 use fixture_support::{FIXTURES, account, decorate};
 
-fn synthetic_branch_snapshot_pczt(
-    fixture: &fixture_support::Fixture,
-    raw_branch: u32,
-    snapshot_height: u32,
-) -> Vec<u8> {
-    let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
-    let mut witness = context(&manifest, &manifest["bundles"][0]);
-    witness.snapshot_height = snapshot_height;
-    let decorated = Updater::new(Pczt::parse(fixture.pczts[0]).unwrap())
-        .update_global_with(|mut global| {
-            global.set_proprietary(context_key().into(), witness.encode().unwrap());
-        })
-        .finish()
-        .serialize()
-        .unwrap();
-    let mut value = json_pczt(&decorated);
+#[path = "../../test-support/governance/tx1_profile_fixture.rs"]
+mod tx1_fixtures;
+
+fn changed_branch_pczt(original: &[u8], raw_branch: u32) -> Vec<u8> {
+    let mut value = json_pczt(original);
     value["global"]["consensus_branch_id"] = serde_json::json!(raw_branch);
     raw_pczt(value)
 }
@@ -590,7 +579,7 @@ fn governance_predicate_checks_review_and_input_bounds_before_buffer_allocation(
 }
 
 #[test]
-fn governance_predicate_rejects_stale_digest_wrong_account_network_and_snapshot_branch() {
+fn governance_predicate_rejects_stale_digest_wrong_account_network_and_pre_activation_snapshot() {
     use vault_core::governance::GovernanceValidationError as Error;
     use vault_protocol::{AccountCommitment, NetworkId as Network};
     let f = &FIXTURES[0];
@@ -704,165 +693,127 @@ fn governance_predicate_rejects_duplicate_local_note_facts_before_action_verific
 }
 
 #[test]
-fn governance_exact_policy_tracks_snapshot_branch_at_common4_activation_boundaries() {
+fn governance_exact_policy_keeps_the_fixed_tx1_profile_at_nu7_boundaries() {
+    use vault_core::governance::GovernanceValidationError;
+    use vault_core::signing_round_verification::{self as rounds, SigningRoundLimits};
+    use vault_protocol::NetworkId;
+
+    for (network, heights) in [
+        (NetworkId::Mainnet, &tx1_fixtures::HEIGHTS[..3]),
+        (NetworkId::Testnet, &[4_465_025, 4_465_026, 4_465_027][..]),
+    ] {
+        let account = tx1_fixtures::account(network);
+        for &height in heights {
+            let fixture = tx1_fixtures::load(height);
+            let request = tx1_fixtures::request(&fixture);
+            let policy = SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu6_3);
+            let validated = validate_delegation(&account, policy, &request).unwrap();
+            assert_eq!(validated.review().snapshot_height, height);
+            assert_eq!(validated.review().consensus_branch_id, 0x37a5_165b);
+            rounds::prepare_round_zero(
+                &account,
+                policy,
+                tx1_fixtures::round(&fixture),
+                SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap(),
+            )
+            .unwrap();
+            for wrong in [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8] {
+                assert!(matches!(
+                    validate_delegation(
+                        &account,
+                        SpendPolicy::provisional_exact(network, wrong),
+                        &request
+                    ),
+                    Err(GovernanceValidationError::Snapshot)
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn synthetic_branch_edits_cannot_replace_the_sdk_tx1_signature_profile() {
     use vault_core::governance::GovernanceValidationError;
     use vault_protocol::NetworkId;
     use zcash_protocol::consensus::BranchId;
 
-    for (fixture, network, activation) in [
-        (&FIXTURES[0], NetworkId::Mainnet, 3_543_405u32),
-        (&FIXTURES[4], NetworkId::Testnet, 4_465_026u32),
+    for (network, height) in [
+        (NetworkId::Mainnet, 3_543_405),
+        (NetworkId::Testnet, 4_465_026),
     ] {
-        let account = account(fixture);
-        for height in [activation - 1, activation, activation + 1] {
-            let raw = synthetic_branch_snapshot_pczt(fixture, u32::from(BranchId::Nu6_3), height);
-            let nu6_3_result = validate_delegation(
+        let account = tx1_fixtures::account(network);
+        let original = tx1_fixtures::request(&tx1_fixtures::load(height));
+        for raw_branch in [
+            u32::from(BranchId::Nu7),
+            u32::from(BranchId::Nu8),
+            0xdead_beef,
+        ] {
+            let raw = changed_branch_pczt(original.pczt(), raw_branch);
+            let edited = request(&account, raw);
+            let branch = SupportedConsensusBranch::try_from(raw_branch)
+                .unwrap_or(SupportedConsensusBranch::Nu6_3);
+            assert!(matches!(
+                validate_delegation(
+                    &account,
+                    SpendPolicy::provisional_exact(network, branch),
+                    &edited
+                ),
+                Err(GovernanceValidationError::Snapshot)
+            ));
+            if raw_branch == u32::from(BranchId::Nu7) {
+                let original_hash =
+                    pczt::roles::signer::Signer::new(Pczt::parse(original.pczt()).unwrap())
+                        .unwrap()
+                        .shielded_sighash();
+                let edited_hash =
+                    pczt::roles::signer::Signer::new(Pczt::parse(edited.pczt()).unwrap())
+                        .unwrap()
+                        .shielded_sighash();
+                assert_ne!(
+                    original_hash, edited_hash,
+                    "NU7 header changes the original signature domain"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn governance_fixed_tx1_profile_is_independent_of_nu8_snapshot_schedules() {
+    use vault_core::governance::GovernanceValidationError;
+    use vault_protocol::NetworkId;
+    use zcash_protocol::consensus::BranchId;
+
+    for (network, heights) in [
+        (NetworkId::Mainnet, &tx1_fixtures::HEIGHTS[3..]),
+        (NetworkId::Testnet, &[4_725_999, 4_726_000, 4_726_001][..]),
+    ] {
+        let account = tx1_fixtures::account(network);
+        for &height in heights {
+            let original = tx1_fixtures::request(&tx1_fixtures::load(height));
+            let valid = validate_delegation(
                 &account,
                 SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu6_3),
-                &request(&account, raw.clone()),
+                &original,
+            )
+            .unwrap();
+            assert_eq!(valid.review().snapshot_height, height);
+            assert_eq!(
+                valid.review().consensus_branch_id,
+                u32::from(BranchId::Nu6_3)
             );
-            let nu7_result = validate_delegation(
+            let edited = request(
                 &account,
-                SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu7),
-                &request(&account, raw),
+                changed_branch_pczt(original.pczt(), u32::from(BranchId::Nu8)),
             );
-            if height < activation {
-                assert!(nu6_3_result.is_ok());
-                assert!(matches!(
-                    nu7_result,
-                    Err(GovernanceValidationError::Snapshot)
-                ));
-            } else {
-                assert!(matches!(
-                    nu6_3_result,
-                    Err(GovernanceValidationError::Snapshot)
-                ));
-                assert!(matches!(
-                    nu7_result,
-                    Err(GovernanceValidationError::Snapshot)
-                ));
-            }
-        }
-    }
-}
-
-#[test]
-fn synthetic_not_production_voting_nu7_dispatch_requires_snapshot_pczt_policy_triple_match() {
-    use vault_core::governance::GovernanceValidationError;
-    use vault_protocol::NetworkId;
-    use zcash_protocol::consensus::BranchId;
-
-    for (fixture, network, activation) in [
-        (&FIXTURES[0], NetworkId::Mainnet, 3_543_405u32),
-        (&FIXTURES[4], NetworkId::Testnet, 4_465_026u32),
-    ] {
-        let account = account(fixture);
-        for height in [activation - 1, activation, activation + 1] {
-            let snapshot_branch = if height < activation {
-                SupportedConsensusBranch::Nu6_3
-            } else {
-                SupportedConsensusBranch::Nu7
-            };
-            for pczt_branch in [
-                SupportedConsensusBranch::Nu6_3,
-                SupportedConsensusBranch::Nu7,
-            ] {
-                for policy_branch in [
-                    SupportedConsensusBranch::Nu6_3,
-                    SupportedConsensusBranch::Nu7,
-                ] {
-                    let raw =
-                        synthetic_branch_snapshot_pczt(fixture, u32::from(pczt_branch), height);
-                    let result = validate_delegation(
-                        &account,
-                        SpendPolicy::provisional_exact(network, policy_branch),
-                        &request(&account, raw),
-                    );
-                    if pczt_branch == snapshot_branch && policy_branch == snapshot_branch {
-                        assert!(result.is_ok(), "{network:?} height={height}");
-                    } else {
-                        assert!(
-                            matches!(result, Err(GovernanceValidationError::Snapshot)),
-                            "{network:?} height={height} pczt={pczt_branch:?} policy={policy_branch:?}"
-                        );
-                    }
-                }
-            }
-        }
-
-        let unknown = synthetic_branch_snapshot_pczt(fixture, 0xdead_beef, activation);
-        assert!(matches!(
-            validate_delegation(
-                &account,
-                SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu7),
-                &request(&account, unknown),
-            ),
-            Err(GovernanceValidationError::Snapshot)
-        ));
-
-        let synthetic_nu7 =
-            synthetic_branch_snapshot_pczt(fixture, u32::from(BranchId::Nu7), activation);
-        let validated = validate_delegation(
-            &account,
-            SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu7),
-            &request(&account, synthetic_nu7),
-        )
-        .unwrap();
-        let rk = *Pczt::parse(fixture.pczts[0]).unwrap().ironwood().actions()[0]
-            .spend()
-            .rk();
-        let old_signature =
-            Signature::<SpendAuth>::from(<[u8; 64]>::try_from(fixture.signatures[0]).unwrap());
-        assert!(
-            VerificationKey::<SpendAuth>::try_from(rk)
-                .unwrap()
-                .verify(validated.shielded_sighash(), &old_signature)
-                .is_err(),
-            "a frozen NU6.3 reference signature must not verify for synthetic NU7"
-        );
-    }
-}
-
-#[test]
-fn synthetic_nu8_governance_follows_the_snapshot_height() {
-    use vault_core::governance::GovernanceValidationError;
-    use vault_protocol::NetworkId;
-
-    const ERAS: [SupportedConsensusBranch; 2] =
-        [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8];
-    // Mainnet has no NU8 height, so no snapshot there selects NU8.
-    for (fixture, network, nu8) in [
-        (&FIXTURES[0], NetworkId::Mainnet, None),
-        (&FIXTURES[4], NetworkId::Testnet, Some(4_726_000u32)),
-    ] {
-        let account = account(fixture);
-        for height in [4_725_999, 4_726_000, 5_500_000] {
-            let snapshot_branch = match nu8 {
-                Some(activation) if height >= activation => SupportedConsensusBranch::Nu8,
-                _ => SupportedConsensusBranch::Nu7,
-            };
-            for pczt_branch in ERAS {
-                for policy_branch in ERAS {
-                    let raw =
-                        synthetic_branch_snapshot_pczt(fixture, u32::from(pczt_branch), height);
-                    let result = validate_delegation(
-                        &account,
-                        SpendPolicy::provisional_exact(network, policy_branch),
-                        &request(&account, raw),
-                    );
-                    let case = format!(
-                        "{network:?} {height} pczt={pczt_branch:?} policy={policy_branch:?}"
-                    );
-                    if pczt_branch == snapshot_branch && policy_branch == snapshot_branch {
-                        assert!(result.is_ok(), "{case}");
-                    } else {
-                        assert!(
-                            matches!(result, Err(GovernanceValidationError::Snapshot)),
-                            "{case}"
-                        );
-                    }
-                }
-            }
+            assert!(matches!(
+                validate_delegation(
+                    &account,
+                    SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu8),
+                    &edited
+                ),
+                Err(GovernanceValidationError::Snapshot)
+            ));
         }
     }
 }
