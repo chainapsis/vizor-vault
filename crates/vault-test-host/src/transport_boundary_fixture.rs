@@ -238,7 +238,8 @@ mod tests {
         let carriers = carriers().unwrap();
         assert_eq!(carriers.at_limit.len(), 180);
         assert_eq!(carriers.over_limit.len(), 181);
-        assert_eq!(carriers.ordinary_cycle.len(), 87);
+        // 66,025 independent request bytes, with 800-byte source parts.
+        assert_eq!(carriers.ordinary_cycle.len(), 83);
         verify_carriers(&carriers).unwrap();
     }
 

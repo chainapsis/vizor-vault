@@ -831,6 +831,11 @@ private final class IOSAccountExportOwner {
   deinit { _ = requestCancellation() }
 }
 
+struct IOSPreparedRoundSnapshot {
+  let binding: [UInt8]
+  let byteCount: Int
+}
+
 private enum IOSVaultReadIntent {
   case signingRoundReview(IOSNativeHandle<VaultNativeToken>)
   case signingRoundFinish(IOSSigningRoundLeaseOwner)
@@ -1337,10 +1342,11 @@ private final class IOSVaultStore {
     token: VaultNativeToken,
     admission: IOSRustAdmission,
     admissionTicket: IOSRustAdmission.Ticket,
-    isCurrent: () -> Bool
+    isCurrent: () -> Bool,
+    prepared: IOSPreparedRoundSnapshot? = nil
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
-    var native = sessions.reviewRound(token)
+    var native = prepared == nil ? sessions.reviewRound(token) : sessions.preparedReviewRound(token)
     defer { withUnsafeMutableBytes(of: &native) { IOSSharedSpendBytes.erase($0) } }
     var binding = withUnsafeBytes(of: &native.review_binding) { Array($0) }
     withUnsafeMutableBytes(of: &native.review_binding) { IOSSharedSpendBytes.erase($0) }
@@ -1357,6 +1363,11 @@ private final class IOSVaultStore {
       }
     }
     guard IOSSharedSpendBytes.sameToken(native.review, token),
+          prepared.map({ expected in
+            expected.binding == binding && expected.byteCount > 0 &&
+              expected.byteCount <= IOSSigningRoundLimits.maximumReviewBytes &&
+              buffer.withBytes({ $0.count == expected.byteCount }) == true
+          }) ?? true,
           let review = buffer.withBytes({ IOSSigningRoundReview(bytes: $0, binding: binding) }) ?? nil,
           isCurrent(), admission.isCurrent(admissionTicket)
     else {
@@ -1738,6 +1749,7 @@ protocol IOSVaultNativeSessions {
   func cancelPassphraseContext(_ context: VaultNativeToken) -> UInt32
   func passphraseContextStatus() -> VaultPassphraseContextStateResult
   func reviewRound(_ review: VaultNativeToken) -> VaultRoundReviewResult
+  func preparedReviewRound(_ candidate: VaultNativeToken) -> VaultRoundReviewResult
   func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult
   func finishRound(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultRoundResponseResult
   func rollbackRound(_ lease: VaultNativeToken) -> UInt32
@@ -1766,6 +1778,9 @@ extension IOSVaultNativeSessions {
   }
   func reviewRound(_ review: VaultNativeToken) -> VaultRoundReviewResult {
     vault_custody_round_review(review)
+  }
+  func preparedReviewRound(_ candidate: VaultNativeToken) -> VaultRoundReviewResult {
+    vault_round_prepared_review(candidate)
   }
   func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult {
     vault_round_approve(review, binding.baseAddress, binding.count)
@@ -2617,7 +2632,8 @@ final class IOSVaultCoordinator {
   #endif
 
   func reviewSigningRound(token: VaultNativeToken, deadline: TimeInterval,
-                          completion: @escaping SigningRoundReviewCompletion) {
+                          completion: @escaping SigningRoundReviewCompletion,
+                          prepared: IOSPreparedRoundSnapshot? = nil) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
     guard deadline.isFinite, deadline > now(), deadline - now() <= 300 else {
@@ -2646,7 +2662,7 @@ final class IOSVaultCoordinator {
         let result = handle.withValue { token in
           self.store.reviewSigningRound(
             token: token, admission: self.admission, admissionTicket: admissionTicket,
-            isCurrent: { self.lifetime.isCurrent(ticket) && custody.isCurrent })
+            isCurrent: { self.lifetime.isCurrent(ticket) && custody.isCurrent }, prepared: prepared)
         } ?? .failure(.cancelled)
         DispatchQueue.main.async {
           guard self.operation === operation else { (try? result.get())?.closePresentation(); return }

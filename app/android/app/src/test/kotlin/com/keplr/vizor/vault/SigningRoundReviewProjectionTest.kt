@@ -46,7 +46,7 @@ class SigningRoundReviewProjectionTest {
         assertTrue(validSigningRoundReview(projection, projection["review_binding"] as String) { "mainnet" })
     }
 
-    @Test fun paymentFeeWarningsRequireNativeBooleansAndAnyMemberAgreement() {
+    @Test fun paymentFeeWarningSemanticsBelongToThePreparedProducer() {
         val original = storedSchema2PaymentReviewProjection()
         fun projected(top: Any?, memberFlag: Any?, omitMember: Boolean = false): Map<String, Any?> {
             @Suppress("UNCHECKED_CAST")
@@ -65,14 +65,17 @@ class SigningRoundReviewProjectionTest {
         fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value,
             original["review_binding"] as String) { "mainnet" }
         assertTrue(accepted(projected(false, false)))
-        // Android checks the native boolean contract, not a second fee policy.
+        // producer_row_09_payment_fee_warning owns aggregate/member agreement.
         assertTrue(accepted(projected(true, true)))
-        for ((top, member) in listOf(false to true, true to false, 1 to false, false to "false", null to false)) {
-            assertFalse(accepted(projected(top, member)))
+        for ((top, member) in listOf(false to true, true to false, 1 to false)) {
+            assertTrue(accepted(projected(top, member)))
         }
-        assertFalse(accepted(projected(false, false, omitMember = true)))
+        assertFalse(accepted(projected(null, false))) // Closed envelope extraction is still retained.
+        // producer_row_05_payment_schema_booleans owns nested schema/Boolean semantics.
+        assertTrue(accepted(projected(false, "false")))
+        assertTrue(accepted(projected(false, false, omitMember = true)))
     }
-    @Test fun paymentChangeWarningsKeepTerminalEnvelopesSeparateFromNestedCandidates() {
+    @Test fun paymentChangeWarningsRemainUnmodifiedWithoutRecomputingProducerSemantics() {
         val original = storedSchema2PaymentReviewProjection()
         // Structural parser variants only; never rewrite the stored projection resource, hashes or bindings.
         fun projected(top: Any?, terminalFlag: Any?, candidateFlag: Any?, omitEnvelope: Boolean = false,
@@ -100,17 +103,21 @@ class SigningRoundReviewProjectionTest {
         assertTrue(accepted(projected(false, false, true)))
         assertTrue(accepted(projected(true, true, true)))
         assertTrue(accepted(projected(false, false, false)))
-        for (invalid in listOf<Any?>(null, "false", 0, 1, 0.0, emptyList<Boolean>())) {
-            assertFalse(accepted(projected(invalid, false, false)))
-            assertFalse(accepted(projected(false, invalid, false)))
-            assertFalse(accepted(projected(false, false, invalid)))
+        // producer_row_10_payment_change_index owns envelope/member warning semantics.
+        for (invalid in listOf<Any?>("false", 0, 1, 0.0, emptyList<Boolean>())) {
+            assertTrue(accepted(projected(invalid, false, false)))
+            assertTrue(accepted(projected(false, invalid, false)))
+            assertTrue(accepted(projected(false, false, invalid)))
         }
+        assertFalse(accepted(projected(null, false, false)))
+        assertTrue(accepted(projected(false, null, false)))
+        assertTrue(accepted(projected(false, false, null)))
         assertFalse(accepted(projected(false, false, false, omitEnvelope = true)))
-        assertFalse(accepted(projected(false, false, false, omitCandidate = true)))
+        assertTrue(accepted(projected(false, false, false, omitCandidate = true)))
         assertFalse(accepted(projected(false, false, false, extraEnvelopeKey = true)))
     }
 
-    @Test fun paymentOpaqueZerosAreRequiredOnRawMembersWithoutAggregateOrEnvelopeFields() {
+    @Test fun opaqueOutputSemanticsBelongToThePreparedProducer() {
         val original = storedSchema2PaymentReviewProjection()
         fun projected(opaque: Any?, omit: Boolean = false, onEnvelope: Boolean = false,
             onContent: Boolean = false): Map<String, Any?> {
@@ -135,9 +142,10 @@ class SigningRoundReviewProjectionTest {
         assertTrue(accepted(projected(emptyList<Any>())))
         assertTrue(accepted(projected(listOf(mapOf("pool" to "orchard", "count" to 1)))))
         for (invalid in listOf<Any?>(null, false, 1, "[]", listOf(mapOf("pool" to "orchard", "count" to 0)))) {
-            assertFalse(accepted(projected(invalid)))
+            assertTrue(accepted(projected(invalid)))
         }
-        assertFalse(accepted(projected(emptyList<Any>(), omit = true)))
+        // producer_row_08_payment_opaque_outputs proves the real producer rejection.
+        assertTrue(accepted(projected(emptyList<Any>(), omit = true)))
         assertFalse(accepted(projected(emptyList<Any>(), onEnvelope = true)))
         assertFalse(accepted(projected(emptyList<Any>(), onContent = true)))
     }
@@ -193,7 +201,7 @@ class SigningRoundReviewProjectionTest {
         }))
     }
 
-    @Test fun rejectsForeignNetworkAndNonCanonicalCoordinates() {
+    @Test fun networkIsCheckedUntilItsProducerProofWhileOrdinalsBelongToRust() {
         val root = projection()
         @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()
         @Suppress("UNCHECKED_CAST") val members = (content["members"] as List<Map<String, Any?>>).toMutableList()
@@ -203,7 +211,7 @@ class SigningRoundReviewProjectionTest {
         content["members"] = members; root["content"] = content
         assertFalse(valid(root))
         review["network"] = "testnet"; members[1] = mapOf("global_ordinal" to 0, "review" to review)
-        assertFalse(valid(root))
+        assertTrue(valid(root))
     }
     @Test fun boundsResponseEnvelopeAndExpectedPrefixByRound() {
         fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null)

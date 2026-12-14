@@ -112,6 +112,77 @@ internal class RoundNativeFake : SigningRoundNative {
     var reviewPacketOverride: ByteArray? = null
     var returnedReviewPacket: ByteArray? = null
     var shortReviewPacket = false
+    val candidate = ByteArray(32) { 21 }
+    var preparedState = 1
+    var commits = 0
+    var aborts = 0
+    var retainedAtPreparation = false
+    var commitPacketOverride: ByteArray? = null
+    var statePacketOverride: ByteArray? = null
+    var loseCommitReply = false
+    var stateQueries = 0
+    var abortPendingReplies = 0
+    var abortPacketOverride: ByteArray? = null
+    var commitDelay: () -> Unit = {}
+    val committedCandidates = mutableListOf<ByteArray>()
+    val abortedCandidates = mutableListOf<ByteArray>()
+    override fun prepareHidden(hidden: ByteArray): ByteArray {
+        val old = this.hidden(hidden)
+        try {
+            val status = ByteBuffer.wrap(old).int
+            if (status != 0) return ByteBuffer.allocate(204).putInt(status).array().also { hiddenPacket = it }
+            val value = ByteBuffer.wrap(old)
+            value.int
+            val outcome = value.int
+            retainedAtPreparation = displays > 0 && terminals == 0
+            preparedState = 1
+            return ByteBuffer.allocate(204).putInt(0).putInt(outcome).apply {
+                if (outcome == 2) {
+                    put(ByteArray(128)); putInt(0); put(pair)
+                } else {
+                    put(candidate); put(retire); put(terminal); put(binding)
+                    putInt(reviewPacketOverride?.let { (it.size - 68).coerceAtLeast(1) } ?: 1)
+                    put(ByteArray(64))
+                }
+            }.array().also { hiddenPacket = it }
+        } finally { old.fill(0) }
+    }
+    override fun preparedReview(candidate: ByteArray): ByteArray {
+        val packet = review(candidate)
+        if (packet.size >= 68 && ByteBuffer.wrap(packet).int == 0 &&
+            (0 until 32).all { packet[it + 4] == review[it] }) candidate.copyInto(packet, 4)
+        return packet
+    }
+    override fun commitPrepared(candidate: ByteArray, binding: ByteArray): ByteArray? {
+        committedCandidates.add(candidate.copyOf())
+        assertArrayEquals(this.candidate, candidate)
+        assertArrayEquals(this.binding, binding)
+        commits++
+        preparedState = 2
+        commitDelay()
+        return if (loseCommitReply) null else commitPacketOverride?.copyOf() ?: preparedReceipt()
+    }
+    override fun preparedState(candidate: ByteArray): ByteArray {
+        stateQueries++
+        assertArrayEquals(this.candidate, candidate)
+        statePacketOverride?.let { return it.copyOf() }
+        return preparedReceipt()
+    }
+    private fun preparedReceipt(): ByteArray {
+        return ByteBuffer.allocate(104).putInt(0).putInt(preparedState).apply {
+            if (preparedState == 2) { put(review); put(retire); put(terminal) }
+        }.array()
+    }
+    override fun abortPrepared(candidate: ByteArray): ByteArray {
+        abortedCandidates.add(candidate.copyOf()); aborts++
+        abortPacketOverride?.let { return it.copyOf() }
+        if (abortPendingReplies > 0) { abortPendingReplies--; return ByteBuffer.allocate(8).putInt(4).array() }
+        if (cancellationStatus == 4) return ByteBuffer.allocate(8).putInt(4).array()
+        val retained = preparedState != 2 && retainedAtPreparation
+        if (preparedState == 2) terminate(terminal)
+        preparedState = if (retained) 4 else 3
+        return ByteBuffer.allocate(8).putInt(0).putInt(if (retained) 1 else 0).array()
+    }
     override fun review(review: ByteArray): ByteArray {
         reviewArguments.add(review.copyOf())
         reviewHandle = review
@@ -268,24 +339,26 @@ class SigningRoundAdapterTest {
     }
 
     @Test fun replayHandlesHaveCleanupOnNormalAndExceptionalExits() {
-        val classes = adapterClasses()
-        val parser = classes.flatMap { it.methods }.single { method -> method.calls().any {
-            it.owner.endsWith("/SigningRoundNative") && it.name == "review"
-        } }
-        val cleanup = parser.calls().filter { it.name == "eraseUnclaimed" }
-        assertTrue("normal and exception exits must retire the pending owner", cleanup.size >= 2)
-        assertTrue("the pending owner must also run on a parser exception", parser.tryCatchBlocks.any { handler ->
-            handler.type == null && generateSequence(handler.handler.next) { it.next }
-                .takeWhile { it.opcode != Opcodes.ATHROW }
-                .any { it is MethodInsnNode && it.name == "eraseUnclaimed" }
-        })
-        val owner = classes.single { it.name == cleanup.first().owner }
-        val erase = owner.methods.single { it.name == "eraseUnclaimed" }
-        // The replay pair is always unclaimed, even when its comparison fails.
+        for (malformed in listOf(false, true)) {
+            val f = Fixture()
+            f.response()
+            f.native.outcome = 2
+            if (malformed) f.native.responseSide = 20
+            val alias = f.capture()
+            var reply: Result<Map<String, Any?>>? = null
+            f.coordinator.acknowledgeHidden(f.id, alias) { reply = it }
+            f.scheduler.drain()
+            assertEquals(!malformed, checkNotNull(reply).isSuccess)
+            assertTrue(f.native.hiddenPacket!!.all { it == 0.toByte() })
+            assertEquals(1, f.native.approvals)
+            assertEquals(1, f.protected.reads)
+        }
+        val owner = adapterClasses().single { it.name.endsWith("\$PreparedReview") }
+        val erase = owner.methods.single { it.name == "erase" }
         val pairField = erase.instructions.toArray().indexOfLast {
             it is org.objectweb.asm.tree.FieldInsnNode && it.name == "pair"
         }
-        assertTrue("cleanup must reach the actual replay pair", pairField >= 0)
+        assertTrue(pairField >= 0)
         assertTrue(erase.instructions.toArray().drop(pairField).any {
             it is MethodInsnNode && it.name.startsWith("fill") && it.desc.startsWith("([B")
         })
@@ -441,18 +514,18 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.native.cancellations)
     }
 
-    @Test fun removingCredentialTitleProjectionPreservesNativeNetworkAndMoneyBounds() {
+    @Test fun unconsumedPaymentNetworkAndMoneySemanticsBelongToTheProducer() {
         val native = RoundNativeFake().apply { memberCount = 2 }
         fun valid() = validSigningRoundReview(native.decode(byteArrayOf(1)), native.binding.hex())
         assertTrue(valid())
         native.paymentNetworks = listOf("mainnet", "testnet")
-        assertFalse(valid())
+        assertTrue(valid()) // producer_row_06_payment_network owns this semantic refusal.
         native.paymentNetworks = listOf("unknown")
-        assertFalse(valid())
+        assertTrue(valid())
         native.paymentNetworks = listOf("mainnet")
         val root = native.decode(byteArrayOf(1))
         val content = root["content"] as Map<*, *>
-        assertFalse(validSigningRoundReview(root + ("content" to content +
+        assertTrue(validSigningRoundReview(root + ("content" to content +
             ("total_leaving_zat" to 2_100_000_000_000_001L)), native.binding.hex()))
     }
 
@@ -688,7 +761,7 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun `queued successor hidden reply drains exact scan before terminal escalation`() {
+    @Test fun `queued hidden reply aborts exact candidate before terminal escalation`() {
         val f = Fixture()
         f.response()
         f.native.roundIndex = 1
@@ -703,20 +776,23 @@ class SigningRoundAdapterTest {
         f.coordinator.interrupt()
         f.scheduler.drain()
         assertNull(cancelled)
-        assertEquals(VaultFailureCode.CANCELLED, (hidden!!.exceptionOrNull() as VaultFailure).code)
+        assertNull(hidden) // Prepared abort must drain before reporting the refusal.
         assertTrue(f.coordinator.hasOwner)
         assertTrue(f.coordinator.start("cd".repeat(32)).isFailure)
-        assertArrayEquals(f.native.scan, f.native.cancelledScans.single())
+        assertTrue(f.native.cancelledScans.isEmpty())
+        assertArrayEquals(f.native.candidate, f.native.abortedCandidates.single())
         assertTrue(f.native.hiddenPacket!!.all { it == 0.toByte() })
-        assertArrayEquals(f.native.retire, f.native.concealedRequests.single())
+        assertTrue(f.native.concealedRequests.isEmpty())
         assertEquals(0, f.native.terminals)
 
         f.native.cancellationStatus = 0
         f.scheduler.advance(20)
         assertTrue(cancelled!!.isSuccess)
+        assertEquals(VaultFailureCode.CANCELLED, (hidden!!.exceptionOrNull() as VaultFailure).code)
         assertFalse(f.coordinator.hasOwner)
-        assertEquals(2, f.native.cancelledScans.size)
-        f.native.cancelledScans.forEach { assertArrayEquals(f.native.scan, it) }
+        assertTrue(f.native.cancelledScans.isEmpty())
+        assertEquals(2, f.native.abortedCandidates.size)
+        f.native.abortedCandidates.forEach { assertArrayEquals(f.native.candidate, it) }
         assertArrayEquals(f.native.terminal, f.native.cancelledRounds.single())
         assertEquals(1, f.native.approvals)
         assertEquals(1, f.protected.reads)
@@ -1044,8 +1120,11 @@ class SigningRoundAdapterTest {
     @Test fun transferredHandlesLiveUntilTheirRespectiveOwnersRetire() {
         val f = Fixture()
         val review = f.reviewed()
-        assertArrayEquals(f.native.review, f.native.reviewHandle)
+        // The prepared snapshot borrowed only a candidate. Committed review
+        // authority is a separate token returned by commit, used below.
+        assertTrue(f.native.reviewHandle!!.all { it == 0.toByte() })
         f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { it.getOrThrow() }
+        assertArrayEquals(f.native.review, f.native.approvalArguments.single().first)
         assertTrue(f.native.reviewHandle!!.all { it == 0.toByte() })
         assertTrue(f.protected.observedRetire!!.all { it == 0.toByte() })
         assertTrue(f.protected.observedLease!!.all { it == 0.toByte() })
@@ -1601,7 +1680,7 @@ class SigningRoundAdapterTest {
 
         assertEquals(1, f.protected.reads); assertEquals(1, f.native.approvals)
         assertTwoIntakes(f, originalScan)
-        assertArrayEquals(originalReview, f.native.reviewArguments.single())
+        assertArrayEquals(f.native.candidate, f.native.reviewArguments.single())
         assertInitialApprovalArguments(f, originalReview, originalTerminal)
         assertEquals(2, f.native.displays)
         assertEquals(2, f.native.redisplayArguments.size)
@@ -1674,8 +1753,8 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.protected.reads)
         assertTwoIntakes(f, originalScan)
         assertEquals(2, f.native.reviewArguments.size)
-        assertArrayEquals(originalReview, f.native.reviewArguments[0])
-        assertArrayEquals(f.native.review, f.native.reviewArguments[1])
+        assertArrayEquals(f.native.candidate, f.native.reviewArguments[0])
+        assertArrayEquals(f.native.candidate, f.native.reviewArguments[1])
         assertInitialApprovalArguments(f, originalReview, originalTerminal)
         var newClosed = false
         f.coordinator.terminate(owner) { newClosed = it.getOrThrow() }
@@ -1713,7 +1792,7 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun `downstream review rejection preserves the original replacement owner and response`() {
+    @Test fun `producer schema refusal preserves the original replacement owner and response`() {
         val f = Fixture()
         val old = f.response()
         f.conceal(old["displayId"] as String)
@@ -1729,9 +1808,12 @@ class SigningRoundAdapterTest {
         val memberReview = members[0]["review"] as Map<String, Any?>
         val malformed = source + ("content" to content + ("members" to
             (listOf(members[0] + ("review" to memberReview + ("schema_version" to 99))) + members.drop(1))))
-        // Same rejection as ordinary-send/wrong_member_schema in the public corpus.
-        // Dart rejects this before it can publish the returned replacement owner.
+        // Keep c0's schema99 counterexample. The real Rust proof is
+        // producer_row_05_payment_schema_booleans; model its prepare refusal here.
         f.native.reviewProjectionOverride = malformed
+        f.native.hiddenStatus = 8
+        val precedingReads = f.native.reviewArguments.size
+        val precedingCommits = f.native.commits
         binding.chunked(2).map { it.toInt(16).toByte() }.toByteArray().copyInto(f.native.binding)
         f.native.nativeId = source["operation_id"] as String
         assertNotEquals(originalNativeId, f.native.nativeId)
@@ -1744,6 +1826,9 @@ class SigningRoundAdapterTest {
         var result: Result<Map<String, Any?>>? = null
         f.coordinator.acknowledgeHidden(f.id, alias) { result = it }
         f.scheduler.drain()
+        assertEquals(precedingReads, f.native.reviewArguments.size)
+        assertEquals(precedingCommits, f.native.commits)
+        assertEquals(8L, (result!!.exceptionOrNull() as VaultFailure).nativeStatus)
         val forwarded = result!!.getOrNull()
         if (forwarded != null) {
             // SharedRequestController still owns the original id and scan alias

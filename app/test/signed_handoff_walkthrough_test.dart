@@ -194,6 +194,9 @@ void main() {
         await _pumpSharedRoute(tester);
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
         expect(find.text('Done').hitTestable(), findsOneWidget);
+        expect(find.text('Scan next request'), findsNothing);
+        expect(find.text('Sign next round'), findsNothing);
+        expect(vaultControl('vault.action.scan_next_request'), findsNothing);
 
         final plate = find.byType(VaultQrPlate);
         final plateBounds = tester.getRect(plate);

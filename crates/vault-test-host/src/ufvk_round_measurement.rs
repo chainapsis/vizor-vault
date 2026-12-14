@@ -163,10 +163,9 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
         decoded == message && decoded.encode()? == bytes,
         "public source-part pairing is not canonical"
     );
-    // The canonical 40/96 mainnet measurement is 201 bytes above the common
-    // envelope limit when rebuilt with longer Testnet unified addresses. Keep
-    // the same builder and 3/2-signature distribution, dropping only the last
-    // two-signature member so the request remains a valid production envelope.
+    // Keep the established 39/94 source-part carrier and its 3/2-signature
+    // distribution. The independent 40/96 positive control is tested separately;
+    // this carrier is a transport boundary, not the maximum supported shape.
     const MEMBERS: usize = TARGET_MEMBERS - 1;
     const SIGNATURES: usize = TARGET_SIGNATURES - 2;
     let counts = (0..MEMBERS)
@@ -179,7 +178,7 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
         counts,
         MEMBERS,
         SIGNATURES,
-        Some("40/96 Testnet encoding exceeds the common envelope limit".to_owned()),
+        Some("fixed 39/94 source-part transport carrier".to_owned()),
     )?;
     let review_oracle = source_part_review_oracle(&pairing, &shape)?;
     Ok(PublicSourcePartRound {
@@ -1304,14 +1303,95 @@ mod tests {
         assert_eq!(source.required_signatures, 94);
         let oracle = source.review_oracle.as_object().unwrap();
         assert_eq!(oracle["schema"], "seal.signing-round-review-oracle.v1");
-        assert_eq!(oracle["profile"], "signing_round_v1");
+        assert_eq!(oracle["profile"], "signing_request");
         assert_eq!(oracle["purpose"], "payment");
-        assert_eq!(oracle["roundIndex"], 0);
-        assert_eq!(oracle["roundCount"], 1);
-        assert_eq!(oracle["firstOrdinal"], 0);
-        assert_eq!(oracle["endOrdinal"], 39);
+        assert_eq!(
+            oracle["operationId"],
+            hex::encode(source.request.operation_id().as_bytes())
+        );
+        assert_eq!(
+            oracle["requestDigest"],
+            hex::encode(source.request.round_digest().as_bytes())
+        );
+        assert_eq!(oracle["network"], 2);
+        assert_eq!(
+            oracle["accountCommitment"],
+            hex::encode(source.pairing.account_commitment.as_bytes())
+        );
+        assert_eq!(oracle["memberCount"], 39);
+        for retired in [
+            "manifestDigest",
+            "roundIndex",
+            "roundCount",
+            "firstOrdinal",
+            "endOrdinal",
+            "expectedPrefixDigest",
+            "projectedPrefixDigest",
+            "finalRound",
+        ] {
+            assert!(!oracle.contains_key(retired), "retired authority {retired}");
+        }
+        let context = SigningAccountContext::from_account_export(&source.pairing).unwrap();
+        let prepared = rounds::prepare_request(
+            &context,
+            SpendPolicy::provisional(NetworkId::Testnet),
+            source.request.clone(),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(
+            oracle["reviewBinding"],
+            hex::encode(prepared.review().binding().as_bytes())
+        );
+        let projection = prepared.response_projection(FRAGMENT_DATA_BYTES).unwrap();
+        assert_eq!(
+            oracle["projectedResponse"]["canonicalBytes"],
+            projection.canonical_bytes()
+        );
+        assert_eq!(
+            oracle["projectedResponse"]["fragmentCount"],
+            projection.fragment_count()
+        );
+        assert_eq!(oracle["feeZat"], prepared.review().fee_zat());
+        assert_eq!(
+            oracle["totalLeavingZat"],
+            prepared.review().total_leaving_zat()
+        );
+        assert_eq!(source.request.encode().unwrap().len(), 66_025);
         let members = oracle["members"].as_array().unwrap();
         assert_eq!(members.len(), 39);
+        for (index, ((ordinal, review), (hash_ordinal, hash))) in prepared
+            .member_reviews()
+            .zip(prepared.member_review_hashes())
+            .enumerate()
+        {
+            assert_eq!(ordinal, index as u32);
+            assert_eq!(hash_ordinal, ordinal);
+            let vault_core::signing_round_verification::SigningMemberReview::Payment(review) =
+                review
+            else {
+                panic!("source-part payment member");
+            };
+            let member = &members[index];
+            assert_eq!(member["ordinal"], ordinal);
+            assert_eq!(member["requestId"], hex::encode(review.request_id));
+            assert_eq!(member["requestDigest"], hex::encode(review.request_digest));
+            assert_eq!(member["reviewHash"], hex::encode(hash.as_bytes()));
+            assert_eq!(member["effectHash"], hex::encode(review.effect_hash));
+            assert_eq!(
+                member["shieldedSighash"],
+                hex::encode(review.shielded_sighash)
+            );
+            let coordinates = review
+                .required_signatures
+                .iter()
+                .map(|signature| {
+                    assert_eq!(signature.pool, vault_core::spend::ReviewPool::Ironwood);
+                    serde_json::json!({"pool": "ironwood", "actionIndex": signature.action_index})
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(member["requiredSignatures"], serde_json::json!(coordinates));
+        }
         assert_eq!(
             members
                 .iter()
@@ -1344,7 +1424,8 @@ mod tests {
         let exact = exact.unwrap();
         assert_eq!(exact.metadata.actual_members, 40);
         assert_eq!(exact.metadata.actual_signatures, 96);
-        assert_eq!(exact.metadata.request_bytes, 70_439);
+        assert_eq!(exact.metadata.request_bytes, 67_468);
+        assert_eq!(exact.metadata.combined_pczt_bytes, 64_296);
         assert!(exact.metadata.combined_pczt_bytes <= MAX_PCZT_BYTES);
         assert!(exact.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
         let error = build_shape(
