@@ -96,6 +96,7 @@ internal class AndroidSigningRoundAdapter(
         var hidden: ByteArray? = null
         var workerRunning = false
         var nativeClosed = false
+        var intakeCleanupStarted = false
         var lateCleanup = false
         @Volatile var candidate: ByteArray? = null
         var commitStarted = false
@@ -654,6 +655,7 @@ internal class AndroidSigningRoundAdapter(
             } else cancelStage(current, stage) { completion(Result.failure(error)) }
             return
         }
+        stage.intakeCleanupStarted = true
         abortCandidate(candidate) { aborted ->
             synchronized(this) {
                 prepared?.erase()
@@ -1038,14 +1040,16 @@ internal class AndroidSigningRoundAdapter(
         stage.cancelWaiters.add(completion)
         if (stage.phase == Phase.CLOSING) {
             finishStageCancellation(current, stage)
-            return
-        }
-        stage.phase = Phase.CLOSING
+        } else stage.phase = Phase.CLOSING
         scheduler.main { synchronized(this) {
             if (operation !== current || current.stage !== stage || current.phase == Phase.CLOSING) return@synchronized
             endKeepAwake(current.id)
             clearCamera(stage.alias)
-            drain({ native.cancel(stage.scan) }) { closed ->
+            // A queued/in-flight preparation may still publish its exact candidate.
+            // Its completion re-enters cancellation; never race scan rollback against abort.
+            if (stage.workerRunning || stage.intakeCleanupStarted) return@synchronized
+            stage.intakeCleanupStarted = true
+            fun settled(closed: Boolean) {
                 synchronized(this) {
                     if (operation !== current || current.stage !== stage || current.phase == Phase.CLOSING) return@synchronized
                     if (!closed) { fault = true; terminateCurrent(current); return@synchronized }
@@ -1053,6 +1057,10 @@ internal class AndroidSigningRoundAdapter(
                     finishStageCancellation(current, stage)
                 }
             }
+            val candidate = stage.candidate
+            if (candidate != null) abortCandidate(candidate) { aborted ->
+                settled(aborted.isSuccess && (aborted.getOrDefault(false) || current.response == null))
+            } else drain({ native.cancel(stage.scan) }, ::settled)
         } }
     }
 
