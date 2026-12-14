@@ -16,9 +16,9 @@ API = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 
 
 def carrier(name, parts, data_bytes):
-    frames = [f"ur:bytes/{name}/{index:04d}" for index in range(parts)]
+    frames = [f"ur:vv-round-request/{name}/{index:04d}" for index in range(parts)]
     value = {
-        "schema": "seal.source-part-carrier.v1", "syntheticOnly": True,
+        "schema": "seal.source-part-carrier.v1", "syntheticOnly": True, "urType": "vv-round-request",
         "frames": frames, "primarySourceParts": parts, "fragmentDataBytes": data_bytes,
     }
     return json.dumps(value, indent=2).encode()
@@ -30,7 +30,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         for index, (identifier, parts, delivered, accepted) in enumerate((
             ("at_source_limit", 180, 180, True),
             ("over_source_limit", 181, 1, False),
-            ("recovery_request", 88, 88, True),
+            ("recovery_request", 83, 83, True),
         )):
             cases.append({
                 "id": identifier,
@@ -44,7 +44,7 @@ class AndroidSourcePartTests(unittest.TestCase):
                 "requestOwnersAfter": 0, "cameraOwnersAfter": 0,
                 "cameraStarts": 1, "cameraStops": 1,
                 "reviewProtectedReads": 0,
-                "reviewNativeCalls": 0,
+                "reviewNativeCalls": int(accepted),
                 "signProtectedReads": 0, "finishCalls": 0, "renderCalls": 0,
                 "responseRetained": False, "frameRetained": False, "cleanupFault": False,
             })
@@ -52,7 +52,7 @@ class AndroidSourcePartTests(unittest.TestCase):
             "schema": "vault.android-source-part-boundary.v1",
             "syntheticCustodyOnly": True, "decodedFramesInjected": True,
             "fixtureSchema": "seal.source-part-boundary-fixtures.v2",
-            "sourceBuilder": "public-testnet-paired-orchard-transparent-signing-round-v1",
+            "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
             "accountCommitment": API["ACCOUNT_COMMITMENT"], "requestSha256": API["REQUEST_SHA256"],
             "reviewOracleSha256": API["REVIEW_ORACLE_SHA256"],
             "sameCanonicalRequestForEveryCarrier": True,
@@ -69,6 +69,8 @@ class AndroidSourcePartTests(unittest.TestCase):
             lambda value: value["cases"][1].__setitem__("resourceLimitCopy", False),
             lambda value: value["cases"][1].__setitem__("reviewProtectedReads", 1),
             lambda value: value["cases"][2].__setitem__("requestOwnersAfter", 1),
+            lambda value: value["cases"][0].__setitem__("reviewNativeCalls", 0),
+            lambda value: value["cases"][1].__setitem__("reviewNativeCalls", 1),
             lambda value: value["cases"][0].__setitem__("finishCalls", 1),
             lambda value: value["cases"][0].__setitem__("reviewMatchedExpected", False),
             lambda value: value["cases"][2].__setitem__(
@@ -215,7 +217,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('Return to Vizor Wallet to prepare a new request.', boundary)
         self.assertIn('awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review transactions")', boundary)
         self.assertIn("activity::signingRoundReviewSnapshot", boundary)
-        self.assertIn('runtime.getInt("reviewNativeCalls") == 0', boundary)
+        self.assertIn('runtime.getInt("reviewNativeCalls") == if (accepted) 1 else 0', boundary)
         self.assertNotIn('awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review migration")', boundary)
         self.assertNotIn('awaitFlutter("Review transactions")', boundary)
         self.assertNotIn('awaitFlutter("Review migration")', boundary)

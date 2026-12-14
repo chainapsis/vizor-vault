@@ -161,6 +161,62 @@ impl NativeCorpusCase {
         if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
             return load_staged_corpus(Path::new(&root), self);
         }
+        static CURRENT: [OnceLock<CorpusBytes>; 6] = [const { OnceLock::new() }; 6];
+        *CURRENT[self as usize].get_or_init(|| {
+            self.current_public_corpus()
+                .expect("verified public producer inputs")
+        })
+    }
+
+    fn current_public_corpus(self) -> Result<CorpusBytes> {
+        use sha2::{Digest, Sha256};
+        use vault_protocol::{ReviewHash, signing_round::SigningRoundResponse};
+        let source = self.retained_bytes();
+        let manifest: serde_json::Value = serde_json::from_slice(source.source_manifest)?;
+        ensure!(manifest["fixture"] == self.label() && manifest["synthetic_only"] == true);
+        for (name, bytes) in [("request", source.request), ("response", source.response)] {
+            let file = &manifest["files"][name];
+            ensure!(
+                file["bytes"] == bytes.len()
+                    && file["sha256"] == hex::encode(Sha256::digest(bytes)),
+                "producer source mismatch"
+            );
+        }
+        let request = crate::round_fixture::retained_public_request(source.request);
+        let account = public_vault_material(self.network())?
+            .account_export()
+            .map_err(|_| anyhow::anyhow!("derive public producer account"))?;
+        let context =
+            vault_core::signing_account::SigningAccountContext::from_account_export(&account)?;
+        let prepared = vault_core::signing_round_verification::prepare_request(
+            &context,
+            SpendPolicy::provisional(self.network()),
+            request.clone(),
+            crate::round_fixture::limits(),
+        )
+        .map_err(|_| anyhow::anyhow!("prepare producer request"))?;
+        let facts = crate::retained_response_facts::structural_response(source.response, &request);
+        ensure!(
+            facts.sapling_proof_keys().is_empty(),
+            "unexpected producer proof keys"
+        );
+        let response = SigningRoundResponse::new(
+            &request,
+            ReviewHash::new(*prepared.review().binding().as_bytes()),
+            facts.children().to_vec(),
+        )?
+        .encode()?;
+        prepared
+            .verify_response(&response)
+            .map_err(|_| anyhow::anyhow!("producer response binding"))?;
+        Ok(CorpusBytes {
+            request: Box::leak(request.encode()?.into_boxed_slice()),
+            response: Box::leak(response.into_boxed_slice()),
+            ..source
+        })
+    }
+
+    fn retained_bytes(self) -> CorpusBytes {
         match self {
             Self::TestnetMaximumNoChange => corpus!("testnet-maximum-no-change"),
             Self::TestnetOrdinary => corpus!("testnet-ordinary"),

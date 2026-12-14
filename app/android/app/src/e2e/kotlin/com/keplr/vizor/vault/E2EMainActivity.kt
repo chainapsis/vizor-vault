@@ -184,14 +184,16 @@ internal class E2EAppFaultCounters {
     val cameraStops = AtomicInteger()
     val deliveredFrames = AtomicInteger()
     val reviewNativeCalls = AtomicInteger()
-    val reviewProtectedReads = AtomicInteger()
+    val legacyReviewCalls = AtomicInteger()
+    val intakeFailure = AtomicInteger()
+    val intakeFailures = AtomicInteger()
     val signProtectedReads = AtomicInteger()
     val finishCalls = AtomicInteger()
     val renderCalls = AtomicInteger()
 
     fun reset() {
         listOf(
-            cameraStarts, cameraStops, deliveredFrames, reviewNativeCalls, reviewProtectedReads,
+            cameraStarts, cameraStops, deliveredFrames, reviewNativeCalls, legacyReviewCalls, intakeFailure, intakeFailures,
             signProtectedReads, finishCalls, renderCalls,
         ).forEach { it.set(0) }
     }
@@ -676,6 +678,35 @@ class E2EMainActivity : MainActivity() {
     }
     internal val signingFaultControl = E2ESigningFaultControl()
     internal val appFaultCounters = E2EAppFaultCounters()
+
+    internal override fun signingRoundNative(): SigningRoundNative {
+        if (appFaultScenario == null && sourcePartBoundaryScenario == null) return super.signingRoundNative()
+        return object : SigningRoundNative by DirectSigningRoundNative {
+            override fun frame(scan: ByteArray, fragment: ByteArray) =
+                DirectSigningRoundNative.frame(scan, fragment).also { packet ->
+                    val status = if (packet.size == 48) ByteBuffer.wrap(packet).int else -1
+                    if (status != 0 && status != 4) {
+                        appFaultCounters.intakeFailure.set(status)
+                        appFaultCounters.intakeFailures.incrementAndGet()
+                    }
+                }
+
+            override fun review(review: ByteArray): ByteArray {
+                appFaultCounters.legacyReviewCalls.incrementAndGet()
+                return DirectSigningRoundNative.review(review)
+            }
+
+            override fun preparedReview(candidate: ByteArray): ByteArray? {
+                appFaultCounters.reviewNativeCalls.incrementAndGet()
+                return DirectSigningRoundNative.preparedReview(candidate)
+            }
+
+            override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray {
+                appFaultCounters.renderCalls.incrementAndGet()
+                return DirectSigningRoundNative.responseFrame(display, acknowledgement, index)
+            }
+        }
+    }
     internal val requestCaptures = E2EReviewCaptures()
     internal val previewHandoffEvidence = E2EPreviewHandoffEvidence()
     internal val addressCaptures = E2EAddressCaptures()
@@ -1327,6 +1358,7 @@ class E2EMainActivity : MainActivity() {
             .put("ownerPhase", field(operation, "phase")?.toString() ?: "none")
             .put("stagePresent", stage != null)
             .put("stagePhase", field(stage, "phase")?.toString() ?: "none")
+            .put("frameRunning", field(operation, "frameRunning") == true)
             .put("reviewPresent", field(operation, "review") != null)
             .put("responsePresent", field(operation, "response") != null)
     }
@@ -1372,13 +1404,17 @@ class E2EMainActivity : MainActivity() {
 
     internal fun appFaultRuntimeDiagnostic(): org.json.JSONObject {
         val shared = sharedSpendRuntimeDiagnostic()
+        val round = signingRoundRuntimeDiagnostic()
         val cameraAdmissions = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply {
             isAccessible = true
         }.get(this) as CameraAdmissionRegistry
         return org.json.JSONObject()
             .put("requestOwnersAfter", shared.getInt("ownerCount"))
             .put("cameraOwnersAfter", if (cameraAdmissions.hasOwner) 1 else 0)
-            .put("reviewProtectedReads", appFaultCounters.reviewProtectedReads.get())
+            .put("reviewProtectedReads", E2EVaultKeys.protectedReads.get())
+            .put("legacySpendReviewCalls", appFaultCounters.legacyReviewCalls.get())
+            .put("intakeFailure", appFaultCounters.intakeFailure.get())
+            .put("intakeFailures", appFaultCounters.intakeFailures.get())
             .put("signProtectedReads", appFaultCounters.signProtectedReads.get())
             .put("finishCalls", appFaultCounters.finishCalls.get())
             .put("renderCalls", appFaultCounters.renderCalls.get())
@@ -1386,8 +1422,8 @@ class E2EMainActivity : MainActivity() {
             .put("cameraStops", appFaultCounters.cameraStops.get())
             .put("deliveredFrames", appFaultCounters.deliveredFrames.get())
             .put("reviewNativeCalls", appFaultCounters.reviewNativeCalls.get())
-            .put("responseRetained", sharedSpendResponse != null)
-            .put("frameRetained", shared.getInt("ownerCount") != 0)
+            .put("responseRetained", sharedSpendResponse != null || round.getBoolean("responsePresent"))
+            .put("frameRetained", round.getBoolean("frameRunning"))
             .put("cleanupFault", shared.getBoolean("cleanupFault"))
     }
 

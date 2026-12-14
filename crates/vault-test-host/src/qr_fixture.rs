@@ -157,21 +157,32 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
     Ok(())
 }
 
+fn vault_request_bytes() -> Result<Vec<u8>> {
+    if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
+        return Ok(fs::read(
+            Path::new(&root).join("fixtures/native-vault/request.cbor"),
+        )?);
+    }
+    let manifest: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../fixtures/native-vault/manifest.json"
+    ))?;
+    ensure!(
+        manifest["files"]["request.cbor"] == hex::encode(crate::fixture::sha256(VAULT_REQUEST))
+    );
+    Ok(crate::round_fixture::retained_public_request(VAULT_REQUEST).encode()?)
+}
+
 pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
-    let staged;
-    let request = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
-        staged = fs::read(Path::new(&root).join("fixtures/native-vault/request.cbor"))?;
-        staged.as_slice()
-    } else {
-        VAULT_REQUEST
-    };
+    let request = vault_request_bytes()?;
     write_message(
         destination,
-        request,
+        &request,
         MAX_FRAGMENT_DATA_BYTES,
         UrMessageType::RoundRequest,
         "SigningRoundRequest",
-    )
+    )?;
+    fs::write(destination.join("request.cbor"), request)?;
+    Ok(())
 }
 
 pub fn write_native_producer_request_fixture(
@@ -190,6 +201,7 @@ pub fn write_native_producer_request_fixture(
         UrMessageType::RoundRequest,
         "NativeProducerSigningRequest",
     )?;
+    fs::write(destination.join("request.cbor"), profile.request_bytes())?;
     fs::write(destination.join("review.json"), review)?;
     Ok(())
 }
@@ -823,7 +835,12 @@ pub fn verify_account_frames(path: &Path) -> Result<()> {
 }
 
 pub fn verify_vault_request_frames(path: &Path) -> Result<()> {
-    verify_frames(path, VAULT_REQUEST, 128, UrMessageType::RoundRequest)
+    verify_frames(
+        path,
+        &vault_request_bytes()?,
+        128,
+        UrMessageType::RoundRequest,
+    )
 }
 
 pub fn verify_response_frames(path: &Path, original: &[u8]) -> Result<()> {

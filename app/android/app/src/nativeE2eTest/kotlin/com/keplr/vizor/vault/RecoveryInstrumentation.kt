@@ -983,7 +983,7 @@ class RecoveryInstrumentation : Instrumentation() {
             when (scenario) {
                 AppFaultScenario.VALID_A_REVIEW_CANCEL -> {
                     awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review payment")
-                    check(activity.appFaultCounters.reviewProtectedReads.get() == 0)
+                    check(E2EVaultKeys.protectedReads.get() == 0)
                     check(uiAutomation.performGlobalAction(
                         android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
                     ))
@@ -1012,15 +1012,18 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!runtime.getBoolean("responseRetained"))
             check(!runtime.getBoolean("frameRetained"))
             check(!runtime.getBoolean("cleanupFault"))
-            if (scenario in setOf(AppFaultScenario.WRONG_NETWORK, AppFaultScenario.MALFORMED_INPUT)) {
-                check(runtime.getInt("reviewProtectedReads") == 0)
-                check(runtime.getInt("reviewNativeCalls") == 0)
-                check(activity.testAuth.snapshot().length() == 0)
-            } else {
-                check(runtime.getInt("reviewProtectedReads") == 0)
-                check(runtime.getInt("reviewNativeCalls") == 1)
-                check(activity.testAuth.snapshot().length() == 0)
+            val expectedFailure = when (scenario) {
+                AppFaultScenario.VALID_A_REVIEW_CANCEL -> 0
+                AppFaultScenario.WRONG_ACCOUNT -> 3 // BindingMismatch
+                AppFaultScenario.WRONG_NETWORK -> 11 // NetworkMismatch
+                AppFaultScenario.MALFORMED_INPUT -> 1 // InvalidInput
             }
+            check(runtime.getInt("legacySpendReviewCalls") == 0)
+            check(runtime.getInt("intakeFailure") == expectedFailure)
+            check(runtime.getInt("intakeFailures") == if (expectedFailure == 0) 0 else 1)
+            check(runtime.getInt("reviewProtectedReads") == 0)
+            check(runtime.getInt("reviewNativeCalls") == if (expectedFailure == 0) 1 else 0)
+            check(activity.testAuth.snapshot().length() == 0)
             if (scenario != AppFaultScenario.VALID_A_REVIEW_CANCEL) {
                 check(flutterNode("Review payment") == null)
             }
@@ -1054,6 +1057,9 @@ class RecoveryInstrumentation : Instrumentation() {
             check(finalRuntime.getInt("cameraOwnersAfter") == 0)
             check(finalRuntime.getInt("cameraStarts") == 2)
             check(finalRuntime.getInt("cameraStops") == 2)
+            check(finalRuntime.getInt("intakeFailures") == runtime.getInt("intakeFailures"))
+            check(!finalRuntime.getBoolean("responseRetained") && !finalRuntime.getBoolean("frameRetained"))
+            check(!finalRuntime.getBoolean("cleanupFault"))
             check(finalRuntime.getInt("reviewProtectedReads") == runtime.getInt("reviewProtectedReads"))
             check(finalRuntime.getInt("reviewNativeCalls") == runtime.getInt("reviewNativeCalls"))
             check(finalRuntime.getInt("signProtectedReads") == 0)
@@ -1070,6 +1076,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("uiObserved", true)
                 .put("requestOwnersAfter", finalRuntime.getInt("requestOwnersAfter"))
                 .put("cameraOwnersAfter", finalRuntime.getInt("cameraOwnersAfter"))
+                .put("intakeFailure", finalRuntime.getInt("intakeFailure"))
+                .put("reviewNativeCalls", finalRuntime.getInt("reviewNativeCalls"))
                 .put("reviewProtectedReads", finalRuntime.getInt("reviewProtectedReads"))
                 .put("signProtectedReads", finalRuntime.getInt("signProtectedReads"))
                 .put("finishCalls", finalRuntime.getInt("finishCalls"))
@@ -1083,7 +1091,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val evidence = org.json.JSONObject()
             .put("schema", "vault.android-app-faults.v3")
             .put("syntheticCustodyOnly", true)
-            .put("fixtureSchema", "vizor.app-fault-fixtures.v2")
+            .put("fixtureSchema", "vizor.signer-fault-fixtures.v1")
             .put("callbackKind", "native_camera_frame")
             .put("cases", cases)
         report.putString("appFaultEvidence", evidence.toString())
@@ -1104,16 +1112,21 @@ class RecoveryInstrumentation : Instrumentation() {
         val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
         check(manifest.keys().asSequence().toSet() == setOf(
             "schema", "syntheticOnly", "sourceBuilder", "referenceWallet",
-            "sourcePairingSha256", "accountCommitment", "requestBytes", "requestSha256",
+            "sourceAccountExportSha256", "urTypes", "accountCommitment", "requestBytes", "requestSha256",
             "reviewOracleSha256", "memberCount", "requiredSignatures", "sourcePartLimit",
             "sameCanonicalRequestForEveryCarrier", "cases", "scope", "notEstablished",
         ))
         check(manifest.getString("schema") == "seal.source-part-boundary-fixtures.v2")
         check(manifest.getBoolean("syntheticOnly"))
         check(manifest.getString("sourceBuilder") ==
-            "public-testnet-paired-orchard-transparent-signing-round-v1")
+            "public-testnet-account-export-orchard-transparent-signing-round-v1")
         check(manifest.getString("referenceWallet") ==
             "testnet-bip39-zero256-empty-passphrase-account-0")
+        val types = manifest.getJSONObject("urTypes")
+        check(types.keys().asSequence().toSet() == setOf("account", "roundRequest", "roundResponse"))
+        checkUrMessageType(types.getString("account"), VaultUrMessageType.ACCOUNT)
+        checkUrMessageType(types.getString("roundRequest"), VaultUrMessageType.ROUND_REQUEST)
+        checkUrMessageType(types.getString("roundResponse"), VaultUrMessageType.ROUND_RESPONSE)
         check(manifest.getInt("memberCount") == 39)
         check(manifest.getInt("requiredSignatures") == 94)
         check(manifest.getInt("sourcePartLimit") == 180)
@@ -1123,7 +1136,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val expectedParts = mapOf(
             "at-source-limit" to 180,
             "over-source-limit" to 181,
-            "recovery-request" to 88,
+            "recovery-request" to 83,
         )
         expectedParts.forEach { (name, count) ->
             val item = (0 until fixtureCases.length()).map { fixtureCases.getJSONObject(it) }
@@ -1137,7 +1150,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(sha256(reviewOracleBytes) == manifest.getString("reviewOracleSha256"))
         val reviewOracle = JSONObject(reviewOracleBytes.toString(Charsets.UTF_8))
         check(reviewOracle.getString("schema") == "seal.signing-round-review-oracle.v1")
-        check(reviewOracle.getString("profile") == "signing_round_v1")
+        check(reviewOracle.getString("profile") == "signing_request")
         check(reviewOracle.getString("purpose") == "payment")
         check(reviewOracle.getJSONArray("members").length() == manifest.getInt("memberCount"))
         val request = targetContext.assets.open("source-part-boundary/request.cbor").use { it.readBytes() }
@@ -1183,7 +1196,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 val member = objectValue(entry)
                 val review = objectValue(member["review"])
                 JSONObject()
-                    .put("globalOrdinal", member["global_ordinal"])
+                    .put("ordinal", member["ordinal"])
                     .put("requestId", review["request_id"])
                     .put("requestDigest", review["request_digest"])
                     .put("reviewHash", review["review_hash"])
@@ -1208,14 +1221,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("profile", actual["profile"])
                 .put("purpose", actual["purpose"])
                 .put("operationId", actual["operation_id"])
-                .put("manifestDigest", actual["manifest_digest"])
-                .put("roundIndex", actual["round_index"])
-                .put("roundCount", actual["roundCount"])
-                .put("firstOrdinal", actual["first_ordinal"])
-                .put("endOrdinal", actual["end_ordinal"])
-                .put("expectedPrefixDigest", actual["expected_prefix_digest"] ?: JSONObject.NULL)
-                .put("projectedPrefixDigest", actual["projected_prefix_digest"])
-                .put("finalRound", actual["final_round"])
+                .put("requestDigest", actual["request_digest"])
+                .put("accountCommitment", actual["account_commitment"])
+                .put("memberCount", actual["member_count"])
+                .put("network", when (actual["network"]) {
+                    "mainnet" -> 1
+                    "testnet" -> 2
+                    else -> error("Unknown review network")
+                })
                 .put("reviewBinding", actual["review_binding"])
                 .put("projectedResponse", JSONObject()
                     .put("canonicalBytes", geometry["canonical_bytes"])
@@ -1303,7 +1316,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val delivered = when (scenario) {
                 SourcePartBoundaryScenario.AT_SOURCE_LIMIT -> 180
                 SourcePartBoundaryScenario.OVER_SOURCE_LIMIT -> 1
-                SourcePartBoundaryScenario.RECOVERY_REQUEST -> 88
+                SourcePartBoundaryScenario.RECOVERY_REQUEST -> 83
             }
             check(runtime.getInt("requestOwnersAfter") == 0)
             check(runtime.getInt("cameraOwnersAfter") == 0)
@@ -1311,7 +1324,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(runtime.getInt("cameraStops") == 1)
             check(runtime.getInt("deliveredFrames") == delivered)
             check(runtime.getInt("reviewProtectedReads") == 0)
-            check(runtime.getInt("reviewNativeCalls") == 0)
+            check(runtime.getInt("reviewNativeCalls") == if (accepted) 1 else 0)
+            check(runtime.getInt("legacySpendReviewCalls") == 0)
             check(runtime.getInt("signProtectedReads") == 0)
             check(runtime.getInt("finishCalls") == 0)
             check(runtime.getInt("renderCalls") == 0)
@@ -1394,7 +1408,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("freshOwner", true)
                 .put("nativeResponsesValidated", true)
                 .put("roundReviewHeaderValidated", accepted)
-                .put("legacySpendReviewCalls", runtime.getInt("reviewNativeCalls"))
+                .put("legacySpendReviewCalls", runtime.getInt("legacySpendReviewCalls"))
                 .put("uiObserved", true)
                 .put("resourceLimitError", !accepted)
                 .put("resourceLimitCopy", !accepted)
@@ -1665,7 +1679,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val evidence = JSONObject()
             .put("schema", "vault.android-signing-faults-batch.v1")
             .put("syntheticCustodyOnly", true)
-            .put("fixtureSchema", "vizor.app-fault-fixtures.v2")
+            .put("fixtureSchema", "vizor.signer-fault-fixtures.v1")
             .put("cases", cases)
         currentActivity?.let { activity ->
             mainNow { activity.finish() }
@@ -1793,13 +1807,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val frames: List<String>,
         val requestSha256: String,
         val responseSha256: String,
-    ) {
-        val finalRound: Boolean
-            get() = case !in setOf(
-                "base-owned-transparent-two-round",
-                "nfkd-hidden-owned-transparent-two-round",
-            ) || round == 1
-    }
+    )
 
     private fun signingRoundAsset(case: String, round: Int): SigningRoundAsset {
         check(case in setOf(
@@ -1814,17 +1822,18 @@ class RecoveryInstrumentation : Instrumentation() {
         val source = JSONObject(frameBytes.toString(Charsets.UTF_8))
         check(source.getString("schema") == "vault.signing-round-app-e2e-frames.v1")
         check(source.getString("message") == "SigningRoundRequest")
+        checkUrMessageType(source.getString("urType"), VaultUrMessageType.ROUND_REQUEST)
         check(source.getInt("fragmentDataBytes") == 200)
         val values = source.getJSONArray("frames")
         val frames = List(values.length()) { index -> values.getString(index) }
         check(frames.size == when (case to round) {
-            "voting-single" to 0 -> 12
-            "voting-multi" to 0 -> 23
-            "base-ordinary-ironwood" to 0 -> 9
-            "base-owned-sapling-ironwood" to 0 -> 30
-            "base-external-sapling-ironwood" to 0 -> 31
-            "base-owned-transparent-two-round" to 0 -> 10
-            "nfkd-hidden-owned-transparent-two-round" to 0 -> 10
+            "voting-single" to 0 -> 11
+            "voting-multi" to 0 -> 21
+            "base-ordinary-ironwood" to 0 -> 8
+            "base-owned-sapling-ironwood" to 0 -> 29
+            "base-external-sapling-ironwood" to 0 -> 30
+            "base-owned-transparent-two-round" to 0 -> 8
+            "nfkd-hidden-owned-transparent-two-round" to 0 -> 8
             else -> 3
         })
         val request = targetContext.assets.open("$root-request.cbor").use { it.readBytes() }
@@ -1973,10 +1982,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val passcodePrompts = presentedPasscodes()
         activity.twoAppRequestFrames = fixture.frames
         scrollFlutterToTop()
-        clickFlutter(
-            if (fixture.round == 0) FlutterControlId.ACTION_SCAN_REQUEST
-            else FlutterControlId.ACTION_SCAN_NEXT_REQUEST,
-        )
+        clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
         if (signingRoundPath && signingRoundProfile in setOf(null, "continuation", "voting-single", "voting-multi")) {
             allowSigningRoundCameraIfPrompted()
         }
@@ -1994,44 +2000,35 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitFlutterScreenText(
                 FlutterScreenId.REVIEW, reviewTitle, readyAction = FlutterControlId.REVIEW_APPROVE,
             )
-            if (fixture.round == 0) {
-                await { activity.unifiedRequestPresentationConfirmed() }
-                mainNow {
-                    val handoffs = activity.unifiedCaptures.snapshot()
-                    val handoff = handoffs.getJSONObject(handoffs.length() - 1)
-                    check(handoff.getString("evidenceScope") == "synthetic_logical_capture")
-                    check(handoff.getString("origin") == "unified")
-                    check(handoff.getInt("neutralFragments") == 1)
-                    check(handoff.getInt("viewCount") == 1)
-                    check(handoff.getInt("bindCount") == 1 && handoff.getInt("startCount") == 1 &&
-                        handoff.getInt("closedCount") == 1)
-                    check(handoff.getBoolean("samePhysicalAdmission"))
-                    check(handoff.getBoolean("immutableOrigin"))
-                    check(handoff.getString("selectedPurpose") == "SHARED_SPEND")
-                    check(handoff.getLong("selectedToken") == handoff.getLong("physicalToken"))
-                    check(handoff.getInt("selectedViewId") == handoff.getInt("physicalViewId"))
-                    check(handoff.getLong("selectedGeneration") == handoff.getLong("physicalGeneration"))
-                    check(!handoff.getBoolean("replacementViewAttempted"))
-                    check(!handoff.getBoolean("firstFragmentReinjected"))
-                    check(handoff.getInt("selectedTailCount") == fixture.frames.size - 1)
-                    check(handoff.getInt("selectedTailCount") > 0)
-                    check(handoff.getInt("selectedPlatformResultCount") == 0)
-                    check(handoff.getBoolean("selectedMailboxRead"))
-                    check(handoff.getBoolean("selectedMailboxConsumed"))
-                    check(handoff.getBoolean("presentationAckExact"))
-                    check(handoff.getBoolean("hostReleasedAfterAck"))
-                    check(handoff.getString("syntheticCoordinatorStopResult") == "CLOSED")
-                    check(handoff.getBoolean("syntheticPumpWasRunning"))
-                    check(handoff.getJSONArray("syntheticLogicalClosureOrder").toString() ==
-                        "[\"fixtureConcealed\",\"fixtureEndpointRetired\",\"fixtureUnbound\",\"fixtureCameraClosedEvent\",\"fixtureChannelRetired\",\"fixtureCaptureUseClosed\",\"fixtureHiddenAck\",\"fixtureHostReleased\"]")
-                }
-            } else {
-                mainNow {
-                    val handoffs = activity.unifiedCaptures.snapshot()
-                    val origin = handoffs.getJSONObject(handoffs.length() - 1)
-                    check(origin.getBoolean("directRoundOriginDistinct"))
-                    check(origin.getBoolean("directRoundPhysicalTokenDistinct"))
-                }
+            await { activity.unifiedRequestPresentationConfirmed() }
+            mainNow {
+                val handoffs = activity.unifiedCaptures.snapshot()
+                val handoff = handoffs.getJSONObject(handoffs.length() - 1)
+                check(handoff.getString("evidenceScope") == "synthetic_logical_capture")
+                check(handoff.getString("origin") == "unified")
+                check(handoff.getInt("neutralFragments") == 1)
+                check(handoff.getInt("viewCount") == 1)
+                check(handoff.getInt("bindCount") == 1 && handoff.getInt("startCount") == 1 &&
+                    handoff.getInt("closedCount") == 1)
+                check(handoff.getBoolean("samePhysicalAdmission"))
+                check(handoff.getBoolean("immutableOrigin"))
+                check(handoff.getString("selectedPurpose") == "SHARED_SPEND")
+                check(handoff.getLong("selectedToken") == handoff.getLong("physicalToken"))
+                check(handoff.getInt("selectedViewId") == handoff.getInt("physicalViewId"))
+                check(handoff.getLong("selectedGeneration") == handoff.getLong("physicalGeneration"))
+                check(!handoff.getBoolean("replacementViewAttempted"))
+                check(!handoff.getBoolean("firstFragmentReinjected"))
+                check(handoff.getInt("selectedTailCount") == fixture.frames.size - 1)
+                check(handoff.getInt("selectedTailCount") > 0)
+                check(handoff.getInt("selectedPlatformResultCount") == 0)
+                check(handoff.getBoolean("selectedMailboxRead"))
+                check(handoff.getBoolean("selectedMailboxConsumed"))
+                check(handoff.getBoolean("presentationAckExact"))
+                check(handoff.getBoolean("hostReleasedAfterAck"))
+                check(handoff.getString("syntheticCoordinatorStopResult") == "CLOSED")
+                check(handoff.getBoolean("syntheticPumpWasRunning"))
+                check(handoff.getJSONArray("syntheticLogicalClosureOrder").toString() ==
+                    "[\"fixtureConcealed\",\"fixtureEndpointRetired\",\"fixtureUnbound\",\"fixtureCameraClosedEvent\",\"fixtureChannelRetired\",\"fixtureCaptureUseClosed\",\"fixtureHiddenAck\",\"fixtureHostReleased\"]")
             }
             if (fixture.case == "base-owned-sapling-ironwood") {
                 val expected = targetContext.assets.open("signing-round-v1/${fixture.case}/rounds/000-review.json").use {
@@ -2060,7 +2057,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (voting) verifyVotingRoundReview(fixture.case)
             if (fixture.case in setOf("base-owned-transparent-two-round", "nfkd-hidden-owned-transparent-two-round")) {
-                awaitFlutter("Request ${fixture.round + 1} of 2")
+                check(flutterNode("Request ${fixture.round + 1} of 2") == null)
             }
             if (assertReviewHasNoAuthorization) {
                 check(activity.selectedPayloadReads.get() == selectedPayloadReads)
@@ -2112,13 +2109,13 @@ class RecoveryInstrumentation : Instrumentation() {
         )
         if (fixture.case in setOf("voting-single", "voting-multi")) {
             scrollFlutterToTop()
-            revealFlutter("Round 1 of 1 · Step 2 of 2")
+            check(flutterNode("Round 1 of 1 · Step 2 of 2") == null)
             revealFlutter("Screen stays awake. Scan this with Vizor Wallet to finish this request.")
         }
         if (fixture.case in setOf("base-owned-sapling-ironwood", "base-external-sapling-ironwood")) {
             revealFlutter("Anyone who scans this can see this vault's Sapling activity.")
         }
-        if (completeResponse && fixture.finalRound) {
+        if (completeResponse) {
             completeResponseToUsableHome()
             awaitSigningRoundHome(expectedOwners = 0)
             check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true)?.isVisibleToUser == true)
@@ -2132,14 +2129,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 return false
             }
             check(!retainedResponseCard(checkNotNull(uiAutomation.rootInActiveWindow)))
-        } else if (completeResponse) {
-            val continuingAction = if (fixture.case in setOf("voting-single", "voting-multi")) {
-                "Sign next round"
-            } else {
-                "Scan next request"
-            }
-            awaitFlutter(continuingAction)
-            mainNow { check(activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == 1) }
         }
         val readDelta = E2EVaultKeys.protectedReads.get() - reads
         val authDelta = activity.testAuth.snapshot().length() - auth
@@ -2927,14 +2916,15 @@ class RecoveryInstrumentation : Instrumentation() {
         } else {
             cases.put(presentSigningRound(activity, ordinary, replay = false))
 
-            stage = "signing-round future child rejected before parent"
-            val selectedReadsBeforeBadStage = activity.selectedPayloadReads.get()
+            // Either capture is independently reviewable. Cancel before approving either one.
+            stage = "independent second request can be reviewed first"
+            val readsBeforeReview = activity.selectedPayloadReads.get()
             activity.twoAppRequestFrames = linked1.frames
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "This payment can't be signed here")
-            check(activity.selectedPayloadReads.get() == selectedReadsBeforeBadStage)
-            clickFlutter(FlutterControlId.ACTION_CLOSE_REQUEST)
+            awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review payment", readyAction = FlutterControlId.REVIEW_APPROVE)
+            check(activity.selectedPayloadReads.get() == readsBeforeReview)
+            check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
             awaitSigningRoundHome(expectedOwners = 0)
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
@@ -5217,8 +5207,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(descriptor.getString("fixture") == "testnet-$profile")
         check(descriptor.getString("network") == "testnet")
         checkUrMessageType(descriptor.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(descriptor.getString("request_ur_type"), VaultUrMessageType.SIGN_REQUEST)
-        checkUrMessageType(descriptor.getString("response_ur_type"), VaultUrMessageType.SIGN_RESPONSE)
+        checkUrMessageType(descriptor.getString("request_ur_type"), VaultUrMessageType.ROUND_REQUEST)
+        checkUrMessageType(descriptor.getString("response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
         val account = descriptor.getJSONObject("files").getJSONObject("account")
         check(account.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
         check(account.getString("path") == "account-export.cbor")
@@ -5264,8 +5254,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(generatedManifest.getString("case") == case)
         check(generatedManifest.getString("network") == case.substringBefore('-'))
         checkUrMessageType(generatedManifest.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(generatedManifest.getString("request_ur_type"), VaultUrMessageType.SIGN_REQUEST)
-        checkUrMessageType(generatedManifest.getString("expected_response_ur_type"), VaultUrMessageType.SIGN_RESPONSE)
+        checkUrMessageType(generatedManifest.getString("request_ur_type"), VaultUrMessageType.ROUND_REQUEST)
+        checkUrMessageType(generatedManifest.getString("expected_response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
         val account = generatedManifest.getJSONObject("account_export")
         check(account.keys().asSequence().toSet() == setOf("bytes", "sha256"))
         check(account.getInt("bytes") == expected.size)
@@ -5285,8 +5275,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(sourceManifest.getString("fixture") == case)
         check(sourceManifest.getString("network") == case.substringBefore('-'))
         checkUrMessageType(sourceManifest.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(sourceManifest.getString("request_ur_type"), VaultUrMessageType.SIGN_REQUEST)
-        checkUrMessageType(sourceManifest.getString("response_ur_type"), VaultUrMessageType.SIGN_RESPONSE)
+        checkUrMessageType(sourceManifest.getString("request_ur_type"), VaultUrMessageType.ROUND_REQUEST)
+        checkUrMessageType(sourceManifest.getString("response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
         val sourceAccount = sourceManifest.getJSONObject("files").getJSONObject("account")
         check(sourceAccount.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
         check(sourceAccount.getString("path") == "account-export.cbor")
@@ -5340,8 +5330,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(generatedManifest.getString("case") == case)
         check(generatedManifest.getString("network") == network)
         checkUrMessageType(generatedManifest.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
-        checkUrMessageType(generatedManifest.getString("request_ur_type"), VaultUrMessageType.SIGN_REQUEST)
-        checkUrMessageType(generatedManifest.getString("expected_response_ur_type"), VaultUrMessageType.SIGN_RESPONSE)
+        checkUrMessageType(generatedManifest.getString("request_ur_type"), VaultUrMessageType.ROUND_REQUEST)
+        checkUrMessageType(generatedManifest.getString("expected_response_ur_type"), VaultUrMessageType.ROUND_RESPONSE)
         val account = generatedManifest.getJSONObject("account_export")
         check(account.keys().asSequence().toSet() == setOf("bytes", "sha256"))
         check(account.getInt("bytes") == expected.size)
