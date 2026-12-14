@@ -83,3 +83,6 @@ pub mod spend_review;
 pub mod vault_fixture;
 
 pub mod round_fixture;
+
+#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
+pub(crate) mod retained_response_facts;
