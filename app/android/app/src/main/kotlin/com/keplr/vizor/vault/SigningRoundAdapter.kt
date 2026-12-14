@@ -96,6 +96,7 @@ internal class AndroidSigningRoundAdapter(
         var hidden: ByteArray? = null
         var workerRunning = false
         var nativeClosed = false
+        var intakeCleanupStarted = false
         var lateCleanup = false
         @Volatile var candidate: ByteArray? = null
         var commitStarted = false
@@ -295,13 +296,13 @@ internal class AndroidSigningRoundAdapter(
         it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.STOPPING && retained(it) }
     } == true
 
-    /** Reacquire keep-awake after transient inactivity for a still-live scanning stage only. */
+    /** Reacquire scanning keep-awake or resume retained preparation after transient inactivity. */
     fun restoreKeepAwake() {
         val resume = synchronized(this) {
             val current = operation ?: return
             val stage = current.stage ?: return
             if (!fault && stage.phase == Phase.SCANNING && live(current)) beginKeepAwake(current.id)
-            if (fault || !live(current)) null else stage.resumePreparation.also {
+            if (fault || !live(current) || stage.phase != Phase.PREPARING) null else stage.resumePreparation.also {
                 if (it != null) {
                     stage.resumePreparation = null; stage.deferredPayload = null; stage.deferredCompletion = null
                     stage.workerRunning = true
@@ -424,11 +425,21 @@ internal class AndroidSigningRoundAdapter(
                 if (result.isSuccess) finishPreparedDelivery(current, stage, id, result, completion)
                 else failPreparation(current, stage, null, result.exceptionOrNull()!!, completion)
             } else {
-                stage.commitStarted = true
                 scheduler.worker {
-                    val committed = runCatching { commitReview(ready) }
-                    scheduler.main {
-                        preparedCommitReady(current, stage, id, ready, committed, ownerCurrent, completion)
+                    val ownerAtEntry = runCatching { ownerCurrent() }.getOrDefault(false)
+                    val enter = synchronized(this) {
+                        if (ownerAtEntry && foreground() && preparationCurrent(current, stage)) {
+                            stage.commitStarted = true
+                            true
+                        } else false
+                    }
+                    if (!enter) scheduler.main {
+                        preparedReadReady(current, stage, id, prepared, ownerCurrent, completion)
+                    } else {
+                        val committed = runCatching { commitReview(ready) }
+                        scheduler.main {
+                            preparedCommitReady(current, stage, id, ready, committed, ownerCurrent, completion)
+                        }
                     }
                 }
             }
@@ -513,6 +524,8 @@ internal class AndroidSigningRoundAdapter(
                 requireToken(candidate)
                 // Keep the exact capability even if later descriptor validation fails.
                 stage.candidate = candidate
+                if (outcome == 1 && stage.stagedFinalCandidate ||
+                    outcome == 3 && !stage.stagedFinalCandidate) fail(VaultFailureCode.NATIVE)
                 requireToken(retire); requireToken(terminal); requireToken(binding)
                 if (bytes !in 1..ResponseLimits.maximumReviewBytes || pair.any { it != 0.toByte() }) {
                     fail(VaultFailureCode.NATIVE)
@@ -642,6 +655,7 @@ internal class AndroidSigningRoundAdapter(
             } else cancelStage(current, stage) { completion(Result.failure(error)) }
             return
         }
+        stage.intakeCleanupStarted = true
         abortCandidate(candidate) { aborted ->
             synchronized(this) {
                 prepared?.erase()
@@ -1024,13 +1038,18 @@ internal class AndroidSigningRoundAdapter(
             return
         }
         stage.cancelWaiters.add(completion)
-        if (stage.phase == Phase.CLOSING) return
-        stage.phase = Phase.CLOSING
+        if (stage.phase == Phase.CLOSING) {
+            finishStageCancellation(current, stage)
+        } else stage.phase = Phase.CLOSING
         scheduler.main { synchronized(this) {
             if (operation !== current || current.stage !== stage || current.phase == Phase.CLOSING) return@synchronized
             endKeepAwake(current.id)
             clearCamera(stage.alias)
-            drain({ native.cancel(stage.scan) }) { closed ->
+            // A queued/in-flight preparation may still publish its exact candidate.
+            // Its completion re-enters cancellation; never race scan rollback against abort.
+            if (stage.workerRunning || stage.intakeCleanupStarted) return@synchronized
+            stage.intakeCleanupStarted = true
+            fun settled(closed: Boolean) {
                 synchronized(this) {
                     if (operation !== current || current.stage !== stage || current.phase == Phase.CLOSING) return@synchronized
                     if (!closed) { fault = true; terminateCurrent(current); return@synchronized }
@@ -1038,6 +1057,10 @@ internal class AndroidSigningRoundAdapter(
                     finishStageCancellation(current, stage)
                 }
             }
+            val candidate = stage.candidate
+            if (candidate != null) abortCandidate(candidate) { aborted ->
+                settled(aborted.isSuccess && (aborted.getOrDefault(false) || current.response == null))
+            } else drain({ native.cancel(stage.scan) }, ::settled)
         } }
     }
 

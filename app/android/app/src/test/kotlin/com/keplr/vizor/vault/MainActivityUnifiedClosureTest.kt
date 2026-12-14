@@ -202,6 +202,26 @@ class MainActivityUnifiedClosureTest {
         assertNotNull(f.gate.observationTicket())
     }
 
+    @Test fun unprovableCommitTerminalCleanupReleasesCapturedScopeAndAllowsAbsentScanCleanup() {
+        val f = Fixture(withSdk = true); f.signedPredecessor()
+        val alias = f.replacementCapture()
+        f.sdk!!.commitPacketOverride = byteArrayOf(0)
+        f.sdk!!.statePacketOverride = byteArrayOf(0)
+        val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
+        val hidden = f.call("handleRoundCall", "acknowledgeSigningScanHidden", args)
+        f.scheduler.drain()
+        assertNotNull(hidden.error); assertFalse(f.rounds!!.hasOwner)
+        assertNull("Confirmed terminal cleanup must release the exact captured scope", f.scopeId())
+        assertFalse(f.owner.isCurrent); assertNotNull(f.gate.observationTicket())
+        val cleanup = f.call("handleRoundCall", "cancelSigningScan", args)
+        f.scheduler.drain()
+        assertNull(cleanup.error)
+        assertEquals("absent", (cleanup.value as Map<*, *>)["status"])
+        val foreign = f.call("handleRoundCall", "cancelSigningScan", args + ("handle" to "fe".repeat(32)))
+        assertEquals("invalid_argument", foreign.error)
+        assertEquals(1, f.sdk!!.approvals)
+    }
+
     @Test fun unifiedStartRejectsOldOrAmbiguousInputBeforeNativeAdmission() {
         val activity = testMainActivityController().get()
         val method = MainActivity::class.java.getDeclaredMethod("handleUnifiedCall", MethodCall::class.java,

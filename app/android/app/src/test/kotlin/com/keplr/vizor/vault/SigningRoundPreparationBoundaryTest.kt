@@ -26,6 +26,7 @@ class SigningRoundPreparationBoundaryTest {
 
         fun workerStep() = runIn("worker", workers.removeFirst())
         fun mainStep() = runIn("main", mains.removeFirst())
+        fun lastMainStep() = runIn("main", mains.removeLast())
         fun drain() {
             while (workers.isNotEmpty() || mains.isNotEmpty() || timers.any { !it.closed }) {
                 if (workers.isNotEmpty()) workerStep()
@@ -56,11 +57,23 @@ class SigningRoundPreparationBoundaryTest {
         var reviewTransform: (Map<String, Any?>) -> Map<String, Any?> = { it }
         var descriptorTransform: (ByteArray) -> ByteArray = { it }
         var snapshotTransform: (ByteArray) -> ByteArray = { it }
+        var invalidAbortAfterScanCancel = false
+        var scanCancelled = false
+        var abortCalls = 0
         val native = object : SigningRoundNative by packets {
             override fun prepareHidden(hidden: ByteArray) = descriptorTransform(packets.prepareHidden(hidden))
             override fun preparedReview(candidate: ByteArray): ByteArray {
                 snapshotContexts.add(scheduler.context)
                 return snapshotTransform(packets.preparedReview(candidate))
+            }
+            override fun cancel(scan: ByteArray): Int = packets.cancel(scan).also {
+                if (it == 0) scanCancelled = true
+            }
+            override fun abortPrepared(candidate: ByteArray): ByteArray {
+                abortCalls++
+                return if (invalidAbortAfterScanCancel && scanCancelled)
+                    java.nio.ByteBuffer.allocate(8).putInt(2).array()
+                else packets.abortPrepared(candidate)
             }
         }
         val adapter = AndroidSigningRoundAdapter(
@@ -497,6 +510,97 @@ class SigningRoundPreparationBoundaryTest {
             assertFalse(f.adapter.hasOwner)
             assertArrayEquals(oldTerminal, f.packets.cancelledRounds.single())
             assertFalse(f.adapter.hasCleanupFault)
+            f.assertNoAdditionalAuthority()
+        }
+    }
+
+    @Test fun refusedPreparationJoinsClosedIntakeInEitherCompletionOrder() {
+        for (scanClosesFirst in listOf(true, false)) {
+            val f = Fixture(); f.response()
+            val alias = f.replacement(); f.scheduler.drain()
+            f.packets.hiddenStatus = 8
+            var hidden = 0; var scan = 0; var terminal = 0
+            f.adapter.acknowledgeHidden(f.id, alias) { assertTrue(it.isFailure); hidden++ }
+            f.adapter.cancelScan(f.id, alias) { assertTrue(it.isSuccess); scan++ }
+            f.adapter.terminate(f.id) { assertTrue(it.isSuccess); terminal++ }
+            if (scanClosesFirst) while (f.scheduler.mains.isNotEmpty()) f.scheduler.mainStep()
+            else { f.scheduler.workerStep(); f.scheduler.lastMainStep() }
+            f.scheduler.drain()
+            assertEquals("hidden after scanClosesFirst=$scanClosesFirst", 1, hidden)
+            assertEquals(1, scan); assertEquals(1, terminal)
+            assertFalse(f.adapter.hasOwner); assertFalse(f.adapter.hasCleanupFault)
+            f.assertNoAdditionalAuthority()
+        }
+    }
+
+    @Test fun knownPreparedCandidateCancellationUsesOneCleanupDriver() {
+        val f = Fixture(); f.response()
+        val oldNativeId = f.packets.nativeId
+        val alias = f.replacement(); f.scheduler.drain()
+        f.invalidAbortAfterScanCancel = true
+        var hidden: Result<Map<String, Any?>>? = null
+        var cancelled: Result<Boolean>? = null
+        f.adapter.acknowledgeHidden(f.id, alias) { hidden = it }
+        f.scheduler.workerStep() // Candidate and snapshot exist; main adoption has not run.
+        f.adapter.cancelScan(f.id, alias) { cancelled = it }
+        f.scheduler.lastMainStep() // Let the requested scan cleanup win its scheduling race.
+        f.scheduler.drain()
+        assertTrue(checkNotNull(hidden).isFailure)
+        assertEquals(true, checkNotNull(cancelled).getOrThrow())
+        assertFalse(f.adapter.hasCleanupFault); assertTrue(f.adapter.owns(f.id))
+        assertEquals(0, f.packets.cancellations); assertEquals(1, f.abortCalls)
+        f.packets.nativeId = oldNativeId
+        assertTrue(f.adapter.redisplay(f.id).isSuccess)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun resumingWhilePreparedCancellationIsPendingDoesNotStartAnotherAbort() {
+        val f = Fixture(); f.response()
+        f.packets.reviewDelay = { f.foreground = false }
+        val alias = f.replacement(); f.scheduler.drain()
+        var hidden = 0; var cancelled = 0
+        f.adapter.acknowledgeHidden(f.id, alias) { assertTrue(it.isFailure); hidden++ }
+        f.scheduler.drain(); assertEquals(0, hidden)
+        f.packets.abortPendingReplies = 1
+        f.adapter.cancelScan(f.id, alias) { assertTrue(it.isSuccess); cancelled++ }
+        f.scheduler.mainStep(); f.scheduler.workerStep(); f.scheduler.mainStep()
+        assertEquals(1, f.abortCalls); assertEquals(0, hidden)
+        f.foreground = true; f.adapter.restoreKeepAwake(); f.scheduler.drain()
+        assertEquals(2, f.abortCalls) // One pending reply and one settled reply from the same driver.
+        assertEquals(0, f.packets.cancellations); assertEquals(1, f.packets.commits)
+        assertEquals(1, hidden); assertEquals(1, cancelled)
+        assertTrue(f.adapter.owns(f.id)); assertFalse(f.adapter.hasCleanupFault)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun pauseBeforeScheduledCommitWorkerEntryDefersTheCommitItself() {
+        val f = Fixture(); f.response()
+        val alias = f.replacement(); f.scheduler.drain()
+        var hidden: Result<Map<String, Any?>>? = null
+        f.adapter.acknowledgeHidden(f.id, alias) { hidden = it }
+        f.scheduler.workerStep(); f.scheduler.mainStep() // Commit is queued, not entered.
+        f.foreground = false
+        f.scheduler.drain()
+        assertNull(hidden); assertEquals("No commit while covered before worker entry", 1, f.packets.commits)
+        f.foreground = true; f.adapter.restoreKeepAwake(); f.scheduler.drain()
+        assertTrue(checkNotNull(hidden).isSuccess); assertEquals(2, f.packets.commits)
+        f.assertNoAdditionalAuthority()
+    }
+
+    @Test fun preparedOutcomeMustMatchTheCapturedFinalStageInBothDirections() {
+        for (stagedFinal in listOf(true, false)) {
+            val f = Fixture(); f.response()
+            val oldNativeId = f.packets.nativeId
+            if (stagedFinal) { f.packets.beginState = 4; f.packets.outcome = 1 }
+            else { f.packets.beginState = 0; f.packets.outcome = 3; f.packets.nativeId = "99".repeat(32) }
+            val alias = f.scan()
+            var hidden: Result<Map<String, Any?>>? = null
+            f.adapter.acknowledgeHidden(f.id, alias) { hidden = it }; f.scheduler.drain()
+            assertTrue("Reject outcome for stagedFinal=$stagedFinal", checkNotNull(hidden).isFailure)
+            assertEquals(1, f.packets.commits); assertEquals(1, f.abortCalls)
+            assertTrue(f.adapter.owns(f.id)); assertFalse(f.adapter.hasCleanupFault)
+            f.packets.nativeId = oldNativeId
+            assertTrue(f.adapter.redisplay(f.id).isSuccess)
             f.assertNoAdditionalAuthority()
         }
     }
