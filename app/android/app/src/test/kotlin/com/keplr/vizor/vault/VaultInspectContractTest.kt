@@ -120,11 +120,5 @@ class VaultInspectContractTest {
         assertEquals("vault_resource_limit", androidVaultChannelCode(VaultFailureCode.RESOURCE_LIMIT))
     }
 
-    @Test fun pqTransparentSigningCodesMatchTheOneTimeSettingPattern() {
-        assertEquals("pq_transparent_signing_disabled", androidVaultChannelCode(VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED))
-        assertEquals(
-            "pq_transparent_signing_setting_unavailable",
-            androidVaultChannelCode(VaultFailureCode.PQ_TRANSPARENT_SIGNING_SETTING_UNAVAILABLE),
-        )
-    }
+
 }

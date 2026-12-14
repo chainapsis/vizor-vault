@@ -436,7 +436,8 @@ uint32_t vault_custody_abort(VaultNativeToken token);
  * and matching local QR matrix (kind 2), or the prepared PQ key-0 address and
  * QR (kind 3). Kind 1 requires fresh account credential verification; kinds
  * 2 and 3 use viewing data only. This API accepts no seed,
- * protected record or passphrase. No unavailable-context fallback exists. */
+ * protected record or passphrase. The 32-byte intent must be nonzero.
+ * No unavailable-context fallback exists. */
 VaultNativeLeaseResult vault_custody_export_begin(uint32_t kind,
     const uint8_t *intent, size_t intent_len);
 VaultNativeFinishResult vault_custody_export_finish(VaultNativeToken lease);

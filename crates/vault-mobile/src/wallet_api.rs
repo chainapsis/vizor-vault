@@ -3684,7 +3684,7 @@ mod tests {
             ];
             call(2, fields).code
         };
-        for purpose in [0, 7, u8::MAX] {
+        for purpose in [0, 5, 7, u8::MAX] {
             assert_eq!(reserve(purpose), INVALID, "purpose {purpose}");
         }
         assert_eq!(reserve(6), OK);

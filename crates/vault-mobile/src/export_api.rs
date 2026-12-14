@@ -308,6 +308,9 @@ pub unsafe extern "C" fn vault_custody_export_begin(
         // SAFETY: The exact length was checked above, and the caller contract
         // keeps this intent valid and unchanged without concurrent mutation.
         owned_intent.copy_from_slice(unsafe { std::slice::from_raw_parts(intent, intent_len) });
+        if owned_intent.iter().all(|byte| *byte == 0) {
+            return Err(VaultNativeStatus::InvalidInput);
+        }
         begin(ExportKind::try_from(kind)?, owned_intent, Instant::now())
     }))
     .unwrap_or(Err(VaultNativeStatus::Internal));

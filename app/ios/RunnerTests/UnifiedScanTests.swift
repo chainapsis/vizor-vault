@@ -474,7 +474,7 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testSelectedMailboxPreservesOnlyKnownOneTimeRefusal() throws {
-    let known = ["one_time_address_verification_disabled", "pq_transparent_signing_disabled"]
+    let known = ["one_time_address_verification_disabled"]
     for code in known + ["unknown-provider-code"] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundScan(unique: 1, expected: 3)

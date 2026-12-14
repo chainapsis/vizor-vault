@@ -316,7 +316,7 @@ void main() {
     },
   );
 
-  testWidgets('a cancelled credential keeps My address open under the seal', (
+  testWidgets('a cancelled reveal keeps My address open under the seal', (
     tester,
   ) async {
     final h = await _open(tester);

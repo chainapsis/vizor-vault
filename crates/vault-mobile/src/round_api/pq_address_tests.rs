@@ -139,3 +139,109 @@ fn network_cache_keeps_its_own_address_and_mainnet_never_borrows_it() {
     assert_eq!(address().unwrap(), testnet);
     assert_retired();
 }
+
+#[test]
+fn cancelled_wallet_switch_drops_the_old_pair_and_refuses_its_late_export() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_testnet();
+    let snapshot = crate::viewing_api::snapshot().unwrap();
+    assert!(snapshot.identity.prepared_pq_receive_address().is_some());
+    let old = Arc::downgrade(&snapshot.identity);
+    drop(snapshot);
+    let intent = [0x56; 32];
+    // SAFETY: The bounded synthetic intent is stable for the synchronous begin.
+    let begun = unsafe { crate::vault_custody_export_begin(3, intent.as_ptr(), intent.len()) };
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    let switch = crate::viewing_api::wallet_selection::begin_switch().unwrap();
+    assert!(
+        address().is_err(),
+        "the switch fence revokes the source immediately"
+    );
+    let late = crate::vault_custody_export_finish(begun.lease);
+    assert_ne!(late.status, VaultNativeStatus::Ok);
+    assert!(late.response.data.is_null());
+    assert_eq!(
+        crate::viewing_api::wallet_selection::cancel_switch(&switch),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        old.strong_count(),
+        0,
+        "the address drops with every retained identity owner"
+    );
+    assert!(
+        address().is_err(),
+        "cancel cannot restore the retired selection"
+    );
+}
+
+#[test]
+fn cancelled_or_failed_install_never_replaces_the_live_prepared_pair() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    let original = address().unwrap();
+    for valid in [false, true] {
+        let begun = crate::vault_viewing_install_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        assert!(
+            address().is_err(),
+            "pending viewing data cannot be disclosed"
+        );
+        let mut payload = selection.payload.to_vec();
+        if !valid {
+            payload[0] ^= 1;
+        }
+        // SAFETY: This owned fixture record is readable and stable for the call.
+        let status = unsafe {
+            crate::vault_custody_viewing_install_prepare(
+                begun.install.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
+        };
+        assert_eq!(status == VaultNativeStatus::Ok, valid);
+        payload.fill(0);
+        assert_eq!(
+            crate::vault_viewing_install_cancel(begun.install.clone()),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_viewing_install_commit(begun.install),
+            VaultNativeStatus::ViewingStale
+        );
+        assert_eq!(address().unwrap(), original);
+    }
+    assert_retired();
+}
+
+#[test]
+fn terminal_fault_revokes_and_drops_both_prepared_address_owners() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    let base = {
+        let snapshot = crate::viewing_api::snapshot().unwrap();
+        assert!(snapshot.identity.prepared_pq_receive_address().is_some());
+        Arc::downgrade(&snapshot.identity)
+    };
+    open_hidden_vault(&selection);
+    let hidden = {
+        let snapshot = crate::viewing_api::snapshot().unwrap();
+        assert!(snapshot.identity.prepared_pq_receive_address().is_some());
+        Arc::downgrade(&snapshot.identity)
+    };
+    crate::vault_api::poison_with_draft_for_test();
+    assert!(
+        address().is_err(),
+        "a fault cannot publish a cached address"
+    );
+    assert_eq!(
+        crate::vault_viewing_invalidate(),
+        VaultNativeStatus::Internal
+    );
+    assert_eq!(base.strong_count(), 0);
+    assert_eq!(hidden.strong_count(), 0);
+    assert!(
+        address().is_err(),
+        "destructive retirement never recovers the cache"
+    );
+}

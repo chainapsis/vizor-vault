@@ -314,7 +314,7 @@ internal enum class AndroidPassphraseContextKind {
 }
 
 internal fun decodeAccountExportIntent(id: String): ByteArray {
-    if (id.length != 64 || id.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+    if (id.length != 64 || id.all { it == '0' } || id.any { it !in '0'..'9' && it !in 'a'..'f' }) {
         throw VaultFailure(VaultFailureCode.NATIVE)
     }
     return ByteArray(32) { index ->

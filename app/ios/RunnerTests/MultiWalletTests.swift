@@ -850,19 +850,32 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(reads, 1)
   }
 
-  func testQuantumSafeAddressGrantFollowsSigningPolicyAndIsBoundToPurposeFive() throws {
-    try assertSeedReadGrantFollowsSigningPolicy(.pqReceiveAddress, other: .pqAccountQr, byte: 0x75)
+  func testRetiredPurposeFiveRejectsBeforeAuthorizationOrRootRead() throws {
+    let (store, _, directory) = try selectedReauthorizationStore(pins: [[1, 2, 3, 4, 5, 6]])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    XCTAssertNil(IOSSelectedReauthorizationPurpose(rawValue: 5))
+    let intent = Data([5]) + Data(repeating: 0x75, count: 32)
+    XCTAssertThrowsError(try store.reauthorizeSelected(
+      pin: pin([1, 2, 3, 4, 5, 6]), intent: intent,
+      selectedSession: try store.selectionSession(), policy: .credential,
+      deadline: IOSMonotonicClock.now() + 120, current: { true })) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+    }
+    XCTAssertThrowsError(try store.withSelectedPayload(current: { true },
+      authorizationIntent: intent, authorizationGrant: Data(repeating: 0x76, count: 32)) { _ in
+        XCTFail("Retired purpose 5 cannot read a selected payload")
+    }) { XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput) }
+    try store.lockUntilSettled()
   }
 
   func testQuantumStorageAccountGrantFollowsSigningPolicyAndIsBoundToPurposeSix() throws {
-    try assertSeedReadGrantFollowsSigningPolicy(.pqAccountQr, other: .pqReceiveAddress, byte: 0x76)
+    try assertSeedReadGrantFollowsSigningPolicy(.pqAccountQr, byte: 0x76)
   }
 
   /// A Quantum-Safe read grant opens only its own purpose and operation once, under
   /// the signing policy rather than the phrase's biometric rule.
   private func assertSeedReadGrantFollowsSigningPolicy(
     _ purpose: IOSSelectedReauthorizationPurpose,
-    other: IOSSelectedReauthorizationPurpose,
     byte: UInt8,
     file: StaticString = #filePath, line: UInt = #line
   ) throws {
@@ -875,7 +888,7 @@ final class MultiWalletTests: XCTestCase {
       file: file, line: line)
     var signing = intent
     signing[0] = IOSSelectedReauthorizationPurpose.ordinarySign.rawValue
-    let otherSeedRead = other.intent(token: token)
+    let otherSeedRead = Data([5]) + Data(repeating: byte, count: 32)
     for policy in IOSSigningAuthorizationPolicy.allCases {
       var biometricChecks = 0
       let (store, _, directory) = try selectedReauthorizationStore(
@@ -903,7 +916,7 @@ final class MultiWalletTests: XCTestCase {
         current: { true }, authorizationIntent: otherSeedRead,
         authorizationGrant: authorized.continuation
       ) { _ in reads += 1 },
-        "A purpose \(purpose.rawValue) grant must not open the purpose \(other.rawValue) read",
+        "A purpose \(purpose.rawValue) grant must not open retired purpose 5",
         file: file, line: line)
       XCTAssertNoThrow(try store.withSelectedPayload(
         current: { true }, authorizationIntent: intent,

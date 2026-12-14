@@ -68,6 +68,18 @@ class OneTimeAddressVerificationSettingsTest {
         assertEquals(listOf(0, 0, 1, 1), f.publications)
     }
 
+    @Test fun requestAdmissionRetriesAFailedStartupPublication() {
+        val f = Fixture(); f.store.value = true; f.reject = 9
+        val settings = f.settings()
+        assertFalse(experimentalSettingsAdmitStart(settings))
+        assertFalse(f.native)
+        f.reject = null
+        assertTrue(experimentalSettingsAdmitStart(settings))
+        assertTrue(settings.read())
+        assertTrue(f.native)
+        assertEquals(listOf(1, 1), f.publications)
+    }
+
     @Test fun platformBusyPreservesAcknowledgedOnAndStandardTicket() {
         val f = Fixture(); f.store.value = true
         val settings = f.settings(); assertTrue(settings.read())

@@ -960,8 +960,7 @@ internal class AndroidMultiWalletStore(
                                             ).use { selected ->
                                                 // A Quantum-Safe reveal keeps the read's token until it is
                                                 // done: releasing it below withdraws a reveal that never ran.
-                                                if (purpose != AndroidPqReveal.ADDRESS.purpose &&
-                                                    purpose != AndroidPqReveal.ACCOUNT_QR.purpose) {
+                                                if (purpose != AndroidPqReveal.ACCOUNT_QR.purpose) {
                                                     grant?.fill(0); grant = null
                                                 }
                                                 if (selected.outcome != 0 || selected.extra.size != 80) {

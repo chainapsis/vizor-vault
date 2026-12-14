@@ -1557,7 +1557,7 @@ final class SharedSpendTests: XCTestCase {
         (28, .rustStatus(28), false), (28, .native, true),
         (29, .rustStatus(29), false), (29, .native, true),
         (31, .rustStatus(31), false), (31, .native, true),
-        (32, .rustStatus(32), false), (32, .native, true),
+        (32, .native, false), (32, .native, true),
         (30, .rustStatus(30), false), (30, .native, true),
         (3, .rustStatus(3), false), (9, .storage, false), (99, .native, false)
       ] {

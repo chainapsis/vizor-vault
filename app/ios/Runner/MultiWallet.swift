@@ -1527,7 +1527,7 @@ final class IOSMultiWalletStore {
     willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)? = nil,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
-    guard intent.count == 33, (1...6).contains(intent[0]),
+    guard intent.count == 33, IOSSelectedReauthorizationPurpose(rawValue: intent[0]) != nil,
           intent.dropFirst().contains(where: { $0 != 0 }) else {
       throw IOSVaultFailure.cancelled
     }
@@ -2137,7 +2137,7 @@ final class IOSMultiWalletStore {
     _ body: (UnsafeBufferPointer<UInt8>) throws -> T
   ) throws -> T {
     let authorized = authorizationIntent.count == 33 &&
-      (1...6).contains(authorizationIntent[0]) &&
+      IOSSelectedReauthorizationPurpose(rawValue: authorizationIntent[0]) != nil &&
       authorizationGrant.count == 32 &&
       authorizationGrant.contains(where: { $0 != 0 })
     guard (readIntent.isEmpty && authorized) ||

@@ -364,10 +364,6 @@ def main():
     library.vault_custody_export_cancel.restype = ctypes.c_uint32
     library.vault_custody_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_custody_validate.restype = ctypes.c_uint32
-    library.vault_custody_pq_receive_address.argtypes = [
-        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
-    ]
-    library.vault_custody_pq_receive_address.restype = FinishResult
     library.vault_custody_pq_account_qr.argtypes = [
         ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
@@ -427,7 +423,8 @@ def main():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
     for retired in ("vault_native_begin", "vault_native_finish", "vault_spend_scan_begin",
-                    "vault_custody_begin_review_scan", "vault_unified_scan_adopt_spend"):
+                    "vault_custody_begin_review_scan", "vault_unified_scan_adopt_spend",
+                    "vault_custody_pq_receive_address", "vault_pq_transparent_signing_policy_set"):
         assert not hasattr(library, retired), retired
     frames = json.loads((args.round_fixtures / "base-ordinary-ironwood/rounds/000-request-frames.json").read_text())["frames"]
     assert 1 < len(frames) <= 180
@@ -596,19 +593,12 @@ def main():
     assert library.vault_custody_validate(None, 80) == 1
     for length in (0, 32, 64, 79, 81):
         assert secret_call(library.vault_custody_validate, (payload + bytes(81))[:length]) == 1
-    # The Quantum-Safe address refuses a malformed buffer, then the default-off
-    # setting, before it reads the record.
-    assert take(library.vault_custody_pq_receive_address(None, 80)) == (1, b"")
-    for length in (0, 79, 81):
-        refused = secret_call(library.vault_custody_pq_receive_address, (payload + bytes(81))[:length])
-        assert take(refused) == (1, b"")
-    assert take(secret_call(library.vault_custody_pq_receive_address, payload)) == (32, b"")
-    # So does the account QR with Quantum storage keys.
+    # Only the account QR accepts a protected record. Mainnet remains unavailable.
     assert take(library.vault_custody_pq_account_qr(None, 80)) == (1, b"")
     for length in (0, 79, 81):
         refused = secret_call(library.vault_custody_pq_account_qr, (payload + bytes(81))[:length])
         assert take(refused) == (1, b"")
-    assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (32, b"")
+    assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (7, b"")
     fixture_export = (fixture / "account-export.cbor").read_bytes()
     # Both synced sources use the current O+S+T export for this public seed.
     assert hashlib.sha256(fixture_export).hexdigest() == (
@@ -619,6 +609,11 @@ def main():
     ).read_bytes()
     assert fixture_export == expected_mobile_export
     export_intent = bytes([0xA5]) * 32
+    assert library.vault_custody_export_begin(3, None, 32).status == 1
+    for invalid in (b"", bytes(31), bytes(32), bytes(33)):
+        refused = secret_call(library.vault_custody_export_begin, invalid, 3)
+        assert refused.status == 1 and not any(refused.lease.bytes)
+    assert secret_call(library.vault_custody_export_begin, export_intent, 3).status == 14
     unavailable_export = secret_call(library.vault_custody_export_begin, export_intent, 1)
     assert unavailable_export.status == 14 and bytes(unavailable_export.lease.bytes) == bytes(32)
     export_viewing = library.vault_viewing_install_begin()
@@ -627,6 +622,7 @@ def main():
     assert library.vault_viewing_install_commit(export_viewing.install) == 0
     initial_network = library.vault_network_state()
     assert (initial_network.status, initial_network.network) == (0, 1)
+    assert secret_call(library.vault_custody_export_begin, export_intent, 3).status == 7
     # Untrusted Testnet QR bytes cannot change the installed Mainnet selection.
     wrong_network_scan = library.vault_custody_round_scan_begin()
     assert wrong_network_scan.status == 0 and any(wrong_network_scan.scan.bytes)
@@ -652,6 +648,28 @@ def main():
     assert selected_network.status == 0 and selected_network.network == 2
     assert selected_network.epoch == initial_network.epoch + 1
     ctypes.memset(generation, 0, ctypes.sizeof(generation))
+
+    def prepared_address_export():
+        # No wallet credential, read grant or protected record is supplied.
+        reserved = secret_call(library.vault_custody_export_begin, export_intent, 3)
+        assert reserved.status == 0 and any(reserved.lease.bytes)
+        try:
+            status, encoded = take(library.vault_custody_export_finish(reserved.lease))
+            assert status == 0 and len(encoded) <= 96 * 1024
+            display = json.loads(encoded)
+            assert set(display) == {"ok", "kind", "network", "address", "frame"}
+            assert display["ok"] and display["kind"] == "pqReceiveAddress"
+            assert display["network"] == "testnet"
+            expected = json.loads((ROOT / "fixtures/mobile/pq-public-vault-testnet.json").read_text())
+            assert display["address"] == expected["receiveAddress"]
+            frame = display["frame"]
+            assert len(frame["modules"]) == frame["size"] ** 2
+            assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
+            return encoded
+        finally:
+            assert library.vault_custody_export_cancel(reserved.lease) in (0, 5, 6)
+
+    assert prepared_address_export() == prepared_address_export()
 
     neutral = library.vault_unified_scan_begin()
     assert neutral.status == 0 and any(neutral.lease.bytes)
@@ -820,6 +838,52 @@ def main():
     assert mobile_fields == expected_fields
     assert 1 not in mobile_fields and 20 not in mobile_fields
     assert payload == original_payload
+    # Purpose 5 is gone at both raw authorization and raw read boundaries.
+    retired_intent = bytes([5]) + export_intent
+    retired = wallet_call(2, root=wallet_root, document=wallet_document,
+                          counter=wallet_counter, material=retired_intent,
+                          clock=wallet_clock, token=display_session, kind=b"\x07")
+    assert retired["outcome"] != 0 and not any(retired["token"])
+    denied = wallet_call(5, root=wallet_root, document=wallet_document,
+                         material=retired_intent, kind=bytes([0x75]) * 32)
+    assert denied["outcome"] != 0 and not denied["extra"]
+
+    def authorize_pq_account_read():
+        intent = bytes([6]) + export_intent
+        session = wallet_call(15)["extra"]
+        attempt = wallet_call(2, root=wallet_root, document=wallet_document,
+                              counter=wallet_counter, material=intent,
+                              clock=wallet_clock, token=session, kind=b"\x07")
+        assert attempt["outcome"] == 0 and any(attempt["token"])
+        wallet_counter[:] = attempt["counter"]
+        prepared = wallet_call(3, root=wallet_root, document=wallet_document,
+                               counter=wallet_counter, pin=wallet_pin,
+                               clock=wallet_clock, token=attempt["token"])
+        assert prepared["outcome"] == 7
+        persist_wallet_reply(prepared)
+        grant = wallet_call(4, document=wallet_document, counter=wallet_counter,
+                            token=prepared["token"])
+        assert grant["outcome"] == 0 and any(grant["token"])
+        read = wallet_call(5, root=wallet_root, document=wallet_document,
+                           material=intent, kind=grant["token"])
+        assert read["outcome"] == 0 and read["extra"] == payload
+        return bytearray(read["extra"])
+
+    # Receive display never confers account-export authority. Every account
+    # reveal needs a fresh purpose6 grant, including after malformed arguments.
+    assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (3, b"")
+    for malformed in (False, True):
+        record = authorize_pq_account_read()
+        try:
+            if malformed:
+                assert take(library.vault_custody_pq_account_qr(None, 80)) == (1, b"")
+                assert take(secret_call(library.vault_custody_pq_account_qr, record)) == (3, b"")
+            else:
+                status, encoded = take(secret_call(library.vault_custody_pq_account_qr, record))
+                assert status == 0 and json.loads(encoded)["quantumStorage"]
+                assert take(secret_call(library.vault_custody_pq_account_qr, record)) == (3, b"")
+        finally:
+            record[:] = bytes(len(record))
     for index in (0, 8, 10, 11, 15, 16, 48, 79):
         corrupted = bytearray(payload)
         corrupted[index] ^= 1
@@ -838,6 +902,7 @@ def main():
     wallet_document[:] = bytes(len(wallet_document))
     wallet_counter[:] = bytes(len(wallet_counter))
     assert library.vault_viewing_invalidate() == 0
+    assert secret_call(library.vault_custody_export_begin, export_intent, 3).status == 14
     draft = secret_call(library.vault_custody_restore, word_bytes).lease
     assert take(library.vault_custody_complete_creation(draft)) == (3, b"")
     assert take(library.vault_custody_words(draft)) == (0, word_bytes)

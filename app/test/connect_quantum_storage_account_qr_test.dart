@@ -79,10 +79,7 @@ typedef _Harness = ({
 });
 
 /// Connect Vizor Wallet on [network] without a signing setting.
-Future<_Harness> _open(
-  WidgetTester tester, {
-  required int network,
-}) async {
+Future<_Harness> _open(WidgetTester tester, {required int network}) async {
   await _selectNetwork(network);
   tester.view
     ..physicalSize = const Size(393, 852)
@@ -204,7 +201,9 @@ void main() {
   // Each page renders in its own test, so no state carries from one to the next.
   final rendered = <String, Uint8List>{};
   for (final network in [1, 2]) {
-    testWidgets('render account QR choices on network $network', (tester) async {
+    testWidgets('render account QR choices on network $network', (
+      tester,
+    ) async {
       final harness = await _open(tester, network: network);
       final split = network == 2;
       expect(harness.controller.accountQuantumStorageAvailable, split);
@@ -213,16 +212,11 @@ void main() {
     });
   }
 
-  test(
-    'Testnet offers the choice while Mainnet stays plain-only',
-    () {
-      expect(rendered['2'], isNot(rendered['1']!));
-    },
-  );
+  test('Testnet offers the choice while Mainnet stays plain-only', () {
+    expect(rendered['2'], isNot(rendered['1']!));
+  });
 
-  testWidgets('Testnet splits the two account QRs', (
-    tester,
-  ) async {
+  testWidgets('Testnet splits the two account QRs', (tester) async {
     final harness = await _open(tester, network: 2);
     expect(find.text('Show account QR'), findsNothing);
     final primary = vaultControl(VaultSemanticIds.accountExportApprove);

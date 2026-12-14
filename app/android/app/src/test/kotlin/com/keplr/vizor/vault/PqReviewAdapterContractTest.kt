@@ -94,6 +94,6 @@ class PqReviewAdapterContractTest {
     @Test fun feeTypeIsForwardedForDartToReject() = runCase("wrong_fee_type")
     @Test fun outputCountIsForwardedForDartToReject() = runCase("oversized_outputs")
     @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry")
-    @Test fun status32KeepsItsExistingNativeFailure() = runCase("status_32")
+    @Test fun retiredStatus32IsRejectedAsUnknownNativeFailure() = runCase("status_32")
     @Test fun status33KeepsItsExistingTypedRefusal() = runCase("status_33")
 }

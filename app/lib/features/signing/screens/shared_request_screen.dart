@@ -1640,7 +1640,8 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == SharedRequestController.requestNetworkMismatchMessage) {
     return (icon: VaultGlyph.shieldAlert, title: ScreenCopy.wrongNetwork);
   }
-  if (message == SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
+  if (message ==
+      SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
     return (icon: VaultGlyph.flask, title: ScreenCopy.experimentalFeatureIsOff);
   }
   if (message == SharedRequestController.cleanupMessage) {
