@@ -67,10 +67,12 @@ class SigningRoundReviewProjectionTest {
         assertTrue(accepted(projected(false, false)))
         // Android checks the native boolean contract, not a second fee policy.
         assertTrue(accepted(projected(true, true)))
-        for ((top, member) in listOf(false to true, true to false, 1 to false, false to "false", null to false)) {
+        for ((top, member) in listOf(false to true, true to false, 1 to false, null to false)) {
             assertFalse(accepted(projected(top, member)))
         }
-        assertFalse(accepted(projected(false, false, omitMember = true)))
+        // producer_row_05_payment_schema_booleans owns nested schema/Boolean semantics.
+        assertTrue(accepted(projected(false, "false")))
+        assertTrue(accepted(projected(false, false, omitMember = true)))
     }
     @Test fun paymentChangeWarningsKeepTerminalEnvelopesSeparateFromNestedCandidates() {
         val original = storedSchema2PaymentReviewProjection()
@@ -103,10 +105,10 @@ class SigningRoundReviewProjectionTest {
         for (invalid in listOf<Any?>(null, "false", 0, 1, 0.0, emptyList<Boolean>())) {
             assertFalse(accepted(projected(invalid, false, false)))
             assertFalse(accepted(projected(false, invalid, false)))
-            assertFalse(accepted(projected(false, false, invalid)))
+            assertTrue(accepted(projected(false, false, invalid)))
         }
         assertFalse(accepted(projected(false, false, false, omitEnvelope = true)))
-        assertFalse(accepted(projected(false, false, false, omitCandidate = true)))
+        assertTrue(accepted(projected(false, false, false, omitCandidate = true)))
         assertFalse(accepted(projected(false, false, false, extraEnvelopeKey = true)))
     }
 

@@ -1286,9 +1286,7 @@ internal fun validSigningRoundReview(
             if (members.any { member ->
                 val review = obj(member["review"]) ?: return false
                 val inputs = objects(review["inputs"], 128) ?: return false
-                uint(review["schema_version"]) != 3L ||
-                    member["change_index_unusual"] !is Boolean || review["fee_above_standard"] !is Boolean ||
-                    review["change_index_unusual"] !is Boolean || !validateOpaqueZeroOutputs(review["opaque_zero_outputs"]) ||
+                member["change_index_unusual"] !is Boolean || !validateOpaqueZeroOutputs(review["opaque_zero_outputs"]) ||
                     inputs.any { !validateShieldedInputAddressSource(it) }
             }) return false
             if (content.keys != setOf("fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members") || uint(content["fee_zat"]) == null || uint(content["total_leaving_zat"]) == null) return false

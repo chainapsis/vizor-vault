@@ -1792,7 +1792,7 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun `downstream review rejection preserves the original replacement owner and response`() {
+    @Test fun `producer schema refusal preserves the original replacement owner and response`() {
         val f = Fixture()
         val old = f.response()
         f.conceal(old["displayId"] as String)
@@ -1808,9 +1808,12 @@ class SigningRoundAdapterTest {
         val memberReview = members[0]["review"] as Map<String, Any?>
         val malformed = source + ("content" to content + ("members" to
             (listOf(members[0] + ("review" to memberReview + ("schema_version" to 99))) + members.drop(1))))
-        // Same rejection as ordinary-send/wrong_member_schema in the public corpus.
-        // Dart rejects this before it can publish the returned replacement owner.
+        // Keep c0's schema99 counterexample. The real Rust proof is
+        // producer_row_05_payment_schema_booleans; model its prepare refusal here.
         f.native.reviewProjectionOverride = malformed
+        f.native.hiddenStatus = 8
+        val precedingReads = f.native.reviewArguments.size
+        val precedingCommits = f.native.commits
         binding.chunked(2).map { it.toInt(16).toByte() }.toByteArray().copyInto(f.native.binding)
         f.native.nativeId = source["operation_id"] as String
         assertNotEquals(originalNativeId, f.native.nativeId)
@@ -1823,6 +1826,9 @@ class SigningRoundAdapterTest {
         var result: Result<Map<String, Any?>>? = null
         f.coordinator.acknowledgeHidden(f.id, alias) { result = it }
         f.scheduler.drain()
+        assertEquals(precedingReads, f.native.reviewArguments.size)
+        assertEquals(precedingCommits, f.native.commits)
+        assertEquals(8L, (result!!.exceptionOrNull() as VaultFailure).nativeStatus)
         val forwarded = result!!.getOrNull()
         if (forwarded != null) {
             // SharedRequestController still owns the original id and scan alias

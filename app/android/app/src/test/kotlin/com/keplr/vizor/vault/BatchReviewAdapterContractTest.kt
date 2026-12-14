@@ -76,7 +76,7 @@ class BatchReviewAdapterContractTest {
     }
 
     @Test fun actualTwoMemberContinuationPasses() = runCase("valid", true)
-    @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false)
+    @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false, "producer_row_05_payment_schema_booleans")
     @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
     @Test fun changedMemberCountIsRejected() = runCase("member_count", false, "producer_row_03_payment_member_ordinals")
     @Test fun changedMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_payment_member_ordinals")
