@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Check the iOS project and the app's retirement evidence."""
+"""Check the iOS project, the app's retirement evidence and current-store E2E witnesses."""
 import ast
 from collections import Counter
+from copy import deepcopy
+import json
 from pathlib import Path
 import re
 import runpy
@@ -55,26 +57,153 @@ class RecoveryHostCommandTests(unittest.TestCase):
         self.assertIn("verify-account-context-frames <decoded-frames.json> <account-export.cbor>", usage)
 
 
+class BasicRecoveryEvidenceTests(unittest.TestCase):
+    def gate(self):
+        fixture = json.loads((M["ROOT"] / "fixtures/native-vault/receive-addresses.json").read_text())
+        cases = {item["name"]: item["address"] for item in fixture["cases"]}
+        names = ["rotated_external", "rotated_external", "internal_change", "other_account"]
+        addresses = [{"handle": f"{index + 1:064x}", "name": name,
+                      "address": cases[name], "stopped": True} for index, name in enumerate(names)]
+        checkpoints = []
+        reads = disclosures = 0
+        for step, delta, failures in M["BASIC_CHECKPOINTS"]:
+            if step in ("coldPending", "emptyPending", "coldFaultPending"):
+                reads = disclosures = 0
+            reads += delta
+            if step in ("phraseDone", "phraseClosed", "phraseInterrupted"):
+                disclosures += 1
+            retired = step in ("removed", "emptyPending")
+            restored = step in ("restored", "faultInjected", "faultPending", "fault", "guide",
+                                "guideBackground", "faultBack", "faultBackground", "coldFaultPending", "coldFault")
+            faulty = restored and step != "restored"
+            checkpoints.append({
+                "step": step, "protectedReads": reads, "readDelta": delta,
+                "attemptFailures": failures,
+                "rootSha256": "a" * 64,
+                "documentSha256": ("d" if faulty else "c" if restored else "b" if retired else "a") * 64,
+                "documentBytes": 1652, "documentInode": 3 if restored else 2 if retired else 1,
+                "nativeIdle": step not in ("coldPending", "phraseWrong", "faultPending", "coldFaultPending"),
+                "phraseDisclosures": disclosures, "faultOffset": 12 if faulty else None,
+                "faultCoverObservations": 1 if step in ("guideBackground", "faultBack") else
+                                         2 if step == "faultBackground" else 0,
+            })
+        return {"schema": "vault.ios-basic-recovery-gate.v1", "checkpoints": checkpoints,
+                "addresses": addresses, "authenticationEvents": [],
+                "processes": [{"step": step, "nativeAdditions": int(step == "initialRestore"),
+                               "captures": 0, "sharedSpendEvents": 0, "sharedSpendCameraStops": 0,
+                               "sharedSpendRenderEvents": 0, "authenticationEvents": 0,
+                               "signedResponse": False}
+                              for step in ("initialRestore", "removed", "faultBackground", "coldFault")]}
+
+    def test_clean_final_process_cannot_erase_earlier_signing_or_creation(self):
+        evidence = {"schema": "vault.ios-app-review.v1", "captures": [], "addressCaptures": [],
+                    "sharedSpendEvents": [], "sharedSpendCameraStops": [], "sharedSpendRenderEvents": [],
+                    "authenticationEvents": [], "nativeCreations": 1, "protectedReads": 1,
+                    "corruptFixtureReads": 0, "postFaultCustody": {}, "cameraAuthorization": 3,
+                    "retirementReceipts": [], "retirementEmptyObservations": []}
+        M["verify_native_evidence"](evidence, self.gate())
+        for index in range(4):
+            self.assert_rejected(lambda gate: gate["processes"].pop(index))
+            for key in ("captures", "sharedSpendEvents", "sharedSpendCameraStops",
+                        "sharedSpendRenderEvents", "authenticationEvents", "nativeAdditions", "signedResponse"):
+                gate = self.gate()
+                gate["processes"][index][key] = True if key == "signedResponse" else 1 + gate["processes"][index][key]
+                with self.subTest(index=index, key=key), self.assertRaises(RuntimeError):
+                    M["verify_native_evidence"](evidence, gate)
+        self.assert_rejected(lambda gate: gate["processes"][0].update(nativeAdditions=0))
+        self.assert_rejected(lambda gate: gate["processes"][1].update(captures=False))
+        self.assert_rejected(lambda gate: gate["processes"].reverse())
+
+    def test_exact_current_flow_is_accepted(self):
+        M["verify_basic_recovery_gate"](self.gate())
+
+    def test_zero_slot_observations_and_occupied_entry(self):
+        records = {r["step"]: (r["readDelta"], r["protectedReads"], r["attemptFailures"])
+                   for r in self.gate()["checkpoints"]}
+        for step, expected in {"coldPending": (0, 0, 0), "removed": (2, 13, 1),
+                               "emptyPending": (4, 4, 1), "restored": (7, 11, 2),
+                               "coldFaultPending": (0, 0, 2)}.items():
+            self.assertEqual(records[step], expected)
+
+    def assert_rejected(self, mutate):
+        gate = self.gate()
+        mutate(gate)
+        with self.assertRaises(RuntimeError):
+            M["verify_basic_recovery_gate"](gate)
+
+    def test_every_missing_checkpoint_is_rejected(self):
+        for index in range(len(self.gate()["checkpoints"])):
+            with self.subTest(index=index):
+                self.assert_rejected(lambda gate: gate["checkpoints"].pop(index))
+
+    def test_reordered_and_extra_fields_are_rejected(self):
+        self.assert_rejected(lambda gate: gate["checkpoints"].reverse())
+        self.assert_rejected(lambda gate: gate.update(extra=True))
+        self.assert_rejected(lambda gate: gate["checkpoints"][0].update(extra=True))
+
+    def test_exact_read_attempt_and_disclosure_counts_are_required(self):
+        for index, record in enumerate(self.gate()["checkpoints"]):
+            for key in ("protectedReads", "readDelta", "attemptFailures", "phraseDisclosures",
+                        "faultCoverObservations"):
+                for value in (record[key] + 1, -1, True):
+                    with self.subTest(index=index, key=key, value=value):
+                        self.assert_rejected(lambda gate: gate["checkpoints"][index].update({key: value}))
+
+    def test_fault_and_cold_relaunch_cannot_repair_or_replace_custody(self):
+        gate = self.gate()
+        first = next(i for i, item in enumerate(gate["checkpoints"]) if item["step"] == "fault")
+        for index in range(first, len(gate["checkpoints"])):
+            for key, value in (("documentSha256", "e" * 64), ("rootSha256", "e" * 64),
+                               ("documentInode", 9), ("faultOffset", 9)):
+                with self.subTest(index=index, key=key):
+                    self.assert_rejected(lambda gate: gate["checkpoints"][index].update({key: value}))
+
+    def test_legacy_alerts_and_new_private_fault_owners_are_rejected(self):
+        self.assert_rejected(lambda gate: gate["authenticationEvents"].append({"event": "presented"}))
+        for index, item in enumerate(self.gate()["checkpoints"]):
+            if item["step"] in ("fault", "faultBack", "faultBackground", "coldFault"):
+                with self.subTest(step=item["step"]):
+                    self.assert_rejected(lambda gate: gate["checkpoints"][index].update(nativeIdle=False))
+
+    def test_wrong_pin_and_cancellation_cannot_mutate_document(self):
+        for step in ("phraseWrong", "phraseDone", "keep", "removeBack", "removeBackRetry", "emptyPending"):
+            index = next(i for i, item in enumerate(self.gate()["checkpoints"]) if item["step"] == step)
+            with self.subTest(step=step):
+                self.assert_rejected(lambda gate: gate["checkpoints"][index].update(documentSha256="e" * 64))
+
+    def test_false_flutter_classification_is_rejected(self):
+        receipt = {"schema": "vault.ios-custody-fault-ui.v2", "syntheticOnly": True,
+                   "fault": "corrupt", "custodyRetained": True,
+                   "expectedNativeCode": "vault_custody_corrupt", "classificationSource": "flutterCorruptSurface",
+                   "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide",
+                             "exposureGuide", "background", "back", "coldRelaunch"]}
+        M["verify_custody_fault_cases"](receipt)
+        for key, value in (("expectedNativeCode", "vault_storage"), ("classificationSource", "injected"),
+                           ("cases", receipt["cases"][:-1])):
+            broken = deepcopy(receipt)
+            broken[key] = value
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                M["verify_custody_fault_cases"](broken)
+
+
 class RetirementEvidenceTests(unittest.TestCase):
     def receipt(self):
         return {
-            "schema": "vault.ios-retirement-app.v1",
-            "syntheticOnly": True,
+            "schema": "vault.ios-retirement-app.v2", "syntheticOnly": True,
             "cases": ["flutterConsent", "keepBeforeApproval", "credentialBack",
-                      "credentialBackRetry", "corruptVault", "freshEmptyAfterRemoval",
-                      "freshRestore", "healthyVault", "noProtectedReadDuringRemoval"],
+                      "credentialBackRetry", "healthyVault", "freshEmptyAfterRemoval",
+                      "freshRestore", "corruptDocumentPreserved"],
         }
 
     def test_current_flutter_consent_and_credential_cancellation_are_accepted(self):
         M["verify_retirement_cases"](self.receipt())
 
-    def test_removed_native_checkbox_and_background_claims_are_rejected(self):
-        receipt = self.receipt()
-        receipt["cases"] = ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground",
-                            "corruptVault", "freshEmptyAfterRemoval", "freshRestore",
-                            "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]
-        with self.assertRaises(RuntimeError):
-            M["verify_retirement_cases"](receipt)
+    def test_corrupt_forced_removal_and_old_checkboxes_are_rejected(self):
+        for replacement in ("corruptVault", "nativeCheckbox", "noProtectedReadDuringRemoval"):
+            receipt = self.receipt()
+            receipt["cases"][-1] = replacement
+            with self.subTest(replacement=replacement), self.assertRaises(RuntimeError):
+                M["verify_retirement_cases"](receipt)
 
     def test_missing_or_substituted_live_cases_are_rejected(self):
         for index in range(len(self.receipt()["cases"])):
