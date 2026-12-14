@@ -1111,13 +1111,10 @@ mod tests {
         use vault_core::signing_round_verification::{SigningRoundLimits, prepare_request};
         use vault_protocol::{
             ReviewHash,
-            logical_manifest::{
-                LogicalManifestChild, LogicalManifestRound, LogicalOperationId,
-                LogicalSigningManifest,
-            },
+            logical_manifest::LogicalOperationId,
             signing_round::{
-                AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild,
-                SigningRoundResponse, SigningRoundResponseItem,
+                SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+                SigningRoundResponseItem,
             },
         };
         assert_eq!(&response.request_id, validated.request_id());
@@ -1127,21 +1124,10 @@ mod tests {
         );
         assert_eq!(&response.request_digest, validated.request_digest());
         assert_eq!(&response.review_hash, validated.review_hash());
-        let manifest = LogicalSigningManifest::new(
+        let round = SigningRoundRequest::new(
             LogicalOperationId::new([0x96; 32]),
             request.network,
             request.account_commitment,
-            vec![LogicalManifestChild::new(
-                0,
-                request.request_id,
-                request.request_digest,
-            )],
-            vec![LogicalManifestRound::new(0, 0, 1)],
-            vec![],
-        )
-        .unwrap();
-        let round = SigningRoundRequest::round_zero(
-            manifest,
             vec![SigningRoundRequestChild::new(0, request.clone())],
         )
         .unwrap();
@@ -1156,7 +1142,6 @@ mod tests {
         let response = SigningRoundResponse::new_with_sapling_proof_keys(
             &round,
             ReviewHash::new(*prepared.review().binding().as_bytes()),
-            AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
             vec![SigningRoundResponseItem::new(response.signatures.clone())],
             proof_keys
                 .iter()

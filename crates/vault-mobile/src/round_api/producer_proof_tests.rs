@@ -1079,6 +1079,49 @@ fn producer_row_20_source_snapshot_disagreement_keeps_predecessor() {
     prove_source_rejection(control, changed, VaultNativeStatus::BindingMismatch);
 }
 
+fn changed_voting_output(
+    request: &SigningRoundRequest,
+    change: impl FnOnce(&mut Value),
+) -> SigningRoundRequest {
+    let source = pczt::Pczt::parse(request.children()[1].request().pczt()).unwrap();
+    let mut value = serde_json::to_value(pczt::v2::Pczt::try_from(source).unwrap()).unwrap();
+    change(&mut value["ironwood"]["actions"][0]["output"]);
+    let changed = serde_json::from_value::<pczt::v2::Pczt>(value)
+        .unwrap()
+        .serialize();
+    replace_member_pczt(request, 1, changed)
+}
+
+#[test]
+fn producer_row_20_source_address_substitution_keeps_predecessor() {
+    let control = crate::test_governance::recoverable::request(
+        &crate::test_governance::recoverable::FIXTURES[6],
+    );
+    let changed = changed_voting_output(&control, |output| {
+        let address = output["user_address"].as_str().unwrap();
+        let mut changed = address.to_owned();
+        let last = changed.pop().unwrap();
+        changed.push(if last == 'q' { 'p' } else { 'q' });
+        output["user_address"] = json!(changed);
+    });
+    // The source address must exactly spell its verified receiver, before
+    // aggregate member identity can be admitted or a review can escape.
+    prove_source_rejection(control, changed, VaultNativeStatus::InvalidInput);
+}
+
+#[test]
+fn producer_row_20_source_receiver_substitution_keeps_predecessor() {
+    let control = crate::test_governance::recoverable::request(
+        &crate::test_governance::recoverable::FIXTURES[6],
+    );
+    let changed = changed_voting_output(&control, |output| {
+        let receiver = output["recipient"].as_array_mut().unwrap();
+        assert_eq!(receiver.len(), 43);
+        receiver[42] = json!(receiver[42].as_u64().unwrap() ^ 1);
+    });
+    prove_source_rejection(control, changed, VaultNativeStatus::InvalidInput);
+}
+
 fn pq_matrix(value: &Value) -> Vec<Mutation> {
     let mut cases = matrix(1, false, value);
     for path in [

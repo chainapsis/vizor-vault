@@ -5,11 +5,8 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
     Message, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest, UrMessageType,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
-    },
-    signing_round::{AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild},
+    logical_manifest::LogicalOperationId,
+    signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 
 use crate::{
@@ -20,7 +17,7 @@ use crate::{
 use vault_core::{spend::ReviewPool, spend::SpendPolicy};
 
 #[test]
-fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
+fn shielded_complete_zero_display_fact_binds_the_independent_review() {
     let identity =
         process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
     let account = identity.signing_account().account_export();
@@ -52,7 +49,7 @@ fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
             .any(|output| { output.pool != ReviewPool::Transparent && output.amount_zat == 0 })
     );
     crate::wire_binding_vectors::assert_vector(
-        "zero-output-aggregate-binding",
+        "independent-zero-output-aggregate-binding",
         prepared.review().binding().as_bytes(),
     );
 }
@@ -175,19 +172,13 @@ fn assert_review(review: &SigningRoundReview, case: ProducerCase) {
 }
 
 fn one_member_round(request: SigningRequest) -> SigningRoundRequest {
-    let child = LogicalManifestChild::new(0, request.request_id, request.request_digest);
-    let operation_id = LogicalOperationId::new(*request.request_id.as_bytes());
-    let manifest = LogicalSigningManifest::new(
-        operation_id,
+    SigningRoundRequest::new(
+        LogicalOperationId::new(*request.request_id.as_bytes()),
         request.network,
         request.account_commitment,
-        vec![child],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, request)],
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, request)])
-        .unwrap()
+    .unwrap()
 }
 
 fn assert_complete_response(
@@ -244,13 +235,7 @@ fn assert_complete_response(
         vault_protocol::signing_round::SigningRoundResponse::decode(completed.canonical_response())
             .unwrap();
     assert_eq!(&decoded, completed.response());
-    decoded
-        .verify_binding(
-            &request,
-            aggregate_review,
-            AcceptedPrefixDigest::new(completed.candidate().digest()),
-        )
-        .unwrap();
+    decoded.verify_binding(&request, aggregate_review).unwrap();
     assert_eq!(decoded.children().len(), expected_locations.len());
     for (child, expected) in decoded.children().iter().zip(expected_locations) {
         let actual = child
@@ -357,7 +342,10 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
         .unwrap() else {
             panic!("{} account shape", case.fixture)
         };
-        let round = SigningRoundRequest::decode(&read_bound(&root, &manifest, "request")).unwrap();
+        let round = crate::test_support::retained_round_facts::request(
+            &read_bound(&root, &manifest, "request"),
+            [0x74; 32],
+        );
         assert_eq!(round.children().len(), 1);
         let request = round.children()[0].request().clone();
         let material = public_vault(case.network);
@@ -402,7 +390,10 @@ fn public_bip39_vault_preserves_finish_resource_classification() {
         .join("testnet-ordinary");
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-    let round = SigningRoundRequest::decode(&read_bound(&root, &manifest, "request")).unwrap();
+    let round = crate::test_support::retained_round_facts::request(
+        &read_bound(&root, &manifest, "request"),
+        [0x74; 32],
+    );
     assert_eq!(round.children().len(), 1);
     let request = round.children()[0].request().clone();
     let material = public_vault(NetworkId::Testnet);
@@ -450,14 +441,10 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     .unwrap() else {
         panic!("linked account shape")
     };
-    let Message::SigningRoundRequest(request) = Message::decode_for_ur_type(
-        UrMessageType::RoundRequest.as_str(),
+    let request = crate::test_support::retained_round_facts::request(
         &read_bound(&root, &manifest, "request.cbor"),
-    )
-    .unwrap() else {
-        panic!("linked request shape")
-    };
-    let request = *request;
+        [0x75; 32],
+    );
     assert_eq!(request.children().len(), 2);
     let material = public_vault(NetworkId::Testnet);
     let identity = material.process_viewing_identity().unwrap();
@@ -471,7 +458,8 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
             .account_export()
             .account_commitment
     );
-    let edge = request.manifest().unwrap().edges()[0].clone();
+    let child_pczt = pczt::Pczt::parse(request.children()[1].request().pczt()).unwrap();
+    let expected_parent_output = *child_pczt.transparent().inputs()[0].prevout_index();
     let prepared = identity
         .prepare_signing_request(
             SpendPolicy::provisional(NetworkId::Testnet),
@@ -498,7 +486,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     };
     assert_eq!(intermediate.parent_ordinal(), 0);
     assert_eq!(intermediate.pool(), PoolId::Transparent);
-    assert_eq!(intermediate.action_index(), edge.parent_output_index());
+    assert_eq!(intermediate.action_index(), expected_parent_output);
     assert_eq!(intermediate.value_zat(), 110_000);
     let completed = assert_complete_response(material, prepared);
     assert_eq!(completed.response().children().len(), 2);
@@ -533,15 +521,11 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
         .join("linked-ordinary-shielded-parent-testnet");
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-    let Message::SigningRoundRequest(request) = Message::decode_for_ur_type(
-        UrMessageType::RoundRequest.as_str(),
+    let request = crate::test_support::retained_round_facts::request(
         &read_bound(&root, &manifest, "request.cbor"),
-    )
-    .unwrap() else {
-        panic!("linked request shape")
-    };
+        [0x75; 32],
+    );
 
-    let original_manifest = request.manifest().unwrap();
     let parent = request.children()[0].request();
     let pczt = pczt::Pczt::parse(parent.pczt()).unwrap();
     let output = pczt.transparent().outputs().first().unwrap();
@@ -578,26 +562,13 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
     .unwrap();
     let mut children = request.children().to_vec();
     children[0] = SigningRoundRequestChild::new(0, changed_parent);
-    let child_bindings = children
-        .iter()
-        .map(|child| {
-            LogicalManifestChild::new(
-                child.ordinal(),
-                child.request().request_id,
-                child.request().request_digest,
-            )
-        })
-        .collect();
-    let changed_manifest = LogicalSigningManifest::new(
-        original_manifest.operation_id(),
-        original_manifest.network(),
-        original_manifest.account_commitment(),
-        child_bindings,
-        original_manifest.rounds().to_vec(),
-        original_manifest.edges().to_vec(),
+    let request = SigningRoundRequest::new(
+        request.operation_id(),
+        request.network(),
+        request.account_commitment(),
+        children,
     )
     .unwrap();
-    let request = SigningRoundRequest::round_zero(changed_manifest, children).unwrap();
     let material = public_vault(NetworkId::Testnet);
     let identity = material.process_viewing_identity().unwrap();
     let result = identity.signing_account().validate_member(
@@ -625,7 +596,7 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
 }
 
 #[test]
-fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
+fn independent_split_parent_has_no_future_dependency_authority() {
     for fixture in [
         "linked-ordinary-shielded-parent-testnet",
         "linked-ordinary-transparent-parent-testnet",
@@ -635,110 +606,35 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
             .join(fixture);
         let descriptor: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-        let Message::SigningRoundRequest(linked) = Message::decode_for_ur_type(
-            UrMessageType::RoundRequest.as_str(),
+        let linked = crate::test_support::retained_round_facts::request(
             &read_bound(&root, &descriptor, "request.cbor"),
-        )
-        .unwrap() else {
-            panic!("{fixture} request shape")
-        };
-
-        let requests = linked
-            .children()
-            .iter()
-            .map(|child| child.request().clone())
-            .collect::<Vec<_>>();
-        let source_manifest = linked.manifest().unwrap();
-        let edge = source_manifest.edges()[0].clone();
-        let manifest = LogicalSigningManifest::new(
-            source_manifest.operation_id(),
-            linked.network(),
-            linked.account_commitment(),
-            requests
-                .iter()
-                .enumerate()
-                .map(|(ordinal, request)| {
-                    LogicalManifestChild::new(
-                        ordinal as u32,
-                        request.request_id,
-                        request.request_digest,
-                    )
-                })
-                .collect(),
-            vec![
-                LogicalManifestRound::new(0, 0, 1),
-                LogicalManifestRound::new(1, 1, 2),
-            ],
-            vec![LogicalManifestEdge::new(
-                0,
-                PoolId::Transparent,
-                edge.parent_output_index(),
-                1,
-                PoolId::Transparent,
-                edge.child_input_index(),
-            )],
-        )
-        .unwrap();
-        let round_zero = SigningRoundRequest::round_zero(
-            manifest,
-            vec![SigningRoundRequestChild::new(0, requests[0].clone())],
-        )
-        .unwrap();
-        let material = public_vault(linked.network());
-        let identity = material.process_viewing_identity().unwrap();
-        let result = identity.prepare_signing_request(
-            SpendPolicy::provisional(linked.network()),
-            round_zero,
-            limits(),
+            [0x76; 32],
         );
-        assert!(matches!(
-            result,
-            Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
-        ));
-        if fixture == "linked-ordinary-shielded-parent-testnet" {
-            let round_zero = SigningRoundRequest::round_zero(
-                LogicalSigningManifest::new(
-                    source_manifest.operation_id(),
-                    linked.network(),
-                    linked.account_commitment(),
-                    requests
-                        .iter()
-                        .enumerate()
-                        .map(|(ordinal, request)| {
-                            LogicalManifestChild::new(
-                                ordinal as u32,
-                                request.request_id,
-                                request.request_digest,
-                            )
-                        })
-                        .collect(),
-                    vec![
-                        LogicalManifestRound::new(0, 0, 1),
-                        LogicalManifestRound::new(1, 1, 2),
-                    ],
-                    vec![LogicalManifestEdge::new(
-                        0,
-                        PoolId::Transparent,
-                        edge.parent_output_index(),
-                        1,
-                        PoolId::Transparent,
-                        edge.child_input_index(),
-                    )],
-                )
-                .unwrap(),
-                vec![SigningRoundRequestChild::new(0, requests[0].clone())],
-            )
+        let identity = public_vault(linked.network())
+            .process_viewing_identity()
             .unwrap();
-            reset_bundle_sign_observer();
-            assert!(matches!(
-                identity.prepare_signing_request(
-                    SpendPolicy::provisional(linked.network()),
-                    round_zero,
-                    limits(),
-                ),
-                Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
-            ));
-            assert_eq!(bundle_sign_observer(), 0);
-        }
+        let policy = SpendPolicy::provisional(linked.network());
+        let together = identity
+            .prepare_signing_request(policy, linked.clone(), limits())
+            .unwrap();
+        assert_eq!(together.review().verified_intermediates().len(), 1);
+        // A detached parent is reviewed independently; a missing future child
+        // cannot cancel its external value or confer a terminal-change exception.
+        let parent = one_member_round(linked.children()[0].request().clone());
+        reset_bundle_sign_observer();
+        let prepared = identity
+            .prepare_signing_request(policy, parent, limits())
+            .unwrap();
+        assert!(prepared.review().verified_intermediates().is_empty());
+        let child = one_member_round(linked.children()[1].request().clone());
+        let child = identity
+            .prepare_signing_request(policy, child, limits())
+            .unwrap();
+        assert!(child.review().verified_intermediates().is_empty());
+        assert!(
+            prepared.review().total_leaving_zat() + child.review().total_leaving_zat()
+                > together.review().total_leaving_zat()
+        );
+        assert_eq!(bundle_sign_observer(), 0);
     }
 }

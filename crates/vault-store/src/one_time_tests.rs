@@ -227,26 +227,13 @@ fn selected_request(
 fn selected_round(
     requests: Vec<vault_protocol::SigningRequest>,
 ) -> vault_protocol::signing_round::SigningRoundRequest {
-    use vault_protocol::logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    };
+    use vault_protocol::logical_manifest::LogicalOperationId;
     use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
     let first = &requests[0];
-    let manifest = LogicalSigningManifest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new([0x63; 32]),
         first.network,
         first.account_commitment,
-        requests
-            .iter()
-            .enumerate()
-            .map(|(i, r)| LogicalManifestChild::new(i as u32, r.request_id, r.request_digest))
-            .collect(),
-        vec![LogicalManifestRound::new(0, 0, requests.len() as u32)],
-        vec![],
-    )
-    .unwrap();
-    SigningRoundRequest::round_zero(
-        manifest,
         requests
             .into_iter()
             .enumerate()
