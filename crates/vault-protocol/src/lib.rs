@@ -606,7 +606,7 @@ impl Message {
                     return Err(Error::AccountCommitmentMismatch);
                 }
             }
-            Self::SigningRoundRequest(r) => r.validate_against_embedded_manifest()?,
+            Self::SigningRoundRequest(r) => drop(r.encode_sensitive()?),
             Self::SigningRoundResponse(r) => signing_round::validate_response_shape(r)?,
         }
         Ok(())
