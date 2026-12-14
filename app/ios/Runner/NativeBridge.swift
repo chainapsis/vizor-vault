@@ -623,11 +623,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     },
     commit: { [unowned self] candidate, binding, deadline, owner, completion in
       let ticket = self.rustAdmission.ticket()
+      let lifecycle = self.lifecycleGate.ticketIfActive()
       let handle = IOSNativeHandle(candidate)
       self.rustQueue.async {
         defer { handle.close() }
         let result = self.rustAdmission.dispatch(ticket) { () -> IOSNativeHandle<VaultRoundCommitResult> in
-          guard owner.isCurrent, IOSMonotonicClock.now() < deadline else {
+          guard let lifecycle, self.lifecycleGate.isCurrent(lifecycle),
+                owner.isCurrent, IOSMonotonicClock.now() < deadline else {
             var failure = VaultRoundCommitResult(); failure.status = 6
             return IOSNativeHandle(failure)
           }
