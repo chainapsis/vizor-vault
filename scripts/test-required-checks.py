@@ -406,24 +406,61 @@ class ReviewRegressions(unittest.TestCase):
                 baseline = {"requestedSha": "base", "scope": "full", "format": "rust", "variant": "host", "result": result}
                 self.assertEqual(checks.compare_inventory(baseline, checks.parse_rust(first), "base", "rust", "host")["status"], "NOT_RUN")
 
-    def test_rustdoc_split_compile_groups_each_require_their_own_summary(self):
-        # Observed with the pinned toolchain: one Doc-tests header, separate
-        # compile and compile-fail groups, then the rustdoc completion footer.
-        first = ('Doc-tests example\nrunning 1 test\n'
+    @staticmethod
+    def rustdoc_groups():
+        first = ('running 1 test\n'
                  'test crates/example/src/lib.rs - Example (line 10) - compile ... ok\n'
                  'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n')
         second = ('running 1 test\n'
                   'test crates/example/src/lib.rs - Example (line 20) - compile fail ... ok\n'
-                  'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n'
-                  'all doctests ran in 0.53s; merged doctests compilation took 0.15s\n')
-        result = checks.parse_rust(first + second)
+                  'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n')
+        footer = 'all doctests ran in 0.53s; merged doctests compilation took 0.15s\n'
+        return 'Doc-tests example\n', first, second, footer
+
+    def test_rustdoc_split_compile_groups_each_require_their_own_summary(self):
+        # Observed with the pinned toolchain: one Doc-tests header, separate
+        # compile and compile-fail groups, then the rustdoc completion footer.
+        header, first, second, footer = self.rustdoc_groups()
+        result = checks.parse_rust(header + first + second + footer)
         self.assertTrue(result["complete"], result["gaps"])
         self.assertEqual(len(result["outcomes"]), 2)
-        self.assertFalse(checks.parse_rust(first + 'running 6 tests\n')["complete"])
-        self.assertFalse(checks.parse_rust(first + second.split('test result:')[0])["complete"])
+        self.assertFalse(checks.parse_rust(header + first + 'running 6 tests\n')["complete"])
+        self.assertFalse(checks.parse_rust(header + first + second.split('test result:')[0])["complete"])
         # Ordinary test binaries still need their own Running header.
-        ordinary = first.replace('Doc-tests example', 'Running unittests src/lib.rs (target/debug/deps/example)')
-        self.assertFalse(checks.parse_rust(ordinary + second)["complete"])
+        ordinary = 'Running unittests src/lib.rs (target/debug/deps/example)\n' + first
+        self.assertFalse(checks.parse_rust(ordinary + second + footer)["complete"])
+
+    def assert_unusable_rustdoc(self, raw, label):
+        parsed = checks.parse_rust(raw)
+        self.assertFalse(parsed["complete"], parsed)
+        baseline = {"requestedSha": "base", "scope": "full", "format": "rust", "variant": "host", "result": parsed}
+        self.assertEqual(checks.compare_inventory(baseline, parsed, "base", "rust", "host")["status"], "NOT_RUN")
+        directory = self.directory / label
+        checks.execute_step(directory, "host.docs", [sys.executable, "-c", "print(" + repr(raw) + ")"], self.directory)
+        manifest = {"source": {}, "expected": {"host.docs": {"format": "rust"}},
+                    "registryDelta": {}, "unmappedPaths": []}
+        report = checks.finish_run(directory, manifest, 0, {})
+        self.assertEqual(report["checks"]["host.docs"]["status"], "PASSED")
+        self.assertEqual(report["checks"]["host.docs.collector"]["status"], "FAILED")
+        self.assertEqual(report["checks"]["host.docs.coverage"]["status"], "NOT_RUN")
+
+    def test_rustdoc_rejects_repeated_group_before_and_after_footer(self):
+        header, first, second, footer = self.rustdoc_groups()
+        variants = (header + first + second + second + footer,
+                    header + first + second + footer + second,
+                    header + first + first + second + footer)
+        for index, raw in enumerate(variants):
+            with self.subTest(index=index):
+                self.assert_unusable_rustdoc(raw, "duplicate-" + str(index))
+
+    def test_rustdoc_rejects_headerless_ordinary_group_before_and_after_footer(self):
+        header, first, second, footer = self.rustdoc_groups()
+        ordinary = ('running 1 test\ntest ordinary::not_a_doctest ... ok\n'
+                    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n')
+        for index, raw in enumerate((header + first + second + ordinary + footer,
+                                     header + first + second + footer + ordinary)):
+            with self.subTest(index=index):
+                self.assert_unusable_rustdoc(raw, "ordinary-" + str(index))
 
 
 if __name__ == "__main__":

@@ -463,6 +463,7 @@ def parse_rust(raw):
     outcomes, gaps = [], []
     binary, pending, summaries = "unknown", [], 0
     opened, declared = False, None
+    doc_session, doc_ids = False, set()
     for line in raw.splitlines():
         stripped = line.strip()
         if stripped.startswith(("Running ", "Doc-tests ")):
@@ -470,11 +471,18 @@ def parse_rust(raw):
                 gaps.append("missing_summary:" + binary)
             pending, declared, opened = [], None, True
             binary = stripped.split(" (", 1)[0]
+            doc_session, doc_ids = binary.startswith("Doc-tests "), set()
+        if stripped.startswith("all doctests ran in "):
+            if not doc_session:
+                gaps.append("unexpected_doctest_footer:" + binary)
+            if opened:
+                gaps.append("missing_doctest_group_summary:" + binary)
+            doc_session, opened = False, False
         count = re.fullmatch(r"running (\d+) tests?", stripped)
         if count:
             # rustdoc may run compile and compile-fail groups under one
             # Doc-tests header. Each group still needs its own summary.
-            if not opened and binary.startswith("Doc-tests "):
+            if not opened and doc_session:
                 opened = True
             if not opened:
                 gaps.append("count_without_binary:" + binary)
@@ -486,6 +494,12 @@ def parse_rust(raw):
             if not opened:
                 gaps.append("outcome_without_binary:" + binary)
             name, result = match.groups()
+            if binary.startswith("Doc-tests "):
+                if not re.fullmatch(r".+\.rs(?: - .+)? \(line [1-9]\d*\)(?: - (?:compile(?: fail)?|should panic))?", name):
+                    gaps.append("invalid_doctest_identity:" + name)
+                if name in doc_ids:
+                    gaps.append("duplicate_doctest_identity:" + name)
+                doc_ids.add(name)
             row = {"id": binary + "::" + name, "status": {"ok": "PASSED", "FAILED": "FAILED", "ignored": "SKIPPED"}[result], "cause": ""}
             outcomes.append(row)
             pending.append(row)
