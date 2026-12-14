@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -9,13 +6,11 @@ import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
 import 'support/credential_terminal_fixture.dart';
 import 'support/wallet_context_fixture.dart';
+import 'support/independent_adapter_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final corpus = jsonDecode(
-    File('../fixtures/adapter-contracts/ordinary-send-review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final corpus = independentAdapterCorpus('ordinary-send-review.json');
   final proof = corpus['binding_proof'] as Map<String, dynamic>;
   final cases = (corpus['cases'] as List).cast<Map<String, dynamic>>();
   final expected = <String>{
@@ -38,9 +33,9 @@ void main() {
       for (final field in [
         'review_binding',
         'operation_id',
-        'manifest_digest',
-        'round_index',
-        'projected_prefix_digest',
+        'request_digest',
+        'account_commitment',
+        'member_count',
       ]) {
         expect(valid[field], proof[field], reason: field);
       }
@@ -48,7 +43,7 @@ void main() {
       for (var index = 0; index < members.length; index++) {
         final member = members[index] as Map;
         final bound = (proof['members'] as List)[index] as Map;
-        expect(member['global_ordinal'], bound['global_ordinal']);
+        expect(member['ordinal'], bound['ordinal']);
         for (final field in ['request_id', 'request_digest', 'review_hash']) {
           expect((member['review'] as Map)[field], bound[field], reason: field);
         }

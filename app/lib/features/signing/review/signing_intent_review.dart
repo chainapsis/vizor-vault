@@ -345,9 +345,6 @@ class SigningIntentReview extends StatelessWidget {
     }
     if (singlePayment && onOpenDetails != null) {
       final recipient = recipients.single;
-      final selectedAlias =
-          walletName ??
-          (isPassphraseWallet ? ModelCopy.account0 : accountName.signingLabel);
       return SigningReviewLayout(
         value: VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.reviewSource,

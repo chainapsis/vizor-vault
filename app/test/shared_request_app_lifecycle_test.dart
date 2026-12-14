@@ -54,8 +54,6 @@ final class _LifecycleRig {
       roundReviewBuilder: remainingRounds
           ? (id) => {
               ...service.defaultRoundReview(id),
-              'roundCount': 3,
-              'final_round': false,
             }
           : null,
     );
@@ -562,7 +560,7 @@ void main() {
     await rig.app.refreshInventory();
     await rig.openAt(RequestPhase.responded);
     rig.vault.onEntry = () async => VaultEntryOpened(_lockedInventory());
-    expect(rig.app.requests.remainingRoundExitFence, isNotNull);
+    expect(rig.app.requests.response, isNotNull);
 
     rig.app.onLifecycle(AppLifecycleState.resumed);
     rig.app.onLifecycle(AppLifecycleState.inactive);
@@ -598,21 +596,23 @@ void main() {
 
       expect(rig.app.stage, AppStage.requestReview);
       expect(rig.app.requests.hasOwner, isTrue);
-      expect(rig.app.requests.remainingRoundExitFence, isNotNull);
+      expect(rig.app.requests.response, isNotNull);
       expect(rig.app.recoveryMessage, isNull);
     },
   );
 
   for (final interruption in ['active', 'inactive', 'background']) {
     test(
-      'accepted next-round scan handles $interruption during concealment',
+      'Done drains concealment and closes without scanning through $interruption',
       () async {
         await rig.dispose();
         rig = _LifecycleRig(canonicalRound: true, remainingRounds: true);
         await rig.app.refreshInventory();
         await rig.openAt(RequestPhase.responded);
         final id = rig.app.requests.operationId!;
-        expect(rig.app.requests.responseHasNextRound, isTrue);
+        expect(rig.app.requests.response, isNotNull);
+        final approvals = rig.request.approvals.length;
+        final reads = rig.app.requests.protectedReadSerial;
 
         final concealEntered = Completer<void>();
         final frameDrained = Completer<void>();
@@ -640,6 +640,12 @@ void main() {
           rig.app.onLifecycle(AppLifecycleState.hidden);
           rig.app.onLifecycle(AppLifecycleState.paused);
         }
+        if (interruption != 'active') {
+          expect(rig.app.requests.covered, isTrue);
+        }
+        expect(rig.app.requests.response, isNull);
+        expect(rig.app.requests.responseSource, isNull);
+        expect(rig.app.requests.hasOwner, isTrue);
 
         frameDrained.complete();
         await _settle();
@@ -649,24 +655,22 @@ void main() {
         await continuing;
         await _settle();
 
-        if (interruption == 'background') {
-          await _settleUntil(() => rig.app.stage == AppStage.shell);
-          expect(rig.request.starts, [id]);
-          expect(rig.app.requests.hasOwner, isFalse);
-          expect(rig.request.terminated, [id]);
-        } else {
-          expect(
-            rig.request.starts,
-            [id, id],
-            reason:
-                'An accepted Scan next request must resume without another tap',
-          );
-          expect(rig.app.stage, AppStage.requestReview);
-          expect(rig.app.requests.phase, RequestPhase.scanning);
-          expect(rig.app.requests.operationId, id);
-          expect(rig.app.requests.hasOwner, isTrue);
-          expect(rig.request.terminated, isEmpty);
-        }
+        await _settleUntil(() => rig.app.stage == AppStage.shell);
+        expect(rig.request.starts, [id]);
+        expect(rig.app.requests.hasOwner, isFalse);
+        expect(rig.app.requests.response, isNull);
+        expect(rig.app.requests.canRedisplayResponse, isFalse);
+        expect(rig.request.terminated, [id]);
+        expect(rig.request.approvals, hasLength(approvals));
+        expect(rig.app.requests.protectedReadSerial, reads);
+        final acknowledgements = List<String>.of(rig.request.roundScanAcknowledgements);
+        rig.request.emitScanReady(id);
+        rig.request.emitProgress(id, uniqueFragments: 100, expectedFragments: 101);
+        await _settle();
+        expect(rig.app.requests.response, isNull);
+        expect(rig.app.requests.hasOwner, isFalse);
+        expect(rig.request.roundScanAcknowledgements, acknowledgements);
+        expect(rig.request.starts, [id]);
       },
     );
   }

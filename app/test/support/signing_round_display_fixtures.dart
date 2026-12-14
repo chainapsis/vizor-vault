@@ -10,11 +10,10 @@ Map<String, dynamic> repeatIndependentRoundMembers(
   final result = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
   final content = result['content'] as Map<String, dynamic>;
   final original = (content['members'] as List).single as Map<String, dynamic>;
-  final first = result['first_ordinal'] as int;
-  result['end_ordinal'] = first + count;
+  result['member_count'] = count;
   content['members'] = [
     for (var index = 0; index < count; index++)
-      {...original, 'global_ordinal': first + index},
+      {...original, 'ordinal': index},
   ];
   for (final key in ['fee_zat', 'total_leaving_zat']) {
     content[key] = (content[key] as int) * count;

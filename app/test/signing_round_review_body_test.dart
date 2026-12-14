@@ -146,10 +146,10 @@ void main() {
                   (output) => output['role'] == 'external_payment',
                 )['address']
             as String;
-    source['end_ordinal'] = 2;
+    source['member_count'] = 2;
     content['members'] = [
-      {...originalMember, 'global_ordinal': 0},
-      {...originalMember, 'global_ordinal': 1},
+      {...originalMember, 'ordinal': 0},
+      {...originalMember, 'ordinal': 1},
     ];
     content['fee_zat'] = (content['fee_zat'] as int) * 2;
     content['total_leaving_zat'] = (content['total_leaving_zat'] as int) * 2;
@@ -230,8 +230,6 @@ void main() {
         RecordingSharedSpendService(canonicalRound: true).roundReview(_id),
         count: 2,
       );
-      source['roundCount'] = 2;
-      source['final_round'] = false;
       (source['content'] as Map)['verified_intermediates'] = [
         {
           'parent_ordinal': 0,
@@ -520,12 +518,12 @@ void main() {
           review[key] = (index + 20).toRadixString(16).padLeft(2, '0') * 32;
         }
         members.add({
-          'global_ordinal': index,
+          'ordinal': index,
           'change_index_unusual': review['change_index_unusual'],
           'review': review,
         });
       }
-      source['end_ordinal'] = members.length;
+      source['member_count'] = members.length;
       content['members'] = members;
       content['fee_zat'] = members.length * 10000;
       content['total_leaving_zat'] = recipients + members.length * 10000;

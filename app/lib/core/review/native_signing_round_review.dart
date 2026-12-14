@@ -238,6 +238,11 @@ final class NativeSigningRoundReview {
         ResponseLimits.maximumMembers,
       );
       if (memberCount == 0) throw const FormatException();
+      final (maximumBytes, maximumFrames) = switch (map['purpose']) {
+        'payment' || 'voting_delegation' => (12_800, 32),
+        'pq_transparent' => (24_000, 40),
+        _ => throw const FormatException(),
+      };
       final geometry = _object(map['projected_response_geometry']);
       _keys(geometry, const {
         'canonical_bytes',
@@ -247,11 +252,11 @@ final class NativeSigningRoundReview {
       });
       final projectedBytes = _uint(
         geometry['canonical_bytes'],
-        ResponseLimits.maximumEnvelopeBytes,
+        maximumBytes,
       );
       final projectedFragments = _uint(
         geometry['fragment_count'],
-        ResponseLimits.maximumFrames,
+        maximumFrames,
       );
       if (projectedBytes == 0 ||
           projectedFragments == 0 ||

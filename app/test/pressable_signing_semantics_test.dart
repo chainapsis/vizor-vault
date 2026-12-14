@@ -86,8 +86,6 @@ Future<SharedRequestController> _review(
           : source;
       return {
         ...result,
-        'roundCount': continuation ? 2 : 1,
-        'final_round': !continuation,
       };
     },
   )..installChannel();

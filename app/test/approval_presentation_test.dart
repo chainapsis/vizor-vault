@@ -343,7 +343,7 @@ void main() {
                 review = repeatIndependentRoundMembers(review, count: 40);
               }
               if (scenario == 'voting') review = service.votingRoundReview(id);
-              return {...review, 'roundCount': 2, 'final_round': false};
+              return {...review};
             },
           )..installChannel();
           final finish = Completer<SharedSpendResponse>();

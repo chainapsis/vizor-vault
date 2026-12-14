@@ -85,7 +85,7 @@ void main() {
     ('member review unknown field', [...member, 'unexpected'], true),
     ('member schema', [...member, 'schema_version'], 2),
     ('member count', ['content', 'members'], <Object>[]),
-    ('member ordinal', [...envelope, 'global_ordinal'], 1),
+    ('member ordinal', [...envelope, 'ordinal'], 1),
     ('member change flag type', [...envelope, 'change_index_unusual'], 1),
     ('member fee flag type', [...member, 'fee_above_standard'], 1),
     ('member change type', [...member, 'change_index_unusual'], 1),
@@ -206,7 +206,7 @@ void main() {
     ('voting ballots above cap', ['content', 'ballot_count'], 168000001),
     ('voting content unknown field', ['content', 'unexpected'], true),
     ('voting member count', ['content', 'members'], <Object>[]),
-    ('voting member ordinal', [...envelope, 'global_ordinal'], 1),
+    ('voting member ordinal', [...envelope, 'ordinal'], 1),
     ('voting member schema', [...member, 'schema_version'], 1),
     ('voting member unknown field', [...member, 'unexpected'], true),
     for (final key in [
@@ -321,7 +321,7 @@ void main() {
   rejects('batch/valid', batch, [
     ('continuation missing prefix', ['expected_prefix_digest'], null),
     ('continuation final flag contradiction', ['final_round'], false),
-    ('member order', ['content', 'members', 0, 'global_ordinal'], 2),
+    ('member order', ['content', 'members', 0, 'ordinal'], 2),
     ('mixed payment network', [...second, 'network'], 'testnet'),
   ]);
   rejects('voting/multi/valid', voting, vote);

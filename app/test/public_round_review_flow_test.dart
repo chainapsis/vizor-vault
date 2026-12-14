@@ -185,13 +185,6 @@ Map<String, dynamic> _nativeReview(String scenario) {
 
 Map<String, dynamic> _round(Map<String, dynamic> source, _Case scenario) {
   final result = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
-  final start = scenario.round * (scenario.voting ? 2 : 1);
-  result['round_index'] = scenario.round;
-  result['roundCount'] = (scenario.id == 'batch-forty')
-      ? 1
-      : (scenario.id == 'batch' || scenario.round > 0 ? 2 : 1);
-  result['first_ordinal'] = start;
-  result['expected_prefix_digest'] = scenario.round == 0 ? null : '56' * 32;
   final content = result['content'] as Map<String, dynamic>;
   if (!scenario.voting && scenario.id == 'batch-forty') {
     return repeatIndependentRoundMembers(result, count: 40);
@@ -215,14 +208,9 @@ Map<String, dynamic> _round(Map<String, dynamic> source, _Case scenario) {
   }
   final members = content['members'] as List;
   for (var i = 0; i < members.length; i++) {
-    (members[i] as Map<String, dynamic>)['global_ordinal'] = start + i;
+    (members[i] as Map<String, dynamic>)['ordinal'] = i;
   }
-  result['end_ordinal'] = start + members.length;
-  result['final_round'] =
-      scenario.round > 0 ||
-      !(scenario.id.endsWith('round-1') ||
-          scenario.id == 'batch' ||
-          scenario.id == 'voting');
+  result['member_count'] = members.length;
   return result;
 }
 

@@ -951,8 +951,8 @@ final class SharedRequestController extends ChangeNotifier {
                 current.id == ready.id) {
               throw const NativeFailure('invalid_shared_spend_event');
             }
-            // A native-validated round zero replaces the prior operation.
-          } else if (current.replacementCandidate) {
+            // A native-validated independent request replaces the prior owner.
+          } else if (current.replacementCandidate || current.id != ready.id) {
             throw const NativeFailure('invalid_shared_spend_event');
           }
           current.replacementCandidate = false;
@@ -960,20 +960,14 @@ final class SharedRequestController extends ChangeNotifier {
           current.id = ready.id;
           _acceptReview(current, ready);
         case SharedRoundReplay(:final response):
-          if (current.replacementCandidate) {
-            if (!current.retainedOwner ||
-                current.retainedResponseIsSigningRound == null ||
-                current.id != response.id) {
-              throw const NativeFailure('invalid_shared_spend_response');
-            }
+          if (!current.canonicalRound ||
+              !current.retainedOwner ||
+              current.retainedResponseIsSigningRound != true ||
+              current.id != response.id) {
+            throw const NativeFailure('invalid_shared_spend_response');
           }
           current.replacementCandidate = false;
-          if (current.id != response.id) {
-            current.unconfirmedMessage = unconfirmedResponseMessage;
-          }
-          final retainedReview = current.id == response.id
-              ? current.responseReview
-              : null;
+          final retainedReview = current.responseReview;
           current.canonicalRound = true;
           current.id = response.id;
           _publishResponse(
@@ -1055,6 +1049,13 @@ final class SharedRequestController extends ChangeNotifier {
     }
 
     final presentedReview = review ?? _review;
+    if (presentedReview is! SharedRoundReviewReady ||
+        !pending.isSigningRound ||
+        pending.frameCount != presentedReview.review.projectedResponseFragments ||
+        pending.frameCount !=
+            (presentedReview.review.projectedResponseBytes + 599) ~/ 600) {
+      throw const NativeFailure('invalid_shared_spend_response');
+    }
     current.responseReview = presentedReview;
     current.retainedResponseIsSigningRound = pending.isSigningRound;
     current.finishResult = pending;
@@ -1210,7 +1211,7 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   /// Conceals a response while this request screen retains its native owner.
-  /// A verified non-final round can continue from this state. Leaving the
+  /// Another independent request may be scanned from this state. Leaving the
   /// request flow uses [finishResponsePresentation] for terminal cleanup.
   Future<void> hideResponse({bool completedNormally = false}) async {
     final current = _operation;

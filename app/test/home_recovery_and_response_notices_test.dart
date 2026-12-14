@@ -458,8 +458,6 @@ Future<void> _prepare(
         canonicalRound: true,
         roundReviewBuilder: (id) => {
           ...service.defaultRoundReview(id),
-          'roundCount': 2,
-          'final_round': false,
         },
       )..installChannel();
       final app = await _lockedApp(signer, requests: service);
@@ -492,7 +490,7 @@ Future<void> _prepare(
       await tester.runAsync(app.requests.approve);
       await _pump(tester);
       expect(app.requests.phase, RequestPhase.responded);
-      expect(app.requests.remainingRoundExitFence, isNotNull);
+      expect(app.requests.response, isNotNull);
       await tester.runAsync(() async {
         app.onLifecycle(AppLifecycleState.paused);
         await Future<void>.delayed(Duration.zero);

@@ -809,6 +809,8 @@ SharedSpendResponse _response(
   Object? value, {
   required bool signingRound,
 }) {
+  // This receipt has no purpose/byte projection. The controller must match it
+  // to the immutable family-bounded review before publishing any frame source.
   final reply = _exactMap(value, const {
     'version',
     'id',
