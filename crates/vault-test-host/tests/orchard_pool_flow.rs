@@ -803,11 +803,90 @@ fn nu7_and_nu8_full_signing_proves_extracts_and_exports() {
 }
 
 #[test]
+fn ordinary_nu8_pczt_expiry_tracks_activation_while_nu7_can_cross_it() {
+    use zcash_protocol::consensus::{NU8_MAINNET_ACTIVATION_HEIGHT, Network, NetworkUpgrade};
+
+    for (network, activation) in [
+        (NetworkId::Mainnet, u32::from(NU8_MAINNET_ACTIVATION_HEIGHT)),
+        (
+            NetworkId::Testnet,
+            u32::from(
+                Network::TestNetwork
+                    .activation_height(NetworkUpgrade::Nu8)
+                    .unwrap(),
+            ),
+        ),
+    ] {
+        let mut words = [0; 24];
+        words[23] = 102;
+        let material = VaultDraft::restore_for_network(&words, network)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let account = vault_core::signing_account::SigningAccountContext::from_account_export(
+            &material.account_export().unwrap(),
+        )
+        .unwrap();
+        for branch in [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8] {
+            for expiry in [activation - 1, activation, activation + 1] {
+                let pczt = produce_with_expiry(
+                    network,
+                    branch,
+                    Funding::Transparent,
+                    Destination::Transparent,
+                    None,
+                    Some(expiry),
+                );
+                assert_eq!(*pczt.global().consensus_branch_id(), u32::from(branch));
+                assert_eq!(*pczt.global().expiry_height(), expiry);
+                let request = SigningRequest::new(
+                    RequestId::new([0x83; 32]),
+                    network,
+                    account.account_export().account_commitment,
+                    signer_view_bytes(&pczt.serialize().unwrap()).unwrap(),
+                )
+                .unwrap();
+                let result = account.validate_member(
+                    SpendPolicy::provisional_exact(network, branch),
+                    &request,
+                    SpendScope::Single,
+                );
+                eprintln!(
+                    "ORDINARY {network:?} {branch:?} expiry={expiry}: {:?}",
+                    result.as_ref().err()
+                );
+                if branch == SupportedConsensusBranch::Nu8 && expiry < activation {
+                    assert!(
+                        matches!(result, Err(SpendError::ConsensusBranchExpiry)),
+                        "{network:?} {branch:?} expiry={expiry}: {:?}",
+                        result.as_ref().err()
+                    );
+                } else {
+                    assert!(
+                        result.is_ok(),
+                        "{network:?} {branch:?} expiry={expiry}: {:?}",
+                        result.as_ref().err()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn nu8_expiry_outside_the_floor_and_node_maximum_is_refused_before_approval() {
-    // Testnet's floor is NU8 activation; Mainnet has no NU8 height, so NU7's.
+    use zcash_protocol::consensus::{NU8_MAINNET_ACTIVATION_HEIGHT, Network, NetworkUpgrade};
+
     for (network, floor) in [
-        (NetworkId::Mainnet, 3_543_405u32),
-        (NetworkId::Testnet, 4_726_000u32),
+        (NetworkId::Mainnet, u32::from(NU8_MAINNET_ACTIVATION_HEIGHT)),
+        (
+            NetworkId::Testnet,
+            u32::from(
+                Network::TestNetwork
+                    .activation_height(NetworkUpgrade::Nu8)
+                    .unwrap(),
+            ),
+        ),
     ] {
         let mut words = [0; 24];
         words[23] = 102;
@@ -853,7 +932,7 @@ fn nu8_expiry_outside_the_floor_and_node_maximum_is_refused_before_approval() {
                     request.children()[0].request(),
                     SpendScope::Single,
                 );
-                // Zero and above the node maximum are out of range; below NU7 is too early.
+                // Zero and above the node maximum are out of range; below NU8 is too early.
                 let (core_expected, review_expected) = if expiry == floor - 1 {
                     (
                         SpendError::ConsensusBranchExpiry,
