@@ -1,0 +1,286 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/widgets.dart';
+
+import '../theme/design_tokens.dart';
+
+enum VaultWindowMode { compact, centered, sideBySide, stacked }
+
+/// Read once at the full window, before SafeArea or Scaffold consumes insets.
+/// Frames are in window coordinates and include the existing page gutters.
+/// Keep one task subtree. A missing companion frame means single-column flow.
+class VaultWindowLayout {
+  const VaultWindowLayout._(this.mode, this.primary, [this.companion]);
+
+  final VaultWindowMode mode;
+  final Rect primary;
+  final Rect? companion;
+
+  /// Minima are measured content widths and full heights including controls
+  /// at the current text scale. Omit [companionMinimum] for single-owner tasks.
+  static VaultWindowLayout of(
+    BuildContext context, {
+    required Size primaryMinimum,
+    Size? companionMinimum,
+  }) {
+    final media = MediaQuery.of(context);
+    final edges = media.viewPadding;
+    final ime = media.viewInsets;
+    final padding = media.padding;
+    double inset(double safe, double covered, double remaining) =>
+        math.max(math.max(safe, covered), remaining);
+    final window = Rect.fromLTRB(
+      inset(edges.left, ime.left, padding.left),
+      inset(edges.top, ime.top, padding.top),
+      media.size.width - inset(edges.right, ime.right, padding.right),
+      media.size.height - inset(edges.bottom, ime.bottom, padding.bottom),
+    );
+    var areas = <Rect>[if (!window.isEmpty) window];
+    var regions = areas;
+    final cutouts = <Rect>[];
+    final features = media.displayFeatures.toList()..sort(_compareFeatures);
+    for (final feature in features) {
+      if (feature.type == ui.DisplayFeatureType.fold &&
+          feature.state == ui.DisplayFeatureState.postureFlat &&
+          feature.bounds.isEmpty) {
+        continue;
+      }
+      final vertical = _vertical(window, feature);
+      areas = [
+        for (final area in areas) ..._partition(area, feature.bounds, vertical),
+      ];
+      if (feature.type == ui.DisplayFeatureType.cutout) {
+        cutouts.add(feature.bounds);
+      } else {
+        regions = areas;
+      }
+    }
+
+    if (companionMinimum != null && areas.isNotEmpty && areas.length <= 2) {
+      final first = areas.first;
+      final last = areas.last;
+      final stacked = first.bottom <= last.top;
+      final width = stacked
+          ? math.min(first.width, last.width)
+          : areas.length == 1
+          ? first.width
+          : first.width + last.width;
+      if (width >= 840) {
+        final (a, b) = _pair(first, last, stacked);
+        if (_fits(a, primaryMinimum) && _fits(b, companionMinimum)) {
+          return VaultWindowLayout._(
+            stacked ? VaultWindowMode.stacked : VaultWindowMode.sideBySide,
+            a,
+            b,
+          );
+        }
+      }
+    }
+
+    bool fitsTask(Rect r) => _fits(r, primaryMinimum, split: false);
+    var frames = areas.map(_center);
+    if (cutouts.isNotEmpty && !frames.any(fitsTask)) {
+      // These alternatives can overlap. Only the single task may use one.
+      frames = _clearAlternatives(regions, cutouts).map(_center);
+    }
+    if (frames.isEmpty) {
+      return const VaultWindowLayout._(VaultWindowMode.compact, Rect.zero);
+    }
+    final fitting = frames.where(fitsTask);
+    final best = (fitting.isEmpty ? frames : fitting).reduce(_prefer);
+    return VaultWindowLayout._(
+      best.width < 600 ? VaultWindowMode.compact : VaultWindowMode.centered,
+      best,
+    );
+  }
+
+  // Start inside each true separator region. Every retained rectangle
+  // avoids all preceding cuts. Deduplicate equal slices in insertion order.
+  static Set<Rect> _clearAlternatives(List<Rect> regions, List<Rect> cuts) {
+    var clear = regions.toSet();
+    for (final cut in cuts) {
+      clear = {
+        for (final area in clear)
+          for (final vertical in const [false, true])
+            ..._partition(area, cut, vertical),
+      };
+    }
+    return clear;
+  }
+
+  static Rect _prefer(Rect a, Rect b) {
+    final area = (a.width * a.height).compareTo(b.width * b.height);
+    if (area != 0) return area > 0 ? a : b;
+    if (a.top != b.top) return a.top < b.top ? a : b;
+    if (a.left != b.left) return a.left < b.left ? a : b;
+    return a.width >= b.width ? a : b;
+  }
+
+  static Rect _center(Rect area) => Rect.fromCenter(
+    center: area.center,
+    width: math.min(area.width, VaultSizing.contentWidth),
+    height: area.height,
+  );
+
+  static bool _fits(Rect frame, Size minimum, {bool split = true}) {
+    final width = frame.width - 2 * VaultSpacing.pageInset(frame.width);
+    return minimum.width.isFinite &&
+        minimum.width > 0 &&
+        minimum.height.isFinite &&
+        minimum.height > 0 &&
+        width >= minimum.width &&
+        (!split || width >= 360) &&
+        frame.height >= minimum.height;
+  }
+
+  static (Rect, Rect) _pair(Rect a, Rect b, bool stacked) {
+    // Count an existing physical gap toward the 24-point gutter.
+    if (stacked) {
+      final pad = math.max(0.0, VaultSpacing.lg - (b.top - a.bottom)) / 2;
+      return (
+        _center(Rect.fromLTRB(a.left, a.top, a.right, a.bottom - pad)),
+        _center(Rect.fromLTRB(b.left, b.top + pad, b.right, b.bottom)),
+      );
+    }
+    final edge = a == b ? a.center.dx : a.right;
+    final start = a == b ? edge : b.left;
+    final pad = math.max(0.0, VaultSpacing.lg - (start - edge)) / 2;
+    return (
+      _center(Rect.fromLTRB(a.left, a.top, edge - pad, a.bottom)),
+      _center(Rect.fromLTRB(start + pad, b.top, b.right, b.bottom)),
+    );
+  }
+
+  // Resolve separators first. Use the same geometric order even if the
+  // platform reports multiple obstructions in a different order on resize.
+  static int _compareFeatures(ui.DisplayFeature a, ui.DisplayFeature b) {
+    final aCutout = a.type == ui.DisplayFeatureType.cutout;
+    final bCutout = b.type == ui.DisplayFeatureType.cutout;
+    if (aCutout != bCutout) return aCutout ? 1 : -1;
+    final x = a.bounds;
+    final y = b.bounds;
+    for (final (u, v) in [
+      (x.top, y.top),
+      (x.left, y.left),
+      (x.bottom, y.bottom),
+      (x.right, y.right),
+    ]) {
+      if (u != v) return u.compareTo(v);
+    }
+    return 0;
+  }
+
+  // Look at the original window edge, never a fragment clipped by a hinge.
+  // Even a narrow, tall notch on the top edge leaves a full-width row below.
+  static bool _vertical(Rect window, ui.DisplayFeature feature) {
+    final cut = window.intersect(feature.bounds);
+    if (feature.type == ui.DisplayFeatureType.cutout) {
+      final side = cut.left == window.left || cut.right == window.right;
+      final end = cut.top == window.top || cut.bottom == window.bottom;
+      if (side != end) return side;
+    }
+    return feature.bounds.height > feature.bounds.width;
+  }
+
+  // A half-open crease may have zero thickness.
+  static Iterable<Rect> _partition(
+    Rect area,
+    Rect bounds,
+    bool vertical,
+  ) sync* {
+    final cut = area.intersect(bounds);
+    if (cut.width < 0 ||
+        cut.height < 0 ||
+        (cut.width == 0 && cut.height == 0) ||
+        (cut.width == 0 && (cut.left == area.left || cut.left == area.right)) ||
+        (cut.height == 0 && (cut.top == area.top || cut.top == area.bottom))) {
+      yield area;
+      return;
+    }
+    final before = vertical
+        ? Rect.fromLTRB(area.left, area.top, cut.left, area.bottom)
+        : Rect.fromLTRB(area.left, area.top, area.right, cut.top);
+    final after = vertical
+        ? Rect.fromLTRB(cut.right, area.top, area.right, area.bottom)
+        : Rect.fromLTRB(area.left, cut.bottom, area.right, area.bottom);
+    if (!before.isEmpty) yield before;
+    if (!after.isEmpty) yield after;
+  }
+}
+
+/// Confine a single scaffold to one clear region without replacing its state.
+/// Place inside the route so window-wide overlays retain the full MediaQuery.
+class VaultTaskFrame extends StatelessWidget {
+  const VaultTaskFrame({
+    super.key,
+    required this.minimum,
+    required this.backgroundColor,
+    required this.child,
+  });
+
+  final Size minimum;
+  final Color backgroundColor;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final window = media.size;
+    final frame = VaultWindowLayout.of(
+      context,
+      primaryMinimum: minimum,
+    ).primary;
+    // Return the vertical system strips to StepScaffold only where this
+    // segment touches them. Its bar, IME resize and platform-specific dock
+    // then apply the original insets exactly once. Side insets are consumed.
+    final bottom = math.max(
+      media.viewInsets.bottom,
+      math.max(media.padding.bottom, media.viewPadding.bottom),
+    );
+    final atTop = (frame.top - media.padding.top).abs() < 1e-6;
+    final atBottom = (frame.bottom - (window.height - bottom)).abs() < 1e-6;
+    final rect = Rect.fromLTRB(
+      frame.left,
+      atTop ? 0 : frame.top,
+      frame.right,
+      atBottom ? window.height : frame.bottom,
+    );
+    EdgeInsets local(EdgeInsets edges) => EdgeInsets.only(
+      top: atTop ? edges.top : 0,
+      bottom: atBottom ? edges.bottom : 0,
+    );
+
+    // A fully occluded window has no interactive or semantic target. Keep
+    // the existing element offstage with finite layout constraints.
+    final hidden = frame.isEmpty;
+    final bounds = hidden ? const Rect.fromLTWH(0, 0, 320, 568) : rect;
+    final pane = media.copyWith(
+      size: bounds.size,
+      padding: hidden ? EdgeInsets.zero : local(media.padding),
+      viewPadding: hidden ? EdgeInsets.zero : local(media.viewPadding),
+      viewInsets: hidden ? EdgeInsets.zero : local(media.viewInsets),
+      displayFeatures: const [],
+    );
+    return ColoredBox(
+      color: backgroundColor,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fromRect(
+            rect: bounds,
+            child: ClipRect(
+              child: ExcludeFocus(
+                excluding: hidden,
+                child: Offstage(
+                  offstage: hidden,
+                  child: MediaQuery(data: pane, child: child),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
