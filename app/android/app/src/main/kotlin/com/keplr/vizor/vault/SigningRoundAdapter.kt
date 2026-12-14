@@ -424,11 +424,21 @@ internal class AndroidSigningRoundAdapter(
                 if (result.isSuccess) finishPreparedDelivery(current, stage, id, result, completion)
                 else failPreparation(current, stage, null, result.exceptionOrNull()!!, completion)
             } else {
-                stage.commitStarted = true
                 scheduler.worker {
-                    val committed = runCatching { commitReview(ready) }
-                    scheduler.main {
-                        preparedCommitReady(current, stage, id, ready, committed, ownerCurrent, completion)
+                    val ownerAtEntry = runCatching { ownerCurrent() }.getOrDefault(false)
+                    val enter = synchronized(this) {
+                        if (ownerAtEntry && foreground() && preparationCurrent(current, stage)) {
+                            stage.commitStarted = true
+                            true
+                        } else false
+                    }
+                    if (!enter) scheduler.main {
+                        preparedReadReady(current, stage, id, prepared, ownerCurrent, completion)
+                    } else {
+                        val committed = runCatching { commitReview(ready) }
+                        scheduler.main {
+                            preparedCommitReady(current, stage, id, ready, committed, ownerCurrent, completion)
+                        }
                     }
                 }
             }
