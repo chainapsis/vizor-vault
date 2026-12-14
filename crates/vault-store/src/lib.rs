@@ -31,15 +31,8 @@ mod wire_binding_vectors;
 pub(crate) use derivation::derive_matching_spending_key;
 pub(crate) use derivation::{derive_sapling_dfvk, derive_spending_key};
 use orchard::keys::FullViewingKey;
+use vault_core::consensus_parameters::network_parameters as network_params;
 use vault_core::{AccountContext, NetworkId};
-use zcash_protocol::consensus::Network;
-
-fn network_params(network: NetworkId) -> Network {
-    match network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    }
-}
 
 fn coin_type(network: NetworkId) -> u32 {
     match network {
