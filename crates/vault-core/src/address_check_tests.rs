@@ -30,7 +30,7 @@ impl Fixture {
         // Independent pinned full-path API, not the checker's branch-search helper.
         let public = self
             .full
-            .transparent()
+            .p2pkh()
             .unwrap()
             .derive_address_pubkey(
                 TransparentKeyScope::custom(scope).unwrap(),
@@ -70,9 +70,12 @@ impl Fixture {
         Receiver::Sapling(address.to_bytes())
     }
     fn ua(&self, items: Vec<Receiver>) -> String {
-        unified::Address::try_from_items(items)
-            .unwrap()
-            .encode(&self.net)
+        unified::Address::try_from_items(
+            unified::Revision::R0,
+            items.into_iter().map(unified::Uitem::Data).collect(),
+        )
+        .unwrap()
+        .encode(&self.net)
     }
     fn check(&self, address: &str) -> AddressVerification {
         verify_address(&self.account, address, |_| true).unwrap()
@@ -211,9 +214,15 @@ fn wrong_network_and_regtest_do_no_derivation_or_ownership_work() {
         };
         for net in [other_net, NetworkType::Regtest] {
             for address in [
-                unified::Address::try_from_items(vec![f.o(Scope::External)])
-                    .unwrap()
-                    .encode(&net),
+                unified::Address::try_from_items(
+                    zcash_address::unified::Revision::R0,
+                    vec![f.o(Scope::External)]
+                        .into_iter()
+                        .map(zcash_address::unified::Uitem::Data)
+                        .collect(),
+                )
+                .unwrap()
+                .encode(&net),
                 ZcashAddress::from_tex(net, f.hash(0, 0)).encode(),
             ] {
                 let recognized = recognize_address(&address).unwrap();
@@ -266,7 +275,7 @@ fn orchard_receive_change_foreign_and_transparent_foreign_is_inconclusive() {
         );
         let ephemeral = f
             .full
-            .transparent()
+            .p2pkh()
             .unwrap()
             .derive_ephemeral_ivk()
             .unwrap()
@@ -575,11 +584,56 @@ fn cancellation_before_work_each_chunk_and_before_completion_returns_no_result()
     assert_eq!(calls, 2);
 }
 #[test]
+fn newly_recognized_pq_receivers_and_metadata_do_not_establish_ordinary_ownership() {
+    use unified::{MetadataItem, PqReceiver, PqScheme, Revision, Uitem};
+
+    for f in fixtures() {
+        for extra in [
+            Uitem::Data(Receiver::PqTransparent(PqReceiver::new(
+                PqScheme::Bonsai,
+                [0x42; 32],
+            ))),
+            Uitem::Metadata(MetadataItem::ExpiryHeight(3_685_000)),
+        ] {
+            let address = unified::Address::try_from_items(
+                Revision::R2,
+                vec![Uitem::Data(f.o(Scope::External)), extra],
+            )
+            .unwrap()
+            .encode(&f.net);
+            let checked = f.check(&address);
+            // The Orchard receiver is owned, but unsupported coverage prevents
+            // a whole-address ownership result under the existing policy.
+            assert_eq!(checked.verdict(), AddressVerdict::Partial);
+            assert_eq!(checked.evidence().unsupported_mask & OTHER, OTHER);
+        }
+    }
+}
+
+#[test]
+fn a_revision_two_ufvk_cannot_change_the_canonical_account_identity() {
+    let f = Fixture::new(NetworkId::Mainnet, "address");
+    let encoded = f
+        .full
+        .encode_revision(&network_params(NetworkId::Mainnet), unified::Revision::R2)
+        .unwrap();
+    let commitment =
+        vault_protocol::compute_account_commitment(NetworkId::Mainnet, 0, &encoded).unwrap();
+    assert!(AccountContext::from_ufvk(NetworkId::Mainnet, &encoded, commitment).is_err());
+}
+
+#[test]
 fn orchard_only_account_context_is_rejected_before_address_checks() {
     let f = Fixture::new(NetworkId::Mainnet, "address");
-    let o = Ufvk::try_from_items(vec![Fvk::Orchard(f.full.orchard().unwrap().to_bytes())])
-        .unwrap()
-        .encode(&f.net);
+    let o = Ufvk::try_from_items(
+        zcash_address::unified::Revision::R0,
+        vec![Fvk::Orchard(f.full.orchard().unwrap().to_bytes())]
+            .into_iter()
+            .map(zcash_address::unified::Uitem::Data)
+            .collect(),
+    )
+    .unwrap()
+    .encode(&f.net);
     let commitment = vault_protocol::compute_account_commitment(NetworkId::Mainnet, 0, &o).unwrap();
     assert!(AccountContext::from_ufvk(NetworkId::Mainnet, &o, commitment).is_err());
 }

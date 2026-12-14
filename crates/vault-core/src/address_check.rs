@@ -329,26 +329,29 @@ impl TryFromAddress for ParsedAddress {
         let mut parsed = Self::plain(net, AddressKind::Ua, 0);
         for item in data.items_as_parsed() {
             match item {
-                unified::Receiver::Orchard(bytes) => {
+                unified::Uitem::Data(unified::Receiver::Orchard(bytes)) => {
                     parsed.orchard = Some(
                         Option::from(orchard::Address::from_raw_address_bytes(bytes))
                             .ok_or(ConversionError::User("invalid receiver"))?,
                     );
                     parsed.mask |= ORCHARD;
                 }
-                unified::Receiver::P2pkh(bytes) => {
+                unified::Uitem::Data(unified::Receiver::P2pkh(bytes)) => {
                     parsed.transparent = Some(*bytes);
                     parsed.mask |= P2PKH;
                 }
-                unified::Receiver::Sapling(bytes) => {
+                unified::Uitem::Data(unified::Receiver::Sapling(bytes)) => {
                     parsed.sapling = Some(
                         sapling::PaymentAddress::from_bytes(bytes)
                             .ok_or(ConversionError::User("invalid receiver"))?,
                     );
                     parsed.mask |= SAPLING;
                 }
-                unified::Receiver::P2sh(_) => parsed.mask |= P2SH,
-                unified::Receiver::Unknown { .. } => parsed.mask |= OTHER,
+                unified::Uitem::Data(unified::Receiver::P2sh(_)) => parsed.mask |= P2SH,
+                unified::Uitem::Data(
+                    unified::Receiver::Unknown { .. } | unified::Receiver::PqTransparent(_),
+                )
+                | unified::Uitem::Metadata(_) => parsed.mask |= OTHER,
             }
         }
         Ok(parsed)

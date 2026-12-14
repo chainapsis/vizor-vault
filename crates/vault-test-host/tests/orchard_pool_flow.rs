@@ -1,6 +1,7 @@
 //! Public producer regressions for the post-NU6.3 Orchard turnstile.
 
 use std::convert::Infallible;
+use vault_core::consensus_parameters::NU8_MAINNET_ACTIVATION_HEIGHT;
 
 use incrementalmerkletree::Retention;
 use orchard::keys::{FullViewingKey, Scope, SpendingKey};
@@ -804,10 +805,10 @@ fn nu7_and_nu8_full_signing_proves_extracts_and_exports() {
 
 #[test]
 fn ordinary_nu8_pczt_expiry_tracks_activation_while_nu7_can_cross_it() {
-    use zcash_protocol::consensus::{NU8_MAINNET_ACTIVATION_HEIGHT, Network, NetworkUpgrade};
+    use zcash_protocol::consensus::{Network, NetworkUpgrade};
 
     for (network, activation) in [
-        (NetworkId::Mainnet, u32::from(NU8_MAINNET_ACTIVATION_HEIGHT)),
+        (NetworkId::Mainnet, NU8_MAINNET_ACTIVATION_HEIGHT),
         (
             NetworkId::Testnet,
             u32::from(
@@ -875,10 +876,10 @@ fn ordinary_nu8_pczt_expiry_tracks_activation_while_nu7_can_cross_it() {
 
 #[test]
 fn nu8_expiry_outside_the_floor_and_node_maximum_is_refused_before_approval() {
-    use zcash_protocol::consensus::{NU8_MAINNET_ACTIVATION_HEIGHT, Network, NetworkUpgrade};
+    use zcash_protocol::consensus::{Network, NetworkUpgrade};
 
     for (network, floor) in [
-        (NetworkId::Mainnet, u32::from(NU8_MAINNET_ACTIVATION_HEIGHT)),
+        (NetworkId::Mainnet, NU8_MAINNET_ACTIVATION_HEIGHT),
         (
             NetworkId::Testnet,
             u32::from(

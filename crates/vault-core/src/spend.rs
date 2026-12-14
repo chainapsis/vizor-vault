@@ -2258,13 +2258,19 @@ mod tests {
         let orchard: [u8; 43] = receiver.try_into().unwrap();
         let mut within = None;
         for unknown_bytes in 0..MAX_REVIEW_ADDRESS_BYTES {
-            let address = Address::try_from_items(vec![
-                Receiver::Orchard(orchard),
-                Receiver::Unknown {
-                    typecode: 16,
-                    data: vec![0x42; unknown_bytes],
-                },
-            ])
+            let address = Address::try_from_items(
+                zcash_address::unified::Revision::R0,
+                vec![
+                    Receiver::Orchard(orchard),
+                    Receiver::Unknown {
+                        typecode: 16,
+                        data: vec![0x42; unknown_bytes],
+                    },
+                ]
+                .into_iter()
+                .map(zcash_address::unified::Uitem::Data)
+                .collect(),
+            )
             .unwrap()
             .encode(&network_params(network).network_type());
             if address.len() <= MAX_REVIEW_ADDRESS_BYTES {
