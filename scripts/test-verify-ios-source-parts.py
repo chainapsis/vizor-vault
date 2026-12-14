@@ -37,10 +37,8 @@ def write_frozen_root(root, files):
         "schema": "vizor.vault-protocol-fixtures.v1",
         "protocolNamespace": "vv",
         "urTypes": {
-            "account": "vv-account", "signRequest": "vv-sign-request",
-            "signResponse": "vv-sign-response", "roundRequest": "vv-round-request",
-            "roundResponse": "vv-round-response", "batchRequest": "vv-batch-request",
-            "batchResponse": "vv-batch-response",
+            "account": "vv-account", "roundRequest": "vv-round-request",
+            "roundResponse": "vv-round-response",
         },
         "families": {"runtimeInputs": {
             "root": "runtime-inputs", "requestQr": "runtime-inputs/request-qr",
@@ -291,6 +289,21 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 b"request")
             self.assertEqual(commands, [])
 
+    def test_retired_sign_and_batch_types_are_rejected_before_packaging(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            staged = root / "staged"
+            staged.mkdir()
+            write_frozen_root(staged, {})
+            path = staged / "protocol-v1-manifest.json"
+            current = json.loads(path.read_text())
+            for key, name in [("signRequest", "vv-sign-request"), ("batchResponse", "vv-batch-response")]:
+                value = copy.deepcopy(current)
+                value["urTypes"][key] = name
+                path.write_text(json.dumps(value))
+                with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "manifest identity"):
+                    self.run_packaging(root / "build", staged_root=staged)
+
     def test_frozen_request_input_digest_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory(prefix="source-part-frozen-bad-") as temporary:
             root = Path(temporary)
@@ -335,6 +348,9 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             ]
             self.assertEqual(len(signing_commands), 1)
             self.assertIn("--offline", signing_commands[0])
+            request_commands = [cmd for cmd in commands if "vault-request-qr-fixture" in cmd]
+            self.assertEqual(len(request_commands), 1)
+            self.assertIn("--offline", request_commands[0])
             self.assertEqual(signing_commands[0][-2], "--")
 
     def test_signing_round_mode_still_requires_generated_corpus(self):
