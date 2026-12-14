@@ -45,8 +45,6 @@ final class IOSSelectedScanMailbox {
   let handle: String
   let generation: Int64
   private let signingRound: Bool
-  private var lifetime: IOSQrLifetime
-  private let now: () -> TimeInterval
   private(set) var revision: Int64 = 1
   private(set) var consumed = false
   private(set) var phase: Phase = .scanning
@@ -58,42 +56,31 @@ final class IOSSelectedScanMailbox {
   var currentProgress: Progress { progress }
   var isRetired: Bool { retired }
 
-  init?(id: String, handle: String, generation: Int64, lifetime: IOSQrLifetime, signingRound: Bool,
-        progress: Progress, now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+  init?(id: String, handle: String, generation: Int64, signingRound: Bool,
+        progress: Progress,
         changed: @escaping ([String: Any]) -> Void) {
     guard IOSUnifiedScanCommand.identity(id) != nil,
           IOSUnifiedScanCommand.identity(handle) != nil, generation > 0,
-          progress.valid(signingRound: signingRound), lifetime.channelValue(now: now()) != nil else { return nil }
+          progress.valid(signingRound: signingRound) else { return nil }
     self.id = id; self.handle = handle; self.generation = generation
     self.signingRound = signingRound
-    self.lifetime = lifetime; self.progress = progress; self.now = now; self.changed = changed
+    self.progress = progress; self.changed = changed
   }
 
   @discardableResult
-  func publishProgress(_ value: Progress, lifetime observed: IOSQrLifetime? = nil) -> Bool {
+  func publishProgress(_ value: Progress) -> Bool {
     precondition(Thread.isMainThread)
-    if reconcileExpiredLifetime() { return true }
     guard !retired, phase == .scanning, value.valid(signingRound: signingRound), value.unique >= progress.unique,
           value.expected == progress.expected else { return false }
-    let tightened: IOSQrLifetime
-    if let observed {
-      guard let value = lifetime.tightened(with: observed) else { return false }
-      tightened = value
-    } else { tightened = lifetime }
-    if tightened.channelValue(now: now()) == nil {
-      lifetime = tightened
-      return reconcileExpiredLifetime()
-    }
-    if value == progress, tightened == lifetime { return true }
+    if value == progress { return true }
     guard advance() else { return false }
-    progress = value; lifetime = tightened; notify(); return true
+    progress = value; notify(); return true
   }
 
   /// The caller must possess the exact capture-closed/app-drained record.
   @discardableResult
   func publishReady(_ value: Progress, captureClosed: () -> Bool) -> Bool {
     precondition(Thread.isMainThread)
-    if reconcileExpiredLifetime() { return true }
     guard !retired, value.valid(signingRound: signingRound) else { return false }
     if phase == .scanReady { return progress == value }
     guard phase == .scanning else { return false }
@@ -106,7 +93,6 @@ final class IOSSelectedScanMailbox {
   @discardableResult
   func publishFailure(code value: String, revoked: Bool = false) -> Bool {
     precondition(Thread.isMainThread)
-    _ = reconcileExpiredLifetime()
     guard !retired, !value.isEmpty, value.utf8.count <= 96,
           value.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }) else { return false }
     let next: Phase = revoked ? .revoked : .error
@@ -126,15 +112,11 @@ final class IOSSelectedScanMailbox {
     precondition(Thread.isMainThread)
     guard command.method == .read, matches(command) else { return nil }
     if retired { return envelope(status: "retired") }
-    reconcileExpiredLifetime()
     var reply = envelope(status: "snapshot")
     reply["revision"] = revision; reply["phase"] = phase.rawValue; reply["consumed"] = consumed
     if phase == .error || phase == .revoked { reply["code"] = code! }
     else {
-      // Expiry remains the native coordinator's existing outcome/cleanup path;
-      // an observation neither invents a code nor renews a phase.
-      guard let lifetimeValue = lifetime.channelValue(now: now()) else { return nil }
-      reply["progress"] = progress.wire; reply["lifetime"] = lifetimeValue
+      reply["progress"] = progress.wire
     }
     return reply
   }
@@ -142,7 +124,6 @@ final class IOSSelectedScanMailbox {
   func consume(_ command: IOSSelectedScanCommand) -> [String: Any]? {
     precondition(Thread.isMainThread)
     guard command.method == .consume, matches(command), let expected = command.revision else { return nil }
-    if !retired { reconcileExpiredLifetime() }
     let same = !retired && expected == revision
     if same { consumed = true }
     var reply = envelope(status: same ? "consumed" : "changed"); reply["revision"] = expected
@@ -159,12 +140,6 @@ final class IOSSelectedScanMailbox {
     guard revision < Int64.max else { contractFault = true; return false }
     revision += 1; consumed = false; return true
   }
-  @discardableResult
-  private func reconcileExpiredLifetime() -> Bool {
-    guard !retired, phase == .scanning || phase == .scanReady,
-          lifetime.channelValue(now: now()) == nil, advance() else { return false }
-    phase = .error; code = "expired"; notify()
-    return true
-  }
+
   private func notify() { changed(["version": 1, "id": id, "handle": handle, "revision": revision]) }
 }

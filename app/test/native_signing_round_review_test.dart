@@ -27,7 +27,7 @@ void _prepareRoundSession(RecordingSharedSpendService service) {
       'id': _id,
       'handle': sharedSpendFixtureHandle,
       'phase': 'scanning',
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+
       'stagedFinalCandidate': false,
       'signingRound': true,
     }, _id),

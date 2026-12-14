@@ -136,19 +136,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
   final _scroll = ScrollController();
   final _approvalProgress = ValueNotifier<double>(0);
   final _platformPresentation = PlatformQrPresentationClient();
-  final _lastMinuteAnnouncements = <String>{};
-  final _backgroundedTimedRequests = <String>{};
   String? _contentIdentity;
   String? _responseHelpDisplayId;
-  late AppLifecycleState _lifecycleState;
   final _scanCompletion = GlobalKey<RequestScanCompletionState>();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _lifecycleState =
-        WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
   }
 
   @override
@@ -258,32 +253,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _lifecycleState = state;
-    final controller = widget.controller;
-    final operationId = controller.operationId;
-    if (operationId != null && controller.hasTimedBudget) {
-      if (state == AppLifecycleState.resumed) {
-        if (_backgroundedTimedRequests.remove(operationId) &&
-            controller.remaining > Duration.zero &&
-            controller.remaining <= const Duration(minutes: 1)) {
-          _lastMinuteAnnouncements.add(operationId);
-        }
-      } else {
-        _backgroundedTimedRequests.add(operationId);
-      }
-    }
     if (mounted) setState(() {});
-  }
-
-  bool _claimLastMinuteAnnouncement(SharedRequestController controller) {
-    final operationId = controller.operationId;
-    return _lifecycleState == AppLifecycleState.resumed &&
-        operationId != null &&
-        controller.phase == RequestPhase.reviewing &&
-        controller.hasTimedBudget &&
-        controller.remaining > Duration.zero &&
-        controller.remaining <= const Duration(minutes: 1) &&
-        _lastMinuteAnnouncements.add(operationId);
   }
 
   void _approve(String operationId, SharedReviewReady frozen) {
@@ -458,8 +428,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         controller.phase == RequestPhase.idle &&
         controller.approvalAttempt == 0 &&
         (controller.visibleRoundIndex ?? 0) == 0 &&
-        !controller.hasUnconfirmedResponse &&
-        !controller.signedResponseExpired;
+        !controller.hasUnconfirmedResponse;
     final refusalPresentation = beforeApproval
         ? requestRefusalPresentation(
             controller.message,
@@ -700,9 +669,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final familyReview = fidelityReview || addedReviewDesign;
       final currentPresentation =
           !showingResponse && !(designedReview || addedReviewDesign);
-      final responseTimeLeft = controller.hasTimedResponseDeadline
-          ? controller.responseRemaining
-          : null;
       final responseHelpOpen =
           response != null && _responseHelpDisplayId == response.displayId;
       void openResponseHelp() {
@@ -1019,14 +985,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   context,
                                                   bounds.maxWidth - inset * 2,
                                                 ),
-                                            fitDetails:
-                                                responseTimeLeft != null &&
-                                                roundReview
-                                                        ?.disclosesSaplingViewing ==
-                                                    true &&
-                                                MediaQuery.textScalerOf(context)
-                                                        .scale(16) <=
-                                                    20,
                                             heading: responseHeading!,
                                             qr: QrPresentationSurface(
                                               boostBrightness: true,
@@ -1117,16 +1075,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               children: [
                                                 const SizedBox(height: 8),
                                                 responseInstructionLabel(),
-                                                if (responseTimeLeft !=
-                                                    null) ...[
-                                                  const SizedBox(height: 12),
-                                                  Center(
-                                                    child: ResponseQrTimeLeft(
-                                                      remaining:
-                                                          responseTimeLeft,
-                                                    ),
-                                                  ),
-                                                ],
+
                                                 if (roundReview
                                                         ?.disclosesSaplingViewing ==
                                                     true) ...[
@@ -1186,34 +1135,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                             ),
                                             const SizedBox(height: 12),
                                           ],
-                                          if (controller.hasTimedBudget &&
-                                              controller.remaining <=
-                                                  const Duration(
-                                                    minutes: 1,
-                                                  )) ...[
-                                            if (_claimLastMinuteAnnouncement(
-                                              controller,
-                                            ))
-                                              Semantics(
-                                                key: ValueKey(
-                                                  'review-last-minute-${controller.operationId}',
-                                                ),
-                                                container: true,
-                                                liveRegion: true,
-                                                label: ScreenCopy
-                                                    .reviewOneMinuteAnnouncement,
-                                                child: const SizedBox.shrink(),
-                                              ),
-                                            _PhaseTime(
-                                              label: ScreenCopy.reviewClosesIn,
-                                              remaining: controller.remaining,
-                                            ),
-                                            SizedBox(
-                                              height: fidelitySinglePayment
-                                                  ? 8
-                                                  : 16,
-                                            ),
-                                          ],
+
                                           if (specialReview != null)
                                             SpecialRequestReview(
                                               isPassphraseWallet:
@@ -1496,21 +1418,19 @@ class _ResponseQrContent extends MultiChildRenderObjectWidget {
   _ResponseQrContent({
     required this.availableHeight,
     required this.controlsHeight,
-    required this.fitDetails,
     required Widget heading,
     required Widget qr,
     required Widget details,
   }) : super(children: [heading, qr, details]);
   final double availableHeight, controlsHeight;
-  final bool fitDetails;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _ResponseQrContentBox(availableHeight, controlsHeight, fitDetails);
+      _ResponseQrContentBox(availableHeight, controlsHeight);
 
   @override
   void updateRenderObject(BuildContext context, _ResponseQrContentBox box) =>
-      box.update(availableHeight, controlsHeight, fitDetails);
+      box.update(availableHeight, controlsHeight);
 }
 
 class _ResponseQrParentData extends ContainerBoxParentData<RenderBox> {}
@@ -1525,23 +1445,15 @@ class _ResponseQrContentBox extends RenderBox
           RenderBox,
           ContainerBoxParentData<RenderBox>
         > {
-  _ResponseQrContentBox(
-    this._availableHeight,
-    this._controlsHeight,
-    this._fitDetails,
-  );
+  _ResponseQrContentBox(this._availableHeight, this._controlsHeight);
   double _availableHeight, _controlsHeight;
-  bool _fitDetails;
 
-  void update(double height, double controls, bool fit) {
-    if (_availableHeight == height &&
-        _controlsHeight == controls &&
-        _fitDetails == fit) {
+  void update(double height, double controls) {
+    if (_availableHeight == height && _controlsHeight == controls) {
       return;
     }
     _availableHeight = height;
     _controlsHeight = controls;
-    _fitDetails = fit;
     markNeedsLayout();
   }
 
@@ -1561,10 +1473,7 @@ class _ResponseQrContentBox extends RenderBox
     final columnWidth = BoxConstraints.tightFor(width: width);
     heading.layout(columnWidth, parentUsesSize: true);
     details.layout(columnWidth, parentUsesSize: true);
-    final remaining =
-        _availableHeight -
-        heading.size.height -
-        (_fitDetails ? _controlsHeight + details.size.height : 0);
+    final remaining = _availableHeight - heading.size.height;
     final largest = math.min(327.0, width);
     final minimum = math.min(VaultQrPlate.responseSide, largest);
     final side = remaining.clamp(minimum, largest).toDouble();
@@ -1596,9 +1505,6 @@ class _ResponseQrContentBox extends RenderBox
 }
 
 String? _requestStatusMessage(SharedRequestController controller) {
-  if (controller.signedResponseExpired) {
-    return ScreenCopy.signedResponseExpiredBody;
-  }
   final message = controller.message;
   if (message == null) {
     return ScreenCopy.requestScanGuidance;
@@ -1706,8 +1612,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       const ControllerMessage(
         ControllerMessageCode.roundContinuationUnavailable,
       ),
-    }.contains(controller.message) ||
-    controller.signedResponseExpired;
+    }.contains(controller.message);
 
 ({VaultGlyph icon, String title}) _requestStatusPresentation(
   SharedRequestController controller, {
@@ -1720,9 +1625,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == null) {
     return (icon: VaultGlyph.qrScan, title: ScreenCopy.scanARequest);
   }
-  if (controller.signedResponseExpired) {
-    return (icon: VaultGlyph.timerOff, title: ScreenCopy.signedResponseExpired);
-  }
+
   if (controller.hasUnconfirmedResponse) {
     return (icon: VaultGlyph.qr, title: ScreenCopy.signedResponseUnavailable);
   }
@@ -1808,7 +1711,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
 }
 
 bool _requestStatusShowsSupport(SharedRequestController controller) {
-  if (controller.signedResponseExpired) return false;
   if (controller.hasUnconfirmedResponse) return true;
   return {
     ControllerMessageCode.requestSigningFailed,
@@ -1823,18 +1725,6 @@ bool _requestStatusShowsSupport(SharedRequestController controller) {
     ControllerMessageCode.unconfirmedSigningResponse,
     ControllerMessageCode.unconfirmedVotingSignature,
   }.contains(controller.message?.code);
-}
-
-class _PhaseTime extends StatelessWidget {
-  const _PhaseTime({required this.label, required this.remaining});
-  final String label;
-  final Duration remaining;
-
-  @override
-  Widget build(BuildContext context) {
-    final seconds = (remaining.inMilliseconds / 1000).ceil();
-    return Text(ScreenCopy.phaseTime(label, seconds ~/ 60, seconds % 60));
-  }
 }
 
 class _ReviewPhaseSemantics extends StatelessWidget {

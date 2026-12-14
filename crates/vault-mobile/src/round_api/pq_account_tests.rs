@@ -76,6 +76,7 @@ fn install_testnet() -> InstalledSelection {
     );
     assert_eq!(switch.status, VaultNativeStatus::Ok);
     if switch.requires_read != 0 {
+        // The by-value ABI owns a zeroizing copy; the caller keeps its token until commit.
         // SAFETY: The test-owned public record remains readable for this call.
         assert_eq!(
             unsafe {

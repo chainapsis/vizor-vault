@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     MAX_OUTPUT_BYTES, OWNER, SessionOwner, VaultMobileBuffer,
-    native_api::{VaultNativeRollbackResult, VaultNativeStatus, VaultNativeToken},
+    native_api::{VaultNativeStatus, VaultNativeToken},
     round_api::{
         self, RoundDeliveryState, RoundHiddenHandle, RoundHiddenOutcome, RoundLease,
         RoundRequestRetireToken, RoundResponseHandle, RoundReviewHandle, RoundScanFrameResult,
@@ -88,8 +88,6 @@ pub struct VaultRoundScanResult {
     pub scan: VaultNativeToken,
     pub unique_fragments: u32,
     pub expected_fragments: u32,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
     pub frame_state: u32,
 }
 
@@ -99,16 +97,12 @@ pub struct VaultRoundScanStatusResult {
     pub phase: u32,
     pub unique_fragments: u32,
     pub expected_fragments: u32,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 #[repr(C)]
 pub struct VaultRoundHiddenResult {
     pub status: VaultNativeStatus,
     pub hidden: VaultNativeToken,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -119,8 +113,6 @@ pub struct VaultRoundHiddenAcknowledgeResult {
     pub request_retire: VaultNativeToken,
     pub terminal_cancel: VaultNativeToken,
     pub response: VaultRoundResponseHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -129,16 +121,13 @@ pub struct VaultRoundReviewResult {
     pub review: VaultNativeToken,
     pub review_binding: [u8; 32],
     pub review_json: VaultMobileBuffer,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 #[repr(C)]
 pub struct VaultRoundLeaseResult {
     pub status: VaultNativeStatus,
     pub lease: VaultNativeToken,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
+    pub action_remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -152,16 +141,12 @@ pub struct VaultRoundResponseHandle {
 pub struct VaultRoundResponseResult {
     pub status: VaultNativeStatus,
     pub response: VaultRoundResponseHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 #[repr(C)]
 pub struct VaultRoundDisplayResult {
     pub status: VaultNativeStatus,
     pub metadata_json: VaultMobileBuffer,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -171,8 +156,6 @@ pub struct VaultRoundFrameResult {
     pub index: u32,
     pub frame_count: u32,
     pub side: u32,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -192,8 +175,6 @@ impl VaultRoundScanResult {
             scan: empty_token(),
             unique_fragments: 0,
             expected_fragments: 0,
-            lifetime_kind: 0,
-            remaining_ms: 0,
             frame_state: 0,
         }
     }
@@ -205,8 +186,6 @@ impl VaultRoundScanStatusResult {
             phase: 0,
             unique_fragments: 0,
             expected_fragments: 0,
-            lifetime_kind: 0,
-            remaining_ms: 0,
         }
     }
 }
@@ -215,15 +194,11 @@ impl VaultRoundHiddenResult {
         Self {
             status,
             hidden: empty_token(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
         }
     }
 }
 impl VaultRoundHiddenAcknowledgeResult {
     fn reviewed(value: round_api::RoundBegin, outcome: u32) -> Self {
-        let lifetime_kind = value.lifetime_kind();
-        let remaining_ms = value.remaining_ms();
         let (review, request_retire, terminal_cancel) = value.into_tokens();
         Self {
             status: VaultNativeStatus::Ok,
@@ -232,8 +207,6 @@ impl VaultRoundHiddenAcknowledgeResult {
             request_retire,
             terminal_cancel,
             response: VaultRoundResponseHandle::empty(),
-            lifetime_kind,
-            remaining_ms,
         }
     }
 
@@ -245,8 +218,6 @@ impl VaultRoundHiddenAcknowledgeResult {
             request_retire: empty_token(),
             terminal_cancel: empty_token(),
             response: VaultRoundResponseHandle::empty(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
         }
     }
 }
@@ -257,8 +228,6 @@ impl VaultRoundReviewResult {
             review: empty_token(),
             review_binding: [0; 32],
             review_json: VaultMobileBuffer::empty(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
         }
     }
 }
@@ -268,8 +237,7 @@ impl VaultRoundLeaseResult {
         Self {
             status,
             lease: empty_token(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
+            action_remaining_ms: 0,
         }
     }
 }
@@ -302,8 +270,6 @@ impl VaultRoundResponseResult {
         Self {
             status,
             response: VaultRoundResponseHandle::empty(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
         }
     }
 }
@@ -313,8 +279,6 @@ impl VaultRoundDisplayResult {
         Self {
             status,
             metadata_json: VaultMobileBuffer::empty(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
         }
     }
 }
@@ -327,8 +291,6 @@ impl VaultRoundFrameResult {
             index: 0,
             frame_count: 0,
             side: 0,
-            lifetime_kind: 0,
-            remaining_ms: 0,
         }
     }
 }
@@ -363,8 +325,6 @@ pub extern "C" fn vault_custody_round_scan_begin() -> VaultRoundScanResult {
                     scan: value.scan.into_token(),
                     unique_fragments: 0,
                     expected_fragments: 0,
-                    lifetime_kind: value.lifetime_kind,
-                    remaining_ms: value.remaining_ms,
                     frame_state: if value.staged_final_candidate { 4 } else { 0 },
                 },
                 Err(status) => VaultRoundScanResult::error(status),
@@ -409,8 +369,6 @@ fn scan_frame_result(scan: RoundScanHandle, value: RoundScanFrameResult) -> Vaul
         scan: scan.into_token(),
         unique_fragments,
         expected_fragments,
-        lifetime_kind: value.lifetime_kind,
-        remaining_ms: value.remaining_ms,
         frame_state,
     }
 }
@@ -535,8 +493,6 @@ pub extern "C" fn vault_round_scan_status(scan: VaultNativeToken) -> VaultRoundS
                 },
                 unique_fragments: value.unique_fragments,
                 expected_fragments: value.expected_fragments,
-                lifetime_kind: value.lifetime_kind,
-                remaining_ms: value.remaining_ms,
             },
             Err(status) => VaultRoundScanStatusResult::error(status),
         },
@@ -552,8 +508,6 @@ pub extern "C" fn vault_round_camera_stopped(scan: VaultNativeToken) -> VaultRou
             Ok(value) => VaultRoundHiddenResult {
                 status: VaultNativeStatus::Ok,
                 hidden: value.hidden.into_token(),
-                lifetime_kind: value.lifetime_kind,
-                remaining_ms: value.remaining_ms,
             },
             Err(status) => VaultRoundHiddenResult::error(status),
         },
@@ -581,8 +535,6 @@ pub extern "C" fn vault_round_acknowledge_hidden(
                 request_retire: empty_token(),
                 terminal_cancel: empty_token(),
                 response: value.response.into(),
-                lifetime_kind: value.lifetime_kind,
-                remaining_ms: value.remaining_ms,
             },
             Err(status) => VaultRoundHiddenAcknowledgeResult::error(status),
         },
@@ -659,16 +611,12 @@ pub extern "C" fn vault_custody_round_review(review: VaultNativeToken) -> VaultR
             }
             copied.extend_from_slice(source);
             let binding = *snapshot.review_binding().as_bytes();
-            let lifetime_kind = snapshot.lifetime_kind();
-            let remaining_ms = snapshot.remaining_ms();
             drop(snapshot);
             VaultRoundReviewResult {
                 status: VaultNativeStatus::Ok,
                 review: review.into_token(),
                 review_binding: binding,
                 review_json: crate::into_buffer(copied),
-                lifetime_kind,
-                remaining_ms,
             }
         },
         || VaultRoundReviewResult::error(VaultNativeStatus::Internal),
@@ -701,8 +649,7 @@ pub unsafe extern "C" fn vault_round_approve(
                 Ok(approved) => VaultRoundLeaseResult {
                     status: VaultNativeStatus::Ok,
                     lease: approved.lease.into_token(),
-                    lifetime_kind: approved.lifetime_kind,
-                    remaining_ms: approved.remaining_ms,
+                    action_remaining_ms: approved.action_remaining_ms,
                 },
                 Err(status) => VaultRoundLeaseResult::error(status),
             }
@@ -712,18 +659,14 @@ pub unsafe extern "C" fn vault_round_approve(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_round_rollback(lease: VaultNativeToken) -> VaultNativeRollbackResult {
+pub extern "C" fn vault_round_rollback(lease: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
     catch_result(
-        || match round_api::rollback_authorization(RoundLease::from_token(lease)) {
-            Ok((lifetime_kind, remaining_ms)) => VaultNativeRollbackResult {
-                status: VaultNativeStatus::Ok,
-                lifetime_kind,
-                remaining_ms,
-            },
-            Err(status) => VaultNativeRollbackResult::failure(status),
+        || {
+            round_api::rollback_authorization(RoundLease::from_token(lease))
+                .map_or_else(|status| status, |()| VaultNativeStatus::Ok)
         },
-        || VaultNativeRollbackResult::failure(VaultNativeStatus::Internal),
+        || VaultNativeStatus::Internal,
     )
 }
 
@@ -749,8 +692,6 @@ pub unsafe extern "C" fn vault_custody_round_finish(
                 Ok(finished) => VaultRoundResponseResult {
                     status: VaultNativeStatus::Ok,
                     response: finished.response.into(),
-                    lifetime_kind: finished.lifetime_kind,
-                    remaining_ms: finished.remaining_ms,
                 },
                 Err(status) => VaultRoundResponseResult::error(status),
             }
@@ -771,8 +712,6 @@ pub extern "C" fn vault_round_redisplay(
                 Err(status) => return VaultRoundDisplayResult::error(status),
             };
             let source = snapshot.metadata();
-            let lifetime_kind = snapshot.lifetime_kind();
-            let remaining_ms = snapshot.remaining_ms();
             if source.is_empty() || source.len() > crate::display::MAX_RESPONSE_METADATA_BYTES {
                 return VaultRoundDisplayResult::error(VaultNativeStatus::ResponseLimit);
             }
@@ -789,8 +728,6 @@ pub extern "C" fn vault_round_redisplay(
             VaultRoundDisplayResult {
                 status: VaultNativeStatus::Ok,
                 metadata_json: crate::into_buffer(copied),
-                lifetime_kind,
-                remaining_ms,
             }
         },
         || VaultRoundDisplayResult::error(VaultNativeStatus::Internal),
@@ -833,8 +770,6 @@ pub extern "C" fn vault_round_response_frame(
             let Ok(side) = u32::try_from(side) else {
                 return VaultRoundFrameResult::error(VaultNativeStatus::ResponseLimit);
             };
-            let lifetime_kind = snapshot.lifetime_kind();
-            let remaining_ms = snapshot.remaining_ms();
             let mut copied = Vec::new();
             #[cfg(test)]
             if FAIL_RESPONSE_COPY.with(|fault| fault.replace(false)) {
@@ -851,8 +786,6 @@ pub extern "C" fn vault_round_response_frame(
                 index,
                 frame_count,
                 side,
-                lifetime_kind,
-                remaining_ms,
             }
         },
         || VaultRoundFrameResult::error(VaultNativeStatus::Internal),
@@ -888,7 +821,7 @@ pub extern "C" fn vault_round_mark_delivery_lost(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SessionState, qr_lifetime};
+    use crate::SessionState;
     use std::mem::{align_of, offset_of, size_of};
 
     #[test]
@@ -909,8 +842,7 @@ mod tests {
         assert_eq!(unavailable.scan.bytes, [0; 32]);
         assert_eq!(unavailable.unique_fragments, 0);
         assert_eq!(unavailable.expected_fragments, 0);
-        assert_eq!(unavailable.lifetime_kind, 0);
-        assert_eq!(unavailable.remaining_ms, 0);
+
         assert_eq!(unavailable.frame_state, 0);
 
         let (existing, _) = round_api::intake_tests::abi_begin_and_fragments();
@@ -923,8 +855,7 @@ mod tests {
         assert_ne!(begun.scan.bytes, [0; 32]);
         assert_eq!(begun.unique_fragments, 0);
         assert_eq!(begun.expected_fragments, 0);
-        assert_eq!(begun.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-        assert_eq!(begun.remaining_ms, 0);
+
         assert_eq!(begun.frame_state, 0);
         assert_eq!(vault_round_cancel_intake(begun.scan), VaultNativeStatus::Ok);
     }
@@ -936,10 +867,8 @@ mod tests {
         assert_eq!(offset_of!(VaultRoundScanResult, scan), 4);
         assert_eq!(offset_of!(VaultRoundScanResult, unique_fragments), 36);
         assert_eq!(offset_of!(VaultRoundScanResult, expected_fragments), 40);
-        assert_eq!(offset_of!(VaultRoundScanResult, lifetime_kind), 44);
-        assert_eq!(offset_of!(VaultRoundScanResult, remaining_ms), 48);
-        assert_eq!(offset_of!(VaultRoundScanResult, frame_state), 52);
-        assert_eq!(size_of::<VaultRoundScanResult>(), 56);
+        assert_eq!(offset_of!(VaultRoundScanResult, frame_state), 44);
+        assert_eq!(size_of::<VaultRoundScanResult>(), 48);
 
         assert_eq!(align_of::<VaultRoundScanStatusResult>(), align_of::<u32>());
         assert_eq!(offset_of!(VaultRoundScanStatusResult, status), 0);
@@ -949,16 +878,12 @@ mod tests {
             offset_of!(VaultRoundScanStatusResult, expected_fragments),
             12
         );
-        assert_eq!(offset_of!(VaultRoundScanStatusResult, lifetime_kind), 16);
-        assert_eq!(offset_of!(VaultRoundScanStatusResult, remaining_ms), 20);
-        assert_eq!(size_of::<VaultRoundScanStatusResult>(), 24);
+        assert_eq!(size_of::<VaultRoundScanStatusResult>(), 16);
 
         assert_eq!(align_of::<VaultRoundHiddenResult>(), align_of::<u32>());
         assert_eq!(offset_of!(VaultRoundHiddenResult, status), 0);
         assert_eq!(offset_of!(VaultRoundHiddenResult, hidden), 4);
-        assert_eq!(offset_of!(VaultRoundHiddenResult, lifetime_kind), 36);
-        assert_eq!(offset_of!(VaultRoundHiddenResult, remaining_ms), 40);
-        assert_eq!(size_of::<VaultRoundHiddenResult>(), 44);
+        assert_eq!(size_of::<VaultRoundHiddenResult>(), 36);
 
         assert_eq!(
             align_of::<VaultRoundHiddenAcknowledgeResult>(),
@@ -976,31 +901,21 @@ mod tests {
             72
         );
         assert_eq!(offset_of!(VaultRoundHiddenAcknowledgeResult, response), 104);
-        assert_eq!(
-            offset_of!(VaultRoundHiddenAcknowledgeResult, lifetime_kind),
-            168
-        );
-        assert_eq!(
-            offset_of!(VaultRoundHiddenAcknowledgeResult, remaining_ms),
-            172
-        );
-        assert_eq!(size_of::<VaultRoundHiddenAcknowledgeResult>(), 176);
+        assert_eq!(size_of::<VaultRoundHiddenAcknowledgeResult>(), 168);
 
         assert_eq!(align_of::<VaultRoundReviewResult>(), align_of::<usize>());
         assert_eq!(offset_of!(VaultRoundReviewResult, status), 0);
         assert_eq!(offset_of!(VaultRoundReviewResult, review), 4);
         assert_eq!(offset_of!(VaultRoundReviewResult, review_binding), 36);
-        assert_eq!(size_of::<VaultRoundReviewResult>(), 96);
+        assert_eq!(size_of::<VaultRoundReviewResult>(), 88);
         assert_eq!(offset_of!(VaultRoundReviewResult, review_json), 72);
-        assert_eq!(offset_of!(VaultRoundReviewResult, lifetime_kind), 88);
-        assert_eq!(offset_of!(VaultRoundReviewResult, remaining_ms), 92);
 
         assert_eq!(align_of::<VaultRoundLeaseResult>(), align_of::<u32>());
         assert_eq!(offset_of!(VaultRoundLeaseResult, status), 0);
         assert_eq!(offset_of!(VaultRoundLeaseResult, lease), 4);
-        assert_eq!(offset_of!(VaultRoundLeaseResult, lifetime_kind), 36);
-        assert_eq!(offset_of!(VaultRoundLeaseResult, remaining_ms), 40);
-        assert_eq!(size_of::<VaultRoundLeaseResult>(), 44);
+
+        assert_eq!(offset_of!(VaultRoundLeaseResult, action_remaining_ms), 36);
+        assert_eq!(size_of::<VaultRoundLeaseResult>(), 40);
         assert_eq!(align_of::<VaultRoundResponseHandle>(), 1);
         assert_eq!(offset_of!(VaultRoundResponseHandle, display), 0);
         assert_eq!(offset_of!(VaultRoundResponseHandle, acknowledgement), 32);
@@ -1008,24 +923,18 @@ mod tests {
         assert_eq!(align_of::<VaultRoundResponseResult>(), align_of::<u32>());
         assert_eq!(offset_of!(VaultRoundResponseResult, status), 0);
         assert_eq!(offset_of!(VaultRoundResponseResult, response), 4);
-        assert_eq!(offset_of!(VaultRoundResponseResult, lifetime_kind), 68);
-        assert_eq!(offset_of!(VaultRoundResponseResult, remaining_ms), 72);
-        assert_eq!(size_of::<VaultRoundResponseResult>(), 76);
+        assert_eq!(size_of::<VaultRoundResponseResult>(), 68);
         assert_eq!(align_of::<VaultRoundDisplayResult>(), align_of::<usize>());
         assert_eq!(offset_of!(VaultRoundDisplayResult, status), 0);
         assert_eq!(offset_of!(VaultRoundDisplayResult, metadata_json), 8);
-        assert_eq!(offset_of!(VaultRoundDisplayResult, lifetime_kind), 24);
-        assert_eq!(offset_of!(VaultRoundDisplayResult, remaining_ms), 28);
-        assert_eq!(size_of::<VaultRoundDisplayResult>(), 32);
+        assert_eq!(size_of::<VaultRoundDisplayResult>(), 24);
         assert_eq!(align_of::<VaultRoundFrameResult>(), align_of::<usize>());
         assert_eq!(offset_of!(VaultRoundFrameResult, status), 0);
         assert_eq!(offset_of!(VaultRoundFrameResult, modules), 8);
         assert_eq!(offset_of!(VaultRoundFrameResult, index), 24);
         assert_eq!(offset_of!(VaultRoundFrameResult, frame_count), 28);
         assert_eq!(offset_of!(VaultRoundFrameResult, side), 32);
-        assert_eq!(offset_of!(VaultRoundFrameResult, lifetime_kind), 36);
-        assert_eq!(offset_of!(VaultRoundFrameResult, remaining_ms), 40);
-        assert_eq!(size_of::<VaultRoundFrameResult>(), 48);
+        assert_eq!(size_of::<VaultRoundFrameResult>(), 40);
         assert_eq!(align_of::<VaultRoundDeliveryResult>(), align_of::<u32>());
         assert_eq!(offset_of!(VaultRoundDeliveryResult, status), 0);
         assert_eq!(offset_of!(VaultRoundDeliveryResult, delivery_state), 4);
@@ -1035,19 +944,16 @@ mod tests {
         assert_eq!(scan.scan.bytes, [0; 32]);
         assert_eq!(scan.unique_fragments, 0);
         assert_eq!(scan.expected_fragments, 0);
-        assert_eq!(scan.lifetime_kind, 0);
-        assert_eq!(scan.remaining_ms, 0);
+
         assert_eq!(scan.frame_state, 0);
         let status = VaultRoundScanStatusResult::error(VaultNativeStatus::InvalidHandle);
         assert_eq!(status.phase, 0);
         assert_eq!(status.unique_fragments, 0);
         assert_eq!(status.expected_fragments, 0);
-        assert_eq!(status.lifetime_kind, 0);
-        assert_eq!(status.remaining_ms, 0);
+
         let hidden = VaultRoundHiddenResult::error(VaultNativeStatus::InvalidHandle);
         assert_eq!(hidden.hidden.bytes, [0; 32]);
-        assert_eq!(hidden.lifetime_kind, 0);
-        assert_eq!(hidden.remaining_ms, 0);
+
         let begin = VaultRoundHiddenAcknowledgeResult::error(VaultNativeStatus::InvalidHandle);
         assert_eq!(begin.outcome, 0);
         assert_eq!(begin.review.bytes, [0; 32]);
@@ -1055,37 +961,32 @@ mod tests {
         assert_eq!(begin.terminal_cancel.bytes, [0; 32]);
         assert_eq!(begin.response.display.bytes, [0; 32]);
         assert_eq!(begin.response.acknowledgement.bytes, [0; 32]);
-        assert_eq!(begin.lifetime_kind, 0);
-        assert_eq!(begin.remaining_ms, 0);
+
         let review = VaultRoundReviewResult::error(VaultNativeStatus::InvalidHandle);
         assert_eq!(review.review.bytes, [0; 32]);
         assert_eq!(review.review_binding, [0; 32]);
         assert!(review.review_json.data.is_null());
         assert_eq!(review.review_json.len, 0);
-        assert_eq!(review.lifetime_kind, 0);
-        assert_eq!(review.remaining_ms, 0);
+
         let lease = VaultRoundLeaseResult::error(VaultNativeStatus::InvalidInput);
         assert_eq!(lease.lease.bytes, [0; 32]);
-        assert_eq!(lease.lifetime_kind, 0);
-        assert_eq!(lease.remaining_ms, 0);
+
+        assert_eq!(lease.action_remaining_ms, 0);
         let response = VaultRoundResponseResult::error(VaultNativeStatus::InvalidInput);
         assert_eq!(response.response.display.bytes, [0; 32]);
         assert_eq!(response.response.acknowledgement.bytes, [0; 32]);
-        assert_eq!(response.lifetime_kind, 0);
-        assert_eq!(response.remaining_ms, 0);
+
         let display = VaultRoundDisplayResult::error(VaultNativeStatus::InvalidInput);
         assert!(display.metadata_json.data.is_null());
         assert_eq!(display.metadata_json.len, 0);
-        assert_eq!(display.lifetime_kind, 0);
-        assert_eq!(display.remaining_ms, 0);
+
         let frame = VaultRoundFrameResult::error(VaultNativeStatus::InvalidInput);
         assert!(frame.modules.data.is_null());
         assert_eq!(frame.modules.len, 0);
         assert_eq!(frame.index, 0);
         assert_eq!(frame.frame_count, 0);
         assert_eq!(frame.side, 0);
-        assert_eq!(frame.lifetime_kind, 0);
-        assert_eq!(frame.remaining_ms, 0);
+
         let delivery = VaultRoundDeliveryResult::error(VaultNativeStatus::InvalidInput);
         assert_eq!(delivery.delivery_state, 0);
     }
@@ -1097,16 +998,16 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         for declaration in [
-            "typedef struct VaultRoundScanResult { uint32_t status; VaultNativeToken scan; uint32_t unique_fragments; uint32_t expected_fragments; uint32_t lifetime_kind; uint32_t remaining_ms; uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */ } VaultRoundScanResult;",
-            "typedef struct VaultRoundScanStatusResult { uint32_t status; uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */ uint32_t unique_fragments; uint32_t expected_fragments; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundScanStatusResult;",
-            "typedef struct VaultRoundHiddenResult { uint32_t status; VaultNativeToken hidden; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundHiddenResult;",
-            "typedef struct VaultRoundHiddenAcknowledgeResult { uint32_t status; uint32_t outcome; /* 1 reviewed, 2 replay, 3 reviewed replacement */ VaultNativeToken review; VaultNativeToken request_retire; VaultNativeToken terminal_cancel; VaultRoundResponseHandle response; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundHiddenAcknowledgeResult;",
-            "typedef struct VaultRoundReviewResult { uint32_t status; VaultNativeToken review; uint8_t review_binding[32]; VaultMobileBuffer review_json; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundReviewResult;",
-            "typedef struct VaultRoundLeaseResult { uint32_t status; VaultNativeToken lease; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundLeaseResult;",
+            "typedef struct VaultRoundScanResult { uint32_t status; VaultNativeToken scan; uint32_t unique_fragments; uint32_t expected_fragments; uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */ } VaultRoundScanResult;",
+            "typedef struct VaultRoundScanStatusResult { uint32_t status; uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */ uint32_t unique_fragments; uint32_t expected_fragments; } VaultRoundScanStatusResult;",
+            "typedef struct VaultRoundHiddenResult { uint32_t status; VaultNativeToken hidden; } VaultRoundHiddenResult;",
+            "typedef struct VaultRoundHiddenAcknowledgeResult { uint32_t status; uint32_t outcome; /* 1 reviewed, 2 replay, 3 reviewed replacement */ VaultNativeToken review; VaultNativeToken request_retire; VaultNativeToken terminal_cancel; VaultRoundResponseHandle response; } VaultRoundHiddenAcknowledgeResult;",
+            "typedef struct VaultRoundReviewResult { uint32_t status; VaultNativeToken review; uint8_t review_binding[32]; VaultMobileBuffer review_json; } VaultRoundReviewResult;",
+            "typedef struct VaultRoundLeaseResult { uint32_t status; VaultNativeToken lease; uint32_t action_remaining_ms; } VaultRoundLeaseResult;",
             "typedef struct VaultRoundResponseHandle { VaultNativeToken display; VaultNativeToken acknowledgement; } VaultRoundResponseHandle;",
-            "typedef struct VaultRoundResponseResult { uint32_t status; VaultRoundResponseHandle response; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundResponseResult;",
-            "typedef struct VaultRoundDisplayResult { uint32_t status; VaultMobileBuffer metadata_json; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundDisplayResult;",
-            "typedef struct VaultRoundFrameResult { uint32_t status; VaultMobileBuffer modules; /* mutable ASCII bytes, each 0x30 or 0x31 */ uint32_t index; uint32_t frame_count; uint32_t side; uint32_t lifetime_kind; uint32_t remaining_ms; } VaultRoundFrameResult;",
+            "typedef struct VaultRoundResponseResult { uint32_t status; VaultRoundResponseHandle response; } VaultRoundResponseResult;",
+            "typedef struct VaultRoundDisplayResult { uint32_t status; VaultMobileBuffer metadata_json; } VaultRoundDisplayResult;",
+            "typedef struct VaultRoundFrameResult { uint32_t status; VaultMobileBuffer modules; /* mutable ASCII bytes, each 0x30 or 0x31 */ uint32_t index; uint32_t frame_count; uint32_t side; } VaultRoundFrameResult;",
             "typedef struct VaultRoundDeliveryResult { uint32_t status; uint32_t delivery_state; /* 4 lost */ } VaultRoundDeliveryResult;",
             "VaultRoundScanResult vault_custody_round_scan_begin(void);",
             "VaultRoundScanResult vault_round_scan_frame(VaultNativeToken scan, const uint8_t *fragment, size_t len);",
@@ -1122,8 +1023,8 @@ mod tests {
             "VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle response);",
             "uint32_t vault_round_conceal_request(VaultNativeToken request_retire);",
             "uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);",
-            "VaultQrLifetimeLeaseResult vault_unified_scan_begin(void);",
-            "VaultQrLifetimeLeaseResult vault_unified_scan_adopt_address( VaultNativeToken neutral, const uint8_t *address, size_t len);",
+            "VaultNativeLeaseResult vault_unified_scan_begin(void);",
+            "VaultNativeLeaseResult vault_unified_scan_adopt_address( VaultNativeToken neutral, const uint8_t *address, size_t len);",
             "VaultRoundScanResult vault_unified_scan_adopt_round( VaultNativeToken neutral, const uint8_t *fragment, size_t len);",
         ] {
             assert!(
@@ -1274,7 +1175,7 @@ mod tests {
     }
 
     #[test]
-    fn unified_round_pretransfer_rejections_preserve_neutral_and_timed_expiry_retires_it() {
+    fn unified_round_pretransfer_rejections_preserve_neutral_and_cancellation_retires_it() {
         let _guard = crate::global_c_abi_test_guard();
         let valid = round_api::intake_tests::abi_unified_fragments(80);
         let neutral = crate::vault_unified_scan_begin();
@@ -1299,20 +1200,14 @@ mod tests {
             crate::vault_native_cancel_handle(neutral.lease),
             VaultNativeStatus::Ok
         );
-
-        qr_lifetime::finite_captures_for_test(true);
         let expired = crate::vault_unified_scan_begin();
-        {
-            let mut owner = OWNER.get().unwrap().lock().unwrap();
-            let SessionState::UnifiedScan(value) = &mut owner.state else {
-                panic!("neutral owner must be active")
-            };
-            value
-                .lifetime
-                .set_deadline_for_test(std::time::Instant::now());
-        }
+        assert_eq!(
+            crate::vault_native_cancel_handle(expired.lease.clone()),
+            VaultNativeStatus::Ok
+        );
+
         let result = adopt_first(expired.lease, &valid[0]);
-        assert_eq!(result.status, VaultNativeStatus::Expired);
+        assert_eq!(result.status, VaultNativeStatus::InvalidHandle);
         assert_eq!(result.scan.bytes, [0; 32]);
         assert!(matches!(
             OWNER.get().unwrap().lock().unwrap().state,
@@ -1389,13 +1284,10 @@ mod tests {
         assert_eq!(decoded.phase, 3);
         let hidden = vault_round_camera_stopped(scan);
         assert_eq!(hidden.status, VaultNativeStatus::Ok);
-        assert_eq!(hidden.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-        assert_eq!(hidden.remaining_ms, 0);
+
         let begun = vault_round_acknowledge_hidden(hidden.hidden);
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         assert_ne!(begun.request_retire.bytes, begun.terminal_cancel.bytes);
-        assert_eq!(begun.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-        assert_eq!(begun.remaining_ms, 0);
 
         let copied = vault_custody_round_review(begun.review);
         assert_eq!(copied.status, VaultNativeStatus::Ok);
@@ -1479,22 +1371,21 @@ mod tests {
             assert_eq!(result.scan.bytes, [0; 32]);
             assert_eq!(result.unique_fragments, 0);
             assert_eq!(result.expected_fragments, 0);
-            assert_eq!(result.remaining_ms, 0);
+
             assert_eq!(result.frame_state, 0);
         }
     }
 
     #[test]
-    fn c_round_status_expiry_retires_exact_intake_and_zeros_payload() {
+    fn c_round_status_after_cancellation_rejects_exact_intake_and_zeros_payload() {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, _) = round_api::intake_tests::abi_begin_and_fragments();
-        round_api::intake_tests::abi_expire_collecting(begun.scan.clone());
+        round_api::intake_tests::abi_cancel_collecting(begun.scan.clone());
         let expired = vault_round_scan_status(token_from_scan(begun.scan));
-        assert_eq!(expired.status, VaultNativeStatus::Expired);
+        assert_eq!(expired.status, VaultNativeStatus::InvalidHandle);
         assert_eq!(expired.phase, 0);
         assert_eq!(expired.unique_fragments, 0);
         assert_eq!(expired.expected_fragments, 0);
-        assert_eq!(expired.remaining_ms, 0);
     }
 
     #[test]
@@ -1522,7 +1413,6 @@ mod tests {
         assert_eq!(stale.phase, 0);
         assert_eq!(stale.unique_fragments, 0);
         assert_eq!(stale.expected_fragments, 0);
-        assert_eq!(stale.remaining_ms, 0);
     }
 
     #[test]
@@ -1531,14 +1421,12 @@ mod tests {
         let hidden = vault_round_camera_stopped(empty_token());
         assert_eq!(hidden.status, VaultNativeStatus::InvalidHandle);
         assert_eq!(hidden.hidden.bytes, [0; 32]);
-        assert_eq!(hidden.remaining_ms, 0);
 
         let begin = vault_round_acknowledge_hidden(empty_token());
         assert_eq!(begin.status, VaultNativeStatus::ViewingUnavailable);
         assert_eq!(begin.review.bytes, [0; 32]);
         assert_eq!(begin.request_retire.bytes, [0; 32]);
         assert_eq!(begin.terminal_cancel.bytes, [0; 32]);
-        assert_eq!(begin.remaining_ms, 0);
     }
 
     #[test]
@@ -1619,39 +1507,35 @@ mod tests {
         let null = unsafe { vault_round_approve(begun.review.clone(), std::ptr::null(), 32) };
         assert_eq!(null.status, VaultNativeStatus::InvalidInput);
         assert_eq!(null.lease.bytes, [0; 32]);
-        assert_eq!(null.remaining_ms, 0);
         let short = unsafe {
             vault_round_approve(begun.review.clone(), reviewed.review_binding.as_ptr(), 31)
         };
         assert_eq!(short.status, VaultNativeStatus::InvalidInput);
-        assert_eq!(short.remaining_ms, 0);
         let long = unsafe {
             vault_round_approve(begun.review.clone(), reviewed.review_binding.as_ptr(), 33)
         };
         assert_eq!(long.status, VaultNativeStatus::InvalidInput);
-        assert_eq!(long.remaining_ms, 0);
+
         let mut wrong_binding = reviewed.review_binding;
         wrong_binding[0] ^= 1;
         let wrong =
             unsafe { vault_round_approve(begun.review.clone(), wrong_binding.as_ptr(), 32) };
         assert_eq!(wrong.status, VaultNativeStatus::BindingMismatch);
         assert_eq!(wrong.lease.bytes, [0; 32]);
-        assert_eq!(wrong.remaining_ms, 0);
+
         let approved =
             unsafe { vault_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
         assert_eq!(approved.status, VaultNativeStatus::Ok);
         assert_ne!(approved.lease.bytes, [0; 32]);
-        assert_eq!(reviewed.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-        assert_eq!(reviewed.remaining_ms, 0);
-        assert_eq!(approved.lifetime_kind, qr_lifetime::QR_LIFETIME_TIMED);
-        assert!(approved.remaining_ms > 0);
+
+        assert!(approved.action_remaining_ms > 0);
 
         let invalid_record = unsafe {
             vault_custody_round_finish(approved.lease.clone(), record.as_ptr(), record.len() - 1)
         };
         assert_eq!(invalid_record.status, VaultNativeStatus::InvalidInput);
         assert_eq!(invalid_record.response.display.bytes, [0; 32]);
-        assert_eq!(invalid_record.remaining_ms, 0);
+
         let null_record = unsafe {
             vault_custody_round_finish(
                 approved.lease.clone(),
@@ -1660,20 +1544,19 @@ mod tests {
             )
         };
         assert_eq!(null_record.status, VaultNativeStatus::InvalidInput);
-        assert_eq!(null_record.remaining_ms, 0);
+
         let oversized = [0u8; vault_store::native_vault::PAYLOAD_BYTES + 1];
         let long_record = unsafe {
             vault_custody_round_finish(approved.lease.clone(), oversized.as_ptr(), oversized.len())
         };
         assert_eq!(long_record.status, VaultNativeStatus::InvalidInput);
-        assert_eq!(long_record.remaining_ms, 0);
+
         let finished =
             unsafe { vault_custody_round_finish(approved.lease, record.as_ptr(), record.len()) };
         assert_eq!(finished.status, VaultNativeStatus::Ok);
         assert_ne!(finished.response.display.bytes, [0; 32]);
         assert_ne!(finished.response.acknowledgement.bytes, [0; 32]);
-        assert_eq!(finished.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-        assert_eq!(finished.remaining_ms, 0);
+
         assert_ne!(
             finished.response.display.bytes,
             finished.response.acknowledgement.bytes
@@ -1687,7 +1570,7 @@ mod tests {
         assert_eq!(swapped_display.status, VaultNativeStatus::InvalidHandle);
         assert!(swapped_display.metadata_json.data.is_null());
         assert_eq!(swapped_display.metadata_json.len, 0);
-        assert_eq!(swapped_display.remaining_ms, 0);
+
         let swapped_lost = vault_round_mark_delivery_lost(swapped);
         assert_eq!(swapped_lost.status, VaultNativeStatus::InvalidHandle);
         assert_eq!(swapped_lost.delivery_state, 0);
@@ -1696,13 +1579,11 @@ mod tests {
         let failed_copy = vault_round_redisplay(finished.response.clone());
         assert_eq!(failed_copy.status, VaultNativeStatus::ResourceLimit);
         assert!(failed_copy.metadata_json.data.is_null());
-        assert_eq!(failed_copy.remaining_ms, 0);
         let displayed = vault_round_redisplay(finished.response.clone());
         assert_eq!(displayed.status, VaultNativeStatus::Ok);
         assert!(!displayed.metadata_json.data.is_null());
         assert!(displayed.metadata_json.len > 0);
-        assert_eq!(displayed.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-        assert_eq!(displayed.remaining_ms, 0);
+
         // SAFETY: this result owns a readable allocation until it is freed below.
         let metadata: serde_json::Value = serde_json::from_slice(unsafe {
             std::slice::from_raw_parts(displayed.metadata_json.data, displayed.metadata_json.len)
@@ -1777,8 +1658,6 @@ mod tests {
         assert_eq!(invalid.index, 0);
         assert_eq!(invalid.frame_count, 0);
         assert_eq!(invalid.side, 0);
-        assert_eq!(invalid.lifetime_kind, 0);
-        assert_eq!(invalid.remaining_ms, 0);
 
         FAIL_RESPONSE_COPY.with(|fault| fault.set(true));
         let failed_frame = vault_round_response_frame(finished.response.clone(), 0);
@@ -2039,8 +1918,7 @@ mod tests {
         );
         assert_eq!(promoted.response.display.bytes, [0; 32]);
         assert_eq!(promoted.response.acknowledgement.bytes, [0; 32]);
-        assert_eq!(promoted.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-        assert_eq!(promoted.remaining_ms, 0);
+
         assert_ne!(
             vault_round_redisplay(old_response.into()).status,
             VaultNativeStatus::Ok
@@ -2085,8 +1963,6 @@ mod tests {
         let (display, acknowledgement) = response.parts();
         assert_eq!(replayed.response.display, display);
         assert_eq!(replayed.response.acknowledgement, acknowledgement);
-        assert_eq!(replayed.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
-        assert_eq!(replayed.remaining_ms, 0);
         assert_eq!(
             vault_round_terminal_cancel(terminal.into_token()),
             VaultNativeStatus::Ok
@@ -2104,6 +1980,5 @@ mod tests {
         assert_eq!(result.terminal_cancel.bytes, [0; 32]);
         assert_eq!(result.response.display.bytes, [0; 32]);
         assert_eq!(result.response.acknowledgement.bytes, [0; 32]);
-        assert_eq!(result.remaining_ms, 0);
     }
 }

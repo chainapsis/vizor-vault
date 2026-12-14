@@ -85,7 +85,7 @@ void main() {
         'id': id,
         'handle': handle,
         'phase': 'scanning',
-        'lifetime': {'kind': 'untimed'},
+
         'stagedFinalCandidate': false,
         'signingRound': false,
       }, id),
@@ -117,7 +117,6 @@ void main() {
             'shieldedSighash': review['shielded_sighash'],
           },
           'review': review,
-          'lifetime': {'kind': 'untimed'},
         },
       }),
       throwsA(

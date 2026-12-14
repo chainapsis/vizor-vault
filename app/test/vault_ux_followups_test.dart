@@ -313,9 +313,9 @@ void main() {
       // Exercise an Immediate response through the production decoder/controller.
       await app.requests.start();
       final id = shared.starts.single;
-      shared.emitScanReady(id, remainingMs: 120000);
+      shared.emitScanReady(id);
       await tester.pump();
-      await shared.emitReview(id, remainingMs: 120000);
+      await shared.emitReview(id);
       await tester.pump();
       expect(app.requests.phase, RequestPhase.reviewing);
       await tester.runAsync(app.requests.approve);
@@ -566,7 +566,7 @@ void main() {
     );
     await app.requests.start();
     final id = shared.starts.single;
-    shared.emitScanReady(id, remainingMs: 120000);
+    shared.emitScanReady(id);
     await tester.pump();
     expect(app.requests.phase, RequestPhase.reviewing);
 

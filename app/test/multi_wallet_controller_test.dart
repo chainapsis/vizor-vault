@@ -15,7 +15,6 @@ import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/address_check/native/address_check_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig, settle;
@@ -932,10 +931,7 @@ void main() {
     rig.vault.onEntry = () async => const VaultEntryCancelled();
     await rig.app.lockWallet();
     expect(rig.vault.walletLocks, 1);
-    final retired = AccountDisplay.fromNative(
-      fixture(),
-      lifetime: const UntimedQrLifetime(),
-    );
+    final retired = AccountDisplay.fromNative(fixture());
     result.complete(retired);
     await revealing;
     expect(retired.isClosed, isTrue);

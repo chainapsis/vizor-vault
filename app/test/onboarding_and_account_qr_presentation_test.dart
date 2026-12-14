@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
@@ -91,7 +90,6 @@ void main() {
               expect(kSignerNetwork, 'mainnet');
               final display = AccountDisplay.fromNative(
                 currentAccountDisplayFixture(),
-                lifetime: const UntimedQrLifetime(),
               );
               rig.account.onReveal = () async => display;
               rig.app.acknowledgeAccount(true);

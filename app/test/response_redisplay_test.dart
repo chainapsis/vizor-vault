@@ -60,78 +60,14 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
-  for (final autoClose in [true, false]) {
-    test(
-      'in-flow concealment keeps the ${autoClose ? "timed" : "untimed"} round',
-      () async {
-        final service = RecordingSharedSpendService(
-          canonicalRound: true,
-          autoClose: autoClose,
-        )..installChannel();
-        var now = Duration.zero;
-        final controller = SharedRequestController(
-          service,
-          waitForHiddenFrame: () async {},
-          camera: RequestCamera(),
-          now: () => now,
-        );
-        addTearDown(() async {
-          await controller.close(terminal: true);
-          controller.dispose();
-          await service.dispose();
-        });
-        await _sign(controller, service);
-        final id = controller.operationId!;
-        final response = controller.response!;
-        final source = controller.responseSource!;
-        final reads = controller.protectedReadSerial;
-        final hiding = controller.hideResponse(completedNormally: true);
-        await controller.redisplayResponse();
-        await hiding;
-        expect(controller.phase, RequestPhase.idle);
-        expect(controller.hasOwner, isTrue);
-        expect(controller.canStart, isTrue);
-        expect(controller.hasUnconfirmedResponse, isFalse);
-        expect(controller.canRedisplayResponse, isFalse);
-        expect(controller.response, isNull);
-        expect(controller.responseSource, isNull);
-        expect(source.isClosed, isTrue);
-        expect(service.concealedResponses, [
-          (id: id, displayId: response.displayId),
-        ]);
-        now = const Duration(seconds: 30);
-        await controller.redisplayResponse();
-        expect(service.redisplays, isEmpty);
-        expect(service.starts, [id]);
-        expect(service.approvals, [id]);
-        expect(controller.protectedReadSerial, reads);
-        expect(service.terminated, isEmpty);
-
-        await controller.start();
-        expect(controller.phase, RequestPhase.scanning);
-        expect(controller.operationId, id);
-        await controller.close();
-        expect(controller.hasOwner, isTrue);
-        expect(controller.hasUnconfirmedResponse, isFalse);
-        expect(controller.canRedisplayResponse, isFalse);
-        await controller.redisplayResponse();
-        expect(service.redisplays, isEmpty);
-        expect(service.starts, [id, id]);
-        expect(service.approvals, [id]);
-        expect(service.terminated, isEmpty);
-      },
-    );
-  }
-
-  test('pre-Done redisplay keeps the owner and deadline', () async {
+  test('in-flow concealment keeps the round', () async {
     final service = RecordingSharedSpendService(canonicalRound: true)
       ..installChannel();
-    var now = Duration.zero;
+
     final controller = SharedRequestController(
       service,
       waitForHiddenFrame: () async {},
       camera: RequestCamera(),
-      now: () => now,
     );
     addTearDown(() async {
       await controller.close(terminal: true);
@@ -139,32 +75,90 @@ void main() {
       await service.dispose();
     });
     await _sign(controller, service);
-    final frozen = controller.review;
-    final id = controller.operationId;
+    final id = controller.operationId!;
+    final response = controller.response!;
+    final source = controller.responseSource!;
     final reads = controller.protectedReadSerial;
-    await controller.hideResponse();
-    expect(controller.hasUnconfirmedResponse, isTrue);
-    expect(controller.canRedisplayResponse, isTrue);
-    now = const Duration(seconds: 30);
+    final hiding = controller.hideResponse(completedNormally: true);
     await controller.redisplayResponse();
-    expect(controller.operationId, id);
-    expect(controller.review, same(frozen));
-    expect(controller.remainingMs, 90000);
+    await hiding;
+    expect(controller.phase, RequestPhase.idle);
+    expect(controller.hasOwner, isTrue);
+    expect(controller.canStart, isTrue);
+    expect(controller.hasUnconfirmedResponse, isFalse);
+    expect(controller.canRedisplayResponse, isFalse);
+    expect(controller.response, isNull);
+    expect(controller.responseSource, isNull);
+    expect(source.isClosed, isTrue);
+    expect(service.concealedResponses, [
+      (id: id, displayId: response.displayId),
+    ]);
+
+    await controller.redisplayResponse();
+    expect(service.redisplays, isEmpty);
     expect(service.starts, [id]);
     expect(service.approvals, [id]);
-    expect(service.redisplays, [id]);
     expect(controller.protectedReadSerial, reads);
-    await controller.hideResponse();
-    expect(
-      controller.unconfirmedResponseMessageForCurrent,
-      SharedRequestController.unconfirmedResponseMessage,
-    );
-    now = const Duration(seconds: 121);
+    expect(service.terminated, isEmpty);
+
+    await controller.start();
+    expect(controller.phase, RequestPhase.scanning);
+    expect(controller.operationId, id);
+    await controller.close();
+    expect(controller.hasOwner, isTrue);
+    expect(controller.hasUnconfirmedResponse, isFalse);
     expect(controller.canRedisplayResponse, isFalse);
     await controller.redisplayResponse();
-    expect(service.redisplays, [id]);
-    expect(service.redisplayModes, [true]);
+    expect(service.redisplays, isEmpty);
+    expect(service.starts, [id, id]);
+    expect(service.approvals, [id]);
+    expect(service.terminated, isEmpty);
   });
+
+  test(
+    'pre-Done redisplay keeps the exact owner across former deadlines',
+    () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: RequestCamera(),
+      );
+      addTearDown(() async {
+        await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await _sign(controller, service);
+      final frozen = controller.review;
+      final id = controller.operationId;
+      final reads = controller.protectedReadSerial;
+      await controller.hideResponse();
+      expect(controller.hasUnconfirmedResponse, isTrue);
+      expect(controller.canRedisplayResponse, isTrue);
+
+      await controller.redisplayResponse();
+      expect(controller.operationId, id);
+      expect(controller.review, same(frozen));
+
+      expect(service.starts, [id]);
+      expect(service.approvals, [id]);
+      expect(service.redisplays, [id]);
+      expect(controller.protectedReadSerial, reads);
+      await controller.hideResponse();
+      expect(
+        controller.unconfirmedResponseMessageForCurrent,
+        SharedRequestController.unconfirmedResponseMessage,
+      );
+
+      expect(controller.canRedisplayResponse, isTrue);
+      await controller.redisplayResponse();
+      expect(service.redisplays, [id, id]);
+      expect(service.redisplayModes, [true, true]);
+    },
+  );
 
   test(
     'round response keeps round mode through conceal and redisplay',
@@ -195,44 +189,46 @@ void main() {
     },
   );
 
-  test('remaining-round exit fence expires with its exact authority', () async {
-    late RecordingSharedSpendService service;
-    service = RecordingSharedSpendService(
-      canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...service.defaultRoundReview(id),
-        'roundCount': 2,
-        'final_round': false,
-      },
-    )..installChannel();
-    var now = Duration.zero;
-    final controller = SharedRequestController(
-      service,
-      waitForHiddenFrame: () async {},
-      camera: RequestCamera(),
-      now: () => now,
-    );
-    addTearDown(() async {
-      if (controller.hasOwner) await controller.close(terminal: true);
-      controller.dispose();
-      await service.dispose();
-    });
+  test(
+    'remaining-round exit fence remains current until exact owner retirement',
+    () async {
+      late RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => {
+          ...service.defaultRoundReview(id),
+          'roundCount': 2,
+          'final_round': false,
+        },
+      )..installChannel();
 
-    await _sign(controller, service);
-    final fence = controller.remainingRoundExitFence;
-    expect(fence, isNotNull);
-    expect(controller.acceptsRemainingRoundExitFence(fence!), isTrue);
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: RequestCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
 
-    now = const Duration(seconds: 120);
-    expect(controller.remainingRoundExitFence, isNull);
-    expect(controller.acceptsRemainingRoundExitFence(fence), isFalse);
-  });
+      await _sign(controller, service);
+      final fence = controller.remainingRoundExitFence;
+      expect(fence, isNotNull);
+      expect(controller.acceptsRemainingRoundExitFence(fence!), isTrue);
+
+      expect(controller.acceptsRemainingRoundExitFence(fence), isTrue);
+      await controller.close(terminal: true);
+      expect(controller.remainingRoundExitFence, isNull);
+      expect(controller.acceptsRemainingRoundExitFence(fence), isFalse);
+    },
+  );
 
   test('remaining-round exit fence follows successor scan review and authorization', () async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
       canonicalRound: true,
-      autoClose: false,
       roundReviewBuilder: (id) => {
         ...service.defaultRoundReview(id),
         'roundCount': 2,
@@ -434,16 +430,15 @@ void main() {
     },
   );
   testWidgets(
-    'retained successor cancellation keeps the original expiry notification',
+    'retained successor cancellation does not invent an expiry notification',
     (tester) async {
       final service = RecordingSharedSpendService(canonicalRound: true)
         ..installChannel();
-      var now = Duration.zero;
+
       final controller = SharedRequestController(
         service,
         waitForHiddenFrame: () async {},
         camera: RequestCamera(),
-        now: () => now,
       );
       addTearDown(() async {
         controller.dispose();
@@ -460,10 +455,10 @@ void main() {
       expect(controller.canRedisplayResponse, isFalse);
       var notifications = 0;
       controller.addListener(() => notifications++);
-      now = const Duration(seconds: 121);
+
       await tester.pump(const Duration(seconds: 121));
       expect(controller.canRedisplayResponse, isFalse);
-      expect(notifications, greaterThan(0));
+      expect(notifications, 0);
       await controller.close(terminal: true);
     },
   );
@@ -473,7 +468,6 @@ void main() {
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
         canonicalRound: true,
-        autoClose: false,
         roundReviewBuilder: (id) => {
           ...service.defaultRoundReview(id),
           'roundCount': 2,
@@ -605,7 +599,6 @@ void main() {
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
           canonicalRound: true,
-          autoClose: false,
           roundReviewBuilder: (id) => {
             ...service.defaultRoundReview(id),
             'roundCount': 2,
@@ -877,7 +870,6 @@ void main() {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
       canonicalRound: true,
-      autoClose: false,
       roundReviewBuilder: (id) => {
         ...service.defaultRoundReview(id),
         'roundCount': 2,

@@ -72,23 +72,20 @@ def progress(handle, unique, expected):
     return {
         "ok": True, "handle": handle, "status": "incomplete",
         "uniqueFragments": unique, "expectedFragments": expected,
-        "lifetime": {"kind": "untimed"},
+
     }
 
 
 def owner(case, handle, identifier, expected, review):
-    first = {"uniqueFragments": 1, "expectedFragments": expected,
-             "lifetime": {"kind": "untimed"}}
-    last = {"uniqueFragments": expected - 1, "expectedFragments": expected,
-            "lifetime": {"kind": "untimed"}}
+    first = {"uniqueFragments": 1, "expectedFragments": expected}
+    last = {"uniqueFragments": expected - 1, "expectedFragments": expected}
     return {
         "case": case, "handle": handle, "id": identifier, "eventCount": expected + 2,
         "phaseCounts": {"scanProgress": expected - 1, "scanReady": 1, "review": 1, "closedReply": 1},
         "firstProgress": first, "lastProgress": last,
-        "scanReady": {"handle": handle, "lifetime": {"kind": "untimed"}},
+        "scanReady": {"handle": handle},
         "review": {"matchedOracle": True, "operationId": review["operationId"],
-                   "reviewBinding": review["reviewBinding"], "memberCount": len(review["members"]),
-                   "lifetime": {"kind": "untimed"}},
+                   "reviewBinding": review["reviewBinding"], "memberCount": len(review["members"])},
         "error": None, "terminalReply": {"version": 1, "id": identifier, "status": "closed"}, "terminal": True,
     }
 
@@ -112,13 +109,11 @@ def evidence(manifest, review):
         handle, identifier = selected[index], identifiers[index]
         reads = baseline["protectedReads"]
         auth = baseline["authenticationEvents"]
-        lifetime = {"kind": "untimed"}
         candidate = {"version": 1, "id": identifier, "handle": neutral[index],
-                     "generation": index + 1, "phase": "candidate", "result": {"lifetime": lifetime}}
+                     "generation": index + 1, "phase": "candidate", "result": {}}
         raw = {"status": 4 if accepted else 13, "frameState": 1 if accepted else 0,
                "scanPresent": accepted, "uniqueFragments": 1 if accepted else 0,
-               "expectedFragments": count if accepted else 0, "lifetimeKind": 2 if accepted else 0,
-               "remainingMs": 0,
+               "expectedFragments": count if accepted else 0,
                "protectedReads": reads, "authenticationEvents": auth}
         intake = {"case": case, "neutralHandle": neutral[index],
                   "neutralResponses": [{"ok": True, "handle": neutral[index], "status": "unifiedCandidate"}],
@@ -152,7 +147,7 @@ def evidence(manifest, review):
             intake["adoptionReply"] = {"version": 1, "id": identifier, "handle": neutral[index],
                 "generation": index + 1, "selection": "request", "requestState": "scanning",
                 "session": {"version": 1, "id": identifier, "handle": handle, "phase": "scanning",
-                            "lifetime": lifetime, "stagedFinalCandidate": False},
+                            "stagedFinalCandidate": False, "signingRound": True},
                 "progress": {"uniqueFragments": 1, "expectedFragments": count}}
             record.update({"hiddenAdoptionObserved": True, "selection": "request",
                 "terminalCapture": False, "selectedHandle": handle, "selectedAckObserved": True,
@@ -551,9 +546,9 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("uniqueFragments", True))
         self.assert_mutation_rejected(lambda value: value["owners"][2].__setitem__("id", value["owners"][0]["id"]))
 
-    def test_expiry_reordering_and_zero_action_mutations_are_rejected(self):
+    def test_obsolete_metadata_reordering_and_zero_action_mutations_are_rejected(self):
         self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("remainingMs", 1))
-        self.assert_mutation_rejected(lambda value: value["owners"][2]["scanReady"]["lifetime"].__setitem__("remainingMs", 0))
+        self.assert_mutation_rejected(lambda value: value["owners"][2]["scanReady"].__setitem__("lifetime", {"remainingMs": 0}))
         self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][0]["logicalLifecycleOrder"].reverse())
         self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][1].__setitem__("selectedTailCount", 1))
         self.assert_mutation_rejected(lambda value: value["homeExits"][1].__setitem__("additionalProtectedReads", 1))
@@ -685,7 +680,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertLess(replied, failed)
         self.assertIn("#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)", block[succeeded:observed])
 
-    def test_each_channel_lifetime_is_strictly_default_off_untimed(self):
+    def test_each_channel_rejects_obsolete_display_policy_fields(self):
         paths = [
             lambda v: (v["intakes"][0]["candidateEvent"]["result"], "lifetime"),
             lambda v: (v["intakes"][0]["adoptionReply"]["session"], "lifetime"),
@@ -703,7 +698,6 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             for lifetime in invalid:
                 with self.subTest(position=position, lifetime=lifetime):
                     self.assert_mutation_rejected(lambda value: locate(value)[0].__setitem__(locate(value)[1], copy.deepcopy(lifetime)))
-        self.assert_mutation_rejected(lambda value: value["owners"][0]["review"].pop("lifetime"))
         self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("lifetimeKind", 1))
         self.assert_mutation_rejected(lambda value: value["intakes"][2]["nativeAdoption"].__setitem__("remainingMs", 1))
         self.assert_mutation_rejected(lambda value: value["intakes"][1]["nativeAdoption"].__setitem__("lifetimeKind", 2))

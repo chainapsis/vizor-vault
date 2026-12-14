@@ -1168,7 +1168,7 @@ class E2EMainActivity : MainActivity() {
         }
         val mailbox = record.selectedMailbox
         val mailboxStatus = if (binding == null) org.json.JSONObject.NULL else
-            mailbox?.read(binding, android.os.SystemClock.elapsedRealtime())?.get("status")
+            mailbox?.read(binding)?.get("status")
                 ?: org.json.JSONObject.NULL
         fun mailboxField(name: String): Any? = mailbox?.let { current -> synchronized(current) {
             current.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(current)
@@ -1291,22 +1291,18 @@ class E2EMainActivity : MainActivity() {
         try {
             val packet = NativeBridge.vaultRoundReview(handle)
             try {
-                check(packet.size in 77..(ResponseLimits.maximumReviewBytes + 76))
+                check(packet.size in 69..(ResponseLimits.maximumReviewBytes + 68))
                 val header = ByteBuffer.wrap(packet)
                 check(header.int == 0)
                 check(ByteArray(32).also(header::get).contentEquals(handle))
                 check(ByteArray(32).also(header::get).contentEquals(binding))
-                val now = android.os.SystemClock.elapsedRealtime()
-                val lifetime = field(review, "lifetime") as AndroidQrLifetime
-                check(lifetime.failure(now) == null)
-                check(lifetime.tightened(header.int, header.int, now) != null)
                 fun decoded(value: Any?): Any? = when (value) {
                     org.json.JSONObject.NULL -> null
                     is org.json.JSONObject -> value.keys().asSequence().associateWith { decoded(value.get(it)) }
                     is org.json.JSONArray -> List(value.length()) { decoded(value.get(it)) }
                     else -> value
                 }
-                val objectValue = org.json.JSONObject(packet.copyOfRange(76, packet.size).toString(Charsets.UTF_8))
+                val objectValue = org.json.JSONObject(packet.copyOfRange(68, packet.size).toString(Charsets.UTF_8))
                 @Suppress("UNCHECKED_CAST")
                 return decoded(objectValue) as Map<String, Any?>
             } finally { packet.fill(0) }

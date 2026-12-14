@@ -1,7 +1,6 @@
 import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'dart:async';
 
@@ -58,10 +57,7 @@ void main() {
         addTearDown(tester.view.resetViewPadding);
         final signer = VaultController(CustodyObservationNative());
         final account = RecordingAccountService();
-        account.onReveal = () async => AccountDisplay.fromNative(
-          fixture(),
-          lifetime: const UntimedQrLifetime(),
-        );
+        account.onReveal = () async => AccountDisplay.fromNative(fixture());
         final presentation = _Presentation();
         if (scene == 'account-preparing') {
           presentation.pending = Completer<void>();

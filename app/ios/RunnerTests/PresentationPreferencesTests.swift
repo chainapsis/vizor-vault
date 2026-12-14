@@ -1028,13 +1028,9 @@ extension PresentationPreferencesTests {
   func testQrOwnersStayAwakeWithoutAnActivityClockAndRestoreOnDismissal() {
     for owner in ["scan:request", "qr:response", "qr:account"] {
       var disabled = false
-      var now: TimeInterval = 0
-      let lifetime = IOSQrLifetime.untimed
       let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
       XCTAssertTrue(idle.begin(owner: owner)); XCTAssertTrue(disabled)
-      for elapsed: TimeInterval in [121, 3600] {
-        now = elapsed
-        XCTAssertNil(lifetime.failure(now: now))
+      for _ in 0..<2 {
         XCTAssertTrue(disabled, "Visible QR ownership has no touch or idle deadline")
       }
       XCTAssertTrue(idle.end(owner: owner)); XCTAssertFalse(disabled)

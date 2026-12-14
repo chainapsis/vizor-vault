@@ -181,6 +181,7 @@ fn assert_forms(
 fn open_hidden(record: &[u8], text: &str) {
     let begun = crate::vault_passphrase_context_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
+    // Each by-value ABI call owns a zeroizing copy; retain the caller token until commit.
     // SAFETY: Immutable public fixture buffers live through each call.
     unsafe {
         assert_eq!(
@@ -326,6 +327,7 @@ fn derived_personas_are_stable_for_base_empty_and_hidden_across_both_networks() 
             assert_eq!(switch.status, VaultNativeStatus::Ok);
             if switch.requires_read != 0 {
                 let record = material();
+                // Keep the caller token for commit; the ABI owns and clears this copy.
                 // SAFETY: The fixed public record remains live for the call.
                 assert_eq!(
                     unsafe {
