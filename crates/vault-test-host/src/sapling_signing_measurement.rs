@@ -17,6 +17,7 @@ use pczt::{
 };
 use rand::{SeedableRng, rngs::StdRng};
 use sapling::{Node, Note, Rseed, value::NoteValue};
+use secrecy::zeroize::Zeroizing;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
@@ -45,8 +46,7 @@ use crate::fixture::{
     SYNTHETIC_VAULT_SEED, effect_hash, signer_view_bytes, synthetic_nu6_3_target_height,
 };
 
-#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
-mod retained_response_facts;
+use crate::retained_response_facts;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Destination {
@@ -155,30 +155,25 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     let root = output.join(case);
     std::fs::create_dir(&root)?;
     std::fs::create_dir(root.join("rounds"))?;
-    let entries = vec![
-        (
-            "account-export.cbor",
-            vault_protocol::Message::AccountExport(export).encode()?,
-        ),
-        ("case.json", serde_json::to_vec_pretty(&case_json)?),
-        ("rounds/000-request.cbor", bytes),
-        ("rounds/000-response.cbor", response.to_vec()),
-        (
-            "rounds/000-review.json",
-            serde_json::to_vec_pretty(&review_json)?,
-        ),
-        (
-            "rounds/000-projection.json",
-            serde_json::to_vec_pretty(&projection)?,
-        ),
-        (
-            "rounds/000-request-frames.json",
-            serde_json::to_vec_pretty(&frames_json)?,
-        ),
+    let account_bytes = vault_protocol::Message::AccountExport(export).encode()?;
+    let case_bytes = serde_json::to_vec_pretty(&case_json)?;
+    let review_bytes = serde_json::to_vec_pretty(&review_json)?;
+    let projection_bytes = serde_json::to_vec_pretty(&projection)?;
+    let frames_bytes = serde_json::to_vec_pretty(&frames_json)?;
+    // Borrow the zeroizing response directly through publication; do not make
+    // an ordinary Vec copy containing the scoped public proof keys.
+    let entries = [
+        ("account-export.cbor", account_bytes.as_slice()),
+        ("case.json", case_bytes.as_slice()),
+        ("rounds/000-request.cbor", bytes.as_slice()),
+        ("rounds/000-response.cbor", response.as_slice()),
+        ("rounds/000-review.json", review_bytes.as_slice()),
+        ("rounds/000-projection.json", projection_bytes.as_slice()),
+        ("rounds/000-request-frames.json", frames_bytes.as_slice()),
     ];
     entries.into_iter().map(|(name,data)| {
-        std::fs::write(root.join(name),&data)?;
-        Ok(json!({"path":format!("{case}/{name}"),"bytes":data.len(),"sha256":hex::encode(Sha256::digest(&data))}))
+        std::fs::write(root.join(name),data)?;
+        Ok(json!({"path":format!("{case}/{name}"),"bytes":data.len(),"sha256":hex::encode(Sha256::digest(data))}))
     }).collect()
 }
 
@@ -795,7 +790,7 @@ fn public_case_response(
     request: &SigningRoundRequest,
     binding: vault_core::signing_round_verification::SigningRoundReviewBinding,
 ) -> Result<vault_protocol::signing_round::SigningRoundResponse> {
-    let bytes = load_public_fixture(destination, "public-response.cbor")?;
+    let bytes = Zeroizing::new(load_public_fixture(destination, "public-response.cbor")?);
     let facts = retained_response_facts::structural_response(&bytes, request);
     let keys = facts
         .sapling_proof_keys()
