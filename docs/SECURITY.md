@@ -610,9 +610,10 @@ receive address and the account QR with Quantum storage keys require a fresh
 credential for the exact selected vault. Signing, account disclosure, the
 Quantum-Safe address and the account QR with keys follow the per-vault
 authorization policy below; recovery-phrase viewing still requires any enrolled
-biometric check. Bind one intent—ordinary (read purpose 1), shared/independent
-(2), round/vote completion (3), phrase viewing (4), Quantum-Safe address (5),
-account QR with Quantum storage keys (6) or account disclosure—to the existing
+biometric check. Bind one intent—signing round completion (read purpose 3 for
+ordinary, shared, ordered, voting and PQ finishes), phrase viewing (4),
+Quantum-Safe address (5), account QR with Quantum storage keys (6) or account
+disclosure—to the existing
 immutable operation token, vault ID, slot generation, document generation,
 network, activation and viewing generation. Another vault's valid credential
 is a charged mismatch and never changes selection.
@@ -1422,9 +1423,11 @@ key. Each signing uses its own fresh selected-vault authorization and protected
 read. Ordinary account disclosure uses only the hidden viewing identity.
 The two Quantum-Safe reveals use the active hidden passphrase with the
 authorized read for that purpose. Persist no verifier,
-registry, passphrase, derived key or last-selected marker. Actual background or
-Lock begins retirement of the hidden session. Cancellation and close retain the
-exact native token until all pending workers and claims drain; an expired open
+registry, passphrase, derived key or last-selected marker. Actual background
+begins retirement of the hidden session immediately; the base session and its
+selected slot key follow the configured auto-lock grace. Lock begins retirement
+of both sessions. Cancellation and close retain the exact native token until
+all pending workers and claims drain; an expired open
 status alone is not cleanup proof.
 
 A full wallet Lock may absorb a hidden close. Rust retains one zeroizing
