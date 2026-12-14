@@ -345,8 +345,6 @@ fn derived_personas_are_stable_for_base_empty_and_hidden_across_both_networks() 
                 VaultNativeStatus::Ok
             );
         }
-        if network == NetworkId::Testnet {
-        }
         let (_, account) = plain_account();
         let name = account.display_name.as_deref().unwrap().to_owned();
         if let Some(before) = reference.get("base-empty") {
