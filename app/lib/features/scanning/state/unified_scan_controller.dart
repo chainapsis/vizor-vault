@@ -163,7 +163,6 @@ final class UnifiedScanController extends ChangeNotifier {
     'unsupported_request',
     'unsupported_version',
     'one_time_address_verification_disabled',
-    'pq_transparent_signing_disabled',
     'round_continuation_unavailable',
     'storage',
     'native',
@@ -978,8 +977,6 @@ final class UnifiedScanController extends ChangeNotifier {
     'resource_limit' => SharedRequestController.resourceLimitMessage,
     'one_time_address_verification_disabled' =>
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
-    'pq_transparent_signing_disabled' =>
-      SharedRequestController.pqTransparentSigningDisabledMessage,
     'round_continuation_unavailable' => const ControllerMessage(
       ControllerMessageCode.roundContinuationUnavailable,
     ),

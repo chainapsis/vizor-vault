@@ -765,7 +765,7 @@ internal class AndroidMultiWalletStore(
         deferWords: Boolean = false,
         body: (ByteArray, ByteArray?) -> ByteArray,
     ): VaultWordRead {
-        if ((!verificationOnly && purpose !in 1.toByte()..6.toByte()) ||
+        if ((!verificationOnly && purpose !in setOf(1.toByte(), 2.toByte(), 3.toByte(), 4.toByte(), 6.toByte())) ||
             (verificationOnly && purpose !in setOf(8.toByte(), 9.toByte())) || operation.size != 32 ||
             operation.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val use = acquireUse()
@@ -1156,12 +1156,6 @@ internal class AndroidMultiWalletStore(
         }
     }
 
-    // Purpose 5: the record goes to Rust in a cleared direct buffer, as for signing.
-    override fun preparePqReceiveAddress(operation: ByteArray): VaultSelectedAuthorization =
-        selectedAuthorizedRead(AndroidPqReveal.ADDRESS.purpose, operation) { payload, _ ->
-            direct(payload) { AccountReveal.consumePqReceiveAddress(native.pqReceiveAddress(it)) }
-        }
-
     // Purpose 6: the same, for the account QR with Quantum storage keys.
     override fun preparePqAccountQr(operation: ByteArray): VaultSelectedAuthorization =
         selectedAuthorizedRead(AndroidPqReveal.ACCOUNT_QR.purpose, operation) { payload, _ ->
@@ -1545,7 +1539,6 @@ internal class AndroidMultiWalletStore(
                 2, 6, 15 -> VaultFailureCode.CANCELLED
                 4 -> VaultFailureCode.BUSY
                 21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-                32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
                 33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED
                 22 -> VaultFailureCode.UNSUPPORTED_REQUEST
                 23 -> VaultFailureCode.UNSUPPORTED_VERSION

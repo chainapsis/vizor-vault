@@ -1604,7 +1604,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
-      SharedRequestController.pqTransparentSigningDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
       SharedRequestController.expiryOutOfRangeMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
@@ -1641,9 +1640,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == SharedRequestController.requestNetworkMismatchMessage) {
     return (icon: VaultGlyph.shieldAlert, title: ScreenCopy.wrongNetwork);
   }
-  if (message ==
-          SharedRequestController.oneTimeAddressVerificationDisabledMessage ||
-      message == SharedRequestController.pqTransparentSigningDisabledMessage) {
+  if (message == SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
     return (icon: VaultGlyph.flask, title: ScreenCopy.experimentalFeatureIsOff);
   }
   if (message == SharedRequestController.cleanupMessage) {

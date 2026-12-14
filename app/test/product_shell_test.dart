@@ -2198,12 +2198,6 @@ void main() {
 
     for (final (method, fault, identifier, retryKey) in [
       (
-        'pqTransparentSigning',
-        'pq_transparent_signing_setting_unavailable',
-        VaultSemanticIds.settingsPqTransparentSigning,
-        'pq-transparent-signing-recheck',
-      ),
-      (
         'oneTimeAddressVerification',
         'one_time_address_verification_setting_unavailable',
         VaultSemanticIds.settingsOneTimeAddressVerification,

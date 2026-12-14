@@ -108,9 +108,6 @@ struct IOSExperimentalPreference {
   static let oneTimeAddressVerification = IOSExperimentalPreference(
     fileName: "one-time-address-verification", pending: Data("VZOTPND1".utf8),
     unavailableCode: "one_time_address_verification_setting_unavailable")
-  static let pqTransparentSigning = IOSExperimentalPreference(
-    fileName: "pq-transparent-signing", pending: Data("VZPQPND1".utf8),
-    unavailableCode: "pq_transparent_signing_setting_unavailable")
 }
 
 enum IOSExperimentalCommitDurability: Equatable { case confirmed, uncertain }

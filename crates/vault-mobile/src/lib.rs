@@ -15,7 +15,6 @@ mod native_api;
 mod one_time_policy;
 mod phrase_api;
 mod pq_transparent_api;
-mod pq_transparent_policy;
 mod round_abi;
 pub mod round_api;
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -45,8 +44,7 @@ pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
-pub use pq_transparent_api::{vault_custody_pq_account_qr, vault_custody_pq_receive_address};
-pub use pq_transparent_policy::vault_pq_transparent_signing_policy_set;
+pub use pq_transparent_api::vault_custody_pq_account_qr;
 pub use round_abi::{
     VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
     VaultRoundHiddenAcknowledgeResult, VaultRoundHiddenResult, VaultRoundLeaseResult,
@@ -234,7 +232,6 @@ pub(crate) struct ProcessOwnerTestGuard {
 fn reset_process_owner_for_test() {
     PROTECTED_ACTION_TIMEOUT_MS.store(120_000, std::sync::atomic::Ordering::SeqCst);
     one_time_policy::POLICY.reset_for_test();
-    pq_transparent_policy::POLICY.reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()

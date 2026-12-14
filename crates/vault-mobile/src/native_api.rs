@@ -72,7 +72,6 @@ pub enum VaultNativeStatus {
     SaplingNewFunds = 29,
     MixedPurpose = 30,
     ExpiryOutOfRange = 31,
-    PqTransparentSigningDisabled = 32,
     PqTransparentNotOwned = 33,
 }
 
@@ -99,7 +98,6 @@ impl VaultNativeStatus {
             Self::SaplingNewFunds => "sapling_new_funds",
             Self::MixedPurpose => "mixed_purpose",
             Self::ExpiryOutOfRange => "expiry_out_of_range",
-            Self::PqTransparentSigningDisabled => "pq_transparent_signing_disabled",
             Self::PqTransparentNotOwned => "pq_transparent_not_owned",
             Self::Ok
             | Self::InvalidHandle
@@ -226,7 +224,6 @@ mod tests {
         assert_eq!(VaultNativeStatus::SaplingNewFunds as u32, 29);
         assert_eq!(VaultNativeStatus::MixedPurpose as u32, 30);
         assert_eq!(VaultNativeStatus::ExpiryOutOfRange as u32, 31);
-        assert_eq!(VaultNativeStatus::PqTransparentSigningDisabled as u32, 32);
         assert_eq!(VaultNativeStatus::PqTransparentNotOwned as u32, 33);
     }
 
@@ -278,7 +275,6 @@ mod tests {
             SaplingNewFunds,
             MixedPurpose,
             ExpiryOutOfRange,
-            PqTransparentSigningDisabled,
             PqTransparentNotOwned,
         ]
         .into_iter()

@@ -267,9 +267,7 @@ class PlatformAccountClient
     try {
       final receipt = await runCredentialOperation(
         credentialOperations,
-        quantumSafe
-            ? CredentialFlow.quantumSafeAddress
-            : CredentialFlow.account,
+        CredentialFlow.account,
         quantumSafe
             ? 'revealQuantumSafeAddress'
             : receiveAddress

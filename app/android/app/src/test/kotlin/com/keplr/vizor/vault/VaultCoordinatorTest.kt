@@ -1784,6 +1784,22 @@ class VaultCoordinatorTest {
     private fun Result<ByteArray?>?.failureCode() =
         (checkNotNull(this).exceptionOrNull() as VaultFailure).code
 
+    @Test fun quantumSafeAddressUsesViewingExportWithoutAnotherCredentialOrRead() {
+        val f = fixture(); f.existingVault()
+        val read = PqAddressRead(); f.pqAddressRead = read
+        f.sessions.finishExport = { ByteBuffer.allocate(4 + syntheticPqAddressDisplay().size)
+            .putInt(0).put(syntheticPqAddressDisplay()).array() }
+        var result: Result<ByteArray?>? = null
+        f.coordinator.revealPqReceiveAddress("4e".repeat(32)) { result = it }
+        f.scheduler.drain()
+        assertTrue(f.passcodePresenter.presentations.isEmpty())
+        assertFalse(f.biometricPresenter.pending)
+        assertTrue(f.pqAddressOperations.isEmpty())
+        assertEquals(0, read.commits)
+        assertArrayEquals(syntheticPqAddressDisplay(), result!!.getOrThrow())
+        assertEquals(3, f.sessions.exportBegins.single().first)
+    }
+
     @Test fun quantumSafeAddressWaitsForTheCredentialThenTheCapturedSigningPolicy() {
         for (policy in WalletSigningPolicy.entries) {
             val f = fixture(); f.existingVault()

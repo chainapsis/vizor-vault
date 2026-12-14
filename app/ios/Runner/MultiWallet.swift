@@ -222,9 +222,7 @@ enum IOSSelectedReauthorizationPurpose: UInt8 {
   case sharedSpendFinish = 2
   case signingRoundFinish = 3
   case phrase = 4
-  /// The Quantum-Safe receive address is derived from the seed on every call.
-  case pqReceiveAddress = 5
-  /// So are the Quantum storage keys that the account QR carries with them.
+  /// The Quantum storage keys of the account QR require a fresh protected read.
   case pqAccountQr = 6
 
   func intent(token: VaultNativeToken) -> Data {

@@ -2,15 +2,10 @@
 //! code calls after a protected read.
 
 use super::fixture_tests::{InstalledSelection, install_base_selection, public_bip39_vault};
-use super::pq_tests::{
-    self, HIDDEN, assert_retired, completes, enable, open_hidden_vault, take, wallet,
-};
+use super::pq_tests::{self, HIDDEN, assert_retired, completes, open_hidden_vault, take, wallet};
 
 use super::*;
-use crate::{
-    pq_transparent_api::AFTER_PQ_DERIVATION, pq_transparent_policy::POLICY,
-    vault_pq_transparent_signing_policy_set as set_policy,
-};
+use crate::pq_transparent_api::AFTER_PQ_DERIVATION;
 use serde_json::Value;
 use vault_protocol::{
     AccountExport, UrMessageType,
@@ -186,7 +181,6 @@ fn other_vault() -> Zeroizing<Vec<u8>> {
 fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let shown = account_qr(&selection.payload).unwrap();
     assert_eq!(shown["ok"], true);
     assert_eq!(shown["kind"], "account");
@@ -219,11 +213,10 @@ fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
 /// The account QR without keys keeps its exact bytes and display while the
 /// setting is on.
 #[test]
-fn the_account_qr_without_keys_is_unchanged_with_the_setting_on() {
+fn the_account_qr_without_keys_keeps_its_verification_only_route() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
     let off = shielded_export();
-    enable(true);
     let shielded = shielded_export();
     assert_eq!(shielded, off);
     // The record is the canonical Mainnet one; Testnet derives its own account.
@@ -250,7 +243,6 @@ fn only_a_read_for_the_account_qr_reveals_it_once() {
     use crate::pq_transparent_api::grant_reveal_for_test as grant;
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let refused = Err(VaultNativeStatus::BindingMismatch);
     grant(5, &selection.payload);
     assert_eq!(ungranted_account_qr(&selection.payload), refused);
@@ -261,36 +253,10 @@ fn only_a_read_for_the_account_qr_reveals_it_once() {
 }
 
 #[test]
-fn the_setting_off_refuses_before_the_record_is_read() {
-    let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
-    let disabled = Err(VaultNativeStatus::PqTransparentSigningDisabled);
-    assert_eq!(account_qr(&selection.payload), disabled);
-    assert_eq!(account_qr(&[0; 80]), disabled);
-    // Also without the read that a reveal needs.
-    assert_eq!(ungranted_account_qr(&selection.payload), disabled);
-    // Only a malformed buffer comes first.
-    assert_eq!(account_qr(&[0; 79]), Err(VaultNativeStatus::InvalidInput));
-    // SAFETY: A null pointer is refused before it is read.
-    let null = unsafe { crate::vault_custody_pq_account_qr(std::ptr::null(), 80) };
-    assert_eq!(null.status, VaultNativeStatus::InvalidInput);
-    // Off again after it was on.
-    enable(true);
-    account_qr(&selection.payload).unwrap();
-    enable(false);
-    assert_eq!(account_qr(&selection.payload), disabled);
-}
-
-#[test]
 fn mainnet_is_refused() {
     let _guard = crate::lock_process_owner_for_test();
     // Mainnet selected, where every process starts.
     let selection = install_base_selection();
-    assert_eq!(
-        account_qr(&selection.payload),
-        Err(VaultNativeStatus::PqTransparentSigningDisabled)
-    );
-    enable(true);
     assert_eq!(
         account_qr(&selection.payload),
         Err(VaultNativeStatus::Unavailable)
@@ -310,7 +276,6 @@ fn mainnet_is_refused() {
 fn the_record_of_another_vault_is_refused() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     assert_eq!(
         account_qr(&other_vault()),
         Err(VaultNativeStatus::BindingMismatch)
@@ -332,7 +297,6 @@ fn the_record_of_another_vault_is_refused() {
 fn a_hidden_vault_carries_its_own_account_and_keys() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let standard = account_qr(&selection.payload).unwrap();
     let standard = shown_bytes(&standard, &shielded_export(), derived(None));
     open_hidden_vault(&selection);
@@ -364,7 +328,6 @@ fn a_hidden_vault_carries_its_own_account_and_keys() {
 
 /// The result of one call during which `hook` runs between derivation and the final checks.
 fn changed_during_derivation(payload: &[u8], hook: fn()) -> Result<Value, VaultNativeStatus> {
-    enable(true);
     AFTER_PQ_DERIVATION.set(Some(hook));
     let result = account_qr(payload);
     assert!(AFTER_PQ_DERIVATION.take().is_none());
@@ -375,19 +338,7 @@ fn changed_during_derivation(payload: &[u8], hook: fn()) -> Result<Value, VaultN
 fn a_change_during_derivation_refuses_the_account_qr() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    let disabled = Err(VaultNativeStatus::PqTransparentSigningDisabled);
-    let off = || POLICY.reset_for_test();
-    assert_eq!(changed_during_derivation(&selection.payload, off), disabled);
-    // Off and on again is a different opt-in.
-    let toggled = || {
-        assert_eq!(set_policy(0), VaultNativeStatus::Ok);
-        assert_eq!(set_policy(1), VaultNativeStatus::Ok);
-    };
-    assert_eq!(
-        changed_during_derivation(&selection.payload, toggled),
-        disabled
-    );
-    // Lock comes last: it ends the selection.
+    // Lock ends the selection while the freshly authorized seed work drains.
     let lock = || {
         crate::vault_viewing_invalidate();
     };
@@ -436,7 +387,6 @@ fn spend_from_qr_keys(selection: &InstalledSelection, passphrase: &str) {
 fn keys_taken_from_the_qr_sign_as_key_origins() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     spend_from_qr_keys(&selection, "");
     open_hidden_vault(&selection);
     spend_from_qr_keys(&selection, HIDDEN);
@@ -447,7 +397,6 @@ fn argument_refusals_consume_the_reveal_grant_once() {
     use crate::pq_transparent_api::grant_reveal_for_test as grant;
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
-    enable(true);
     let oversized = vec![0; selection.payload.len() + 1];
     for (pointer, len) in [
         (std::ptr::null(), selection.payload.len()),

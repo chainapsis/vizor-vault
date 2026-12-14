@@ -7714,6 +7714,37 @@ final class VaultTests: XCTestCase {
     discard(coordinator)
   }
 
+  func testQuantumSafeAddressUsesViewingExportWithoutAnotherCredentialOrRead() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, keys, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
+    defer {
+      discard(coordinator)
+      if IOSVaultNetwork.selected != .mainnet {
+        switchSelectedNetwork(coordinator, store, to: .mainnet)
+      }
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    switchSelectedNetwork(coordinator, store, to: .testnet)
+    let reads = keys.readPolicies.count
+    var credentials = 0
+    onMain {
+      coordinator.installSelectedReauthorization { _, completion in
+        credentials += 1
+        completion(.failure(.cancelled))
+      }
+    }
+    let bytes = try XCTUnwrap(revealQuantumSafe(coordinator))
+    let display = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
+    XCTAssertEqual(display["address"] as? String, try publicQuantumSafeAddress())
+    XCTAssertEqual(credentials, 0)
+    XCTAssertEqual(keys.readPolicies.count, reads)
+    XCTAssertEqual(sessions.pqReceiveAddressCalls, 0)
+    XCTAssertEqual(sessions.pairingExportBegins.last?.0, 3)
+  }
+
   func testQuantumSafeAddressAsksPurposeFiveBoundToEachRevealIdAndReadsOnlyAfterIt() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)

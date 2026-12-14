@@ -180,7 +180,6 @@ class AppController extends ChangeNotifier {
     AutoLockClient? autoLockService,
     AppAppearanceClient? appearanceService,
     ExperimentalSettingClient? oneTimeAddressVerificationService,
-    ExperimentalSettingClient? pqTransparentSigningService,
     RecoveryClient? recoveryService,
     PhraseViewClient? phraseService,
     PassphraseClient? passphraseService,
@@ -217,10 +216,6 @@ class AppController extends ChangeNotifier {
        oneTimeAddressVerification = ExperimentalSettingController(
          oneTimeAddressVerificationService ??
              const PlatformExperimentalSettingClient.oneTimeAddressVerification(),
-       ),
-       pqTransparentSigning = ExperimentalSettingController(
-         pqTransparentSigningService ??
-             const PlatformExperimentalSettingClient.pqTransparentSigning(),
        ),
        setupFlow = SetupFlowController(
          recoveryService ??
@@ -329,7 +324,6 @@ class AppController extends ChangeNotifier {
     appearance.addListener(_forwardAppearanceChange);
     unawaited(appearance.load());
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
-    pqTransparentSigning.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
     _privacySubscription = _account.privacyRevocations.listen((id) {
@@ -346,7 +340,6 @@ class AppController extends ChangeNotifier {
   final AutoLockController autoLock;
   final AppAppearanceController appearance;
   final ExperimentalSettingController oneTimeAddressVerification;
-  final ExperimentalSettingController pqTransparentSigning;
   late final WalletSessionProjectionOwner sessionProjection;
   late final WalletDisplayOwner displayOwner;
   AccountDisplayNameController get accountNames => displayOwner.accountNames;
@@ -635,7 +628,6 @@ class AppController extends ChangeNotifier {
       resultPresentation: switch (flow) {
         CredentialFlow.unlock => entry?.presentation.future,
         CredentialFlow.account ||
-        CredentialFlow.quantumSafeAddress => _accountRead?.presentation.future,
         CredentialFlow.phrase => _phraseRead?.presentation.future,
         CredentialFlow.signing => requests.resultPresentation,
         CredentialFlow.setupCreate ||
@@ -1489,7 +1481,6 @@ class AppController extends ChangeNotifier {
       networkBusy ||
       autoLock.changing ||
       oneTimeAddressVerification.changing ||
-      pqTransparentSigning.changing ||
       signer.busy ||
       inventoryBusy ||
       _inventoryAuthenticating ||
@@ -3406,7 +3397,7 @@ class AppController extends ChangeNotifier {
   /// My address shows the Quantum-Safe address instead of the shielded one.
   bool get receiveQuantumSafe => _showReceiveAddress && _receiveQuantumSafe;
 
-  /// Quantum-Safe signing works only on Testnet and only while it is on.
+  /// Quantum-Safe receive is available for the selected Testnet context.
   bool get quantumSafeReceiveAvailable =>
       _showReceiveAddress && _quantumSafeAvailable;
 
@@ -3415,10 +3406,7 @@ class AppController extends ChangeNotifier {
   bool get accountQuantumStorageAvailable =>
       !_showReceiveAddress && _quantumSafeAvailable;
 
-  bool get _quantumSafeAvailable =>
-      kSignerNetwork == 'testnet' &&
-      pqTransparentSigning.available &&
-      pqTransparentSigning.enabled;
+  bool get _quantumSafeAvailable => kSignerNetwork == 'testnet';
   bool get waitingForReceiveAddress =>
       stage == AppStage.accountReveal &&
       _showReceiveAddress &&
@@ -3451,7 +3439,6 @@ class AppController extends ChangeNotifier {
     _showReceiveAddress = receiveAddress;
     _receiveAddressOpening = receiveAddress;
     _receiveQuantumSafe = false;
-    if (kSignerNetwork == 'testnet') unawaited(pqTransparentSigning.load());
     accountAcknowledged = false;
     accountMessage = null;
     _dispatch(AppEvent.openAccount);
@@ -4740,9 +4727,6 @@ class AppController extends ChangeNotifier {
   Future<void> setOneTimeAddressVerification(bool value) =>
       _setExperimental(oneTimeAddressVerification, value);
 
-  Future<void> setPqTransparentSigning(bool value) =>
-      _setExperimental(pqTransparentSigning, value);
-
   Future<void> _setExperimental(
     ExperimentalSettingController setting,
     bool value,
@@ -5019,8 +5003,6 @@ class AppController extends ChangeNotifier {
     autoLock.dispose();
     oneTimeAddressVerification.removeListener(_forwardAccountNameChange);
     oneTimeAddressVerification.dispose();
-    pqTransparentSigning.removeListener(_forwardAccountNameChange);
-    pqTransparentSigning.dispose();
     displayOwner.removeListener(_forwardDisplayChange);
     displayOwner.dispose();
     requests.removeListener(_forwardSignerChange);

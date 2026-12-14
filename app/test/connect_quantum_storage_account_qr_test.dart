@@ -15,7 +15,6 @@ import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
-import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
@@ -46,19 +45,6 @@ class _Account extends RecordingAccountService
     }
     return onQuantumStorageReveal!();
   }
-}
-
-class _Setting implements ExperimentalSettingClient {
-  _Setting({required this.enabled});
-  bool enabled;
-
-  @override
-  Future<ExperimentalPreference> read() async =>
-      ExperimentalPreference(enabled: enabled);
-
-  @override
-  Future<ExperimentalPreference> set({required bool enabled}) async =>
-      ExperimentalPreference(enabled: this.enabled = enabled);
 }
 
 class _Presentation implements QrPresentationClient {
@@ -92,11 +78,10 @@ typedef _Harness = ({
   GlobalKey boundary,
 });
 
-/// Connect Vizor Wallet on [network] with the Quantum-Safe setting [enabled].
+/// Connect Vizor Wallet on [network] without a signing setting.
 Future<_Harness> _open(
   WidgetTester tester, {
   required int network,
-  required bool enabled,
 }) async {
   await _selectNetwork(network);
   tester.view
@@ -112,7 +97,6 @@ Future<_Harness> _open(
     signer,
     passphraseService: PassphraseFake(),
     accountService: account,
-    pqTransparentSigningService: _Setting(enabled: enabled),
     vaultService: MemoryVaultService(
       state: VaultState.locked,
       profile: RecoveryProfile.androidStrongBox.wireId,
@@ -125,7 +109,7 @@ Future<_Harness> _open(
     await account.privacy.close();
   });
   await controller.refreshInventory();
-  // Opening the page loads the setting on Testnet; Mainnet never offers it.
+  // Testnet offers both account QRs; Mainnet remains plain-only.
   controller.openAccountReveal();
   final boundary = GlobalKey();
   await tester.pumpWidget(
@@ -175,6 +159,20 @@ void _expectPlainPage() {
 void main() {
   tearDown(() => _selectNetwork(1));
 
+  testWidgets('Testnet offers both account QRs without a signing setting', (
+    tester,
+  ) async {
+    final harness = await _open(tester, network: 2);
+    expect(harness.controller.accountQuantumStorageAvailable, isTrue);
+    expect(find.text(ScreenCopy.showQrWithQuantumStorage), findsOneWidget);
+    expect(find.text(ScreenCopy.shieldedOnlyInstead), findsOneWidget);
+    await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
+    await tester.pumpAndSettle();
+    expect(harness.account.reveals, hasLength(1));
+    expect(harness.account.quantumStorageReveals, isEmpty);
+    expect(harness.controller.accountDisplay!.carriesQuantumStorage, isFalse);
+  });
+
   test('a Quantum storage receipt is a Testnet account display', () async {
     await _selectNetwork(2);
     final plain = _display(quantumStorage: false);
@@ -205,35 +203,27 @@ void main() {
 
   // Each page renders in its own test, so no state carries from one to the next.
   final rendered = <String, Uint8List>{};
-  for (final (network, enabled) in [
-    (1, false),
-    (1, true),
-    (2, false),
-    (2, true),
-  ]) {
-    testWidgets('render network $network, setting $enabled', (tester) async {
-      final harness = await _open(tester, network: network, enabled: enabled);
-      final split = network == 2 && enabled;
+  for (final network in [1, 2]) {
+    testWidgets('render account QR choices on network $network', (tester) async {
+      final harness = await _open(tester, network: network);
+      final split = network == 2;
       expect(harness.controller.accountQuantumStorageAvailable, split);
       if (!split) _expectPlainPage();
-      rendered['$network $enabled'] = await _pixels(tester, harness.boundary);
+      rendered['$network'] = await _pixels(tester, harness.boundary);
     });
   }
 
   test(
-    'the page renders exactly as before unless Testnet has the setting on',
+    'Testnet offers the choice while Mainnet stays plain-only',
     () {
-      final reference = rendered['1 false']!;
-      expect(rendered['1 true'], reference);
-      expect(rendered['2 false'], reference);
-      expect(rendered['2 true'], isNot(reference));
+      expect(rendered['2'], isNot(rendered['1']!));
     },
   );
 
-  testWidgets('Testnet with the setting on splits the two account QRs', (
+  testWidgets('Testnet splits the two account QRs', (
     tester,
   ) async {
-    final harness = await _open(tester, network: 2, enabled: true);
+    final harness = await _open(tester, network: 2);
     expect(find.text('Show account QR'), findsNothing);
     final primary = vaultControl(VaultSemanticIds.accountExportApprove);
     expect(
@@ -268,7 +258,7 @@ void main() {
   testWidgets('shielded only instead takes the account QR without keys', (
     tester,
   ) async {
-    final harness = await _open(tester, network: 2, enabled: true);
+    final harness = await _open(tester, network: 2);
     await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
     await tester.pumpAndSettle();
     expect(harness.account.reveals, hasLength(1));
@@ -284,7 +274,7 @@ void main() {
   ) async {
     // Either path refuses an account QR of the other kind and shows nothing.
     for (final quantumStorage in [true, false]) {
-      final harness = await _open(tester, network: 2, enabled: true);
+      final harness = await _open(tester, network: 2);
       harness.account.onReveal = () async => _display(quantumStorage: true);
       harness.account.onQuantumStorageReveal = () async =>
           _display(quantumStorage: false);
@@ -302,7 +292,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
     // On the plain page, the account QR keeps no pills.
-    final plain = await _open(tester, network: 1, enabled: true);
+    final plain = await _open(tester, network: 1);
     await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
     await tester.pumpAndSettle();
     expect(plain.account.reveals, hasLength(1));
@@ -314,7 +304,7 @@ void main() {
     'a refused Quantum storage account QR is unavailable, not a custody warning',
     (tester) async {
       for (final code in ['vault_unavailable', 'vault_denied']) {
-        final harness = await _open(tester, network: 2, enabled: true);
+        final harness = await _open(tester, network: 2);
         harness.account.onQuantumStorageReveal = () async =>
             throw NativeFailure(code);
         await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
@@ -332,7 +322,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       }
       // The account QR without keys keeps its message for the same refusal.
-      final plain = await _open(tester, network: 2, enabled: true);
+      final plain = await _open(tester, network: 2);
       plain.account.onReveal = () async =>
           throw const NativeFailure('vault_unavailable');
       await tester.tap(
@@ -346,7 +336,7 @@ void main() {
   testWidgets('the controller asks for keys only where the page offers them', (
     tester,
   ) async {
-    final harness = await _open(tester, network: 1, enabled: true);
+    final harness = await _open(tester, network: 1);
     harness.controller.acknowledgeAccount(true);
     await harness.controller.revealAccount(quantumStorage: true);
     expect(harness.account.quantumStorageReveals, isEmpty);

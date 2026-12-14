@@ -26,8 +26,7 @@ class ConnectWalletPage extends StatelessWidget {
     final disclosureInScroll =
         MediaQuery.textScalerOf(context).scale(16) > 20 ||
         MediaQuery.sizeOf(context).height < 700;
-    // With Quantum-Safe signing on Testnet, the account QR may also carry the
-    // Quantum storage keys; shielded only stays one tap away.
+    // Testnet offers Quantum storage keys beside the shielded-only account QR.
     final split = controller.accountQuantumStorageAvailable;
     final enabled =
         !controller.busy &&
