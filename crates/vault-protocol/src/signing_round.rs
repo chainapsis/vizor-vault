@@ -263,7 +263,7 @@ impl SigningRoundRequest {
             children,
             round_digest,
         };
-        value.encode_sensitive()?;
+        value.checked_body_len()?;
         Ok(value)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
@@ -279,6 +279,13 @@ impl SigningRoundRequest {
         Ok(std::mem::take(&mut *self.encode_sensitive()?))
     }
     pub fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        self.validate_for_encode()?;
+        let len = self.checked_body_len()?;
+        let mut e = Encoder::new(SensitiveWriter::try_with_capacity(len)?);
+        encode_request_body(&mut e, self)?;
+        e.into_writer().finish().map_err(|_| Error::CborEncode)
+    }
+    pub(super) fn validate_for_encode(&self) -> Result<(), Error> {
         validate_request_shape(self.network, self.account_commitment, &self.children)?;
         if compute_request_digest(
             self.operation_id,
@@ -289,15 +296,18 @@ impl SigningRoundRequest {
         {
             return Err(invalid("request digest"));
         }
+        Ok(())
+    }
+    // Construction has already validated the children and computed the digest.
+    // Count the actual map without allocating a second copy of every PCZT.
+    fn checked_body_len(&self) -> Result<usize, Error> {
         let mut counter = Encoder::new(CountingWriter::default());
         encode_request_body(&mut counter, self)?;
         let len = counter.into_writer().len();
         if len > UrMessageType::RoundRequest.admission().envelope_bytes {
             return Err(Error::EnvelopeTooLarge(len));
         }
-        let mut e = Encoder::new(SensitiveWriter::try_with_capacity(len)?);
-        encode_request_body(&mut e, self)?;
-        e.into_writer().finish().map_err(|_| Error::CborEncode)
+        Ok(len)
     }
     pub const fn operation_id(&self) -> LogicalOperationId {
         self.operation_id
@@ -381,7 +391,7 @@ impl SigningRoundResponse {
         };
         validate_response_shape(&value)?;
         value.validate_request_metadata(request)?;
-        value.encode_sensitive()?;
+        value.checked_body_len()?;
         Ok(value)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
@@ -400,7 +410,20 @@ impl SigningRoundResponse {
         Ok(std::mem::take(&mut *self.encode_sensitive()?))
     }
     pub fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
-        encode_response_sensitive(self)
+        validate_response_shape(self)?;
+        let len = self.checked_body_len()?;
+        let mut e = Encoder::new(SensitiveWriter::try_with_capacity(len)?);
+        encode_response_parts(&mut e, self)?;
+        e.into_writer().finish().map_err(|_| Error::CborEncode)
+    }
+    fn checked_body_len(&self) -> Result<usize, Error> {
+        let mut count = Encoder::new(CountingWriter::default());
+        encode_response_parts(&mut count, self)?;
+        let len = count.into_writer().len();
+        if len > UrMessageType::RoundResponse.admission().envelope_bytes {
+            return Err(Error::EnvelopeTooLarge(len));
+        }
+        Ok(len)
     }
     pub fn verify_binding(
         &self,
@@ -559,20 +582,6 @@ pub(crate) fn encode_request_body<W: minicbor::encode::Write>(
             .map_err(|_| Error::CborEncode)?;
     }
     Ok(())
-}
-pub(crate) fn encode_response_sensitive(
-    r: &SigningRoundResponse,
-) -> Result<Zeroizing<Vec<u8>>, Error> {
-    validate_response_shape(r)?;
-    let mut count = Encoder::new(CountingWriter::default());
-    encode_response_parts(&mut count, r)?;
-    let len = count.into_writer().len();
-    if len > UrMessageType::RoundResponse.admission().envelope_bytes {
-        return Err(Error::EnvelopeTooLarge(len));
-    }
-    let mut e = Encoder::new(SensitiveWriter::try_with_capacity(len)?);
-    encode_response_parts(&mut e, r)?;
-    e.into_writer().finish().map_err(|_| Error::CborEncode)
 }
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidSigningRound(reason)

@@ -9,6 +9,46 @@ use pq_transparent::{
 
 std::thread_local! {
     pub(super) static MEASUREMENT: std::cell::Cell<Option<SigningLimits>> = const { std::cell::Cell::new(None) };
+    static FULL_WRITERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn observe_writer(limit: usize) {
+    if limit == 131072 {
+        FULL_WRITERS.set(FULL_WRITERS.get() + 1);
+    }
+}
+
+#[test]
+fn checking_round_capacity_does_not_materialize_a_discarded_body() {
+    let _policy = measure();
+    FULL_WRITERS.set(0);
+    let request = Message::SigningRoundRequest(Box::new(ordinary(&[65535, 65308]).unwrap()));
+    let reply = Message::SigningRoundResponse(Box::new(response(1896, 42).unwrap()));
+    assert_eq!(FULL_WRITERS.get(), 0);
+    for message in [request, reply] {
+        FULL_WRITERS.set(0);
+        let body = message.encode_sensitive().unwrap();
+        assert_eq!(body.len(), 131072);
+        assert_eq!(FULL_WRITERS.get(), 1);
+        let decoded = Message::decode_for_ur_type(message.ur_type(), &body).unwrap();
+        assert!(message == decoded);
+        assert_eq!(FULL_WRITERS.get(), 1);
+    }
+
+    // The first length header grows from three to five bytes. The sum
+    // remains below the compact guard but the complete map no longer fits.
+    assert!(matches!(
+        ordinary(&[65536, 65306]),
+        Err(Error::EnvelopeTooLarge(131073))
+    ));
+    let mut altered = ordinary(&[1]).unwrap();
+    altered.round_digest = signing_round::SigningRoundDigest::new([0; 32]);
+    assert!(altered.encode_sensitive().is_err());
+    assert!(
+        Message::SigningRoundRequest(Box::new(altered))
+            .encode_sensitive()
+            .is_err()
+    );
 }
 
 struct Measurement;

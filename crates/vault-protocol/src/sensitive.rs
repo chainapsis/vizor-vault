@@ -43,6 +43,8 @@ pub(crate) struct SensitiveWriter {
 
 impl SensitiveWriter {
     pub(crate) fn try_with_capacity(limit: usize) -> Result<Self, crate::Error> {
+        #[cfg(test)]
+        crate::signing_capacity_tests::observe_writer(limit);
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(limit)

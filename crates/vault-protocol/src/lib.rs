@@ -692,7 +692,7 @@ impl Message {
                     return Err(Error::AccountCommitmentMismatch);
                 }
             }
-            Self::SigningRoundRequest(r) => drop(r.encode_sensitive()?),
+            Self::SigningRoundRequest(r) => r.validate_for_encode()?,
             Self::SigningRoundResponse(r) => signing_round::validate_response_shape(r)?,
         }
         Ok(())
@@ -994,7 +994,7 @@ impl UrFragmentEncoder {
         response: &signing_round::SigningRoundResponse,
         fragment_data_bytes: usize,
     ) -> Result<Self, Error> {
-        let envelope = signing_round::encode_response_sensitive(response)?;
+        let envelope = response.encode_sensitive()?;
         Self::from_sensitive_envelope(
             envelope,
             fragment_data_bytes,
