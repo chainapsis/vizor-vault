@@ -4122,7 +4122,7 @@ void main() {
     },
   );
 
-  testWidgets('common request remaining round owns the sole cancel action', (
+  testWidgets('a new scan after concealment owns the sole cancel action', (
     tester,
   ) async {
     late RecordingSharedSpendService service;
@@ -4163,12 +4163,13 @@ void main() {
       ),
     );
     await _pumpFrames(tester);
-    final close = vaultControl(VaultSemanticIds.actionClose);
+    final close = vaultControl(VaultSemanticIds.requestCancel);
     expect(close.hitTestable(), findsOneWidget);
-    expect(vaultControl(VaultSemanticIds.requestCancel), findsNothing);
+    expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
     await tester.tap(close);
     await _pumpFrames(tester);
     expect(exits, 1);
+    expect(service.terminated, [service.starts.first]);
     expect(controller.hasOwner, isFalse);
   });
 
