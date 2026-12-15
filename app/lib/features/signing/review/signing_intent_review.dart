@@ -46,6 +46,22 @@ Iterable<SpendOutput> _primaryOutputs(SpendReview review) =>
     ? review.outputs.where((output) => output.amountZat > 0)
     : review.paymentDestinations;
 
+List<Widget> _expiryAndTotalRows({
+  required bool noExpiry,
+  required int debitZat,
+}) => [
+  if (noExpiry)
+    const DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
+  VaultIdentifiedSemantics(
+    identifier: VaultSemanticIds.reviewTotalDebit,
+    child: DetailRow(
+      label: 'Total leaving',
+      value: formatZat(debitZat),
+      emphasis: true,
+    ),
+  ),
+];
+
 /// Shared presentation of the already-frozen native review. It neither changes
 /// the request nor infers address type, ownership, or totals from an address.
 class SigningIntentReview extends StatelessWidget {
@@ -318,19 +334,7 @@ class SigningIntentReview extends StatelessWidget {
                 fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
-              if (noExpiry)
-                const DetailRow(
-                  label: ScreenCopy.expiry,
-                  value: ScreenCopy.noExpiry,
-                ),
-              VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.reviewTotalDebit,
-                child: DetailRow(
-                  label: 'Total leaving',
-                  value: formatZat(debit!),
-                  emphasis: true,
-                ),
-              ),
+              ..._expiryAndTotalRows(noExpiry: noExpiry, debitZat: debit!),
             ],
           ),
         ],
@@ -410,19 +414,7 @@ class SigningIntentReview extends StatelessWidget {
                     ? const ChangeIndexUnusualWarning()
                     : null,
               ),
-              if (noExpiry)
-                const DetailRow(
-                  label: ScreenCopy.expiry,
-                  value: ScreenCopy.noExpiry,
-                ),
-              VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.reviewTotalDebit,
-                child: DetailRow(
-                  label: 'Total leaving',
-                  value: formatZat(debit!),
-                  emphasis: true,
-                ),
-              ),
+              ..._expiryAndTotalRows(noExpiry: noExpiry, debitZat: debit!),
             ],
           ),
         ],
@@ -525,19 +517,7 @@ class SigningIntentReview extends StatelessWidget {
                 fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
-              if (noExpiry)
-                const DetailRow(
-                  label: ScreenCopy.expiry,
-                  value: ScreenCopy.noExpiry,
-                ),
-              VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.reviewTotalDebit,
-                child: DetailRow(
-                  label: 'Total leaving',
-                  value: formatZat(debit!),
-                  emphasis: true,
-                ),
-              ),
+              ..._expiryAndTotalRows(noExpiry: noExpiry, debitZat: debit!),
             ],
           ),
         ],
