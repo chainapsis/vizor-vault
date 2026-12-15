@@ -21,6 +21,7 @@ final class UnifiedScanScreen extends StatelessWidget {
     required this.onExit,
     this.cameraBuilder,
     this.selectedController,
+    this.addressCheckScope,
     this.connectionOnline = false,
     this.cancelIdentifier = VaultSemanticIds.requestCancel,
     this.onOpenApplicationSettings,
@@ -30,6 +31,7 @@ final class UnifiedScanScreen extends StatelessWidget {
   final Future<void> Function() onExit;
   final CameraBuilder? cameraBuilder;
   final SharedRequestController? selectedController;
+  final String? addressCheckScope;
   final bool connectionOnline;
   final String cancelIdentifier;
   final Future<void> Function()? onOpenApplicationSettings;
@@ -44,6 +46,19 @@ final class UnifiedScanScreen extends StatelessWidget {
       }
       if (controller.covered) {
         return const Scaffold(body: Center(child: Text(ScreenCopy.scanHidden)));
+      }
+      if (addressCheckScope case final scope?) {
+        return SharedScanPresentation(
+          connectionOnline: connectionOnline,
+          addressViewfinder: true,
+          contextLabel: scope,
+          title: ScreenCopy.checkReceiveAddress,
+          verifying: true,
+          camera: const _IdleCamera(),
+          message: ScreenCopy.checkingAddress,
+          cancelIdentifier: VaultSemanticIds.actionCancel,
+          onCancel: onExit,
+        );
       }
       final id = controller.operationId;
       final handle = controller.scanHandle;

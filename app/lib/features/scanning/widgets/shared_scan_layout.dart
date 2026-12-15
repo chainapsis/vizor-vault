@@ -212,7 +212,9 @@ class SharedScanPresentation extends StatelessWidget {
                       onProgressComplete: onProgressComplete,
                       completionVisual: completionVisual,
                       title: addressViewfinder
-                          ? ScreenCopy.scanReceiveAddressInVizor
+                          ? (contextLabel != null
+                                ? title
+                                : ScreenCopy.scanReceiveAddressInVizor)
                           : ScreenCopy.scanARequest,
                       extraActions: bottomNavigationBar,
                       closeControl:
@@ -477,7 +479,7 @@ class SharedScanViewport extends StatelessWidget {
     );
     // Only the address scan keeps a caption above Cancel; the request scan
     // gives that space to its status area.
-    final safety = fullScreen && addressViewfinder
+    final safety = fullScreen && addressViewfinder && contextLabel == null
         ? ScreenCopy.addressQrOnly
         : null;
     final safetyHeight = safety == null
@@ -492,10 +494,14 @@ class SharedScanViewport extends StatelessWidget {
     final statusBottom =
         controlsTop - 16 - (safety == null ? 0 : safetyHeight + 16);
     final fullScreenMinTop = insets.top + 12 + warningHeight;
-    // A request may add its round label ("Request N of M") above the progress
-    // bar. Reserve it from the start so the frame never moves when it appears.
-    final viewfinderStatusBudget =
-        scaler.scale(22) + 22 + (addressViewfinder ? 0 : scaler.scale(22) + 8);
+    // Reserve the request round label up front. Once an address is selected,
+    // its wallet and network can wrap above the checking status.
+    final labelBudget = !addressViewfinder
+        ? scaler.scale(22) + 8
+        : contextLabel == null
+        ? 0.0
+        : _height(context, contextLabel!, status, width - 48) + 8;
+    final viewfinderStatusBudget = scaler.scale(22) + 22 + labelBudget;
     final fullScreenSide = math.min(
       math.min(width * .65, 300.0),
       math.max(
