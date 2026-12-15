@@ -146,13 +146,16 @@ void main() {
     );
   }
 
-  for (final (inactive, unknownLifecycle) in [
-    (false, false),
-    (true, false),
-    (false, true),
+  for (final (inactive, unknownLifecycle, unmount) in [
+    (false, false, false),
+    (true, false, false),
+    (false, true, false),
+    (false, false, true),
   ]) {
     testWidgets(
-      'phrase initial authentication waits for uncovered foreground; inactive=$inactive unknownLifecycle=$unknownLifecycle',
+      unmount
+          ? 'removing the phrase route retires the published display before the native terminal'
+          : 'phrase initial authentication waits for uncovered foreground; inactive=$inactive unknownLifecycle=$unknownLifecycle',
       (tester) async {
         if (unknownLifecycle) {
           expect(tester.binding.lifecycleState, isNull);
@@ -228,9 +231,19 @@ void main() {
         expect(launchesWhileCovered, 0);
         expect(rig.phrase.launches, hasLength(1));
         expect(words.reads, hasLength(1));
-        expect(words.delivered!.disposed, isFalse);
+        final display = words.delivered!;
+        expect(display.disposed, isFalse);
+        expect(display.word(0), 'fixture');
+        if (unmount) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          expect(words.terminal.isCompleted, isFalse);
+          expect(display.disposed, isTrue);
+          expect(display.word(0), isEmpty);
+        }
         words.end(WordDisplayEnd.closed);
         await tester.pumpAndSettle();
+        expect(display.disposed, isTrue);
+        expect(display.word(0), isEmpty);
       },
     );
   }

@@ -693,6 +693,7 @@ void main() {
             ],
           };
           const allRows = [
+            VaultSemanticIds.settingsName,
             VaultSemanticIds.settingsConnectWallet,
             VaultSemanticIds.phraseEntry,
             VaultSemanticIds.passphraseEntry,
@@ -734,6 +735,7 @@ void main() {
               if (hidden &&
                   !blocked.contains(id) &&
                   [
+                    VaultSemanticIds.settingsName,
                     VaultSemanticIds.phraseEntry,
                     VaultSemanticIds.settingsUnlockMethod,
                     VaultSemanticIds.settingsSigning,
