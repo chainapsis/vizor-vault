@@ -83,11 +83,6 @@ final class _Rig {
     native = RecordingSharedSpendService(
       canonicalRound: true,
       replayAfterFirstReview: replays,
-      roundReviewBuilder: (id) => {
-        ...native.defaultRoundReview(id),
-        'roundCount': 3,
-        'final_round': false,
-      },
     )..installChannel();
     service = _HeldRoundService(native);
     controller = SharedRequestController(

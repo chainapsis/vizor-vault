@@ -231,6 +231,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     };
   }
 
+  int reviewedFrameCount(String ownerId) => _responseFrameCounts[ownerId]!;
+
   Future<SharedRoundBinding> binding(String id) async {
     await _platform.start(id);
     final result = await _platform.acknowledgeRoundScanHidden(
