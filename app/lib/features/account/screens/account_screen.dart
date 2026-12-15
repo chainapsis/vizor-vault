@@ -18,6 +18,7 @@ import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
+import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
@@ -26,6 +27,7 @@ import '../../../core/design/widgets/pool_badge.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/review_parts.dart' show DetailRow;
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
@@ -147,7 +149,7 @@ class _AccountScreenState extends State<AccountScreen> {
               semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
             ),
           );
-    return ScrollConfiguration(
+    final page = ScrollConfiguration(
       behavior: ScrollConfiguration.of(context)
           .copyWith(physics: const ClampingScrollPhysics()),
       child: Semantics(
@@ -228,6 +230,14 @@ class _AccountScreenState extends State<AccountScreen> {
           ],
         ),
       ),
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      minimum: const Size(
+        VaultQrPlate.responseSide,
+        VaultQrPlate.responseSide + kToolbarHeight + VaultSizing.action,
+      ),
+      child: page,
     );
   }
 }

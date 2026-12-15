@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -491,6 +492,73 @@ void main() {
   tearDown(() async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await rig.dispose();
+  });
+
+  testWidgets('account QR and playback stay together across a hinge resize', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await rig.reveal();
+    await tester.pumpWidget(_host(rig));
+    await _pump(tester);
+    final player = tester.state(find.byType(QrFramePlayer));
+    final plate = find.byKey(const ValueKey('qr-plate-square'));
+    final done = vaultControl(VaultSemanticIds.accountExportHide);
+    expect(tester.getSize(plate), const Size.square(327));
+
+    const hinge = Rect.fromLTWH(420, 0, 24, 800);
+    tester.view
+      ..physicalSize = const Size(864, 800)
+      ..displayFeatures = [
+        ui.DisplayFeature(
+          bounds: hinge,
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+    await _pump(tester);
+    expect(tester.state(find.byType(QrFramePlayer)), same(player));
+    final square = tester.getRect(plate);
+    expect(square.size, const Size.square(327));
+    final matrix = find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.painter is QrMatrixPainter,
+    );
+    expect(tester.getRect(matrix), square.deflate(16));
+    final painter =
+        tester.widget<CustomPaint>(matrix).painter! as QrMatrixPainter;
+    expect(painter.quietZoneOutside, 16);
+    final help = find.text(ScreenCopy.scanNotWorking);
+    for (final target in [
+      find.text(ScreenCopy.vaultQrCode),
+      plate,
+      help,
+      find.byKey(const ValueKey('account-share-metadata')),
+      find.text(ScreenCopy.accountQrAccessCaution),
+      done,
+    ]) {
+      final rect = tester.getRect(target);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(hinge.left));
+    }
+    await tester.tap(help);
+    await _pump(tester);
+    expect(tester.getRect(plate), square);
+    final pause = vaultControl(VaultSemanticIds.qrPause);
+    expect(pause.hitTestable(), findsOneWidget);
+    expect(tester.getRect(pause).right, lessThanOrEqualTo(hinge.left));
+
+    tester.view.resetDisplayFeatures();
+    tester.view.physicalSize = const Size(320, 740);
+    await _pump(tester);
+    expect(tester.getSize(plate), const Size.square(VaultQrPlate.responseSide));
+    expect(pause.hitTestable(), findsOneWidget);
+    expect(done.hitTestable(), findsOneWidget);
+    expect(rig.presentation.begins, hasLength(1));
+    expect(rig.presentation.ends, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final (size, scale) in [
