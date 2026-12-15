@@ -97,39 +97,51 @@ class _RetirementScreenState extends State<RetirementScreen> {
         child: AbsorbPointer(
           absorbing: busy,
           child: _presentation.outcome
-              ? VaultResult(
-                  variant: _presentation.canCheck
-                      ? VaultResultVariant.retry
-                      : VaultResultVariant.closeOnly,
-                  title: _presentation.canCheck
-                      ? ScreenCopy.checkWalletRemoval
-                      : ScreenCopy.removalNeedsAttention,
-                  detail: message == null
-                      ? ScreenCopy.removalUnconfirmed
-                      : AppCopy.message(message),
-                  handlesSystemBack: false,
-                  supportDetails: support,
-                  primaryAction: _presentation.canCheck
-                      ? VaultResultAction(
-                          label: ScreenCopy.checkRemovalAgain,
-                          identifier: VaultSemanticIds.retirementRecheck,
-                          onPressed: busy
-                              ? null
-                              : controller.checkRetirementAgain,
-                        )
-                      : VaultResultAction(
+              ? VaultTaskFrame(
+                  backgroundColor: context.colors.canvas,
+                  // Reserve the bar, available actions and one line of guidance.
+                  minimum: Size(
+                    272,
+                    52 +
+                        74 +
+                        (_presentation.canCheck ? 54 + 12 : 0) +
+                        (support == null ? 0 : 48 + 16) +
+                        MediaQuery.textScalerOf(context).scale(22),
+                  ),
+                  child: VaultResult(
+                    variant: _presentation.canCheck
+                        ? VaultResultVariant.retry
+                        : VaultResultVariant.closeOnly,
+                    title: _presentation.canCheck
+                        ? ScreenCopy.checkWalletRemoval
+                        : ScreenCopy.removalNeedsAttention,
+                    detail: message == null
+                        ? ScreenCopy.removalUnconfirmed
+                        : AppCopy.message(message),
+                    handlesSystemBack: false,
+                    supportDetails: support,
+                    primaryAction: _presentation.canCheck
+                        ? VaultResultAction(
+                            label: ScreenCopy.checkRemovalAgain,
+                            identifier: VaultSemanticIds.retirementRecheck,
+                            onPressed: busy
+                                ? null
+                                : controller.checkRetirementAgain,
+                          )
+                        : VaultResultAction(
+                            label: ScreenCopy.close,
+                            identifier: VaultSemanticIds.actionClose,
+                            onPressed: busy ? null : controller.closeRetirement,
+                          ),
+                    secondaryActions: [
+                      if (_presentation.canCheck)
+                        VaultResultAction(
                           label: ScreenCopy.close,
                           identifier: VaultSemanticIds.actionClose,
                           onPressed: busy ? null : controller.closeRetirement,
                         ),
-                  secondaryActions: [
-                    if (_presentation.canCheck)
-                      VaultResultAction(
-                        label: ScreenCopy.close,
-                        identifier: VaultSemanticIds.actionClose,
-                        onPressed: busy ? null : controller.closeRetirement,
-                      ),
-                  ],
+                    ],
+                  ),
                 )
               : VaultTaskFrame(
                   backgroundColor: context.colors.canvas,

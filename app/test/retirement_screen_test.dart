@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/retirement_diagnostic.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -59,6 +61,28 @@ class _GuideController extends AppController {
   }
 }
 
+class _OutcomeController extends _GuideController {
+  _OutcomeController(super.signer, super.service, this.retry);
+
+  final bool retry;
+  int checks = 0;
+  @override
+  bool get canCheckRetirement =>
+      stage == AppStage.retirement && retry && !retirementBusy;
+  @override
+  RetirementDiagnostic? get retirementDiagnostic => stage == AppStage.retirement
+      ? RetirementDiagnostic.tryParse({
+          'version': 1,
+          'phase': 'retirement-final-inventory',
+        })
+      : null;
+  @override
+  Future<void> checkRetirementAgain() async {
+    checks++;
+    showPending(true);
+  }
+}
+
 void main() {
   setUpAll(() async {
     final geist = FontLoader('Geist')
@@ -70,6 +94,96 @@ void main() {
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), icons.load()]);
   });
+  for (final retry in [true, false]) {
+    testWidgets(
+      'split removal result keeps actions and support together retry=$retry',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(864, 800)
+          ..displayFeatures = const [
+            ui.DisplayFeature(
+              bounds: Rect.fromLTWH(420, 0, 24, 800),
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        addTearDown(tester.view.reset);
+        final signer = VaultController(CustodyObservationNative());
+        final service = RecordingRetirementService();
+        final app = _OutcomeController(signer, service, retry);
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        app.selectSection(AppSection.settings);
+        app.openRetirement();
+        app.retirementMessage = retry
+            ? AppMessage.removalUnconfirmed
+            : AppMessage.removalCleanupUncertain;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(controller: app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final title = find.text(
+          retry
+              ? ScreenCopy.checkWalletRemoval
+              : ScreenCopy.removalNeedsAttention,
+        );
+        final check = vaultControl(VaultSemanticIds.retirementRecheck);
+        final close = vaultControl(VaultSemanticIds.actionClose);
+        final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
+        expect(check, retry ? findsOneWidget : findsNothing);
+        expect(find.byType(VaultTaskFrame), findsOneWidget);
+        for (final target in [title, support, if (retry) check, close]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(420));
+        }
+        final phase = find.text(
+          ScreenCopy.removalPhase('retirement-final-inventory'),
+        );
+        expect(phase, findsNothing);
+        await tester.tap(support);
+        await tester.pumpAndSettle();
+        expect(phase, findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(phase, findsNothing);
+        expect(title, findsOneWidget);
+        if (retry) {
+          final before = tester.getRect(check);
+          await tester.tap(check);
+          await tester.pumpAndSettle();
+          expect(tester.getRect(check), before);
+          for (final action in [check, close, support]) {
+            expect(action.hitTestable(), findsNothing);
+            await tester.tapAt(tester.getCenter(action));
+          }
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.retirement);
+          expect(app.checks, 1);
+          expect(phase, findsNothing);
+          app.showPending(false);
+          await tester.pumpAndSettle();
+          await tester.tap(close);
+        } else {
+          await tester.binding.handlePopRoute();
+        }
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.shell);
+        expect(app.section, AppSection.settings);
+        expect(service.launches, isEmpty);
+        expect(service.cancellations, isEmpty);
+      },
+    );
+  }
+
   testWidgets('split removal warning scrolls and Keep returns to Settings', (
     tester,
   ) async {
