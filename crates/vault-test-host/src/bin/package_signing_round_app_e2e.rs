@@ -1,5 +1,5 @@
 //! Packages current-account projections of accepted public signing-round captures.
-//! Replay a coordinated stage or generate a private current capture for this invocation.
+//! Replay a coordinated stage or pin one shared capture for this host build.
 
 use std::{
     collections::BTreeMap,
@@ -15,9 +15,7 @@ use vault_protocol::{
     Message, UrFragmentEncoder, UrMessageType,
     signing_round::{SigningRoundRequest, SigningRoundRequestReassembler},
 };
-use vault_test_host::signing_round_verification_fixture::{
-    FIXTURE_RELATIVE_DESTINATION, InjectedFailure, generate_to_absent_destination,
-};
+use vault_test_host::signing_round_verification_fixture::app_capture_for_packaging;
 
 const CASES: &[(&str, usize)] = &[
     ("base-ordinary-ironwood", 1),
@@ -60,17 +58,7 @@ fn run() -> Result<()> {
     ensure!(fs::symlink_metadata(&stage).is_err(), "staging path exists");
     fs::create_dir(&stage).context("create staging directory")?;
     let result = (|| {
-        let root = match env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
-            Some(root) => {
-                ensure!(!root.is_empty(), "empty staged root");
-                PathBuf::from(root).join(FIXTURE_RELATIVE_DESTINATION)
-            }
-            None => {
-                let root = stage.join("capture");
-                generate_to_absent_destination(&root, InjectedFailure::None)?;
-                root
-            }
-        };
+        let root = app_capture_for_packaging()?;
         let output = stage.join("package");
         fs::create_dir(&output)?;
         package(&root, &output, &checksum_inventory(&root)?)?;
@@ -438,6 +426,9 @@ fn sha256(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vault_test_host::signing_round_verification_fixture::{
+        InjectedFailure, generate_to_absent_destination,
+    };
 
     #[test]
     fn packaged_native_accounts_preserve_canonical_bytes() {

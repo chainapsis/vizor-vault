@@ -1967,11 +1967,11 @@ mod tests {
     }
 
     #[test]
-    fn c_round_owned_transparent_continuation_finishes_both_app_rounds() {
+    fn c_round_owned_transparent_replacement_finishes_both_app_requests() {
         let _guard = crate::global_c_abi_test_guard();
         let (begun, [first_fragments, second_fragments], record) =
             round_api::intake_tests::abi_begin_app_owned_transparent_rounds_and_record();
-        assert_eq!((first_fragments.len(), second_fragments.len()), (10, 3));
+        assert_eq!((first_fragments.len(), second_fragments.len()), (8, 3));
 
         let first_scan = token_from_scan(begun.scan);
         feed_next_request(first_scan.clone(), &first_fragments);
@@ -1993,22 +1993,30 @@ mod tests {
             vault_custody_round_finish(first_approved.lease, record.as_ptr(), record.len())
         };
         assert_eq!(first_finished.status, VaultNativeStatus::Ok);
-        let first_display = vault_round_redisplay(first_finished.response);
+        let first_display = vault_round_redisplay(first_finished.response.clone());
         assert_eq!(first_display.status, VaultNativeStatus::Ok);
         // Product Done releases only the copied display bytes.
         unsafe { crate::vault_mobile_free(first_display.metadata_json) };
 
         let second_begin = vault_custody_round_scan_begin();
         assert_eq!(second_begin.status, VaultNativeStatus::Ok);
-        assert_eq!(second_begin.frame_state, 0);
+        assert_eq!(second_begin.frame_state, 4);
         let second_scan = second_begin.scan;
         feed_next_request(second_scan.clone(), &second_fragments);
         let second_hidden = vault_round_camera_stopped(second_scan);
         assert_eq!(second_hidden.status, VaultNativeStatus::Ok);
         let second = vault_round_acknowledge_hidden(second_hidden.hidden);
         assert_eq!(second.status, VaultNativeStatus::Ok);
-        assert_eq!(second.outcome, 1);
-        assert_eq!(second.terminal_cancel.bytes, first.terminal_cancel.bytes);
+        assert_eq!(second.outcome, 3);
+        assert_ne!(second.terminal_cancel.bytes, first.terminal_cancel.bytes);
+        assert_eq!(
+            vault_round_terminal_cancel(first.terminal_cancel),
+            VaultNativeStatus::InvalidHandle
+        );
+        assert_eq!(
+            vault_round_redisplay(first_finished.response).status,
+            VaultNativeStatus::ViewingStale
+        );
         let second_review = vault_custody_round_review(second.review.clone());
         assert_eq!(second_review.status, VaultNativeStatus::Ok);
         assert!(!second_review.review_json.data.is_null());
@@ -2099,20 +2107,20 @@ mod tests {
         let hidden = vault_round_camera_stopped(scan);
         let promoted = vault_round_acknowledge_hidden(hidden.hidden);
         assert_eq!(promoted.status, VaultNativeStatus::Ok);
-        assert_eq!(promoted.outcome, 1);
+        assert_eq!(promoted.outcome, 3);
         assert_ne!(promoted.review.bytes, [0; 32]);
         assert_ne!(promoted.request_retire.bytes, [0; 32]);
         assert_ne!(promoted.terminal_cancel.bytes, [0; 32]);
-        assert_eq!(
+        assert_ne!(
             promoted.terminal_cancel.bytes,
             old_terminal.into_token().bytes
         );
         assert_eq!(promoted.response.display.bytes, [0; 32]);
         assert_eq!(promoted.response.acknowledgement.bytes, [0; 32]);
 
-        assert_ne!(
+        assert_eq!(
             vault_round_redisplay(old_response.into()).status,
-            VaultNativeStatus::Ok
+            VaultNativeStatus::ViewingStale
         );
         assert_eq!(
             vault_round_terminal_cancel(promoted.terminal_cancel),

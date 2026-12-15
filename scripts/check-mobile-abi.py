@@ -624,12 +624,12 @@ def main():
     assert library.vault_custody_validate(None, 80) == 1
     for length in (0, 32, 64, 79, 81):
         assert secret_call(library.vault_custody_validate, (payload + bytes(81))[:length]) == 1
-    # Only the account QR accepts a protected record. Mainnet remains unavailable.
+    # Before selection, a valid record has no viewing identity. Grant checks follow selection.
     assert take(library.vault_custody_pq_account_qr(None, 80)) == (1, b"")
     for length in (0, 79, 81):
         refused = secret_call(library.vault_custody_pq_account_qr, (payload + bytes(81))[:length])
         assert take(refused) == (1, b"")
-    assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (7, b"")
+    assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (14, b"")
     fixture_export = (fixture / "account-export.cbor").read_bytes()
     # Compare the live export with the independently packaged current account.
     assert hashlib.sha256(fixture_export).hexdigest() == (
@@ -662,7 +662,33 @@ def main():
     assert library.vault_viewing_install_commit(export_viewing.install) == 0
     initial_network = library.vault_network_state()
     assert (initial_network.status, initial_network.network) == (0, 1)
-    assert secret_call(library.vault_custody_export_begin, export_intent, 3).status == 7
+
+    def prepared_address_export(network):
+        # No wallet credential, read grant or protected record is supplied.
+        reserved = secret_call(library.vault_custody_export_begin, export_intent, 3)
+        assert reserved.status == 0 and any(reserved.lease.bytes)
+        try:
+            status, encoded = take(library.vault_custody_export_finish(reserved.lease))
+            assert status == 0 and len(encoded) <= 96 * 1024
+            display = json.loads(encoded)
+            assert set(display) == {"ok", "kind", "network", "address", "frame"}
+            assert display["ok"] and display["kind"] == "pqReceiveAddress"
+            assert display["network"] == network
+            if network == "mainnet":
+                assert display["address"].startswith("tu1")
+            else:
+                assert network == "testnet"
+                expected = json.loads((ROOT / "fixtures/mobile/pq-public-vault-testnet.json").read_text())
+                assert display["address"] == expected["receiveAddress"]
+            frame = display["frame"]
+            assert len(frame["modules"]) == frame["size"] ** 2
+            assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
+            return encoded
+        finally:
+            assert library.vault_custody_export_cancel(reserved.lease) in (0, 5, 6)
+
+    assert prepared_address_export("mainnet") == prepared_address_export("mainnet")
+    assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (3, b"")
     # Untrusted Testnet QR bytes cannot change the installed Mainnet selection.
     wrong_network_scan = library.vault_custody_round_scan_begin()
     assert wrong_network_scan.status == 0 and any(wrong_network_scan.scan.bytes)
@@ -689,27 +715,7 @@ def main():
     assert selected_network.epoch == initial_network.epoch + 1
     ctypes.memset(generation, 0, ctypes.sizeof(generation))
 
-    def prepared_address_export():
-        # No wallet credential, read grant or protected record is supplied.
-        reserved = secret_call(library.vault_custody_export_begin, export_intent, 3)
-        assert reserved.status == 0 and any(reserved.lease.bytes)
-        try:
-            status, encoded = take(library.vault_custody_export_finish(reserved.lease))
-            assert status == 0 and len(encoded) <= 96 * 1024
-            display = json.loads(encoded)
-            assert set(display) == {"ok", "kind", "network", "address", "frame"}
-            assert display["ok"] and display["kind"] == "pqReceiveAddress"
-            assert display["network"] == "testnet"
-            expected = json.loads((ROOT / "fixtures/mobile/pq-public-vault-testnet.json").read_text())
-            assert display["address"] == expected["receiveAddress"]
-            frame = display["frame"]
-            assert len(frame["modules"]) == frame["size"] ** 2
-            assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
-            return encoded
-        finally:
-            assert library.vault_custody_export_cancel(reserved.lease) in (0, 5, 6)
-
-    assert prepared_address_export() == prepared_address_export()
+    assert prepared_address_export("testnet") == prepared_address_export("testnet")
 
     neutral = library.vault_unified_scan_begin()
     assert neutral.status == 0 and any(neutral.lease.bytes)
@@ -1075,7 +1081,9 @@ def main():
             value = json.loads(ctypes.string_at(review.review_json.data, review.review_json.len))
             binding = bytes(review.review_binding)
             assert value["review_binding"] == binding.hex()
-            assert value["profile"] == "signing_round_v1"
+            assert value["profile"] == "signing_request" and value["schema_version"] == 1
+            assert value["purpose"] == "payment" and value["network"] == "testnet"
+            assert value["member_count"] == 1
         finally:
             library.vault_mobile_free(review.review_json)
         return acknowledged, binding
