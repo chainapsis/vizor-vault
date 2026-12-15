@@ -16,7 +16,9 @@ final class SelectedScanStateTests: XCTestCase {
 
   func testNativeCapturedFamilyBoundsMailboxBeforePublication() {
     for signingRound in [false, true] {
-      let expected: UInt32 = signingRound ? 180 : 128
+      // This mailbox carries both ordinary and PQ progress. Rust enforces
+      // the smaller ordinary limit before publishing to the shared mailbox.
+      let expected: UInt32 = signingRound ? 256 : 128
       let maximumUnique: UInt32 = signingRound ? 512 : 256
       let state = IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, signingRound: signingRound, progress: .init(unique: 1, expected: expected), changed: { _ in })!
       XCTAssertTrue(state.publishProgress(.init(unique: maximumUnique, expected: expected)))
@@ -120,7 +122,10 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertNil(state(unique: 1, expected: 0))
     XCTAssertNil(state(unique: 0, expected: 0))
     XCTAssertNil(state(unique: 513, expected: 180))
-    XCTAssertNil(state(unique: 512, expected: 181))
+    XCTAssertNotNil(state(unique: 512, expected: 181))
+    XCTAssertNotNil(state(unique: 512, expected: 256))
+    XCTAssertNil(state(unique: 513, expected: 256))
+    XCTAssertNil(state(unique: 512, expected: 257))
 
     let beyondSourceCount = try XCTUnwrap(state(unique: 181, expected: 180))
     XCTAssertTrue(beyondSourceCount.publishProgress(.init(unique: 512, expected: 180)))

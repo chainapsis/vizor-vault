@@ -1249,7 +1249,16 @@ final class SharedSpendTests: XCTestCase {
       metadata["itemCount"] = source["member_count"]
       XCTAssertTrue(try XCTUnwrap(parseRoundFrames(metadata), file: file, line: line).matches(parsed),
         file: file, line: line)
-      for (key, mismatch) in [("canonicalBytes", byteCount + 1), ("frameCount", frameCount == 1 ? 2 : frameCount - 1)] {
+      // At the envelope ceiling, +1 must fail parsing. Use an in-range
+      // mismatch as well so the exact review binding is still exercised.
+      var wrongBytes = byteCount + 1
+      if byteCount == IOSSigningRoundLimits.maximumEnvelopeBytes {
+        var oversized = metadata
+        oversized["canonicalBytes"] = wrongBytes
+        XCTAssertNil(parseRoundFrames(oversized), file: file, line: line)
+        wrongBytes = byteCount - 1
+      }
+      for (key, mismatch) in [("canonicalBytes", wrongBytes), ("frameCount", frameCount == 1 ? 2 : frameCount - 1)] {
         var wrong = metadata; wrong[key] = mismatch
         XCTAssertFalse(try XCTUnwrap(parseRoundFrames(wrong), file: file, line: line).matches(parsed),
           key, file: file, line: line)
@@ -2341,6 +2350,7 @@ final class SharedSpendTests: XCTestCase {
           handle: second.handle, result: roundHidden(21),
           completeCamera: { true }
         ))
+        XCTAssertEqual((reviewed?["review"] as? [String: Any])?["operation_id"] as? String, reviewOperationId)
         reviewOperationId = String(repeating: "cd", count: 32)
         var replacement: [String: Any]?
         coordinator.acknowledgeHidden(id: id, handle: second.handle) {
@@ -2356,10 +2366,11 @@ final class SharedSpendTests: XCTestCase {
 
         XCTAssertEqual(replacement?["outcome"] as? String, "replaced")
         XCTAssertNotEqual(replacement?["ownerId"] as? String, id)
-        XCTAssertEqual(
-          ((replacement?["review"] as? [String: Any])?["round_index"] as? NSNumber)?.intValue,
-          0
-        )
+        let fresh = replacement?["review"] as? [String: Any]
+        XCTAssertEqual(fresh?["operation_id"] as? String, reviewOperationId)
+        XCTAssertNotEqual(fresh?["operation_id"] as? String,
+                          (reviewed?["review"] as? [String: Any])?["operation_id"] as? String)
+        XCTAssertNil(fresh?["round_index"])
         XCTAssertEqual(acknowledgedTokens.count, 2)
         for (token, expected) in zip(acknowledgedTokens, [roundHidden(11).hidden, roundHidden(21).hidden]) {
           XCTAssertTrue(IOSSharedSpendBytes.sameToken(token, expected))
