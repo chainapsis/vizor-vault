@@ -30,6 +30,10 @@ fn a_coin_paid_to_an_account_qr_key_can_be_spent() {
     for network in NETWORKS {
         let (wallet, account) = selected(network);
         let keys = account_keys(wallet.seed(), &account).unwrap();
+        assert_eq!(account.account_index.value(), 0);
+        assert_eq!(keys.start_index(), 0);
+        assert_eq!(keys.public_keys().len(), 2);
+        assert_ne!(keys.public_keys()[0], keys.public_keys()[1]);
         for (key_index, key) in (keys.start_index()..).zip(keys.public_keys()) {
             let mut spend = wallet.payment().unwrap();
             spend.inputs[0] = wallet.input(key_index).unwrap();

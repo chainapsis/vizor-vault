@@ -26,6 +26,7 @@ pub fn other_wallet() -> PqWallet {
 /// What viewing data says about the wallet's account.
 pub fn account() -> PqAccount {
     PqAccount {
+        account_index: vault_protocol::VaultAccountIndex::SELECTED,
         network: NetworkId::Testnet,
         commitment: COMMITMENT,
         seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
@@ -80,6 +81,7 @@ pub fn selected(network: NetworkId) -> (PqWallet, PqAccount) {
     let export = vault_test_host::round_fixture::account_from_seed(network, wallet.seed()).unwrap();
     let context = vault_core::AccountContext::from_account_export(&export).unwrap();
     let account = PqAccount {
+        account_index: context.account_index(),
         network,
         commitment: export.account_commitment,
         seed_fingerprint: *export.seed_fingerprint.as_bytes(),
