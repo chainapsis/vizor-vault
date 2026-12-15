@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
-import 'package:vizor_vault/app/navigation/app_state.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/setup/screens/how_it_works_screen.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -45,6 +47,77 @@ void main() {
       expect(rig.recovery.calls, isEmpty);
     },
   );
+  for (final another in [false, true]) {
+    testWidgets(
+      'split introduction keeps content and actions together, another=$another',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(864, 640)
+          ..displayFeatures = const [
+            ui.DisplayFeature(
+              bounds: Rect.fromLTWH(420, 0, 24, 640),
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        addTearDown(tester.view.reset);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        if (!another) rig.empty();
+        await rig.app.refreshInventory();
+        if (another) {
+          rig.app.selectSection(AppSection.settings);
+          await rig.app.addWallet();
+        } else {
+          await rig.app.begin();
+        }
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final heading = find.text(
+          another ? 'Add more vaults' : 'Two phones,\none wallet',
+        );
+        final last = find.textContaining(
+          another ? 'to open that vault.' : 'except QR codes.',
+        );
+        final next = vaultControl(VaultSemanticIds.setupHowContinue);
+        final back = vaultControl(VaultSemanticIds.actionBack);
+        for (final target in [heading, last, next, back]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(420));
+        }
+        final dock = tester.getRect(next);
+        await tester.ensureVisible(last);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(last).bottom, lessThanOrEqualTo(dock.top));
+        expect(tester.getRect(next), dock);
+        expect(back.hitTestable(), findsOneWidget);
+        await tester.tap(next);
+        await tester.pumpAndSettle();
+        expect(find.byType(HowItWorksScreen), findsNothing);
+        expect(rig.app.stage, another ? AppStage.welcome : AppStage.checklist);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        if (another) {
+          expect(rig.app.section, AppSection.settings);
+          expect(rig.app.stage, AppStage.shell);
+        } else {
+          expect(heading, findsOneWidget);
+          await tester.tap(back);
+          await tester.pumpAndSettle();
+          expect(rig.app.stage, AppStage.welcome);
+        }
+        expect(rig.recovery.calls, isEmpty);
+      },
+    );
+  }
+
   for (final restore in [false, true]) {
     test(
       'both setup routes wait for introduction and protection: restore=$restore',
