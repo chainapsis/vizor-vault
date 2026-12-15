@@ -48,6 +48,7 @@ Future<VaultWindowMode> _pump(
               companionMinimum: companion,
             );
             mode = layout.mode;
+            if (layout.companion != null) expect(layout.unusedPane, isNull);
             return Stack(
               fit: StackFit.expand,
               children: [
@@ -71,7 +72,89 @@ Future<VaultWindowMode> _pump(
   return mode;
 }
 
+Future<void> _pumpTask(
+  WidgetTester tester,
+  List<ui.DisplayFeature> features,
+) async {
+  const size = Size(900, 800);
+  await tester.binding.setSurfaceSize(size);
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: MediaQuery(
+        data: MediaQueryData(size: size, displayFeatures: features),
+        child: const VaultTaskFrame(
+          minimum: Size(272, 320),
+          backgroundColor: Color(0xff111111),
+          child: SizedBox(key: _task),
+        ),
+      ),
+    ),
+  );
+}
+
 void main() {
+  testWidgets(
+    'a decorative mark follows the unused pane without taking input',
+    (t) async {
+      final mark = find.byType(CustomPaint);
+      await _pumpTask(t, [_feature(const Rect.fromLTWH(400, 0, 24, 800))]);
+      final task = t.element(find.byKey(_task));
+      expect(
+        t.getRect(find.byKey(_task)),
+        const Rect.fromLTWH(424, 0, 476, 800),
+      );
+      expect(t.getCenter(mark), const Offset(200, 400));
+      expect(mark.hitTestable(), findsNothing);
+      expect(
+        find.ancestor(of: mark, matching: find.byType(ExcludeSemantics)),
+        findsOneWidget,
+      );
+      expect(t.hasRunningAnimations, isFalse);
+
+      await _pumpTask(t, [
+        _feature(
+          const Rect.fromLTWH(0, 400, 900, 0),
+          type: ui.DisplayFeatureType.fold,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ]);
+      expect(t.getCenter(mark), const Offset(450, 600));
+      expect(t.getRect(find.byKey(_task)).bottom, 400);
+      await _pumpTask(t, []);
+      expect(mark, findsNothing);
+      expect(t.element(find.byKey(_task)), same(task));
+    },
+  );
+
+  testWidgets(
+    'gutters, cutouts, flat creases and obstructed panes stay blank',
+    (t) async {
+      final notch = _feature(
+        const Rect.fromLTWH(660, 380, 32, 40),
+        type: ui.DisplayFeatureType.cutout,
+      );
+      for (final features in <List<ui.DisplayFeature>>[
+        [],
+        [notch],
+        [
+          _feature(
+            const Rect.fromLTWH(450, 0, 0, 800),
+            type: ui.DisplayFeatureType.fold,
+            state: ui.DisplayFeatureState.postureFlat,
+          ),
+        ],
+        [_feature(const Rect.fromLTWH(438, 0, 24, 300))],
+        [_feature(const Rect.fromLTWH(438, 0, 24, 800)), notch],
+        [_feature(const Rect.fromLTWH(60, 0, 24, 800))],
+      ]) {
+        await _pumpTask(t, features);
+        expect(find.byType(CustomPaint), findsNothing);
+      }
+    },
+  );
+
   testWidgets('600 uses safe width and the outer page stays capped', (t) async {
     const safe = EdgeInsets.fromLTRB(12, 47, 24, 34);
     for (final width in [599.0, 600.0, 839.0]) {
