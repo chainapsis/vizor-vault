@@ -99,7 +99,7 @@ void main() {
               'id': id,
               'phase': 'response',
               'displayId': sharedSpendFixtureDisplayId,
-              'frameCount': 1,
+              'frameCount': service.reviewedFrameCount(id),
               'coarserFrameCounts': <int>[],
               'repairFrameCount': 0,
             },
@@ -108,7 +108,7 @@ void main() {
               'id': id,
               'displayId': sharedSpendFixtureDisplayId,
               'index': arguments['index'],
-              'count': 1,
+              'count': service.reviewedFrameCount(id),
               'size': 21,
               'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
             },
@@ -122,6 +122,7 @@ void main() {
               'version': 1,
               'id': id,
               'status': 'revoked',
+              'retained': false,
             },
             'concealSharedSpendResponse' => {
               'version': 1,
@@ -291,7 +292,12 @@ void main() {
         expect(service.approvals, [firstId]);
         expect(service.approvalBindings, hasLength(frozenBinding + 1));
         expect(find.text('Done'), findsOneWidget);
-        expect(find.byType(LazyQrFramePlayer), findsOneWidget);
+        final player = find.byType(LazyQrFramePlayer);
+        expect(player, findsOneWidget);
+        expect(
+          tester.widget<LazyQrFramePlayer>(player).source.frameCount,
+          service.reviewedFrameCount(firstId),
+        );
         expect(
           channelCalls.where((call) => call.method == 'beginQrPresentation'),
           hasLength(1),
