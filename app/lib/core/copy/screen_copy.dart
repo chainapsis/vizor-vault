@@ -552,8 +552,6 @@ abstract final class ScreenCopy {
   static String delegateAmountVerb(String amount) =>
       'delegate ${amountWithUnit(amount)}';
   static const thisAccount = 'This account';
-  static const stepTwoOfTwo = 'Step 2 of 2';
-  static const continueVotingDelegation = 'Continue voting delegation';
   static const delegateVotingPower = 'Delegate voting power';
   static const reviewShielding = 'Review shielding';
   static const reviewTransactions = 'Review transactions';
@@ -563,14 +561,9 @@ abstract final class ScreenCopy {
   static const reviewMigration = 'Review migration';
   static const signedResponseQr = 'Signed response QR';
   static const signed = 'Signed';
-  static String signedOf(int index, int count) => 'Signed $index of $count';
   static const signingRequest = 'Signing request';
   static const votingPower = 'Voting power';
   static const to = 'To';
-  static const scanNextRequest = 'Scan next request';
-  static const signNextRound = 'Sign next round';
-  static String voteResponseStep(int index, int count) =>
-      'Round $index of $count · $stepTwoOfTwo';
   static const done = 'Done';
   static String slideTo(String action) => 'Slide to $action';
   static String capitalizedAction(String action) =>
@@ -589,7 +582,6 @@ abstract final class ScreenCopy {
       'Return to Vizor Wallet to prepare a new request.';
   static const checkWalletBeforeSigning =
       'Check Vizor Wallet before signing again.';
-  static String requestOf(int index, int count) => 'Request $index of $count';
   static String responseBoundary(String boundary) =>
       'Response boundary: $boundary';
   static String failureCode(String code) => supportCode(code);

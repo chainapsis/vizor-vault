@@ -456,11 +456,7 @@ Future<void> _prepare(
       late final RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
         canonicalRound: true,
-        roundReviewBuilder: (id) => {
-          ...service.defaultRoundReview(id),
-          'roundCount': 2,
-          'final_round': false,
-        },
+        roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
       )..installChannel();
       final app = await _lockedApp(signer, requests: service);
       addTearDown(() async {
@@ -492,7 +488,7 @@ Future<void> _prepare(
       await tester.runAsync(app.requests.approve);
       await _pump(tester);
       expect(app.requests.phase, RequestPhase.responded);
-      expect(app.requests.remainingRoundExitFence, isNotNull);
+      expect(app.requests.response, isNotNull);
       await tester.runAsync(() async {
         app.onLifecycle(AppLifecycleState.paused);
         await Future<void>.delayed(Duration.zero);

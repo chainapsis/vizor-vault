@@ -54,7 +54,7 @@ final class RecordingUnifiedScanService implements UnifiedScanClient {
       if (selectionKind == 'request') ...{
         'phase': 'scanning',
 
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
       },
     },

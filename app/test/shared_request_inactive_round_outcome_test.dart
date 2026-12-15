@@ -56,7 +56,7 @@ final class _HeldRoundService implements SigningRoundClient {
     int index,
   ) => native.responseFrame(id, response, index);
   @override
-  Future<void> cancel(String id, {String? handle}) =>
+  Future<SigningScanCancelOutcome> cancel(String id, {String? handle}) =>
       native.cancel(id, handle: handle);
   @override
   Future<void> concealResponse(String id, String displayId) =>

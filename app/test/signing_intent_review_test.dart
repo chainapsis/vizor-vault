@@ -23,6 +23,8 @@ import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/payment_round_test_fixtures.dart';
+import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -32,10 +34,9 @@ Map<String, dynamic> _selfPaymentRound({
   required bool external,
   required bool zeroValue,
 }) {
-  final source = jsonDecode(
-    File('../fixtures/app/output-roles/self-mainnet.native-review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final source = syntheticHistoricalPaymentRound(
+    'output-roles/self-mainnet.native-review.json',
+  );
   final content = source['content'] as Map<String, dynamic>;
   final member = (content['members'] as List).single as Map<String, dynamic>;
   final review = member['review'] as Map<String, dynamic>;
@@ -85,7 +86,98 @@ Map<String, dynamic> _selfPaymentRound({
   return source;
 }
 
+typedef _SyntheticOrdinaryPair = ({
+  Map<String, dynamic> source,
+  String binding,
+});
+
+// Display-only repetition; this does not establish native batch admission.
+_SyntheticOrdinaryPair _syntheticOrdinaryPair() {
+  final capture = independentReviewCapture('ordinary-send-review.json');
+  final original = jsonEncode(capture);
+  final binding = capture['review_binding'] as String;
+  final parent = NativeSigningRoundReview.fromNative(
+    capture,
+    expectedBinding: binding,
+  );
+  expect(parent.operationId, capture['operation_id']);
+  expect(parent.requestDigest, capture['request_digest']);
+  expect(parent.reviewBinding, binding);
+  expect(parent.network.name, 'mainnet');
+  expect(parent.memberCount, 1);
+  expect(parent.members.single.ordinal, 0);
+  final displayCopy = jsonDecode(original) as Map<String, dynamic>;
+  final synthetic = repeatIndependentRoundMembers(displayCopy, count: 2);
+  expect(synthetic['member_count'], 2);
+  expect(
+    (synthetic['content']['members'] as List).map(
+      (member) => member['ordinal'],
+    ),
+    [0, 1],
+  );
+  expect(jsonEncode(capture) == original, isTrue);
+  addTearDown(() {
+    expect(jsonEncode(capture) == original, isTrue);
+    expect(
+      jsonEncode(independentReviewCapture('ordinary-send-review.json')) ==
+          original,
+      isTrue,
+    );
+  });
+  return (source: synthetic, binding: binding);
+}
+
 void main() {
+  test('historical batch-details fixture keeps provenance and is refused', () {
+    final capture = independentReviewCapture('ordinary-send-review.json');
+    final original = jsonEncode(capture);
+    NativeSigningRoundReview.fromNative(
+      capture,
+      expectedBinding: capture['review_binding'] as String,
+    );
+    addTearDown(() => expect(jsonEncode(capture) == original, isTrue));
+    const filename = 'signing_round_schema2_review.json';
+    final file = File('../fixtures/app/$filename');
+    final source = file.readAsStringSync();
+    final provenance = jsonDecode(
+      File('../fixtures/app/signing_round_schema2_review.provenance.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final publication = jsonDecode(
+      File('../fixtures/app/wire-compaction-provenance.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final projection = (publication['files'] as List).cast<Map>().singleWhere(
+      (entry) => entry['path'] == 'app/test/fixtures/$filename',
+    );
+    final checksum = Process.runSync('python3', [
+      '-c',
+      'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+      file.path,
+    ]);
+    const expected =
+        '21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b';
+    expect(checksum.exitCode, 0);
+    expect((checksum.stdout as String).trim(), expected);
+    expect(provenance['sha256'], expected);
+    expect(provenance['source'], 'wire-compaction-provenance.json');
+    expect(provenance['publicFixturesOnly'], isTrue);
+    expect(publication['publicFixturesOnly'], isTrue);
+    expect(publication['factsEdited'], isFalse);
+    expect(projection['sha256'], expected);
+    expect(projection['bytes'], file.lengthSync());
+    final old = jsonDecode(source) as Map<String, dynamic>;
+    expect(old['schema_version'], 2);
+    expect(
+      () => NativeSigningRoundReview.fromNative(
+        old,
+        expectedBinding: old['review_binding'] as String,
+      ),
+      throwsFormatException,
+    );
+    expect(file.readAsStringSync(), source);
+  });
+
   for (final sourceMessage in [false, true]) {
     testWidgets(
       'RTL memo preserves numeric group paint order and exact semantic text sourceMessage=$sourceMessage',
@@ -281,16 +373,11 @@ void main() {
   testWidgets(
     'batch details start with transaction facts and retain main review facts',
     (tester) async {
-      final source = repeatIndependentRoundMembers(
-        jsonDecode(
-          File('../fixtures/app/signing_round_schema2_review.json')
-              .readAsStringSync(),
-        ) as Map<String, dynamic>,
-        count: 2,
-      );
+      final synthetic = _syntheticOrdinaryPair();
+      final source = synthetic.source;
       final review = NativeSigningRoundReview.fromNative(
         source,
-        expectedBinding: source['review_binding'] as String,
+        expectedBinding: synthetic.binding,
       );
       final accountName = AccountDisplayName.fromLocalInput('Daily spending');
       await tester.pumpWidget(
@@ -341,7 +428,7 @@ void main() {
 
       for (final member in review.members) {
         final disclosure = find.byKey(
-          ValueKey('review-transaction-details-${member.globalOrdinal}'),
+          ValueKey('review-transaction-details-${member.ordinal}'),
         );
         final row = find.descendant(
           of: disclosure,
@@ -414,9 +501,7 @@ void main() {
         findsNWidgets(1 + review.members.length),
       );
       for (final member in review.members) {
-        final section = find.byKey(
-          ValueKey('round-member-${member.globalOrdinal}'),
-        );
+        final section = find.byKey(ValueKey('round-member-${member.ordinal}'));
         expect(section, findsOneWidget);
         final amounts = tester
             .widgetList<VaultAmountText>(
@@ -862,12 +947,9 @@ void main() {
   );
 
   testWidgets(
-    'linked review shows final recipients and the native aggregate debit',
+    'independent review shows recipients and the native aggregate debit',
     (tester) async {
-      final source = jsonDecode(
-        File('../fixtures/app/signing_round_owned_transparent_review.json')
-            .readAsStringSync(),
-      ) as Map<String, dynamic>;
+      final source = currentPaymentRound('owned-transparent.json');
       final round = NativeSigningRoundReview.fromNative(
         source,
         expectedBinding: source['review_binding'] as String,
@@ -900,7 +982,7 @@ void main() {
         for (final output in member.review.review.payments) {
           final intermediate = round.intermediates.any(
             (link) =>
-                link.parentOrdinal == member.globalOrdinal &&
+                link.parentOrdinal == member.ordinal &&
                 link.pool == output.pool &&
                 link.actionIndex == output.actionIndex,
           );
@@ -916,7 +998,14 @@ void main() {
       expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
       expect(find.byType(VaultCautionCard), findsOneWidget);
       expect(
-        tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.globe)).color,
+        tester
+            .widget<VaultIcon>(
+              find.descendant(
+                of: find.byType(VaultCautionCard),
+                matching: find.byType(VaultIcon),
+              ),
+            )
+            .color,
         const Color(0xFF845B15),
       );
       final hero = tester.widget<Text>(

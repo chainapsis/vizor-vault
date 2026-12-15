@@ -71,6 +71,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   final terminated = <String>[];
   final channelCalls = <MethodCall>[];
   final _signingRoundById = <String, bool>{};
+  final _responseFrameCounts = <String, int>{};
 
   /// An existing public raster for layout captures, not a wire-response claim.
   Map<String, dynamic>? presentationFrame;
@@ -152,14 +153,13 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   }
 
   @override
-  Future<void> cancel(String id, {String? handle}) async {
+  Future<SigningScanCancelOutcome> cancel(String id, {String? handle}) async {
     _recordCancel(id, handle: handle);
     if (onNativeCleanup != null) await onNativeCleanup!(id);
     if (onCancel != null) {
       await onCancel!(id);
-    } else {
-      await _platform.cancel(id, handle: handle);
     }
+    return _platform.cancel(id, handle: handle);
   }
 
   void _recordCancel(String id, {String? handle}) {
@@ -214,16 +214,22 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 
   Map<String, dynamic> roundReview(String id) => _roundReview(id);
 
-  Map<String, dynamic> adoptedReviewReply(String id) => {
-    'version': 1,
-    'outcome': 'reviewed',
-    'id': id,
-    'phase': 'reviewing',
-    'ownerId': roundOwnerId ?? id,
-    'reviewId': sharedSpendFixtureHandle,
-    'binding': sharedSpendFixtureHandle,
-    'review': _roundReview(id),
-  };
+  Map<String, dynamic> adoptedReviewReply(String id) {
+    final review = _roundReview(id);
+    final owner = roundOwnerId ?? id;
+    _responseFrameCounts[owner] =
+        (review['projected_response_geometry'] as Map)['fragment_count'] as int;
+    return {
+      'version': 1,
+      'outcome': 'reviewed',
+      'id': id,
+      'phase': 'reviewing',
+      'ownerId': owner,
+      'reviewId': sharedSpendFixtureHandle,
+      'binding': review['review_binding'],
+      'review': review,
+    };
+  }
 
   Future<SharedRoundBinding> binding(String id) async {
     await _platform.start(id);
@@ -303,7 +309,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'handle': sharedSpendFixtureHandle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
       },
       'acknowledgeSigningScanHidden' =>
@@ -315,7 +321,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
                 'phase': 'response',
                 'ownerId': roundOwnerId ?? id,
                 'displayId': sharedSpendFixtureDisplayId,
-                'frameCount': 2,
+                'frameCount': _responseFrameCounts[roundOwnerId ?? id] ?? 2,
                 'coarserFrameCounts': <int>[],
                 'repairFrameCount': 0,
               }
@@ -325,7 +331,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
-        'frameCount': 2,
+        'frameCount': _responseFrameCounts[id] ?? 2,
         'coarserFrameCounts': <int>[],
         'repairFrameCount': 0,
       },
@@ -334,14 +340,19 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'displayId': arguments['displayId'],
         'index': arguments['index'],
-        'count': 2,
+        'count': _responseFrameCounts[id] ?? 2,
         'size': presentationFrame?['size'] ?? 21,
         'modules': Uint8List.fromList(
           (presentationFrame?['modules'] as String? ?? '0' * (21 * 21))
               .codeUnits,
         ),
       },
-      'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
+      'cancelSigningScan' => {
+        'version': 1,
+        'id': id,
+        'status': 'revoked',
+        'retained': false,
+      },
       'acknowledgeSharedSpendHidden' => throw PlatformException(
         code: 'unimplemented',
       ),
@@ -355,7 +366,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
-        'frameCount': 2,
+        'frameCount': _responseFrameCounts[id] ?? 2,
         'coarserFrameCounts': <int>[],
         'repairFrameCount': 0,
       },
@@ -399,7 +410,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     final members = [
       for (var index = 0; index < memberCount; index++)
         {
-          'global_ordinal': index,
+          'ordinal': index,
           'review': {
             'schema_version': 2,
             'request_id': (index == 0 ? '81' : '82') * 32,
@@ -426,21 +437,17 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         },
     ];
     return {
-      'schema_version': 2,
-      'profile': 'signing_round_v1',
+      'schema_version': 3,
+      'profile': 'signing_request',
       'purpose': 'voting_delegation',
       'operation_id': id,
-      'manifest_digest': '34' * 32,
-      'round_index': 0,
-      'roundCount': 1,
-      'first_ordinal': 0,
-      'end_ordinal': memberCount,
-      'expected_prefix_digest': null,
-      'projected_prefix_digest': '56' * 32,
-      'final_round': true,
+      'request_digest': '34' * 32,
+      'network': 'testnet',
+      'account_commitment': account,
+      'member_count': memberCount,
       'review_binding': sharedSpendFixtureHandle,
       'projected_response_geometry': {
-        'canonical_bytes': 512,
+        'canonical_bytes': 601,
         'fragment_count': 2,
         'max_qr_side': null,
         'qr_payload_bytes': null,
@@ -462,11 +469,44 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 
 Map<String, dynamic> signingRoundReviewFixture(
   String id,
-  Map<String, dynamic> source,
-) {
-  final member = Map<String, dynamic>.from(source)
-    ..['schema_version'] = 3
-    ..['transparent_inputs'] = <Object>[];
+  Map<String, dynamic> source, {
+  int responseFrames = 2,
+}) {
+  // Author a synthetic current DTO from public presentation facts. This is not
+  // a producer capture, a schema upgrade of a historical envelope, or proof of
+  // PCZT/hash admission. Real producer tests use independentAdapterCorpus.
+  final member = <String, dynamic>{
+    'schema_version': 3,
+    for (final key in [
+      'request_id',
+      'request_digest',
+      'review_hash',
+      'network',
+      'account_commitment',
+      'transaction_version',
+      'consensus_branch_id',
+      'expiry_height',
+      'scope',
+      'effect_hash',
+      'shielded_sighash',
+      'inputs',
+      'outputs',
+      'opaque_zero_outputs',
+      'pool_balances',
+      'fee_zat',
+      'conventional_fee_zat',
+      'fee_overpay_zat',
+      'fee_above_standard',
+      'change_index_unusual',
+      'external_payment_zat',
+      'external_debit_zat',
+      'required_signatures',
+      'action_counts',
+      'resource_usage',
+    ])
+      key: source[key],
+    'transparent_inputs': source['transparent_inputs'] ?? <Object>[],
+  };
   final pools = <Map<String, dynamic>>[];
   for (final value in source['pool_balances'] as List) {
     final balance = Map<String, dynamic>.from(value as Map);
@@ -490,22 +530,18 @@ Map<String, dynamic> signingRoundReviewFixture(
     });
   }
   return {
-    'schema_version': 2,
-    'profile': 'signing_round_v1',
+    'schema_version': 3,
+    'profile': 'signing_request',
     'purpose': 'payment',
     'operation_id': id,
-    'manifest_digest': '34' * 32,
-    'round_index': 0,
-    'roundCount': 1,
-    'first_ordinal': 0,
-    'end_ordinal': 1,
-    'expected_prefix_digest': null,
-    'projected_prefix_digest': '56' * 32,
-    'final_round': true,
+    'request_digest': '34' * 32,
+    'network': member['network'],
+    'account_commitment': member['account_commitment'],
+    'member_count': 1,
     'review_binding': sharedSpendFixtureHandle,
     'projected_response_geometry': {
-      'canonical_bytes': 512,
-      'fragment_count': 2,
+      'canonical_bytes': (responseFrames - 1) * 600 + 1,
+      'fragment_count': responseFrames,
       'max_qr_side': null,
       'qr_payload_bytes': null,
     },
@@ -518,7 +554,7 @@ Map<String, dynamic> signingRoundReviewFixture(
       'verified_intermediates': <Object>[],
       'members': [
         {
-          'global_ordinal': 0,
+          'ordinal': 0,
           'change_index_unusual': source['change_index_unusual'],
           'review': member,
         },

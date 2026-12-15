@@ -39,7 +39,7 @@ Map<String, dynamic> _selection({
     if (kind == 'request') ...{
       'phase': 'scanning',
 
-      'stagedFinalCandidate': false,
+      'replacementCandidate': false,
       'signingRound': signingRound,
     },
   },
@@ -861,7 +861,7 @@ void main() {
   test('request selection rejects staged-final adoption', () {
     final neutral = UnifiedScanSession.fromReply(_start(), _id);
     final invalid = _selection();
-    (invalid['session'] as Map<String, dynamic>)['stagedFinalCandidate'] = true;
+    (invalid['session'] as Map<String, dynamic>)['replacementCandidate'] = true;
     expect(
       () => UnifiedScanSelection.fromReply(invalid, neutral),
       throwsA(isA<NativeFailure>()),

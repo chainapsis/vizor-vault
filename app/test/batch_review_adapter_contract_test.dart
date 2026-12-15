@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -9,12 +6,11 @@ import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
 import 'support/credential_terminal_fixture.dart';
 import 'support/wallet_context_fixture.dart';
+import 'support/independent_adapter_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final corpus = jsonDecode(
-    File('../fixtures/adapter-contracts/batch-review.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final corpus = independentAdapterCorpus('batch-review.json');
   final proof = corpus['binding_proof'] as Map<String, dynamic>;
   final cases = (corpus['cases'] as List).cast<Map<String, dynamic>>();
   const ids = {
@@ -23,38 +19,36 @@ void main() {
     'wrong_binding',
     'member_count',
     'member_order',
-    'expected_prefix_mismatch',
-    'projected_prefix_mismatch',
+    'request_digest_mismatch',
+    'account_commitment_mismatch',
     'conflicting_fee_flag',
     'oversized_geometry',
-    'status_26',
   };
   test(
     'batch corpus retains a real predecessor and two distinct current members',
     () {
       expect(corpus['public_fixture'], isTrue);
       expect(corpus['normalized_fields'], isEmpty);
-      expect(cases, hasLength(10));
+      expect(cases, hasLength(9));
       expect(cases.map((value) => value['id']).toSet(), ids);
       final valid =
           cases.singleWhere((value) => value['id'] == 'valid')['review'] as Map;
       for (final field in [
         'review_binding',
         'operation_id',
-        'manifest_digest',
-        'round_index',
-        'first_ordinal',
-        'end_ordinal',
-        'expected_prefix_digest',
-        'projected_prefix_digest',
+        'request_digest',
+        'network',
+        'account_commitment',
+        'member_count',
       ]) {
         expect(valid[field], proof[field], reason: field);
       }
-      expect(valid['round_index'], 1);
-      expect(valid['roundCount'], 2);
+      expect(valid['schema_version'], 3);
+      expect(valid['profile'], 'signing_request');
+      expect(valid['member_count'], 2);
       expect(
-        (corpus['predecessor_review'] as Map)['projected_prefix_digest'],
-        proof['expected_prefix_digest'],
+        (corpus['predecessor_review'] as Map)['operation_id'],
+        isNot(valid['operation_id']),
       );
       final members = (valid['content'] as Map)['members'] as List;
       expect(members, hasLength(2));
@@ -65,32 +59,28 @@ void main() {
       for (var index = 0; index < 2; index++) {
         final member = members[index] as Map;
         final bound = (proof['members'] as List)[index] as Map;
-        expect(member['global_ordinal'], bound['global_ordinal']);
+        expect(member['ordinal'], bound['ordinal']);
         for (final field in ['request_id', 'request_digest', 'review_hash']) {
           expect((member['review'] as Map)[field], bound[field], reason: field);
         }
       }
     },
   );
-  for (final id in ids.where((id) => id != 'status_26')) {
+  for (final id in ids) {
     test('batch Dart projection: $id', () {
       final value = cases.singleWhere((value) => value['id'] == id);
       NativeSigningRoundReview parse() => NativeSigningRoundReview.fromNative(
         value['review'],
         expectedBinding: proof['review_binding'] as String,
       );
-      if (const {
-        'valid',
-        'expected_prefix_mismatch',
-        'projected_prefix_mismatch',
-      }.contains(id)) {
-        // Rust owns prefix meaning; Dart checks the shape of its already-validated projection.
+      if (const {'valid', 'request_digest_mismatch'}.contains(id)) {
+        // Rust owns Hreq meaning; Dart preserves its bounded immutable projection.
         final parsed = parse();
         expect(parsed.members, hasLength(2));
-        expect(parsed.roundIndex, 1);
+        expect(parsed.memberCount, 2);
         expect(
-          parsed.projectedPrefixDigest,
-          (value['review'] as Map)['projected_prefix_digest'],
+          parsed.requestDigest,
+          (value['review'] as Map)['request_digest'],
         );
       } else {
         expect(parse, throwsFormatException);
@@ -101,8 +91,8 @@ void main() {
     test(
       'batch status 26 preserves the existing $platform rejection',
       () async {
-        final value = cases.singleWhere((value) => value['id'] == 'status_26');
-        expect(value['status'], 26);
+        // Transport-only refusal control. The current independent producer no
+        // longer exports this continuation case; status retirement is separate.
         final expectedCode = platform == 'Android'
             ? 'native'
             : 'round_continuation_unavailable';
@@ -119,7 +109,7 @@ void main() {
               'id': id,
               'handle': handle,
               'phase': 'scanning',
-              'stagedFinalCandidate': false,
+              'replacementCandidate': false,
               'signingRound': true,
             };
           }

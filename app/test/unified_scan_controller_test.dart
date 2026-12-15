@@ -50,7 +50,7 @@ UnifiedScanSelection _selection(
     if (kind == 'request') ...{
       'phase': 'scanning',
 
-      'stagedFinalCandidate': false,
+      'replacementCandidate': false,
       'signingRound': true,
     },
   },

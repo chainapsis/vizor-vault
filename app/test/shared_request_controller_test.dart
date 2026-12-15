@@ -104,7 +104,7 @@ final class _Rig {
               'id': operationId,
               'handle': _handle,
               'phase': 'scanning',
-              'stagedFinalCandidate': false,
+              'replacementCandidate': false,
               'signingRound': true,
             },
       'acknowledgeSigningScanHidden' => _acknowledgeScanHidden(operationId),
@@ -266,7 +266,7 @@ void main() {
     'handle': _handle,
     'phase': 'scanning',
 
-    'stagedFinalCandidate': false,
+    'replacementCandidate': false,
     'signingRound': signingRound,
   }, id);
 
@@ -293,7 +293,7 @@ void main() {
         'handle': _handle,
         'phase': 'scanning',
 
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': signingRound,
       },
       'requestState': 'scanning',
@@ -343,13 +343,11 @@ void main() {
   }
 
   Future<(RecordingSharedSpendService, SharedRequestController, String)>
-  startSuccessorOfSelectedRound({int roundCount = 2}) async {
+  startSuccessorOfSelectedRound() async {
     final (service, controller) = fixtureController();
     final selection = selectedRequest('6' * 64);
     final id = selection.session.id;
-    service.roundReviewOverride = service.defaultRoundReview(id)
-      ..['roundCount'] = roundCount
-      ..['final_round'] = false;
+    service.roundReviewOverride = service.defaultRoundReview(id);
     final adoption = adoptSelectedRound(controller, selection);
     controller.applyUnifiedSelectedState(
       adoption,
@@ -374,7 +372,7 @@ void main() {
           'handle': _foreign,
           'phase': 'scanning',
 
-          'stagedFinalCandidate': false,
+          'replacementCandidate': false,
           'signingRound': true,
         }, startedId);
     await controller.start();
@@ -415,21 +413,10 @@ void main() {
   test(
     'selected zero then inactive successor one then two keep exact new handles',
     () async {
-      final (service, controller, id) = await startSuccessorOfSelectedRound(
-        roundCount: 3,
-      );
+      final (service, controller, id) = await startSuccessorOfSelectedRound();
       Map<String, dynamic> atRound(int index) {
         final value = service.defaultRoundReview(id)
-          ..['round_index'] = index
-          ..['roundCount'] = 3
-          ..['first_ordinal'] = index
-          ..['end_ordinal'] = index + 1
-          ..['expected_prefix_digest'] = (index == 1 ? '56' : '57') * 32
-          ..['projected_prefix_digest'] = (index == 1 ? '57' : '58') * 32
-          ..['final_round'] = index == 2;
-        ((value['content'] as Map)['members'] as List)
-                .single['global_ordinal'] =
-            index;
+          ..['request_digest'] = (index == 1 ? '56' : '57') * 32;
         return value;
       }
 
@@ -452,8 +439,8 @@ void main() {
       await flush();
       expect(controller.phase, RequestPhase.reviewing);
       expect(
-        (controller.review as SharedRoundReviewReady).review.roundIndex,
-        1,
+        (controller.review as SharedRoundReviewReady).review.requestDigest,
+        '56' * 32,
       );
       await controller.acknowledgeRenderedReview(controller.review!);
       await controller.approve();
@@ -470,7 +457,7 @@ void main() {
             'handle': third,
             'phase': 'scanning',
 
-            'stagedFinalCandidate': false,
+            'replacementCandidate': false,
             'signingRound': true,
           }, startedId);
       await controller.start();
@@ -479,8 +466,8 @@ void main() {
       await flush();
       expect(controller.phase, RequestPhase.reviewing);
       expect(
-        (controller.review as SharedRoundReviewReady).review.roundIndex,
-        2,
+        (controller.review as SharedRoundReviewReady).review.requestDigest,
+        '57' * 32,
       );
       expect(service.roundScanAcknowledgements, [id, id, id]);
       expect(
@@ -2263,7 +2250,7 @@ void main() {
         'id': value.id,
         'handle': _handle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
       });
       await opening;

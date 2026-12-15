@@ -286,18 +286,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     );
   }
 
-  Widget? _remainingRoundClose(
-    SharedRequestController controller, {
-    String label = ScreenCopy.closeRequest,
-  }) => controller.remainingRoundExitFence == null
-      ? null
-      : VaultCloseButton(
-          padding: const EdgeInsets.only(right: 16),
-          label: label,
-          identifier: VaultSemanticIds.actionClose,
-          onPressed: () => unawaited(widget.onExit()),
-        );
-
   Widget _scanPage(
     SharedRequestController controller,
     String? id,
@@ -308,7 +296,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final nativeVerifying = controller.phase == RequestPhase.verifying;
     final completing = visual?.received ?? false;
     final verifying = visual?.verifyingOverlay ?? nativeVerifying;
-    final roundLabel = _visibleRoundLabel(controller);
     final pending = controller.busy || receiving || completing;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
@@ -321,7 +308,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     if (!pending &&
         cameraNotice != null &&
         isScanPermissionNotice(cameraNotice.code)) {
-      final roundClose = controller.remainingRoundExitFence != null;
       return _ReviewPhaseSemantics(
         phase: controller.phase,
         ownsScreenIdentifier: false,
@@ -334,12 +320,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           message: controllerMessageText(cameraNotice),
           camera: const SizedBox.shrink(),
           onCancel: widget.onExit,
-          cancelLabel: roundClose || controller.phase == RequestPhase.scanning
+          cancelLabel: controller.phase == RequestPhase.scanning
               ? ScreenCopy.cancelScan
               : ScreenCopy.cancelRequest,
-          cancelIdentifier: roundClose
-              ? VaultSemanticIds.actionClose
-              : VaultSemanticIds.requestCancel,
+          cancelIdentifier: VaultSemanticIds.requestCancel,
           bottomNavigationBar: cameraSettings
               ? widget.onOpenApplicationSettings == null
                     ? null
@@ -387,7 +371,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               : const ColoredBox(color: Colors.black),
           completionVisual: visual,
           message: scanMessage,
-          contextLabel: roundLabel,
           progress: completing || nativeVerifying ? 1 : estimate,
           fragmentCounts: estimate == null
               ? null
@@ -416,9 +399,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           cancelLabel: controller.phase == RequestPhase.reviewing
               ? ScreenCopy.cancelRequest
               : ScreenCopy.cancelScan,
-          cancelIdentifier: controller.remainingRoundExitFence != null
-              ? VaultSemanticIds.actionClose
-              : VaultSemanticIds.requestCancel,
+          cancelIdentifier: VaultSemanticIds.requestCancel,
           onCancel: widget.onExit,
         ),
       );
@@ -427,7 +408,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final beforeApproval =
         controller.phase == RequestPhase.idle &&
         controller.approvalAttempt == 0 &&
-        (controller.visibleRoundIndex ?? 0) == 0 &&
         !controller.hasUnconfirmedResponse;
     final refusalPresentation = beforeApproval
         ? requestRefusalPresentation(
@@ -511,16 +491,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           leadingWidth: 68,
           leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
           title: const Text(ScreenCopy.scanRequest),
-          trailing:
-              _remainingRoundClose(controller, label: ScreenCopy.cancelScan) ??
-              VaultCloseButton(
-                padding: const EdgeInsets.only(right: 16),
-                label: controller.phase == RequestPhase.scanning
-                    ? ScreenCopy.cancelScan
-                    : ScreenCopy.cancelRequest,
-                identifier: VaultSemanticIds.requestCancel,
-                onPressed: () => unawaited(widget.onExit()),
-              ),
+          trailing: VaultCloseButton(
+            padding: const EdgeInsets.only(right: 16),
+            label: controller.phase == RequestPhase.scanning
+                ? ScreenCopy.cancelScan
+                : ScreenCopy.cancelRequest,
+            identifier: VaultSemanticIds.requestCancel,
+            onPressed: () => unawaited(widget.onExit()),
+          ),
         ),
         body: SafeArea(
           child: VaultPage(
@@ -680,7 +658,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       }
 
       final showingReview = frozen != null && response == null;
-      final roundLabel = _visibleRoundLabel(controller);
       final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
       final roundShielding = roundReview?.allMembersShielding ?? false;
@@ -696,16 +673,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           roundReview!.intermediates.isNotEmpty &&
           roundReview.members.every(
             (member) => member.review.review.paymentDestinations.every(
-              (output) => roundReview.isIntermediateOutput(
-                member.globalOrdinal,
-                output,
-              ),
+              (output) =>
+                  roundReview.isIntermediateOutput(member.ordinal, output),
             ),
           );
-      final privateRoundTransfer =
-          roundReview != null &&
-          roundReview.roundCount > 1 &&
-          (migrationOutput != null || internalMove);
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
@@ -723,8 +694,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? ScreenCopy.delegateAmountVerb(approvalAmount)
           : shielding
           ? ScreenCopy.protectAmountVerb(approvalAmount)
-          : privateRoundTransfer
-          ? ScreenCopy.moveAmountVerb(approvalAmount)
           : migrationOutput != null
           ? ScreenCopy.moveAmountVerb(approvalAmount)
           : batchRound && !roundReview.hasPaymentRecipient
@@ -739,10 +708,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               ScreenCopy.votingPower.toLowerCase(),
               approvalAmount,
             )
-          : shielding ||
-                privateRoundTransfer ||
-                migrationOutput != null ||
-                internalMove
+          : shielding || migrationOutput != null || internalMove
           ? ScreenCopy.approvingAmount(
               shielding ? ScreenCopy.shieldVerb : ScreenCopy.moveFundsVerb,
               approvalAmount,
@@ -799,15 +765,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 : collection != null
                 ? collection.title(roundReview!)
                 : votingRound != null
-                ? (roundReview!.roundIndex > 0
-                      ? ScreenCopy.continueVotingDelegation
-                      : ScreenCopy.delegateVotingPower)
+                ? ScreenCopy.delegateVotingPower
                 : shielding
                 ? ScreenCopy.reviewShielding
                 : batchRound
                 ? ScreenCopy.reviewTransactions
-                : privateRoundTransfer
-                ? ScreenCopy.reviewTransfer
                 : internalMove && migrationOutput == null
                 ? ScreenCopy.reviewInternalMove
                 : (migrationOutput == null
@@ -884,10 +846,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                 );
                           final contentPadding = EdgeInsets.fromLTRB(
                             inset,
-                            showingResponse ||
-                                    (showingReview &&
-                                        roundLabel != null &&
-                                        votingRound == null)
+                            showingResponse
                                 ? 8
                                 : showingReview && familyReview
                                 ? currentPresentation
@@ -904,13 +863,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                           const responseMaxSide = 327.0;
                           Widget? responseHeading;
                           if (showingResponse) {
-                            final responseLabel =
-                                votingRound != null && roundReview != null
-                                ? ScreenCopy.voteResponseStep(
-                                    roundReview.roundIndex + 1,
-                                    roundReview.roundCount,
-                                  )
-                                : _signedResponseLabel(controller);
+                            const responseLabel = ScreenCopy.signed;
                             final labelStyle = context.type.headline.copyWith(
                               fontWeight: MediaQuery.boldTextOf(context)
                                   ? FontWeight.bold
@@ -1105,7 +1058,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                           if (votingRound != null &&
                                               roundReview != null) ...[
                                             BalancedText(
-                                              'Voting power · Round ${roundReview.roundIndex + 1} of ${roundReview.roundCount}',
+                                              ScreenCopy.votingPower,
                                               textAlign: TextAlign.center,
                                               style: context.type.footnote
                                                   .copyWith(
@@ -1114,28 +1067,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                             ),
                                             const SizedBox(height: 8),
                                           ],
-                                          if (roundLabel != null &&
-                                              votingRound == null) ...[
-                                            BalancedText(
-                                              roundLabel,
-                                              key: const ValueKey(
-                                                'review-request-subtitle',
-                                              ),
-                                              textAlign: TextAlign.center,
-                                              style: context.type.headline
-                                                  .copyWith(
-                                                    fontWeight:
-                                                        MediaQuery.boldTextOf(
-                                                          context,
-                                                        )
-                                                        ? FontWeight.bold
-                                                        : FontWeight.w600,
-                                                    color: context.colors.ink,
-                                                  ),
-                                            ),
-                                            const SizedBox(height: 12),
-                                          ],
-
                                           if (specialReview != null)
                                             SpecialRequestReview(
                                               isPassphraseWallet:
@@ -1243,7 +1174,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                     : (internalMove ||
                                                           migrationOutput !=
                                                               null ||
-                                                          privateRoundTransfer ||
                                                           (batchRound &&
                                                               !roundReview
                                                                   .hasPaymentRecipient))
@@ -1351,25 +1281,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               bottomNavigationBar: showingResponse
                   ? Dock(
                       children: [
-                        if (controller.responseHasNextRound) ...[
-                          foundation.VaultButton(
-                            label: votingRound != null
-                                ? ScreenCopy.signNextRound
-                                : ScreenCopy.scanNextRequest,
-                            identifier: VaultSemanticIds.actionScanNextRequest,
-                            onPressed: widget.onResponseDone ?? widget.onExit,
-                          ),
-                          foundation.VaultButton.secondary(
-                            label: ScreenCopy.done,
-                            identifier: VaultSemanticIds.actionClose,
-                            onPressed: widget.onExit,
-                          ),
-                        ] else
-                          foundation.VaultButton(
-                            label: ScreenCopy.done,
-                            identifier: VaultSemanticIds.responseDone,
-                            onPressed: widget.onResponseDone ?? widget.onExit,
-                          ),
+                        foundation.VaultButton(
+                          label: ScreenCopy.done,
+                          identifier: VaultSemanticIds.responseDone,
+                          onPressed: widget.onResponseDone ?? widget.onExit,
+                        ),
                       ],
                     )
                   : showingReview && id != null
@@ -1543,23 +1459,6 @@ String? _requestStatusMessage(SharedRequestController controller) {
     return ScreenCopy.checkWalletBeforeSigning;
   }
   return controllerMessageText(message);
-}
-
-String? _visibleRoundLabel(SharedRequestController controller) {
-  final index = controller.visibleRoundIndex;
-  final count = controller.visibleRoundCount;
-  if (index == null || count == null || count <= 1 || index >= count) {
-    return null;
-  }
-  return ScreenCopy.requestOf(index + 1, count);
-}
-
-String _signedResponseLabel(SharedRequestController controller) {
-  final index = controller.visibleRoundIndex;
-  final count = controller.visibleRoundCount;
-  return index == null || count == null || count <= 1 || index >= count
-      ? ScreenCopy.signed
-      : ScreenCopy.signedOf(index + 1, count);
 }
 
 Widget? _supportDetails(SharedRequestController controller) {

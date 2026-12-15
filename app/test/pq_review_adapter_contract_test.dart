@@ -13,7 +13,8 @@ import 'support/wallet_context_fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final corpus = jsonDecode(
-    File('../fixtures/hash-domains-v1/adapter-contracts/pq-review.json').readAsStringSync(),
+    File('../fixtures/hash-domains-v1/adapter-contracts/pq-review.json')
+        .readAsStringSync(),
   ) as Map<String, dynamic>;
   final families = (corpus['families'] as List).cast<Map<String, dynamic>>();
   test('PQ corpus retains four actual public camera captures without normalization', () {
@@ -56,6 +57,8 @@ void main() {
       expect(valid['review_binding'], proof['review_binding']);
       expect(valid['operation_id'], proof['request_id']);
       expect(valid['schema_version'], 3);
+      expect(valid['member_count'], 1);
+      expect(valid['network'], 'testnet');
       expect(valid['request_digest'], proof['request_digest']);
       expect(valid.containsKey('manifest_digest'), isFalse);
       expect(valid.containsKey('projected_prefix_digest'), isFalse);
@@ -153,7 +156,7 @@ void main() {
                   'id': id,
                   'handle': handle,
                   'phase': 'scanning',
-                  'stagedFinalCandidate': false,
+                  'replacementCandidate': false,
                   'signingRound': true,
                 };
               }

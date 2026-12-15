@@ -86,7 +86,7 @@ void main() {
         'handle': handle,
         'phase': 'scanning',
 
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': false,
       }, id),
       throwsA(

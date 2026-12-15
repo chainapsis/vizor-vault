@@ -1,8 +1,5 @@
 import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +16,7 @@ import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'support/design_capture.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/independent_adapter_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -49,10 +47,7 @@ void main() {
           addTearDown(() => debugDefaultTargetPlatformOverride = null);
           configureCaptureViewport(tester, viewport, safeArea: true);
           final source = repeatIndependentRoundMembers(
-            jsonDecode(
-              File('../fixtures/app/signing_round_schema2_review.json')
-                  .readAsStringSync(),
-            ) as Map<String, dynamic>,
+            independentReviewCapture('ordinary-send-review.json'),
             count: 2,
           );
           final round = ordered
@@ -124,9 +119,7 @@ void main() {
             evidence: {
               'paymentZat': amount,
               'debitZat': round?.totalLeavingZat ?? spend.externalDebitZat,
-              'memberOrdinals': round?.members
-                  .map((m) => m.globalOrdinal)
-                  .toList(),
+              'memberOrdinals': round?.members.map((m) => m.ordinal).toList(),
               'nativeAdmission': false,
             },
           );
@@ -136,7 +129,7 @@ void main() {
             final details = find.byKey(
               ValueKey(
                 ordered
-                    ? 'review-transaction-details-${round!.members[index].globalOrdinal}'
+                    ? 'review-transaction-details-${round!.members[index].ordinal}'
                     : 'review-recipient-details-$index',
               ),
             );

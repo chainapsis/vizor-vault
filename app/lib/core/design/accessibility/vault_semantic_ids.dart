@@ -160,8 +160,6 @@ abstract final class VaultSemanticIds {
   static const requestCancel = 'vault.request.cancel';
   static const responseDone = 'vault.response.done';
   static const responseHideHome = 'vault.response.hide_home';
-  static const requestKeepSigning = 'vault.request.keep_signing';
-  static const requestCancelRemaining = 'vault.request.cancel_remaining';
 
   static String qrAccountFrame(int position) =>
       'vault.qr.account.frame.$position';

@@ -251,6 +251,20 @@ header rather than leaving a partially clipped line.
 Use the compact layout where needed and preserve the reading order when
 columns or rows stack.
 
+Measure the usable window before a scaffold consumes insets. Count overlapping
+keyboard and safe-area insets once. Separate regions at hinges and half-open
+creases, then avoid cutouts. A flat crease with no thickness leaves one region.
+Use a compact frame below 600 points of usable width. Centre wider single
+frames and cap each frame at 680 points including the page insets.
+
+Consider a companion only for content the current task already shows. Require
+at least 840 usable points across the window, excluding any vertical hinge.
+Allow a 24-point gap including the physical separation. Each pane needs at
+least 360 points after page insets and enough space for its measured content
+and controls at the current text scale. Stack across a horizontal hinge only
+when both regions fit. Otherwise keep the task in one clear region. Preserve
+the same task and focus as the window changes.
+
 ## Elevation & Depth
 
 Light raised surfaces have four soft `#1418180D` shadow layers. Their

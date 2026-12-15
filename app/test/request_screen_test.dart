@@ -90,7 +90,7 @@ void main() {
               'id': id,
               'handle': sharedSpendFixtureHandle,
               'phase': 'scanning',
-              'stagedFinalCandidate': false,
+              'replacementCandidate': false,
               'signingRound': true,
             },
             'acknowledgeSigningScanHidden' => acknowledgement.future,

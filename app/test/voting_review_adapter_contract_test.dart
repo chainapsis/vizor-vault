@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -9,12 +6,11 @@ import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
 import 'support/credential_terminal_fixture.dart';
 import 'support/wallet_context_fixture.dart';
+import 'support/independent_adapter_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final corpus = jsonDecode(
-    File('../fixtures/adapter-contracts/voting-review.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final corpus = independentAdapterCorpus('voting-review.json');
   final families = (corpus['families'] as List).cast<Map<String, dynamic>>();
   test(
     'voting corpus retains both public camera captures without normalization',
@@ -54,16 +50,16 @@ void main() {
         for (final field in [
           'review_binding',
           'operation_id',
-          'manifest_digest',
-          'projected_prefix_digest',
-          'round_index',
+          'request_digest',
+          'member_count',
         ]) {
           expect(valid[field], proof[field], reason: field);
         }
         expect(valid['purpose'], 'voting_delegation');
-        expect(valid['round_index'], 0);
-        expect(valid['roundCount'], 1);
-        expect(valid['expected_prefix_digest'], isNull);
+        expect(valid['schema_version'], 3);
+        expect(valid['profile'], 'signing_request');
+        expect(valid['member_count'], name == 'single' ? 1 : 2);
+        expect(valid.containsKey('expected_prefix_digest'), isFalse);
         final members = (valid['content'] as Map)['members'] as List;
         expect(members, hasLength(name == 'single' ? 1 : 2));
         if (name == 'multi') {
@@ -75,7 +71,7 @@ void main() {
         for (var index = 0; index < members.length; index++) {
           final member = members[index] as Map;
           final bound = (proof['members'] as List)[index] as Map;
-          expect(member['global_ordinal'], bound['global_ordinal']);
+          expect(member['ordinal'], bound['ordinal']);
           for (final field in ['request_id', 'request_digest', 'review_hash']) {
             expect(
               (member['review'] as Map)[field],
@@ -134,7 +130,7 @@ void main() {
                 'id': id,
                 'handle': handle,
                 'phase': 'scanning',
-                'stagedFinalCandidate': false,
+                'replacementCandidate': false,
                 'signingRound': true,
               };
             }

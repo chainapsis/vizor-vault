@@ -18,6 +18,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 const _id = 'abababababababababababababababababababababababababababababababab';
@@ -25,39 +26,64 @@ const _id = 'abababababababababababababababababababababababababababababababab';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets(
-    'single-member continuation retains prior-round dependency details',
-    (tester) async {
-      final source = jsonDecode(
-        File('../fixtures/app/signing_round_owned_transparent_review.json')
-            .readAsStringSync(),
-      ) as Map<String, dynamic>;
-      final review = NativeSigningRoundReview.fromNative(
+  test('historical owned-transparent continuation is refused', () {
+    final source = jsonDecode(
+      File('../fixtures/app/signing_round_owned_transparent_review.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(source['schema_version'], 2);
+    expect(
+      () => NativeSigningRoundReview.fromNative(
         source,
         expectedBinding: source['review_binding'] as String,
-      );
-      expect(review.members.length, 1);
-      expect(review.intermediates, isNotEmpty);
-      await tester.pumpWidget(_frame(review));
-      await tester.ensureVisible(
-        vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
-      );
-      await tester.tap(
-        vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('From transaction 1'), findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is VaultAmountText &&
-              w.amount == review.intermediates.single.valueZat,
-        ),
-        findsWidgets,
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets('synthetic same-request dependency retains transaction details', (
+    tester,
+  ) async {
+    // Only a widget projection: this added edge is not producer evidence.
+    final source = independentReviewCapture('batch-review.json');
+    final content = source['content'] as Map<String, dynamic>;
+    final first = (content['members'] as List).first as Map;
+    final output = ((first['review'] as Map)['outputs'] as List)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((value) => value['role'] == 'owned_internal');
+    content['verified_intermediates'] = [
+      {
+        'parent_ordinal': 0,
+        'pool': output['pool'],
+        'action_index': output['action_index'],
+        'value_zat': output['amount_zat'],
+      },
+    ];
+    final review = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: source['review_binding'] as String,
+    );
+    expect(review.members.map((member) => member.ordinal), [0, 1]);
+    expect(review.intermediates, isNotEmpty);
+    await tester.pumpWidget(_frame(review));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
+    );
+    await tester.tap(
+      vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('From transaction 1'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is VaultAmountText &&
+            w.amount == review.intermediates.single.valueZat,
+      ),
+      findsWidgets,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('single-member round mirrors the ordinary payment review', (
     tester,
@@ -146,10 +172,10 @@ void main() {
                   (output) => output['role'] == 'external_payment',
                 )['address']
             as String;
-    source['end_ordinal'] = 2;
+    source['member_count'] = 2;
     content['members'] = [
-      {...originalMember, 'global_ordinal': 0},
-      {...originalMember, 'global_ordinal': 1},
+      {...originalMember, 'ordinal': 0},
+      {...originalMember, 'ordinal': 1},
     ];
     content['fee_zat'] = (content['fee_zat'] as int) * 2;
     content['total_leaving_zat'] = (content['total_leaving_zat'] as int) * 2;
@@ -230,8 +256,6 @@ void main() {
         RecordingSharedSpendService(canonicalRound: true).roundReview(_id),
         count: 2,
       );
-      source['roundCount'] = 2;
-      source['final_round'] = false;
       (source['content'] as Map)['verified_intermediates'] = [
         {
           'parent_ordinal': 0,
@@ -307,7 +331,7 @@ void main() {
       );
       final memberOutputs = find.descendant(
         of: find.byKey(
-          ValueKey('round-member-${review.members[index].globalOrdinal}'),
+          ValueKey('round-member-${review.members[index].ordinal}'),
         ),
         matching: find.byKey(const ValueKey('single-send-outputs')),
       );
@@ -520,12 +544,12 @@ void main() {
           review[key] = (index + 20).toRadixString(16).padLeft(2, '0') * 32;
         }
         members.add({
-          'global_ordinal': index,
+          'ordinal': index,
           'change_index_unusual': review['change_index_unusual'],
           'review': review,
         });
       }
-      source['end_ordinal'] = members.length;
+      source['member_count'] = members.length;
       content['members'] = members;
       content['fee_zat'] = members.length * 10000;
       content['total_leaving_zat'] = recipients + members.length * 10000;
