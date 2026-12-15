@@ -24,7 +24,7 @@ sinsemilla = { package = "zakura-sinsemilla", version = "=7.0.0", default-featur
 # Sapling keys, addresses, note decryption and spend signing. zakura-core/common; MIT OR Apache-2.0.
 sapling = { package = "zakura-sapling-crypto", version = "=7.0.0", default-features = false }
 # PCZT parsing with the verifier and signer roles. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-pczt = { package = "zakura-pczt", version = "=0.2.0-rc.2", default-features = false, features = ["signer"] }
+pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", default-features = false, features = ["signer"] }
 # Bounded PCZT preflight and wire projections of upstream PCZT fields. MIT OR Apache-2.0.
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 # Transparent ECDSA signing and signature verification. rust-bitcoin; CC0-1.0.
@@ -56,7 +56,7 @@ zcash_script = { package = "zakura-zcash-script", version = "=0.0.4", default-fe
 # ZIP-32 account ids, scopes, diversifiers and seed fingerprints. zcash/zip32; MIT OR Apache-2.0.
 zip32 = { version = "=0.2.1", default-features = false }
 # One-time IVK key ids for refund and one-time receive inputs. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-one_time_ivk = { package = "zakura-one-time-ivk", version = "=0.2.0-rc.2" }
+one_time_ivk = { package = "zakura-one-time-ivk", version = "=0.2.0-rc.3" }
 # Clears owned seed, key, signature and payload buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
 zeroize = "1.9.1"
 

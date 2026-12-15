@@ -31,7 +31,7 @@ orchard = { package = "zakura-orchard", version = "=7.0.0", default-features = f
 # Sapling keys, addresses, note decryption and spend signing. zakura-core/common; MIT OR Apache-2.0.
 sapling = { package = "zakura-sapling-crypto", version = "=7.0.0", default-features = false }
 # PCZT parsing with the verifier and signer roles. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-pczt = { package = "zakura-pczt", version = "=0.2.0-rc.2", default-features = false, features = ["signer"] }
+pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", default-features = false, features = ["signer"] }
 # Bounded PCZT preflight and wire projections of upstream PCZT fields. MIT OR Apache-2.0.
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 # Transparent ECDSA signing and signature verification. rust-bitcoin; CC0-1.0.
@@ -83,7 +83,7 @@ zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.0"
 # Transaction-effect digests in moved Sapling signing tests. zakura-core/common; MIT OR Apache-2.0.
 zcash_primitives = { package = "zakura-primitives", version = "=7.0.0", default-features = false }
 # Public one-time viewing-key derivation in moved native signing fixtures. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-one_time_ivk = { package = "zakura-one-time-ivk", version = "=0.2.0-rc.2" }
+one_time_ivk = { package = "zakura-one-time-ivk", version = "=0.2.0-rc.3" }
 # Script bytes in moved public transparent change fixtures. zakura-core/common; Apache-2.0.
 zcash_script = { package = "zakura-zcash-script", version = "=0.0.4", default-features = false }
 # Receiver construction in moved account-export tests. zakura-core/common; MIT OR Apache-2.0.

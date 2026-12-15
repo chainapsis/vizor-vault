@@ -23,7 +23,7 @@ class DependencyFamilyTests(unittest.TestCase):
                 ("zakura-keys", "7.0.0"),
                 ("zakura-zcash-script", "0.0.4"),
                 ("zpq-blake2-160", "0.4.0"),
-                ("zakura-pczt", "0.2.0-rc.2"),
+                ("zakura-pczt", "0.2.0-rc.3"),
             )
         ]}
 
