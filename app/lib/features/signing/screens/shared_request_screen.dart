@@ -451,35 +451,45 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         identifier: VaultSemanticIds.actionCloseRequest,
         onPressed: widget.onExit,
       );
+      final result = VaultResult(
+        variant: controller.hasCleanupFault
+            ? VaultResultVariant.recoveryBlocked
+            : canRetry
+            ? VaultResultVariant.retry
+            : VaultResultVariant.closeOnly,
+        title: status.title,
+        detail: _requestStatusMessage(controller) ?? '',
+        onClose: () => unawaited(widget.onExit()),
+        handlesSystemBack: false,
+        supportDetails: support,
+        primaryAction: canRetry
+            ? VaultResultAction(
+                label:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? ScreenCopy.scanNewRequest
+                    : ScreenCopy.tryAgain,
+                identifier:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? VaultSemanticIds.actionScanNewRequest
+                    : VaultSemanticIds.actionRetry,
+                onPressed: controller.start,
+              )
+            : close,
+        secondaryActions: [if (canRetry) close],
+      );
       return _ReviewPhaseSemantics(
         phase: controller.phase,
-        child: VaultResult(
-          variant: controller.hasCleanupFault
-              ? VaultResultVariant.recoveryBlocked
-              : canRetry
-              ? VaultResultVariant.retry
-              : VaultResultVariant.closeOnly,
-          title: status.title,
-          detail: _requestStatusMessage(controller) ?? '',
-          onClose: () => unawaited(widget.onExit()),
-          handlesSystemBack: false,
-          supportDetails: support,
-          primaryAction: canRetry
-              ? VaultResultAction(
-                  label:
-                      controller.message ==
-                          SharedRequestController.expiredMessage
-                      ? ScreenCopy.scanNewRequest
-                      : ScreenCopy.tryAgain,
-                  identifier:
-                      controller.message ==
-                          SharedRequestController.expiredMessage
-                      ? VaultSemanticIds.actionScanNewRequest
-                      : VaultSemanticIds.actionRetry,
-                  onPressed: controller.start,
-                )
-              : close,
-          secondaryActions: [if (canRetry) close],
+        child: VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          // Keep the bar, action dock and a line of guidance visible.
+          minimum: Size(
+            272,
+            52 +
+                74 +
+                (canRetry ? 54 + 12 : 0) +
+                MediaQuery.textScalerOf(context).scale(22),
+          ),
+          child: result,
         ),
       );
     }
