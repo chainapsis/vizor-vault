@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -20,6 +21,7 @@ def load(name):
 
 core = load("check-signer-boundary")
 mobile = load("check-mobile-boundary")
+native = load("check-rng-backend")
 
 
 def package(name, dependencies):
@@ -27,6 +29,52 @@ def package(name, dependencies):
 
 
 class CrateBoundaryTests(unittest.TestCase):
+    def test_qr_bench_is_rejected_even_when_not_selected(self):
+        product = {"name": "vault-protocol", "features": {}, "targets": [{"name": "signing_limits"}]}
+        mobile.reject_bench_targets({"packages": [product]}, ["app/lib/main.dart"])
+        for change in ({"features": {"qr-signing-bench": []}}, {"name": "vault_qr_bench"},
+                       {"targets": [{"name": "vaultbench"}]}):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                mobile.reject_bench_targets({"packages": [{**product, **change}]}, [])
+        for path in ("bench/pubspec.yaml", "app/lib/main_bench.dart", "app/android/benchLibs/lib.so"):
+            with self.subTest(path=path), self.assertRaises(AssertionError):
+                mobile.reject_bench_targets({"packages": []}, [path])
+        self.assertIn("qr-signing-bench", core.FORBIDDEN_FEATURES)
+
+    def test_product_build_inputs_reject_bench_environment_and_symbols(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / "app").mkdir()
+            source = root / "app" / "build.gradle.kts"
+            with mock.patch.object(mobile, "ROOT", root):
+                source.write_text("vault_mobile")
+                mobile.check_product_sources({"packages": []})
+                for marker in ("VIZOR_QR_BENCH_TARGET", "QR_BENCH_DEBUG", "qr_bench_free"):
+                    source.write_text(marker)
+                    with self.subTest(marker=marker), self.assertRaisesRegex(AssertionError, "QR bench"):
+                        mobile.check_product_sources({"packages": []})
+
+    def test_mobile_graph_refuses_unified_bench_and_host_test_features(self):
+        for dependency in ("vault-protocol v1|qr-signing-bench", "vault-store v1|test-authorization"):
+            with self.subTest(dependency=dependency), mock.patch("sys.argv", ["check-mobile-boundary"]), \
+                    mock.patch.object(mobile, "check_product_sources"), \
+                    mock.patch.object(mobile.subprocess, "check_output", side_effect=["{}", dependency]):
+                with self.assertRaisesRegex(AssertionError, dependency.split("|")[1]):
+                    mobile.main()
+
+    def test_native_library_rejects_bench_symbols_and_archive_members(self):
+        for platform, kind, imported in (("android", "elf", "getrandom"),
+                                         ("ios", "mach-o", "_CCRandomGenerateBytes")):
+            symbols = [(imported, "U")]
+            self.assertTrue(native.evaluate(platform, kind, symbols, b""))
+            for symbol in ("qr_bench", "_qr_bench_free"):
+                with self.subTest(platform=platform, symbol=symbol):
+                    with self.assertRaisesRegex(AssertionError, "QR bench"):
+                        native.evaluate(platform, kind, symbols + [(symbol, "T")], b"")
+                    with self.assertRaisesRegex(AssertionError, "QR bench"):
+                        native.evaluate(platform, kind, symbols, symbol.encode())
+
     def test_core_cannot_declare_custody_dependencies_or_features(self):
         for dependency in core.CORE_FORBIDDEN_DIRECT:
             with self.subTest(dependency=dependency):
