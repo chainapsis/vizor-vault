@@ -265,6 +265,11 @@ and controls at the current text scale. Stack across a horizontal hinge only
 when both regions fit. Otherwise keep the task in one clear region. Preserve
 the same task and focus as the window changes.
 
+When a hinge or half-open fold leaves a second clear pane unused, centre a
+static, subdued Vault mark in that pane. Match the task canvas and keep the
+mark out of hit testing and accessibility. Leave gutters, cutouts and occupied
+companion panes clear of decoration.
+
 ## Elevation & Depth
 
 Light raised surfaces have four soft `#1418180D` shadow layers. Their

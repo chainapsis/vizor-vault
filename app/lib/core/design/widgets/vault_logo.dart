@@ -281,6 +281,12 @@ abstract final class _AppIcon {
 /// The mark's outline, for whatever draws it: the logo, the app icon, and
 /// the tool that bakes the liquid metal texture.
 abstract final class VaultMark {
+  static Widget solid({required LogoSize size, required Color color}) =>
+      CustomPaint(
+        size: Size.square(size.points),
+        painter: _MarkPainter(color: color, gradient: false),
+      );
+
   /// The side of the square the mark is drawn in.
   static const double box = 90;
 

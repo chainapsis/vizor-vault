@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import '../theme/design_tokens.dart';
+import '../theme/tokens.dart';
+import 'vault_logo.dart';
 
 enum VaultWindowMode { compact, centered, sideBySide, stacked }
 
@@ -11,11 +13,17 @@ enum VaultWindowMode { compact, centered, sideBySide, stacked }
 /// Frames are in window coordinates and include the existing page gutters.
 /// Keep one task subtree. A missing companion frame means single-column flow.
 class VaultWindowLayout {
-  const VaultWindowLayout._(this.mode, this.primary, [this.companion]);
+  const VaultWindowLayout._(
+    this.mode,
+    this.primary, {
+    this.companion,
+    this.unusedPane,
+  });
 
   final VaultWindowMode mode;
   final Rect primary;
   final Rect? companion;
+  final Rect? unusedPane;
 
   /// Minima are measured content widths and full heights including controls
   /// at the current text scale. Omit [companionMinimum] for single-owner tasks.
@@ -38,6 +46,7 @@ class VaultWindowLayout {
     );
     var areas = <Rect>[if (!window.isEmpty) window];
     var regions = areas;
+    var separated = false;
     final cutouts = <Rect>[];
     final features = media.displayFeatures.toList()..sort(_compareFeatures);
     for (final feature in features) {
@@ -53,6 +62,19 @@ class VaultWindowLayout {
       if (feature.type == ui.DisplayFeatureType.cutout) {
         cutouts.add(feature.bounds);
       } else {
+        final bounds = feature.bounds;
+        final spansWindow = vertical
+            ? bounds.top <= window.top && bounds.bottom >= window.bottom
+            : bounds.left <= window.left && bounds.right >= window.right;
+        if (regions.length == 1 &&
+            areas.length == 2 &&
+            spansWindow &&
+            (feature.type == ui.DisplayFeatureType.hinge ||
+                (feature.type == ui.DisplayFeatureType.fold &&
+                    feature.state ==
+                        ui.DisplayFeatureState.postureHalfOpened))) {
+          separated = true;
+        }
         regions = areas;
       }
     }
@@ -72,7 +94,7 @@ class VaultWindowLayout {
           return VaultWindowLayout._(
             stacked ? VaultWindowMode.stacked : VaultWindowMode.sideBySide,
             a,
-            b,
+            companion: b,
           );
         }
       }
@@ -89,9 +111,24 @@ class VaultWindowLayout {
     }
     final fitting = frames.where(fitsTask);
     final best = (fitting.isEmpty ? frames : fitting).reduce(_prefer);
+    // Only physical regions count. Cutout slices and wide gutters are not panes.
+    Rect? unused;
+    if (separated && regions.length == 2) {
+      final other = regions.first.overlaps(best) ? regions.last : regions.first;
+      final mark = Rect.fromCenter(
+        center: other.center,
+        width: LogoSize.xl.points,
+        height: LogoSize.xl.points,
+      );
+      if (other.shortestSide >= mark.width + 2 * VaultSpacing.md &&
+          !cutouts.any(mark.overlaps)) {
+        unused = other;
+      }
+    }
     return VaultWindowLayout._(
       best.width < 600 ? VaultWindowMode.compact : VaultWindowMode.centered,
       best,
+      unusedPane: unused,
     );
   }
 
@@ -223,14 +260,20 @@ class VaultTaskFrame extends StatelessWidget {
   final Color backgroundColor;
   final Widget child;
 
+  // The scanner keeps a dark canvas even in the light theme.
+  Color get _markColor {
+    final colors = backgroundColor.computeLuminance() < .5
+        ? VaultColors.dark
+        : VaultColors.light;
+    return colors.inkSecondary.withValues(alpha: .28);
+  }
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final window = media.size;
-    final frame = VaultWindowLayout.of(
-      context,
-      primaryMinimum: minimum,
-    ).primary;
+    final layout = VaultWindowLayout.of(context, primaryMinimum: minimum);
+    final frame = layout.primary;
     // Return the vertical system strips to StepScaffold only where this
     // segment touches them. Its bar, IME resize and platform-specific dock
     // then apply the original insets exactly once. Side insets are consumed.
@@ -279,6 +322,20 @@ class VaultTaskFrame extends StatelessWidget {
               ),
             ),
           ),
+          if (layout.unusedPane case final unused?)
+            Positioned.fromRect(
+              rect: unused,
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: Center(
+                    child: VaultMark.solid(
+                      size: LogoSize.xl,
+                      color: _markColor,
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
