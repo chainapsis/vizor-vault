@@ -1068,7 +1068,7 @@ class StorageScreen extends StatelessWidget {
         (problem.kind == VaultProblemKind.inconsistent &&
             problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);
     final support = explained ? null : VaultProblemDetails.content(problem);
-    return VaultResult(
+    final result = VaultResult(
       variant: recoveryPrimary
           ? VaultResultVariant.recoveryBlocked
           : VaultResultVariant.retry,
@@ -1102,6 +1102,21 @@ class StorageScreen extends StatelessWidget {
                 : null,
           ),
       ],
+    );
+    // StorageScreen also supplies the inert background during phrase access.
+    if (controller.stage != AppStage.storageBlocked) return result;
+    return VaultTaskFrame(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      // Reserve room for the bar, support link, actions and a line of guidance.
+      minimum: Size(
+        272,
+        52 +
+            74 +
+            (support == null ? 0 : 56) +
+            (recoveryPrimary ? 0 : 56) +
+            MediaQuery.textScalerOf(context).scale(22),
+      ),
+      child: result,
     );
   }
 }

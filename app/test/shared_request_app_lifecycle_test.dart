@@ -10,6 +10,7 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -498,6 +499,60 @@ void main() {
       await opening;
       expect(rig.app.stage, AppStage.shell);
       expect(rig.app.requests.hasOwner, isFalse);
+    },
+  );
+
+  testWidgets(
+    'blocked storage keeps cleanup guidance and recovery in one pane',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      rig.request.onCancel = (_) async => throw const NativeFailure('storage');
+      await rig.openAt(RequestPhase.scanning);
+      await rig.app.requests.close();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.requests.hasCleanupFault, isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final problem = rig.app.storageProblem;
+      final recovery = find.text('Review recovery steps');
+      for (final target in [
+        find.text(problem.title),
+        find.text(problem.description),
+        find.byKey(const ValueKey('storage-primary-action-dock')),
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      expect(find.text('Check again'), findsNothing);
+      expect(find.text('Details for support'), findsNothing);
+      await tester.tap(recovery);
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.recoveryGuide);
+      expect(rig.app.guideFromStorage, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(recovery.hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.request.starts, hasLength(1));
     },
   );
 
