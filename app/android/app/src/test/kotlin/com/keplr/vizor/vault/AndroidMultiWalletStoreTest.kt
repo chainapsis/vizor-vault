@@ -3,6 +3,7 @@ package com.keplr.vizor.vault
 import android.app.Activity
 import android.os.Build
 import android.security.keystore.KeyProperties
+import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -1222,9 +1223,81 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun roundFinishNetworkMismatchInvalidatesViewingBeforeReportingNumericRefusal() {
+        for (status in listOf(32, 11)) {
+            fixture().use { fixture ->
+                fixture.installRootAndDocument()
+                fixture.native.viewingReady = true
+                fixture.native.signingStatus = status
+                val scheduler = RoundScheduler()
+                var submit: (() -> Unit)? = null
+                val presenter = object : WalletPasscodePresenter {
+                    override fun present(
+                        authorizationDetail: WalletPinAuthorizationDetail,
+                        presentationOwner: WalletPasscodePresentationOwner,
+                        attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
+                        completed: (Result<ByteArray?>) -> Unit,
+                    ): WalletCredentialHandle {
+                        assertEquals(WalletPinAuthorizationDetail.Sign, authorizationDetail)
+                        submit = { attempt(PIN.copyOf(), completed) }
+                        return object : WalletCredentialHandle {
+                            override fun close() { submit = null }
+                            override fun prepareBiometrics(ready: (Boolean) -> Unit) = ready(false)
+                        }
+                    }
+                }
+                val sessions = Proxy.newProxyInstance(
+                    VaultNativeSessions::class.java.classLoader,
+                    arrayOf(VaultNativeSessions::class.java),
+                ) { _, method, arguments ->
+                    if (method.name == "sessionTransition") testSessionReply(arguments)
+                    else error("No native session command expected at refused round finish")
+                } as VaultNativeSessions
+                val coordinator = AndroidVaultCoordinator(
+                    store = { exact -> check(exact === fixture.owner); fixture.store },
+                    admission = AndroidRustAdmission(), scheduler = scheduler, sessions = sessions,
+                    owner = { fixture.owner }, onCustodyAdmission = {}, nativeAccess = fixture.native,
+                    passcodePresenter = presenter,
+                    biometricPresenter = object : WalletBiometricPresenter {
+                        override fun captureSigningAuthorization() =
+                            WalletSigningAuthorization(null, WalletSigningPolicy.CREDENTIAL)
+                        override fun isConfigured(binding: WalletCredentialBinding) = false
+                        override fun present(binding: WalletCredentialBinding,
+                            completed: (AndroidVaultBiometrics.Outcome) -> Unit): AutoCloseable =
+                            error("Credential-only signing must not request biometrics")
+                    },
+                )
+                coordinator.resume()
+                val results = mutableListOf<Result<ByteArray>>()
+                val invalidationsAtReply = mutableListOf<Int>()
+                coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
+                    ByteArray(32) { 9 }, scheduler.now() + 120_000) {
+                    invalidationsAtReply += fixture.native.viewingInvalidates
+                    results += it
+                }
+                scheduler.drain()
+                assertEquals(0, fixture.native.roundFinishes)
+                checkNotNull(submit).invoke()
+                scheduler.drain()
+                val failure = results.single().exceptionOrNull() as VaultFailure
+                assertEquals(VaultFailureCode.NATIVE, failure.code)
+                assertEquals(status.toLong(), failure.nativeStatus)
+                assertEquals(mapOf("nativeStatus" to status.toLong()), failure.signingErrorResult())
+                val expectedInvalidations = if (status == 11) 1 else 0
+                assertEquals("status $status", listOf(expectedInvalidations), invalidationsAtReply)
+                assertEquals(expectedInvalidations, fixture.native.viewingInvalidates)
+                assertEquals(status != 11, fixture.native.viewingReady)
+                assertEquals(1, fixture.native.roundFinishes)
+                assertTrue(fixture.native.roundPackets.single().all { it == 0.toByte() })
+                assertFalse(coordinator.isBusy)
+                assertFalse(coordinator.hasCleanupFault)
+            }
+        }
+    }
+
     @Test fun everyRequestRefusalKeepsItsCauseAtSigning() {
         // The round reports the cause to Flutter only if the finish keeps it.
-        for ((status, code) in vaultRequestRefusals) {
+        for (status in vaultRequestRefusalStatuses) {
             val fixture = fixture()
             fixture.installRootAndDocument()
             fixture.native.signingStatus = status
@@ -1233,12 +1306,12 @@ class AndroidMultiWalletStoreTest {
             val ticket = lifetime.reserve()
             try {
                 prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
-                fail("Expected $code for status $status")
+                fail("Expected native refusal for status $status")
             } catch (failure: VaultFailure) {
-                assertEquals("status $status", code, failure.code)
-                // At finish, 3 can mean the record no longer derives the authorized
-                // identity, so it also ends viewing, as on iOS.
-                assertEquals("status $status", status == 3, failure.invalidatesViewing)
+                assertEquals("status $status", status.toLong(), failure.nativeStatus)
+                assertEquals("status $status", VaultFailureCode.NATIVE, failure.code)
+                // Identity and network mismatches both end viewing at this fresh read.
+                assertEquals("status $status", status == 3 || status == 11, failure.invalidatesViewing)
             }
             assertEquals(1, fixture.native.roundFinishes)
             lifetime.cancel(ticket)
@@ -1270,7 +1343,6 @@ class AndroidMultiWalletStoreTest {
         assertEquals(0, fixture.native.roundFinishes)
         // The shielded-only account QR never derives keys from the seed.
         assertEquals(0, fixture.native.pqAccountQrCalls)
-        assertEquals(0, fixture.native.pqAddressCalls)
         fixture.close()
     }
 
@@ -1315,63 +1387,6 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
-    @Test fun quantumSafeAddressIsAPurposeFiveReadBoundToTheRevealIdAndClearsTheRecord() {
-        val fixture = fixture(); fixture.installRootAndDocument()
-        val operation = ByteArray(32) { 0x46 }
-        val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-        val prepared = fixture.store.preparePqReceiveAddress(operation)
-        try {
-            expect(VaultFailureCode.INVALID_INPUT) {
-                (prepared as VaultProtectedRead).finish(null, lifetime, ticket)
-            }
-            assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
-            prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                assertEquals(0, fixture.wallet.selectedReadCalls)
-                assertEquals(0, fixture.native.pqAddressCalls)
-                val display = attempt.commit(lifetime, ticket)
-                assertArrayEquals(syntheticPqAddressDisplay(), display)
-                display.fill(0)
-            }
-        } finally { prepared.close(); lifetime.cancel(ticket) }
-        assertArrayEquals(byteArrayOf(5) + operation, fixture.wallet.lastSelectedIntent)
-        assertEquals(1, fixture.wallet.authorizedSelectedReads)
-        assertEquals(1, fixture.native.pqAddressCalls)
-        assertTrue("The record reached Rust only in a direct buffer", fixture.native.pqAddressRecordsMatched)
-        assertTrue(fixture.native.pqAddressBuffers.single().isDirect)
-        val cleared = ByteArray(fixture.native.pqAddressBuffers.single().capacity())
-        fixture.native.pqAddressBuffers.single().duplicate().apply { clear() }.get(cleared)
-        assertTrue(cleared.all { it == 0.toByte() })
-        assertTrue(fixture.native.pqAddressPackets.single().all { it == 0.toByte() })
-        assertEquals(0, fixture.native.roundFinishes)
-        fixture.close()
-    }
-
-    @Test fun quantumSafeAddressRefusalsKeepTheirCauseAndEraseThePacket() {
-        val cases = listOf(
-            ByteBuffer.allocate(4).putInt(32).array() to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
-            ByteBuffer.allocate(4).putInt(11).array() to VaultFailureCode.NETWORK_MISMATCH,
-            ByteBuffer.allocate(4).putInt(3).array() to VaultFailureCode.BINDING_MISMATCH,
-            ByteBuffer.allocate(4).putInt(15).array() to VaultFailureCode.UNAVAILABLE,
-            // Success with another display kind is never shown as this address.
-            ByteBuffer.allocate(4).putInt(0).array() + "{\"ok\":true,\"kind\":\"receiveAddress\",}".encodeToByteArray()
-                to VaultFailureCode.NATIVE,
-        )
-        for ((packet, code) in cases) {
-            val fixture = fixture(); fixture.installRootAndDocument()
-            fixture.native.pqAddressPacketOverride = packet
-            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-            val prepared = fixture.store.preparePqReceiveAddress(ByteArray(32) { 0x47 })
-            try {
-                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                    expect(code) { attempt.commit(lifetime, ticket) }
-                }
-            } finally { prepared.close(); lifetime.cancel(ticket) }
-            assertEquals(1, fixture.native.pqAddressCalls)
-            assertTrue(fixture.native.pqAddressPackets.single().all { it == 0.toByte() })
-            fixture.close()
-        }
-    }
-
     @Test fun quantumStorageAccountQrIsAPurposeSixReadBoundToTheRevealIdAndClearsTheRecord() {
         val fixture = fixture(); fixture.installRootAndDocument()
         val operation = ByteArray(32) { 0x48 }
@@ -1393,7 +1408,6 @@ class AndroidMultiWalletStoreTest {
         assertArrayEquals(byteArrayOf(6) + operation, fixture.wallet.lastSelectedIntent)
         assertEquals(1, fixture.wallet.authorizedSelectedReads)
         assertEquals(1, fixture.native.pqAccountQrCalls)
-        assertEquals("Purpose 6 never reaches the address derivation", 0, fixture.native.pqAddressCalls)
         assertTrue("The record reached Rust only in a direct buffer", fixture.native.pqAccountQrRecordsMatched)
         assertTrue(fixture.native.pqAccountQrBuffers.single().isDirect)
         val cleared = ByteArray(fixture.native.pqAccountQrBuffers.single().capacity())
@@ -1406,7 +1420,7 @@ class AndroidMultiWalletStoreTest {
 
     @Test fun quantumStorageAccountQrRefusalsKeepTheirCauseAndEraseThePacket() {
         val cases = listOf(
-            ByteBuffer.allocate(4).putInt(32).array() to VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED,
+            ByteBuffer.allocate(4).putInt(32).array() to VaultFailureCode.NATIVE,
             ByteBuffer.allocate(4).putInt(11).array() to VaultFailureCode.NETWORK_MISMATCH,
             ByteBuffer.allocate(4).putInt(3).array() to VaultFailureCode.BINDING_MISMATCH,
             ByteBuffer.allocate(4).putInt(15).array() to VaultFailureCode.UNAVAILABLE,
@@ -1429,17 +1443,15 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test fun aQuantumSafeReadReleasesItsTokenAfterTheRevealSoNoUnusedGrantRemains() {
-        for (accountQr in listOf(false, true)) for (refused in listOf(false, true)) {
+        for (refused in listOf(false, true)) {
             val fixture = fixture(); fixture.installRootAndDocument()
             if (refused) {
                 // The reveal fails without deriving, as when it is cancelled before.
                 val packet = ByteBuffer.allocate(4).putInt(15).array()
-                if (accountQr) fixture.native.pqAccountQrPacketOverride = packet
-                else fixture.native.pqAddressPacketOverride = packet
+                fixture.native.pqAccountQrPacketOverride = packet
             }
             val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-            val prepared = if (accountQr) fixture.store.preparePqAccountQr(ByteArray(32) { 0x4b })
-                else fixture.store.preparePqReceiveAddress(ByteArray(32) { 0x4b })
+            val prepared = fixture.store.preparePqAccountQr(ByteArray(32) { 0x4b })
             try {
                 prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
                     val cancelled = fixture.wallet.cancelCount
@@ -1453,24 +1465,19 @@ class AndroidMultiWalletStoreTest {
         }
     }
 
-    @Test fun eachQuantumSafeReadIsBoundToItsOwnPurposeAndReachesOnlyItsOwnDerivation() {
+    @Test fun quantumStorageReadKeepsPurposeSixAndNeverUsesViewingExport() {
+        val fixture = fixture(); fixture.installRootAndDocument()
         val operation = ByteArray(32) { 0x4a }
-        for (accountQr in listOf(false, true)) {
-            val fixture = fixture(); fixture.installRootAndDocument()
-            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-            val prepared = if (accountQr) fixture.store.preparePqAccountQr(operation)
-                else fixture.store.preparePqReceiveAddress(operation)
-            try {
-                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                    attempt.commit(lifetime, ticket).fill(0)
-                }
-            } finally { prepared.close(); lifetime.cancel(ticket) }
-            // The one-use grant names the purpose, so neither read's grant is the other's.
-            assertArrayEquals(byteArrayOf(if (accountQr) 6 else 5) + operation, fixture.wallet.lastSelectedIntent)
-            assertEquals(if (accountQr) 1 else 0, fixture.native.pqAccountQrCalls)
-            assertEquals(if (accountQr) 0 else 1, fixture.native.pqAddressCalls)
-            fixture.close()
+        val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+        fixture.store.preparePqAccountQr(operation).use { prepared ->
+            prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                attempt.commit(lifetime, ticket).fill(0)
+            }
         }
+        lifetime.cancel(ticket)
+        assertArrayEquals(byteArrayOf(6) + operation, fixture.wallet.lastSelectedIntent)
+        assertEquals(1, fixture.native.pqAccountQrCalls)
+        fixture.close()
     }
 
     @Test fun closingSelectedPasscodeBeforeSubmitDoesNotReserveAnAttempt() {
@@ -1571,7 +1578,7 @@ class AndroidMultiWalletStoreTest {
         val native = SyntheticVaultNative()
         val wallet = ScriptedWalletNative(native.expected)
         private val gate = AndroidVaultStorageGate()
-        private val owner = gate.reserveOwner()
+        val owner = gate.reserveOwner()
         var files = files(directory)
             private set
         var onRetireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {}

@@ -23,15 +23,12 @@ use zcash_primitives::transaction::{
     sighash::{SignableInput, V7SignatureHashes},
     v7::V7Fields,
 };
-use zcash_protocol::{
-    consensus::{BranchId, TestNetwork},
-    value::ZatBalance,
-};
+use zcash_protocol::{consensus::BranchId, value::ZatBalance};
 use zeroize::Zeroize as _;
 use zip32::AccountId;
 
 use crate::{
-    Claim, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
+    Claim, Network, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
     transparent_key::{self, Key},
 };
 
@@ -102,7 +99,8 @@ fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError> {
     Ok(keys)
 }
 
-/// Requires every output to stay in the account.
+/// Requires every output to pay the account's keys, independently of the
+/// conservative review classification of an external PQ payment as leaving.
 /// Transparent change must return to the address of an input, all of which are
 /// proven ours. The transparent outputs come first in both lists. Every post-quantum
 /// output must claim this seed's key: `outputs` makes one claim for each that does.
@@ -174,9 +172,9 @@ fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
         .collect()
 }
 
-// zakura-transparent 7.0.0-alpha.8 AccountPrivKey wraps bip32 0.6.0
+// zakura-transparent 7.0.0 AccountPrivKey wraps bip32 0.6.0
 // ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>, the same inline layout that
-// vault-store's InlineKeySlot audits for 5.4.0: no allocation, reference or
+// vault-store's InlineKeySlot audits for 7.0.0: no allocation, reference or
 // nested destructor. A dependency that adds one must fail compilation here,
 // because the slot below never runs the key's destructor. Re-audit both slots
 // together.
@@ -205,13 +203,13 @@ impl Drop for AccountKeySlot {
 /// Signs every input. The caller has proven every claim.
 pub(crate) fn sign(
     seed: &[u8],
+    params: Network,
     request: &PqTransparentRequest,
     inputs: &[Input],
 ) -> Result<PqTransparentResponse, PqError> {
     let mut slot = AccountKeySlot(MaybeUninit::uninit());
     let account = slot.hold(
-        AccountPrivKey::from_seed(&TestNetwork, seed, AccountId::ZERO)
-            .map_err(|_| PqError::Signing)?,
+        AccountPrivKey::from_seed(&params, seed, AccountId::ZERO).map_err(|_| PqError::Signing)?,
     );
     // Growing the vector would leave copies of its signatures behind.
     let mut signatures = Vec::with_capacity(inputs.len());
@@ -306,18 +304,19 @@ mod tests {
     #[test]
     fn a_move_in_does_not_depend_on_how_own_key_outputs_are_shown() {
         let (wallet, request, _) = move_in();
-        let target = crate::nu8_target().unwrap();
-        let pczt = Pczt::parse(request.pczt(), &TestNetwork, target).unwrap();
+        let params = account(&wallet).params();
+        let target = crate::nu8_target(params).unwrap();
+        let pczt = Pczt::parse(request.pczt(), &params, target).unwrap();
         let (mut outputs, claims) =
             crate::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
-        // How OWN_KEY_OUTPUT_STAYS_IN_ACCOUNT = false shows the claimed output.
+        // Clearing a display claim cannot replace the independently checked origins.
         for output in &mut outputs {
-            output.claimed_change = false;
+            output.claimed_own_key = false;
         }
         keep(&pczt, &mut outputs, &claims).unwrap();
         // An output without a claim leaves the account, however it is shown.
         for output in &mut outputs {
-            output.claimed_change = true;
+            output.claimed_own_key = true;
         }
         assert_eq!(keep(&pczt, &mut outputs, &[]), Err(PqError::KeyOrigin));
     }
@@ -329,7 +328,8 @@ mod tests {
         // then the second is not ours.
         let first = inputs[0].key.public_key;
         inputs[1].key.public_key = first;
-        let (signed, held, erased) = slots(|| sign(wallet.seed(), &request, &inputs));
+        let (signed, held, erased) =
+            slots(|| sign(wallet.seed(), account(&wallet).params(), &request, &inputs));
         assert_eq!(signed.unwrap_err(), PqError::NotOwned);
         assert_eq!((held, erased), (1, 1));
     }

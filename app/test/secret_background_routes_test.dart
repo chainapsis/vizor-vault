@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
@@ -27,7 +26,6 @@ void main() {
             addTearDown(rig.dispose);
             final display = AccountDisplay.fromNative(
               currentAccountDisplayFixture(),
-              lifetime: const UntimedQrLifetime(),
             );
             addTearDown(display.close);
             rig.account.onReveal = () async => display;

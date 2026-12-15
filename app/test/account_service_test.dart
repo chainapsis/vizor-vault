@@ -1,8 +1,6 @@
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
-
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -25,10 +23,7 @@ void main() {
   tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   test('bounded display owns mutable modules and close clears every frame', () {
-    final display = AccountDisplay.fromNative(
-      fixture(),
-      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-    );
+    final display = AccountDisplay.fromNative(fixture());
     expect(display.frames, hasLength(2));
     expect(display.frameCount, 2);
     expect(display.frames.first.size, 97);
@@ -53,7 +48,7 @@ void main() {
     final display = AccountDisplay.fromReply({
       'version': 1,
       'id': 'identity',
-      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+
       'display': raw,
     }, id: 'identity');
     expect(display.frames.first.isDark(0, 0), isTrue);
@@ -67,7 +62,7 @@ void main() {
       (v) => v['secret'] = 'forbidden',
       (v) => v['ok'] = 'true',
       (v) => v['kind'] = 'response',
-      (v) => v['protocolVersion'] = 1,
+      (v) => v['protocolVersion'] = 2,
       (v) => v['protocolVersion'] = 1.0,
       (v) => v['network'] = kSignerNetwork == 'mainnet' ? 'testnet' : 'mainnet',
       (v) => v['accountIndex'] = 1,
@@ -101,10 +96,7 @@ void main() {
       final value = fixture();
       mutate(value);
       expect(
-        () => AccountDisplay.fromNative(
-          value,
-          lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-        ),
+        () => AccountDisplay.fromNative(value),
         throwsA(isA<NativeFailure>()),
       );
     }
@@ -119,7 +111,7 @@ void main() {
       return {
         'version': 1,
         'id': wrongId ? List.filled(64, 'b').join() : id,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+
         'display': Uint8List.fromList(utf8.encode(jsonEncode(fixture()))),
       };
     });
@@ -145,7 +137,7 @@ void main() {
         return {
           'version': 1,
           'id': id,
-          'lifetime': {'kind': 'untimed'},
+
           'display': Uint8List.fromList(
             utf8.encode(
               jsonEncode({...fixture(), if (carries) 'quantumStorage': true}),
@@ -183,37 +175,16 @@ void main() {
   test('reveal rejects oversized data and malformed codec envelopes', () async {
     final id = List.filled(64, 'c').join();
     for (final value in [
-      {
-        'version': 1.0,
-        'id': id,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-        'display': Uint8List(1),
-      },
+      {'version': 1.0, 'id': id, 'display': Uint8List(1)},
+      {'version': 1, 'id': id, 'display': Uint8List(96 * 1024 + 1)},
+      {'version': 1, 'id': id, 'display': Uint8List(0)},
       {
         'version': 1,
         'id': id,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-        'display': Uint8List(96 * 1024 + 1),
-      },
-      {
-        'version': 1,
-        'id': id,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-        'display': Uint8List(0),
-      },
-      {
-        'version': 1,
-        'id': id,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+
         'display': Uint8List.fromList([255]),
       },
-      {
-        'version': 1,
-        'id': id,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-        'display': Uint8List(1),
-        'extra': true,
-      },
+      {'version': 1, 'id': id, 'display': Uint8List(1), 'extra': true},
     ]) {
       mockCredentialMethods(messenger, channel, (_) async => value);
       await expectLater(

@@ -21,9 +21,8 @@ pub fn context_key() -> &'static str {
     vault_protocol::governance_key()
 }
 pub const MAX_CONTEXT_BYTES: usize = 1024;
-pub const MAX_ROUND_NAME_BYTES: usize = 384;
+pub use vault_protocol::signing_limits::{MAX_MONEY, MAX_ROUND_NAME_BYTES};
 pub const NOTE_SLOTS: usize = 5;
-pub const MAX_MONEY: u64 = 21_000_000 * 100_000_000;
 
 /// An original V3 note opening. Values are never trusted ownership assertions.
 #[derive(Clone, PartialEq, Eq)]

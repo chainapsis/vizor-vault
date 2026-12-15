@@ -207,12 +207,13 @@ def main():
     ui_bytes = attachment(result, REQUIRED_TEST, "*creation-mode-ui*", 4096)
     verify_ui(json.loads(ui_bytes))
     (current / "ui-cases.json").write_bytes(ui_bytes)
-    oracle = current / "pairing-oracle"
+    oracle = current / "account-oracle"
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
          "vault-account-context-qr-fixture", oracle], timeout=180)
     frame_count = len(json.loads((oracle / "frames.json").read_text())["frames"])
-    if not 1 <= frame_count <= 6:
-        raise RuntimeError("Unexpected public pairing oracle frame count")
+    account_cbor = oracle / "account-export.cbor"
+    if not 1 <= frame_count <= 6 or not 1 <= account_cbor.stat().st_size <= 2048:
+        raise RuntimeError("Protected account-context fixture exceeds its source bounds")
     counts = json.loads(ui_bytes)["accountQrFrameCounts"]
     stage_pixels = {}
     for stage, count in zip(("created", "restarted", "restored"), counts):
@@ -233,7 +234,7 @@ def main():
     shutil.copyfile(oracle / "frames.json", restored / "frames.json")
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", restored, "--indexed-account"], timeout=180)
     run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
-         restored / "decoded-frames.json", oracle / "account-export.cbor"], timeout=180)
+         restored / "decoded-frames.json", account_cbor], timeout=180)
     if (data_path / "Documents/vault-app-e2e-signed-response.cbor").exists():
         raise RuntimeError("Creation case unexpectedly produced a signing response")
     # The independent decoder and account oracle are source inputs too. Bind

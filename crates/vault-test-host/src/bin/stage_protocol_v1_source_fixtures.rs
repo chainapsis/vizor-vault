@@ -27,16 +27,52 @@ fn main() -> Result<()> {
     ] {
         copy_tree(&source.join(family), &target.join(family))?;
     }
-    // There is one accepted account and round codec, with no historical reader.
+    // This producer reads the embedded public originals, never a partially written stage.
+    ensure!(std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT").is_none());
+    let producer = target.join("fixtures/native-producer-roundtrip");
     for case in vault_test_host::native_producer_corpus::NativeCorpusCase::ALL {
         vault_test_host::native_producer_corpus::validate_case(case)?;
+        let directory = producer.join(case.label());
+        let path = directory.join("manifest.json");
+        ensure!(fs::read(&path)? == case.source_manifest());
+        let mut manifest = read_json(&path)?;
+        for (key, bytes) in [
+            ("request", case.request_bytes()),
+            ("response", case.response_bytes()),
+        ] {
+            let name = format!("{key}.cbor");
+            let file = directory.join(&name);
+            ensure!(manifest["files"][key] == descriptor(&name, &fs::read(&file)?));
+            fs::write(file, bytes)?;
+            manifest["files"][key] = descriptor(&name, bytes);
+        }
+        write_json(&path, &manifest)?;
     }
+    update_manifest_index(&producer)?;
+    let immediate = target.join("fixtures/native-immediate-producer");
+    let mut index = read_json(&immediate.join("INDEX.json"))?;
+    let files = index["files"].as_array_mut().context("Immediate index")?;
     for case in vault_test_host::native_immediate_corpus::NativeImmediateCase::ALL {
         vault_test_host::native_immediate_corpus::verify_case_response(
             case,
             case.response_bytes(),
         )?;
+        for (key, bytes) in [
+            ("request", case.request_bytes()),
+            ("response", case.response_bytes()),
+        ] {
+            let name = format!("{}/{key}.cbor", case.label());
+            let file = immediate.join(&name);
+            let entry = files
+                .iter_mut()
+                .find(|entry| entry["path"] == name)
+                .context("Immediate file")?;
+            ensure!(*entry == descriptor(&name, &fs::read(&file)?));
+            fs::write(file, bytes)?;
+            *entry = descriptor(&name, bytes);
+        }
     }
+    write_json(&immediate.join("INDEX.json"), &index)?;
     let approved = target.join("fixtures/approved-schedule-producer");
     for entry in fs::read_dir(&approved)? {
         let directory = entry?.path();
@@ -56,15 +92,21 @@ fn main() -> Result<()> {
             "fresh public account differs"
         );
         let context = SigningAccountContext::from_account_export(&account)?;
-        let manifest: Value = read_json(&directory.join("manifest.json"))?;
-        for node in manifest["nodes"].as_array().context("nodes")? {
-            let request = SigningRoundRequest::decode(&fs::read(
-                directory.join(
-                    node["single_request"]["path"]
-                        .as_str()
-                        .context("node request")?,
-                ),
-            )?)?;
+        let mut manifest = read_json(&directory.join("manifest.json"))?;
+        for node in manifest["nodes"].as_array_mut().context("nodes")? {
+            let relative = node["single_request"]["path"]
+                .as_str()
+                .context("node request")?
+                .to_owned();
+            let file = directory.join(&relative).canonicalize()?;
+            ensure!(file.starts_with(directory.canonicalize()?));
+            let source = fs::read(&file)?;
+            ensure!(node["single_request"] == descriptor(&relative, &source));
+            let bytes =
+                vault_test_host::round_fixture::retained_public_request(&source).encode()?;
+            let request = SigningRoundRequest::decode(&bytes)?;
+            fs::write(file, &bytes)?;
+            node["single_request"] = descriptor(&relative, &bytes);
             ensure!(
                 request.account_commitment() == account.account_commitment,
                 "node account differs"
@@ -75,11 +117,30 @@ fn main() -> Result<()> {
                 vault_core::spend::SpendScope::Single,
             )?;
         }
+        write_json(&directory.join("manifest.json"), &manifest)?;
     }
+    update_manifest_index(&approved)?;
     currentize_governance_bip39(&source, &target)?;
     currentize_governance_raw(&source, &target)?;
     Ok(())
 }
+
+fn update_manifest_index(root: &Path) -> Result<()> {
+    let path = root.join("INDEX.json");
+    let mut index = read_json(&path)?;
+    for row in index["fixtures"].as_array_mut().context("fixture index")? {
+        let label = row["fixture"].as_str().context("fixture label")?;
+        ensure!(
+            label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        );
+        let bytes = fs::read(root.join(label).join("manifest.json"))?;
+        row["manifest"] = descriptor("manifest.json", &bytes);
+    }
+    write_json(&path, &index)
+}
+
 fn raw_seed_account(network: NetworkId, seed: &[u8]) -> Result<(AccountExport, Vec<u8>)> {
     let account = vault_test_host::round_fixture::account_from_seed(network, seed)?;
     let bytes = Message::AccountExport(account.clone()).encode()?;

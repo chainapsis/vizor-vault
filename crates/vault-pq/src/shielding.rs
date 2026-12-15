@@ -16,7 +16,11 @@ use zcash_address::unified::{self, Encoding as _, Receiver, Revision, Uitem};
 use zcash_note_encryption::{
     ENC_CIPHERTEXT_SIZE, EphemeralKeyBytes, ShieldedOutput, try_note_decryption,
 };
-use zcash_protocol::{consensus::NetworkType, memo::MemoBytes, value::Zatoshis};
+use zcash_protocol::{
+    consensus::{NetworkType, Parameters},
+    memo::MemoBytes,
+    value::Zatoshis,
+};
 
 use crate::{PqAccount, PqError, PqOutputKind, PqReviewOutput, map_parse};
 
@@ -94,18 +98,21 @@ pub(crate) fn check(
     if ours.is_empty() || ours != pczt.ironwood_outputs().map_err(map_parse)? {
         return Err(PqError::Unsupported);
     }
-    ours.iter().map(reviewed).collect()
+    let network = account.params().network_type();
+    ours.iter()
+        .map(|output| reviewed(output, network))
+        .collect()
 }
 
-fn reviewed(output: &IronwoodOutput) -> Result<PqReviewOutput, PqError> {
+fn reviewed(output: &IronwoodOutput, network: NetworkType) -> Result<PqReviewOutput, PqError> {
     let receiver = Receiver::Orchard(output.recipient.to_raw_address_bytes());
     let address = unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
         .map_err(|_| PqError::Unsupported)?;
     Ok(PqReviewOutput {
         kind: PqOutputKind::Shielded,
-        address: address.encode(&NetworkType::Test),
+        address: address.encode(&network),
         value: output.value.into_u64(),
-        claimed_change: false,
+        claimed_own_key: false,
         unusual_index: false,
     })
 }

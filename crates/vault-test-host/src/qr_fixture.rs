@@ -9,13 +9,18 @@ use vault_protocol::{AccountExport, Message, NetworkId, UrFragmentEncoder, UrMes
 use vault_store::native_vault::{VaultDraft, VaultMaterial};
 
 const REQUEST: &[u8] = include_bytes!(
-    "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+    "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
 );
-const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
-const CURRENT_ACCOUNT: &[u8] =
-    include_bytes!("../../../fixtures/sapling-viewing-account/testnet-account.cbor");
-const VAULT_REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
+const ACCOUNT: &[u8] =
+    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor");
+const CURRENT_ACCOUNT: &[u8] = include_bytes!(
+    "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+);
+const VAULT_REQUEST: &[u8] =
+    include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.cbor");
 const ACCOUNT_FRAGMENT_DATA_BYTES: usize = 400;
+const ACCOUNT_PRIMARY_FRAME_COUNT: usize = 2;
+const ACCOUNT_FRAME_INTERVAL_MS: usize = 500;
 const MAX_FRAGMENT_DATA_BYTES: usize = 250;
 const IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES: usize = 200;
 const IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS: usize = 200;
@@ -37,7 +42,7 @@ pub fn write_signing_round_fixture(destination: &Path) -> Result<()> {
     write_message(
         destination,
         include_bytes!(
-            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+            "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
         ),
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
         UrMessageType::RoundRequest,
@@ -55,8 +60,9 @@ pub fn write_account_fixture(destination: &Path) -> Result<()> {
     )
 }
 
-/// Write the canonical capability-free account export produced by this
-/// build for the public synthetic vault identity.
+/// Write the canonical unnamed identity fixture for the public synthetic vault.
+/// This is not the runtime selected-slot export: native account QR evidence
+/// must independently check its selected name and exact six-key plain map.
 pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     fs::write(
@@ -72,20 +78,22 @@ pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
 pub fn write_vault_account_context_fixture(destination: &Path) -> Result<()> {
     let bytes = synthetic_vault_account_context()?;
     let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?;
-    // Match display.rs's primary cycle using the product encoder and piece rule.
-    let piece_bytes = bytes.len().div_ceil(2);
-    let encoder = UrFragmentEncoder::for_account_multipart(&message, piece_bytes)?;
+    let fragment_bytes = bytes.len().div_ceil(ACCOUNT_PRIMARY_FRAME_COUNT);
+    let mut encoder = UrFragmentEncoder::for_account_multipart(&message, fragment_bytes)?;
     ensure!(
-        encoder.fragment_count() == 2,
-        "invalid primary account cycle"
+        encoder.fragment_count() == ACCOUNT_PRIMARY_FRAME_COUNT,
+        "protected account fixture must match the native primary cycle"
     );
-    write_encoded_message(
+    let mut frames = Vec::with_capacity(ACCOUNT_PRIMARY_FRAME_COUNT);
+    for _ in 0..ACCOUNT_PRIMARY_FRAME_COUNT {
+        frames.push(encoder.next_fragment()?.to_ascii_uppercase());
+    }
+    write_frames(
         destination,
-        encoder,
-        piece_bytes,
+        frames,
+        fragment_bytes,
         "AccountExport",
-        500,
-        true,
+        ACCOUNT_FRAME_INTERVAL_MS,
     )?;
     fs::write(destination.join("account-export.cbor"), bytes)?;
     Ok(())
@@ -107,13 +115,13 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
         (
             "native-vault",
             "fixtures/native-vault/account-export.cbor",
-            ACCOUNT,
+            include_bytes!("../../../fixtures/native-vault/account-export.cbor").as_slice(),
         ),
     ] {
         let bytes = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
             fs::read(Path::new(&root).join(relative))?
         } else {
-            frozen.to_vec()
+            crate::current_account::encoded(frozen)
         };
         let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?;
         let Message::AccountExport(account) = &message else {
@@ -215,7 +223,7 @@ pub fn verify_native_producer_response_frames(
 }
 
 /// Write immutable account/request inputs and the independently derived
-/// schema-2 review for one native producer corpus case. This host fixture does
+/// spend review for one native producer corpus case. This host fixture does
 /// not authenticate, sign, prove, or finalize a transaction.
 pub fn write_native_corpus_request_fixture(
     destination: &Path,
@@ -332,7 +340,7 @@ pub fn verify_native_corpus_account_frames(
     verify_frames(path, account_export, 6, UrMessageType::Account)
 }
 
-/// Write the exact public account export, signing request and full schema-2
+/// Write the exact public account export, signing request and full
 /// review for one immutable Immediate migration capture. This fixture proves
 /// transaction effects; it does not prove the producer selected every
 /// spendable note in an online wallet.
@@ -672,7 +680,9 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
         anyhow::bail!("protected-vault fixture is not an account message");
     };
     ensure!(
-        compiled == frozen
+        compiled.display_name.is_none()
+            && compiled.pq_keys.is_none()
+            && compiled == frozen
             && Message::AccountExport(compiled.clone())
                 .encode()?
                 .as_slice()
@@ -743,37 +753,27 @@ fn write_message_with_cadence(
 ) -> Result<()> {
     let message = Message::decode_for_ur_type(ur_type.as_str(), bytes)
         .context("decode frozen synthetic message")?;
-    let encoder = UrFragmentEncoder::new(&message, fragment_bytes)?;
-    write_encoded_message(
-        destination,
-        encoder,
-        fragment_bytes,
-        kind,
-        frame_interval_ms,
-        false,
-    )
+    let mut encoder = UrFragmentEncoder::new(&message, fragment_bytes)?;
+    let count = encoder.fragment_count();
+    let mut frames = Vec::with_capacity(count);
+    for _ in 0..count {
+        frames.push(encoder.next_fragment()?);
+    }
+    write_frames(destination, frames, fragment_bytes, kind, frame_interval_ms)
 }
 
-fn write_encoded_message(
+fn write_frames(
     destination: &Path,
-    mut encoder: UrFragmentEncoder,
+    frames: Vec<String>,
     fragment_bytes: usize,
     kind: &str,
     frame_interval_ms: usize,
-    uppercase: bool,
 ) -> Result<()> {
-    let count = encoder.fragment_count();
-    let mut frames = Vec::with_capacity(count);
+    let count = frames.len();
     let mut images = Vec::with_capacity(count);
     fs::create_dir_all(destination)?;
-    for index in 0..count {
-        let fragment = encoder.next_fragment()?;
-        let raster_text = if uppercase {
-            fragment.to_ascii_uppercase()
-        } else {
-            fragment.clone()
-        };
-        let code = QrCode::with_error_correction_level(raster_text.as_bytes(), EcLevel::M)?;
+    for (index, fragment) in frames.iter().enumerate() {
+        let code = QrCode::with_error_correction_level(fragment.as_bytes(), EcLevel::M)?;
         let image = code
             .render::<svg::Color>()
             .dark_color(svg::Color("#000000"))
@@ -784,7 +784,6 @@ fn write_encoded_message(
         let file = format!("frame-{index:03}");
         fs::write(destination.join(format!("{file}.svg")), &image)?;
         fs::write(destination.join(format!("{file}.pgm")), raster(&code))?;
-        frames.push(fragment);
         images.push(image);
     }
     fs::write(
@@ -871,7 +870,11 @@ fn verify_frames(
     for (index, frame) in frames.iter().enumerate() {
         let frame = frame.as_str().context("invalid decoded fragment")?;
         ensure!(frame.len() <= 2048, "decoded fragment exceeds bound");
-        if let ReceiveStatus::Complete(message) = receiver.receive(frame, Duration::ZERO)? {
+        // Native matrices encode uppercase QR text. Raster verification checks
+        // that exact text; UR reassembly consumes its case-insensitive form.
+        if let ReceiveStatus::Complete(message) =
+            receiver.receive(&frame.to_ascii_lowercase(), Duration::ZERO)?
+        {
             ensure!(
                 index + 1 == frames.len(),
                 "unexpected frames after completion"
@@ -968,7 +971,7 @@ mod tests {
         assert_eq!(
             complete.unwrap().encode().unwrap(),
             include_bytes!(
-                "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+                "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
             )
         );
     }
@@ -981,7 +984,7 @@ mod tests {
         let actual = fs::read(&path).unwrap();
         assert_eq!(
             actual,
-            include_bytes!("../../../fixtures/companion-account/vectors.json")
+            include_bytes!("../../../fixtures/hash-domains-v1/companion-account/vectors.json")
         );
         let document: serde_json::Value = serde_json::from_slice(&actual).unwrap();
         assert_eq!(document["synthetic"], true);
@@ -989,7 +992,7 @@ mod tests {
         assert_eq!(cases.len(), 2);
         for (case, original) in cases.iter().zip([
             include_bytes!(
-                "../../../fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+                "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
             )
             .as_slice(),
             ACCOUNT,
@@ -1032,7 +1035,7 @@ mod tests {
                 serde_json::from_slice(&fs::read(directory.path().join("review.json")).unwrap())
                     .unwrap();
             let fixture = validate_fixture(profile).unwrap();
-            assert_eq!(review["schema_version"], 3);
+            assert_eq!(review["schema_version"], 1);
             assert_eq!(
                 review["request_digest"],
                 hex::encode(fixture.validated.request_digest().as_bytes())
@@ -1096,7 +1099,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(keys, REVIEW_KEYS);
             let validated = validate_case(case).unwrap();
-            assert_eq!(review["schema_version"], 3);
+            assert_eq!(review["schema_version"], 1);
             assert_eq!(review["network"], network(case.network()));
             assert_eq!(
                 review["review_hash"],
@@ -1273,10 +1276,22 @@ mod tests {
             )
             .unwrap();
             let expected_primary_frames = match case.input_count() {
-                3 => 23,
-                17 => 106,
+                // Independent framing adds 152 bytes to the pinned single PCZT.
+                3 => 22,
+                17 => 105,
                 count => panic!("unexpected Immediate input count: {count}"),
             };
+            let expected_bytes = match case {
+                NativeImmediateCase::MainnetThree => 4_349,
+                NativeImmediateCase::TestnetThree => 4_348,
+                NativeImmediateCase::MainnetSeventeen => 20_827,
+                NativeImmediateCase::TestnetSeventeen => 20_826,
+            };
+            assert_eq!(case.request_bytes().len(), expected_bytes);
+            assert_eq!(
+                expected_bytes.div_ceil(IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES),
+                expected_primary_frames
+            );
             assert_eq!(
                 request_frames["maxFragmentDataBytes"],
                 IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES
@@ -1484,7 +1499,8 @@ mod tests {
 
     #[test]
     fn response_frames_require_exact_canonical_complete_response() {
-        let original = include_bytes!("../../../fixtures/native-vault/response.cbor");
+        let original =
+            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/response.cbor");
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");
         write_response_fixture(directory.path(), original).unwrap();
@@ -1493,11 +1509,14 @@ mod tests {
             verify_response_frames(
                 &path,
                 include_bytes!(
-                    "../../../fixtures/native-producer-roundtrip/testnet-ordinary/response.cbor"
+                    "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/response.cbor"
                 )
             )
             .is_err()
         );
+        assert!(verify_response_frames(&path, include_bytes!(
+            "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor"
+        )).is_err());
         assert!(verify_response_frames(&path, ACCOUNT).is_err());
         assert!(write_response_fixture(directory.path(), ACCOUNT).is_err());
         assert!(write_response_fixture(directory.path(), &vec![0; 1537]).is_err());
@@ -1547,6 +1566,49 @@ mod tests {
     }
 
     #[test]
+    fn protected_vault_account_fixture_matches_native_primary_cycle() {
+        let directory = tempfile::tempdir().unwrap();
+        write_vault_account_context_fixture(directory.path()).unwrap();
+        let expected = fs::read(directory.path().join("account-export.cbor")).unwrap();
+        let path = directory.path().join("frames.json");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let frames = manifest["frames"].as_array().unwrap();
+        assert_eq!(
+            frames.len(),
+            2,
+            "native account display starts with two primary frames"
+        );
+        let message =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &expected).unwrap();
+        let mut native =
+            UrFragmentEncoder::for_account_multipart(&message, expected.len().div_ceil(2)).unwrap();
+        for frame in frames {
+            assert_eq!(
+                frame.as_str().unwrap(),
+                native.next_fragment().unwrap().to_ascii_uppercase()
+            );
+        }
+        verify_vault_account_context_frames(&path, &expected).unwrap();
+    }
+
+    #[test]
+    fn protected_vault_account_fixture_uses_native_qr_case() {
+        let directory = tempfile::tempdir().unwrap();
+        write_vault_account_context_fixture(directory.path()).unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.path().join("frames.json")).unwrap())
+                .unwrap();
+        for frame in manifest["frames"].as_array().unwrap() {
+            let frame = frame.as_str().unwrap();
+            assert!(
+                frame == frame.to_ascii_uppercase(),
+                "native QR matrices encode uppercase UR text"
+            );
+        }
+    }
+
+    #[test]
     fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");
@@ -1557,13 +1619,6 @@ mod tests {
         assert_eq!(manifest["maxFragmentDataBytes"], expected.len().div_ceil(2));
         assert_eq!(manifest["frames"].as_array().unwrap().len(), 2);
         assert_eq!(manifest["cadenceMs"], 500);
-        assert!(
-            manifest["frames"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|frame| { frame.as_str().unwrap().starts_with("ur:vv-account/") })
-        );
         verify_vault_account_context_frames(&path, &expected).unwrap();
 
         assert_eq!(expected.as_slice(), CURRENT_ACCOUNT);

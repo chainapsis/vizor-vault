@@ -18,6 +18,7 @@ final class IOSCredentialOperationOwner {
     var revoked = false
     var revocationNotified = false
     var admitted = false
+    var terminalStartReplyRequired = false
     var terminal: [String: Any]?
     var completing = false
     var biometricEnrollmentRetired = false
@@ -122,6 +123,9 @@ final class IOSCredentialOperationOwner {
   func noteBiometricEnrollmentRetired() { active?.biometricEnrollmentRetired = true }
   func didAdmitSecurityOwner() { active?.admitted = true }
 
+  /// Preserve an existing start-reply contract without granting protected admission.
+  func requireTerminalStartReply() { active?.terminalStartReplyRequired = true }
+
   private func newChallenge(_ operation: Operation) {
     operation.eraseToken()
     guard let prompt = operation.prompt, !operation.revoked, prompt.isCurrent,
@@ -165,7 +169,7 @@ final class IOSCredentialOperationOwner {
     reply(["version": 1, "operation": operation.id, "next": "needCredential",
       "purpose": String(describing: prompt.purpose), "method": prompt.method == .pin ? "pin" : "password",
       "remainingDelayMs": delay, "feedback": feedback,
-      "token": FlutterStandardTypedData(bytes: Data(bytes: token.pointer, count: 32))])
+      "token": FlutterStandardTypedData(bytes: token.transportCopy())])
   }
 
   /// Packet bytes are synchronous borrows; adopt only the exact input before returning.
@@ -300,7 +304,8 @@ final class IOSCredentialOperationOwner {
     if terminals.count > 8 { terminals.removeFirst() }
     // Only the original general-purpose start reply may retain its pre-admission
     // typed failure. Secret-channel calls always receive the closed step union.
-    if cleanupSettled && !operation.admitted, value is FlutterError || purposeError != nil { reply?(value) }
+    if cleanupSettled && !operation.admitted && !operation.terminalStartReplyRequired,
+       value is FlutterError || purposeError != nil { reply?(value) }
     else { reply?(terminal) }
     waiters.forEach { $0(terminal) }
   }

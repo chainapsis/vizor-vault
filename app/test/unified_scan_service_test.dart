@@ -1,9 +1,10 @@
 import 'support/wallet_context_fixture.dart';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 
 const _id = '1111111111111111111111111111111111111111111111111111111111111111';
@@ -12,22 +13,16 @@ const _neutral =
 const _selected =
     '3333333333333333333333333333333333333333333333333333333333333333';
 
-Map<String, dynamic> _lifetime({required bool timed, int remaining = 900}) =>
-    timed ? {'kind': 'timed', 'remainingMs': remaining} : {'kind': 'untimed'};
-
-Map<String, dynamic> _start({bool timed = true}) => {
+Map<String, dynamic> _start() => {
   'version': 1,
   'id': _id,
   'handle': _neutral,
   'generation': 7,
   'phase': 'scanning',
-  'lifetime': _lifetime(timed: timed),
 };
 
 Map<String, dynamic> _selection({
   String kind = 'request',
-  bool timed = true,
-  int remaining = 800,
   String handle = _selected,
   String requestState = 'scanning',
   bool signingRound = true,
@@ -43,11 +38,10 @@ Map<String, dynamic> _selection({
     'handle': handle,
     if (kind == 'request') ...{
       'phase': 'scanning',
-      'lifetime': _lifetime(timed: timed, remaining: remaining),
-      'stagedFinalCandidate': false,
+
+      'replacementCandidate': false,
       'signingRound': signingRound,
-    } else
-      'lifetime': _lifetime(timed: timed, remaining: remaining),
+    },
   },
   if (kind == 'request') 'requestState': requestState,
   if (kind == 'request')
@@ -58,7 +52,6 @@ Map<String, dynamic> _selectedSnapshot({
   String phase = 'scanning',
   int revision = 11,
   bool consumed = false,
-  int remaining = 700,
   String code = 'native',
 }) => {
   'version': 1,
@@ -70,13 +63,59 @@ Map<String, dynamic> _selectedSnapshot({
   'consumed': consumed,
   if (phase == 'scanning' || phase == 'scanReady') ...{
     'progress': {'uniqueFragments': 3, 'expectedFragments': 9},
-    'lifetime': _lifetime(timed: true, remaining: remaining),
   } else
     'code': code,
 };
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final (status, androidCode, iosCode) in [
+      (1, 'invalid_input', 'native'),
+      (11, 'network_mismatch', 'network_mismatch'),
+      (26, 'round_continuation_unavailable', 'native'),
+      (32, null, null),
+      (33, null, 'native'),
+    ]) {
+      test(
+        '$platform selected native status $status keeps its presentation and number',
+        () {
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final neutral = UnifiedScanSession.fromReply(_start(), _id);
+          final selection = UnifiedScanSelection.fromReply(
+            _selection(),
+            neutral,
+          ) as UnifiedRequestSelection;
+          final reply = _selectedSnapshot(phase: 'error')..remove('code');
+          reply['nativeStatus'] = status;
+          final expected = platform == TargetPlatform.android
+              ? androidCode
+              : iosCode;
+          if (expected == null) {
+            expect(
+              () => SelectedScanState.fromReply(reply, selection),
+              throwsA(
+                isA<NativeFailure>().having(
+                  (failure) => failure.code,
+                  'code',
+                  'invalid_selected_scan_state',
+                ),
+              ),
+            );
+          } else {
+            final parsed = SelectedScanState.fromReply(
+              reply,
+              selection,
+            ) as SelectedScanSnapshot;
+            expect(parsed.code, expected);
+            expect(parsed.nativeStatus!.wireValue, status);
+          }
+        },
+      );
+    }
+  }
 
   test(
     'requires bounded actual adoption counters without inferred defaults',
@@ -86,28 +125,29 @@ void main() {
         null,
         {'uniqueFragments': 0, 'expectedFragments': 9},
         {'uniqueFragments': true, 'expectedFragments': 9},
-        {'uniqueFragments': 513, 'expectedFragments': 9},
-        {'uniqueFragments': 1, 'expectedFragments': 181},
+        {
+          'uniqueFragments': ResponseLimits.requestUniqueFragments + 1,
+          'expectedFragments': 9,
+        },
+        {
+          'uniqueFragments': 1,
+          'expectedFragments': ResponseLimits.requestSourceParts + 1,
+        },
         {'uniqueFragments': 1, 'expectedFragments': 0},
         {'uniqueFragments': 1, 'expectedFragments': 9, 'pixels': <int>[]},
       ]) {
         expect(
-          () => UnifiedScanSelection.fromReply(
-            {..._selection(), 'progress': progress},
-            neutral,
-            neutral.lifetime,
-          ),
+          () => UnifiedScanSelection.fromReply({
+            ..._selection(),
+            'progress': progress,
+          }, neutral),
           throwsA(isA<NativeFailure>()),
         );
       }
-      final parsed = UnifiedScanSelection.fromReply(
-        {
-          ..._selection(),
-          'progress': {'uniqueFragments': 3, 'expectedFragments': 17},
-        },
-        neutral,
-        neutral.lifetime,
-      ) as UnifiedRequestSelection;
+      final parsed = UnifiedScanSelection.fromReply({
+        ..._selection(),
+        'progress': {'uniqueFragments': 3, 'expectedFragments': 17},
+      }, neutral) as UnifiedRequestSelection;
       expect(parsed.progress.uniqueFragments, 3);
       expect(parsed.progress.expectedFragments, 17);
     },
@@ -115,17 +155,19 @@ void main() {
 
   test('unified request selection accepts explicit signing-round sessions', () {
     final neutral = UnifiedScanSession.fromReply(_start(), _id);
-    final selection = UnifiedScanSelection.fromReply(
-      {
-        ..._selection(signingRound: true),
-        'progress': {'uniqueFragments': 1, 'expectedFragments': 180},
+    final selection = UnifiedScanSelection.fromReply({
+      ..._selection(signingRound: true),
+      'progress': {
+        'uniqueFragments': 1,
+        'expectedFragments': ResponseLimits.requestSourceParts,
       },
-      neutral,
-      neutral.lifetime,
-    ) as UnifiedRequestSelection;
+    }, neutral) as UnifiedRequestSelection;
 
     expect(selection.session.signingRound, isTrue);
-    expect(selection.progress.expectedFragments, 180);
+    expect(
+      selection.progress.expectedFragments,
+      ResponseLimits.requestSourceParts,
+    );
   });
 
   test('unified request selection requires an explicit session mode', () {
@@ -134,7 +176,7 @@ void main() {
     (reply['session'] as Map<String, dynamic>).remove('signingRound');
 
     expect(
-      () => UnifiedScanSelection.fromReply(reply, neutral, neutral.lifetime),
+      () => UnifiedScanSelection.fromReply(reply, neutral),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -144,7 +186,6 @@ void main() {
     final selection = UnifiedScanSelection.fromReply(
       _selection(),
       neutral,
-      neutral.lifetime,
     ) as UnifiedRequestSelection;
 
     for (final phase in ['scanning', 'scanReady']) {
@@ -158,10 +199,7 @@ void main() {
       expect(snapshot.revision, 11);
       expect(snapshot.consumed, isFalse);
       expect(snapshot.progress!.uniqueFragments, 3);
-      expect(
-        (snapshot.lifetime! as TimedQrLifetime).remaining,
-        const Duration(milliseconds: 700),
-      );
+
       expect(snapshot.code, isNull);
     }
 
@@ -173,7 +211,6 @@ void main() {
       expect(parsed.phase.name, phase);
       expect(parsed.code, 'cancelled');
       expect(parsed.progress, isNull);
-      expect(parsed.lifetime, isNull);
     }
 
     final refusal = SelectedScanState.fromReply(
@@ -185,7 +222,7 @@ void main() {
     ) as SelectedScanSnapshot;
     expect(refusal.code, 'one_time_address_verification_disabled');
     expect(refusal.progress, isNull);
-    expect(refusal.lifetime, isNull);
+
     expect(
       () => SelectedScanState.fromReply(
         _selectedSnapshot(phase: 'error', code: 'vendor-secret-code'),
@@ -209,21 +246,26 @@ void main() {
 
   test('selected mailbox preserves signing-round progress limits', () {
     final neutral = UnifiedScanSession.fromReply(_start(), _id);
-    final selection = UnifiedScanSelection.fromReply(
-      {
-        ..._selection(signingRound: true),
-        'progress': {'uniqueFragments': 1, 'expectedFragments': 180},
+    final selection = UnifiedScanSelection.fromReply({
+      ..._selection(signingRound: true),
+      'progress': {
+        'uniqueFragments': 1,
+        'expectedFragments': ResponseLimits.requestSourceParts,
       },
-      neutral,
-      neutral.lifetime,
-    ) as UnifiedRequestSelection;
+    }, neutral) as UnifiedRequestSelection;
 
     final parsed = SelectedScanState.fromReply({
       ..._selectedSnapshot(),
-      'progress': {'uniqueFragments': 3, 'expectedFragments': 180},
+      'progress': {
+        'uniqueFragments': 3,
+        'expectedFragments': ResponseLimits.requestSourceParts,
+      },
     }, selection) as SelectedScanSnapshot;
 
-    expect(parsed.progress?.expectedFragments, 180);
+    expect(
+      parsed.progress?.expectedFragments,
+      ResponseLimits.requestSourceParts,
+    );
   });
 
   test(
@@ -233,7 +275,6 @@ void main() {
       final selection = UnifiedScanSelection.fromReply(
         _selection(),
         neutral,
-        neutral.lifetime,
       ) as UnifiedRequestSelection;
       final ready = {
         ..._selectedSnapshot(phase: 'scanReady'),
@@ -259,50 +300,52 @@ void main() {
     },
   );
 
-  test(
-    'selected mailbox rejects extra, stale, impossible, and extending state',
-    () {
-      final neutral = UnifiedScanSession.fromReply(_start(), _id);
-      final selection = UnifiedScanSelection.fromReply(
-        _selection(),
-        neutral,
-        neutral.lifetime,
-      ) as UnifiedRequestSelection;
-      for (final invalid in <Object?>[
-        {..._selectedSnapshot(), 'extra': true},
-        {..._selectedSnapshot(), 'id': 'a' * 64},
-        {..._selectedSnapshot(), 'handle': _neutral},
-        {..._selectedSnapshot(), 'revision': 0},
-        {..._selectedSnapshot(), 'consumed': 1},
-        {..._selectedSnapshot(), 'phase': 'ready'},
-        {
-          ..._selectedSnapshot(phase: 'error'),
-          'progress': {'uniqueFragments': 3, 'expectedFragments': 9},
+  test('selected mailbox rejects extra, stale, impossible, and retired display metadata', () {
+    final neutral = UnifiedScanSession.fromReply(_start(), _id);
+    final selection = UnifiedScanSelection.fromReply(
+      _selection(),
+      neutral,
+    ) as UnifiedRequestSelection;
+    for (final invalid in <Object?>[
+      {..._selectedSnapshot(), 'extra': true},
+      {..._selectedSnapshot(), 'id': 'a' * 64},
+      {..._selectedSnapshot(), 'handle': _neutral},
+      {..._selectedSnapshot(), 'revision': 0},
+      {..._selectedSnapshot(), 'consumed': 1},
+      {..._selectedSnapshot(), 'phase': 'ready'},
+      {
+        ..._selectedSnapshot(phase: 'error'),
+        'progress': {'uniqueFragments': 3, 'expectedFragments': 9},
+      },
+      {
+        ..._selectedSnapshot(),
+        'lifetime': {'kind': 'untimed'},
+      },
+      {
+        ..._selectedSnapshot(),
+        'progress': {'uniqueFragments': 0, 'expectedFragments': 9},
+      },
+      {
+        ..._selectedSnapshot(),
+        'progress': {
+          'uniqueFragments': 1,
+          'expectedFragments': ResponseLimits.requestSourceParts + 1,
         },
-        _selectedSnapshot(remaining: 801),
-        {
-          ..._selectedSnapshot(),
-          'progress': {'uniqueFragments': 0, 'expectedFragments': 9},
-        },
-        {
-          ..._selectedSnapshot(),
-          'progress': {'uniqueFragments': 1, 'expectedFragments': 181},
-        },
-        {
-          'version': 1,
-          'id': _id,
-          'handle': _selected,
-          'status': 'absent',
-          'revision': 1,
-        },
-      ]) {
-        expect(
-          () => SelectedScanState.fromReply(invalid, selection),
-          throwsA(isA<NativeFailure>()),
-        );
-      }
-    },
-  );
+      },
+      {
+        'version': 1,
+        'id': _id,
+        'handle': _selected,
+        'status': 'absent',
+        'revision': 1,
+      },
+    ]) {
+      expect(
+        () => SelectedScanState.fromReply(invalid, selection),
+        throwsA(isA<NativeFailure>()),
+      );
+    }
+  });
 
   test('selected state hints require exact nonzero identity and revision', () {
     final hint = SelectedScanStateHint.fromPlatform({
@@ -373,11 +416,7 @@ void main() {
       });
       addTearDown(() => mockWalletMethods(messenger, channel, null));
       final neutral = UnifiedScanSession.fromReply(_start(), _id);
-      final selected = UnifiedScanSelection.fromReply(
-        _selection(),
-        neutral,
-        neutral.lifetime,
-      );
+      final selected = UnifiedScanSelection.fromReply(_selection(), neutral);
       final exact = <String, Object>{
         'version': 1,
         'id': _id,
@@ -418,10 +457,6 @@ void main() {
     expect(session.id, _id);
     expect(session.handle, _neutral);
     expect(session.generation, 7);
-    expect(
-      (session.lifetime as TimedQrLifetime).remaining,
-      const Duration(milliseconds: 900),
-    );
 
     for (final invalid in [
       {
@@ -450,7 +485,7 @@ void main() {
         'handle': _neutral,
         'generation': 7,
         'phase': 'candidate',
-        'result': {'lifetime': _lifetime(timed: true)},
+        'result': {},
         'extra': true,
       });
       expect(malformedCurrent, isA<UnifiedScanInvalid>());
@@ -478,12 +513,9 @@ void main() {
       'handle': _neutral,
       'generation': 7,
       'phase': 'candidate',
-      'result': {'lifetime': _lifetime(timed: false)},
+      'result': {},
     });
-    expect(
-      (candidate as UnifiedScanCandidate).lifetime,
-      isA<UntimedQrLifetime>(),
-    );
+    expect(candidate, isA<UnifiedScanCandidate>());
 
     final error = UnifiedScanEvent.fromNative({
       'version': 1,
@@ -506,7 +538,6 @@ void main() {
       'mixed_purpose',
       'expiry_out_of_range',
       'one_time_address_verification_disabled',
-      'pq_transparent_signing_disabled',
     ]) {
       final refusal = UnifiedScanEvent.fromNative({
         'version': 1,
@@ -564,7 +595,6 @@ void main() {
   test('event parser rejects raw data, extra fields, and unknown failures', () {
     for (final result in [
       {
-        'lifetime': _lifetime(timed: true),
         'bytes': <int>[1],
       },
       {'code': 'not_frozen'},
@@ -575,7 +605,7 @@ void main() {
           'id': _id,
           'handle': _neutral,
           'generation': 7,
-          'phase': result.containsKey('lifetime') ? 'candidate' : 'error',
+          'phase': result.containsKey('bytes') ? 'candidate' : 'error',
           'result': result,
         }),
         throwsA(
@@ -692,7 +722,6 @@ void main() {
         'unsupported_request',
         'unsupported_version',
         'one_time_address_verification_disabled',
-        'pq_transparent_signing_disabled',
       ]) {
         platformCode = 'vault_$code';
         await expectLater(
@@ -777,7 +806,6 @@ void main() {
       final request = UnifiedScanSelection.fromReply(
         _selection(requestState: 'scanReady'),
         neutral,
-        neutral.lifetime,
       );
       expect(request, isA<UnifiedRequestSelection>());
       expect(
@@ -789,66 +817,43 @@ void main() {
       final address = UnifiedScanSelection.fromReply(
         _selection(kind: 'address'),
         neutral,
-        neutral.lifetime,
       );
       expect(address, isA<UnifiedAddressSelection>());
       expect((address as UnifiedAddressSelection).session.handle, _selected);
     },
   );
 
-  test(
-    'selection rejects stale identity, reused handles, and lifetime extension',
-    () {
-      final neutral = UnifiedScanSession.fromReply(_start(), _id);
-      for (final invalid in [
-        {..._selection(), 'generation': 8},
-        _selection(handle: _neutral),
-        _selection(handle: '0' * 64),
-        _selection(remaining: 901),
-        {
-          ..._selection(),
-          'candidateBytes': <int>[1],
-        },
-        _selection(requestState: 'ready'),
-      ]) {
-        expect(
-          () => UnifiedScanSelection.fromReply(
-            invalid,
-            neutral,
-            neutral.lifetime,
-          ),
-          throwsA(isA<NativeFailure>()),
-        );
-      }
-    },
-  );
+  test('selection rejects stale identity, reused handles, and retired display metadata', () {
+    final neutral = UnifiedScanSession.fromReply(_start(), _id);
+    for (final invalid in [
+      {..._selection(), 'generation': 8},
+      _selection(handle: _neutral),
+      _selection(handle: '0' * 64),
+      {
+        ..._selection(),
+        'lifetime': {'kind': 'untimed'},
+      },
+      {
+        ..._selection(),
+        'candidateBytes': <int>[1],
+      },
+      _selection(requestState: 'ready'),
+    ]) {
+      expect(
+        () => UnifiedScanSelection.fromReply(invalid, neutral),
+        throwsA(isA<NativeFailure>()),
+      );
+    }
+  });
 
-  test('untimed selection stays untimed and cannot cross lifetime kind', () {
-    final untimed = UnifiedScanSession.fromReply(_start(timed: false), _id);
+  test('selection rejects retired presentation metadata', () {
+    final neutral = UnifiedScanSession.fromReply(_start(), _id);
+    final reply = _selection();
+    (reply['session'] as Map<String, dynamic>)['lifetime'] = {
+      'kind': 'untimed',
+    };
     expect(
-      UnifiedScanSelection.fromReply(
-        _selection(timed: false),
-        untimed,
-        untimed.lifetime,
-      ),
-      isA<UnifiedRequestSelection>(),
-    );
-    expect(
-      () => UnifiedScanSelection.fromReply(
-        _selection(timed: true),
-        untimed,
-        untimed.lifetime,
-      ),
-      throwsA(isA<NativeFailure>()),
-    );
-
-    final timed = UnifiedScanSession.fromReply(_start(), _id);
-    expect(
-      () => UnifiedScanSelection.fromReply(
-        _selection(timed: false),
-        timed,
-        timed.lifetime,
-      ),
+      () => UnifiedScanSelection.fromReply(reply, neutral),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -856,9 +861,9 @@ void main() {
   test('request selection rejects staged-final adoption', () {
     final neutral = UnifiedScanSession.fromReply(_start(), _id);
     final invalid = _selection();
-    (invalid['session'] as Map<String, dynamic>)['stagedFinalCandidate'] = true;
+    (invalid['session'] as Map<String, dynamic>)['replacementCandidate'] = true;
     expect(
-      () => UnifiedScanSelection.fromReply(invalid, neutral, neutral.lifetime),
+      () => UnifiedScanSelection.fromReply(invalid, neutral),
       throwsA(isA<NativeFailure>()),
     );
   });
@@ -913,7 +918,7 @@ void main() {
         selectedContext: fixtureWalletContext,
       );
       final session = await service.start(_id, purpose: UnifiedScanPurpose.any);
-      final selection = await service.adopt(session, session.lifetime);
+      final selection = await service.adopt(session);
       final selectedRequest = selection as UnifiedRequestSelection;
       final state = await service.readSelectedState(selectedRequest);
       expect(state, isA<SelectedScanSnapshot>());

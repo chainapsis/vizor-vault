@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'biometric_policy_change.dart';
+import 'generated/vault_native_status.dart';
 import 'native_support_diagnostic.dart';
 import 'retirement_diagnostic.dart';
 
@@ -8,6 +9,7 @@ import 'retirement_diagnostic.dart';
 /// verify/commit/revoke never decode error envelopes.
 const credentialAdmissionCodes = {
   ...biometricPolicyChangeCodes,
+  'vault_native_status',
   'vault_busy',
   'vault_inactive',
   'vault_cancelled',
@@ -44,17 +46,15 @@ const credentialAdmissionCodes = {
   'vault_orchard_inflow',
   'vault_sapling_new_funds',
   'vault_one_time_address_verification_disabled',
-  'vault_pq_transparent_signing_disabled',
   'vault_consensus_branch_expiry',
   'vault_expiry_out_of_range',
   'unsupported_request',
   'unsupported_version',
   'one_time_address_verification_disabled',
-  'pq_transparent_signing_disabled',
 };
 
-// StandardMessageCodec strings and flat diagnostic maps only. No provider
-// message, nested value or unknown field is decoded into an application object.
+// Only fixed codes, numeric status carriers and bounded diagnostics are decoded.
+// Provider messages and arbitrary nested values never become application objects.
 PlatformException credentialAdmissionFailure(ByteData reply) {
   final buffer = ReadBuffer(reply);
   String code = 'credential_admission_unavailable';
@@ -67,12 +67,57 @@ PlatformException credentialAdmissionFailure(ByteData reply) {
     } else if (messageType != 0) {
       throw const FormatException();
     }
-    final details = _diagnostic(buffer);
+    final details = code == 'vault_native_status'
+        ? _nativeStatusDetails(buffer)
+        : _diagnostic(buffer);
+    if (code == 'vault_native_status') {
+      final status = VaultNativeStatus.fromWire(details?['nativeStatus']);
+      // Keep this admission boundary's existing set of request causes. A raw
+      // carrier does not broaden what the credential entry point publishes.
+      if (!credentialAdmissionCodes.contains('vault_${status.refusalName}') &&
+          !credentialAdmissionCodes.contains(status.refusalName)) {
+        return PlatformException(code: 'credential_admission_unavailable');
+      }
+    }
     return PlatformException(code: code, details: details);
   } catch (_) {
     // Preserve a recognized fixed code even if its optional detail is malformed.
     return PlatformException(code: code);
   }
+}
+
+Map<String, Object> _nativeStatusDetails(ReadBuffer buffer) {
+  if (buffer.getUint8() != 13) throw const FormatException();
+  final count = const StandardMessageCodec().readSize(buffer);
+  if (count < 1 || count > 2) throw const FormatException();
+  final result = <String, Object>{};
+  for (var i = 0; i < count; i++) {
+    final key = _allowedString(buffer, const {'nativeStatus', 'diagnostic'});
+    if (result.containsKey(key)) throw const FormatException();
+    if (key == 'nativeStatus') {
+      final type = buffer.getUint8();
+      final value = switch (type) {
+        3 => buffer.getInt32(),
+        4 => buffer.getInt64(),
+        _ => throw const FormatException(),
+      };
+      if (VaultNativeStatus.fromWire(value) == VaultNativeStatus.ok) {
+        throw const FormatException();
+      }
+      result[key] = value;
+    } else {
+      final diagnostic = _diagnostic(buffer, requireEnd: false);
+      if (diagnostic == null ||
+          NativeSupportDiagnostic.tryParse(diagnostic) == null) {
+        throw const FormatException();
+      }
+      result[key] = diagnostic;
+    }
+  }
+  if (!result.containsKey('nativeStatus') || buffer.hasRemaining) {
+    throw const FormatException();
+  }
+  return result;
 }
 
 String _allowedString(ReadBuffer buffer, Set<String> allowed) {
@@ -94,7 +139,7 @@ String _allowedString(ReadBuffer buffer, Set<String> allowed) {
   throw const FormatException();
 }
 
-Map<String, Object>? _diagnostic(ReadBuffer buffer) {
+Map<String, Object>? _diagnostic(ReadBuffer buffer, {bool requireEnd = true}) {
   if (buffer.getUint8() != 13) return null;
   final count = const StandardMessageCodec().readSize(buffer);
   if (count < 2 || count > 4) return null;
@@ -125,6 +170,6 @@ Map<String, Object>? _diagnostic(ReadBuffer buffer) {
       };
     }
   }
-  if (buffer.hasRemaining) return null;
+  if (requireEnd && buffer.hasRemaining) return null;
   return result;
 }

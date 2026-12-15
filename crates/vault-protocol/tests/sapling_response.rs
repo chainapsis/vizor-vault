@@ -6,15 +6,15 @@ use vault_protocol::{
     ReceiveStatus, RequestId, ReviewHash, SaplingProofKeyScope as Scope,
     ScopedSaplingProofKey as Key, SigningRequest, UrFragmentEncoder, UrMessageType, UrReassembler,
     encode_ur_fragments,
-    logical_manifest::{LogicalManifestDigest, LogicalOperationId},
+    logical_manifest::LogicalOperationId,
     signing_round::{
-        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+        SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
         SigningRoundResponseItem,
     },
 };
 use zeroize::Zeroizing;
 
-fn request(members: usize, round: u32) -> SigningRoundRequest {
+fn request(members: usize, _round: u32) -> SigningRoundRequest {
     let account = AccountCommitment::new([0x22; 32]);
     let children = (0..members)
         .map(|index| {
@@ -28,13 +28,10 @@ fn request(members: usize, round: u32) -> SigningRoundRequest {
             SigningRoundRequestChild::new(index as u32, request)
         })
         .collect();
-    SigningRoundRequest::later(
+    SigningRoundRequest::new(
         LogicalOperationId::new([0x33; 32]),
         NetworkId::Testnet,
         account,
-        LogicalManifestDigest::new([0x44; 32]),
-        round,
-        AcceptedPrefixDigest::new([0x55; 32]),
         children,
     )
     .unwrap()
@@ -51,7 +48,6 @@ fn response(scopes: &[Scope]) -> SigningRoundResponse {
     SigningRoundResponse::new_with_sapling_proof_keys(
         &request(1, 1),
         ReviewHash::new([0x66; 32]),
-        AcceptedPrefixDigest::new([0x77; 32]),
         vec![SigningRoundResponseItem::new(vec![ActionSignature {
             pool: PoolId::Sapling,
             action_index: 0,
@@ -67,7 +63,6 @@ fn scoped_field_has_exact_cost_closed_shape_and_no_plain_or_bulk_export() {
     let base = SigningRoundResponse::new(
         &request(1, 1),
         ReviewHash::new([0x66; 32]),
-        AcceptedPrefixDigest::new([0x77; 32]),
         vec![SigningRoundResponseItem::new(vec![ActionSignature {
             pool: PoolId::Orchard,
             action_index: 0,
@@ -150,7 +145,6 @@ fn missing_extra_duplicate_reversed_unknown_or_malformed_entries_are_refused() {
         let result = SigningRoundResponse::new_with_sapling_proof_keys(
             &request(1, 1),
             ReviewHash::new([1; 32]),
-            AcceptedPrefixDigest::new([2; 32]),
             vec![SigningRoundResponseItem::new(vec![ActionSignature {
                 pool: PoolId::Sapling,
                 action_index: 0,
@@ -177,7 +171,7 @@ fn missing_extra_duplicate_reversed_unknown_or_malformed_entries_are_refused() {
         assert!(SigningRoundResponse::decode(&changed).is_err());
     }
     let mut missing = Zeroizing::new(prefix.to_vec());
-    missing[0] = 0xa9;
+    missing[0] = 0xa6;
     assert!(SigningRoundResponse::decode(&missing).is_err());
 }
 
@@ -211,7 +205,6 @@ fn maximum_authoritative_shape_fits_unchanged_cycles_at_every_density() {
     let value = SigningRoundResponse::new_with_sapling_proof_keys(
         &request,
         ReviewHash::new([1; 32]),
-        AcceptedPrefixDigest::new([2; 32]),
         items,
         keys(&[Scope::External, Scope::Internal]),
     )
@@ -225,8 +218,8 @@ fn maximum_authoritative_shape_fits_unchanged_cycles_at_every_density() {
         96
     );
     let bytes = value.encode_sensitive().unwrap();
-    assert_eq!(bytes.len(), 7410);
-    for (piece, count, cap) in [(400, 19, 32), (200, 38, 64), (100, 75, 128)] {
+    assert_eq!(bytes.len(), 7334);
+    for (piece, count, cap) in [(400, 19, 32), (200, 37, 64), (100, 74, 128)] {
         let encoder = UrFragmentEncoder::for_signing_round_response(&value, piece).unwrap();
         let profile = QrTransportProfile {
             fragment_data_bytes: piece,

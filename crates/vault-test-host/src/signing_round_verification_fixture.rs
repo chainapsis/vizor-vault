@@ -8,7 +8,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -29,17 +28,12 @@ use vault_core::{
 use vault_protocol::{
     AccountCommitment, Message, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest,
     UrFragmentEncoder,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
-    },
-    signing_round::{
-        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
-    },
+    logical_manifest::LogicalOperationId,
+    signing_round::{SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse},
 };
 use vault_store::{
-    native_operation::CompletedSigningRound, native_operation::ComputedSigningPrefix,
-    native_operation::PreparedSigningRound, native_vault::VaultDraft, native_vault::VaultMaterial,
+    native_operation::CompletedSigningRound, native_operation::PreparedSigningRound,
+    native_vault::VaultDraft, native_vault::VaultMaterial,
     native_vault::VaultProcessViewingIdentity, passphrase::NativePassphrase,
 };
 
@@ -53,9 +47,9 @@ use crate::{
 };
 
 pub const FIXTURE_RELATIVE_DESTINATION: &str = "fixtures/signing-round-v1";
-pub const CASE_FILE_COUNT: usize = 108;
-pub const SHA_ENTRY_COUNT: usize = 108;
-pub const TOTAL_FILE_COUNT: usize = 109;
+pub const CASE_FILE_COUNT: usize = 100;
+pub const SHA_ENTRY_COUNT: usize = 100;
+pub const TOTAL_FILE_COUNT: usize = 101;
 const FRAGMENT_DATA_BYTES: usize = 400;
 const MAX_PRIMARY_FRAGMENTS: usize = 12;
 
@@ -86,18 +80,6 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
         verifier: "canonical decode and account/network binding",
     },
     ComparisonRule {
-        artifact: "manifest.cbor",
-        field: "canonical shape, operation/network/account and round partition",
-        class: ComparisonClass::ExactBytes,
-        verifier: "fixed structural fields",
-    },
-    ComparisonRule {
-        artifact: "manifest.cbor",
-        field: "member request commitments and manifest digest",
-        class: ComparisonClass::RandomizedBoundAndVerified,
-        verifier: "exact capture-local child requests and canonical digest",
-    },
-    ComparisonRule {
         artifact: "members/*-original.pczt",
         field: "complete producer bytes",
         class: ComparisonClass::RandomizedBoundAndVerified,
@@ -113,7 +95,7 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
         artifact: "rounds/*-request.cbor",
         field: "complete canonical bytes and dependent digests",
         class: ComparisonClass::RandomizedBoundAndVerified,
-        verifier: "manifest, member order and exact capture bindings",
+        verifier: "independent identity, local member order and exact current capture bindings",
     },
     ComparisonRule {
         artifact: "rounds/*-response.cbor",
@@ -141,7 +123,7 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
     },
     ComparisonRule {
         artifact: "case.json",
-        field: "operation, account, manifest and round capture facts",
+        field: "independent operation, account and request capture facts",
         class: ComparisonClass::RandomizedBoundAndVerified,
         verifier: "exact bindings to this capture's canonical artifacts",
     },
@@ -149,7 +131,7 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
         artifact: "SHA256SUMS",
         field: "complete checksum index",
         class: ComparisonClass::RandomizedBoundAndVerified,
-        verifier: "sorted exact 108 case paths; excludes itself",
+        verifier: "sorted exact 100 case paths; excludes itself",
     },
 ];
 
@@ -243,7 +225,6 @@ struct MemberCapture {
 
 struct BuiltMembers {
     members: Vec<MemberCapture>,
-    edge: Option<(u32, u32)>,
 }
 
 struct ResponseExpectations<'a> {
@@ -251,7 +232,6 @@ struct ResponseExpectations<'a> {
     member_reviews: &'a [(u32, SpendReview)],
     pairing: &'a vault_protocol::AccountExport,
     aggregate: ReviewHash,
-    prefix: [u8; 32],
 }
 
 #[derive(Debug, Serialize)]
@@ -273,7 +253,6 @@ pub struct CapturedRound {
 
 pub struct CapturedCase {
     pub account_export: Vec<u8>,
-    pub manifest: Vec<u8>,
     pub case_json: Vec<u8>,
     pub rounds: Vec<CapturedRound>,
 }
@@ -300,7 +279,6 @@ pub fn expected_relative_paths() -> Vec<String> {
         for leaf in [
             "case.json",
             "account-export.cbor",
-            "manifest.cbor",
             "members/000-original.pczt",
             "members/000-signer.pczt",
             "rounds/000-request.cbor",
@@ -413,27 +391,6 @@ pub fn compare_trees_by_static_contract(left: &Path, right: &Path) -> Result<()>
             "non-canonical account pairing"
         );
         validate_static_account_transition(case.directory, &left_pairing, &right_pairing)?;
-        let left_manifest =
-            LogicalSigningManifest::decode(&fs::read(left_case.join("manifest.cbor"))?)?;
-        let right_manifest =
-            LogicalSigningManifest::decode(&fs::read(right_case.join("manifest.cbor"))?)?;
-        ensure!(
-            left_manifest.operation_id() == right_manifest.operation_id()
-                && left_manifest.network() == right_manifest.network()
-                && left_manifest.rounds() == right_manifest.rounds()
-                && left_manifest.edges() == right_manifest.edges()
-                && left_manifest
-                    .children()
-                    .iter()
-                    .map(|child| (child.ordinal(), child.request_id()))
-                    .eq(right_manifest
-                        .children()
-                        .iter()
-                        .map(|child| (child.ordinal(), child.request_id())))
-                && left_manifest.account_commitment() == left_pairing.account_commitment
-                && right_manifest.account_commitment() == right_pairing.account_commitment,
-            "exact manifest structural fields differ"
-        );
         let left_json: Value = serde_json::from_slice(&fs::read(left_case.join("case.json"))?)?;
         let right_json: Value = serde_json::from_slice(&fs::read(right_case.join("case.json"))?)?;
         for field in [
@@ -444,8 +401,6 @@ pub fn compare_trees_by_static_contract(left: &Path, right: &Path) -> Result<()>
             "producer",
             "memberCount",
             "roundCount",
-            "operationId",
-            "edges",
             "limits",
             "typedTransparentApplication",
             "originalAndSignerLabelsPreserved",
@@ -457,10 +412,10 @@ pub fn compare_trees_by_static_contract(left: &Path, right: &Path) -> Result<()>
         }
         ensure!(
             left_json["accountCommitment"]
-                == json!(hex32(left_manifest.account_commitment().as_bytes()))
+                == json!(hex32(left_pairing.account_commitment.as_bytes()))
                 && right_json["accountCommitment"]
-                    == json!(hex32(right_manifest.account_commitment().as_bytes())),
-            "case account commitment does not match its manifest"
+                    == json!(hex32(right_pairing.account_commitment.as_bytes())),
+            "case account commitment does not match its pairing"
         );
     }
     Ok(())
@@ -564,7 +519,6 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
             .account_commitment,
     )?;
     let members = built.members;
-    let manifest = build_manifest(case, &members, built.edge)?;
     let base = PathBuf::from(network_label(case.network)).join(case.directory);
     let case_root = root.join(&base);
     fs::create_dir_all(case_root.join("members"))?;
@@ -575,13 +529,6 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         &base.join("account-export.cbor"),
         &pairing_bytes,
         ComparisonClass::ExactBytes,
-        descriptors,
-    )?;
-    write_case_file(
-        root,
-        &base.join("manifest.cbor"),
-        &manifest.encode()?,
-        ComparisonClass::RandomizedBoundAndVerified,
         descriptors,
     )?;
     for (index, member) in members.iter().enumerate() {
@@ -601,30 +548,18 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         )?;
     }
     let protected = material.protected_payload().map_err(debug_error)?;
-    let mut prior: Option<Arc<ComputedSigningPrefix>> = None;
     let round_count = members.len();
     let mut round_summaries = Vec::new();
     let mut member_audits = Vec::new();
     for round_index in 0..round_count {
-        let request = round_request(&manifest, &members, round_index, prior.as_deref())?;
-        let prepared = if round_index == 0 {
-            identity
-                .prepare_signing_round_zero(
-                    SpendPolicy::provisional(case.network),
-                    request.clone(),
-                    limits(),
-                )
-                .map_err(debug_error)?
-        } else {
-            identity
-                .prepare_signing_round_continuation(
-                    SpendPolicy::provisional(case.network),
-                    request.clone(),
-                    Arc::clone(prior.as_ref().context("prior prefix")?),
-                    limits(),
-                )
-                .map_err(debug_error)?
-        };
+        let request = round_request(case, &members, round_index)?;
+        let prepared = identity
+            .prepare_signing_request(
+                SpendPolicy::provisional(case.network),
+                request.clone(),
+                limits(),
+            )
+            .map_err(debug_error)?;
         let projection = prepared
             .response_projection(FRAGMENT_DATA_BYTES)
             .map_err(debug_error)?;
@@ -644,7 +579,6 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         let current_members = &members[round_index..=round_index];
         let review_json = review_json(&prepared, &request, &review_hashes, current_members);
         let expected_aggregate = ReviewHash::new(*prepared.review().binding().as_bytes());
-        let expected_prefix = prepared.projected_prefix_digest();
         let observed = prepared.review().binding();
         let operation = prepared.approve(observed).map_err(debug_error)?;
         let lease = *operation.lease_bytes();
@@ -668,7 +602,6 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
             member_reviews: &member_reviews,
             pairing: &pairing,
             aggregate: expected_aggregate,
-            prefix: expected_prefix,
         };
         verify_completed(current_members, &request, &completed, &expectations)?;
         member_audits.extend(
@@ -721,10 +654,7 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
             ComparisonClass::RandomizedBoundAndVerified,
             descriptors,
         )?;
-        let candidate_digest = completed.candidate().digest();
-        round_summaries.push(json!({"roundIndex": round_index, "requestDigest": hex32(request.round_digest().as_bytes()), "prefixDigest": hex32(&candidate_digest)}));
-        let (_, candidate) = completed.into_publication_parts();
-        prior = Some(Arc::new(candidate));
+        round_summaries.push(json!({"requestIndex": round_index, "operationId": hex32(request.operation_id().as_bytes()), "requestDigest": hex32(request.round_digest().as_bytes())}));
     }
     let case_json = json!({
         "schema": "vizor-signing-round-verification-case-v1",
@@ -733,12 +663,9 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         "identityProfile": case.identity.label(),
         "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_owned_round_tex_fixture_for_seed_and_network" },
         "memberCount": members.len(), "roundCount": round_count,
-        "operationId": hex32(manifest.operation_id().as_bytes()),
-        "accountCommitment": hex32(manifest.account_commitment().as_bytes()),
-        "manifestDigest": hex32(manifest.digest().as_bytes()),
+        "accountCommitment": hex32(pairing.account_commitment.as_bytes()),
         "rounds": round_summaries,
         "members": member_audits,
-        "edges": manifest.edges().iter().map(edge_json).collect::<Vec<_>>(),
         "limits": limits_json(),
         "typedTransparentApplication": if case.shape == CaseShape::OwnedTransparent { "open_missing_preimage" } else { "not_applicable" },
         "originalAndSignerLabelsPreserved": true,
@@ -800,7 +727,7 @@ fn build_members(
     seed: &[u8],
     commitment: AccountCommitment,
 ) -> Result<BuiltMembers> {
-    let (originals, edge) = match case.shape {
+    let (originals, _source_dependency) = match case.shape {
         CaseShape::Ordinary => (
             vec![
                 build_independent_batch_item_for_seed_and_network(seed, 0, true, case.network)?
@@ -843,79 +770,27 @@ fn build_members(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(BuiltMembers { members, edge })
-}
-
-fn build_manifest(
-    case: CaseSpec,
-    members: &[MemberCapture],
-    edge: Option<(u32, u32)>,
-) -> Result<LogicalSigningManifest> {
-    let children = members
-        .iter()
-        .enumerate()
-        .map(|(i, m)| {
-            LogicalManifestChild::new(i as u32, m.request.request_id, m.request.request_digest)
-        })
-        .collect();
-    let rounds = if members.len() == 1 {
-        vec![LogicalManifestRound::new(0, 0, 1)]
-    } else {
-        vec![
-            LogicalManifestRound::new(0, 0, 1),
-            LogicalManifestRound::new(1, 1, 2),
-        ]
-    };
-    let edges = if let Some((parent_output_index, child_input_index)) = edge {
-        vec![LogicalManifestEdge::new(
-            0,
-            PoolId::Transparent,
-            parent_output_index,
-            1,
-            PoolId::Transparent,
-            child_input_index,
-        )]
-    } else {
-        vec![]
-    };
-    Ok(LogicalSigningManifest::new(
-        LogicalOperationId::new(id_bytes(case, 0, b"operation")),
-        case.network,
-        members[0].request.account_commitment,
-        children,
-        rounds,
-        edges,
-    )?)
+    Ok(BuiltMembers { members })
 }
 
 fn round_request(
-    manifest: &LogicalSigningManifest,
+    case: CaseSpec,
     members: &[MemberCapture],
     index: usize,
-    prior: Option<&ComputedSigningPrefix>,
 ) -> Result<SigningRoundRequest> {
-    let child = SigningRoundRequestChild::new(index as u32, members[index].request.clone());
-    if index == 0 {
-        Ok(SigningRoundRequest::round_zero(
-            manifest.clone(),
-            vec![child],
-        )?)
-    } else {
-        Ok(SigningRoundRequest::later(
-            manifest.operation_id(),
-            manifest.network(),
-            manifest.account_commitment(),
-            manifest.digest(),
-            index as u32,
-            AcceptedPrefixDigest::new(prior.context("prior prefix")?.digest()),
-            vec![child],
-        )?)
-    }
+    Ok(SigningRoundRequest::new(
+        LogicalOperationId::new(id_bytes(case, index, b"operation")),
+        case.network,
+        members[index].request.account_commitment,
+        vec![SigningRoundRequestChild::new(
+            0,
+            members[index].request.clone(),
+        )],
+    )?)
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64)
-        .expect("nonzero limits")
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).expect("nonzero limits")
 }
 
 fn parse_member_review_hashes(
@@ -949,14 +824,12 @@ fn parse_member_review_hashes(
             .get(offset..offset + len)
             .context("member review bytes")?;
         offset += len;
-        let domain = match schema {
-            2 => b"zcash-offline-signer/spend-review/v2".as_slice(),
-            3 => b"zcash-offline-signer/spend-review/v3".as_slice(),
-            _ => bail!("unsupported review schema"),
-        };
+        ensure!(
+            schema == vault_core::spend::SPEND_REVIEW_SCHEMA_VERSION,
+            "unsupported review schema"
+        );
         let mut h = Sha256::new();
-        h.update(domain);
-        h.update([0]);
+        h.update(vault_protocol::hash_domains::SPEND_REVIEW);
         h.update(bytes);
         result.push((ordinal, ReviewHash::new(h.finalize().into())));
     }
@@ -979,10 +852,6 @@ fn verify_completed(
         "response canonical roundtrip"
     );
     verify_response(members, request, &decoded, expectations)?;
-    ensure!(
-        completed.candidate().digest() == expectations.prefix,
-        "computed candidate differs from pre-approval projection"
-    );
     Ok(())
 }
 
@@ -992,11 +861,7 @@ fn verify_response(
     decoded: &SigningRoundResponse,
     expectations: &ResponseExpectations<'_>,
 ) -> Result<()> {
-    decoded.verify_binding(
-        request,
-        expectations.aggregate,
-        AcceptedPrefixDigest::new(expectations.prefix),
-    )?;
+    decoded.verify_binding(request, expectations.aggregate)?;
     for (((member, child), (expected_ordinal, _review_hash)), (review_ordinal, live_review)) in
         members
             .iter()
@@ -1061,7 +926,6 @@ pub fn load_captured_case(root: &Path, case_name: &str) -> Result<CapturedCase> 
         .collect::<Result<Vec<_>>>()?;
     Ok(CapturedCase {
         account_export: fs::read(base.join("account-export.cbor"))?,
-        manifest: fs::read(base.join("manifest.cbor"))?,
         case_json: fs::read(base.join("case.json"))?,
         rounds,
     })
@@ -1137,52 +1001,31 @@ pub fn verify_captured_signing_round_response_at(
     let (_, expected_pairing, _) = selected_identity(&material, hidden.as_ref())?;
     validate_captured_account_identity(case.directory, &pairing, &expected_pairing)?;
     let context = SigningAccountContext::from_account_export(&pairing)?;
-    let mut prior = None;
-    for index in 0..=round_index {
-        let request = SigningRoundRequest::decode(&fs::read(
-            base.join(format!("rounds/{index:03}-request.cbor")),
-        )?)?;
-        let prepared = match prior.take() {
-            None => custody_rounds::prepare_round_zero(
-                &context,
-                SpendPolicy::provisional(case.network),
-                request.clone(),
-                limits(),
-            ),
-            Some(prefix) => custody_rounds::prepare_round_continuation(
-                &context,
-                SpendPolicy::provisional(case.network),
-                request.clone(),
-                prefix,
-                limits(),
-            ),
-        }
+    let request = SigningRoundRequest::decode(&fs::read(
+        base.join(format!("rounds/{round_index:03}-request.cbor")),
+    )?)?;
+    let prepared = custody_rounds::prepare_request(
+        &context,
+        SpendPolicy::provisional(case.network),
+        request,
+        limits(),
+    )
+    .map_err(debug_error)?;
+    let verified = prepared
+        .verify_response(response_bytes)
         .map_err(debug_error)?;
-        let captured;
-        let input = if index == round_index {
-            response_bytes
-        } else {
-            captured = fs::read(base.join(format!("rounds/{index:03}-response.cbor")))?;
-            &captured
-        };
-        let verified = prepared.verify_response(input).map_err(debug_error)?;
-        if index == round_index {
-            let response = verified.response();
-            return Ok(CapturedSigningRoundVerification {
-                case: case_name.to_owned(),
-                round_index,
-                response_sha256: sha256_hex(input),
-                child_count: response.children().len(),
-                signature_count: response
-                    .children()
-                    .iter()
-                    .map(|child| child.signatures().len())
-                    .sum(),
-            });
-        }
-        prior = Some(Arc::new(verified.into_parts().1));
-    }
-    bail!("captured response verification did not run")
+    let response = verified.response();
+    Ok(CapturedSigningRoundVerification {
+        case: case_name.to_owned(),
+        round_index,
+        response_sha256: sha256_hex(response_bytes),
+        child_count: response.children().len(),
+        signature_count: response
+            .children()
+            .iter()
+            .map(|child| child.signatures().len())
+            .sum(),
+    })
 }
 
 fn verify_transparent_signatures(
@@ -1417,7 +1260,7 @@ fn child_request(request: &SigningRoundRequest, ordinal: u32) -> Result<&Signing
     request
         .children()
         .iter()
-        .find(|c| c.global_ordinal() == ordinal)
+        .find(|c| c.ordinal() == ordinal)
         .map(|c| c.request())
         .context("round child")
 }
@@ -1432,29 +1275,19 @@ fn review_json(
         .member_reviews()
         .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture").clone()))
         .collect::<Vec<_>>();
-    review_json_from_parts(
-        prepared.review(),
-        request,
-        prepared.projected_prefix_digest(),
-        prepared.final_round(),
-        hashes,
-        members,
-        &member_reviews,
-    )
+    review_json_from_parts(prepared.review(), request, hashes, members, &member_reviews)
 }
 
 fn review_json_from_parts(
     review: &SigningRoundReview,
     request: &SigningRoundRequest,
-    projected_prefix_digest: [u8; 32],
-    final_round: bool,
     hashes: &[(u32, ReviewHash)],
     members: &[MemberCapture],
     member_reviews: &[(u32, SpendReview)],
 ) -> Value {
     json!({
-        "roundIndex": request.round_index(), "roundDigest": hex32(request.round_digest().as_bytes()), "finalRound": final_round,
-        "projectedPrefixDigest": hex32(&projected_prefix_digest), "aggregateReviewBinding": hex32(review.binding().as_bytes()),
+        "requestDigest": hex32(request.round_digest().as_bytes()),
+        "aggregateReviewBinding": hex32(review.binding().as_bytes()),
         "feeZat": review.fee_zat(), "totalLeavingZat": review.total_leaving_zat(),
         "pools": review.pools().iter().map(|p| json!({"pool":format!("{:?}",p.pool()).to_lowercase(),"inputZat":p.input_zat(),"ownedOutputZat":p.owned_output_zat(),"externalOutputZat":p.external_output_zat(),"netZat":p.net_zat().to_string()})).collect::<Vec<_>>(),
         "verifiedIntermediates": review.verified_intermediates().iter().map(|v| json!({"parentOrdinal":v.parent_ordinal(),"pool":format!("{:?}",v.pool()).to_lowercase(),"actionIndex":v.action_index(),"valueZat":v.value_zat()})).collect::<Vec<_>>(),
@@ -1479,30 +1312,13 @@ fn member_audit_json(ordinal: u32, member: &MemberCapture, review: &SpendReview)
     })
 }
 
-fn edge_json(edge: &LogicalManifestEdge) -> Value {
-    json!({
-        "parentOrdinal": edge.parent_ordinal(),
-        "parentPool": format!("{:?}", edge.parent_pool()).to_lowercase(),
-        "parentOutputIndex": edge.parent_output_index(),
-        "childOrdinal": edge.child_ordinal(),
-        "childPool": format!("{:?}", edge.child_pool()).to_lowercase(),
-        "childInputIndex": edge.child_input_index(),
-    })
-}
-
 fn limits_json() -> Value {
-    json!({"members":64,"facts":4096,"signatures":64,"prefixBytes":8388608,"reviewBytes":8388608,"responseItems":64})
+    json!({"members":64,"facts":4096,"signatures":64,"reviewBytes":8388608,"responseItems":64})
 }
 
 fn replay_cases(root: &Path) -> Result<()> {
     for case in CASES {
         let base = root.join(network_label(case.network)).join(case.directory);
-        let manifest_bytes = fs::read(base.join("manifest.cbor"))?;
-        let manifest = LogicalSigningManifest::decode(&manifest_bytes)?;
-        ensure!(
-            manifest.encode()? == manifest_bytes,
-            "manifest canonical replay"
-        );
         let pairing_bytes = fs::read(base.join("account-export.cbor"))?;
         let Message::AccountExport(pairing) = Message::decode_for_ur_type(
             vault_protocol::UrMessageType::Account.as_str(),
@@ -1530,18 +1346,6 @@ fn replay_cases(root: &Path) -> Result<()> {
         } else {
             2
         };
-        ensure!(
-            manifest.operation_id() == LogicalOperationId::new(id_bytes(case, 0, b"operation"))
-                && manifest.network() == case.network
-                && manifest.account_commitment() == pairing.account_commitment
-                && manifest.rounds().len() == count
-                && manifest.rounds().iter().enumerate().all(|(index, round)| {
-                    round.round_index() == index as u32
-                        && round.start_ordinal() == index as u32
-                        && round.end_ordinal_exclusive() == index as u32 + 1
-                }),
-            "manifest fixed structural fields"
-        );
         let mut members = Vec::with_capacity(count);
         for i in 0..count {
             let original = fs::read(base.join(format!("members/{i:03}-original.pczt")))?;
@@ -1557,7 +1361,7 @@ fn replay_cases(root: &Path) -> Result<()> {
                 .children()
                 .first()
                 .context("fixture request child")?;
-            ensure!(child.global_ordinal() == i as u32, "fixture child ordinal");
+            ensure!(child.ordinal() == 0, "fixture local child ordinal");
             ensure!(child.request().pczt() == signer, "fixture request Compact");
             members.push(MemberCapture {
                 original,
@@ -1565,53 +1369,23 @@ fn replay_cases(root: &Path) -> Result<()> {
                 request: child.request().clone(),
             });
         }
-        ensure!(
-            manifest
-                .children()
-                .iter()
-                .zip(&members)
-                .enumerate()
-                .all(|(index, (child, member))| child.ordinal() == index as u32
-                    && child.request_id() == member.request.request_id
-                    && child.request_digest() == member.request.request_digest),
-            "manifest capture-local child bindings"
-        );
         let protected = material.protected_payload().map_err(debug_error)?;
-        let mut prior: Option<Arc<ComputedSigningPrefix>> = None;
         let mut expected_member_audits = Vec::new();
         let mut expected_rounds = Vec::new();
         for i in 0..count {
             let req = SigningRoundRequest::decode(&fs::read(
                 base.join(format!("rounds/{i:03}-request.cbor")),
             )?)?;
-            ensure!(req.round_index() == i as u32, "fixture round index");
-            if i == 0 {
-                ensure!(
-                    req.manifest() == Some(&manifest),
-                    "fixture embedded manifest"
-                );
-            }
-            let current_req = round_request(&manifest, &members, i, prior.as_deref())?;
+            let current_req = round_request(case, &members, i)?;
             let response_bytes = fs::read(base.join(format!("rounds/{i:03}-response.cbor")))?;
             let response = SigningRoundResponse::decode(&response_bytes)?;
-            let prepared = if i == 0 {
-                identity
-                    .prepare_signing_round_zero(
-                        SpendPolicy::provisional(case.network),
-                        current_req.clone(),
-                        limits(),
-                    )
-                    .map_err(debug_error)?
-            } else {
-                identity
-                    .prepare_signing_round_continuation(
-                        SpendPolicy::provisional(case.network),
-                        current_req.clone(),
-                        Arc::clone(prior.as_ref().context("replay prior prefix")?),
-                        limits(),
-                    )
-                    .map_err(debug_error)?
-            };
+            let prepared = identity
+                .prepare_signing_request(
+                    SpendPolicy::provisional(case.network),
+                    current_req.clone(),
+                    limits(),
+                )
+                .map_err(debug_error)?;
             let projection = prepared
                 .response_projection(FRAGMENT_DATA_BYTES)
                 .map_err(debug_error)?;
@@ -1629,7 +1403,6 @@ fn replay_cases(root: &Path) -> Result<()> {
                 .map(|(ordinal, review)| (ordinal, review.clone()))
                 .collect::<Vec<_>>();
             let expected_aggregate = ReviewHash::new(*prepared.review().binding().as_bytes());
-            let expected_prefix = prepared.projected_prefix_digest();
             let current_members = &members[i..=i];
             let expected_review =
                 review_json(&prepared, &current_req, &review_hashes, current_members);
@@ -1644,13 +1417,11 @@ fn replay_cases(root: &Path) -> Result<()> {
             let binding_request = &req;
             let binding_hashes = review_hashes.clone();
             let binding_aggregate = expected_aggregate;
-            let binding_prefix = expected_prefix;
             let expectations = ResponseExpectations {
                 review_hashes: &binding_hashes,
                 member_reviews: &member_reviews,
                 pairing: &expected_pairing,
                 aggregate: binding_aggregate,
-                prefix: binding_prefix,
             };
             verify_response(&members[i..=i], binding_request, &response, &expectations)?;
             let actual_encoder =
@@ -1681,13 +1452,13 @@ fn replay_cases(root: &Path) -> Result<()> {
                     .map(|(member, (ordinal, review))| member_audit_json(*ordinal, member, review)),
             );
             expected_rounds.push(json!({
-                "roundIndex": i,
+                "requestIndex": i,
+                "operationId": hex32(req.operation_id().as_bytes()),
                 "requestDigest": hex32(req.round_digest().as_bytes()),
-                "prefixDigest": hex32(&binding_prefix),
             }));
 
-            // A fresh public native completion supplies the opaque computed prefix.
-            // The stored response never grants continuation authority.
+            // Independently revalidate and sign the selected public request again.
+            // No previous response supplies authority for this completion.
             let observed = prepared.review().binding();
             let operation = prepared.approve(observed).map_err(debug_error)?;
             let lease = *operation.lease_bytes();
@@ -1707,12 +1478,7 @@ fn replay_cases(root: &Path) -> Result<()> {
                         .map_err(debug_error)?
                 }
             };
-            ensure!(
-                completed.candidate().digest() == expected_prefix,
-                "replay candidate projection"
-            );
-            let (_, candidate) = completed.into_publication_parts();
-            prior = Some(Arc::new(candidate));
+            verify_completed(current_members, &current_req, &completed, &expectations)?;
         }
         let case_json: Value = serde_json::from_slice(&fs::read(base.join("case.json"))?)?;
         let expected_case = json!({
@@ -1723,13 +1489,10 @@ fn replay_cases(root: &Path) -> Result<()> {
             "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_owned_round_tex_fixture_for_seed_and_network" },
             "memberCount": count,
             "roundCount": count,
-            "operationId": hex32(manifest.operation_id().as_bytes()),
-            "accountCommitment": hex32(manifest.account_commitment().as_bytes()),
-            "manifestDigest": hex32(manifest.digest().as_bytes()),
-            "rounds": expected_rounds,
+                "accountCommitment": hex32(pairing.account_commitment.as_bytes()),
+                "rounds": expected_rounds,
             "members": expected_member_audits,
-            "edges": manifest.edges().iter().map(edge_json).collect::<Vec<_>>(),
-            "limits": limits_json(),
+                "limits": limits_json(),
             "typedTransparentApplication": if case.shape == CaseShape::OwnedTransparent { "open_missing_preimage" } else { "not_applicable" },
             "originalAndSignerLabelsPreserved": true,
         });
@@ -1792,7 +1555,7 @@ fn comparison_class_for_path(path: &str) -> Result<ComparisonClass> {
     let leaf = path.rsplit('/').next().context("artifact leaf")?;
     Ok(match leaf {
         "account-export.cbor" => ComparisonClass::ExactBytes,
-        "manifest.cbor" | "case.json" | "SHA256SUMS" => ComparisonClass::RandomizedBoundAndVerified,
+        "case.json" | "SHA256SUMS" => ComparisonClass::RandomizedBoundAndVerified,
         value
             if value.ends_with("-original.pczt")
                 || value.ends_with("-signer.pczt")
@@ -1841,7 +1604,7 @@ mod tests {
     use super::*;
     #[test]
     fn comparison_contract_is_static_and_complete() {
-        assert_eq!(COMPARISON_RULES.len(), 12);
+        assert_eq!(COMPARISON_RULES.len(), 10);
         assert!(
             COMPARISON_RULES
                 .iter()
@@ -1891,7 +1654,9 @@ mod tests {
 
     #[test]
     fn captured_app_response_uses_original_bound_crypto_verification() {
-        let root = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
+        let capture = tempfile::tempdir().unwrap();
+        let root = capture.path().join("independent-capture");
+        generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
         let ordinary =
             fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor")).unwrap();
         let receipt = verify_captured_signing_round_response_at(
@@ -2030,7 +1795,9 @@ mod tests {
 
     #[test]
     fn projected_app_cases_use_current_account_and_preserve_signatures() {
-        let root = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
+        let capture = tempfile::tempdir().unwrap();
+        let root = capture.path().join("independent-capture");
+        generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
         for (case, rounds) in [
             ("base-ordinary-ironwood", 1),
             ("base-owned-transparent-two-round", 2),
@@ -2092,7 +1859,6 @@ mod tests {
                 let wrong_binding = SigningRoundResponse::new(
                     &request,
                     ReviewHash::new(wrong_binding),
-                    current.accepted_prefix_digest(),
                     current.children().to_vec(),
                 )
                 .unwrap()

@@ -15,8 +15,8 @@ import org.robolectric.annotation.Config
 class ResponseScheduleFixtureTest {
     private val operation = "44".repeat(32)
     private fun facts(case: JSONObject) = mapOf<String, Any?>("ok" to true, "kind" to "signingRoundResponse",
-        "protocolVersion" to 1, "operationId" to operation, "roundIndex" to 0, "roundDigest" to "11".repeat(32),
-        "aggregateReviewHash" to "22".repeat(32), "acceptedPrefixDigest" to "33".repeat(32), "itemCount" to 1,
+        "protocolVersion" to 1, "operationId" to operation, "requestDigest" to "11".repeat(32),
+        "aggregateReviewHash" to "22".repeat(32), "itemCount" to 1,
         "canonicalBytes" to case.getInt("canonicalBytes"), "frameCount" to case.getInt("frameCount"), "maxSide" to 117,
         "coarserFrameCounts" to case.getJSONArray("coarserFrameCounts").ints(),
         "repairFrameCount" to case.getInt("repairFrameCount"))
@@ -33,7 +33,7 @@ class ResponseScheduleFixtureTest {
         val cases = JSONObject(File("../../../fixtures/mobile/response-schedules.json").readText()).getJSONArray("cases")
         assertTrue(cases.length() > 0)
         for (case in List(cases.length()) { cases.getJSONObject(it) }) {
-            val parsed = RoundResponseMetadata.parse(facts(case), operation, 0)
+            val parsed = RoundResponseMetadata.parse(facts(case), operation)
             val starts = case.getJSONArray("starts")
             for (part in 0 until starts.length()) {
                 val start = starts.getJSONArray(part)

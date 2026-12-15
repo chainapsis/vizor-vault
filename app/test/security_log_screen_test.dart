@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:flutter/services.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
@@ -34,14 +36,26 @@ class _ReadTrackingSecurityLog extends RecordingSecurityLog {
 }
 
 void main() {
+  MemoryVaultService? displayVault;
   setUpAll(loadCaptureFonts);
   setUp(() {
+    displayVault = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(PlatformCapabilityClient.channel, (
           call,
         ) async {
           if (call.method == 'walletSelectionSession') {
             return {'version': 1, 'session': WalletSelectionController.latest};
+          }
+          if (call.method == 'selectedWalletDisplayIdentity') {
+            final hidden =
+                displayVault!.sessions.current?.context.kind ==
+                WalletContextKind.passphrase;
+            return DisplayProjectionFixture(
+              shortId: 'ABCD EF01',
+              avatar: 2,
+              name: hidden ? 'Valiant Pioneer' : 'Moonlit Envoy',
+            ).wire;
           }
           throw MissingPluginException(call.method);
         });
@@ -57,12 +71,14 @@ void main() {
     MemoryVaultService? vault,
   }) async {
     final signer = VaultController(CustodyObservationNative());
+    vault ??= MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    );
+    displayVault = vault;
     final app = AppController(
       signer,
-      vaultService: vault ??= MemoryVaultService(
-        state: VaultState.locked,
-        profile: 'android-strongbox',
-      ),
+      vaultService: vault,
       // Hidden selection uses the same native owner as the vault fixture.
       passphraseService: PassphraseFake(sessions: vault.sessions)
         ..selected = hidden
@@ -75,6 +91,7 @@ void main() {
       signer.dispose();
     });
     await app.refreshInventory();
+    expect(app.hasPassphraseWallet, hidden);
     app.selectSection(AppSection.settings);
     return app;
   }
@@ -188,6 +205,7 @@ void main() {
       );
       final passphrase = PassphraseFake(sessions: vault.sessions)
         ..selected = WalletContextKind.passphrase;
+      displayVault = vault;
       final app = AppController(
         signer,
         vaultService: vault,
@@ -240,6 +258,7 @@ void main() {
       );
       final passphrase = PassphraseFake(sessions: vault.sessions)
         ..selected = WalletContextKind.passphrase;
+      displayVault = vault;
       final app = AppController(
         signer,
         vaultService: vault,
@@ -252,6 +271,7 @@ void main() {
       });
       await app.refreshInventory();
       app.selectSection(AppSection.settings);
+      expect(app.hasPassphraseWallet, isTrue);
       await mount(tester, SettingsScreen(controller: app));
       await tester.ensureVisible(find.text('Security log'));
       await tester.tap(find.text('Security log'));
@@ -382,6 +402,8 @@ void main() {
       final log = _ReadTrackingSecurityLog()
         ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
       final app = await opened(log: log, hidden: true);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       expect(app.securityLogSession, isNotNull);
       await mount(tester, SettingsScreen(controller: app));
       final semantics = tester.ensureSemantics();

@@ -268,14 +268,51 @@ class SigningUiGateTest(unittest.TestCase):
                     ios["run_case"](args)
         self.assertEqual(events[-3:], ["preflight", "reset", "xctest"])
 
-    def test_ios_batch_selects_the_terminal_continuation_case(self):
+    def test_ios_batch_selects_two_independent_requests(self):
         batch = self.cases["ios-batch-completion"]
         self.assertIs(batch["implemented"], True)
-        self.assertEqual(batch["invocations"][0]["id"], "continuation")
+        self.assertEqual(batch["invocations"][0]["id"], "independent")
         self.assertEqual(
             batch["invocations"][0]["testId"],
-            "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation",
+            "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundIndependentRequests",
         )
+
+    def test_independent_scans_require_both_handoffs_and_distinct_owners(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
+        cases = self.cases["android-batch-completion"]["invocations"]
+        self.assertEqual([item["id"] for item in cases], ["independent"])
+        self.assertEqual(android["PROFILES"]["independent"], "independent")
+        _, leaf, profile, cycles = ios["CASES"]["ios-batch-completion"]["invocations"][0]
+        self.assertTrue(self.cases["ios-batch-completion"]["invocations"][0]["testId"].endswith("/" + leaf))
+        self.assertEqual([index for _, index, _ in cycles], [0, 1])
+        records = [{"sourceHandle": str(i), "selectedHandle": str(i + 10)} for i in range(6)]
+        validate = android["validate_unified_handoffs"]
+        with mock.patch.dict(validate.__globals__, validate_synthetic_request_handoff=mock.Mock()) as scope:
+            validate(records, "ordinary", [8, 8, 3, 29, 30])
+            self.assertEqual([call.args[1] for call in scope["validate_synthetic_request_handoff"].call_args_list],
+                             [8, 3, 8, 3, 29, 30])
+            validate(records[:2], "independent", [8, 3])
+            for invalid in (records[:1], [records[0], records[0]]):
+                with self.assertRaises(android["AdapterError"]):
+                    validate(invalid, "independent", [8, 3])
+
+        authorization = {"rootRecordReadDelta": 2, "selectedPasscodePromptDelta": 1,
+                         "syntheticOsAuthenticationPromptDelta": 0}
+        signing = {"profile": profile, "scanCount": 2, "reviewCalls": 2, "approveCalls": 2,
+                   "finishCalls": 2, "finalHome": self.result["completion"]["nativeFinalHome"],
+                   "selectedAuthorizations": [authorization, authorization], "unifiedHandoffs": records[:2]}
+        value = {"schema": "vault.ios-signing-round-app-e2e.v2", "network": "testnet",
+                 "syntheticOnly": ios["SIGNING_SYNTHETIC_ONLY"], "signingRound": signing}
+        validate = ios["validate_app_evidence"]
+        with mock.patch.dict(validate.__globals__, validate_ios_request_handoff=mock.Mock()):
+            validate(value, profile, [8, 3])
+            signing["unifiedHandoffs"] = records[:1]
+            with self.assertRaises(ios["AdapterError"]):
+                validate(value, profile, [8])
+            signing["unifiedHandoffs"] = [records[0], records[0]]
+            with self.assertRaises(ios["AdapterError"]):
+                validate(value, profile, [8, 3])
 
     def test_valid_exact_result_passes(self):
         GATE["validate_result"](self.result, self.case, self.invocation, self.identity)

@@ -1,4 +1,4 @@
-//! Rust-only owner for one native signing operation across ordered rounds.
+//! Native owner for independently reviewed signing requests.
 //!
 //! This module deliberately has no C ABI or global-message admission. Platform
 //! activation remains separate later work.
@@ -13,16 +13,15 @@ use vault_core::{
 };
 use vault_protocol::{
     AccountCommitment, NetworkId,
-    logical_manifest::{LogicalManifestDigest, LogicalOperationId},
+    logical_manifest::LogicalOperationId,
     signing_round::{
-        AcceptedPrefixDigest, SigningRoundDigest, SigningRoundRequest,
-        SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
+        SigningRoundDigest, SigningRoundRequest, SigningRoundRequestReassembler,
+        SigningRoundRequestReceiveStatus,
     },
 };
 use vault_store::{
-    native_operation::CompletedSigningRoundResponse, native_operation::ComputedSigningPrefix,
-    native_operation::NativeSigningRoundOperation, native_operation::PreparedSigningRound,
-    native_vault::VaultProcessViewingIdentity,
+    native_operation::CompletedSigningRoundResponse, native_operation::NativeSigningRoundOperation,
+    native_operation::PreparedSigningRound, native_vault::VaultProcessViewingIdentity,
 };
 use zeroize::Zeroizing;
 
@@ -31,33 +30,33 @@ use vault_protocol::signing_round::SigningRoundResponse;
 
 mod carrier;
 mod intake;
+mod prepared;
 mod response;
 mod retirement;
 mod signing;
 
 pub use carrier::RoundReviewBinding;
 use carrier::{
-    RoundOperation, RoundPrefix, RoundPrepared, RoundReassembler, RoundReceived, RoundRequest,
-    RoundResponse,
+    RoundOperation, RoundPrepared, RoundReassembler, RoundReceived, RoundRequest, RoundResponse,
 };
 pub(crate) use intake::scan_begin_supported;
 pub use intake::{
     acknowledge_hidden, camera_stopped, cancel_intake, scan_begin, scan_frame, scan_status,
 };
 pub(super) use intake::{adopt_unified_supported_locked, replay_unified_first_fragment};
+pub use prepared::{
+    abort_prepared, commit_prepared, prepare_hidden, prepared_review, prepared_state,
+};
 pub use response::{
     conceal_request, mark_delivery_lost, redisplay, response_frame, terminal_cancel,
 };
 #[cfg(test)]
 pub(super) use retirement::closing_identity;
 pub(super) use retirement::{
-    begin_lifecycle_retirement, finish_lifecycle_retirement, preflight_lifecycle_retirement,
-    retire_for_lifecycle,
+    begin_lifecycle_retirement, preflight_lifecycle_retirement, retire_for_lifecycle,
 };
 pub(crate) use signing::approve_observed;
-pub use signing::{
-    approve, finish, prepare_continuation, prepare_round_zero, review, rollback_authorization,
-};
+pub use signing::{approve, finish, prepare_request, review, rollback_authorization};
 
 #[cfg(test)]
 use intake::classify_staged_request;
@@ -95,6 +94,27 @@ static DELIVERY_LOSS_RETIREMENT_DROP_PAUSE: OnceLock<(
 #[cfg(test)]
 static PUBLICATION_RETIREMENT_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
+
+#[cfg(test)]
+static INTAKE_CLEANUP_SELECTION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
+    OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    static DEFERRED_PREPARATION_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn take_deferred_preparation_fault(expected: u8) -> bool {
+    DEFERRED_PREPARATION_FAULT.with(|fault| {
+        if fault.get() == expected {
+            fault.set(0);
+            true
+        } else {
+            false
+        }
+    })
+}
 
 #[cfg(test)]
 static FINISH_AUTHORIZATION_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
@@ -158,10 +178,6 @@ static STAGE_DETACHED_PAYLOAD_DROP_PAUSE: OnceLock<(Mutex<SigningPauseState>, st
 
 #[cfg(test)]
 static REPLAY_FINAL_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
-    OnceLock::new();
-
-#[cfg(test)]
-static REPLAY_BUDGET_FENCE_PAUSE: OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)> =
     OnceLock::new();
 
 #[cfg(test)]
@@ -269,55 +285,48 @@ pub(super) fn pause_before_lifecycle_retirement_drop_for_test() {
     pause_cleanup_once_for_test(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RoundReviewHandle([u8; HANDLE_BYTES]);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoundReviewHandle(VaultNativeToken);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RoundTerminalCancelToken([u8; HANDLE_BYTES]);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoundTerminalCancelToken(VaultNativeToken);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RoundRequestRetireToken([u8; HANDLE_BYTES]);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoundRequestRetireToken(VaultNativeToken);
 
 #[derive(Debug)]
-pub struct RoundLease(Zeroizing<[u8; HANDLE_BYTES]>);
+pub struct RoundLease(VaultNativeToken);
 
 pub struct RoundApproveResult {
     pub lease: RoundLease,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
+    pub action_remaining_ms: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoundResponseHandle {
-    handle: [u8; HANDLE_BYTES],
-    acknowledgement: [u8; HANDLE_BYTES],
+    handle: VaultNativeToken,
+    acknowledgement: VaultNativeToken,
 }
 
 pub struct RoundFinishResult {
     pub response: RoundResponseHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 pub struct RoundBegin {
     review: RoundReviewHandle,
     request_retire: RoundRequestRetireToken,
     terminal_cancel: RoundTerminalCancelToken,
-    lifetime_kind: u32,
-    remaining_ms: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RoundScanHandle([u8; HANDLE_BYTES]);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoundScanHandle(VaultNativeToken);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RoundHiddenHandle([u8; HANDLE_BYTES]);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoundHiddenHandle(VaultNativeToken);
 
 pub struct RoundScanBegin {
     pub scan: RoundScanHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
-    pub staged_final_candidate: bool,
+    pub replacement_candidate: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,8 +347,6 @@ pub enum RoundScanFrameStatus {
 
 pub struct RoundScanFrameResult {
     pub status: RoundScanFrameStatus,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,20 +362,14 @@ pub struct RoundScanStatus {
     pub phase: RoundScanPhase,
     pub unique_fragments: u32,
     pub expected_fragments: u32,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 pub struct RoundHiddenResult {
     pub hidden: RoundHiddenHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 pub struct RoundReplayResult {
     pub response: RoundResponseHandle,
-    pub lifetime_kind: u32,
-    pub remaining_ms: u32,
 }
 
 pub enum RoundHiddenOutcome {
@@ -378,34 +379,34 @@ pub enum RoundHiddenOutcome {
 }
 
 impl RoundBegin {
-    pub const fn review(&self) -> RoundReviewHandle {
-        self.review
+    pub(crate) fn into_tokens(self) -> (VaultNativeToken, VaultNativeToken, VaultNativeToken) {
+        (
+            self.review.into_token(),
+            self.request_retire.into_token(),
+            self.terminal_cancel.into_token(),
+        )
     }
 
-    pub const fn terminal_cancel(&self) -> RoundTerminalCancelToken {
-        self.terminal_cancel
+    pub fn review(&self) -> &RoundReviewHandle {
+        &self.review
     }
 
-    pub const fn request_retire(&self) -> RoundRequestRetireToken {
-        self.request_retire
+    pub fn terminal_cancel(&self) -> &RoundTerminalCancelToken {
+        &self.terminal_cancel
     }
 
-    pub const fn remaining_ms(&self) -> u32 {
-        self.remaining_ms
-    }
-
-    pub const fn lifetime_kind(&self) -> u32 {
-        self.lifetime_kind
+    pub fn request_retire(&self) -> &RoundRequestRetireToken {
+        &self.request_retire
     }
 }
 
 macro_rules! impl_round_token {
     ($type:ty) => {
         impl $type {
-            pub(crate) const fn from_bytes(bytes: [u8; HANDLE_BYTES]) -> Self {
-                Self(bytes)
+            pub(crate) fn from_token(token: VaultNativeToken) -> Self {
+                Self(token)
             }
-            pub(crate) const fn bytes(self) -> [u8; HANDLE_BYTES] {
+            pub(crate) fn into_token(self) -> VaultNativeToken {
                 self.0
             }
         }
@@ -418,20 +419,18 @@ impl_round_token!(RoundRequestRetireToken);
 impl_round_token!(RoundScanHandle);
 impl_round_token!(RoundHiddenHandle);
 
-impl RoundLease {
-    pub(crate) fn from_bytes(bytes: [u8; HANDLE_BYTES]) -> Self {
-        Self(Zeroizing::new(bytes))
-    }
+impl_round_token!(RoundLease);
 
+impl RoundLease {
     pub fn as_bytes(&self) -> &[u8; HANDLE_BYTES] {
-        &self.0
+        &self.0.bytes
     }
 }
 
 impl RoundResponseHandle {
     pub(crate) const fn from_parts(
-        handle: [u8; HANDLE_BYTES],
-        acknowledgement: [u8; HANDLE_BYTES],
+        handle: VaultNativeToken,
+        acknowledgement: VaultNativeToken,
     ) -> Self {
         Self {
             handle,
@@ -439,7 +438,7 @@ impl RoundResponseHandle {
         }
     }
 
-    pub(crate) const fn parts(self) -> ([u8; HANDLE_BYTES], [u8; HANDLE_BYTES]) {
+    pub(crate) fn parts(self) -> (VaultNativeToken, VaultNativeToken) {
         (self.handle, self.acknowledgement)
     }
 }
@@ -447,7 +446,6 @@ impl RoundResponseHandle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoundDeliveryState {
     AwaitingExplicitAcknowledgement,
-    ContinuationEligible,
     Completed,
     DeliveryLost,
 }
@@ -468,15 +466,11 @@ pub struct RoundResponseGeometry {
 pub struct RoundReviewSnapshot {
     data: Option<Arc<RoundReviewData>>,
     claim: Option<RoundWorkerClaim>,
-    lifetime_kind: u32,
-    remaining_ms: u32,
 }
 
 pub struct RoundResponseSnapshot {
     data: Option<Zeroizing<Vec<u8>>>,
     claim: Option<RoundWorkerClaim>,
-    lifetime_kind: u32,
-    remaining_ms: u32,
 }
 
 pub struct RoundResponseFrameSnapshot {
@@ -484,21 +478,11 @@ pub struct RoundResponseFrameSnapshot {
     claim: Option<RoundWorkerClaim>,
     index: usize,
     frame_count: usize,
-    lifetime_kind: u32,
-    remaining_ms: u32,
 }
 
 impl RoundResponseSnapshot {
     pub fn metadata(&self) -> &[u8] {
         self.data.as_deref().map_or(&[], Vec::as_slice)
-    }
-
-    pub const fn remaining_ms(&self) -> u32 {
-        self.remaining_ms
-    }
-
-    pub const fn lifetime_kind(&self) -> u32 {
-        self.lifetime_kind
     }
 }
 
@@ -520,14 +504,6 @@ impl RoundResponseFrameSnapshot {
     pub const fn frame_count(&self) -> usize {
         self.frame_count
     }
-
-    pub const fn remaining_ms(&self) -> u32 {
-        self.remaining_ms
-    }
-
-    pub const fn lifetime_kind(&self) -> u32 {
-        self.lifetime_kind
-    }
 }
 
 impl Drop for RoundResponseSnapshot {
@@ -545,12 +521,6 @@ impl Drop for RoundResponseFrameSnapshot {
 }
 
 impl RoundReviewSnapshot {
-    pub const fn lifetime_kind(&self) -> u32 {
-        self.lifetime_kind
-    }
-    pub const fn remaining_ms(&self) -> u32 {
-        self.remaining_ms
-    }
     pub fn review_payload(&self) -> &[u8] {
         &self.data.as_ref().expect("live review snapshot").payload
     }
@@ -615,41 +585,23 @@ struct RoundReviewData {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RoundRequestIdentity {
+    family: vault_protocol::UrMessageType,
     operation_id: LogicalOperationId,
     network: NetworkId,
     account_commitment: AccountCommitment,
-    manifest_digest: LogicalManifestDigest,
-    round_index: u32,
-    expected_prefix: Option<AcceptedPrefixDigest>,
-    round_digest: SigningRoundDigest,
-    first_ordinal: u32,
-    end_ordinal: u32,
+    request_digest: SigningRoundDigest,
+    member_count: u32,
 }
-
 impl RoundRequestIdentity {
     fn from_request(request: &SigningRoundRequest) -> Result<Self, VaultNativeStatus> {
-        let first_ordinal = request
-            .children()
-            .first()
-            .ok_or(VaultNativeStatus::BindingMismatch)?
-            .global_ordinal();
-        let end_ordinal = request
-            .children()
-            .last()
-            .ok_or(VaultNativeStatus::BindingMismatch)?
-            .global_ordinal()
-            .checked_add(1)
-            .ok_or(VaultNativeStatus::ResourceLimit)?;
         Ok(Self {
+            family: vault_protocol::UrMessageType::RoundRequest,
             operation_id: request.operation_id(),
             network: request.network(),
             account_commitment: request.account_commitment(),
-            manifest_digest: request.manifest_digest(),
-            round_index: request.round_index(),
-            expected_prefix: request.expected_prefix_digest(),
-            round_digest: request.round_digest(),
-            first_ordinal,
-            end_ordinal,
+            request_digest: request.round_digest(),
+            member_count: u32::try_from(request.children().len())
+                .map_err(|_| VaultNativeStatus::ResourceLimit)?,
         })
     }
 }
@@ -659,8 +611,6 @@ struct RoundOwnerBinding {
     experimental: crate::experimental_policy::Claim,
     request: RoundRequestIdentity,
     review: RoundReviewBinding,
-    prefix: AcceptedPrefixDigest,
-    final_round: bool,
 }
 
 pub(super) enum RoundSession {
@@ -672,7 +622,6 @@ pub(super) enum RoundSession {
 
 pub(super) struct RoundStagingSession {
     predecessor: RoundRespondedSession,
-    fresh_lifetime: qr_lifetime::QrLifetime,
     phase: RoundStagePhase,
 }
 
@@ -682,17 +631,15 @@ enum RoundStagePhase {
     Closing(RoundStageClosing),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct RoundStageClosing {
-    scan: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
+    scan: VaultNativeToken,
+    request_retire: VaultNativeToken,
     generation: u64,
-    predecessor_handle: [u8; HANDLE_BYTES],
-    predecessor_acknowledgement: [u8; HANDLE_BYTES],
-    predecessor_request_retire: [u8; HANDLE_BYTES],
-    predecessor_terminal_cancel: [u8; HANDLE_BYTES],
-    predecessor_deadline: Instant,
-    predecessor_lifetime: qr_lifetime::QrLifetime,
+    predecessor_handle: VaultNativeToken,
+    predecessor_acknowledgement: VaultNativeToken,
+    predecessor_request_retire: VaultNativeToken,
+    predecessor_terminal_cancel: VaultNativeToken,
 }
 
 pub(super) struct RoundIntakeSession {
@@ -718,110 +665,54 @@ impl RoundIntakePhase {
     }
 }
 
-fn stage_phase_scan(phase: &RoundStagePhase) -> Option<[u8; HANDLE_BYTES]> {
+fn stage_phase_scan(phase: &RoundStagePhase) -> Option<&VaultNativeToken> {
     match phase {
         RoundStagePhase::Intake(phase) => Some(match phase.as_ref() {
-            RoundIntakePhase::Collecting(value) => value.context.scan,
-            RoundIntakePhase::Receiving(value) => value.scan,
+            RoundIntakePhase::Collecting(value) => &value.context.scan,
+            RoundIntakePhase::Receiving(value) => &value.scan,
             RoundIntakePhase::AwaitingCameraStop(value)
-            | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.scan,
+            | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => &value.context.scan,
         }),
-        RoundStagePhase::Preparing(value) => value.intake_scan,
-        RoundStagePhase::Closing(value) => Some(value.scan),
+        RoundStagePhase::Preparing(value) => value.intake_scan.as_ref(),
+        RoundStagePhase::Closing(value) => Some(&value.scan),
     }
 }
 
-fn stage_phase_request_retire(phase: &RoundStagePhase) -> [u8; HANDLE_BYTES] {
+fn stage_phase_request_retire(phase: &RoundStagePhase) -> &VaultNativeToken {
     match phase {
         RoundStagePhase::Intake(phase) => match phase.as_ref() {
-            RoundIntakePhase::Collecting(value) => value.context.request_retire,
-            RoundIntakePhase::Receiving(value) => value.request_retire,
+            RoundIntakePhase::Collecting(value) => &value.context.request_retire,
+            RoundIntakePhase::Receiving(value) => &value.request_retire,
             RoundIntakePhase::AwaitingCameraStop(value)
             | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
-                value.context.request_retire
+                &value.context.request_retire
             }
         },
-        RoundStagePhase::Preparing(value) => value.request_retire,
-        RoundStagePhase::Closing(value) => value.request_retire,
-    }
-}
-
-fn stage_phase_lifetime(phase: &RoundStagePhase) -> qr_lifetime::QrLifetime {
-    match phase {
-        RoundStagePhase::Intake(phase) => match phase.as_ref() {
-            RoundIntakePhase::Collecting(value) => value.context.lifetime,
-            RoundIntakePhase::Receiving(value) => value.lifetime,
-            RoundIntakePhase::AwaitingCameraStop(value)
-            | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.lifetime,
-        },
-        RoundStagePhase::Preparing(value) => value.lifetime,
-        RoundStagePhase::Closing(value) => value.predecessor_lifetime,
-    }
-}
-
-fn staging_lifetime(staging: &RoundStagingSession) -> qr_lifetime::QrLifetime {
-    match &staging.phase {
-        RoundStagePhase::Intake(phase) => match phase.as_ref() {
-            RoundIntakePhase::AwaitingCameraStop(decoded)
-            | RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded) => {
-                match decoded.classification {
-                    RoundRequestClassification::Replay | RoundRequestClassification::Successor => {
-                        staging.predecessor.value.lifetime
-                    }
-                    RoundRequestClassification::Replacement => staging.fresh_lifetime,
-                    RoundRequestClassification::Ordinary => decoded.context.lifetime,
-                }
-            }
-            _ => stage_phase_lifetime(&staging.phase),
-        },
-        RoundStagePhase::Preparing(_) if staging.predecessor.value.binding.final_round => {
-            staging.fresh_lifetime
-        }
-        _ => stage_phase_lifetime(&staging.phase),
-    }
-}
-
-fn stage_requires_live_predecessor(staging: &RoundStagingSession) -> bool {
-    if !staging.predecessor.value.binding.final_round {
-        return true;
-    }
-    match &staging.phase {
-        RoundStagePhase::Intake(phase) => matches!(
-            phase.as_ref(),
-            RoundIntakePhase::AwaitingCameraStop(decoded)
-                | RoundIntakePhase::AwaitingHiddenAcknowledgement(decoded)
-                if decoded.classification == RoundRequestClassification::Replay
-        ),
-        RoundStagePhase::Preparing(_) => false,
-        RoundStagePhase::Closing(_) => true,
+        RoundStagePhase::Preparing(value) => &value.request_retire,
+        RoundStagePhase::Closing(value) => &value.request_retire,
     }
 }
 
 struct RoundIntakeContext {
-    scan: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    scan: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     opened_at: Instant,
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     origin: viewing_api::SelectedOrigin,
     identity: Arc<VaultProcessViewingIdentity>,
-    lineage: ActiveLineage,
     policy: crate::branch_admission::RoundAdmission,
     limits: SigningRoundLimits,
     progress: RoundScanProgress,
 }
 
 struct RoundFramePredecessorAnchor {
-    published: Weak<AcceptedLogicalPrefix>,
+    published: Weak<PublishedRequest>,
     response: Weak<RoundResponsePayload>,
-    handle: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
-    acknowledgement: [u8; HANDLE_BYTES],
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
+    handle: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
+    acknowledgement: VaultNativeToken,
     generation: u64,
     binding: RoundOwnerBinding,
 }
@@ -831,12 +722,10 @@ impl RoundFramePredecessorAnchor {
         Self {
             published: Arc::downgrade(&predecessor.published),
             response: Arc::downgrade(&predecessor.value.response),
-            handle: predecessor.value.handle,
-            request_retire: predecessor.value.request_retire,
-            terminal_cancel: predecessor.value.terminal_cancel,
-            acknowledgement: predecessor.value.acknowledgement,
-            deadline: predecessor.value.deadline,
-            lifetime: predecessor.value.lifetime,
+            handle: predecessor.value.handle.clone(),
+            request_retire: predecessor.value.request_retire.clone(),
+            terminal_cancel: predecessor.value.terminal_cancel.clone(),
+            acknowledgement: predecessor.value.acknowledgement.clone(),
             generation: predecessor.value.generation,
             binding: predecessor.value.binding,
         }
@@ -852,19 +741,15 @@ impl RoundFramePredecessorAnchor {
             && self.request_retire == predecessor.value.request_retire
             && self.terminal_cancel == predecessor.value.terminal_cancel
             && self.acknowledgement == predecessor.value.acknowledgement
-            && self.deadline == predecessor.value.deadline
-            && self.lifetime == predecessor.value.lifetime
             && self.generation == predecessor.value.generation
             && self.binding == predecessor.value.binding
     }
 }
 
 struct RoundFramePublicationAnchor {
-    scan: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
+    scan: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     generation: u64,
     origin: viewing_api::SelectedOrigin,
     identity: Weak<VaultProcessViewingIdentity>,
@@ -874,11 +759,9 @@ struct RoundFramePublicationAnchor {
 impl RoundFramePublicationAnchor {
     fn new(context: &RoundIntakeContext, predecessor: Option<&RoundRespondedSession>) -> Self {
         Self {
-            scan: context.scan,
-            request_retire: context.request_retire,
-            terminal_cancel: context.terminal_cancel,
-            deadline: context.deadline,
-            lifetime: context.lifetime,
+            scan: context.scan.clone(),
+            request_retire: context.request_retire.clone(),
+            terminal_cancel: context.terminal_cancel.clone(),
             generation: context.generation,
             origin: context.origin,
             identity: Arc::downgrade(&context.identity),
@@ -894,8 +777,6 @@ impl RoundFramePublicationAnchor {
         self.scan == context.scan
             && self.request_retire == context.request_retire
             && self.terminal_cancel == context.terminal_cancel
-            && self.deadline == context.deadline
-            && self.lifetime == context.lifetime
             && self.generation == context.generation
             && self.origin == context.origin
             && self.identity.ptr_eq(&Arc::downgrade(&context.identity))
@@ -955,13 +836,10 @@ struct RoundIntakeCollecting {
 }
 
 struct RoundIntakeReceiving {
-    scan: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
+    scan: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     generation: u64,
-    preserves_eligible_prior: bool,
     progress: RoundScanProgress,
 }
 
@@ -976,28 +854,11 @@ struct RoundIntakeDecoded {
 enum RoundRequestClassification {
     Ordinary,
     Replay,
-    Successor,
     Replacement,
 }
 
 pub(super) struct ActiveRoundSession {
-    lineage: ActiveLineage,
     phase: ActiveRoundPhase,
-}
-
-#[derive(Clone)]
-enum ActiveLineage {
-    RoundZero,
-    Continuation(ContinuationAnchor),
-}
-
-#[derive(Clone)]
-struct ContinuationAnchor {
-    accepted: Arc<AcceptedLogicalPrefix>,
-    selected_identity: Arc<VaultProcessViewingIdentity>,
-    generation: u64,
-    origin: viewing_api::SelectedOrigin,
-    terminal_cancel: [u8; HANDLE_BYTES],
 }
 
 enum ActiveRoundPhase {
@@ -1009,29 +870,89 @@ enum ActiveRoundPhase {
 }
 
 pub(super) struct RoundRespondedSession {
-    published: Arc<AcceptedLogicalPrefix>,
+    published: Arc<PublishedRequest>,
     value: RoundResponded,
 }
 
 struct RoundPreparing {
-    handle: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    handle: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     request: RoundRequestIdentity,
     opened_at: Instant,
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
-    intake_scan: Option<[u8; HANDLE_BYTES]>,
+    intake_scan: Option<VaultNativeToken>,
     intake_progress: RoundScanProgress,
+    // The same preparing owner retains the immutable projection until native
+    // decode accepts it. Existing retirement/rollback paths detach this payload.
+    candidate: Option<Box<RoundPreparedCandidate>>,
+}
+
+pub struct RoundCandidateHandle(VaultNativeToken);
+impl_round_token!(RoundCandidateHandle);
+
+pub struct RoundPreparedBegin {
+    pub candidate: RoundCandidateHandle,
+    pub request_retire: RoundRequestRetireToken,
+    pub terminal_cancel: RoundTerminalCancelToken,
+    pub binding: RoundReviewBinding,
+    pub review_bytes: usize,
+    pub replacement: bool,
+}
+
+pub enum RoundPreparationOutcome {
+    Prepared(RoundPreparedBegin),
+    Replay(RoundReplayResult),
+}
+
+pub enum RoundPreparedState {
+    Prepared,
+    Committed(RoundBegin),
+    Aborted { retained: bool },
+}
+
+struct RoundPreparedCandidate {
+    token: VaultNativeToken,
+    prepared: RoundPrepared,
+    review: Arc<RoundReviewData>,
+    binding: RoundOwnerBinding,
+    classification: RoundRequestClassification,
+    identity: Arc<VaultProcessViewingIdentity>,
+    origin: viewing_api::SelectedOrigin,
+    predecessor: Option<RoundFramePredecessorAnchor>,
+}
+
+// A single transient handoff receipt, never an authorization or a journal.
+struct RoundCommitReceipt {
+    candidate: VaultNativeToken,
+    scan: VaultNativeToken,
+    review: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
+    binding: RoundOwnerBinding,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    identity: Weak<VaultProcessViewingIdentity>,
+    settled: bool,
+}
+
+struct RoundAbortReceipt {
+    candidate: VaultNativeToken,
+    scan: VaultNativeToken,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    identity: Weak<VaultProcessViewingIdentity>,
+    predecessor: Option<RoundFramePredecessorAnchor>,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
+    terminal: bool,
 }
 
 struct RoundReviewing {
-    handle: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    handle: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     opened_at: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
     prepared: RoundPrepared,
@@ -1039,52 +960,47 @@ struct RoundReviewing {
 }
 
 struct RoundApproving {
-    reservation: [u8; HANDLE_BYTES],
-    handle: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    reservation: VaultNativeToken,
+    handle: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     opened_at: Instant,
     deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
 }
 
 struct RoundAuthorizing {
-    handle: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    handle: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     opened_at: Instant,
     deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
     operation: RoundOperation,
     review: Arc<RoundReviewData>,
-    lease: Zeroizing<[u8; HANDLE_BYTES]>,
+    lease: VaultNativeToken,
     expected_geometry: RoundResponseGeometry,
 }
 
 struct RoundSigning {
-    handle: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    handle: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     opened_at: Instant,
     deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
     generation: u64,
     binding: RoundOwnerBinding,
-    lease: Zeroizing<[u8; HANDLE_BYTES]>,
+    lease: VaultNativeToken,
     expected_geometry: RoundResponseGeometry,
 }
 
 struct RoundResponded {
-    handle: [u8; HANDLE_BYTES],
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
-    acknowledgement: [u8; HANDLE_BYTES],
-    deadline: Instant,
-    lifetime: qr_lifetime::QrLifetime,
+    handle: VaultNativeToken,
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
+    acknowledgement: VaultNativeToken,
     generation: u64,
     binding: RoundOwnerBinding,
     response: Arc<RoundResponsePayload>,
@@ -1096,20 +1012,52 @@ struct RoundResponsePayload {
     geometry: RoundResponseGeometry,
 }
 
-pub(super) struct AcceptedLogicalPrefix {
-    prefix: Arc<RoundPrefix>,
+pub(super) struct PublishedRequest {
     binding: RoundOwnerBinding,
 }
 
-pub(super) struct AcceptedPrefixOwner {
-    accepted: Arc<AcceptedLogicalPrefix>,
+#[cfg(test)]
+mod test_activity {
+    use std::cell::Cell;
+
+    std::thread_local! {
+        static COUNTS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+    }
+
+    pub(super) fn protected_material() {
+        COUNTS.with(|c| {
+            let (r, s, k) = c.get();
+            c.set((r + 1, s, k));
+        });
+    }
+
+    pub(super) fn signing() {
+        COUNTS.with(|c| {
+            let (r, s, k) = c.get();
+            c.set((r, s + 1, k));
+        });
+    }
+
+    pub(super) fn commit() {
+        COUNTS.with(|c| {
+            let (r, s, k) = c.get();
+            c.set((r, s, k + 1));
+        });
+    }
+
+    pub(super) fn counts() -> (usize, usize, usize) {
+        COUNTS.with(Cell::get)
+    }
+}
+
+pub(super) struct PublishedRequestOwner {
+    accepted: Arc<PublishedRequest>,
     generation: u64,
     origin: viewing_api::SelectedOrigin,
     selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     delivery: RoundDeliveryState,
-    lifetime: qr_lifetime::QrLifetime,
 }
 
 #[derive(Default)]
@@ -1158,14 +1106,16 @@ impl RoundWorkLedger {
 ///
 /// The live [`RoundSession`] remains in the process-wide [`SessionOwner`] so it
 /// stays mutually exclusive with phrase, address, export and unified-scan
-/// sessions. Accepted continuation authority, terminal retirement and work
-/// drain accounting instead follow the selected viewing generation and are
-/// therefore owned here as one runtime.
+/// sessions. Retained response identity, terminal retirement and work drain
+/// accounting follow the selected viewing generation in this runtime.
 #[derive(Default)]
 pub(super) struct RoundRuntime {
-    pub(super) accepted: Option<AcceptedPrefixOwner>,
+    // Retirement moves this owner out of process-wide storage.
+    pub(super) accepted: Option<Box<PublishedRequestOwner>>,
     pub(super) closing: Option<ClosingRoundMarker>,
     work: RoundWorkLedger,
+    commit_receipt: Option<RoundCommitReceipt>,
+    abort_receipt: Option<RoundAbortReceipt>,
 }
 
 impl RoundRuntime {
@@ -1200,7 +1150,7 @@ impl RoundRuntime {
     }
 }
 
-impl AcceptedPrefixOwner {
+impl PublishedRequestOwner {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
         self.generation == viewing.generation
             && viewing_api::selected_origin(viewing) == Some(self.origin)
@@ -1212,8 +1162,8 @@ impl AcceptedPrefixOwner {
 }
 
 pub(super) struct ClosingRoundMarker {
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     generation: u64,
     owner: ClosingRoundOwner,
     intent: ClosingIntent,
@@ -1225,28 +1175,28 @@ pub(super) enum ClosingIntent {
     Terminal,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ClosingRoundIdentity {
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     generation: u64,
     owner: ClosingRoundOwner,
     intent: ClosingIntent,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ClosingRoundOwner {
-    Intake([u8; HANDLE_BYTES]),
+    Intake(VaultNativeToken),
     Operation(LogicalOperationId),
 }
 
 impl From<&ClosingRoundMarker> for ClosingRoundIdentity {
     fn from(value: &ClosingRoundMarker) -> Self {
         Self {
-            request_retire: value.request_retire,
-            terminal_cancel: value.terminal_cancel,
+            request_retire: value.request_retire.clone(),
+            terminal_cancel: value.terminal_cancel.clone(),
             generation: value.generation,
-            owner: value.owner,
+            owner: value.owner.clone(),
             intent: value.intent,
         }
     }
@@ -1374,12 +1324,6 @@ fn map_geometry(value: display::SigningRoundResponseGeometry) -> RoundResponseGe
     }
 }
 
-fn deadline(opened_at: Instant) -> Result<Instant, VaultNativeStatus> {
-    opened_at
-        .checked_add(SESSION_TIMEOUT)
-        .ok_or(VaultNativeStatus::ResourceLimit)
-}
-
 fn not_expired(value: Instant) -> Result<(), VaultNativeStatus> {
     if Instant::now() >= value {
         Err(VaultNativeStatus::Expired)
@@ -1388,61 +1332,7 @@ fn not_expired(value: Instant) -> Result<(), VaultNativeStatus> {
     }
 }
 
-fn not_expired_lifetime(value: qr_lifetime::QrLifetime) -> Result<(), VaultNativeStatus> {
-    if value.is_expired() {
-        Err(VaultNativeStatus::Expired)
-    } else {
-        Ok(())
-    }
-}
-
 fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
-    let staged_expiry = {
-        let mut viewing = viewing_api::healthy_lock()?;
-        let mut session = OWNER
-            .get_or_init(|| Mutex::new(SessionOwner::default()))
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
-        let stage_action = match &session.state {
-            SessionState::Round(round) => match round.as_ref() {
-                RoundSession::Staging(staging) => {
-                    let replacement =
-                        accepted_owner_replaced(&viewing, &staging.predecessor.published);
-                    let predecessor_expired = staging.predecessor.value.lifetime.is_expired();
-                    let stage_expired = staging_lifetime(staging).is_expired();
-                    match &staging.phase {
-                        RoundStagePhase::Closing(expected)
-                            if replacement && predecessor_expired =>
-                        {
-                            Some((None, Some(*expected)))
-                        }
-                        phase
-                            if replacement && predecessor_expired
-                                || !predecessor_expired && stage_expired =>
-                        {
-                            stage_phase_scan(phase).map(|scan| (Some(scan), None))
-                        }
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        match stage_action {
-            Some((Some(scan), None)) => Some(begin_stage_rollback_locked(
-                &mut viewing,
-                &mut session,
-                scan,
-            )?),
-            Some((None, Some(expected))) => Some(StageRollbackCleanup::Finalizer { expected }),
-            _ => None,
-        }
-    };
-    if let Some(cleanup) = staged_expiry {
-        finish_stage_cleanup(cleanup);
-        return Ok(true);
-    }
     let (retirement, expected) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
@@ -1483,7 +1373,6 @@ fn map_prepare(
     match error {
         SigningRoundPrepareError::Binding => VaultNativeStatus::BindingMismatch,
         SigningRoundPrepareError::MixedPurpose => VaultNativeStatus::MixedPurpose,
-        SigningRoundPrepareError::NotRoundZero => VaultNativeStatus::RoundContinuationUnavailable,
         SigningRoundPrepareError::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
         SigningRoundPrepareError::UnsupportedSapling => VaultNativeStatus::UnsupportedSapling,
         SigningRoundPrepareError::ExternalSaplingRecipient => {
@@ -1598,7 +1487,7 @@ impl Drop for CountedStageRollbackPayload {
 fn begin_stage_rollback_locked(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
-    expected_scan: [u8; HANDLE_BYTES],
+    expected_scan: VaultNativeToken,
 ) -> Result<StageRollbackCleanup, VaultNativeStatus> {
     let SessionState::Round(round) = &session.state else {
         return Err(VaultNativeStatus::InvalidHandle);
@@ -1606,7 +1495,7 @@ fn begin_stage_rollback_locked(
     let RoundSession::Staging(staging) = round.as_ref() else {
         return Err(VaultNativeStatus::InvalidHandle);
     };
-    if stage_phase_scan(&staging.phase) != Some(expected_scan) {
+    if stage_phase_scan(&staging.phase) != Some(&expected_scan) {
         return Err(VaultNativeStatus::InvalidHandle);
     }
     if matches!(staging.phase, RoundStagePhase::Closing(_)) {
@@ -1630,7 +1519,7 @@ fn begin_stage_rollback_locked(
             CountedDetachedStaging::new(staging, cleanup_claim),
         ));
     }
-    if !accepted_current || staging.predecessor.value.lifetime.is_expired() {
+    if !accepted_current {
         let retirement =
             retire_for_lifecycle(viewing, session)?.ok_or(VaultNativeStatus::Internal)?;
         let expected = viewing
@@ -1654,27 +1543,20 @@ fn begin_stage_rollback_locked(
     let RoundSession::Staging(staging) = *round else {
         unreachable!("validated staged round")
     };
-    let RoundStagingSession {
-        predecessor,
-        fresh_lifetime,
-        phase,
-    } = *staging;
+    let RoundStagingSession { predecessor, phase } = *staging;
     let expected = RoundStageClosing {
         scan: expected_scan,
-        request_retire: stage_phase_request_retire(&phase),
+        request_retire: stage_phase_request_retire(&phase).clone(),
         generation: predecessor.value.generation,
-        predecessor_handle: predecessor.value.handle,
-        predecessor_acknowledgement: predecessor.value.acknowledgement,
-        predecessor_request_retire: predecessor.value.request_retire,
-        predecessor_terminal_cancel: predecessor.value.terminal_cancel,
-        predecessor_deadline: predecessor.value.deadline,
-        predecessor_lifetime: predecessor.value.lifetime,
+        predecessor_handle: predecessor.value.handle.clone(),
+        predecessor_acknowledgement: predecessor.value.acknowledgement.clone(),
+        predecessor_request_retire: predecessor.value.request_retire.clone(),
+        predecessor_terminal_cancel: predecessor.value.terminal_cancel.clone(),
     };
     session.state = SessionState::Round(Box::new(RoundSession::Staging(Box::new(
         RoundStagingSession {
             predecessor,
-            fresh_lifetime,
-            phase: RoundStagePhase::Closing(expected),
+            phase: RoundStagePhase::Closing(expected.clone()),
         },
     ))));
     Ok(StageRollbackCleanup::Stage {
@@ -1715,7 +1597,7 @@ enum StageRollbackFinish {
 
 fn accepted_owner_replaced(
     viewing: &viewing_api::ViewingOwner,
-    published: &Arc<AcceptedLogicalPrefix>,
+    published: &Arc<PublishedRequest>,
 ) -> bool {
     viewing.round.closing.is_none()
         && viewing
@@ -1726,7 +1608,7 @@ fn accepted_owner_replaced(
 }
 
 fn finish_stage_rollback(
-    expected: RoundStageClosing,
+    expected: &RoundStageClosing,
 ) -> Result<StageRollbackFinish, VaultNativeStatus> {
     let mut viewing = viewing_api::healthy_lock()?;
     if viewing.round.worker_faulted() {
@@ -1745,13 +1627,11 @@ fn finish_stage_rollback(
     let RoundSession::Staging(staging) = round.as_ref() else {
         return Ok(StageRollbackFinish::Pending);
     };
-    if !matches!(&staging.phase, RoundStagePhase::Closing(current) if *current == expected)
+    if !matches!(&staging.phase, RoundStagePhase::Closing(current) if current == expected)
         || staging.predecessor.value.handle != expected.predecessor_handle
         || staging.predecessor.value.acknowledgement != expected.predecessor_acknowledgement
         || staging.predecessor.value.request_retire != expected.predecessor_request_retire
         || staging.predecessor.value.terminal_cancel != expected.predecessor_terminal_cancel
-        || staging.predecessor.value.deadline != expected.predecessor_deadline
-        || staging.predecessor.value.lifetime != expected.predecessor_lifetime
         || staging.predecessor.value.generation != expected.generation
     {
         return Ok(StageRollbackFinish::Pending);
@@ -1771,7 +1651,7 @@ fn finish_stage_rollback(
             && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
             && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
     });
-    if !current || staging.predecessor.value.lifetime.is_expired() {
+    if !current {
         let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
         let marker = viewing
             .round
@@ -1808,12 +1688,14 @@ fn finish_stage_escalation(expected: RoundStageClosing) -> Result<bool, VaultNat
     {
         return Ok(false);
     }
-    let exact = ClosingRoundIdentity::from(current);
-    finish_exact_retirement(&mut viewing, exact)
+    if viewing.round.worker_faulted() {
+        return Err(VaultNativeStatus::Internal);
+    }
+    Ok(viewing.round.clear_matched_marker_if_drained())
 }
 
 fn finalize_stage_cleanup(expected: RoundStageClosing) -> Result<bool, VaultNativeStatus> {
-    match finish_stage_rollback(expected)? {
+    match finish_stage_rollback(&expected)? {
         StageRollbackFinish::Restored => Ok(true),
         StageRollbackFinish::DetachedReplacement(detached) => {
             drop(detached);
@@ -1826,44 +1708,20 @@ fn finalize_stage_cleanup(expected: RoundStageClosing) -> Result<bool, VaultNati
     }
 }
 
-fn finish_stage_cleanup(cleanup: StageRollbackCleanup) {
-    match cleanup {
-        StageRollbackCleanup::Stage { payload, expected } => {
-            drop(payload);
-            let _ = finalize_stage_cleanup(expected);
-        }
-        StageRollbackCleanup::Finalizer { expected } => {
-            let _ = finalize_stage_cleanup(expected);
-        }
-        StageRollbackCleanup::DetachedReplacement(staging) => drop(staging),
-        StageRollbackCleanup::Retirement {
-            retirement,
-            expected,
-        } => {
-            drop(retirement);
-            if let Ok(mut viewing) = viewing_api::healthy_lock() {
-                let _ = finish_exact_retirement(&mut viewing, expected);
-            }
-        }
-    }
-}
-
 struct ExactStageGuard {
-    scan: [u8; HANDLE_BYTES],
-    handle: [u8; HANDLE_BYTES],
+    scan: VaultNativeToken,
+    handle: VaultNativeToken,
     request: RoundRequestIdentity,
-    request_retire: [u8; HANDLE_BYTES],
-    terminal_cancel: [u8; HANDLE_BYTES],
+    request_retire: VaultNativeToken,
+    terminal_cancel: VaultNativeToken,
     opened_at: Instant,
-    deadline: Instant,
     generation: u64,
-    predecessor_handle: [u8; HANDLE_BYTES],
-    predecessor_acknowledgement: [u8; HANDLE_BYTES],
-    predecessor_request_retire: [u8; HANDLE_BYTES],
-    predecessor_terminal_cancel: [u8; HANDLE_BYTES],
-    predecessor_deadline: Instant,
+    predecessor_handle: VaultNativeToken,
+    predecessor_acknowledgement: VaultNativeToken,
+    predecessor_request_retire: VaultNativeToken,
+    predecessor_terminal_cancel: VaultNativeToken,
     predecessor_generation: u64,
-    predecessor_published: Option<Arc<AcceptedLogicalPrefix>>,
+    predecessor_published: Option<Arc<PublishedRequest>>,
     predecessor_response: Option<Arc<RoundResponsePayload>>,
     selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
     origin: viewing_api::SelectedOrigin,
@@ -1889,10 +1747,23 @@ fn detach_exact_staging_session(session: &mut SessionOwner) -> Box<RoundStagingS
 
 impl ExactStageGuard {
     fn new(
-        scan: [u8; HANDLE_BYTES],
-        handle: [u8; HANDLE_BYTES],
+        scan: VaultNativeToken,
+        handle: VaultNativeToken,
         claim: RoundWorkerClaim,
     ) -> Result<Self, VaultNativeStatus> {
+        Self::new_retaining_claim(scan, handle, &mut Some(claim))
+    }
+
+    // The caller retains its counted claim through every fallible check. Only
+    // a successfully constructed guard takes custody of it.
+    fn new_retaining_claim(
+        scan: VaultNativeToken,
+        handle: VaultNativeToken,
+        claim: &mut Option<RoundWorkerClaim>,
+    ) -> Result<Self, VaultNativeStatus> {
+        if claim.is_none() {
+            return Err(VaultNativeStatus::Internal);
+        }
         let viewing = viewing_api::healthy_lock()?;
         let session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -1907,7 +1778,7 @@ impl ExactStageGuard {
         let RoundStagePhase::Preparing(preparing) = &staging.phase else {
             return Err(VaultNativeStatus::ViewingStale);
         };
-        if preparing.handle != handle || preparing.intake_scan != Some(scan) {
+        if preparing.handle != handle || preparing.intake_scan.as_ref() != Some(&scan) {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let accepted = viewing
@@ -1923,22 +1794,20 @@ impl ExactStageGuard {
             scan,
             handle,
             request: preparing.request,
-            request_retire: preparing.request_retire,
-            terminal_cancel: preparing.terminal_cancel,
+            request_retire: preparing.request_retire.clone(),
+            terminal_cancel: preparing.terminal_cancel.clone(),
             opened_at: preparing.opened_at,
-            deadline: preparing.deadline,
             generation: preparing.generation,
-            predecessor_handle: staging.predecessor.value.handle,
-            predecessor_acknowledgement: staging.predecessor.value.acknowledgement,
-            predecessor_request_retire: staging.predecessor.value.request_retire,
-            predecessor_terminal_cancel: staging.predecessor.value.terminal_cancel,
-            predecessor_deadline: staging.predecessor.value.deadline,
+            predecessor_handle: staging.predecessor.value.handle.clone(),
+            predecessor_acknowledgement: staging.predecessor.value.acknowledgement.clone(),
+            predecessor_request_retire: staging.predecessor.value.request_retire.clone(),
+            predecessor_terminal_cancel: staging.predecessor.value.terminal_cancel.clone(),
             predecessor_generation: staging.predecessor.value.generation,
             predecessor_published: Some(Arc::clone(&staging.predecessor.published)),
             predecessor_response: Some(Arc::clone(&staging.predecessor.value.response)),
             selected_identity: Some(Arc::clone(selected_identity)),
             origin: accepted.origin,
-            claim: Some(claim),
+            claim: claim.take(),
             armed: true,
         })
     }
@@ -1975,12 +1844,11 @@ impl Drop for ExactStageGuard {
             };
             let exact_preparing = matches!(&staging.phase, RoundStagePhase::Preparing(preparing)
                 if preparing.handle == self.handle
-                    && preparing.intake_scan == Some(self.scan)
+                    && preparing.intake_scan.as_ref() == Some(&self.scan)
                     && preparing.request == self.request
                     && preparing.request_retire == self.request_retire
                     && preparing.terminal_cancel == self.terminal_cancel
                     && preparing.opened_at == self.opened_at
-                    && preparing.deadline == self.deadline
                     && preparing.generation == self.generation);
             let exact_closing = matches!(&staging.phase, RoundStagePhase::Closing(closing)
                 if closing.scan == self.scan
@@ -1992,7 +1860,6 @@ impl Drop for ExactStageGuard {
                 || staging.predecessor.value.acknowledgement != self.predecessor_acknowledgement
                 || staging.predecessor.value.request_retire != self.predecessor_request_retire
                 || staging.predecessor.value.terminal_cancel != self.predecessor_terminal_cancel
-                || staging.predecessor.value.deadline != self.predecessor_deadline
                 || staging.predecessor.value.generation != self.predecessor_generation
                 || !self
                     .predecessor_published
@@ -2035,7 +1902,7 @@ impl Drop for ExactStageGuard {
                                     .is_some_and(|selected| Arc::ptr_eq(selected, identity))
                         })
                 });
-            if !current || staging.predecessor.value.lifetime.is_expired() {
+            if !current {
                 let retirement = retire_for_lifecycle(&mut viewing, &mut session)
                     .ok()
                     .flatten()?;
@@ -2052,14 +1919,16 @@ impl Drop for ExactStageGuard {
                 )));
             }
             if exact_closing {
-                let RoundStagePhase::Closing(expected) = staging.phase else {
+                let RoundStagePhase::Closing(expected) = &staging.phase else {
                     unreachable!()
                 };
                 return Some(ExactStageGuardCleanup::Shared(Box::new(
-                    StageRollbackCleanup::Finalizer { expected },
+                    StageRollbackCleanup::Finalizer {
+                        expected: expected.clone(),
+                    },
                 )));
             }
-            begin_stage_rollback_locked(&mut viewing, &mut session, self.scan)
+            begin_stage_rollback_locked(&mut viewing, &mut session, self.scan.clone())
                 .ok()
                 .map(Box::new)
                 .map(ExactStageGuardCleanup::Shared)
@@ -2106,54 +1975,14 @@ impl Drop for ExactStageGuard {
     }
 }
 
-enum PrepareMode {
-    RoundZero,
-    Continuation,
-}
-
-impl ActiveLineage {
-    fn terminal_cancel(&self, fresh: [u8; HANDLE_BYTES]) -> [u8; HANDLE_BYTES] {
-        match self {
-            Self::RoundZero => fresh,
-            Self::Continuation(anchor) => anchor.terminal_cancel,
-        }
-    }
-
-    fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
-        match self {
-            Self::RoundZero => {
-                (viewing.round.accepted.is_none()
-                    || viewing.round.accepted.as_ref().is_some_and(|accepted| {
-                        accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
-                            && accepted.is_current(viewing)
-                    }))
-                    && viewing.round.closing.is_none()
-                    && !viewing_api::selection_mutation_pending(viewing)
-            }
-            Self::Continuation(anchor) => {
-                viewing.generation == anchor.generation
-                    && viewing.round.closing.is_none()
-                    && !viewing_api::selection_mutation_pending(viewing)
-                    && viewing_api::selected_origin(viewing) == Some(anchor.origin)
-                    && viewing_api::selected_identity(viewing)
-                        .is_some_and(|current| Arc::ptr_eq(&current, &anchor.selected_identity))
-                    && viewing.round.accepted.as_ref().is_some_and(|current| {
-                        current.generation == anchor.generation
-                            && current.origin == anchor.origin
-                            && matches!(
-                                current.delivery,
-                                RoundDeliveryState::ContinuationEligible
-                                    | RoundDeliveryState::AwaitingExplicitAcknowledgement
-                            )
-                            && current.terminal_cancel == anchor.terminal_cancel
-                            && Arc::ptr_eq(&current.accepted, &anchor.accepted)
-                            && current.selected_identity.as_ref().is_some_and(|identity| {
-                                Arc::ptr_eq(identity, &anchor.selected_identity)
-                            })
-                    })
-            }
-        }
-    }
+fn independent_owner_is_current(viewing: &viewing_api::ViewingOwner) -> bool {
+    (viewing.round.accepted.is_none()
+        || viewing.round.accepted.as_ref().is_some_and(|accepted| {
+            accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
+                && accepted.is_current(viewing)
+        }))
+        && viewing.round.closing.is_none()
+        && !viewing_api::selection_mutation_pending(viewing)
 }
 
 fn remaining_ms(deadline: Instant) -> u32 {
@@ -2177,97 +2006,90 @@ fn positive_remaining_ms(deadline: Instant) -> Result<u32, VaultNativeStatus> {
 
 impl ActiveRoundSession {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
-        self.lineage.is_current(viewing)
+        independent_owner_is_current(viewing)
     }
 }
 
 impl RoundSession {
     fn is_expired(&self, now: Instant) -> bool {
-        match self {
-            Self::Active(active) => match &active.phase {
-                ActiveRoundPhase::Approving(value) => value.deadline <= now,
-                ActiveRoundPhase::Authorizing(value) => value.deadline <= now,
-                ActiveRoundPhase::Signing(value) => value.deadline <= now,
-                ActiveRoundPhase::Preparing(value) => value.lifetime.is_expired(),
-                ActiveRoundPhase::Reviewing(value) => value.lifetime.is_expired(),
-            },
-            Self::Staging(staging) => {
-                (stage_requires_live_predecessor(staging)
-                    && staging.predecessor.value.lifetime.is_expired())
-                    || staging_lifetime(staging).is_expired()
-            }
-            _ => self.lifetime().is_expired(),
-        }
+        matches!(self, Self::Active(active) if match &active.phase {
+            ActiveRoundPhase::Approving(value) => value.deadline <= now,
+            ActiveRoundPhase::Authorizing(value) => value.deadline <= now,
+            ActiveRoundPhase::Signing(value) => value.deadline <= now,
+            ActiveRoundPhase::Preparing(_) | ActiveRoundPhase::Reviewing(_) => false,
+        })
     }
 
-    fn request_retire(&self) -> [u8; HANDLE_BYTES] {
+    fn request_retire(&self) -> &VaultNativeToken {
         match self {
             Self::Intake(intake) => match &intake.phase {
-                RoundIntakePhase::Collecting(value) => value.context.request_retire,
-                RoundIntakePhase::Receiving(value) => value.request_retire,
+                RoundIntakePhase::Collecting(value) => &value.context.request_retire,
+                RoundIntakePhase::Receiving(value) => &value.request_retire,
                 RoundIntakePhase::AwaitingCameraStop(value)
                 | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
-                    value.context.request_retire
+                    &value.context.request_retire
                 }
             },
             Self::Staging(staging) => match &staging.phase {
                 RoundStagePhase::Intake(phase) => match phase.as_ref() {
-                    RoundIntakePhase::Collecting(value) => value.context.request_retire,
-                    RoundIntakePhase::Receiving(value) => value.request_retire,
+                    RoundIntakePhase::Collecting(value) => &value.context.request_retire,
+                    RoundIntakePhase::Receiving(value) => &value.request_retire,
                     RoundIntakePhase::AwaitingCameraStop(value)
                     | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
-                        value.context.request_retire
+                        &value.context.request_retire
                     }
                 },
-                RoundStagePhase::Preparing(value) => value.request_retire,
-                RoundStagePhase::Closing(value) => value.request_retire,
+                RoundStagePhase::Preparing(value) => &value.request_retire,
+                RoundStagePhase::Closing(value) => &value.request_retire,
             },
             Self::Active(active) => match &active.phase {
-                ActiveRoundPhase::Preparing(value) => value.request_retire,
-                ActiveRoundPhase::Reviewing(value) => value.request_retire,
-                ActiveRoundPhase::Approving(value) => value.request_retire,
-                ActiveRoundPhase::Authorizing(value) => value.request_retire,
-                ActiveRoundPhase::Signing(value) => value.request_retire,
+                ActiveRoundPhase::Preparing(value) => &value.request_retire,
+                ActiveRoundPhase::Reviewing(value) => &value.request_retire,
+                ActiveRoundPhase::Approving(value) => &value.request_retire,
+                ActiveRoundPhase::Authorizing(value) => &value.request_retire,
+                ActiveRoundPhase::Signing(value) => &value.request_retire,
             },
-            Self::Responded(value) => value.value.request_retire,
+            Self::Responded(value) => &value.value.request_retire,
         }
     }
 
-    fn terminal_cancel(&self) -> Option<[u8; HANDLE_BYTES]> {
+    fn terminal_cancel(&self) -> Option<&VaultNativeToken> {
         Some(match self {
             Self::Intake(intake) => match &intake.phase {
-                RoundIntakePhase::Collecting(value) => value.context.terminal_cancel,
-                RoundIntakePhase::Receiving(value) => value.terminal_cancel,
+                RoundIntakePhase::Collecting(value) => &value.context.terminal_cancel,
+                RoundIntakePhase::Receiving(value) => &value.terminal_cancel,
                 RoundIntakePhase::AwaitingCameraStop(value)
                 | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
-                    value.context.terminal_cancel
+                    &value.context.terminal_cancel
                 }
             },
-            Self::Staging(staging) => staging.predecessor.value.terminal_cancel,
+            Self::Staging(staging) => &staging.predecessor.value.terminal_cancel,
             Self::Active(active) => match &active.phase {
-                ActiveRoundPhase::Preparing(value) => value.terminal_cancel,
-                ActiveRoundPhase::Reviewing(value) => value.terminal_cancel,
-                ActiveRoundPhase::Approving(value) => value.terminal_cancel,
-                ActiveRoundPhase::Authorizing(value) => value.terminal_cancel,
-                ActiveRoundPhase::Signing(value) => value.terminal_cancel,
+                ActiveRoundPhase::Preparing(value) => &value.terminal_cancel,
+                ActiveRoundPhase::Reviewing(value) => &value.terminal_cancel,
+                ActiveRoundPhase::Approving(value) => &value.terminal_cancel,
+                ActiveRoundPhase::Authorizing(value) => &value.terminal_cancel,
+                ActiveRoundPhase::Signing(value) => &value.terminal_cancel,
             },
-            Self::Responded(value) => value.value.terminal_cancel,
+            Self::Responded(value) => &value.value.terminal_cancel,
         })
     }
 
     fn owner_key(&self) -> ClosingRoundOwner {
         match self {
             Self::Intake(intake) => ClosingRoundOwner::Intake(match &intake.phase {
-                RoundIntakePhase::Collecting(value) => value.context.scan,
-                RoundIntakePhase::Receiving(value) => value.scan,
+                RoundIntakePhase::Collecting(value) => value.context.scan.clone(),
+                RoundIntakePhase::Receiving(value) => value.scan.clone(),
                 RoundIntakePhase::AwaitingCameraStop(value)
-                | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.scan,
+                | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => {
+                    value.context.scan.clone()
+                }
             }),
             Self::Staging(staging) => {
                 ClosingRoundOwner::Operation(staging.predecessor.value.binding.request.operation_id)
             }
             Self::Active(active) => match &active.phase {
-                ActiveRoundPhase::Preparing(value) => value.intake_scan.map_or_else(
+                ActiveRoundPhase::Preparing(value) => value.intake_scan.clone().map_or_else(
                     || ClosingRoundOwner::Operation(value.request.operation_id),
                     ClosingRoundOwner::Intake,
                 ),
@@ -2289,66 +2111,11 @@ impl RoundSession {
             }
         }
     }
-
-    fn preserves_eligible_prior(&self) -> bool {
-        match self {
-            Self::Intake(intake) => matches!(
-                &intake.phase,
-                RoundIntakePhase::Collecting(RoundIntakeCollecting {
-                    context: RoundIntakeContext {
-                        lineage: ActiveLineage::Continuation(_),
-                        ..
-                    },
-                    ..
-                }) | RoundIntakePhase::AwaitingCameraStop(RoundIntakeDecoded {
-                    context: RoundIntakeContext {
-                        lineage: ActiveLineage::Continuation(_),
-                        ..
-                    },
-                    ..
-                }) | RoundIntakePhase::AwaitingHiddenAcknowledgement(RoundIntakeDecoded {
-                    context: RoundIntakeContext {
-                        lineage: ActiveLineage::Continuation(_),
-                        ..
-                    },
-                    ..
-                }) | RoundIntakePhase::Receiving(RoundIntakeReceiving {
-                    preserves_eligible_prior: true,
-                    ..
-                })
-            ),
-            Self::Active(active) => {
-                matches!(active.lineage, ActiveLineage::Continuation(_))
-            }
-            Self::Staging(_) => false,
-            Self::Responded(_) => false,
-        }
-    }
-
-    fn lifetime(&self) -> qr_lifetime::QrLifetime {
-        match self {
-            Self::Intake(intake) => match &intake.phase {
-                RoundIntakePhase::Collecting(value) => value.context.lifetime,
-                RoundIntakePhase::Receiving(value) => value.lifetime,
-                RoundIntakePhase::AwaitingCameraStop(value)
-                | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => value.context.lifetime,
-            },
-            Self::Staging(staging) => staging_lifetime(staging),
-            Self::Active(active) => match &active.phase {
-                ActiveRoundPhase::Preparing(value) => value.lifetime,
-                ActiveRoundPhase::Reviewing(value) => value.lifetime,
-                ActiveRoundPhase::Approving(value) => value.lifetime,
-                ActiveRoundPhase::Authorizing(value) => value.lifetime,
-                ActiveRoundPhase::Signing(value) => value.lifetime,
-            },
-            Self::Responded(value) => value.value.lifetime,
-        }
-    }
 }
 
 pub(super) struct RoundRetirement {
     session: Option<SessionState>,
-    accepted: Option<AcceptedPrefixOwner>,
+    accepted: Option<Box<PublishedRequestOwner>>,
     selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
     payload_probe: Option<WorkerPayloadProbe>,
     drain: Option<RoundDrainClaim>,
@@ -2364,7 +2131,6 @@ pub(super) struct RoundRetirementTransaction {
     expected: Option<ClosingRoundIdentity>,
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct RoundRetirementReceipt {
     expected: Option<ClosingRoundIdentity>,
     detached_payload: bool,

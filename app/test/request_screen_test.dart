@@ -1,4 +1,5 @@
 import 'support/credential_terminal_fixture.dart';
+import 'support/account_display_native_fake.dart';
 
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 
@@ -78,6 +79,8 @@ void main() {
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         mockCredentialMethods(messenger, _sharedChannel, (call) async {
+          final display = accountDisplayNativeReply(call);
+          if (display != null) return display;
           channelCalls.add(call);
           final arguments = Map<String, dynamic>.from(call.arguments as Map);
           final id = arguments['id'] as String;
@@ -87,9 +90,8 @@ void main() {
               'id': id,
               'handle': sharedSpendFixtureHandle,
               'phase': 'scanning',
-              'stagedFinalCandidate': false,
+              'replacementCandidate': false,
               'signingRound': true,
-              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'acknowledgeSigningScanHidden' => acknowledgement.future,
             'finishSharedSpend' => {
@@ -100,7 +102,6 @@ void main() {
               'frameCount': 1,
               'coarserFrameCounts': <int>[],
               'repairFrameCount': 0,
-              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'sharedSpendResponseFrame' => {
               'version': 1,

@@ -6,7 +6,7 @@ protocol IOSSecurityLogHost: AnyObject {
   func captureSecurityLogTicket(session: String?) -> IOSSecurityLogTicket?
   func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool
   func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool
-  func securityLogOneTimeAddressVerification() -> Bool?
+  func securityLogExperimentalSetting(_ method: String) -> Bool?
   func securityLogAutoLockDelay() -> Int?
 }
 

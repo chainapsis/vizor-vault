@@ -46,9 +46,13 @@ fn refusal(payment: &Payment) -> PqError {
 
 /// Approves what review shows, signs it, and has upstream complete the transaction.
 fn completed(unsigned: &Unsigned) -> Vec<u8> {
-    let request = export(unsigned);
-    let approved = accept(&request).hash();
-    let response = sign(wallet().seed(), account(), &request, approved).unwrap();
+    completed_for(wallet().seed(), account(), unsigned)
+}
+
+fn completed_for(seed: &[u8], account: PqAccount, unsigned: &Unsigned) -> Vec<u8> {
+    let request = envelope(&account, unsigned);
+    let approved = review(account, &request).unwrap().hash();
+    let response = sign(seed, account, &request, approved).unwrap();
     // Everything crosses as encoded bytes.
     let response = PqTransparentResponse::decode(&response.encode().unwrap()).unwrap();
     response.verify_binding(&request).unwrap();
@@ -82,6 +86,50 @@ fn shielding() -> (Unsigned, usize) {
 }
 
 #[test]
+fn mainnet_move_out_proves_the_path_and_shielding_returns_a_scannable_note() {
+    let (wallet, account) = selected(NetworkId::Mainnet);
+    let mut payment = wallet.move_out(1, 3).unwrap();
+    let unsigned = wallet.build(&payment).unwrap();
+    let shown = review(account, &envelope(&account, &unsigned)).unwrap();
+    assert_eq!(shown.outputs()[0].kind(), PqOutputKind::TransparentChange);
+    assert!(shown.outputs()[0].address().starts_with("t1"));
+    assert!(
+        completed_for(wallet.seed(), account, &unsigned) == wallet.sign_itself(&unsigned).unwrap()
+    );
+    payment.paths[0].1.path[1] = HARDENED | 1;
+    let wrong = envelope(&account, &wallet.build(&payment).unwrap());
+    assert_eq!(review(account, &wrong).unwrap_err(), PqError::KeyOrigin);
+    assert_eq!(
+        sign(wallet.seed(), account, &wrong, shown.hash()).unwrap_err(),
+        PqError::KeyOrigin
+    );
+
+    let shield = wallet.shield().unwrap();
+    let unsigned = wallet.build(&shield).unwrap();
+    let request = envelope(&account, &unsigned);
+    let shown = review(account, &request).unwrap();
+    let output = &shown.outputs()[0];
+    assert_eq!(output.kind(), PqOutputKind::Shielded);
+    assert!(output.address().starts_with("u1"));
+    assert_eq!(output.value(), COIN_VALUE - unsigned.fee);
+    let transaction = completed_for(wallet.seed(), account, &unsigned);
+    let mut no_memo = [0; 512];
+    no_memo[0] = 0xf6;
+    assert!(
+        wallet.received(&transaction).unwrap() == [(shield.outputs[0].to, output.value(), no_memo)]
+    );
+    let (_, test) = selected(NetworkId::Testnet);
+    let wrong_view = PqAccount {
+        orchard_viewing_key: test.orchard_viewing_key,
+        ..account
+    };
+    assert_eq!(
+        review(wrong_view, &request).unwrap_err(),
+        PqError::Unsupported
+    );
+}
+
+#[test]
 fn an_own_transparent_address_is_proven_and_shown_as_ours() {
     let wallet = wallet();
     for (scope, child) in [(0, 0), (1, 3), (2, 9), (0, 1_000)] {
@@ -97,7 +145,7 @@ fn an_own_transparent_address_is_proven_and_shown_as_ours() {
         };
         // Proven, so it needs no claim.
         assert_eq!(output.kind(), PqOutputKind::TransparentChange);
-        assert!(output.stays_in_account() && !output.is_claimed_change());
+        assert!(output.stays_in_account() && !output.is_claimed_own_key());
         assert!(output.address().starts_with("tm"));
         assert_eq!(output.value(), COIN_VALUE - unsigned.fee);
         assert_eq!(completed(&unsigned), wallet.sign_itself(&unsigned).unwrap());
@@ -191,7 +239,7 @@ fn a_false_transparent_path_is_refused() {
 }
 
 #[test]
-fn only_what_is_proven_or_claimed_ours_stays() {
+fn only_verified_returns_stay_and_external_pq_own_payments_leave() {
     let wallet = wallet();
     // A recipient, then our own address, then change back to the spent key.
     let mut payment = wallet.payment().unwrap();
@@ -210,7 +258,7 @@ fn only_what_is_proven_or_claimed_ours_stays() {
         [
             (PqOutputKind::Transparent, false),
             (PqOutputKind::TransparentChange, true),
-            (PqOutputKind::PqTransparent, true),
+            (PqOutputKind::PqTransparent, false),
         ]
     );
     assert_eq!(completed(&unsigned), wallet.sign_itself(&unsigned).unwrap());
@@ -257,14 +305,14 @@ fn an_own_shielded_address_is_proven_and_shown_as_ours() {
         let review = accept(&export(&unsigned));
         assert_eq!(review.spend(), PqSpend::PqCoins { inputs: 1 });
         // The coin, then two Ironwood actions.
-        assert_eq!(unsigned.fee, 275_000);
+        assert_eq!(unsigned.fee, 60_000);
         assert_eq!(review.fee(), unsigned.fee);
         assert!(!review.fee_above_standard());
         let [output] = review.outputs() else {
             panic!("one output");
         };
         assert_eq!(output.kind(), PqOutputKind::Shielded);
-        assert!(output.stays_in_account() && !output.is_claimed_change());
+        assert!(output.stays_in_account() && !output.is_claimed_own_key());
         assert!(output.address().starts_with("utest1"));
         assert_eq!(output.value(), COIN_VALUE - unsigned.fee);
 
@@ -295,7 +343,7 @@ fn shielding_beside_other_outputs_is_reviewed_in_full() {
         kinds,
         [
             (PqOutputKind::Transparent, false),
-            (PqOutputKind::PqTransparent, true),
+            (PqOutputKind::PqTransparent, false),
             (PqOutputKind::Shielded, true),
         ]
     );
@@ -417,10 +465,10 @@ fn a_misstated_bundle_is_refused() {
     let after_value = address + 44 + value;
     let end = unsigned.pczt.len();
     let cases = [
-        ("dummy key", address - 732),
-        ("commitment", address - 729),
-        ("ephemeral key", address - 697),
-        ("kind of ciphertext", address - 665),
+        ("dummy key", address - 730),
+        ("commitment", address - 728),
+        ("ephemeral key", address - 696),
+        ("ciphertext length", address - 664),
         ("note ciphertext", address - 662),
         ("memo ciphertext", address - 610),
         ("ciphertext tag", address - 83),

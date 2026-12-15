@@ -438,7 +438,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   String get _vaultName {
     final vault = frame.vault;
     if (vault == null) return 'this vault';
-    return vault.name.isEmpty ? 'Vault ${vault.number}' : vault.name;
+    return vault.name.isEmpty ? 'this vault' : vault.name;
   }
 
   String? get _detail => switch (frame.purpose) {
@@ -462,8 +462,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     CredentialPurpose.authorize => switch (frame.flow) {
       CredentialFlow.phrase => 'To show the secret passphrase for $_vaultName.',
       CredentialFlow.account => 'To show the account QR for $_vaultName.',
-      CredentialFlow.quantumSafeAddress =>
-        'To show the Quantum-Safe address for $_vaultName.',
       CredentialFlow.networkSwitch => 'To turn on Testnet for $_vaultName.',
       _ => null,
     },

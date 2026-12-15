@@ -7,9 +7,8 @@ internal fun signingRoundResponseFrameCountAllowed(count: Int): Boolean = count 
 
 /** Public response facts only; the retained native response pair stays in the adapter. */
 internal data class RoundResponseMetadata(
-    val roundDigest: String,
+    val requestDigest: String,
     val aggregateReviewHash: String,
-    val acceptedPrefixDigest: String,
     val itemCount: Int,
     val canonicalBytes: Int,
     val frameCount: Int,
@@ -35,7 +34,7 @@ internal data class RoundResponseMetadata(
         index in 0 until frameCount || index - repairSlot in 0 until repairFrameCount
 
     companion object {
-        fun parse(root: Map<String, Any?>, operation: String, round: Long): RoundResponseMetadata {
+        fun parse(root: Map<String, Any?>, operation: String): RoundResponseMetadata {
             fun invalid(): Nothing = throw VaultFailure(VaultFailureCode.NATIVE)
             fun integer(name: String, range: IntRange): Int {
                 val value = when (val raw = root[name]) { is Int -> raw.toLong(); is Long -> raw; else -> invalid() }
@@ -45,12 +44,11 @@ internal data class RoundResponseMetadata(
             fun digest(name: String): String = (root[name] as? String)?.takeIf {
                 it.length == 64 && it.all { char -> char in "0123456789abcdef" }
             } ?: invalid()
-            if (root.keys != setOf("ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
-                    "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "canonicalBytes", "frameCount", "maxSide",
+            if (root.keys != setOf("ok", "kind", "protocolVersion", "operationId", "requestDigest",
+                    "aggregateReviewHash", "itemCount", "canonicalBytes", "frameCount", "maxSide",
                     "coarserFrameCounts", "repairFrameCount") ||
                 root["ok"] != true || root["kind"] != "signingRoundResponse" ||
-                integer("protocolVersion", 1..1) != 1 || root["operationId"] != operation ||
-                (when (val index = root["roundIndex"]) { is Int -> index.toLong(); is Long -> index; else -> invalid() }) != round) invalid()
+                integer("protocolVersion", 1..1) != 1 || root["operationId"] != operation) invalid()
             val side = integer("maxSide", 21..ResponseLimits.maximumSide)
             if (side % 4 != 1) invalid()
             val frames = integer("frameCount", 1..ResponseLimits.maximumFrames)
@@ -66,9 +64,11 @@ internal data class RoundResponseMetadata(
                 count.toInt()
             }
             if (counts.size == 2 && counts.first() > ResponseLimits.maximumFirstOfPair) invalid()
-            val budget = ResponseLimits.responseUniqueFragments - frames - counts.sum()
+            val originals = frames + counts.sum()
+            val budget = ResponseLimits.responseUniqueFragments - originals
             val repair = integer("repairFrameCount", 0..ResponseLimits.repairSlotsPerFragment * budget)
-            return RoundResponseMetadata(digest("roundDigest"), digest("aggregateReviewHash"), digest("acceptedPrefixDigest"),
+            if (repair > ResponseLimits.maximumResponseSlots - originals) invalid()
+            return RoundResponseMetadata(digest("requestDigest"), digest("aggregateReviewHash"),
                 integer("itemCount", 1..ResponseLimits.maximumMembers), integer("canonicalBytes", 1..ResponseLimits.maximumEnvelopeBytes), frames, side,
                 counts, repair)
         }
@@ -77,23 +77,21 @@ internal data class RoundResponseMetadata(
 
 /** One mutable matrix, erased after the original Main channel acknowledgement. */
 internal class RoundResponseFrame(
-    val index: Int, val count: Int, val size: Int, val modules: ByteArray, val lifetime: AndroidQrLifetime,
+    val index: Int, val count: Int, val size: Int, val modules: ByteArray,
 ) : AutoCloseable {
     override fun close() { modules.fill(0) }
 }
 
 internal fun parseRoundResponseFrame(
     packet: ByteArray, requested: Int, metadata: RoundResponseMetadata,
-    retained: AndroidQrLifetime, now: Long,
 ): RoundResponseFrame {
     fun invalid(): Nothing = throw VaultFailure(VaultFailureCode.NATIVE)
-    if (packet.size < 24) invalid()
+    if (packet.size < 16) invalid()
     val value = ByteBuffer.wrap(packet)
     val status = value.int
     val index = value.int; val count = value.int; val side = value.int
-    val kind = value.int; val remaining = value.int
     if (status != 0) {
-        if (packet.size != 24 || listOf(index, count, side, kind, remaining).any { it != 0 }) invalid()
+        if (packet.size != 16 || listOf(index, count, side).any { it != 0 }) invalid()
         throw VaultFailure(when (status) {
             4 -> VaultFailureCode.BUSY; 5 -> VaultFailureCode.EXPIRED
             13 -> VaultFailureCode.RESOURCE_LIMIT; 20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
@@ -107,15 +105,9 @@ internal fun parseRoundResponseFrame(
     val maximumSide = if (metadata.isPrimarySlot(requested)) metadata.maxSide else ResponseLimits.maximumSide
     if (!signingRoundResponseFrameCountAllowed(metadata.frameCount) ||
         index != requested || count != expectedCount ||
-        side !in 21..minOf(ResponseLimits.maximumSide, maximumSide) || side % 4 != 1 || packet.size != 24 + side * side) invalid()
-    val observed = AndroidQrLifetime.capture(kind, remaining, now) ?: invalid()
-    when (retained) {
-        AndroidQrLifetime.Untimed -> if (observed !is AndroidQrLifetime.Untimed) invalid()
-        is AndroidQrLifetime.Timed -> if (observed !is AndroidQrLifetime.Timed || retained.failure(now) != null) invalid()
-    }
-    for (offset in 24 until packet.size) if (packet[offset] != 0x30.toByte() && packet[offset] != 0x31.toByte()) invalid()
-    val tightened = retained.tightened(kind, remaining, now) ?: invalid()
-    return RoundResponseFrame(index, count, side, packet.copyOfRange(24, packet.size), tightened)
+        side !in 21..minOf(ResponseLimits.maximumSide, maximumSide) || side % 4 != 1 || packet.size != 16 + side * side) invalid()
+    for (offset in 16 until packet.size) if (packet[offset] != 0x30.toByte() && packet[offset] != 0x31.toByte()) invalid()
+    return RoundResponseFrame(index, count, side, packet.copyOfRange(16, packet.size))
 }
 
 /** The adapter retains its original frame worker until this codec reply returns. */

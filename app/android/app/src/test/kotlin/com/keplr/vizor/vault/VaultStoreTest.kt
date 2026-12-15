@@ -15,8 +15,7 @@ import org.junit.rules.TemporaryFolder
 private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
     prepareRoundSigning(lease, ByteArray(32) { 0x55 }, {})
 
-internal fun syntheticRoundResponse(): ByteArray = ByteArray(64) { 9 } +
-    ByteBuffer.allocate(8).putInt(AndroidQrLifetime.TIMED_TAG).putInt(60_000).array()
+internal fun syntheticRoundResponse(): ByteArray = ByteArray(64) { 9 }
 
 /** Rust's display shape for a Quantum-Safe address; the address is a placeholder, not derived. */
 internal fun syntheticPqAddressDisplay(): ByteArray = (
@@ -26,7 +25,7 @@ internal fun syntheticPqAddressDisplay(): ByteArray = (
 
 /** Rust's account display for a QR that carries Quantum storage keys; the frame is a placeholder. */
 internal fun syntheticPqAccountQrDisplay(): ByteArray = (
-    "{\"ok\":true,\"kind\":\"account\",\"protocolVersion\":2,\"network\":\"testnet\",\"accountIndex\":0," +
+    "{\"ok\":true,\"kind\":\"account\",\"protocolVersion\":1,\"network\":\"testnet\",\"accountIndex\":0," +
         "\"frames\":[{\"size\":21,\"modules\":\"${"01".repeat(220)}1\"}],\"coarserFrames\":[[],[]]," +
         "\"quantumStorage\":true}"
     ).encodeToByteArray()
@@ -292,8 +291,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var independentBatchScans = 0
     var activeScan: ByteArray? = null
     var scanPacketOverride: ByteArray? = null
-    var scanLifetimeKind = AndroidQrLifetime.TIMED_TAG
-    var scanRemainingMs = 120_000
     var scanThrows = false
     var afterScan: (() -> Unit)? = null
     var cancelStatus = 0
@@ -382,24 +379,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     }
     override fun roundRollback(lease: ByteArray): ByteArray {
         roundRollbacks.add(lease.copyOf())
-        return ByteBuffer.allocate(12)
-            .putInt(0)
-            .putInt(AndroidQrLifetime.TIMED_TAG)
-            .putInt(120_000)
-            .array()
-    }
-    var pqAddressCalls = 0
-    var pqAddressRecordsMatched = true
-    var pqAddressPacketOverride: ByteArray? = null
-    val pqAddressPackets = mutableListOf<ByteArray>()
-    val pqAddressBuffers = mutableListOf<ByteBuffer>()
-    override fun pqReceiveAddress(payload: ByteBuffer): ByteArray {
-        pqAddressCalls++
-        val bytes = ByteArray(payload.remaining()).also(payload.duplicate()::get)
-        pqAddressRecordsMatched = pqAddressRecordsMatched && payload.isDirect && bytes.contentEquals(expected)
-        bytes.fill(0)
-        pqAddressBuffers.add(payload)
-        return (pqAddressPacketOverride?.copyOf() ?: packet(syntheticPqAddressDisplay())).also(pqAddressPackets::add)
+        return ByteBuffer.allocate(4).putInt(0).array()
     }
     var pqAccountQrCalls = 0
     var pqAccountQrRecordsMatched = true

@@ -27,7 +27,7 @@ def run(command, *, timeout=60, cwd=ROOT):
 
 def source_identity():
     paths = run(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
-                 "app/android", "app/lib", "app/assets", "crates", "third_party", "fixtures/native-vault",
+                 "app/android", "app/lib", "app/assets", "crates", "fixtures/native-vault",
                  "app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml", "app/pubspec.lock",
                  "scripts/verify-android-recovery.py", "scripts/build-mobile-native.sh",
                  "scripts/inspect-android-artifact.py", "scripts/decode-qr-raster.swift", "scripts/receive-address-qr.swift"])
@@ -54,6 +54,23 @@ def decode_capture_packets(raw, index, prefix="accountQr"):
     if not image.startswith(b"\x89PNG\r\n\x1a\n") or len(image) > 8 * 1024 * 1024:
         raise RuntimeError("Account capture is not bounded PNG")
     return image
+
+
+def write_account_qr_captures(raw, qr_output):
+    account_cbor = qr_output / "account-export.cbor"
+    account_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
+    if not isinstance(account_frames, list) or len(account_frames) != 2 or \
+            not 1 <= account_cbor.stat().st_size <= 2048:
+        raise RuntimeError("Protected account-context fixture exceeds its source bounds")
+    for index, frame in enumerate(account_frames, 1):
+        if not isinstance(frame, str) or len(frame) > 2048 or \
+                not frame.startswith(f"UR:VV-ACCOUNT/{index}-2/"):
+            raise RuntimeError("Account fixture does not match the native primary frames")
+    captures = set(re.findall(r"^INSTRUMENTATION_STATUS: accountQr([0-9]+)Part=", raw, re.MULTILINE))
+    if captures != {"1", "2"}:
+        raise RuntimeError("Missing or unexpected native account QR captures")
+    for index in range(1, len(account_frames) + 1):
+        (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
 
 
 def verify_compiled_account_asset(apk, expected):
@@ -477,21 +494,15 @@ def main():
             decoded_addresses = archive.read(address_input)
             verify_address_qr_input(json.loads(decoded_addresses))
             (output / "receive-qr-decoded.json").write_bytes(decoded_addresses)
-        qr_output = output / "pairing-context-qr"
-        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-pairing-context-qr-fixture", qr_output], timeout=180)
-        pairing_cbor = qr_output / "pairing-context.cbor"
-        pairing_frames = json.loads((qr_output / "frames.json").read_text())["frames"]
-        if not isinstance(pairing_frames, list) or len(pairing_frames) != 2 or \
-                not 1 <= pairing_cbor.stat().st_size <= 2048:
-            raise RuntimeError("Strict pairing-context fixture exceeds its source bounds")
-        frame_count = len(pairing_frames)
-        for index in range(1, frame_count + 1):
-            (qr_output / f"frame-{index - 1:03}.png").write_bytes(decode_capture_packets(raw, index))
+        qr_output = output / "account-context-qr"
+        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", qr_output], timeout=180)
+        account_cbor = qr_output / "account-export.cbor"
+        write_account_qr_captures(raw, qr_output)
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-pairing-context-frames",
-             qr_output / "decoded-frames.json", pairing_cbor], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
+             qr_output / "decoded-frames.json", account_cbor], timeout=180)
         report["verified"].remove("modal touch isolation")
-        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the strict protected pairing-context CBOR", "fresh native credential verification for each ACCOUNT reveal with no C5 secret read; hide releases its exact display before a second reveal",
+        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the canonical protected account export", "fresh native credential verification for each ACCOUNT reveal with no C5 secret read; hide releases its exact display before a second reveal",
                                "no request review, signing operation or signing response in the basic app lane"]
         report["verified"] += ["plain-address inputs generated as QR pixels and independently decoded by macOS Vision",
                                "native address scan purpose and stop acknowledgement before keyless viewing-context verification",

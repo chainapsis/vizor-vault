@@ -9,9 +9,7 @@ use vault_core::{
     governance::RealNoteOpening, governance::context_key, signing_account::SigningAccountContext,
     signing_round_verification as rounds, signing_round_verification::SigningPurpose,
 };
-use vault_protocol::logical_manifest::{
-    LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-};
+use vault_protocol::logical_manifest::LogicalOperationId;
 use vault_protocol::signing_round::SigningRoundRequestChild;
 #[path = "../../../test-support/governance/governance_fixture.rs"]
 mod fixtures;
@@ -43,7 +41,7 @@ mod recoverable {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
+    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap()
 }
 fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
     let account = fixtures::account(f);
@@ -63,25 +61,13 @@ fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
             )
         })
         .collect();
-    let manifest = LogicalSigningManifest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new([0x54; 32]),
         account.account_export().network,
         account.account_export().account_commitment,
-        children
-            .iter()
-            .map(|child| {
-                LogicalManifestChild::new(
-                    child.global_ordinal(),
-                    child.request().request_id,
-                    child.request().request_digest,
-                )
-            })
-            .collect(),
-        vec![LogicalManifestRound::new(0, 0, children.len() as u32)],
-        vec![],
+        children,
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, children).unwrap()
+    .unwrap()
 }
 fn public_vault(f: &fixtures::Fixture) -> VaultMaterial {
     let network = fixtures::account(f).account_export().network;
@@ -101,13 +87,30 @@ fn identity(f: &fixtures::Fixture) -> VaultProcessViewingIdentity {
 }
 
 #[test]
+fn member_review_payload_keeps_its_initial_allocation_for_multiple_members() {
+    let f = &recoverable::FIXTURES[3];
+    let identity = identity(f);
+    let request = request(f);
+    let prepared = identity
+        .prepare_signing_request(
+            SpendPolicy::provisional(request.network()),
+            request,
+            limits(),
+        )
+        .unwrap();
+    assert_eq!(prepared.member_reviews().len(), 2);
+    let payload = prepared.encode_member_review_payload().unwrap();
+    assert_eq!(&payload[..9], b"SRVW\x02\x00\x00\x00\x02");
+}
+
+#[test]
 fn voting_round_prepares_original_raw_sdk_pczt_mapping() {
     for f in &fixtures::FIXTURES {
         let identity = identity(f);
         let request = request(f);
         let policy = SpendPolicy::provisional(request.network());
         let prepared = identity
-            .prepare_signing_round_zero(policy, request.clone(), limits())
+            .prepare_signing_request(policy, request.clone(), limits())
             .unwrap();
         assert_eq!(
             prepared.review().purpose(),
@@ -116,7 +119,7 @@ fn voting_round_prepares_original_raw_sdk_pczt_mapping() {
         let payload = prepared.encode_member_review_payload().unwrap();
         assert!(payload.starts_with(b"SRVW\x02"));
         assert_eq!(payload[13], 1);
-        let pure = rounds::prepare_round_zero(
+        let pure = rounds::prepare_request(
             identity.signing_account(),
             policy,
             request.clone(),
@@ -124,11 +127,11 @@ fn voting_round_prepares_original_raw_sdk_pczt_mapping() {
         )
         .unwrap();
         assert_eq!(prepared.review(), pure.review());
+        assert_eq!(prepared.member_reviews().len(), request.children().len());
         assert_eq!(
-            prepared.projected_prefix_digest(),
-            pure.projected_prefix_digest()
+            prepared.response_projection(400),
+            pure.response_projection(400)
         );
-        assert_eq!(prepared.round_count(), 1);
         assert_eq!(
             f.signatures
                 .iter()
@@ -146,10 +149,10 @@ fn voting_round_rejects_an_unobserved_review_binding() {
     let request = request(f);
     let policy = SpendPolicy::provisional(request.network());
     let prepared = identity
-        .prepare_signing_round_zero(policy, request.clone(), limits())
+        .prepare_signing_request(policy, request.clone(), limits())
         .unwrap();
     let wrong = identity
-        .prepare_signing_round_zero(
+        .prepare_signing_request(
             policy,
             crate::test_support::different_round_request(&request),
             limits(),
@@ -174,7 +177,7 @@ fn voting_round_revalidates_every_member_before_the_first_signature() {
         let material = public_vault(f);
         let identity = material.process_viewing_identity().unwrap();
         let mut prepared = identity
-            .prepare_signing_round_zero(policy, request.clone(), limits())
+            .prepare_signing_request(policy, request.clone(), limits())
             .unwrap();
         prepared.revalidation_failure = Some(changed);
         let binding = prepared.review().binding();
@@ -193,26 +196,9 @@ fn voting_round_revalidates_every_member_before_the_first_signature() {
 }
 
 #[test]
-fn voting_round_prefix_byte_limit_accepts_exact_and_rejects_one_less() {
+fn voting_request_review_byte_limit_accepts_exact_and_rejects_one_less() {
     let f = &fixtures::FIXTURES[3];
     let identity = identity(f);
     let request = request(f);
-    let policy = SpendPolicy::provisional(request.network());
-    let prepared = identity
-        .prepare_signing_round_zero(policy, request.clone(), limits())
-        .unwrap();
-    let (_, _, candidate, _, _, _) = prepared.state.into_parts();
-    let bytes = candidate.canonical_cbor().len();
-    for (bound, pass) in [(bytes, true), (bytes - 1, false)] {
-        let limits = SigningRoundLimits::new(64, 4096, 64, bound, 256 * 1024, 64).unwrap();
-        let result = identity.prepare_signing_round_zero(policy, request.clone(), limits);
-        if pass {
-            assert!(result.is_ok());
-        } else {
-            assert!(matches!(
-                result,
-                Err(SigningRoundPrepareError::ResourceLimit)
-            ));
-        }
-    }
+    super::tests::assert_review_byte_boundary(&identity, &request, 256 * 1024);
 }

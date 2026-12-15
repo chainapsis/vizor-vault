@@ -138,15 +138,6 @@ final class UnifiedScanScreen extends StatelessWidget {
         : estimate == null
         ? 'Point your camera at the request'
         : 'Receiving request… ${(estimate * 100).floor()}% estimated';
-    final roundIndex = selected.visibleRoundIndex;
-    final roundCount = selected.visibleRoundCount;
-    final contextLabel =
-        roundIndex != null &&
-            roundCount != null &&
-            roundCount > 1 &&
-            roundIndex < roundCount
-        ? 'Request ${roundIndex + 1} of $roundCount'
-        : null;
     return SharedScanPresentation(
       connectionOnline: connectionOnline,
       requestViewfinder: true,
@@ -159,7 +150,6 @@ final class UnifiedScanScreen extends StatelessWidget {
             )
           : const _IdleCamera(),
       message: message,
-      contextLabel: contextLabel,
       progress: estimate,
       fragmentCounts: estimate == null
           ? null

@@ -44,7 +44,15 @@ fn refusal(payment: &Payment) -> PqError {
 
 /// Approves what review shows, and signs it.
 fn signed(request: &PqTransparentRequest) -> Result<Vec<[u8; 64]>, PqError> {
-    let response = sign(wallet().seed(), account(), request, accept(request).hash())?;
+    signed_for(wallet().seed(), account(), request)
+}
+
+fn signed_for(
+    seed: &[u8],
+    account: PqAccount,
+    request: &PqTransparentRequest,
+) -> Result<Vec<[u8; 64]>, PqError> {
+    let response = sign(seed, account, request, review(account, request)?.hash())?;
     // Everything crosses as encoded bytes.
     let response = PqTransparentResponse::decode(&response.encode().unwrap()).unwrap();
     response.verify_binding(request).unwrap();
@@ -71,10 +79,38 @@ fn returning(scope: u32, child: u32) -> Output {
 }
 
 #[test]
+fn mainnet_move_in_signatures_apply_only_with_mainnet_paths() {
+    let (wallet, account) = selected(NetworkId::Mainnet);
+    for count in [1, 2, 20] {
+        let mut payment = wallet.move_in(count).unwrap();
+        payment.outputs.push(Output {
+            to: wallet.own_address(0, 0).unwrap(),
+            value: Some(SEND_VALUE),
+            origin: None,
+        });
+        let unsigned = wallet.build(&payment).unwrap();
+        let request = envelope(&account, &unsigned);
+        let shown = review(account, &request).unwrap();
+        assert!(shown.outputs()[0].address().starts_with("t1"));
+        assert!(shown.outputs()[1].address().starts_with("tu1"));
+        let signatures = signed_for(wallet.seed(), account, &request).unwrap();
+        let (expected, transaction) = wallet.sign_coins_itself(&unsigned).unwrap();
+        assert!(signatures == expected);
+        assert!(unsigned.complete_coins(&signatures).unwrap() == transaction);
+        payment.coins.last_mut().unwrap().derivations[0].path[1] = HARDENED | 1;
+        let changed = wallet.build(&payment).unwrap();
+        assert_eq!(
+            refusal_for(account, &envelope(&account, &changed)),
+            PqError::KeyOrigin
+        );
+    }
+}
+
+#[test]
 fn every_signature_is_the_one_upstream_makes() {
     let wallet = wallet();
     // The widest request body for each number of inputs.
-    for (count, widest) in [(1u32, 430), (5, 1_064), (20, 3_435)] {
+    for (count, widest) in [(1u32, 431), (5, 1_065), (20, 3_436)] {
         for change in [false, true] {
             let mut payment = wallet.move_in(0).unwrap();
             payment.coins = (0..count)
@@ -96,12 +132,9 @@ fn every_signature_is_the_one_upstream_makes() {
             assert_eq!(review.spend(), PqSpend::MoveIn { inputs });
             assert_eq!(review.input_value(), u64::from(count) * COIN_VALUE);
             assert_eq!(review.fee(), unsigned.fee);
-            // The reference counts one action an ordinary input. ZIP 374 makes an input
-            // 152 bytes, so from two inputs a wallet paying 5,000 for each 150-byte unit
-            // pays one action more, and the review shows that as above the reference.
-            // Only where the outputs already count as much (two inputs with change) is
-            // it not.
-            assert_eq!(review.fee_above_standard(), count > 1);
+            // The producer and review apply the same NU8 rule to the P2PKH
+            // estimate including its v7 sighash record and the actual outputs.
+            assert!(!review.fee_above_standard());
 
             let signatures = signed(&request).unwrap();
             let (upstream, transaction) = wallet.sign_coins_itself(&unsigned).unwrap();
@@ -112,7 +145,7 @@ fn every_signature_is_the_one_upstream_makes() {
 }
 
 #[test]
-fn a_move_in_is_reviewed_as_staying_in_the_account() {
+fn a_move_in_reviews_its_external_pq_output_as_an_own_address_payment() {
     let wallet = wallet();
     let mut payment = wallet.move_in(2).unwrap();
     payment.outputs.push(returning(0, 1));
@@ -127,11 +160,11 @@ fn a_move_in_is_reviewed_as_staying_in_the_account() {
     assert_eq!(change.kind(), PqOutputKind::TransparentChange);
     assert!(change.address().starts_with("tm"));
     assert_eq!(change.value(), SEND_VALUE);
-    assert!(!change.is_claimed_change() && change.stays_in_account());
+    assert!(!change.is_claimed_own_key() && change.stays_in_account());
     assert_eq!(moved.kind(), PqOutputKind::PqTransparent);
     assert!(moved.address().starts_with("tutest1"));
     assert_eq!(moved.value(), 2 * COIN_VALUE - SEND_VALUE - unsigned.fee);
-    assert!(moved.is_claimed_change() && moved.stays_in_account());
+    assert!(moved.is_claimed_own_key() && !moved.stays_in_account());
 
     // One more zatoshi of fee, out of the change.
     let of = |value| [varint(value), P2PKH.to_vec()].concat();
@@ -294,7 +327,7 @@ fn a_false_claim_is_shown_and_never_signed() {
             ..wallet.origin(0).unwrap()
         });
         let request = export(&payment);
-        assert!(accept(&request).outputs()[0].is_claimed_change());
+        assert!(accept(&request).outputs()[0].is_claimed_own_key());
         assert_eq!(signed(&request).unwrap_err(), PqError::NotOwned);
     }
     // Our origin for a key the output does not pay is refused at review.
@@ -491,9 +524,12 @@ fn other_networks_accounts_and_expiries_are_refused() {
             PqError::WrongNetwork
         );
     }
-    let mut of_mainnet = payment;
-    of_mainnet.mainnet = true;
-    assert_eq!(refusal(&of_mainnet), PqError::WrongNetwork);
+    let (producer, _) = selected(NetworkId::Mainnet);
+    let foreign = producer.build(&producer.move_in(1).unwrap()).unwrap();
+    assert_eq!(
+        refusal_for(testnet, &request(&foreign.pczt)),
+        PqError::WrongNetwork
+    );
     let expiry = varint(EXPIRY_HEIGHT);
 
     let other = PqAccount {

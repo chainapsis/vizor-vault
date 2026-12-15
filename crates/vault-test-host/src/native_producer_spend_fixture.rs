@@ -143,7 +143,6 @@ mod tests {
             let wrong_review = vault_protocol::signing_round::SigningRoundResponse::new(
                 &request,
                 ReviewHash::new([0; 32]),
-                response.accepted_prefix_digest(),
                 response.children().to_vec(),
             )
             .unwrap();
@@ -153,7 +152,6 @@ mod tests {
             let wrong_signature = vault_protocol::signing_round::SigningRoundResponse::new(
                 &request,
                 response.aggregate_review_hash(),
-                response.accepted_prefix_digest(),
                 vec![vault_protocol::signing_round::SigningRoundResponseItem::new(signatures)],
             )
             .unwrap();

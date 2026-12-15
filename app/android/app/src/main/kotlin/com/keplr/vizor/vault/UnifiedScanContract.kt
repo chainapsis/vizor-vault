@@ -87,35 +87,34 @@ internal fun unifiedFailure(status: Int): VaultFailureCode = when (status) {
     20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
     21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-    32 -> VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED
     22 -> VaultFailureCode.UNSUPPORTED_REQUEST
     23 -> VaultFailureCode.UNSUPPORTED_VERSION
     26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
     else -> VaultFailureCode.NATIVE
 }
 
-internal fun consumeUnifiedLease(packet: ByteArray?, now: Long): AndroidQrLifetimeLease {
+internal fun consumeUnifiedLease(packet: ByteArray?): NativeLease {
     if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
-    if (packet.size != 44 || ByteBuffer.wrap(packet).int !in (0..23).filter { it != 12 } + (26..32)) {
+    if (packet.size != 36 || ByteBuffer.wrap(packet).int !in (0..23).filter { it != 12 } + (26..31)) {
         packet.fill(0)
         throw VaultFailure(VaultFailureCode.STORAGE)
     }
-    return consumeQrLifetimeLeasePacket(packet, now)
+    return consumeNativeLeasePacket(packet)
 }
 
 internal class UnifiedRoundAdoption private constructor(
-    val scan: ByteArray, val unique: Int, val expected: Int, val lifetime: AndroidQrLifetime, val ready: Boolean,
+    val scan: ByteArray, val unique: Int, val expected: Int, val ready: Boolean,
 ) : AutoCloseable {
     override fun close() { scan.fill(0) }
     companion object {
-        fun consume(packet: ByteArray?, original: AndroidQrLifetime, now: Long): UnifiedRoundAdoption {
+        fun consume(packet: ByteArray?): UnifiedRoundAdoption {
             if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
             var scan: ByteArray? = null
             try {
-                if (packet.size != 56) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (packet.size != 48) throw VaultFailure(VaultFailureCode.STORAGE)
                 val value = ByteBuffer.wrap(packet)
                 val status = value.int
-                if (status !in (0..23).filter { it != 12 } + (26..32)) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (status !in (0..23).filter { it != 12 } + (26..31)) throw VaultFailure(VaultFailureCode.STORAGE)
                 if (status == 4 && (4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.BUSY)
                 if (status !in setOf(0, 4)) {
                     if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.STORAGE)
@@ -124,12 +123,11 @@ internal class UnifiedRoundAdoption private constructor(
                 val token = ByteArray(32).also(value::get)
                 scan = token
                 val unique = value.int; val expected = value.int
-                val lifetime = original.tightened(value.int, value.int, now)
                 val state = value.int
-                if (token.all { it == 0.toByte() } || unique !in 0..512 || expected !in 0..180 ||
-                    state !in 1..3 || (status == 0) != (state == 3) || lifetime == null) throw VaultFailure(VaultFailureCode.STORAGE)
-                lifetime.failure(now)?.let { throw VaultFailure(it) }
-                return UnifiedRoundAdoption(token, unique, expected, lifetime, state == 3).also { scan = null }
+                if (token.all { it == 0.toByte() } || unique !in 0..ResponseLimits.requestUniqueFragments ||
+                    expected !in 0..ResponseLimits.requestSourceParts ||
+                    state !in 1..3 || (status == 0) != (state == 3)) throw VaultFailure(VaultFailureCode.STORAGE)
+                return UnifiedRoundAdoption(token, unique, expected, state == 3).also { scan = null }
             } finally { scan?.fill(0); packet.fill(0) }
         }
     }
@@ -139,13 +137,12 @@ internal class UnifiedSpendAdoption private constructor(
     val scan: ByteArray,
     val unique: Int,
     val expected: Int,
-    val lifetime: AndroidQrLifetime,
     val complete: Boolean,
 ) : AutoCloseable {
     override fun close() { scan.fill(0) }
 
     companion object {
-        fun consume(packet: ByteArray?, original: AndroidQrLifetime): UnifiedSpendAdoption {
+        fun consume(packet: ByteArray?): UnifiedSpendAdoption {
             if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
             var scan: ByteArray? = null
             try {
@@ -171,7 +168,7 @@ internal class UnifiedSpendAdoption private constructor(
                     !complete && (unique !in 1..256 || expected !in 1..128)) {
                     throw VaultFailure(VaultFailureCode.STORAGE)
                 }
-                return UnifiedSpendAdoption(token, unique, expected, original, complete).also { scan = null }
+                return UnifiedSpendAdoption(token, unique, expected, complete).also { scan = null }
             } finally {
                 scan?.fill(0)
                 packet.fill(0)
@@ -192,9 +189,10 @@ internal class UnifiedCaptureStop internal constructor(val handle: String, val a
 }
 
 internal class UnifiedStoppedTransfer internal constructor(private val capture: CameraAdmission) {
-    private var claimed = false
+    var selectedHandle: String? = null
+        private set
     fun claim(selected: String) {
-        if (claimed || unifiedIdentity(selected) == null || selected == capture.handle) throw VaultFailure(VaultFailureCode.STORAGE)
-        claimed = true
+        if (selectedHandle != null || unifiedIdentity(selected) == null || selected == capture.handle) throw VaultFailure(VaultFailureCode.STORAGE)
+        selectedHandle = selected
     }
 }

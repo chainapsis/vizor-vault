@@ -7,6 +7,7 @@ import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
@@ -34,7 +35,6 @@ Set<String> _resultTitles({required bool ios}) => {
   ScreenCopy.expiryTooEarly,
   ScreenCopy.expiryOutOfRange,
   ScreenCopy.signedResponseUnavailable,
-  ScreenCopy.signedResponseExpired,
   ScreenCopy.reviewExpired,
   ScreenCopy.requestNotApproved,
   ScreenCopy.signingNotApproved,
@@ -223,6 +223,103 @@ void main() {
           lessThanOrEqualTo(272),
           reason: '$widestTitle: $widestWord',
         );
+      },
+    );
+  }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+      'update refusal body remains readable above the dock at 320pt/200% on $platform',
+      (tester) async {
+        tester.view
+          ..physicalSize = const Size(320, 740)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final presentation = requestRefusalPresentation(
+          const ControllerMessage(
+            ControllerMessageCode.unsupportedRequestVersion,
+          ),
+          ios: platform == TargetPlatform.iOS,
+        )!;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light, platform: platform),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: RequestRefusalPage(
+              presentation: presentation,
+              detail: presentation.detail,
+              close: () {},
+              exitIdentifier: VaultSemanticIds.actionCloseRequest,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final layout = tester.widget<StepScaffold>(find.byType(StepScaffold));
+        final viewport = tester.getRect(find.byWidget(layout.body!));
+        final dock = find.byType(Dock);
+        final dockBefore = tester.getRect(dock);
+        expect(viewport.bottom, lessThanOrEqualTo(dockBefore.top));
+        expect(viewport.overlaps(dockBefore), isFalse);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(presentation.detail!),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(paragraph.textScaler.scale(20), 40);
+        final text = paragraph.text.toPlainText();
+        expect(
+          text.replaceAll('\u00a0', ' ').replaceAll('\n', ' '),
+          presentation.detail,
+        );
+        final lines = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: text.length),
+        );
+        expect(lines, isNotEmpty);
+        for (final line in lines) {
+          expect(line.bottom, lessThanOrEqualTo(paragraph.size.height + .1));
+        }
+        Rect onScreen(TextBox line) => MatrixUtils.transformRect(
+          paragraph.getTransformTo(null),
+          line.toRect(),
+        );
+        for (final line in lines) {
+          var rect = onScreen(line);
+          if (rect.top < viewport.top || rect.bottom > viewport.bottom) {
+            final scroll = find.descendant(
+              of: find.byWidget(layout.body!),
+              matching: find.byType(Scrollable),
+            );
+            expect(
+              scroll,
+              findsOneWidget,
+              reason: 'Clipped body line $rect must be reachable in $viewport',
+            );
+            final position = tester.state<ScrollableState>(scroll).position;
+            expect(position.maxScrollExtent, greaterThan(0));
+            position.jumpTo(
+              (position.pixels + rect.top - viewport.top).clamp(
+                position.minScrollExtent,
+                position.maxScrollExtent,
+              ),
+            );
+            await tester.pump();
+            rect = onScreen(line);
+          }
+          expect(rect.top, greaterThanOrEqualTo(viewport.top - .1));
+          expect(rect.bottom, lessThanOrEqualTo(viewport.bottom + .1));
+          expect(rect.left, greaterThanOrEqualTo(viewport.left - .1));
+          expect(rect.right, lessThanOrEqualTo(viewport.right + .1));
+        }
+        expect(tester.getRect(dock), dockBefore);
+        expect(find.text(ScreenCopy.howToUpdate).hitTestable(), findsOneWidget);
+        expect(find.text(ScreenCopy.backToHome).hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   }

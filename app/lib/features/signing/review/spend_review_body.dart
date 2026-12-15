@@ -90,7 +90,7 @@ class SigningRoundReviewBody extends StatelessWidget {
           .toList();
       members.add(
         ReviewSheetSection(
-          key: ValueKey('round-member-${member.globalOrdinal}'),
+          key: ValueKey('round-member-${member.ordinal}'),
           title: ScreenCopy.transactionOf(index + 1, review.members.length),
           children: [
             for (final (recipientIndex, output) in recipients.indexed)
@@ -376,7 +376,6 @@ String _networkLabel(SpendNetwork network) => switch (network) {
 
 bool isSingleSendRoundDetailsReview(NativeSigningRoundReview review) =>
     review.isPayment &&
-    review.roundCount == 1 &&
     review.members.length == 1 &&
     review.intermediates.isEmpty &&
     review.members.single.review.review.scope is SingleSpendScope &&

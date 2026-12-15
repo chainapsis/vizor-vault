@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use vault_protocol::{AccountCommitment, RequestDigest, RequestId, ReviewHash, SigningRequest};
 use zcash_protocol::{
-    consensus::{BlockHeight, BranchId},
+    consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters as _},
     constants::{V6_TX_VERSION, V6_VERSION_GROUP_ID},
 };
 use zeroize::Zeroizing;
@@ -30,7 +30,9 @@ use crate::{
     transaction_effect_hash,
 };
 
-const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/voting-delegation-review/v1\0";
+// TX1 effects v1 fixes this signature domain because vote-chain verifiers
+// reconstruct the V6 sighash from effects without a snapshot branch ID.
+const TX1_EFFECTS_V1_BRANCH: BranchId = BranchId::Nu6_3;
 static SIGNATURES: [SignatureLocation; 1] = [SignatureLocation {
     pool: ReviewPool::Ironwood,
     action_index: 0,
@@ -48,7 +50,7 @@ pub enum GovernanceValidationError {
     Structure,
     #[error("unsupported governance action shape")]
     Shape,
-    #[error("governance snapshot branch does not match")]
+    #[error("governance snapshot or TX1 profile does not match")]
     Snapshot,
     #[error("invalid governance witness context")]
     Context,
@@ -247,12 +249,11 @@ pub fn validate_delegation(
     let context_bytes = value.len();
     let global = pczt.global();
     let wire = decode_global(global).map_err(|_| GovernanceValidationError::Structure)?;
-    let branch = BranchId::for_height(
-        &network_params(policy.network),
+    let branch = TX1_EFFECTS_V1_BRANCH;
+    if !network_params(policy.network).is_nu_active(
+        NetworkUpgrade::Nu6_3,
         BlockHeight::from_u32(witness.snapshot_height),
-    );
-    if crate::SupportedConsensusBranch::try_from(u32::from(branch)).ok()
-        != Some(policy.consensus_branch)
+    ) || BranchId::from(policy.consensus_branch) != branch
         || *global.consensus_branch_id() != u32::from(branch)
     {
         return Err(GovernanceValidationError::Snapshot);
@@ -428,7 +429,7 @@ pub fn validate_delegation(
     };
     let encoded = encode_review(&review, policy.max_review_cbor_bytes)?;
     let mut hash = Sha256::new();
-    hash.update(REVIEW_DOMAIN);
+    hash.update(vault_protocol::hash_domains::VOTING_REVIEW);
     hash.update(encoded.as_slice());
     let review_hash = ReviewHash::new(hash.finalize().into());
     let (synthetic_commitment, synthetic_nullifier) =

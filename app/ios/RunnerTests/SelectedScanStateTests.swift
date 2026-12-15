@@ -10,20 +10,15 @@ final class SelectedScanStateTests: XCTestCase {
     if let revision { map["revision"] = revision }
     return IOSSelectedScanCommand.parse(method: method, arguments: map)!
   }
-  private func mailbox(now: @escaping () -> TimeInterval = { 100 },
-                       changed: @escaping ([String: Any]) -> Void = { _ in }) -> IOSSelectedScanMailbox {
-    IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, lifetime: .timed(deadline: 200), signingRound: true,
-      progress: .init(unique: 1, expected: 3), now: now, changed: changed)!
+  private func mailbox(changed: @escaping ([String: Any]) -> Void = { _ in }) -> IOSSelectedScanMailbox {
+    IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, signingRound: true, progress: .init(unique: 1, expected: 3), changed: changed)!
   }
 
   func testNativeCapturedFamilyBoundsMailboxBeforePublication() {
     for signingRound in [false, true] {
       let expected: UInt32 = signingRound ? 180 : 128
       let maximumUnique: UInt32 = signingRound ? 512 : 256
-      let state = IOSSelectedScanMailbox(
-        id: id, handle: handle, generation: 7, lifetime: .untimed,
-        signingRound: signingRound, progress: .init(unique: 1, expected: expected),
-        changed: { _ in })!
+      let state = IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, signingRound: signingRound, progress: .init(unique: 1, expected: expected), changed: { _ in })!
       XCTAssertTrue(state.publishProgress(.init(unique: maximumUnique, expected: expected)))
       XCTAssertFalse(state.publishProgress(.init(unique: maximumUnique + 1, expected: expected)))
       var captureProofsConsumed = 0
@@ -31,10 +26,7 @@ final class SelectedScanStateTests: XCTestCase {
         .init(unique: maximumUnique, expected: expected + 1),
         captureClosed: { captureProofsConsumed += 1; return true }))
       XCTAssertEqual(captureProofsConsumed, 0)
-      XCTAssertNil(IOSSelectedScanMailbox(
-        id: id, handle: handle, generation: 7, lifetime: .untimed,
-        signingRound: signingRound, progress: .init(unique: 1, expected: expected + 1),
-        changed: { _ in }))
+      XCTAssertNil(IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, signingRound: signingRound, progress: .init(unique: 1, expected: expected + 1), changed: { _ in }))
     }
   }
 
@@ -59,7 +51,7 @@ final class SelectedScanStateTests: XCTestCase {
     let state = mailbox() // Deliberately no hint listener.
     XCTAssertTrue(state.publishProgress(.init(unique: 2, expected: 3)))
     let first = state.read(command("readSelectedScanState"))!
-    XCTAssertEqual(Set(first.keys), ["version", "id", "handle", "status", "revision", "phase", "consumed", "progress", "lifetime"])
+    XCTAssertEqual(Set(first.keys), ["version", "id", "handle", "status", "revision", "phase", "consumed", "progress"])
     XCTAssertEqual(first["revision"] as? Int64, 2)
     XCTAssertEqual(state.consume(command("consumeSelectedScanState", revision: 1))?["status"] as? String, "changed")
     _ = state.consume(command("consumeSelectedScanState", revision: 2)) // Lost reply.
@@ -100,7 +92,7 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertEqual(state.read(command("readSelectedScanState"))?["status"] as? String, "retired")
   }
 
-  func testConsumedReadyRejectsConflictingFailureAsContractFaultBeforeDeadline() {
+  func testConsumedReadyRejectsConflictingFailureAsContractFault() {
     let state = mailbox()
     XCTAssertTrue(state.publishReady(.init(unique: 3, expected: 3), captureClosed: { true }))
     XCTAssertEqual(state.consume(command("consumeSelectedScanState", revision: state.revision))?["status"] as? String,
@@ -110,13 +102,8 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertEqual(state.phase, .scanReady)
   }
 
-  func testSelectedObservationNeverExtendsCapturedLifetime() {
-    var time: TimeInterval = 100
-    let state = mailbox(now: { time })
-    time = 150
-    let snapshot = state.read(command("readSelectedScanState"))!
-    let lifetime = snapshot["lifetime"] as! [String: Any]
-    XCTAssertEqual(lifetime["remainingMs"] as? UInt32, 50_000)
+  func testSelectedObservationPreservesProgressAndExactBinding() {
+    let state = mailbox()
     XCTAssertFalse(state.publishProgress(.init(unique: 3, expected: 2)))
     XCTAssertFalse(state.publishProgress(.init(unique: 0, expected: 3)))
     let wrong = IOSSelectedScanCommand.parse(method: "readSelectedScanState",
@@ -126,9 +113,7 @@ final class SelectedScanStateTests: XCTestCase {
 
   func testProgressCountsUseIndependentPositiveCappedDomains() throws {
     func state(unique: UInt32, expected: UInt32) -> IOSSelectedScanMailbox? {
-      IOSSelectedScanMailbox(
-        id: id, handle: handle, generation: 7, lifetime: .timed(deadline: 200), signingRound: true,
-        progress: .init(unique: unique, expected: expected), now: { 100 }, changed: { _ in })
+      IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, signingRound: true, progress: .init(unique: unique, expected: expected), changed: { _ in })
     }
 
     XCTAssertNil(state(unique: 0, expected: 1))
@@ -146,95 +131,68 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertFalse(beyondSourceCount.publishProgress(.init(unique: 511, expected: 180)))
   }
 
-  func testConsumedReadyReconcilesExpiredBeforeReadOrConsume() {
-    var time: TimeInterval = 100
+  func testConsumedReadyRemainsStableUntilItsOwnerRetires() {
     var hints: [Int64] = []
-    let state = mailbox(now: { time }, changed: { hints.append($0["revision"] as! Int64) })
+    let state = mailbox(changed: { hints.append($0["revision"] as! Int64) })
     XCTAssertTrue(state.publishReady(.init(unique: 3, expected: 3), captureClosed: { true }))
     let readyRevision = state.revision
-    XCTAssertEqual(state.consume(command("consumeSelectedScanState", revision: readyRevision))?["status"] as? String,
-                   "consumed")
-    time = 200
-    XCTAssertEqual(state.consume(command("consumeSelectedScanState", revision: readyRevision))?["status"] as? String,
-                   "changed")
-    let expired = state.read(command("readSelectedScanState"))!
-    XCTAssertEqual(expired["revision"] as? Int64, readyRevision + 1)
-    XCTAssertEqual(expired["phase"] as? String, "error")
-    XCTAssertEqual(expired["code"] as? String, "expired")
-    XCTAssertNil(expired["lifetime"])
-    XCTAssertEqual(hints.last, readyRevision + 1)
+    for _ in 0..<3 {
+      XCTAssertEqual(state.consume(command("consumeSelectedScanState", revision: readyRevision))?["status"] as? String, "consumed")
+      let snapshot = state.read(command("readSelectedScanState"))!
+      XCTAssertEqual(snapshot["revision"] as? Int64, readyRevision)
+      XCTAssertEqual(snapshot["phase"] as? String, "scanReady")
+      XCTAssertNil(snapshot["lifetime"])
+    }
+    XCTAssertEqual(hints, [readyRevision])
+    state.retire()
+    XCTAssertEqual(state.read(command("readSelectedScanState"))?["status"] as? String, "retired")
   }
 
-  func testDeadlineShorteningAdvancesRevisionButElapsedTimeDoesNot() {
-    var time: TimeInterval = 100
-    let state = mailbox(now: { time })
-    let initial = state.revision
-    time = 110
-    XCTAssertTrue(state.publishProgress(.init(unique: 1, expected: 3)))
-    XCTAssertEqual(state.revision, initial)
-    XCTAssertTrue(state.publishProgress(
-      .init(unique: 1, expected: 3), lifetime: .timed(deadline: 150)))
-    XCTAssertEqual(state.revision, initial + 1)
-    let remaining = (state.read(command("readSelectedScanState"))!["lifetime"] as! [String: Any])["remainingMs"] as? UInt32
-    XCTAssertEqual(remaining, 40_000)
-    XCTAssertFalse(state.publishProgress(
-      .init(unique: 1, expected: 3), lifetime: .untimed))
-  }
 
-  func testElapsedScanningDeadlineWinsAtProgressPublicationBoundary() {
-    var time: TimeInterval = 100
-    let state = mailbox(now: { time })
-    time = 200
+
+  func testProgressPublicationAdvancesOnlyForNewProgress() {
+    let state = mailbox()
     XCTAssertTrue(state.publishProgress(.init(unique: 2, expected: 3)))
-    XCTAssertEqual(state.phase, .error)
+    XCTAssertEqual(state.phase, .scanning)
     XCTAssertEqual(state.revision, 2)
-    XCTAssertEqual(state.read(command("readSelectedScanState"))?["code"] as? String, "expired")
+    XCTAssertTrue(state.publishProgress(.init(unique: 2, expected: 3)))
+    XCTAssertEqual(state.revision, 2)
   }
 
-  func testAlreadyElapsedShortenedDeadlinePublishesOnlyExpiryRevision() {
-    var time: TimeInterval = 100
-    var hints: [Int64] = []
-    let state = mailbox(now: { time }, changed: { hints.append($0["revision"] as! Int64) })
-    time = 120
-    XCTAssertTrue(state.publishProgress(
-      .init(unique: 2, expected: 3), lifetime: .timed(deadline: 110)))
-    XCTAssertEqual(state.phase, .error)
-    XCTAssertEqual(state.revision, 2)
-    XCTAssertEqual(hints, [2])
-    XCTAssertEqual(state.consume(command("consumeSelectedScanState", revision: 1))?["status"] as? String,
-                   "changed")
-  }
 
-  func testEarlierFailurePrecedesLaterDeadlineExpiry() {
-    var time: TimeInterval = 100
-    let state = mailbox(now: { time })
+
+  func testFirstFailureRemainsStable() {
+    let state = mailbox()
     XCTAssertTrue(state.publishFailure(code: "scan_native"))
     let failureRevision = state.revision
-    time = 250
     let snapshot = state.read(command("readSelectedScanState"))!
     XCTAssertEqual(snapshot["revision"] as? Int64, failureRevision)
     XCTAssertEqual(snapshot["code"] as? String, "scan_native")
     XCTAssertFalse(state.contractFault)
   }
 
-  func testUntimedMailboxIsUnchangedByTimeAndAcceptsOnlyUntimedTightening() {
-    var time: TimeInterval = 100
-    let state = IOSSelectedScanMailbox(
-      id: id, handle: handle, generation: 7, lifetime: .untimed, signingRound: true,
-      progress: .init(unique: 1, expected: 3), now: { time }, changed: { _ in })!
-    time = 10_000
-    XCTAssertEqual(state.read(command("readSelectedScanState"))?["revision"] as? Int64, 1)
-    XCTAssertTrue(state.publishProgress(.init(unique: 1, expected: 3), lifetime: .untimed))
-    XCTAssertEqual(state.revision, 1)
-    XCTAssertFalse(state.publishProgress(
-      .init(unique: 1, expected: 3), lifetime: .timed(deadline: 20_000)))
+  func testNumericFailureRetainsTheFirstTerminalCauseAndRevision() {
+    let state = mailbox()
+    XCTAssertTrue(state.publishFailure(code: "native", nativeStatus: 21))
+    let revision = state.revision
+    XCTAssertTrue(state.publishFailure(code: "native", nativeStatus: 21))
+    XCTAssertEqual(state.revision, revision)
+    XCTAssertFalse(state.publishFailure(code: "native", nativeStatus: 32))
+    XCTAssertTrue(state.contractFault)
+    let snapshot = state.read(command("readSelectedScanState"))!
+    XCTAssertEqual(Set(snapshot.keys), ["version", "id", "handle", "status", "revision", "phase", "consumed", "nativeStatus"])
+    XCTAssertEqual(snapshot["nativeStatus"] as? UInt32, 21)
+    XCTAssertNil(snapshot["code"])
+    _ = state.consume(command("consumeSelectedScanState", revision: revision))
+    XCTAssertEqual(state.read(command("readSelectedScanState"))?["nativeStatus"] as? UInt32, 21)
+    XCTAssertEqual(state.revision, revision)
   }
 
-  func testRetiredMailboxDoesNotCreateLateExpiryRevision() {
-    var time: TimeInterval = 100
-    let state = mailbox(now: { time })
+
+
+  func testRetiredMailboxRejectsLateProgress() {
+    let state = mailbox()
     state.retire()
-    time = 250
     XCTAssertFalse(state.publishProgress(.init(unique: 2, expected: 3)))
     XCTAssertEqual(state.revision, 1)
     XCTAssertEqual(state.read(command("readSelectedScanState"))?["status"] as? String, "retired")

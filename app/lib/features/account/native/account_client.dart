@@ -11,7 +11,6 @@ import '../../../core/native/native_client.dart';
 import '../../../core/native/native_outcome.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/qr/qr_frame.dart';
-import '../../../core/qr/qr_lifetime.dart';
 import '../../../core/wallet/signer_network_client.dart';
 
 /// Private viewing data, never a spending key. Only mutable owned module copies
@@ -19,15 +18,14 @@ import '../../../core/wallet/signer_network_client.dart';
 class AccountDisplay {
   AccountDisplay._(
     this.frames,
-    this.coarserFrames,
-    this.lifetime, {
+    this.coarserFrames, {
     this.receiveAddress,
     this.quantumSafe = false,
     this.carriesQuantumStorage = false,
   });
   final String? receiveAddress;
 
-  /// The Testnet Bonsai address of post-quantum key 0, not a shielded one.
+  /// The selected network’s Bonsai address of post-quantum key 0, not a shielded one.
   final bool quantumSafe;
 
   /// The account QR also carries the account's Quantum storage keys, as native
@@ -35,7 +33,6 @@ class AccountDisplay {
   final bool carriesQuantumStorage;
   final List<QrFrame> frames;
   final List<List<QrFrame>> coarserFrames;
-  final QrLifetime lifetime;
   int get frameCount => frames.length;
   bool _closed = false;
   bool get isClosed => _closed;
@@ -48,10 +45,8 @@ class AccountDisplay {
   }) {
     final raw = value?['display'];
     if (value == null ||
-        value.length != 4 ||
-        !value.keys.every(
-          const {'version', 'id', 'display', 'lifetime'}.contains,
-        ) ||
+        value.length != 3 ||
+        !value.keys.every(const {'version', 'id', 'display'}.contains) ||
         value['version'] is! int ||
         value['version'] != 1 ||
         value['id'] != id ||
@@ -68,12 +63,11 @@ class AccountDisplay {
       if (decoded is! Map<String, dynamic>) {
         throw const NativeFailure('invalid_account_display');
       }
-      final lifetime = QrLifetime.fromNative(value['lifetime']);
       return quantumSafe
-          ? AccountDisplay.fromQuantumSafeAddress(decoded, lifetime: lifetime)
+          ? AccountDisplay.fromQuantumSafeAddress(decoded)
           : receiveAddress
-          ? AccountDisplay.fromReceiveAddress(decoded, lifetime: lifetime)
-          : AccountDisplay.fromNative(decoded, lifetime: lifetime);
+          ? AccountDisplay.fromReceiveAddress(decoded)
+          : AccountDisplay.fromNative(decoded);
     } catch (_) {
       throw const NativeFailure('invalid_account_display');
     } finally {
@@ -81,10 +75,7 @@ class AccountDisplay {
     }
   }
 
-  factory AccountDisplay.fromReceiveAddress(
-    Map<String, dynamic> source, {
-    required QrLifetime lifetime,
-  }) {
+  factory AccountDisplay.fromReceiveAddress(Map<String, dynamic> source) {
     const keys = {'ok', 'kind', 'network', 'address', 'frame'};
     final address = source['address'];
     final prefix = kSignerNetwork == 'mainnet' ? 'u1' : 'utest1';
@@ -103,24 +94,20 @@ class AccountDisplay {
     return AccountDisplay._(
       List.unmodifiable([QrFrame.fromNative(source['frame'])]),
       const [],
-      lifetime,
+
       receiveAddress: address,
     );
   }
 
   /// Rust encodes the Quantum-Safe address and renders its matching QR.
-  factory AccountDisplay.fromQuantumSafeAddress(
-    Map<String, dynamic> source, {
-    required QrLifetime lifetime,
-  }) {
+  factory AccountDisplay.fromQuantumSafeAddress(Map<String, dynamic> source) {
     const keys = {'ok', 'kind', 'network', 'address', 'frame'};
     final address = source['address'];
-    if (kSignerNetwork != 'testnet' ||
-        source.length != keys.length ||
+    if (source.length != keys.length ||
         !keys.every(source.containsKey) ||
         source['ok'] != true ||
         source['kind'] != 'pqReceiveAddress' ||
-        source['network'] != 'testnet' ||
+        source['network'] != kSignerNetwork ||
         address is! String ||
         address.length < 8 ||
         address.length > 128) {
@@ -129,16 +116,13 @@ class AccountDisplay {
     return AccountDisplay._(
       List.unmodifiable([QrFrame.fromNative(source['frame'])]),
       const [],
-      lifetime,
+
       receiveAddress: address,
       quantumSafe: true,
     );
   }
 
-  factory AccountDisplay.fromNative(
-    Map<String, dynamic> source, {
-    required QrLifetime lifetime,
-  }) {
+  factory AccountDisplay.fromNative(Map<String, dynamic> source) {
     final frames = <QrFrame>[];
     final coarser = <List<QrFrame>>[];
     try {
@@ -161,13 +145,11 @@ class AccountDisplay {
                 key != 'coarserFrames' &&
                 key != 'quantumStorage',
           ) ||
-          (quantumStorage &&
-              (source['quantumStorage'] != true ||
-                  kSignerNetwork != 'testnet')) ||
+          (quantumStorage && source['quantumStorage'] != true) ||
           source['ok'] != true ||
           source['kind'] != 'account' ||
           source['protocolVersion'] is! int ||
-          source['protocolVersion'] != 2 ||
+          source['protocolVersion'] != 1 ||
           source['network'] != kSignerNetwork ||
           source['accountIndex'] is! int ||
           source['accountIndex'] != 0 ||
@@ -196,7 +178,7 @@ class AccountDisplay {
         List.unmodifiable(
           coarser.map((value) => List<QrFrame>.unmodifiable(value)),
         ),
-        lifetime,
+
         carriesQuantumStorage: quantumStorage,
       );
     } catch (_) {
@@ -282,9 +264,7 @@ class PlatformAccountClient
     try {
       final receipt = await runCredentialOperation(
         credentialOperations,
-        quantumSafe
-            ? CredentialFlow.quantumSafeAddress
-            : CredentialFlow.account,
+        CredentialFlow.account,
         quantumSafe
             ? 'revealQuantumSafeAddress'
             : receiveAddress

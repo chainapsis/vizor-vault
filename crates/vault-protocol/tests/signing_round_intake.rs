@@ -5,6 +5,11 @@ use vault_protocol::{
     UrMessageType, UrReassembler, signing_round::SigningRoundRequest,
 };
 
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+#[path = "support/retained_round_facts.rs"]
+mod retained;
+
 const CASES: &[(&str, usize)] = &[
     ("mainnet/base-ordinary-ironwood", 1),
     ("mainnet/base-independent-two-round", 2),
@@ -30,12 +35,9 @@ fn fixture_requests() -> Vec<SigningRoundRequest> {
                     .join(format!("rounds/{round:03}-request.cbor")),
             )
             .unwrap();
-            let Message::SigningRoundRequest(request) =
-                Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &bytes).unwrap()
-            else {
-                panic!("round request fixture decoded as another family")
-            };
-            requests.push(*request);
+            let mut id = [0x93; 32];
+            id[0] = requests.len() as u8;
+            requests.push(retained::request(&bytes, id));
         }
     }
     assert_eq!(requests.len(), 14);

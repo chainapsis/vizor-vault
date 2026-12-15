@@ -12,7 +12,7 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
 | Flutter | Screen selection, transitions, copy, layout, errors, completion screens and verified review |
 | `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
-| `vault-pq` | Experimental post-quantum transparent review, signing, public keys for the account QR and the key-0 receive address over its own NU8 dependency family; no custody or storage |
+| `vault-pq` | Experimental post-quantum transparent review, signing, public keys for the account QR and the key-0 receive address over the shared Zakura 7.x dependency family; no custody or storage |
 | `vault-store` | Custody, protected storage, key material and secret signing; depends on core and pq |
 | `vault-mobile` | Shared Rust session policy, Auto-lock, Lock/hidden-close executors, privacy permission and context admission; native C/JNI boundary |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
@@ -159,20 +159,22 @@ display ticket, native modal or extra channel.
 
 #### Exact operation wire
 
-All messages use integer `version:1`. Existing purpose operation start/advance
-APIs return one of the following exact envelopes. They must register their
-terminal observer when admitting the operation; no presentation push starts an
-authentication flow. The Dart parser and synthetic interoperability fixtures are
+Credential step envelopes use integer `version:1`. The purpose request has its
+own version, listed below. Register the terminal observer when admitting the
+operation. A presentation push cannot start authentication.
+The Dart parser and synthetic interoperability fixtures are
 `app/lib/core/native/credential_operation_contract.dart` and
 `fixtures/app/credential_operation_v1.json`.
 
-Every credential-capable start/advance supplies a fresh child `operation` in
-addition to the existing arguments below. Parent IDs and immutable intent bindings
-retain their existing lifetime; read/cancel/await APIs retain their typed replies.
+Every credential-capable start/advance includes a fresh child `operation`
+alongside the purpose arguments. Native validates and removes `operation`
+before checking those arguments. Parent IDs and immutable intent bindings
+retain their existing lifetime. Read/cancel/await APIs retain their typed replies.
 
-| Start/advance | Existing arguments retained |
+| Start/advance | Purpose arguments in addition to `operation` |
 | --- | --- |
 | `vaultInspect` | `version:2` |
+| `networkSwitch` | `version:2,session,target` |
 | `configureVaultBiometrics` | `version:1` |
 | `configureVaultSigningSettings` | `version:1,policy` |
 | `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `revealQuantumSafeAddress`, `revealQuantumSafeAccount`, `launchVaultRetirement` | `version:1,id` |
@@ -191,7 +193,7 @@ authority. The secret channel continues to reject every error envelope.
 | Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
 | Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_screenshot_taken`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
 | Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
-| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_pq_transparent_signing_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled`, `pq_transparent_signing_disabled` |
+| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
 
 `finishSharedSpend` also retains its exact pre-admission sharedSpend error map
 in a success envelope; its existing closed purpose error decoder runs before
@@ -623,7 +625,7 @@ Cancellation, Lock, background, expiry and replacement invalidate approval.
 | Structure/policy | Bounded parsing; supported pool, branch, version, flags and action set; opaque metadata only under the protocol policy |
 | Real spends | Required note fields, nullifier/rk verification with the local FVK and actual ownership |
 | Values/outputs | Value and note commitments, cross-address restrictions, checked totals/fee/value balance |
-| Review | Actual receiver and amount, derived change ownership, ordinary memo bound to signed ciphertext; auxiliary UA only after receiver match |
+| Review | Actual receiver and amount, verified change ownership, ordinary memo bound to signed ciphertext, auxiliary UA only after receiver match. Show seed-dependent post-quantum returns as claims and prove ownership of all such inputs and returns before the first signature. |
 | Dummy/padding | Verify zero value and version-specific dummy rules before excluding actions; no host dummy flag or ordinary-output verification bypass |
 
 Follow the pinned upstream rules for dummy signing principals and zero-value
@@ -632,14 +634,17 @@ decrypted. Refuse formats whose ordinary memo cannot be verified/displayed.
 Signing API success alone is not semantic validation.
 
 Admission selects exactly NU6.3, NU7 or NU8 from bounded PCZT data. Unknown or
-mixed round branches fail closed. Governance also binds the selected network's
-snapshot-height branch. Nonzero NU7 expiry before that network's activation is
-invalid; zero keeps its consensus no-expiry meaning. NU8 activates on Testnet
-at height 4,726,000 and has no Mainnet height. On Testnet its expiry must be at
-least that height. On Mainnet it cannot activate before NU7, so its expiry must be
-at least the NU7 activation height. Zero or a height above 499,999,999 is refused
-as out of range. Signer-side NU7 and NU8 support does not establish
-support in the pinned online voting producer.
+mixed round branches fail closed. Governance uses the fixed V6/NU6.3 TX1 effects-v1
+profile; its snapshot must be at or after the selected network's NU6.3 activation.
+The snapshot remains bound to the request and review, not the TX1 signature domain.
+Nonzero NU7 expiry before that network's activation is
+invalid; zero keeps its consensus no-expiry meaning. NU8 expiry must be at least
+the selected network's NU8 activation height from `zakura-protocol` 7.0.0:
+4,726,000 on Testnet and 3,685,000 on Mainnet.
+Zero or a height above 499,999,999 is refused as out of range. The same floors apply to
+[PQ signing](SECURITY.md#experimental-post-quantum-transparent-signing).
+Signer-side NU7 and NU8 support does not establish support in the pinned online
+voting producer.
 
 Reference-vector shape does not limit the current validator to one input,
 recipient or change output. Ordinary self/Max and multiple-owned-output cases,
@@ -655,14 +660,35 @@ name metadata at key 21 remains deferred.
 ## QR messages
 
 Use the canonical [message schemas](../crates/vault-protocol/PROTOCOL.md#message-schemas)
-and [hash definitions](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
+and [Vault-owned v1 hash domains](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
 Do not redeclare preimages or invent compatibility formats here. Mobile signing
-intake admits `vv-round-request` and, behind its
-[setting](SECURITY.md#experimental-post-quantum-transparent-signing),
-`vv-pq-request`; one round owner carries each. TEX dependencies travel inside
-rounds.
+intake admits `vv-round-request` and `vv-pq-request` on
+[both networks](SECURITY.md#experimental-post-quantum-transparent-signing);
+one round owner carries each. TEX dependencies travel inside rounds.
 Account export uses `vv-account`. Plain address verification has its own native
 purpose and preserves complete receiver coverage.
+
+The existing Rust viewing identity owns its optional zeroizing PQ receive
+address. Consuming viewing derivation prepares the selected network's key 0 from the same seed
+and erases seed/material before publication. Base, hidden, staged and retained network contexts keep that
+exact identity/address pair. Cache activation and base restoration rebind it to
+the current generation; cleanup drops it with its identity. There is no address
+persistence, second seed derivation, cached PQ key or cached QR.
+
+`revealQuantumSafeAddress` uses viewing export kind 3 and the existing private
+account operation envelope, completing without a credential step. Counted
+selected-context claims retain origin/network/activation/generation ownership
+through rendering and reject stale publication. The explicit seal, display
+concealment and hidden-frame ACK remain. The former purpose-5 read ABI and
+signing setting are removed; raw status 32 is unknown. See the
+[viewing lifetime contract](SECURITY.md#one-custody-record-and-derived-networks).
+
+On both networks, Connect preserves both Quantum-storage and Shielded-only choices
+for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes
+purpose 6 on every reveal and emits optional key 23 (keys 0/1); ordinary
+`revealAccount` preserves verification-only kind 8 and omits key 23.
+Neither account disclosure is authorized by
+having the prepared receive address. The one-time setting remains independent.
 
 Response action indices are untrusted selectors: the host matches its original
 PCZT and verifies each required signature against the actual rk/sighash.

@@ -9,6 +9,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
+import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
@@ -17,6 +18,7 @@ import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart'
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 
 import 'support/design_capture.dart';
+import 'support/payment_round_test_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
@@ -70,9 +72,9 @@ Map<String, dynamic> _round(
   RecordingSharedSpendService service,
 ) {
   final file = switch (scenario) {
-    'sapling-consolidation' => 'sapling-consolidation-native-review.json',
-    'sapling-move' => 'sapling-self-only-native-review.json',
-    'sapling-payment' => 'sapling-payment-external-ironwood-native-review.json',
+    'sapling-consolidation' => 'sapling-consolidation.json',
+    'sapling-move' => 'sapling-self.json',
+    'sapling-payment' => 'payments/external-ironwood.json',
     'orchard-move' =>
       'output-roles/orchard-to-ironwood-mainnet.native-review.json',
     'orchard-opaque' =>
@@ -81,8 +83,10 @@ Map<String, dynamic> _round(
   };
   var result = file == null
       ? service.defaultRoundReview(id)
-      : jsonDecode(File('../fixtures/app/$file').readAsStringSync())
-            as Map<String, dynamic>;
+      : file.startsWith('output-roles/')
+      ? syntheticHistoricalPaymentRound(file)
+      : currentPaymentRound(file);
+  result = jsonDecode(jsonEncode(result)) as Map<String, dynamic>;
   if (scenario.startsWith('internal')) {
     result = internalMoveRoundMembersForDisplay(
       result,
@@ -179,9 +183,7 @@ void main() {
           configureCaptureViewport(tester, viewport, safeArea: true);
           await _fixtureNetwork(scenario.startsWith('orchard') ? 1 : 2);
           addTearDown(() => _fixtureNetwork(2));
-          late RecordingSharedSpendService service;
-          service = RecordingSharedSpendService(
-            autoClose: false,
+          final service = RecordingSharedSpendService(
             review: _review(
               scenario == 'transparent' || scenario == 'batch-transparent'
                   ? 'transparent-output'
@@ -190,8 +192,13 @@ void main() {
                   : 'ordinary',
             ),
             canonicalRound: true,
-            roundReviewBuilder: (id) => _round(scenario, id, service),
           )..installChannel();
+          final source = _round(scenario, 'ab' * 32, service);
+          NativeSigningRoundReview.fromNative(
+            source,
+            expectedBinding: sharedSpendFixtureHandle,
+          );
+          service.roundReviewOverride = source;
           final controller = SharedRequestController(
             service,
             expectedNetwork: scenario.startsWith('orchard')
@@ -207,6 +214,7 @@ void main() {
             await service.dispose();
           });
           await controller.start();
+          source['operation_id'] = controller.operationId!;
           service.emitScanReady(controller.operationId!);
           await tester.pump();
           await tester.pump();
@@ -227,7 +235,11 @@ void main() {
           );
           await tester.pumpAndSettle();
           final frozen = controller.review;
-          expect(frozen, isA<SharedRoundReviewReady>());
+          expect(
+            frozen,
+            isA<SharedRoundReviewReady>(),
+            reason: '${controller.phase} ${controller.message?.code}',
+          );
           final round = (frozen! as SharedRoundReviewReady).review;
           expect(round.feeAboveStandard, isTrue);
           expect(round.changeIndexUnusual, isTrue);

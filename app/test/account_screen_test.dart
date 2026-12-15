@@ -1,7 +1,8 @@
+import 'support/account_display_native_fake.dart';
+
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:vizor_vault/core/copy/vault_copy.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -63,6 +64,8 @@ void main() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('com.keplr.vizor.vault/native'),
       (call) async {
+        final display = accountDisplayNativeReply(call);
+        if (display != null) return display;
         final arguments = Map<String, dynamic>.from(call.arguments as Map);
         return switch (call.method) {
           'beginQrPresentation' => {
@@ -108,6 +111,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text(AppCopy.message(AppMessage.accountRevealActive)),
       120,
+      scrollable: find.byType(Scrollable).first,
     );
     await tester.pump();
 
@@ -132,10 +136,7 @@ void main() {
     'authoritative multipart account display exposes playback controls',
     (tester) async {
       final source = fixture();
-      final display = AccountDisplay.fromNative(
-        source,
-        lifetime: const UntimedQrLifetime(),
-      );
+      final display = AccountDisplay.fromNative(source);
       final account = RecordingAccountService()..onReveal = () async => display;
       final signer = VaultController(CustodyObservationNative());
       final controller = AppController(
@@ -208,10 +209,7 @@ void main() {
       tester,
     ) async {
       final source = fixture();
-      final display = AccountDisplay.fromNative(
-        source,
-        lifetime: const UntimedQrLifetime(),
-      );
+      final display = AccountDisplay.fromNative(source);
       addTearDown(display.close);
       final key = GlobalKey();
       for (var index = 0; index < display.frames.length; index++) {
@@ -280,10 +278,7 @@ void main() {
               ? (size.height == 568 ? '320-short-200-light' : '320-200-light')
               : '390-dark';
           final account = RecordingAccountService();
-          final display = AccountDisplay.fromNative(
-            fixture(),
-            lifetime: const UntimedQrLifetime(),
-          );
+          final display = AccountDisplay.fromNative(fixture());
           account.onReveal = () async => display;
           final signer = VaultController(CustodyObservationNative());
           addTearDown(signer.dispose);
@@ -316,6 +311,7 @@ void main() {
           await tester.scrollUntilVisible(
             find.textContaining("Vizor Wallet will see this vault's balance"),
             150,
+            scrollable: find.byType(Scrollable).first,
           );
           await tester.pump();
           expect(
@@ -326,17 +322,24 @@ void main() {
           );
           expect(find.text('Unified full viewing key'), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionBack), findsOneWidget);
-          final reveal = vaultControl(VaultSemanticIds.accountExportApprove);
+          final reveal = vaultControl(
+            VaultSemanticIds.accountExportShieldedOnly,
+          );
+          await tester.ensureVisible(reveal);
+          await tester.pumpAndSettle();
           expect(reveal.hitTestable(), findsOneWidget);
           expect(account.reveals, isEmpty);
-          final before = tester.getRect(reveal);
+          await tester.tap(reveal);
+          await tester.pumpAndSettle();
+          final primary = vaultControl(VaultSemanticIds.accountExportApprove);
+          final before = tester.getRect(primary);
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, -240),
           );
           await tester.pumpAndSettle();
-          expect(tester.getRect(reveal), before);
-          await tester.tap(reveal);
+          expect(tester.getRect(primary), before);
+          await tester.tap(primary);
           await tester.pumpAndSettle();
           expect(account.reveals, hasLength(1));
           expect(find.byType(QrFramePlayer), findsOneWidget);

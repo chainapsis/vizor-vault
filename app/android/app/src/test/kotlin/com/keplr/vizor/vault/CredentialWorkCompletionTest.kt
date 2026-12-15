@@ -191,7 +191,6 @@ class WorkLogObserver {
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class WorkNativeBridge {
     @Implementation fun oneTimeAddressVerificationPolicySet(enabled: Int): Int = 0
-    @Implementation fun pqTransparentSigningPolicySet(enabled: Int): Int = 0
     @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(0).putInt(context).putLong(1).array()
     @Implementation fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray {
         var outcome = 0

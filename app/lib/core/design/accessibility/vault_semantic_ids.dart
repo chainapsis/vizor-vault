@@ -105,8 +105,6 @@ abstract final class VaultSemanticIds {
   static const settingsAutoLock = 'vault.settings.auto_lock';
   static const settingsOneTimeAddressVerification =
       'vault.settings.one_time_address_verification';
-  static const settingsPqTransparentSigning =
-      'vault.settings.pq_transparent_signing';
   static const settingsRecheck = 'vault.settings.recheck';
   static const connectionSettingsOpen = 'vault.connection_settings.open';
 
@@ -143,6 +141,7 @@ abstract final class VaultSemanticIds {
   static const actionContinue = 'vault.action.continue';
 
   static const accountExportApprove = 'vault.account_export.approve';
+  static const accountExportQuantumSafe = 'vault.account_export.quantum_safe';
   static const accountExportShieldedOnly = 'vault.account_export.shielded_only';
   static const accountExportHide = 'vault.account_export.hide';
   static const accountExportHowToConnect =
@@ -162,8 +161,6 @@ abstract final class VaultSemanticIds {
   static const requestCancel = 'vault.request.cancel';
   static const responseDone = 'vault.response.done';
   static const responseHideHome = 'vault.response.hide_home';
-  static const requestKeepSigning = 'vault.request.keep_signing';
-  static const requestCancelRemaining = 'vault.request.cancel_remaining';
 
   static String qrAccountFrame(int position) =>
       'vault.qr.account.frame.$position';

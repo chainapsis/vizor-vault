@@ -226,7 +226,7 @@ Future<void> captureDesignSurface(
   expect(
     find.byKey(const ValueKey('qr-time-left')),
     findsNothing,
-    reason: 'Production surface captures use untimed QR lifetimes.',
+    reason: 'QR presentation has no countdown.',
   );
   requireMaterialSymbolsForCapture(boundaryKey);
   if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isNotEmpty) {

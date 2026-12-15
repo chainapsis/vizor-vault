@@ -33,11 +33,18 @@ fn main() {
         let mut accounts = serde_json::Map::new();
         for (name, seed) in fixtures {
             let account = vault_store::synthetic_account::account_context(network, seed).unwrap();
-            let ufvk = Ufvk::try_from_items(vec![
-                Fvk::Orchard(account.orchard_fvk_bytes()),
-                Fvk::Sapling(account.sapling_dfvk().to_bytes()),
-                Fvk::P2pkh(account.transparent_account_pubkey()),
-            ])
+            let ufvk = Ufvk::try_from_items(
+                zcash_address::unified::Revision::R0,
+                vec![
+                    zcash_address::unified::Uitem::Data(Fvk::Orchard(account.orchard_fvk_bytes())),
+                    zcash_address::unified::Uitem::Data(Fvk::Sapling(
+                        account.sapling_dfvk().to_bytes(),
+                    )),
+                    zcash_address::unified::Uitem::Data(Fvk::P2pkh(
+                        account.transparent_account_pubkey(),
+                    )),
+                ],
+            )
             .unwrap()
             .encode(&params.network_type());
             let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed).unwrap();

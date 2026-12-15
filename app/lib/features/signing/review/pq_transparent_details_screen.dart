@@ -7,10 +7,11 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart'
     show formatZat, formatBlockHeight;
+import '../../../core/review/spend_review.dart' show SpendNetwork;
 import 'review_details_components.dart' show ReviewSigningAccountValue;
 
 /// Transaction details of a post-quantum payment, from the same immutable native
-/// facts as its review. Bonsai is Testnet only.
+/// facts as its review.
 class PqTransparentDetailsScreen extends StatelessWidget {
   const PqTransparentDetailsScreen({
     super.key,
@@ -27,10 +28,7 @@ class PqTransparentDetailsScreen extends StatelessWidget {
 
   String _label(NativePqTransparentOutput output) => switch (output.role) {
     PqOutputRole.recipient => ScreenCopy.toRecipient,
-    PqOutputRole.claimedChange =>
-      review.inputKind == PqInputKind.transparent
-          ? 'To ${ScreenCopy.quantumStorage}'
-          : ScreenCopy.backToQuantumStorage,
+    PqOutputRole.ownAddressPayment => ScreenCopy.paymentToOwnAddress,
     PqOutputRole.verifiedReturn => ScreenCopy.backToYou,
   };
 
@@ -49,9 +47,11 @@ class PqTransparentDetailsScreen extends StatelessWidget {
                 isPassphraseWallet: isPassphraseWallet,
               ),
             ),
-            const DetailRow(
+            DetailRow(
               label: ScreenCopy.networkLabel,
-              value: ScreenCopy.zcashTestnet,
+              value: review.network == SpendNetwork.testnet
+                  ? ScreenCopy.zcashTestnet
+                  : ScreenCopy.zcashMainnet,
             ),
           ],
         ),

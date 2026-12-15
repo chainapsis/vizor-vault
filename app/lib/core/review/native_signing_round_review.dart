@@ -3,12 +3,13 @@ import 'dart:convert';
 import '../qr/response_limits.dart';
 import 'native_spend_review.dart';
 import 'spend_review.dart';
+import 'review_projection_failure.dart';
 
-const _maximumMoney = 2100000000000000;
-const _maximumRoundNameBytes = 384;
-const _maximumAddressBytes = 128;
-const _votingUnitZat = 12500000;
-const _maximumPqOutputs = 16;
+const _maximumMoney = ResponseLimits.maximumMoney;
+const _maximumRoundNameBytes = ResponseLimits.maximumRoundNameBytes;
+const _maximumAddressBytes = ResponseLimits.maximumRoundAddressBytes;
+const _votingUnitZat = ResponseLimits.votingUnitZat;
+const _maximumPqOutputs = ResponseLimits.maximumPqOutputs;
 const _maximumBallots = _maximumMoney ~/ _votingUnitZat;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 
@@ -44,12 +45,12 @@ final class NativeSigningRoundIntermediate {
 
 final class NativeSigningRoundMember {
   const NativeSigningRoundMember._({
-    required this.globalOrdinal,
+    required this.ordinal,
     required this.reviewHashHex,
     required this.changeIndexUnusual,
     required this.review,
   });
-  final int globalOrdinal;
+  final int ordinal;
   final String reviewHashHex;
   final bool changeIndexUnusual;
   final NativeSpendReview review;
@@ -57,7 +58,7 @@ final class NativeSigningRoundMember {
 
 final class NativeVotingRoundMember {
   const NativeVotingRoundMember._({
-    required this.globalOrdinal,
+    required this.ordinal,
     required this.requestIdHex,
     required this.requestDigestHex,
     required this.reviewHashHex,
@@ -76,7 +77,7 @@ final class NativeVotingRoundMember {
     required this.shieldedSighashHex,
     required this.contextDigestHex,
   });
-  final int globalOrdinal;
+  final int ordinal;
   final String requestIdHex;
   final String requestDigestHex;
   final String reviewHashHex;
@@ -146,7 +147,7 @@ enum PqReviewAction { send, moveIn, moveOut, shielding }
 
 enum PqInputKind { transparent, quantumSafe }
 
-enum PqOutputRole { recipient, claimedChange, verifiedReturn }
+enum PqOutputRole { recipient, ownAddressPayment, verifiedReturn }
 
 final class NativePqTransparentOutput {
   const NativePqTransparentOutput._({
@@ -210,14 +211,10 @@ final class NativeSigningRoundReview {
         'profile',
         'purpose',
         'operation_id',
-        'manifest_digest',
-        'round_index',
-        'roundCount',
-        'first_ordinal',
-        'end_ordinal',
-        'expected_prefix_digest',
-        'projected_prefix_digest',
-        'final_round',
+        'request_digest',
+        'network',
+        'account_commitment',
+        'member_count',
         'review_binding',
         'projected_response_geometry',
         'content',
@@ -225,35 +222,33 @@ final class NativeSigningRoundReview {
       final encoded = utf8.encode(jsonEncode(map));
       if (encoded.isEmpty ||
           encoded.length > ResponseLimits.maximumReviewBytes ||
-          map['schema_version'] != 2 ||
-          map['profile'] != 'signing_round_v1') {
+          _uint(map['schema_version'], 1) != 1 ||
+          map['profile'] != 'signing_request') {
         throw const FormatException();
       }
       final content = _object(map['content']);
       final binding = _hex(map['review_binding'], 32);
       if (binding != expectedBinding) throw const FormatException();
       final operationId = _hex(map['operation_id'], 32);
-      final manifestDigest = _hex(map['manifest_digest'], 32);
-      final projectedPrefixDigest = _hex(map['projected_prefix_digest'], 32);
-      final roundIndex = _uint(map['round_index'], 0xffffffff);
-      final roundCount = _uint(map['roundCount'], 0xffffffff);
-      if (roundCount == 0 || roundIndex >= roundCount) {
-        throw const FormatException();
-      }
-      final expectedPrefixDigest = map['expected_prefix_digest'];
-      if (roundIndex == 0) {
-        if (expectedPrefixDigest != null) throw const FormatException();
-      } else {
-        _hex(expectedPrefixDigest, 32);
-      }
-      final firstOrdinal = _uint(map['first_ordinal'], 0xffffffff);
-      final endOrdinal = _uint(map['end_ordinal'], 0xffffffff);
-      if (endOrdinal < firstOrdinal || map['final_round'] is! bool) {
-        throw const FormatException();
-      }
-      if ((map['final_round'] as bool) != (roundIndex + 1 == roundCount)) {
-        throw const FormatException();
-      }
+      final requestDigest = _hex(map['request_digest'], 32);
+      final network = _network(map['network']);
+      final accountCommitment = _hex(map['account_commitment'], 32);
+      final memberCount = _uint(
+        map['member_count'],
+        ResponseLimits.maximumMembers,
+      );
+      if (memberCount == 0) throw const FormatException();
+      final (maximumBytes, maximumFrames) = switch (map['purpose']) {
+        'payment' || 'voting_delegation' => (
+          ResponseLimits.ordinaryResponseBytes,
+          ResponseLimits.ordinaryResponseFrames,
+        ),
+        'pq_transparent' => (
+          ResponseLimits.pqResponseBytes,
+          ResponseLimits.pqResponseFrames,
+        ),
+        _ => throw const FormatException(),
+      };
       final geometry = _object(map['projected_response_geometry']);
       _keys(geometry, const {
         'canonical_bytes',
@@ -261,13 +256,10 @@ final class NativeSigningRoundReview {
         'max_qr_side',
         'qr_payload_bytes',
       });
-      final projectedBytes = _uint(
-        geometry['canonical_bytes'],
-        ResponseLimits.maximumEnvelopeBytes,
-      );
+      final projectedBytes = _uint(geometry['canonical_bytes'], maximumBytes);
       final projectedFragments = _uint(
         geometry['fragment_count'],
-        ResponseLimits.maximumFrames,
+        maximumFrames,
       );
       if (projectedBytes == 0 ||
           projectedFragments == 0 ||
@@ -276,35 +268,26 @@ final class NativeSigningRoundReview {
         throw const FormatException();
       }
       final parsed = switch (map['purpose']) {
-        'payment' => _payment(
-          content,
-          firstOrdinal: firstOrdinal,
-          endOrdinal: endOrdinal,
-        ),
-        'voting_delegation' => _voting(
-          content,
-          firstOrdinal: firstOrdinal,
-          endOrdinal: endOrdinal,
-        ),
-        'pq_transparent'
-            when roundCount == 1 && firstOrdinal == 0 && endOrdinal == 1 =>
-          _pqTransparent(content),
+        'payment' => _payment(content, memberCount: memberCount),
+        'voting_delegation' => _voting(content, memberCount: memberCount),
+        'pq_transparent' when memberCount == 1 => _pqTransparent(content),
         _ => throw const FormatException(),
       };
+      if (parsed.network != network ||
+          parsed.accountCommitmentHex != accountCommitment) {
+        throw const FormatException();
+      }
       return NativeSigningRoundReview._(
         content: parsed,
         operationId: operationId,
-        manifestDigest: manifestDigest,
-        roundIndex: roundIndex,
-        roundCount: roundCount,
-        firstOrdinal: firstOrdinal,
-        endOrdinal: endOrdinal,
-        projectedPrefixDigest: projectedPrefixDigest,
-        finalRound: map['final_round'] as bool,
+        requestDigest: requestDigest,
+        memberCount: memberCount,
         reviewBinding: binding,
         projectedResponseBytes: projectedBytes,
         projectedResponseFragments: projectedFragments,
       );
+    } on ReviewProjectionFailure {
+      rethrow;
     } catch (_) {
       throw const FormatException('Invalid native signing round review');
     }
@@ -313,13 +296,8 @@ final class NativeSigningRoundReview {
   const NativeSigningRoundReview._({
     required this.content,
     required this.operationId,
-    required this.manifestDigest,
-    required this.roundIndex,
-    required this.roundCount,
-    required this.firstOrdinal,
-    required this.endOrdinal,
-    required this.projectedPrefixDigest,
-    required this.finalRound,
+    required this.requestDigest,
+    required this.memberCount,
     required this.reviewBinding,
     required this.projectedResponseBytes,
     required this.projectedResponseFragments,
@@ -327,13 +305,8 @@ final class NativeSigningRoundReview {
 
   final NativeSigningRoundContent content;
   final String operationId;
-  final String manifestDigest;
-  final int roundIndex;
-  final int roundCount;
-  final int firstOrdinal;
-  final int endOrdinal;
-  final String projectedPrefixDigest;
-  final bool finalRound;
+  final String requestDigest;
+  final int memberCount;
   final String reviewBinding;
   final int projectedResponseBytes;
   final int projectedResponseFragments;
@@ -382,9 +355,7 @@ final class NativeSigningRoundReview {
     if (intermediates.isEmpty) return sum + review.externalPaymentZat;
     return sum +
         review.paymentDestinations
-            .where(
-              (output) => !isIntermediateOutput(member.globalOrdinal, output),
-            )
+            .where((output) => !isIntermediateOutput(member.ordinal, output))
             .fold<int>(0, (memberSum, output) => memberSum + output.amountZat);
   });
 
@@ -398,7 +369,7 @@ final class NativeSigningRoundReview {
         (member) => member.review.review.paymentDestinations.any(
           (output) =>
               output.role == SpendOutputRole.externalPayment &&
-              !isIntermediateOutput(member.globalOrdinal, output),
+              !isIntermediateOutput(member.ordinal, output),
         ),
       );
 
@@ -411,7 +382,7 @@ final class NativeSigningRoundReview {
                 member.review.review.paymentDestinations.any(
                   (output) =>
                       output.pool == SpendPool.transparent &&
-                      !isIntermediateOutput(member.globalOrdinal, output),
+                      !isIntermediateOutput(member.ordinal, output),
                 ),
           ));
 
@@ -473,7 +444,7 @@ final class NativeSigningRoundReview {
             .fold<int>(
               0,
               (memberSum, output) =>
-                  isIntermediateOutput(member.globalOrdinal, output)
+                  isIntermediateOutput(member.ordinal, output)
                   ? memberSum
                   : memberSum + output.amountZat,
             ),
@@ -503,8 +474,7 @@ final class _PaymentContent extends NativeSigningRoundContent {
 
 _PaymentContent _payment(
   Map<String, dynamic> content, {
-  required int firstOrdinal,
-  required int endOrdinal,
+  required int memberCount,
 }) {
   _keys(content, const {
     'fee_zat',
@@ -539,7 +509,7 @@ _PaymentContent _payment(
     throw const FormatException();
   }
   final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
-  if (rawMembers.isEmpty || endOrdinal - firstOrdinal != rawMembers.length) {
+  if (rawMembers.isEmpty || memberCount != rawMembers.length) {
     throw const FormatException();
   }
   final members = <NativeSigningRoundMember>[];
@@ -548,9 +518,9 @@ _PaymentContent _payment(
   var memberFee = 0;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
-    _keys(envelope, const {'global_ordinal', 'change_index_unusual', 'review'});
-    final ordinal = _uint(envelope['global_ordinal'], 0xffffffff);
-    if (ordinal != firstOrdinal + index) throw const FormatException();
+    _keys(envelope, const {'ordinal', 'change_index_unusual', 'review'});
+    final ordinal = _uint(envelope['ordinal'], 0xffffffff);
+    if (ordinal != index) throw const FormatException();
     final terminalChangeIndexUnusual = envelope['change_index_unusual'];
     if (terminalChangeIndexUnusual is! bool) throw const FormatException();
     final member = _object(envelope['review']);
@@ -576,7 +546,7 @@ _PaymentContent _payment(
     if (memberFee > _maximumMoney) throw const FormatException();
     members.add(
       NativeSigningRoundMember._(
-        globalOrdinal: ordinal,
+        ordinal: ordinal,
         reviewHashHex: reviewHash,
         changeIndexUnusual: terminalChangeIndexUnusual,
         review: decoded,
@@ -603,7 +573,9 @@ _PaymentContent _payment(
   if (feeAboveStandard is! bool ||
       members.any((member) => member.review.review.feeAboveStandard) !=
           feeAboveStandard) {
-    throw const FormatException();
+    throw const ReviewProjectionFailure(
+      ReviewProjectionFailureReason.aggregateFeeFlag,
+    );
   }
   final changeIndexUnusual = content['change_index_unusual'];
   if (changeIndexUnusual is! bool ||
@@ -622,7 +594,10 @@ _PaymentContent _payment(
     throw const FormatException();
   }
   final intermediates = <NativeSigningRoundIntermediate>[];
-  for (final value in _list(content['verified_intermediates'], 64)) {
+  for (final value in _list(
+    content['verified_intermediates'],
+    ResponseLimits.maximumIntermediates,
+  )) {
     final item = _object(value);
     _keys(item, const {'parent_ordinal', 'pool', 'action_index', 'value_zat'});
     final parent = _uint(item['parent_ordinal'], 0xffffffff);
@@ -656,8 +631,7 @@ _PaymentContent _payment(
 
 NativeVotingRoundContent _voting(
   Map<String, dynamic> content, {
-  required int firstOrdinal,
-  required int endOrdinal,
+  required int memberCount,
 }) {
   _keys(content, const {
     'round_id',
@@ -682,7 +656,7 @@ NativeVotingRoundContent _voting(
     throw const FormatException();
   }
   final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
-  if (rawMembers.isEmpty || endOrdinal - firstOrdinal != rawMembers.length) {
+  if (rawMembers.isEmpty || memberCount != rawMembers.length) {
     throw const FormatException();
   }
   final members = <NativeVotingRoundMember>[];
@@ -692,9 +666,9 @@ NativeVotingRoundContent _voting(
   var rawSum = 0, delegatedSum = 0, ballotSum = 0;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
-    _keys(envelope, const {'global_ordinal', 'review'});
-    final ordinal = _uint(envelope['global_ordinal'], 0xffffffff);
-    if (ordinal != firstOrdinal + index) throw const FormatException();
+    _keys(envelope, const {'ordinal', 'review'});
+    final ordinal = _uint(envelope['ordinal'], 0xffffffff);
+    if (ordinal != index) throw const FormatException();
     final member = _object(envelope['review']);
     _keys(member, const {
       'schema_version',
@@ -769,7 +743,7 @@ NativeVotingRoundContent _voting(
     }
     members.add(
       NativeVotingRoundMember._(
-        globalOrdinal: ordinal,
+        ordinal: ordinal,
         requestIdHex: _hex(member['request_id'], 32),
         requestDigestHex: _hex(member['request_digest'], 32),
         reviewHashHex: _hex(member['review_hash'], 32),
@@ -829,7 +803,7 @@ NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
   });
   final network = _network(content['network']);
   final outputs = _list(content['outputs'], _maximumPqOutputs);
-  if (network != SpendNetwork.testnet || outputs.isEmpty) {
+  if (outputs.isEmpty) {
     throw const FormatException();
   }
   return NativePqTransparentContent._(
@@ -879,7 +853,7 @@ NativePqTransparentOutput _pqOutput(Object? value) {
     amountZat: _positiveMoney(output['amount_zat']),
     role: switch (output['role']) {
       'recipient' => PqOutputRole.recipient,
-      'claimed_change' => PqOutputRole.claimedChange,
+      'own_address_payment' => PqOutputRole.ownAddressPayment,
       'verified_return' => PqOutputRole.verifiedReturn,
       _ => throw const FormatException(),
     },

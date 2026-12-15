@@ -3,6 +3,7 @@
 
 use super::*;
 use std::{collections::BTreeMap, fs, path::Path};
+use vault_protocol::signing_limits as policy;
 
 fn pin(path: &str, expected: &str) -> String {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -25,7 +26,13 @@ fn response_limits_fixture_matches_rust() {
     let mut first_of_pair = 0;
     let mut slots_per_fragment = 0;
     for bytes in 1..=ordinary.bytes.max(pq.bytes) {
-        let schedule = ResponseSchedule::new(bytes);
+        let schedule = ResponseSchedule::new(bytes).unwrap();
+        let originals = schedule.primary + schedule.coarser_frame_counts().sum::<usize>();
+        assert!(originals + schedule.repair_frames <= vault_protocol::MAX_SIGNING_RESPONSE_SLOTS);
+        assert!(
+            originals + schedule.repair_budget
+                <= vault_protocol::MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS
+        );
         if schedule.coarser_len == 2 {
             first_of_pair = first_of_pair.max(schedule.coarser[0].1);
         }
@@ -39,6 +46,32 @@ fn response_limits_fixture_matches_rust() {
             assert_eq!(schedule.repair_frame_count(), 0);
         }
     }
+    let review = serde_json::json!({
+        "ordinaryResponseBytes": ordinary.bytes,
+        "ordinaryResponseFrames": ordinary.frames,
+        "pqResponseBytes": pq.bytes,
+        "pqResponseFrames": pq.frames,
+        "responseFragmentBytes": SPEND_RESPONSE_FRAGMENT_BYTES,
+        "maximumFacts": policy::FACTS,
+        "maximumAccountedReviewBytes": policy::ACCOUNTED_REVIEW_BYTES,
+        "maximumSignatures": policy::SIGNATURES,
+        "maximumPqInputs": policy::MAX_PQ_INPUTS,
+        "maximumPqOutputs": policy::MAX_PQ_OUTPUTS,
+        "maximumMemberJsonBytes": policy::MEMBER_JSON_BYTES,
+        "maximumReviewCborBytes": policy::MAX_REVIEW_CBOR_BYTES,
+        "maximumSignerPcztBytes": vault_protocol::MAX_PCZT_BYTES,
+        "maximumActionsPerPool": policy::MAX_ACTIONS_PER_POOL,
+        "maximumTotalActions": policy::MAX_TOTAL_ACTIONS,
+        "maximumRequiredSignatures": vault_protocol::MAX_ACTION_SIGNATURES,
+        "maximumReviewItems": policy::MAX_REVIEW_ITEMS,
+        "maximumReviewAddressBytes": policy::MAX_REVIEW_ADDRESS_BYTES,
+        "maximumIntermediates": policy::MAX_INTERMEDIATES,
+        "maximumRoundNameBytes": policy::MAX_ROUND_NAME_BYTES,
+        "maximumRoundAddressBytes": policy::MAX_ROUND_ADDRESS_BYTES,
+        "maximumMoney": policy::MAX_MONEY,
+        "maximumBallots": policy::MAX_VOTING_BALLOTS,
+        "votingUnitZat": policy::BALLOT_DIVISOR,
+    });
     let mut limits = serde_json::json!({
         "ordinary": {"frames": ordinary.frames, "bytes": ordinary.bytes},
         "pq": {"frames": pq.frames, "bytes": pq.bytes},
@@ -47,17 +80,25 @@ fn response_limits_fixture_matches_rust() {
             "maximumFrames": ordinary.frames.max(pq.frames),
             "maximumMembers": vault_protocol::MAX_SIGNING_ROUND_MEMBERS,
             "maximumSide": MAX_SIDE,
-            "maximumEnvelopeBytes": vault_protocol::MAX_ENVELOPE_BYTES,
+            "maximumEnvelopeBytes": vault_protocol::MAX_SIGNING_ENVELOPE_BYTES,
             "maximumMetadataBytes": MAX_RESPONSE_METADATA_BYTES,
             "maximumReviewBytes": crate::MAX_OUTPUT_BYTES,
+            "requestSourceParts": vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
+            "requestUniqueFragments": vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
+            "maximumPlaybackFrames": MAX_PLAYBACK_FRAMES,
+            "maximumResponseSlots": vault_protocol::MAX_SIGNING_RESPONSE_SLOTS,
             "maximumCycleFrames": vault_protocol::MAX_FRAGMENT_COUNT,
             "maximumCoarserCycles": COARSER_PIECE_BYTES.len(),
             "maximumFirstOfPair": first_of_pair,
             "maximumSequenceNumber": vault_protocol::MAX_SEQUENCE_NUMBER,
-            "responseUniqueFragments": vault_protocol::MAX_UNIQUE_FRAGMENTS,
+            "responseUniqueFragments": vault_protocol::MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS,
             "repairSlotsPerFragment": slots_per_fragment,
         }
     });
+    let platform = limits["platform"].as_object_mut().unwrap();
+    for (key, value) in review.as_object().unwrap() {
+        assert!(platform.insert(key.clone(), value.clone()).is_none());
+    }
     // Keep the same bytes when another crate enables serde_json's preserve_order.
     limits.sort_all_objects();
     let json = pin(
@@ -65,7 +106,7 @@ fn response_limits_fixture_matches_rust() {
         &(serde_json::to_string_pretty(&limits).unwrap() + "\n"),
     );
     let fixture: serde_json::Value = serde_json::from_str(&json).unwrap();
-    let platform: BTreeMap<String, usize> =
+    let platform: BTreeMap<String, u64> =
         serde_json::from_value(fixture["platform"].clone()).unwrap();
     for (path, header, declaration, suffix) in [
         (

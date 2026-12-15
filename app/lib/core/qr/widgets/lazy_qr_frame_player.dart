@@ -71,7 +71,7 @@ class _LoadRequest {
 class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     with WidgetsBindingObserver {
   static const _minimumFrameCount = 1;
-  static const _maximumFrameCount = ResponseLimits.maximumCycleFrames;
+  static const _maximumFrameCount = ResponseLimits.maximumPlaybackFrames;
 
   /// A response's repair frames stay within the UR sequence numbers.
   static const _maximumRepairFrameCount = ResponseLimits.maximumSequenceNumber;

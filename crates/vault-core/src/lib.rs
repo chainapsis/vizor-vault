@@ -5,8 +5,19 @@
 //! The crate has no database, network, proving, finalization, or broadcast dependency.
 
 #[cfg(test)]
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[cfg(test)]
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+
+#[cfg(test)]
 #[path = "../../test-support/wire_binding_vectors.rs"]
 mod wire_binding_vectors;
+
+#[cfg(test)]
+#[path = "../../vault-protocol/tests/support/retained_round_facts.rs"]
+mod retained_round_test_facts;
 
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[path = "../../test-support/secret_memory.rs"]
@@ -15,6 +26,7 @@ mod secret_memory;
 pub mod address_check;
 mod bounded;
 mod consensus_branch;
+pub mod consensus_parameters;
 mod one_time_spend;
 mod sapling_key_slot;
 pub use consensus_branch::SupportedConsensusBranch;
@@ -38,11 +50,13 @@ use pczt::Pczt;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
-use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Fvk, Receiver, Ufvk};
+use zcash_address::unified::{
+    Address as RawUnifiedAddress, Encoding, Fvk, Receiver, Revision, Ufvk, Uitem,
+};
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{
-    consensus::{Network, Parameters as _},
+    consensus::Parameters as _,
     memo::{Memo, MemoBytes},
 };
 use zeroize::Zeroizing;
@@ -55,7 +69,8 @@ pub use vault_protocol::{
 pub const MAX_PCZT_BYTES: usize = 64 * 1024;
 pub const ACCOUNT_INDEX: u32 = 0;
 /// Maximum encoded printable-ASCII address retained in a transaction review.
-pub const MAX_REVIEW_ADDRESS_BYTES: usize = 512;
+pub const MAX_REVIEW_ADDRESS_BYTES: usize =
+    vault_protocol::signing_limits::MAX_REVIEW_ADDRESS_BYTES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReviewAddressInputError {
@@ -82,12 +97,7 @@ pub(crate) fn validate_review_address_input(encoded: &str) -> Result<(), ReviewA
     Ok(())
 }
 
-fn network_params(network: NetworkId) -> Network {
-    match network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    }
-}
+use consensus_parameters::network_parameters as network_params;
 
 fn coin_type(network: NetworkId) -> u32 {
     match network {
@@ -157,8 +167,11 @@ impl AccountContext {
             return Err(Error::AccountCommitmentMismatch);
         }
         let ufvk = UnifiedFullViewingKey::decode(&params, canonical_ufvk)
-            .map_err(Error::InvalidAccountContext)?;
-        let encoded_ufvk = Zeroizing::new(ufvk.encode(&params));
+            .map_err(|_| Error::InvalidAccountContext("invalid UFVK".to_owned()))?;
+        let encoded_ufvk =
+            Zeroizing::new(ufvk.encode_revision(&params, Revision::R0).map_err(|_| {
+                Error::InvalidAccountContext("unsupported UFVK profile".to_owned())
+            })?);
         if encoded_ufvk.as_str() != canonical_ufvk {
             return Err(Error::InvalidAccountContext(
                 "UFVK is not canonically encoded".to_owned(),
@@ -171,7 +184,7 @@ impl AccountContext {
             "UFVK has no Sapling key".to_owned(),
         ))?;
         let transparent_account_pubkey: [u8; 65] = ufvk
-            .transparent()
+            .p2pkh()
             .ok_or(Error::InvalidAccountContext(
                 "UFVK has no transparent key".to_owned(),
             ))?
@@ -182,11 +195,14 @@ impl AccountContext {
                     "transparent account key has an invalid length".to_owned(),
                 )
             })?;
-        let canonical_o_s_t = Ufvk::try_from_items(vec![
-            Fvk::Orchard(orchard_fvk.to_bytes()),
-            Fvk::Sapling(sapling_dfvk.to_bytes()),
-            Fvk::P2pkh(transparent_account_pubkey),
-        ])
+        let canonical_o_s_t = Ufvk::try_from_items(
+            Revision::R0,
+            vec![
+                Uitem::Data(Fvk::Orchard(orchard_fvk.to_bytes())),
+                Uitem::Data(Fvk::Sapling(sapling_dfvk.to_bytes())),
+                Uitem::Data(Fvk::P2pkh(transparent_account_pubkey)),
+            ],
+        )
         .is_ok_and(|key| {
             Zeroizing::new(key.encode(&params.network_type())).as_str() == canonical_ufvk
         });
@@ -330,9 +346,14 @@ fn validate_external_review_addresses(
 }
 
 fn orchard_only_address(network: NetworkId, recipient: &orchard::Address) -> String {
-    RawUnifiedAddress::try_from_items(vec![Receiver::Orchard(recipient.to_raw_address_bytes())])
-        .expect("an Orchard receiver is a valid Unified Address")
-        .encode(&network_params(network).network_type())
+    RawUnifiedAddress::try_from_items(
+        Revision::R0,
+        vec![Uitem::Data(Receiver::Orchard(
+            recipient.to_raw_address_bytes(),
+        ))],
+    )
+    .expect("an Orchard receiver is a valid Unified Address")
+    .encode(&network_params(network).network_type())
 }
 
 fn transaction_effect_hash(pczt: Pczt) -> Result<[u8; 32], Error> {

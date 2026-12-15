@@ -16,6 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ACCOUNT_EVIDENCE = runpy.run_path(str(ROOT / "scripts/account-export-evidence.py"))
 LIMITS = json.loads((ROOT / "fixtures/mobile/response-limits.json").read_text())["platform"]
 CAPTURE_PREFLIGHT = runpy.run_path(str(ROOT / "scripts/capture-preflight.py"))
 PACKAGE = "com.keplr.vizor.vault.e2e"
@@ -55,8 +56,8 @@ CASES = {
     },
     "android-batch-completion": {
         "flow": "batch",
-        "invocations": ("continuation",),
-        "completion": "final-round Done then locked Home",
+        "invocations": ("independent",),
+        "completion": "Done then locked Home after each request",
     },
     "android-voting-completion": {
         "flow": "voting",
@@ -66,7 +67,7 @@ CASES = {
 }
 PROFILES = {
     "ordinary": None,
-    "continuation": "continuation",
+    "independent": "independent",
     "voting-single": "voting-single",
     "voting-multi": "voting-multi",
 }
@@ -78,7 +79,7 @@ EXPECTED_ROUNDS = {
         ("base-owned-sapling-ironwood", 0),
         ("base-external-sapling-ironwood", 0),
     ),
-    "continuation": (
+    "independent": (
         ("base-owned-transparent-two-round", 0),
         ("base-owned-transparent-two-round", 1),
     ),
@@ -580,10 +581,7 @@ def _validate_synthetic_close(record: dict, *, hidden: bool) -> None:
         raise AdapterError("Android synthetic logical capture did not close, drain and release exactly")
 
 
-def validate_synthetic_request_handoff(
-    record: object, frame_count: int, *, direct_round: bool = False,
-    future_child_rejected: bool = False,
-) -> None:
+def validate_synthetic_request_handoff(record: object, frame_count: int) -> None:
     fields = SYNTHETIC_COMMON_FIELDS | SYNTHETIC_CLOSE_FIELDS | {
         "selection", "consumerEpoch", "samePhysicalAdmission", "immutableOrigin",
         "selectedHandle", "selectedPurpose", "selectedToken", "selectedViewId",
@@ -591,13 +589,9 @@ def validate_synthetic_request_handoff(
         "selectedPlatformResultCount", "firstFragmentReinjected", "selectedMailboxRead",
         "selectedMailboxRevision", "selectedMailboxPhase", "selectedMailboxConsumed",
     }
-    if direct_round:
-        fields |= {"directRoundOriginDistinct", "directRoundPhysicalTokenDistinct", "directRoundViewId"}
     value = _validate_synthetic_common(record, fields)
     _validate_synthetic_close(value, hidden=True)
-    mailbox_phase = "error" if future_child_rejected else "scanReady"
     if (not _exact_int(frame_count, minimum=2)
-            or (future_child_rejected and direct_round)
             or value["selection"] != "request"
             or not _exact_int(value["consumerEpoch"], minimum=1)
             or value["consumerEpoch"] != 2
@@ -622,14 +616,9 @@ def validate_synthetic_request_handoff(
             or value["selectedMailboxRead"] is not True
             or not _exact_int(value["selectedMailboxRevision"], minimum=1)
             or value["selectedMailboxRevision"] != frame_count
-            or value["selectedMailboxPhase"] != mailbox_phase
+            or value["selectedMailboxPhase"] != "scanReady"
             or value["selectedMailboxConsumed"] is not True):
         raise AdapterError("Android request handoff changed identity, epoch, mailbox or fragment order")
-    if direct_round and (value["directRoundOriginDistinct"] is not True
-            or value["directRoundPhysicalTokenDistinct"] is not True
-            or not _exact_int(value["directRoundViewId"])
-            or value["directRoundViewId"] == value["physicalViewId"]):
-        raise AdapterError("Android direct round did not use a distinct post-release origin")
 
 
 def validate_synthetic_address_handoff(record: object) -> None:
@@ -684,18 +673,15 @@ def validate_synthetic_capture_snapshot(value: object, records: list[dict]) -> N
 
 def validate_unified_handoffs(value: object, invocation: str,
                               request_counts: list[int]) -> list[dict]:
-    counts = ([request_counts[0], request_counts[2], request_counts[1], *request_counts[3:]]
-              if invocation == "ordinary" else [request_counts[0]])
+    # Ordinary also opens the second request first and cancels it before approval.
+    counts = [request_counts[0], request_counts[2], *request_counts[1:]] if invocation == "ordinary" else request_counts
     if not isinstance(value, list) or len(value) != len(counts):
         raise AdapterError("missing exact neutral handoffs")
-    direct_index = {"ordinary": 2, "continuation": 0}.get(invocation)
-    for index, (record, count) in enumerate(zip(value, counts)):
-        validate_synthetic_request_handoff(
-            record,
-            count,
-            direct_round=index == direct_index,
-            future_child_rejected=invocation == "ordinary" and index == 1,
-        )
+    for record, count in zip(value, counts):
+        validate_synthetic_request_handoff(record, count)
+    for key in ("sourceHandle", "selectedHandle"):
+        if len({record[key] for record in value}) != len(counts):
+            raise AdapterError("independent scans reused a handle")
     return value
 
 
@@ -708,9 +694,9 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     fixture_contract = apk_fixture_index(app_apk)
     fields = {
         "schema", "syntheticOnly", "network", "profile",
-        "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "cases",
-        "badStageRejectedBeforeProtectedRead", "doneTerminallyRetiresOwner",
-        "continuationUsesPrivateNativePrefix", "votingReviewValidated",
+        "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "pairing", "cases",
+        "secondRequestCancelledBeforeProtectedRead", "doneTerminallyRetiresOwner",
+        "votingReviewValidated",
         "syntheticLogicalHandoffs", "finalNative",
     }
     profile = PROFILES[invocation] or "all"
@@ -720,20 +706,22 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
             or value.get("network") != "testnet" or value.get("profile") != profile
             or any(value.get(key) is not None
                    for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"))
-            or value.get("badStageRejectedBeforeProtectedRead") is not (invocation == "ordinary")
+            or value.get("secondRequestCancelledBeforeProtectedRead") is not (invocation == "ordinary")
             or value.get("doneTerminallyRetiresOwner") is not True
-            or value.get("continuationUsesPrivateNativePrefix") is not (not voting)
             or value.get("votingReviewValidated") is not voting):
         raise AdapterError("Android signing-round aggregate evidence changed")
     # This is a synthetic transport witness tied to the selected APK, not
     # protocol identity or authority to sign/adopt an operation.
-    account_digests = {
-        fixture_contract["files"][f"{case}/account-export.cbor"]["sha256"]
-        for case, _ in EXPECTED_ROUNDS[invocation]
-    }
     require_sha(value.get("pairingSha256"), "captured account export digest")
-    if account_digests != {value["pairingSha256"]}:
-        raise AdapterError("captured account export differs from selected app fixtures")
+    with zipfile.ZipFile(app_apk) as apk:
+        identity_fixtures = [apk.read(f"assets/signing-round-v1/{case}/account-export.cbor")
+                             for case, _ in EXPECTED_ROUNDS[invocation]]
+    try:
+        ACCOUNT_EVIDENCE["verify_pairing_evidence"](
+            value.get("pairing"), identity_fixtures, value["pairingSha256"],
+        )
+    except (AssertionError, ValueError, KeyError) as error:
+        raise AdapterError("captured account identity/name evidence differs") from error
     cases = value.get("cases")
     expected = EXPECTED_ROUNDS[invocation]
     if not isinstance(cases, list) or len(cases) != len(expected):

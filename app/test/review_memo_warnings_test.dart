@@ -19,6 +19,7 @@ import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 
 import 'support/design_capture.dart';
+import 'support/independent_adapter_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 
 Widget host(Widget child, {double scale = 1}) => MaterialApp(
@@ -31,8 +32,73 @@ Widget host(Widget child, {double scale = 1}) => MaterialApp(
   ),
 );
 
+Map<String, dynamic> _ordinaryCapture() {
+  final capture = independentReviewCapture('ordinary-send-review.json');
+  final original = jsonEncode(capture);
+  addTearDown(() {
+    expect(jsonEncode(capture) == original, isTrue);
+    expect(
+      jsonEncode(independentReviewCapture('ordinary-send-review.json')) ==
+          original,
+      isTrue,
+    );
+  });
+  return capture;
+}
+
 void main() {
   setUpAll(loadCaptureFonts);
+  test(
+    'historical warning payment fixture keeps provenance and is refused',
+    () {
+      final capture = _ordinaryCapture();
+      NativeSigningRoundReview.fromNative(
+        capture,
+        expectedBinding: capture['review_binding'] as String,
+      );
+      const filename = 'signing_round_schema2_review.json';
+      final file = File('../fixtures/app/$filename');
+      final source = file.readAsStringSync();
+      final provenance = jsonDecode(
+        File('../fixtures/app/signing_round_schema2_review.provenance.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final publication = jsonDecode(
+        File('../fixtures/app/wire-compaction-provenance.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final projection = (publication['files'] as List).cast<Map>().singleWhere(
+        (entry) => entry['path'] == 'app/test/fixtures/$filename',
+      );
+      final checksum = Process.runSync('python3', [
+        '-c',
+        'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+        file.path,
+      ]);
+      const expected =
+          '21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b';
+      expect(checksum.exitCode, 0);
+      expect((checksum.stdout as String).trim(), expected);
+      expect(provenance['sha256'], expected);
+      expect(provenance['source'], 'wire-compaction-provenance.json');
+      expect(provenance['publicFixturesOnly'], isTrue);
+      expect(publication['publicFixturesOnly'], isTrue);
+      expect(publication['factsEdited'], isFalse);
+      expect(projection['sha256'], expected);
+      expect(projection['bytes'], file.lengthSync());
+      final historical = jsonDecode(source) as Map<String, dynamic>;
+      expect(historical['schema_version'], 2);
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          historical,
+          expectedBinding: historical['review_binding'] as String,
+        ),
+        throwsFormatException,
+      );
+      expect(file.readAsStringSync(), source);
+    },
+  );
+
   testWidgets('two-line card memo keeps its existing disclosure boundary', (
     tester,
   ) async {
@@ -325,12 +391,21 @@ void main() {
   }
   for (final terminal in [false, true]) {
     testWidgets(
-      'round uses terminal change flag instead of intermediate flag $terminal',
+      'synthetic round uses terminal change flag instead of intermediate flag $terminal',
       (tester) async {
-        final raw = jsonDecode(
-          File('../fixtures/app/signing_round_schema2_review.json')
-              .readAsStringSync(),
-        ) as Map<String, dynamic>;
+        final capture = _ordinaryCapture();
+        final binding = capture['review_binding'] as String;
+        final parent = NativeSigningRoundReview.fromNative(
+          capture,
+          expectedBinding: binding,
+        );
+        expect(parent.operationId, capture['operation_id']);
+        expect(parent.requestDigest, capture['request_digest']);
+        expect(parent.reviewBinding, binding);
+        expect(parent.network, SpendNetwork.mainnet);
+        expect(parent.members.single.ordinal, 0);
+        // Synthetic warning flags; the original producer capture stays intact.
+        final raw = jsonDecode(jsonEncode(capture)) as Map<String, dynamic>;
         final content = raw['content'] as Map<String, dynamic>;
         content['change_index_unusual'] = terminal;
         final members = content['members'] as List;
@@ -340,7 +415,7 @@ void main() {
         }
         final round = NativeSigningRoundReview.fromNative(
           raw,
-          expectedBinding: raw['review_binding'] as String,
+          expectedBinding: binding,
         );
         await tester.pumpWidget(
           host(

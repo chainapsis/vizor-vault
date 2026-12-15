@@ -1,0 +1,19 @@
+name: vaultbench
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: 1.0.0
+  ffi: ^2.1.4
+  mobile_scanner: 7.5.0
+  path_provider: ^2.1.5
+  qr_flutter: 4.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true

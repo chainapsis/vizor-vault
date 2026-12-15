@@ -16,6 +16,13 @@ impl Schema {
     const fn is_closed(self) -> bool {
         matches!(self, Self::RoundChild | Self::PqRequest | Self::PqResponse)
     }
+    fn accepts_authority_key(self, key: u8) -> bool {
+        match self {
+            Self::RoundRequest => matches!(key, 2 | 3 | 4 | 9),
+            Self::RoundResponse => matches!(key, 2 | 3 | 4 | 7 | 8 | 10 | 11),
+            _ => key <= self.last_key(),
+        }
+    }
     fn last_key(self) -> u8 {
         match self {
             Self::Account => 6,
@@ -100,6 +107,17 @@ impl<'a> Reader<'a> {
         }
         Ok(value)
     }
+    // Only the two outer member arrays may exceed the generic container cap.
+    // Even a one-byte PCZT takes 76 bytes per member. A single signature
+    // and its containing array cost at least 70 bytes.
+    fn member_count(&self, len: u64, minimum: usize) -> Result<usize, Error> {
+        let count = usize::try_from(len).map_err(|_| Error::ResourceLimit)?;
+        if count > crate::signing_limits().members || count > (self.bytes.len() - self.at) / minimum
+        {
+            return Err(Error::ResourceLimit);
+        }
+        Ok(count)
+    }
     fn protocol_map(&mut self, schema: Schema, depth: u8) -> Result<Fields<'a>, Error> {
         if depth > 8 {
             return Err(Error::ResourceLimit);
@@ -123,7 +141,7 @@ impl<'a> Reader<'a> {
             previous = Some(key);
             if key == 0
                 || key >= 64
-                || (key > schema.last_key() && key < 20)
+                || (!schema.accepts_authority_key(key) && key < 20)
                 // Closed schemas have no information keys.
                 || (key >= 20 && schema.is_closed())
                 || (key == 1
@@ -150,10 +168,7 @@ impl<'a> Reader<'a> {
                 if major != 4 {
                     return Err(Error::CborShape);
                 }
-                let count = Self::count(len)?;
-                if count > crate::MAX_SIGNING_ROUND_MEMBERS {
-                    return Err(Error::ResourceLimit);
-                }
+                let count = self.member_count(len, 70)?;
                 for _ in 0..count {
                     self.value(depth + 2, false)?;
                 }
@@ -165,14 +180,7 @@ impl<'a> Reader<'a> {
                 if depth + 1 > 8 {
                     return Err(Error::ResourceLimit);
                 }
-                let count = Self::count(len)?;
-                let limit = match child {
-                    Schema::RoundChild => crate::MAX_SIGNING_ROUND_MEMBERS,
-                    _ => return Err(Error::CborShape),
-                };
-                if count > limit {
-                    return Err(Error::ResourceLimit);
-                }
+                let count = self.member_count(len, 76)?;
                 for _ in 0..count {
                     self.protocol_map(child, depth + 2)?;
                 }

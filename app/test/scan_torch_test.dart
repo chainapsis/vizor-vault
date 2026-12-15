@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show Tristate;
+import 'dart:ui'
+    show DisplayFeature, DisplayFeatureState, DisplayFeatureType, Tristate;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -131,6 +132,71 @@ void main() {
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final address in [false, true]) {
       final kind = address ? 'address' : 'request';
+      testWidgets(
+        '$kind scanner keeps one camera and its controls clear of the hinge',
+        (tester) async {
+          _viewport(tester, const Size(390, 844));
+          addTearDown(tester.view.resetDisplayFeatures);
+          final scan = _Scan(tester);
+          var cancels = 0;
+          await scan.mount(
+            (camera) => SharedScanPresentation(
+              requestViewfinder: !address,
+              addressViewfinder: address,
+              camera: camera,
+              message: ScreenCopy.pointCameraAtRequest,
+              onCancel: () async => cancels++,
+            ),
+          );
+          await scan.state(available: true, enabled: false);
+          final camera = find.byType(QrCamera);
+          final owner = tester.state(camera);
+          final cancel = vaultControl(VaultSemanticIds.requestCancel);
+          for (final (hinge, pane) in [
+            (
+              const Rect.fromLTWH(420, 0, 24, 800),
+              const Rect.fromLTWH(0, 0, 420, 800),
+            ),
+            (
+              const Rect.fromLTWH(360, 0, 24, 800),
+              const Rect.fromLTWH(384, 0, 480, 800),
+            ),
+          ]) {
+            tester.view
+              ..physicalSize = const Size(864, 800)
+              ..displayFeatures = [
+                DisplayFeature(
+                  bounds: hinge,
+                  type: DisplayFeatureType.hinge,
+                  state: DisplayFeatureState.postureHalfOpened,
+                ),
+              ];
+            await tester.pumpAndSettle();
+            expect(tester.state(camera), same(owner));
+            expect(scan.ids, hasLength(1));
+            expect(tester.getRect(camera), pane);
+            for (final target in [
+              _window,
+              _flashlight,
+              find.byKey(const ValueKey('scan-status-scroll')),
+              if (address) find.text(ScreenCopy.addressQrOnly),
+              cancel,
+            ]) {
+              final rect = tester.getRect(target);
+              expect(rect.intersect(pane), rect);
+            }
+            expect(_flashlight.hitTestable(), findsOneWidget);
+            expect(cancel.hitTestable(), findsOneWidget);
+          }
+          await tester.tap(_flashlight);
+          await tester.pump();
+          expect(scan.writes, [true]);
+          await tester.tap(cancel);
+          expect(cancels, 1);
+        },
+        variant: TargetPlatformVariant({platform}),
+      );
+
       testWidgets(
         '$kind viewfinder shows a native-confirmed flashlight hint in the frame',
         (tester) async {

@@ -27,11 +27,6 @@ final class PlatformExperimentalSettingClient
       _set = 'oneTimeAddressVerificationSet',
       _unavailable = 'one_time_address_verification_setting_unavailable';
 
-  const PlatformExperimentalSettingClient.pqTransparentSigning()
-    : _read = 'pqTransparentSigningRead',
-      _set = 'pqTransparentSigningSet',
-      _unavailable = 'pq_transparent_signing_setting_unavailable';
-
   final String _read, _set, _unavailable;
   static const _channel = PlatformCapabilityClient.channel;
 

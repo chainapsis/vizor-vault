@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -41,10 +40,8 @@ Map<String, Object> _receipt(String seed) => {
   'frame': {'size': 21, 'modules': '1' * (21 * 21)},
 };
 
-AccountDisplay _display(String seed) => AccountDisplay.fromReceiveAddress(
-  _receipt(seed),
-  lifetime: const UntimedQrLifetime(),
-);
+AccountDisplay _display(String seed) =>
+    AccountDisplay.fromReceiveAddress(_receipt(seed));
 
 class _Presentation implements QrPresentationClient {
   final open = <String>{};
@@ -128,7 +125,7 @@ void main() {
           () => AccountDisplay.fromReceiveAddress({
             ..._receipt('q'),
             ...mutation,
-          }, lifetime: const UntimedQrLifetime()),
+          }),
           throwsA(isA<NativeFailure>()),
         );
       }

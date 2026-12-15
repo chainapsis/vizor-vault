@@ -81,7 +81,6 @@ class RecordingAddressService implements AddressCheckClient {
         'version': 1,
         'id': id,
         'handle': ordinal.toRadixString(16).padLeft(64, '0'),
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
       }, id);
   @override
   Future<AddressVerification> verify(String id, String handle) async {

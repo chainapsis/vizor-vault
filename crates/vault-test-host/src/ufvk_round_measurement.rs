@@ -38,9 +38,7 @@ use vault_protocol::{
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
     MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, RequestId, SeedFingerprint, SigningRequest,
     SigningResponse, UrFragmentEncoder, UrReassembler,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundRequestReassembler,
         SigningRoundRequestReceiveStatus, SigningRoundResponseReassembler,
@@ -67,9 +65,7 @@ use vault_core::spend::ReviewPool;
 #[cfg(test)]
 use vault_protocol::ActionSignature;
 #[cfg(test)]
-use vault_protocol::signing_round::{
-    AcceptedPrefixDigest, SigningRoundResponse, SigningRoundResponseItem,
-};
+use vault_protocol::signing_round::{SigningRoundResponse, SigningRoundResponseItem};
 
 const TARGET_MEMBERS: usize = 40;
 const TARGET_SIGNATURES: usize = 96;
@@ -167,10 +163,9 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
         decoded == message && decoded.encode()? == bytes,
         "public source-part pairing is not canonical"
     );
-    // The canonical 40/96 mainnet measurement is 201 bytes above the common
-    // envelope limit when rebuilt with longer Testnet unified addresses. Keep
-    // the same builder and 3/2-signature distribution, dropping only the last
-    // two-signature member so the request remains a valid production envelope.
+    // Keep the established 39/94 source-part carrier and its 3/2-signature
+    // distribution. The independent 40/96 positive control is tested separately;
+    // this carrier is a transport boundary, not the maximum supported shape.
     const MEMBERS: usize = TARGET_MEMBERS - 1;
     const SIGNATURES: usize = TARGET_SIGNATURES - 2;
     let counts = (0..MEMBERS)
@@ -183,7 +178,7 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
         counts,
         MEMBERS,
         SIGNATURES,
-        Some("40/96 Testnet encoding exceeds the common envelope limit".to_owned()),
+        Some("fixed 39/94 source-part transport carrier".to_owned()),
     )?;
     let review_oracle = source_part_review_oracle(&pairing, &shape)?;
     Ok(PublicSourcePartRound {
@@ -201,7 +196,7 @@ fn source_part_review_oracle(
 ) -> Result<serde_json::Value> {
     let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         shape.request.clone(),
@@ -211,30 +206,18 @@ fn source_part_review_oracle(
     let projection = prepared
         .response_projection(FRAGMENT_DATA_BYTES)
         .map_err(|error| anyhow::anyhow!("response projection: {error:?}"))?;
-    let children = shape.request.children();
-    let first_ordinal = children
-        .first()
-        .context("source-part round is empty")?
-        .global_ordinal();
-    let end_ordinal = children
-        .last()
-        .and_then(|child| child.global_ordinal().checked_add(1))
-        .context("source-part round ordinal overflow")?;
     let members = prepared
         .member_reviews()
         .zip(prepared.member_review_hashes())
-        .map(|((global_ordinal, member), (hash_ordinal, review_hash))| {
-            ensure!(
-                global_ordinal == hash_ordinal,
-                "source-part review order changed"
-            );
+        .map(|((ordinal, member), (hash_ordinal, review_hash))| {
+            ensure!(ordinal == hash_ordinal, "source-part review order changed");
             let vault_core::signing_round_verification::SigningMemberReview::Payment(review) =
                 member
             else {
                 anyhow::bail!("source-part round contains a non-payment member")
             };
             Ok(json!({
-                "globalOrdinal": global_ordinal,
+                "ordinal": ordinal,
                 "requestId": hex::encode(review.request_id),
                 "requestDigest": hex::encode(review.request_digest),
                 "reviewHash": hex::encode(review_hash.as_bytes()),
@@ -259,17 +242,13 @@ fn source_part_review_oracle(
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "schema": "seal.signing-round-review-oracle.v1",
-        "profile": "signing_round_v1",
+        "profile": "signing_request",
         "purpose": "payment",
         "operationId": hex::encode(shape.request.operation_id().as_bytes()),
-        "manifestDigest": hex::encode(shape.request.manifest_digest().as_bytes()),
-        "roundIndex": shape.request.round_index(),
-        "roundCount": prepared.round_count(),
-        "firstOrdinal": first_ordinal,
-        "endOrdinal": end_ordinal,
-        "expectedPrefixDigest": shape.request.expected_prefix_digest().map(|value| hex::encode(value.as_bytes())),
-        "projectedPrefixDigest": hex::encode(prepared.projected_prefix_digest()),
-        "finalRound": prepared.final_round(),
+        "requestDigest": hex::encode(shape.request.round_digest().as_bytes()),
+        "network": shape.request.network() as u8,
+        "accountCommitment": hex::encode(shape.request.account_commitment().as_bytes()),
+        "memberCount": shape.request.children().len(),
         "reviewBinding": hex::encode(prepared.review().binding().as_bytes()),
         "projectedResponse": {
             "canonicalBytes": projection.canonical_bytes(),
@@ -479,27 +458,10 @@ fn build_shape_from_variants(
         combined_pczt_bytes <= MAX_PCZT_BYTES,
         "combined PCZT bytes exceed protocol limit"
     );
-    let children = members
-        .iter()
-        .enumerate()
-        .map(|(index, member)| {
-            LogicalManifestChild::new(
-                index as u32,
-                member.request.request_id,
-                member.request.request_digest,
-            )
-        })
-        .collect::<Vec<_>>();
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         operation_id(name),
         pairing.network,
         pairing.account_commitment,
-        children,
-        vec![LogicalManifestRound::new(0, 0, members.len() as u32)],
-        vec![],
-    )?;
-    let request = SigningRoundRequest::round_zero(
-        manifest,
         members
             .iter()
             .enumerate()
@@ -515,7 +477,7 @@ fn build_shape_from_variants(
     );
     let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         request.clone(),
@@ -583,7 +545,7 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
         7u32.wrapping_add(ordinal as u32),
         orchard::keys::Scope::External,
     );
-    let recipient_address = UnifiedAddress::from_receivers(Some(recipient), None, None)
+    let recipient_address = UnifiedAddress::from_receivers(Some(recipient), None, None, None, None)
         .context("form recipient unified address")?
         .encode(&params);
     // Eight three-spend members turn the builder's otherwise padded third
@@ -597,7 +559,7 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
     );
     let second_recipient_address = boundary_payment
         .then(|| {
-            UnifiedAddress::from_receivers(Some(second_recipient), None, None)
+            UnifiedAddress::from_receivers(Some(second_recipient), None, None, None, None)
                 .context("form second recipient unified address")
                 .map(|address| address.encode(&params))
         })
@@ -606,7 +568,7 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
         1u32.wrapping_add(ordinal as u32),
         orchard::keys::Scope::Internal,
     );
-    let change_address = UnifiedAddress::from_receivers(Some(change), None, None)
+    let change_address = UnifiedAddress::from_receivers(Some(change), None, None, None, None)
         .context("form change unified address")?
         .encode(&params);
     let target_height = synthetic_nu6_3_target_height(network)?;
@@ -978,7 +940,7 @@ pub fn verify_response_capture(
     let response_bytes = reassemble_response(&frames)?;
     let context = SigningAccountContext::from_account_export(&pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         request.clone(),
@@ -1002,7 +964,7 @@ pub fn verify_response_capture(
         .enumerate()
     {
         ensure!(
-            request_child.global_ordinal() == index as u32 && original_metadata.ordinal == index,
+            request_child.ordinal() == index as u32 && original_metadata.ordinal == index,
             "response/original order mismatch"
         );
         ensure!(
@@ -1118,7 +1080,7 @@ fn build_signed_test_response(
 ) -> Result<SigningRoundResponse> {
     let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
-    let prepared = rounds::prepare_round_zero(
+    let prepared = rounds::prepare_request(
         &context,
         SpendPolicy::provisional(pairing.network),
         shape.request.clone(),
@@ -1126,7 +1088,6 @@ fn build_signed_test_response(
     )
     .map_err(|error| anyhow::anyhow!("prepare test response: {error:?}"))?;
     let aggregate = vault_protocol::ReviewHash::new(*prepared.review().binding().as_bytes());
-    let prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
     let review_hashes = prepared.member_review_hashes().collect::<Vec<_>>();
     let required = prepared
         .member_reviews()
@@ -1202,7 +1163,6 @@ fn build_signed_test_response(
     Ok(SigningRoundResponse::new(
         &shape.request,
         aggregate,
-        prefix,
         children,
     )?)
 }
@@ -1254,7 +1214,6 @@ fn limits() -> SigningRoundLimits {
         MAX_SIGNING_ROUND_MEMBERS,
         4096,
         MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
-        8 * 1024 * 1024,
         8 * 1024 * 1024,
         MAX_SIGNING_ROUND_MEMBERS,
     )
@@ -1333,21 +1292,127 @@ mod tests {
         assert_eq!(source.pairing.network, NetworkId::Testnet);
         assert_eq!(source.pairing.account_index, 0);
         assert_eq!(
-            hex::encode(source.pairing.account_commitment.as_bytes()),
-            "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
+            Message::AccountExport(source.pairing.clone())
+                .encode()
+                .unwrap(),
+            include_bytes!("../../../fixtures/hash-domains-v1/native-vault/account-export.cbor")
+                .as_slice()
         );
+        let commitment = hex::encode(source.pairing.account_commitment.as_bytes());
         assert_eq!(source.member_count, 39);
         assert_eq!(source.required_signatures, 94);
         let oracle = source.review_oracle.as_object().unwrap();
         assert_eq!(oracle["schema"], "seal.signing-round-review-oracle.v1");
-        assert_eq!(oracle["profile"], "signing_round_v1");
+        assert_eq!(oracle["profile"], "signing_request");
         assert_eq!(oracle["purpose"], "payment");
-        assert_eq!(oracle["roundIndex"], 0);
-        assert_eq!(oracle["roundCount"], 1);
-        assert_eq!(oracle["firstOrdinal"], 0);
-        assert_eq!(oracle["endOrdinal"], 39);
+        assert_eq!(
+            oracle["operationId"],
+            hex::encode(source.request.operation_id().as_bytes())
+        );
+        assert_eq!(
+            oracle["requestDigest"],
+            hex::encode(source.request.round_digest().as_bytes())
+        );
+        assert_eq!(oracle["network"], 2);
+        assert_eq!(
+            oracle["accountCommitment"],
+            hex::encode(source.pairing.account_commitment.as_bytes())
+        );
+        assert_eq!(oracle["memberCount"], 39);
+        for retired in [
+            "manifestDigest",
+            "roundIndex",
+            "roundCount",
+            "firstOrdinal",
+            "endOrdinal",
+            "expectedPrefixDigest",
+            "projectedPrefixDigest",
+            "finalRound",
+        ] {
+            assert!(!oracle.contains_key(retired), "retired authority {retired}");
+        }
+        let context = SigningAccountContext::from_account_export(&source.pairing).unwrap();
+        let prepared = rounds::prepare_request(
+            &context,
+            SpendPolicy::provisional(NetworkId::Testnet),
+            source.request.clone(),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(
+            oracle["reviewBinding"],
+            hex::encode(prepared.review().binding().as_bytes())
+        );
+        let projection = prepared.response_projection(FRAGMENT_DATA_BYTES).unwrap();
+        assert_eq!(
+            oracle["projectedResponse"]["canonicalBytes"],
+            projection.canonical_bytes()
+        );
+        assert_eq!(
+            oracle["projectedResponse"]["fragmentCount"],
+            projection.fragment_count()
+        );
+        assert_eq!(oracle["feeZat"], prepared.review().fee_zat());
+        assert_eq!(
+            oracle["totalLeavingZat"],
+            prepared.review().total_leaving_zat()
+        );
+        let expected_pools = prepared.review().pools().iter().map(|pool| serde_json::json!({
+            "pool": pool_name(pool.pool()), "inputZat": pool.input_zat(),
+            "ownedOutputZat": pool.owned_output_zat(), "externalOutputZat": pool.external_output_zat(),
+            "netZat": pool.net_zat().to_string(),
+        })).collect::<Vec<_>>();
+        assert_eq!(oracle["pools"], serde_json::json!(expected_pools));
+        let expected_intermediates = prepared
+            .review()
+            .verified_intermediates()
+            .iter()
+            .map(|value| {
+                serde_json::json!({
+                    "parentOrdinal": value.parent_ordinal(), "pool": pool_name(value.pool()),
+                    "actionIndex": value.action_index(), "valueZat": value.value_zat(),
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            oracle["verifiedIntermediates"],
+            serde_json::json!(expected_intermediates)
+        );
+        assert_eq!(source.request.encode().unwrap().len(), 66_025);
         let members = oracle["members"].as_array().unwrap();
         assert_eq!(members.len(), 39);
+        for (index, ((ordinal, review), (hash_ordinal, hash))) in prepared
+            .member_reviews()
+            .zip(prepared.member_review_hashes())
+            .enumerate()
+        {
+            assert_eq!(ordinal, index as u32);
+            assert_eq!(hash_ordinal, ordinal);
+            let vault_core::signing_round_verification::SigningMemberReview::Payment(review) =
+                review
+            else {
+                panic!("source-part payment member");
+            };
+            let member = &members[index];
+            assert_eq!(member["ordinal"], ordinal);
+            assert_eq!(member["requestId"], hex::encode(review.request_id));
+            assert_eq!(member["requestDigest"], hex::encode(review.request_digest));
+            assert_eq!(member["reviewHash"], hex::encode(hash.as_bytes()));
+            assert_eq!(member["effectHash"], hex::encode(review.effect_hash));
+            assert_eq!(
+                member["shieldedSighash"],
+                hex::encode(review.shielded_sighash)
+            );
+            let coordinates = review
+                .required_signatures
+                .iter()
+                .map(|signature| {
+                    assert_eq!(signature.pool, vault_core::spend::ReviewPool::Ironwood);
+                    serde_json::json!({"pool": "ironwood", "actionIndex": signature.action_index})
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(member["requiredSignatures"], serde_json::json!(coordinates));
+        }
         assert_eq!(
             members
                 .iter()
@@ -1357,8 +1422,7 @@ mod tests {
         );
         assert!(members.iter().all(|member| {
             member["network"] == "testnet"
-                && member["accountCommitment"]
-                    == "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4"
+                && member["accountCommitment"] == commitment
                 && member["requiredSignatures"]
                     .as_array()
                     .unwrap()
@@ -1381,7 +1445,8 @@ mod tests {
         let exact = exact.unwrap();
         assert_eq!(exact.metadata.actual_members, 40);
         assert_eq!(exact.metadata.actual_signatures, 96);
-        assert_eq!(exact.metadata.request_bytes, 70_439);
+        assert_eq!(exact.metadata.request_bytes, 67_468);
+        assert_eq!(exact.metadata.combined_pczt_bytes, 64_296);
         assert!(exact.metadata.combined_pczt_bytes <= MAX_PCZT_BYTES);
         assert!(exact.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
         let error = build_shape(
@@ -1457,7 +1522,6 @@ mod tests {
         let wrong = SigningRoundResponse::new(
             &generated.comparative.request,
             response.aggregate_review_hash(),
-            response.accepted_prefix_digest(),
             wrong_children,
         )
         .unwrap();
@@ -1477,7 +1541,6 @@ mod tests {
         let reordered = SigningRoundResponse::new(
             &generated.comparative.request,
             response.aggregate_review_hash(),
-            response.accepted_prefix_digest(),
             reordered,
         )
         .unwrap();
@@ -1497,7 +1560,6 @@ mod tests {
             SigningRoundResponse::new(
                 &generated.comparative.request,
                 response.aggregate_review_hash(),
-                response.accepted_prefix_digest(),
                 missing,
             )
             .is_err()

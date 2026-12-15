@@ -16,14 +16,12 @@ use pczt::{
 use serde_json::json;
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{SigningRoundLimits, prepare_round_zero},
+    signing_round_verification::{SigningRoundLimits, prepare_request},
     spend::SpendPolicy,
 };
 use vault_protocol::{
     NetworkId, PoolId, RequestId, SaplingProofKeyScope, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -39,7 +37,7 @@ pub struct Nu8Signed {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(40, 5120, 96, 71680, 2_787_347, 40).unwrap()
+    SigningRoundLimits::for_signing_request().unwrap()
 }
 
 /// Signs `original` with the public BIP-39 test vault, verifies the response against
@@ -76,22 +74,14 @@ pub fn sign_prove_extract(
         export.account_commitment,
         signer_view_bytes(&original_bytes)?,
     )?;
-    let manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x89; 32]),
         network,
         export.account_commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, child)],
     )?;
-    let request =
-        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])?;
     let prepared = identity
-        .prepare_signing_round_zero(policy, request.clone(), limits())
+        .prepare_signing_request(policy, request.clone(), limits())
         .map_err(|e| anyhow!("review: {e:?}"))?;
     let binding = prepared.review().binding();
     let operation = prepared
@@ -101,11 +91,30 @@ pub fn sign_prove_extract(
     let completed = material
         .finish_signing_round(operation, &lease)
         .map_err(|e| anyhow!("sign: {e:?}"))?;
-    let verified = prepare_round_zero(&account, policy, request, limits())
+    let verified = prepare_request(&account, policy, request, limits())
         .map_err(|e| anyhow!("host prepare: {e:?}"))?
         .verify_response(completed.canonical_response())
         .map_err(|e| anyhow!("verify response against original: {e:?}"))?;
     let response = verified.response();
+
+    // Match the original action positions after the builder's shuffle. Owned
+    // change counterparts need signatures, but preauthorized padding does not.
+    let unsigned_orchard = original
+        .orchard()
+        .actions()
+        .iter()
+        .enumerate()
+        .filter(|(_, action)| action.spend().spend_auth_sig().is_none())
+        .map(|(index, _)| index);
+    let signed_orchard = response.children()[0]
+        .signatures()
+        .iter()
+        .filter(|signature| signature.pool == PoolId::Orchard)
+        .map(|signature| signature.action_index as usize);
+    ensure!(
+        unsigned_orchard.eq(signed_orchard),
+        "Orchard signatures differ from the original unsigned actions"
+    );
 
     let original_sighash = Signer::new(original.clone())
         .map_err(|e| anyhow!("original sighash: {e:?}"))?
@@ -121,7 +130,7 @@ pub fn sign_prove_extract(
     let dfvk = ufvk.sapling().context("Sapling viewing key")?;
     // Host role: attach each P2PKH input's public-key preimage so the signature can be
     // placed in a scriptSig. Candidates come from the account's public transparent key.
-    let account_pubkey = ufvk.transparent().context("transparent viewing key")?;
+    let account_pubkey = ufvk.p2pkh().context("transparent viewing key")?;
     let mut preimages = Vec::new();
     for input in original.transparent().inputs() {
         let mut found = Vec::new();

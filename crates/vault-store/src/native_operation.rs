@@ -5,14 +5,17 @@
 //! obtain the borrowed bytes through the approved protected key-access operation.
 //! Neither this surface nor its lease is exposed through the Dart JSON bridge.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 use vault_protocol::ReviewHash;
 use vault_protocol::signing_round::{
-    AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
+    SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
 };
 use zeroize::Zeroize;
 use zeroize::Zeroizing;
+
+mod pq;
+pub use pq::{NativePqOperation, PreparedPqOperation};
 
 use crate::{
     native_vault::FreshVaultSigningContext, native_vault::VaultProcessViewingIdentity,
@@ -22,15 +25,27 @@ use vault_core::spend::SpendPolicy;
 
 struct NativeLease([u8; 32]);
 
+#[cfg(test)]
+thread_local! {
+    static NATIVE_LEASE_CLEANUP: std::cell::Cell<(usize, bool)> = const {
+        std::cell::Cell::new((0, true))
+    };
+}
+
 impl Drop for NativeLease {
     fn drop(&mut self) {
         self.0.zeroize();
+        #[cfg(test)]
+        NATIVE_LEASE_CLEANUP.with(|probe| {
+            let (drops, erased) = probe.get();
+            probe.set((drops + 1, erased && self.0.iter().all(|byte| *byte == 0)));
+        });
     }
 }
 
 use vault_core::{
     round_validation::{
-        ComputedPrefix, ValidatedRound, prepare as prepare_round,
+        ValidatedRound, prepare as prepare_round,
         recompute_candidate_review as compute_candidate_review,
     },
     signing_round_verification::{SigningMemberReview, SigningRoundLimits},
@@ -42,7 +57,6 @@ use vault_core::{
     signing_round_verification::SigningRoundReview,
     signing_round_verification::SigningRoundReviewBinding,
 };
-use vault_protocol::logical_manifest::LogicalSigningManifest;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundApprovalError {
@@ -61,43 +75,6 @@ pub enum SigningRoundFinishError {
     ResourceLimit,
 }
 
-pub struct ComputedSigningPrefix {
-    state: Arc<ComputedPrefix>,
-    manifest: Arc<LogicalSigningManifest>,
-}
-
-impl ComputedSigningPrefix {
-    #[cfg(test)]
-    fn coordinates_for_test(&self) -> (u32, u32) {
-        let mut decoder = minicbor::Decoder::new(self.state.canonical_cbor());
-        match decoder.array().unwrap().unwrap() {
-            12 => {
-                for _ in 0..4 {
-                    decoder.skip().unwrap();
-                }
-            }
-            9 => {
-                for _ in 0..2 {
-                    decoder.skip().unwrap();
-                }
-            }
-            _ => panic!("unexpected computed prefix schema"),
-        }
-        (decoder.u32().unwrap(), decoder.u32().unwrap())
-    }
-    pub fn digest(&self) -> [u8; 32] {
-        self.state.digest()
-    }
-    #[cfg(test)]
-    pub(crate) fn accepted_round_index(&self) -> u32 {
-        self.coordinates_for_test().0
-    }
-    #[cfg(test)]
-    pub(crate) fn next_ordinal(&self) -> u32 {
-        self.coordinates_for_test().1
-    }
-}
-
 pub struct PreparedSigningRound {
     state: ValidatedRound,
     limits: SigningRoundLimits,
@@ -106,21 +83,11 @@ pub struct PreparedSigningRound {
     #[cfg(test)]
     revalidation_failure: Option<usize>,
     identity: VaultViewingIdentityBinding,
-    prior: Option<Arc<ComputedSigningPrefix>>,
 }
 
 impl PreparedSigningRound {
     pub fn review(&self) -> &SigningRoundReview {
         self.state.review()
-    }
-    pub fn projected_prefix_digest(&self) -> [u8; 32] {
-        self.state.projected_prefix_digest()
-    }
-    pub fn final_round(&self) -> bool {
-        self.state.final_round()
-    }
-    pub fn round_count(&self) -> usize {
-        self.state.round_count()
     }
     pub fn member_reviews(&self) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>)> {
         self.state.member_reviews()
@@ -146,9 +113,13 @@ impl PreparedSigningRound {
         &self,
     ) -> Result<Zeroizing<Vec<u8>>, SigningRoundProjectionError> {
         let mut encoded = Zeroizing::new(Vec::new());
+        // Reserve the bound before writing private reviews: growing later
+        // would release an earlier allocation without zeroizing its bytes.
         encoded
-            .try_reserve_exact(9)
+            .try_reserve_exact(self.limits.max_review_bytes())
             .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
+        #[cfg(test)]
+        let initial_capacity = encoded.capacity();
         encoded.extend_from_slice(b"SRVW\x02");
         encoded.extend_from_slice(
             &u32::try_from(self.state.members().len())
@@ -169,13 +140,6 @@ impl PreparedSigningRound {
             if next > self.limits.max_review_bytes() {
                 return Err(SigningRoundProjectionError::ResourceLimit);
             }
-            encoded
-                .try_reserve_exact(
-                    9usize
-                        .checked_add(review.len())
-                        .ok_or(SigningRoundProjectionError::ResourceLimit)?,
-                )
-                .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
             encoded.extend_from_slice(&ordinal.to_be_bytes());
             encoded.push(match member.purpose() {
                 vault_core::signing_round_verification::SigningPurpose::Payment => 0,
@@ -187,6 +151,8 @@ impl PreparedSigningRound {
                     .to_be_bytes(),
             );
             encoded.extend_from_slice(&review);
+            #[cfg(test)]
+            assert_eq!(encoded.capacity(), initial_capacity);
         }
         Ok(encoded)
     }
@@ -256,22 +222,15 @@ impl NativeSigningRoundOperation {
         let PreparedSigningRound {
             state,
             identity,
-            prior: native_prior,
             limits: _,
             #[cfg(test)]
                 request: _,
             #[cfg(test)]
             revalidation_failure,
         } = self.prepared;
-        let (request, members, prepared_candidate, prior, prepared_review, limits) =
-            state.into_parts();
+        let (request, members, prepared_review, limits) = state.into_parts();
         if identity != context.identity().binding() {
             return Err(SigningRoundFinishError::IdentityMismatch);
-        }
-        match (&native_prior, &prior) {
-            (None, None) => {}
-            (Some(native), Some(shared)) if Arc::ptr_eq(&native.state, shared) => {}
-            _ => return Err(SigningRoundFinishError::BindingMismatch),
         }
         let mut fresh = Vec::new();
         fresh
@@ -301,36 +260,11 @@ impl NativeSigningRoundOperation {
         refs.try_reserve_exact(fresh.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
         for (child, member) in request.children().iter().zip(&fresh) {
-            refs.push((child.global_ordinal(), member.as_ref()));
+            refs.push((child.ordinal(), member.as_ref()));
         }
-        let (candidate, review) = {
-            let manifest = match &native_prior {
-                Some(prefix) => prefix.manifest.as_ref(),
-                None => request
-                    .manifest()
-                    .ok_or(SigningRoundFinishError::BindingMismatch)?,
-            };
-            let round = manifest
-                .rounds()
-                .get(
-                    usize::try_from(request.round_index())
-                        .map_err(|_| SigningRoundFinishError::BindingMismatch)?,
-                )
-                .ok_or(SigningRoundFinishError::BindingMismatch)?;
-            let (candidate, review) = compute_candidate_review(
-                &request,
-                manifest,
-                round,
-                prior.as_deref(),
-                &refs,
-                &limits,
-            )
+        let review = compute_candidate_review(&request, &refs, &limits)
             .map_err(map_aggregate_finish_error)?;
-            (candidate, review)
-        };
-        if candidate.canonical_cbor() != prepared_candidate.canonical_cbor()
-            || review.binding() != prepared_review.binding()
-        {
+        if review != prepared_review {
             return Err(SigningRoundFinishError::BindingMismatch);
         }
         let mut expected = Vec::new();
@@ -349,7 +283,7 @@ impl NativeSigningRoundOperation {
                     location.action_index,
                 ));
             }
-            expected.push((child.global_ordinal(), coordinates));
+            expected.push((child.ordinal(), coordinates));
         }
         let mut transparent_children = BTreeSet::new();
         let mut sapling_scopes = BTreeSet::new();
@@ -392,7 +326,6 @@ impl NativeSigningRoundOperation {
         let typed_response = SigningRoundResponse::new_with_sapling_proof_keys(
             &request,
             ReviewHash::new(*review.binding().as_bytes()),
-            AcceptedPrefixDigest::new(candidate.digest()),
             items,
             sapling_proof_keys,
         )
@@ -400,16 +333,9 @@ impl NativeSigningRoundOperation {
         let canonical_response = typed_response
             .encode_sensitive()
             .map_err(|_| SigningRoundFinishError::Protocol)?;
-        let (candidate, manifest) = candidate
-            .into_prefix(request, prior)
-            .map_err(|_| SigningRoundFinishError::BindingMismatch)?;
         Ok(CompletedSigningRound {
             typed_response,
             canonical_response,
-            candidate: ComputedSigningPrefix {
-                state: Arc::new(candidate),
-                manifest,
-            },
         })
     }
 }
@@ -424,20 +350,11 @@ fn fail_next_signing_round_finish_with_resource_limit() {
     SIGNING_ROUND_FINISH_RESOURCE_FAULT.with(|fault| fault.set(true));
 }
 
-/// A completed response and an unaccepted computed prefix candidate. This type
-/// exposes no continuation or publication authority.
+/// A completed response without native publication authority.
 ///
-/// ```compile_fail
-/// fn cannot_accept_candidate(
-///     completed: vault_store::native_operation::CompletedSigningRound,
-/// ) {
-///     completed.candidate().accept();
-/// }
-/// ```
 pub struct CompletedSigningRound {
     typed_response: SigningRoundResponse,
     canonical_response: Zeroizing<Vec<u8>>,
-    candidate: ComputedSigningPrefix,
 }
 
 pub struct CompletedSigningRoundResponse {
@@ -462,20 +379,12 @@ impl CompletedSigningRound {
     pub fn canonical_response(&self) -> &[u8] {
         &self.canonical_response
     }
-    pub fn candidate(&self) -> &ComputedSigningPrefix {
-        &self.candidate
-    }
-
-    /// Splits a completed result into response ownership and an unaccepted
-    /// prefix candidate. Neither part grants continuation authority.
-    pub fn into_publication_parts(self) -> (CompletedSigningRoundResponse, ComputedSigningPrefix) {
-        (
-            CompletedSigningRoundResponse {
-                typed_response: self.typed_response,
-                canonical_response: self.canonical_response,
-            },
-            self.candidate,
-        )
+    /// Transfers only the completed response; no continuation authority exists.
+    pub fn into_response(self) -> CompletedSigningRoundResponse {
+        CompletedSigningRoundResponse {
+            typed_response: self.typed_response,
+            canonical_response: self.canonical_response,
+        }
     }
 
     #[cfg(feature = "test-authorization")]
@@ -489,7 +398,7 @@ impl CompletedSigningRound {
     }
 }
 
-pub(crate) fn prepare_signing_round_zero(
+pub(crate) fn prepare_signing_request(
     identity: &VaultProcessViewingIdentity,
     policy: SpendPolicy,
     request: SigningRoundRequest,
@@ -497,44 +406,15 @@ pub(crate) fn prepare_signing_round_zero(
 ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
     #[cfg(test)]
     let test_request = request.clone();
-    let state = prepare_round(identity.signing_account(), policy, request, None, limits)?;
+    let state = prepare_round(identity.signing_account(), policy, request, limits)?;
     Ok(PreparedSigningRound {
         state,
         limits,
+        identity: identity.binding(),
         #[cfg(test)]
         request: test_request,
         #[cfg(test)]
         revalidation_failure: None,
-        identity: identity.binding(),
-        prior: None,
-    })
-}
-
-pub(crate) fn prepare_signing_round_continuation(
-    identity: &VaultProcessViewingIdentity,
-    policy: SpendPolicy,
-    request: SigningRoundRequest,
-    prior: Arc<ComputedSigningPrefix>,
-    limits: SigningRoundLimits,
-) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
-    #[cfg(test)]
-    let test_request = request.clone();
-    let state = prepare_round(
-        identity.signing_account(),
-        policy,
-        request,
-        Some(Arc::clone(&prior.state)),
-        limits,
-    )?;
-    Ok(PreparedSigningRound {
-        state,
-        limits,
-        #[cfg(test)]
-        request: test_request,
-        #[cfg(test)]
-        revalidation_failure: None,
-        identity: identity.binding(),
-        prior: Some(prior),
     })
 }
 
@@ -580,18 +460,25 @@ mod round_voting_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_approval_lease_erases_its_actual_owner_on_drop() {
+        let before = NATIVE_LEASE_CLEANUP.with(std::cell::Cell::get);
+        drop(NativeLease([7; 32]));
+        let after = NATIVE_LEASE_CLEANUP.with(std::cell::Cell::get);
+        assert_eq!(after, (before.0 + 1, true));
+    }
     use crate::native_vault::process_viewing_identity_from_raw_seed_for_test;
     use crate::test_support::load_fixture;
     use vault_core::signing_round_verification::SigningRoundPoolReview;
     use vault_core::{spend::SpendError, spend::SpendPolicy};
     use vault_protocol::{
         NetworkId,
-        logical_manifest::{LogicalManifestRound, LogicalOperationId, LogicalSigningManifest},
-        signing_round::{AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild},
+        logical_manifest::LogicalOperationId,
+        signing_round::{SigningRoundRequest, SigningRoundRequestChild},
     };
 
     fn round_limits() -> SigningRoundLimits {
-        SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+        SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).unwrap()
     }
 
     fn fixture_round(
@@ -608,77 +495,36 @@ mod tests {
                 SigningRoundRequestChild::new(ordinal as u32, request.clone())
             })
             .collect::<Vec<_>>();
-        let manifest = LogicalSigningManifest::new(
-            fixture.manifest.operation_id(),
-            fixture.manifest.network(),
-            fixture.manifest.account_commitment(),
-            fixture.manifest.children().to_vec(),
-            vec![LogicalManifestRound::new(0, 0, nodes as u32)],
-            fixture.manifest.edges().to_vec(),
+        let first = &fixture.requests[0];
+        let request = SigningRoundRequest::new(
+            fixture.operation_id,
+            first.network,
+            first.account_commitment,
+            children,
         )
         .unwrap();
-        let request = SigningRoundRequest::round_zero(manifest, children).unwrap();
         (fixture, request)
     }
 
-    fn fixture_partitioned_rounds(
-        name: &str,
-        nodes: usize,
-        edges: usize,
-        partitions: &[(u32, u32)],
-    ) -> (crate::test_support::LoadedFixture, LogicalSigningManifest) {
-        let fixture = load_fixture(name, nodes, edges);
-        let manifest = LogicalSigningManifest::new(
-            fixture.manifest.operation_id(),
-            fixture.manifest.network(),
-            fixture.manifest.account_commitment(),
-            fixture.manifest.children().to_vec(),
-            partitions
+    fn partition_request(
+        fixture: &crate::test_support::LoadedFixture,
+        start: usize,
+        end: usize,
+    ) -> SigningRoundRequest {
+        let first = &fixture.requests[start];
+        let mut id = *fixture.operation_id.as_bytes();
+        id[0] ^= start as u8;
+        SigningRoundRequest::new(
+            LogicalOperationId::new(id),
+            first.network,
+            first.account_commitment,
+            fixture.requests[start..end]
                 .iter()
                 .enumerate()
-                .map(|(index, (start, end))| LogicalManifestRound::new(index as u32, *start, *end))
+                .map(|(ordinal, r)| SigningRoundRequestChild::new(ordinal as u32, r.clone()))
                 .collect(),
-            fixture.manifest.edges().to_vec(),
         )
-        .unwrap();
-        (fixture, manifest)
-    }
-
-    fn request_for_round(
-        fixture: &crate::test_support::LoadedFixture,
-        manifest: &LogicalSigningManifest,
-        round_index: usize,
-        prior: Option<&ComputedSigningPrefix>,
-    ) -> SigningRoundRequest {
-        let round = &manifest.rounds()[round_index];
-        let children = (round.start_ordinal()..round.end_ordinal_exclusive())
-            .map(|ordinal| {
-                SigningRoundRequestChild::new(ordinal, fixture.requests[ordinal as usize].clone())
-            })
-            .collect();
-        if round_index == 0 {
-            SigningRoundRequest::round_zero(manifest.clone(), children).unwrap()
-        } else {
-            SigningRoundRequest::later(
-                manifest.operation_id(),
-                manifest.network(),
-                manifest.account_commitment(),
-                manifest.digest(),
-                round_index as u32,
-                AcceptedPrefixDigest::new(prior.unwrap().digest()),
-                children,
-            )
-            .unwrap()
-        }
-    }
-
-    fn prepared_prefix_for_graph_test(prepared: PreparedSigningRound) -> ComputedSigningPrefix {
-        let (request, _, candidate, prior, _, _) = prepared.state.into_parts();
-        let (candidate, manifest) = candidate.into_prefix(request, prior).unwrap();
-        ComputedSigningPrefix {
-            state: Arc::new(candidate),
-            manifest,
-        }
+        .unwrap()
     }
 
     fn assert_shared_prepared_equivalent(
@@ -687,14 +533,9 @@ mod tests {
     ) {
         assert_eq!(native.review(), pure.review());
         assert_eq!(
-            native.projected_prefix_digest(),
-            pure.projected_prefix_digest()
-        );
-        assert_eq!(
             native.response_projection(400).unwrap(),
             pure.response_projection(400).unwrap()
         );
-        assert_eq!(native.final_round(), pure.final_round());
         assert_eq!(
             native.member_reviews().collect::<Vec<_>>(),
             pure.member_reviews().collect::<Vec<_>>()
@@ -712,9 +553,9 @@ mod tests {
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let policy = SpendPolicy::provisional(NetworkId::Testnet);
         let native = identity
-            .prepare_signing_round_zero(policy, request.clone(), round_limits())
+            .prepare_signing_request(policy, request.clone(), round_limits())
             .unwrap();
-        let pure = vault_core::signing_round_verification::prepare_round_zero(
+        let pure = vault_core::signing_round_verification::prepare_request(
             identity.signing_account(),
             policy,
             request,
@@ -725,75 +566,26 @@ mod tests {
     }
 
     #[test]
-    fn shared_verifier_matches_native_continuation() {
-        let partitions = [(0, 1), (1, 3)];
-        let (fixture, manifest) = fixture_partitioned_rounds("consolidation", 3, 2, &partitions);
+    fn shared_verifier_matches_native_independent_partition_without_prior_response() {
+        let fixture = load_fixture("consolidation", 3, 2);
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let policy = SpendPolicy::provisional(NetworkId::Testnet);
-        let first_request = request_for_round(&fixture, &manifest, 0, None);
-        let native_prepared = identity
-            .prepare_signing_round_zero(policy, first_request.clone(), round_limits())
-            .unwrap();
-        let pure_prepared = vault_core::signing_round_verification::prepare_round_zero(
-            identity.signing_account(),
-            policy,
-            first_request,
-            round_limits(),
-        )
-        .unwrap();
-        assert_shared_prepared_equivalent(&native_prepared, &pure_prepared);
-
-        let native_prefix = Arc::new(prepared_prefix_for_graph_test(native_prepared));
-        let first_request = request_for_round(&fixture, &manifest, 0, None);
-        let items = first_request
-            .children()
-            .iter()
-            .map(|child| {
-                let validated = identity
-                    .signing_account()
-                    .validate_member(
-                        policy,
-                        child.request(),
-                        vault_core::spend::SpendScope::Single,
-                    )
-                    .unwrap();
-                let response = crate::spend::sign_fixture_member(validated, &[0; 32]).unwrap();
-                SigningRoundResponseItem::new(response.signatures.clone())
-            })
-            .collect();
-        let response = SigningRoundResponse::new(
-            &first_request,
-            ReviewHash::new(*pure_prepared.review().binding().as_bytes()),
-            AcceptedPrefixDigest::new(pure_prepared.projected_prefix_digest()),
-            items,
-        )
-        .unwrap()
-        .encode()
-        .unwrap();
-        let (_, verified_prefix) = pure_prepared
-            .verify_response(&response)
-            .unwrap()
-            .into_parts();
-        let pure_prefix = Arc::new(verified_prefix);
-        let second = request_for_round(&fixture, &manifest, 1, Some(&native_prefix));
-        let native = identity
-            .prepare_signing_round_continuation(
+        // Verify the second partition first. No previous review or response is supplied.
+        for (start, end) in [(1, 3), (0, 1)] {
+            let request = partition_request(&fixture, start, end);
+            let native = identity
+                .prepare_signing_request(policy, request.clone(), round_limits())
+                .unwrap();
+            let pure = vault_core::signing_round_verification::prepare_request(
+                identity.signing_account(),
                 policy,
-                second.clone(),
-                Arc::clone(&native_prefix),
+                request,
                 round_limits(),
             )
             .unwrap();
-        let pure = vault_core::signing_round_verification::prepare_round_continuation(
-            identity.signing_account(),
-            policy,
-            second,
-            pure_prefix,
-            round_limits(),
-        )
-        .unwrap();
-        assert_shared_prepared_equivalent(&native, &pure);
+            assert_shared_prepared_equivalent(&native, &pure);
+        }
     }
 
     #[test]
@@ -802,7 +594,7 @@ mod tests {
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let prepared = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 round_limits(),
@@ -816,7 +608,7 @@ mod tests {
             1
         );
         assert_eq!(prepared.review().pools().len(), 3);
-        assert_ne!(prepared.projected_prefix_digest(), [0; 32]);
+        assert_ne!(prepared.review().binding().as_bytes(), &[0; 32]);
     }
 
     #[test]
@@ -848,11 +640,13 @@ mod tests {
     }
 
     #[test]
-    fn signing_round_continuation_retains_cumulative_graph_and_current_review_only() {
-        // These graph fixtures use the published SDK raw `[0; 32]` seed. They
-        // are deliberately separate from the BIP39 entropy-zero VaultMaterial
-        // wrapper cases in round_fixture_tests.rs.
-        let partitions = [
+    fn signing_requests_keep_only_current_graph_and_local_ordinals() {
+        let fixture = load_fixture("multi-stage", 61, 60);
+        let identity =
+            process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
+        let policy = SpendPolicy::provisional(NetworkId::Testnet);
+        let mut bindings = std::collections::BTreeSet::new();
+        for (start, end) in [
             (0, 2),
             (2, 4),
             (4, 12),
@@ -861,71 +655,37 @@ mod tests {
             (36, 48),
             (48, 60),
             (60, 61),
-        ];
-        let (fixture, manifest) = fixture_partitioned_rounds("multi-stage", 61, 60, &partitions);
-        let identity =
-            process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
-        let policy = SpendPolicy::provisional(NetworkId::Testnet);
-        let mut accepted: Option<Arc<ComputedSigningPrefix>> = None;
-        let mut previous_digest = None;
-        let mut saw_prior_parent = false;
-
-        for round_index in 0..partitions.len() {
-            let request = request_for_round(&fixture, &manifest, round_index, accepted.as_deref());
-            let prepared = if let Some(prior) = &accepted {
-                identity
-                    .prepare_signing_round_continuation(
-                        policy,
-                        request,
-                        Arc::clone(prior),
-                        round_limits(),
-                    )
-                    .unwrap()
-            } else {
-                identity
-                    .prepare_signing_round_zero(policy, request, round_limits())
-                    .unwrap()
-            };
-            assert_eq!(prepared.final_round(), round_index + 1 == partitions.len());
+        ] {
+            let request = partition_request(&fixture, start, end);
+            let prepared = identity
+                .prepare_signing_request(policy, request.clone(), round_limits())
+                .unwrap();
             assert_eq!(
                 prepared
                     .member_reviews()
-                    .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
                     .map(|(ordinal, _)| ordinal)
                     .collect::<Vec<_>>(),
-                (partitions[round_index].0..partitions[round_index].1).collect::<Vec<_>>()
+                (0..(end - start) as u32).collect::<Vec<_>>()
             );
-            let expected_edges = manifest
-                .edges()
-                .iter()
-                .filter(|edge| {
-                    edge.child_ordinal() >= partitions[round_index].0
-                        && edge.child_ordinal() < partitions[round_index].1
-                })
-                .map(|edge| {
-                    if edge.parent_ordinal() < partitions[round_index].0 {
-                        saw_prior_parent = true;
-                    }
-                    (
-                        edge.parent_ordinal(),
-                        edge.parent_pool(),
-                        edge.parent_output_index(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            let actual_edges = prepared
-                .review()
-                .verified_intermediates()
-                .iter()
-                .map(|item| (item.parent_ordinal(), item.pool(), item.action_index()))
-                .collect::<Vec<_>>();
-            assert_eq!(actual_edges, expected_edges);
-            let expected_fee = fixture.validated
-                [partitions[round_index].0 as usize..partitions[round_index].1 as usize]
-                .iter()
-                .map(|member| member.review().fee_zat)
-                .sum::<u64>();
-            assert_eq!(prepared.review().fee_zat(), expected_fee);
+            let expected = crate::test_support::derive_edges(
+                &fixture.validated[start..end].iter().collect::<Vec<_>>(),
+            );
+            assert_eq!(
+                prepared
+                    .review()
+                    .verified_intermediates()
+                    .iter()
+                    .map(|i| (i.parent_ordinal(), i.pool(), i.action_index()))
+                    .collect::<Vec<_>>(),
+                expected.iter().map(|e| (e.0, e.1, e.2)).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                prepared.review().fee_zat(),
+                fixture.validated[start..end]
+                    .iter()
+                    .map(|m| m.review().fee_zat)
+                    .sum::<u64>()
+            );
             assert_eq!(
                 prepared
                     .review()
@@ -935,160 +695,61 @@ mod tests {
                     .sum::<i128>(),
                 i128::from(prepared.review().total_leaving_zat())
             );
-            let candidate = prepared_prefix_for_graph_test(prepared);
-            if let Some(prior) = &accepted {
-                assert!(Arc::ptr_eq(&prior.manifest, &candidate.manifest));
-            }
-            assert_eq!(candidate.accepted_round_index(), round_index as u32);
-            assert_eq!(candidate.next_ordinal(), partitions[round_index].1);
-            if let Some(digest) = previous_digest {
-                assert_ne!(candidate.digest(), digest);
-            }
-            previous_digest = Some(candidate.digest());
-            accepted = Some(Arc::new(candidate));
+            let binding = prepared.review().binding();
+            assert!(bindings.insert(*binding.as_bytes()));
+            let replay = identity
+                .prepare_signing_request(policy, request, round_limits())
+                .unwrap();
+            assert_eq!(replay.review(), prepared.review());
         }
-        assert!(saw_prior_parent);
-
-        let prior = accepted.unwrap();
-        let unchanged = prior.digest();
-        let mut skipped = request_for_round(&fixture, &manifest, 7, Some(&prior));
-        // A request for an already accepted round is stale even when its
-        // public prefix digest is current; the native prefix is unchanged.
-        skipped = SigningRoundRequest::later(
-            skipped.operation_id(),
-            skipped.network(),
-            skipped.account_commitment(),
-            skipped.manifest_digest(),
-            7,
-            AcceptedPrefixDigest::new(prior.digest()),
-            skipped.children().to_vec(),
-        )
-        .unwrap();
-        assert!(matches!(
-            identity.prepare_signing_round_continuation(
-                policy,
-                skipped,
-                Arc::clone(&prior),
-                round_limits(),
-            ),
-            Err(SigningRoundPrepareError::Binding)
-        ));
-        assert_eq!(prior.digest(), unchanged);
     }
 
     #[test]
-    fn signing_round_continuation_rejects_forks_and_preserves_exact_prior() {
-        let partitions = [(0, 1), (1, 3)];
-        let (fixture, manifest) = fixture_partitioned_rounds("consolidation", 3, 2, &partitions);
+    fn signing_request_rejects_known_resource_overages_before_signing() {
+        let (_, request) = fixture_round("direct-canonical", 1, 0);
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
-        let policy = SpendPolicy::provisional(NetworkId::Testnet);
-        let first = request_for_round(&fixture, &manifest, 0, None);
-        let prepared = identity
-            .prepare_signing_round_zero(policy, first, round_limits())
-            .unwrap();
-        let prior = Arc::new(prepared_prefix_for_graph_test(prepared));
-        let prior_digest = prior.digest();
-        let prior_canonical = prior.state.canonical_cbor().to_vec();
-        let correct = request_for_round(&fixture, &manifest, 1, Some(&prior));
-
-        let rejected = [
-            SigningRoundRequest::later(
-                LogicalOperationId::new([0x55; 32]),
-                correct.network(),
-                correct.account_commitment(),
-                correct.manifest_digest(),
-                1,
-                AcceptedPrefixDigest::new(prior.digest()),
-                correct.children().to_vec(),
-            )
-            .unwrap(),
-            SigningRoundRequest::later(
-                correct.operation_id(),
-                correct.network(),
-                correct.account_commitment(),
-                vault_protocol::logical_manifest::LogicalManifestDigest::new([0x66; 32]),
-                1,
-                AcceptedPrefixDigest::new(prior.digest()),
-                correct.children().to_vec(),
-            )
-            .unwrap(),
-            SigningRoundRequest::later(
-                correct.operation_id(),
-                correct.network(),
-                correct.account_commitment(),
-                correct.manifest_digest(),
-                1,
-                AcceptedPrefixDigest::new([0x77; 32]),
-                correct.children().to_vec(),
-            )
-            .unwrap(),
-            SigningRoundRequest::later(
-                correct.operation_id(),
-                correct.network(),
-                correct.account_commitment(),
-                correct.manifest_digest(),
-                2,
-                AcceptedPrefixDigest::new(prior.digest()),
-                correct.children().to_vec(),
-            )
-            .unwrap(),
-        ];
-        for request in rejected {
-            assert!(matches!(
-                identity.prepare_signing_round_continuation(
-                    policy,
-                    request,
-                    Arc::clone(&prior),
-                    round_limits(),
-                ),
-                Err(SigningRoundPrepareError::Binding)
-            ));
-            assert_eq!(prior.digest(), prior_digest);
-            assert_eq!(prior.state.canonical_cbor(), prior_canonical);
-        }
-
-        let prepared = identity
-            .prepare_signing_round_continuation(policy, correct, Arc::clone(&prior), round_limits())
-            .unwrap();
-        assert!(Arc::ptr_eq(prepared.prior.as_ref().unwrap(), &prior));
-        assert_eq!(prior.digest(), prior_digest);
-        assert_eq!(prior.state.canonical_cbor(), prior_canonical);
-    }
-
-    #[test]
-    fn signing_round_rejects_nonzero_and_known_resource_overages_before_signing() {
-        let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
-        let identity =
-            process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
-        let child = request.children()[0].clone();
-        let later = SigningRoundRequest::later(
-            request.operation_id(),
-            request.network(),
-            request.account_commitment(),
-            request.manifest_digest(),
-            1,
-            AcceptedPrefixDigest::new([7; 32]),
-            vec![child],
-        )
-        .unwrap();
+        // This public transaction requires only one signature, so a signature
+        // bound of one is admissible. A one-byte review cannot carry Hreview.
+        let too_small = SigningRoundLimits::new(1, 4096, 1, 1, 1).unwrap();
         assert!(matches!(
-            identity.prepare_signing_round_zero(
-                SpendPolicy::provisional(NetworkId::Testnet),
-                later,
-                round_limits(),
-            ),
-            Err(SigningRoundPrepareError::NotRoundZero)
-        ));
-
-        let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
-        let too_small = SigningRoundLimits::new(1, 4096, 1, 1, 8 * 1024 * 1024, 1).unwrap();
-        assert!(matches!(
-            identity.prepare_signing_round_zero(
+            identity.prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request,
-                too_small,
+                too_small
             ),
+            Err(SigningRoundPrepareError::ResourceLimit)
+        ));
+    }
+
+    // Search the actual admission boundary, independently of its internal accounting formula.
+    pub(super) fn assert_review_byte_boundary(
+        identity: &VaultProcessViewingIdentity,
+        request: &SigningRoundRequest,
+        upper: usize,
+    ) {
+        let policy = SpendPolicy::provisional(request.network());
+        let admits = |bytes| {
+            identity.prepare_signing_request(
+                policy,
+                request.clone(),
+                SigningRoundLimits::new(64, 4096, 96, bytes, 64).unwrap(),
+            )
+        };
+        assert!(admits(upper).is_ok());
+        let (mut low, mut high) = (1, upper);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            match admits(mid) {
+                Ok(_) => high = mid,
+                Err(SigningRoundPrepareError::ResourceLimit) => low = mid + 1,
+                Err(error) => panic!("unexpected admission classification: {error:?}"),
+            }
+        }
+        assert!(low > 1);
+        assert!(admits(low).is_ok());
+        assert!(matches!(
+            admits(low - 1),
             Err(SigningRoundPrepareError::ResourceLimit)
         ));
     }
@@ -1099,21 +760,18 @@ mod tests {
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let prepared = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request.clone(),
                 round_limits(),
             )
             .unwrap();
-        let (_, validated, candidate, _, review, _) = prepared.state.into_parts();
+        let (_, validated, _, _) = prepared.state.into_parts();
         let members = validated.len();
         let facts = validated
             .iter()
             .map(|member| {
-                let facts = member
-                    .as_payment()
-                    .expect("payment fixture")
-                    .verified_facts();
+                let facts = member.as_payment().unwrap().verified_facts();
                 facts.shielded_inputs().len()
                     + facts.shielded_outputs().len()
                     + facts.transparent_inputs().len()
@@ -1124,58 +782,13 @@ mod tests {
             .iter()
             .map(|member| member.required_signatures().len())
             .sum::<usize>();
-        let prefix_bytes = candidate.canonical_cbor().len();
-        let aggregate_review_bytes = validated
-            .iter()
-            .try_fold(prefix_bytes, |total, member| {
-                total
-                    .checked_add(
-                        member
-                            .review()
-                            .payment()
-                            .expect("payment fixture")
-                            .resource_usage
-                            .review_cbor_bytes as usize,
-                    )
-                    .and_then(|value| value.checked_add(164))
-                    .and_then(|value| {
-                        value.checked_add(member.required_signatures().len().checked_mul(5)?)
-                    })
-            })
-            .and_then(|value| value.checked_add(review.pools().len() * 49))
-            .and_then(|value| value.checked_add(review.verified_intermediates().len() * 17))
-            .unwrap();
-        let review_bytes = aggregate_review_bytes.max(
-            validated
-                .iter()
-                .map(|member| {
-                    let payment = member.as_payment().expect("payment fixture");
-                    payment.review().resource_usage.review_cbor_bytes as usize
-                        + payment
-                            .verified_facts()
-                            .transparent_outputs()
-                            .iter()
-                            .map(|output| output.script_pubkey.len())
-                            .sum::<usize>()
-                        + 164
-                        + member.required_signatures().len() * 5
-                })
-                .sum(),
-        );
-        let exact = || {
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures,
-                prefix_bytes,
-                review_bytes,
-                members,
-            )
-            .unwrap()
-        };
+        let review_bytes = 8 * 1024 * 1024;
+        assert_review_byte_boundary(&identity, &request, review_bytes);
+        let exact =
+            || SigningRoundLimits::new(members, facts, signatures, review_bytes, members).unwrap();
         assert!(
             identity
-                .prepare_signing_round_zero(
+                .prepare_signing_request(
                     SpendPolicy::provisional(NetworkId::Testnet),
                     request.clone(),
                     exact(),
@@ -1183,63 +796,13 @@ mod tests {
                 .is_ok()
         );
         for limits in [
-            SigningRoundLimits::new(
-                members - 1,
-                facts,
-                signatures,
-                prefix_bytes,
-                review_bytes,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts - 1,
-                signatures,
-                prefix_bytes,
-                review_bytes,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures - 1,
-                prefix_bytes,
-                review_bytes,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures,
-                prefix_bytes - 1,
-                review_bytes,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures,
-                prefix_bytes,
-                review_bytes - 1,
-                members,
-            )
-            .unwrap(),
-            SigningRoundLimits::new(
-                members,
-                facts,
-                signatures,
-                prefix_bytes,
-                review_bytes,
-                members - 1,
-            )
-            .unwrap(),
+            SigningRoundLimits::new(members - 1, facts, signatures, review_bytes, members).unwrap(),
+            SigningRoundLimits::new(members, facts - 1, signatures, review_bytes, members).unwrap(),
+            SigningRoundLimits::new(members, facts, signatures - 1, review_bytes, members).unwrap(),
+            SigningRoundLimits::new(members, facts, signatures, review_bytes, members - 1).unwrap(),
         ] {
             assert!(matches!(
-                identity.prepare_signing_round_zero(
+                identity.prepare_signing_request(
                     SpendPolicy::provisional(NetworkId::Testnet),
                     request.clone(),
                     limits,
@@ -1255,7 +818,7 @@ mod tests {
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let prepared = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 round_limits(),
@@ -1263,7 +826,7 @@ mod tests {
             .unwrap();
         let (_, different) = fixture_round("consolidation", 3, 2);
         let wrong = identity
-            .prepare_signing_round_zero(
+            .prepare_signing_request(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 different,
                 round_limits(),

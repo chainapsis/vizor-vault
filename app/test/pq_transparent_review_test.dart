@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -54,8 +56,8 @@ Map<String, dynamic> _changeOutput() => _output(
   'pq_transparent',
   _change,
   _returned,
-  role: 'claimed_change',
-  headline: false,
+  role: 'own_address_payment',
+  headline: true,
 );
 
 Map<String, dynamic> _transparentReturn() => _output(
@@ -70,10 +72,10 @@ Map<String, dynamic> _transparentReturn() => _output(
 Map<String, dynamic> _review({
   String action = 'send',
   String inputKind = 'pq_transparent',
-  int headline = _sent,
-  int recipients = 1,
-  int kept = _returned,
-  int leaving = _sent + _fee,
+  int headline = _sent + _returned,
+  int recipients = 2,
+  int kept = 0,
+  int leaving = _sent + _returned + _fee,
   List<Map<String, dynamic>>? outputs,
   bool feeAboveStandard = false,
   bool changeIndexUnusual = false,
@@ -88,6 +90,7 @@ Map<String, dynamic> _review({
       'input_zat': kept + leaving,
       'headline_zat': headline,
       'recipient_count': recipients,
+      'fee_zat': _fee,
       'fee_above_standard': feeAboveStandard,
       'change_index_unusual': changeIndexUnusual,
       'total_leaving_zat': leaving,
@@ -99,9 +102,9 @@ Map<String, dynamic> _review({
 }
 
 Map<String, dynamic> _twoRecipients() => _review(
-  headline: 2 * _sent,
-  recipients: 2,
-  leaving: 2 * _sent + _fee,
+  headline: 2 * _sent + _returned,
+  recipients: 3,
+  leaving: 2 * _sent + _returned + _fee,
   outputs: [
     _output('transparent', _payee, _sent),
     _output('pq_transparent', _change, _sent),
@@ -113,9 +116,9 @@ Map<String, dynamic> _moveIn() => _review(
   action: 'move_in',
   inputKind: 'transparent',
   headline: _returned,
-  recipients: 0,
-  kept: _sent + _returned,
-  leaving: _fee,
+  recipients: 1,
+  kept: _sent,
+  leaving: _returned + _fee,
   outputs: [
     _output(
       'transparent_change',
@@ -124,42 +127,56 @@ Map<String, dynamic> _moveIn() => _review(
       role: 'verified_return',
       headline: false,
     ),
-    _output('pq_transparent', _change, _returned, role: 'claimed_change'),
+    _output('pq_transparent', _change, _returned, role: 'own_address_payment'),
   ],
 );
 
 Map<String, dynamic> _moveOut({bool changeIndexUnusual = false}) => _review(
-  action: 'move_out',
-  recipients: 0,
-  kept: _sent + _returned,
-  leaving: _fee,
+  action: 'send',
+  headline: _returned,
+  recipients: 1,
+  kept: _sent,
+  leaving: _returned + _fee,
   changeIndexUnusual: changeIndexUnusual,
   outputs: [
-    _output('transparent_change', _payee, _sent, role: 'verified_return'),
+    _output(
+      'transparent_change',
+      _payee,
+      _sent,
+      role: 'verified_return',
+      headline: false,
+    ),
     _changeOutput(),
   ],
 );
 
 Map<String, dynamic> _shielding() => _review(
-  action: 'shielding',
-  recipients: 0,
-  kept: _sent + _returned,
-  leaving: _fee,
+  action: 'send',
+  headline: _returned,
+  recipients: 1,
+  kept: _sent,
+  leaving: _returned + _fee,
   outputs: [
     _changeOutput(),
-    _output('shielded', _shielded, _sent, role: 'verified_return'),
+    _output(
+      'shielded',
+      _shielded,
+      _sent,
+      role: 'verified_return',
+      headline: false,
+    ),
   ],
 );
 
 Map<String, dynamic> _moveWithin() => _review(
-  action: 'move_in',
+  action: 'send',
   headline: _sent + _returned,
-  recipients: 0,
-  kept: _sent + _returned,
-  leaving: _fee,
+  recipients: 2,
+  kept: 0,
+  leaving: _sent + _returned + _fee,
   outputs: [
-    _output('pq_transparent', _change, _sent, role: 'claimed_change'),
-    _output('pq_transparent', _change, _returned, role: 'claimed_change'),
+    _output('pq_transparent', _change, _sent, role: 'own_address_payment'),
+    _output('pq_transparent', _change, _returned, role: 'own_address_payment'),
   ],
 );
 
@@ -191,10 +208,10 @@ void main() {
         reason: key,
       );
       final expected = {
-        'payment': (PqReviewAction.send, 500000, 735000, 765000),
-        'move_in': (PqReviewAction.moveIn, 2485000, 2985000, 15000),
-        'move_out': (PqReviewAction.moveOut, 1235000, 1235000, 265000),
-        'shielding': (PqReviewAction.shielding, 1225000, 1225000, 275000),
+        'payment': (PqReviewAction.send, 1450000, 0, 1500000),
+        'move_in': (PqReviewAction.moveIn, 2485000, 500000, 2500000),
+        'move_out': (PqReviewAction.moveOut, 1450000, 1450000, 50000),
+        'shielding': (PqReviewAction.shielding, 1440000, 1440000, 60000),
       }[key]!;
       expect(
         (
@@ -214,7 +231,14 @@ void main() {
         request.inputKind,
         key == 'move_in' ? PqInputKind.transparent : PqInputKind.quantumSafe,
       );
-      expect(request.recipientCount, key == 'payment' ? 1 : 0);
+      expect(
+        request.recipientCount,
+        key == 'payment'
+            ? 2
+            : key == 'move_in'
+            ? 1
+            : 0,
+      );
     }
   });
 
@@ -233,7 +257,7 @@ void main() {
       'recipient_count': 3,
       'change_index_unusual': true,
     });
-    content['outputs'][0]['role'] = 'claimed_change';
+    content['outputs'][0]['role'] = 'own_address_payment';
     content['outputs'][0]['headline'] = false;
     final request = _parse(source).pqTransparent!;
     expect(request.action, PqReviewAction.shielding);
@@ -244,7 +268,7 @@ void main() {
     expect(request.inputZat, 13);
     expect(request.recipientCount, 3);
     expect(request.changeIndexUnusual, isTrue);
-    expect(request.outputs.first.role, PqOutputRole.claimedChange);
+    expect(request.outputs.first.role, PqOutputRole.ownAddressPayment);
     expect(request.outputs.first.headline, isFalse);
   });
 
@@ -252,7 +276,7 @@ void main() {
     'PQ keeps closed fields, types, resource bounds and the carrier binding',
     () {
       final changes = <String, void Function(Map<String, dynamic>)>{
-        'mainnet': (v) => v['network'] = 'mainnet',
+        'unknown network': (v) => v['network'] = 'regtest',
         'account': (v) => v['account_commitment'] = 'ab',
         'unknown input': (v) => v['input_kind'] = 'other',
         'unknown action': (v) => v['action'] = 'other',
@@ -267,7 +291,8 @@ void main() {
         'invalid change flag': (v) => v['change_index_unusual'] = 0,
         'invalid fee flag': (v) => v['fee_above_standard'] = 'false',
         'zero output': (v) => v['outputs'][0]['amount_zat'] = 0,
-        'extra output key': (v) => v['outputs'][0]['claimed_change'] = false,
+        'extra output key': (v) =>
+            v['outputs'][0]['own_address_payment'] = false,
         'unknown output': (v) => v['outputs'][0]['kind'] = 'other',
         'unknown role': (v) => v['outputs'][0]['role'] = 'other',
         'invalid headline flag': (v) => v['outputs'][0]['headline'] = 1,
@@ -338,11 +363,36 @@ void main() {
   ReviewActionAmount headline(WidgetTester tester) =>
       tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount));
 
+  testWidgets('a scope-zero own-key output is shown as a payment and leaves', (
+    tester,
+  ) async {
+    final source = _review(
+      headline: _sent + _returned,
+      recipients: 2,
+      kept: 0,
+      leaving: _sent + _returned + _fee,
+      outputs: [
+        _output('transparent', _payee, _sent),
+        _output(
+          'pq_transparent',
+          _change,
+          _returned,
+          role: 'own_address_payment',
+        ),
+      ],
+    );
+    await pumpReview(tester, source);
+    expect(find.text('Payment to your own address'), findsOneWidget);
+    expect(row(tester, 'Total leaving').value, startsWith('0.015 '));
+    expect(find.textContaining('change address'), findsNothing);
+    expect(find.text('Back to Quantum storage'), findsNothing);
+  });
+
   for (final (name, verb, amount, total, first) in [
-    ('payment', ScreenCopy.youSend, 500000, '0.00765', 0),
-    ('move_in', ScreenCopy.youMove, 2485000, '0.00015', 1),
-    ('move_out', ScreenCopy.youMove, 1235000, '0.00265', 0),
-    ('shielding', ScreenCopy.youShield, 1225000, '0.00275', 0),
+    ('payment', ScreenCopy.youSend, 1450000, '0.015', 0),
+    ('move_in', ScreenCopy.youMove, 2485000, '0.025', 1),
+    ('move_out', ScreenCopy.youMove, 1450000, '0.0005', 0),
+    ('shielding', ScreenCopy.youShield, 1440000, '0.0006', 0),
   ]) {
     testWidgets(
       'the Rust $name review shows the bound amount and destination',
@@ -355,10 +405,45 @@ void main() {
         final outputs = source['content']['outputs'] as List;
         expect(cards(tester), hasLength(outputs.length));
         expect(cards(tester).first.$1, outputs[first]['address']);
-        expect(cards(tester).first.$3, isNull);
+        expect(
+          cards(tester).first.$3,
+          outputs.where((o) => o['headline'] == true).length == 1
+              ? isNull
+              : isNotNull,
+        );
       },
     );
   }
+
+  testWidgets('Mainnet transaction details show the network and ZEC', (tester) async {
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    Future<void> select(int network) async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'networkState');
+        return {'version': 1, 'network': network, 'epoch': signerNetworkState.epoch + 1};
+      });
+      await verifyNativeSignerNetwork();
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+
+    final previous = signerNetworkState.network;
+    addTearDown(() => select(previous));
+    await select(1);
+    final source = _review();
+    source['content']['network'] = 'mainnet';
+    await tester.pumpWidget(MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: PqTransparentDetailsScreen(
+        review: _parse(source).pqTransparent!,
+        walletName: 'Public vault',
+        onBack: () {},
+      ),
+    ));
+    expect(row(tester, ScreenCopy.networkLabel).value, ScreenCopy.zcashMainnet);
+    expect(row(tester, 'Fee').value, '0.00265 ZEC');
+    expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
+  });
 
   testWidgets('Transaction details names the vault and the network', (
     tester,
@@ -391,7 +476,7 @@ void main() {
     );
     expect(row(tester, ScreenCopy.toRecipient).value, startsWith('0.005 '));
     expect(
-      row(tester, ScreenCopy.backToQuantumStorage).value,
+      row(tester, ScreenCopy.paymentToOwnAddress).value,
       startsWith('0.00735 '),
     );
     expect(row(tester, 'Fee').value, startsWith('0.00265 '));
@@ -408,8 +493,8 @@ void main() {
     );
     // A move-in puts coins into Quantum storage; nothing comes back to it.
     expect(find.text('Inputs · ${ScreenCopy.transparent}'), findsOne);
-    expect(find.text('To ${ScreenCopy.quantumStorage}'), findsOne);
-    expect(find.text(ScreenCopy.backToQuantumStorage), findsNothing);
+    expect(find.text(ScreenCopy.paymentToOwnAddress), findsOne);
+    expect(find.text(ScreenCopy.toOwnAddress), findsNothing);
     final back = find.text('Back to review');
     await tester.ensureVisible(back);
     await tester.tap(back);
@@ -419,34 +504,26 @@ void main() {
   testWidgets('a payment leads with its recipient and amount', (tester) async {
     await pumpReview(tester, _review(feeAboveStandard: true));
     expect(headline(tester).action, ScreenCopy.youSend);
-    expect(headline(tester).amountZat, _sent);
+    expect(headline(tester).amountZat, _sent + _returned);
     // The vault and network are in Transaction details, not on the review.
     expect(find.textContaining(ScreenCopy.zcashTestnet), findsNothing);
     expect(
       find.widgetWithText(Note, ScreenCopy.quantumStoragePaymentNote),
       findsOne,
     );
-    // The single recipient's amount is the headline, so its card repeats none.
+    // Both payments contribute to the headline, so each card shows its amount.
     expect(cards(tester), [
-      (_payee, ScreenCopy.transparentAddress, null, false),
-      (
-        _change,
-        ScreenCopy.quantumStorage,
-        ScreenCopy.backToQuantumStorage,
-        true,
-      ),
+      (_payee, ScreenCopy.transparentAddress, ScreenCopy.toRecipient, false),
+      (_change, ScreenCopy.paymentToOwnAddress, ScreenCopy.toOwnAddress, true),
     ]);
-    expect(
-      row(tester, ScreenCopy.backToQuantumStorage).value,
-      startsWith('0.00735 '),
-    );
+    expect(row(tester, ScreenCopy.toOwnAddress).value, startsWith('0.00735 '));
     expect(row(tester, 'Tx fee').value, startsWith('0.00265 '));
     expect(find.byType(NetworkFeeWarning), findsOne);
-    expect(row(tester, 'Total leaving').value, startsWith('0.00765 '));
+    expect(row(tester, 'Total leaving').value, startsWith('0.015 '));
     expect(row(tester, 'Expires at block').value, '5,000,100');
     expect(find.textContaining('Experimental'), findsNothing);
     expect(
-      find.text(ScreenCopy.quantumStorageChangeCheckedAtSigning),
+      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
       findsOne,
     );
   });
@@ -460,55 +537,49 @@ void main() {
       expect(headline(tester).amountZat, _returned);
       expect(find.text(ScreenCopy.quantumStorageMoveInNote), findsOne);
       expect(cards(tester), [
-        (_change, ScreenCopy.quantumStorage, null, true),
+        (_change, ScreenCopy.paymentToOwnAddress, null, true),
         (_payee, ScreenCopy.transparentYours, ScreenCopy.backToYou, false),
       ]);
-      expect(row(tester, 'Total leaving').value, startsWith('0.00265 '));
-      expect(find.text(ScreenCopy.quantumStorageCheckedAtSigning), findsOne);
-    });
-
-    testWidgets('a move-out leads with where the coins go at $scale', (
-      tester,
-    ) async {
-      await pumpReview(
-        tester,
-        _moveOut(changeIndexUnusual: true),
-        scale: scale,
+      expect(row(tester, 'Total leaving').value, startsWith('0.01 '));
+      expect(
+        find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+        findsOne,
       );
-      expect(headline(tester).action, ScreenCopy.youMove);
-      expect(headline(tester).amountZat, _sent);
-      expect(find.text(ScreenCopy.quantumStorageMoveOutNote), findsOne);
-      expect(cards(tester), [
-        (_payee, ScreenCopy.transparentYours, null, false),
-        (
-          _change,
-          ScreenCopy.quantumStorage,
-          ScreenCopy.backToQuantumStorage,
-          true,
-        ),
-      ]);
-      expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOne);
-      expect(row(tester, 'Total leaving').value, startsWith('0.00265 '));
     });
 
-    testWidgets('shielding leads with the shielded address at $scale', (
+    testWidgets(
+      'an own PQ payment beside a transparent return leads at $scale',
+      (tester) async {
+        await pumpReview(
+          tester,
+          _moveOut(changeIndexUnusual: true),
+          scale: scale,
+        );
+        expect(headline(tester).action, ScreenCopy.youSend);
+        expect(headline(tester).amountZat, _returned);
+        expect(find.text(ScreenCopy.quantumStoragePaymentNote), findsOne);
+        expect(cards(tester), [
+          (_change, ScreenCopy.paymentToOwnAddress, null, true),
+          (_payee, ScreenCopy.transparentYours, ScreenCopy.backToYou, false),
+        ]);
+        expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOne);
+        expect(row(tester, 'Total leaving').value, startsWith('0.01 '));
+      },
+    );
+
+    testWidgets('an own PQ payment beside a shielded return leads at $scale', (
       tester,
     ) async {
       await pumpReview(tester, _shielding(), scale: scale);
-      expect(headline(tester).action, ScreenCopy.youShield);
-      expect(headline(tester).amountZat, _sent);
-      expect(find.text(ScreenCopy.quantumStorageShieldNote), findsOne);
+      expect(headline(tester).action, ScreenCopy.youSend);
+      expect(headline(tester).amountZat, _returned);
+      expect(find.text(ScreenCopy.quantumStoragePaymentNote), findsOne);
       expect(cards(tester), [
-        (_shielded, ScreenCopy.shieldedYours, null, false),
-        (
-          _change,
-          ScreenCopy.quantumStorage,
-          ScreenCopy.backToQuantumStorage,
-          true,
-        ),
+        (_change, ScreenCopy.paymentToOwnAddress, null, true),
+        (_shielded, ScreenCopy.shieldedYours, ScreenCopy.backToYou, false),
       ]);
       expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsNothing);
-      expect(row(tester, 'Total leaving').value, startsWith('0.00265 '));
+      expect(row(tester, 'Total leaving').value, startsWith('0.01 '));
     });
   }
 
@@ -516,38 +587,23 @@ void main() {
     tester,
   ) async {
     await pumpReview(tester, _twoRecipients());
-    expect(headline(tester).amountZat, _sent * 2);
+    expect(headline(tester).amountZat, _sent * 2 + _returned);
     expect(cards(tester), [
       (_payee, ScreenCopy.transparentAddress, ScreenCopy.toRecipient, false),
       (_change, ScreenCopy.quantumStorage, ScreenCopy.toRecipient, true),
-      (
-        _change,
-        ScreenCopy.quantumStorage,
-        ScreenCopy.backToQuantumStorage,
-        true,
-      ),
+      (_change, ScreenCopy.paymentToOwnAddress, ScreenCopy.toOwnAddress, true),
     ]);
   });
 
-  testWidgets('a move inside Quantum storage names no recipient', (
+  testWidgets('payments to own external keys are sends to own addresses', (
     tester,
   ) async {
     await pumpReview(tester, _moveWithin());
-    expect(headline(tester).action, ScreenCopy.youMove);
-    expect(find.text(ScreenCopy.quantumStorageMoveInNote), findsOne);
+    expect(headline(tester).action, ScreenCopy.youSend);
+    expect(find.text(ScreenCopy.quantumStoragePaymentNote), findsOne);
     expect(cards(tester), [
-      (
-        _change,
-        ScreenCopy.quantumStorage,
-        ScreenCopy.backToQuantumStorage,
-        true,
-      ),
-      (
-        _change,
-        ScreenCopy.quantumStorage,
-        ScreenCopy.backToQuantumStorage,
-        true,
-      ),
+      (_change, ScreenCopy.paymentToOwnAddress, ScreenCopy.toOwnAddress, true),
+      (_change, ScreenCopy.paymentToOwnAddress, ScreenCopy.toOwnAddress, true),
     ]);
     expect(find.text(ScreenCopy.toRecipient), findsNothing);
   });
@@ -565,10 +621,13 @@ void main() {
       ),
     );
     expect(
-      find.text(ScreenCopy.quantumStorageChangeCheckedAtSigning),
+      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
       findsNothing,
     );
-    expect(find.text(ScreenCopy.quantumStorageCheckedAtSigning), findsNothing);
+    expect(
+      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+      findsNothing,
+    );
     await pumpReview(
       tester,
       _review(
@@ -576,7 +635,7 @@ void main() {
       ),
     );
     expect(
-      find.text(ScreenCopy.quantumStorageChangeCheckedAtSigning),
+      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
       findsOne,
     );
   });
@@ -590,7 +649,10 @@ void main() {
         outputs: [_output('transparent', _payee, _sent), _transparentReturn()],
       ),
     );
-    expect(find.text(ScreenCopy.quantumStorageCheckedAtSigning), findsNothing);
+    expect(
+      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+      findsNothing,
+    );
   });
 
   testWidgets('signing names how many recipients it pays', (tester) async {
@@ -638,7 +700,10 @@ void main() {
     await frames();
     final approving = controller.approve();
     await frames();
-    expect(find.text(ScreenCopy.approvingPayment('0.01', 2)), findsOneWidget);
+    expect(
+      find.text(ScreenCopy.approvingPayment('0.01735', 3)),
+      findsOneWidget,
+    );
     signing.complete();
     await frames();
     await approving;
@@ -657,10 +722,16 @@ void main() {
     'a move-in': (_moveIn, ScreenCopy.moveToQuantumStorage),
     'a move inside Quantum storage': (
       _moveWithin,
-      ScreenCopy.moveToQuantumStorage,
+      ScreenCopy.sendFromQuantumStorage,
     ),
-    'a move-out': (_moveOut, ScreenCopy.withdrawFromQuantumStorage),
-    'shielding': (_shielding, ScreenCopy.withdrawFromQuantumStorage),
+    'an own payment beside a transparent return': (
+      _moveOut,
+      ScreenCopy.sendFromQuantumStorage,
+    ),
+    'an own payment beside shielding': (
+      _shielding,
+      ScreenCopy.sendFromQuantumStorage,
+    ),
   };
   for (final (name, scale) in [
     for (final name in requests.keys)

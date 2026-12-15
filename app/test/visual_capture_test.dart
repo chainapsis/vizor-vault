@@ -1,6 +1,6 @@
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -20,6 +20,7 @@ import 'support/request_fakes.dart';
 import 'account_service_test.dart' show fixture;
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/account_display_native_fake.dart';
 
 typedef _ProductRig = ({
   AppController app,
@@ -34,8 +35,7 @@ Future<_ProductRig> _productRig(String scenario) async {
   final signer = VaultController(native);
   final accounts = RecordingAccountService();
   final addresses = RecordingAddressService();
-  accounts.onReveal = () async =>
-      AccountDisplay.fromNative(fixture(), lifetime: const UntimedQrLifetime());
+  accounts.onReveal = () async => AccountDisplay.fromNative(fixture());
   final empty = const {'protection', 'create', 'restore'}.contains(scenario);
   final vault = MemoryVaultService(
     state: scenario == 'storage-fault'
@@ -203,35 +203,56 @@ void _expectActionPlacement(WidgetTester tester, List<String> labels) {
   }
 }
 
-Map<String, String> _controlPlacements(
-  WidgetTester tester,
-  List<String> labels,
-) => {
-  for (final label in labels)
-    label: _text(label).evaluate().isEmpty
-        ? 'missing'
-        : isInScrollableFlow(tester, _text(label).first)
-        ? 'flow'
-        : 'dock',
-};
+String _placement(WidgetTester tester, String label) {
+  final target = _text(label).first;
+  if (target.evaluate().isEmpty) return 'missing';
+  if (!isInScrollableFlow(tester, target)) return 'dock';
+  final dock = find.ancestor(
+    of: target,
+    matching: find.byType(foundation.Dock),
+  );
+  return dock.evaluate().isEmpty ? 'flow' : 'scrollable dock';
+}
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-  setUp(
-    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
-  );
+  setUp(() {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.keplr.vizor.vault/native'),
+      (call) async {
+        final display = accountDisplayNativeReply(call);
+        if (display != null) return display;
+        if (call.method == 'beginQrPresentation' ||
+            call.method == 'endQrPresentation') {
+          final fields = call.arguments as Map;
+          expect(fields['version'], 1);
+          expect(
+            fields['id'],
+            isA<String>().having((id) => id.isNotEmpty, 'nonempty id', isTrue),
+          );
+          return {
+            'version': 1,
+            'id': fields['id'],
+            'status': call.method == 'beginQrPresentation' ? 'active' : 'ended',
+          };
+        }
+        throw MissingPluginException(call.method);
+      },
+    );
+  });
 
   const productScenarios = {
     'protection': ['Check again'],
     'create': ['Continue'],
     'restore': ['Continue'],
     'locked-home': ['Scan request'],
-    'account-consent': ['Show account QR'],
+    'account-consent': ['Show QR'],
     'account-reveal': ['Done'],
     'receive-verified': ['Done'],
     'security': ['Auto-lock'],
-    'settings': ['Name and picture'],
+    'settings': ['ABCD EF01'],
     'storage-fault': ['Review recovery steps'],
     'removal': ['Slide to remove'],
   };
@@ -312,7 +333,7 @@ void main() {
           _expectActionPlacement(tester, primaryControls);
         }
         final fullSemanticLabel = switch (entry.key) {
-          'account-consent' => 'Show account QR',
+          'account-consent' => 'Show QR',
           'removal' => 'Slide to remove',
           _ => null,
         };
@@ -325,7 +346,9 @@ void main() {
             expect(_text(primaryControls.single), findsWidgets);
           }
         }
-        final controlPlacements = _controlPlacements(tester, primaryControls);
+        final controlPlacements = {
+          for (final label in primaryControls) label: _placement(tester, label),
+        };
         String? focusEvidence;
         if (viewport.textScale == 2 &&
             const {'create', 'restore'}.contains(entry.key)) {

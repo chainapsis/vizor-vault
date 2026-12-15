@@ -26,7 +26,7 @@ use vault_core::{
 use vault_protocol::{ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest};
 use vault_store::native_vault::VaultDraft;
 
-use crate::fixture::txid_from_io_finalized_pczt;
+use crate::{fixture::txid_from_io_finalized_pczt, retained_response_facts};
 
 const VIZOR_OWNER_KEY: &str = "vizor:send-lock-owner-v1";
 
@@ -53,7 +53,7 @@ pub(crate) const CASES_BYTES: &[u8] =
     include_bytes!("../../../fixtures/native-immediate-producer/cases.json");
 
 macro_rules! corpus {
-    ($case:literal) => {{
+    ($case:literal, $bindings:literal) => {{
         CorpusBytes {
             original: include_bytes!(concat!(
                 "../../../fixtures/native-immediate-producer/",
@@ -61,12 +61,16 @@ macro_rules! corpus {
                 "/original.pczt"
             )),
             request: include_bytes!(concat!(
-                "../../../fixtures/native-immediate-producer/",
+                "../../../fixtures/",
+                $bindings,
+                "native-immediate-producer/",
                 $case,
                 "/request.cbor"
             )),
             response: include_bytes!(concat!(
-                "../../../fixtures/native-immediate-producer/",
+                "../../../fixtures/",
+                $bindings,
+                "native-immediate-producer/",
                 $case,
                 "/response.cbor"
             )),
@@ -142,11 +146,30 @@ impl NativeImmediateCase {
         if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
             return load_staged_corpus(Path::new(&root), self);
         }
+        static CURRENT: OnceLock<[CorpusBytes; 4]> = OnceLock::new();
+        let all = CURRENT.get_or_init(|| {
+            Self::ALL.map(|case| {
+                current_public_corpus(case).expect("hash-pinned public Immediate facts")
+            })
+        });
+        all[Self::ALL.iter().position(|case| *case == self).unwrap()]
+    }
+
+    fn retained_bytes(self) -> CorpusBytes {
         match self {
-            Self::MainnetThree => corpus!("main-immediate-3"),
-            Self::MainnetSeventeen => corpus!("main-immediate-17"),
-            Self::TestnetThree => corpus!("test-immediate-3"),
-            Self::TestnetSeventeen => corpus!("test-immediate-17"),
+            Self::MainnetThree => corpus!("main-immediate-3", ""),
+            Self::MainnetSeventeen => corpus!("main-immediate-17", ""),
+            Self::TestnetThree => corpus!("test-immediate-3", ""),
+            Self::TestnetSeventeen => corpus!("test-immediate-17", ""),
+        }
+    }
+
+    fn current_capture(self) -> CorpusBytes {
+        match self {
+            Self::MainnetThree => corpus!("main-immediate-3", "hash-domains-v1/"),
+            Self::MainnetSeventeen => corpus!("main-immediate-17", "hash-domains-v1/"),
+            Self::TestnetThree => corpus!("test-immediate-3", "hash-domains-v1/"),
+            Self::TestnetSeventeen => corpus!("test-immediate-17", "hash-domains-v1/"),
         }
     }
 
@@ -168,7 +191,13 @@ impl NativeImmediateCase {
 
     #[cfg(test)]
     fn indexed_files(self) -> [(&'static str, &'static [u8]); 5] {
-        let bytes = self.bytes();
+        // The retained index authenticates the historical source, separately
+        // from the independent messages constructed from its transaction facts.
+        let bytes = if std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT").is_some() {
+            self.bytes()
+        } else {
+            self.retained_bytes()
+        };
         match self {
             Self::MainnetThree => [
                 ("main-immediate-3/original.pczt", bytes.original),
@@ -200,6 +229,65 @@ impl NativeImmediateCase {
             ],
         }
     }
+}
+
+fn current_public_corpus(case: NativeImmediateCase) -> Result<CorpusBytes> {
+    let bytes = case.retained_bytes();
+    let index: ProducerIndex = serde_json::from_slice(INDEX_BYTES)?;
+    for (name, body) in [
+        ("original.pczt", bytes.original),
+        ("request.cbor", bytes.request),
+        ("response.cbor", bytes.response),
+        ("review.json", bytes.review),
+        ("transaction.bin", bytes.transaction),
+    ] {
+        let relative = format!("{}/{name}", case.label());
+        let entry = index
+            .files
+            .iter()
+            .find(|entry| entry.path == relative)
+            .context("public Immediate source descriptor")?;
+        ensure!(
+            body.len() == entry.bytes && hex::encode(Sha256::digest(body)) == entry.sha256,
+            "public Immediate source hash"
+        );
+    }
+    let request = crate::round_fixture::retained_public_request(bytes.request);
+    let material = public_vault(case.network())?;
+    let export = material
+        .account_export()
+        .map_err(|_| anyhow::anyhow!("public Immediate account"))?;
+    let account = vault_core::signing_account::SigningAccountContext::from_account_export(&export)?;
+    let prepared = vault_core::signing_round_verification::prepare_request(
+        &account,
+        SpendPolicy::provisional(case.network()),
+        request.clone(),
+        crate::round_fixture::limits(),
+    )
+    .map_err(|error| anyhow::anyhow!("public Immediate admission: {error:?}"))?;
+    let facts = retained_response_facts::structural_response(bytes.response, &request);
+    ensure!(
+        facts.sapling_proof_keys().is_empty(),
+        "Immediate proof-key inventory"
+    );
+    let response = vault_protocol::signing_round::SigningRoundResponse::new(
+        &request,
+        ReviewHash::new(*prepared.review().binding().as_bytes()),
+        facts.children().to_vec(),
+    )?
+    .encode()?;
+    // Verify real signatures and original-PCZT continuity before publishing the
+    // current public transport input. No retained header enters product decode.
+    let request = request.encode()?;
+    validate_case_bytes(case, case.network(), bytes.original, &request, &response)?;
+    // The producer index pins the source. The separate domain captures must
+    // match both freshly verified independent envelopes byte for byte.
+    let captured = case.current_capture();
+    ensure!(
+        captured.request == request.as_slice() && captured.response == response.as_slice(),
+        "public Immediate domain capture differs"
+    );
+    Ok(captured)
 }
 
 pub(crate) fn index_bytes() -> &'static [u8] {
@@ -291,14 +379,12 @@ struct CapturedSignature {
     action_index: u32,
 }
 
-#[cfg(test)]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProducerIndex {
     files: Vec<IndexedFile>,
 }
 
-#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct IndexedFile {
     path: String,
@@ -369,7 +455,7 @@ fn validate_case_bytes(
         response.encode()? == response_bytes,
         "non-canonical response"
     );
-    let prepared = vault_core::signing_round_verification::prepare_round_zero(
+    let prepared = vault_core::signing_round_verification::prepare_request(
         &account,
         SpendPolicy::provisional(policy_network),
         round,
@@ -882,7 +968,6 @@ mod tests {
             let mutated = SigningRoundResponse::new(
                 &round,
                 response.aggregate_review_hash(),
-                response.accepted_prefix_digest(),
                 vec![SigningRoundResponseItem::new(signatures)],
             )
             .unwrap()
@@ -907,7 +992,6 @@ mod tests {
             SigningRoundResponse::new(
                 &round,
                 duplicate.aggregate_review_hash(),
-                duplicate.accepted_prefix_digest(),
                 vec![SigningRoundResponseItem::new(signatures)]
             )
             .is_err(),

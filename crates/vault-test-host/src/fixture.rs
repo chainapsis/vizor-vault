@@ -57,7 +57,7 @@ pub fn signer_view_bytes(original: &[u8]) -> Result<Vec<u8>> {
         .map_err(|error| anyhow::anyhow!("SDK signer view: {error:?}"))
 }
 
-/// The original synthetic target selects NU7 and is retained as an explicit-height case.
+/// The original synthetic target is retained as an explicit-height case.
 pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 4_600_000;
 const SYNTHETIC_NU6_3_ACTIVATION_OFFSET: u32 = 20;
 const SYNTHETIC_NU7_ACTIVATION_OFFSET: u32 = 20;
@@ -112,15 +112,24 @@ pub fn synthetic_nu7_target_height(network: vault_protocol::NetworkId) -> Result
     Ok(target_height)
 }
 
-/// Synthetic NU8 activation, above every explicit fixture height (the highest
-/// existing one, `ORIGINAL_POST_NU7_TARGET_HEIGHT`, must keep selecting NU7).
+/// NU8 activation in the standard network schedule, for admission boundary tests.
+/// This is separate from the synthetic Builder activation below.
+pub fn standard_nu8_activation_height(network: vault_protocol::NetworkId) -> Result<u32> {
+    let params = vault_core::consensus_parameters::network_parameters(network);
+    params
+        .activation_height(NetworkUpgrade::Nu8)
+        .map(u32::from)
+        .context("standard NU8 activation")
+}
+
+/// Synthetic NU8 activation, independent of the published network schedules.
 const SYNTHETIC_NU8_ACTIVATION_HEIGHT: u32 = 20_000_000;
 const SYNTHETIC_NU8_ACTIVATION_OFFSET: u32 = 20;
 
 /// The standard network schedule plus a synthetic NU8 activation height.
 ///
-/// Mainnet has no NU8 height, so both networks use the same synthetic one.
-/// Below NU8's own height this schedule is identical to the standard one.
+/// Both networks use the same synthetic NU8 height; earlier upgrade heights stay
+/// standard. This deliberately overrides each network's published NU8 height.
 #[derive(Clone, Copy, Debug)]
 pub struct SyntheticNu8Schedule(pub Network);
 
@@ -689,6 +698,7 @@ pub fn build_vault_nu8_fixture_for_network(
         network,
         OrdinaryFixtureValues {
             ordinal: 0,
+            input_value: INPUT_VALUE,
             external_value: EXTERNAL_VALUE,
             change_value: CHANGE_VALUE,
             memo_text: EXTERNAL_MEMO_TEXT,
@@ -973,7 +983,7 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|error| anyhow::anyhow!("derive synthetic sender key: {error:?}"))?
             .to_unified_full_viewing_key()
-            .encode(&params)
+            .encode_revision(&params, zcash_address::unified::Revision::R0)?
     };
     let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
         .map_err(|_| anyhow::anyhow!("derive synthetic sender key"))?;
@@ -988,18 +998,28 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     let recipients = (0..recipient_count_u32)
         .map(|offset| {
             let receiver = recipient_fvk.address_at(7u32 + offset, orchard::keys::Scope::External);
-            let encoded =
-                zcash_keys::address::UnifiedAddress::from_receivers(Some(receiver), None, None)
-                    .expect("an Orchard receiver forms a unified address")
-                    .encode(&params);
+            let encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+                Some(receiver),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("an Orchard receiver forms a unified address")
+            .encode(&params);
             (receiver, encoded)
         })
         .collect::<Vec<_>>();
     let change_recipient = sender_fvk.address_at(1u32, orchard::keys::Scope::Internal);
-    let change_address =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(change_recipient), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let change_address = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(change_recipient),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
 
     let mut note_rng = StdRng::from_seed([0x6d; 32]);
     let note = {
@@ -1211,27 +1231,33 @@ pub(crate) fn canonical_vault_ufvk(
     seed: &[u8],
     account: zip32::AccountId,
 ) -> Result<String> {
-    use zcash_address::unified::{Encoding, Fvk, Ufvk};
+    use zcash_address::unified::{Encoding, Fvk, Revision, Ufvk, Uitem};
 
     let full = zcash_keys::keys::UnifiedSpendingKey::from_seed(params, seed, account)
         .map_err(|error| anyhow::anyhow!("derive synthetic Vault key: {error:?}"))?
         .to_unified_full_viewing_key();
     let orchard = full.orchard().context("synthetic Vault Orchard key")?;
     let transparent: [u8; 65] = full
-        .transparent()
+        .p2pkh()
         .context("synthetic Vault transparent key")?
         .serialize()
         .try_into()
         .map_err(|_| anyhow::anyhow!("synthetic Vault transparent key length"))?;
-    Ok(Ufvk::try_from_items(vec![
-        Fvk::Orchard(orchard.to_bytes()),
-        Fvk::Sapling(
-            full.sapling()
-                .context("synthetic Vault Sapling key")?
-                .to_bytes(),
-        ),
-        Fvk::P2pkh(transparent),
-    ])?
+    Ok(Ufvk::try_from_items(
+        Revision::R0,
+        vec![
+            Fvk::Orchard(orchard.to_bytes()),
+            Fvk::Sapling(
+                full.sapling()
+                    .context("synthetic Vault Sapling key")?
+                    .to_bytes(),
+            ),
+            Fvk::P2pkh(transparent),
+        ]
+        .into_iter()
+        .map(Uitem::Data)
+        .collect(),
+    )?
     .encode(&params.network_type()))
 }
 
@@ -1288,17 +1314,22 @@ fn build_for_seed_at_height(
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|e| anyhow::anyhow!("derive synthetic unified spending key: {e:?}"))?
             .to_unified_full_viewing_key()
-            .encode(&params)
+            .encode_revision(&params, zcash_address::unified::Revision::R0)?
     };
 
     let sender_sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
         .map_err(|e| anyhow::anyhow!("derive synthetic sender key: {e:?}"))?;
     let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
     let sender_address = sender_fvk.address_at(u32::from(ordinal), orchard::keys::Scope::External);
-    let sender_address_encoded =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(sender_address), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let sender_address_encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(sender_address),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
 
     let recipient_sk =
         orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, coin_type, account)
@@ -1314,19 +1345,29 @@ fn build_for_seed_at_height(
         spending_fvk.address_at(u32::from(ordinal), orchard::keys::Scope::External);
     let recipient =
         recipient_fvk.address_at(7 + u32::from(ordinal), orchard::keys::Scope::External);
-    let recipient_address_encoded =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(recipient), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let recipient_address_encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(recipient),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
     let change_recipient = if variant == FixtureVariant::NonownedChange {
         recipient_fvk.address_at(1 + u32::from(ordinal), orchard::keys::Scope::Internal)
     } else {
         sender_fvk.address_at(1 + u32::from(ordinal), orchard::keys::Scope::Internal)
     };
-    let change_address_encoded =
-        zcash_keys::address::UnifiedAddress::from_receivers(Some(change_recipient), None, None)
-            .expect("an Orchard receiver forms a unified address")
-            .encode(&params);
+    let change_address_encoded = zcash_keys::address::UnifiedAddress::from_receivers(
+        Some(change_recipient),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("an Orchard receiver forms a unified address")
+    .encode(&params);
     ensure!(
         recipient != sender_address,
         "external recipient must be a distinct account"
@@ -1674,15 +1715,28 @@ mod tests {
     }
 
     #[test]
-    fn explicit_height_seam_builds_real_nu7_pczts_for_both_networks() {
+    fn explicit_height_seam_uses_the_synthetic_schedule_for_both_networks() {
         for (network, params) in [
             (vault_protocol::NetworkId::Mainnet, Network::MainNetwork),
             (vault_protocol::NetworkId::Testnet, Network::TestNetwork),
         ] {
+            let expected = if params
+                .activation_height(NetworkUpgrade::Nu8)
+                .is_some_and(|activation| u32::from(activation) <= ORIGINAL_POST_NU7_TARGET_HEIGHT)
+            {
+                BranchId::Nu8
+            } else {
+                BranchId::Nu7
+            };
             assert_eq!(
                 BranchId::for_height(&params, ORIGINAL_POST_NU7_TARGET_HEIGHT.into()),
-                BranchId::Nu7
+                expected
             );
+            let synthetic_branch = BranchId::for_height(
+                &synthetic_schedule(network),
+                ORIGINAL_POST_NU7_TARGET_HEIGHT.into(),
+            );
+            assert_eq!(synthetic_branch, BranchId::Nu7);
             let fixture = build_for_seed_at_height(
                 FixtureVariant::Normal,
                 false,
@@ -1704,7 +1758,7 @@ mod tests {
             assert_eq!(fixture.target_height, ORIGINAL_POST_NU7_TARGET_HEIGHT);
             assert_eq!(
                 *pczt.global().consensus_branch_id(),
-                u32::from(BranchId::Nu7)
+                u32::from(synthetic_branch)
             );
         }
     }

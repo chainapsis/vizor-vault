@@ -9,32 +9,20 @@
 use std::{collections::BTreeMap, convert::Infallible};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
-use pq_keys::{
-    PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
-};
-use pq_orchard::{
+use orchard::{
     Address, Anchor, Note, Proof,
     keys::{Diversifier, FullViewingKey, SpendingKey},
     note::{NoteVersion, RandomSeed, Rho},
     tree::{MerkleHashOrchard, MerklePath},
     value::NoteValue,
 };
-use pq_pczt::v3::Pczt;
-use pq_primitives::transaction::{
-    Authorized, Transaction, TransactionData, TxVersion,
-    builder::{BuildConfig, Builder, BundlePadding, PcztParts},
-    fees::zip317::FeeRule,
-    pq::pczt::{KeyOrigin, KeyTree},
-    v7::{PqTxOut, pq_outpoint},
+use pczt::v3::Pczt;
+use pq_keys::{
+    PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
 };
-use pq_protocol::{
-    consensus::{
-        BlockHeight, BranchId, MainNetwork, NetworkType, NetworkUpgrade, Parameters, TestNetwork,
-    },
-    memo::MemoBytes,
-    value::Zatoshis,
-};
-use pq_transparent::{
+use secp256k1::{PublicKey, SecretKey, ecdsa};
+use secrecy::{ExposeSecret as _, SecretVec};
+use transparent::{
     address::{Script, TransparentAddress},
     bundle::{self, OutPoint, TxIn, TxOut},
     keys::{AccountPrivKey, NonHardenedChildIndex, TransparentKeyScope},
@@ -42,8 +30,22 @@ use pq_transparent::{
     pq::{ParameterSet, single_key},
     sighash::SIGHASH_ALL,
 };
-use secp256k1::{PublicKey, SecretKey, ecdsa};
-use secrecy::{ExposeSecret as _, SecretVec};
+use vault_protocol::NetworkId;
+use zcash_primitives::transaction::{
+    Authorized, Transaction, TransactionData, TxVersion,
+    builder::{BuildConfig, Builder, BundlePadding, PcztParts},
+    fees::zip317::FeeRule,
+    pq::pczt::KeyOrigin,
+    v7::{PqTxOut, pq_outpoint},
+};
+use zcash_protocol::{
+    consensus::{
+        BlockHeight, BranchId, MainNetwork, NetworkConstants, NetworkType, NetworkUpgrade,
+        Parameters, TestNetwork,
+    },
+    memo::MemoBytes,
+    value::Zatoshis,
+};
 use zip32::{AccountId, Scope, fingerprint::SeedFingerprint};
 
 /// Where this wallet assumes NU8. Any height after NU7 works.
@@ -55,7 +57,6 @@ pub const SEND_VALUE: u64 = 500_000;
 pub const NOTE_RHO: [u8; 32] = [2; 32];
 const FUNDS: u64 = 40_000_000;
 const HARDENED: u32 = 1 << 31;
-const TESTNET_COIN_TYPE: u32 = 1;
 
 /// A wallet schedule, independent of the signer's own parameters.
 #[derive(Clone, Copy, Debug)]
@@ -92,12 +93,26 @@ pub struct Origin {
 
 impl From<Origin> for KeyOrigin {
     fn from(origin: Origin) -> Self {
+        let path = if origin.zip_number == 48 {
+            vec![
+                origin.coin_type,
+                origin.account,
+                origin.branch,
+                0,
+                origin.key_index,
+            ]
+        } else {
+            vec![
+                origin.coin_type,
+                origin.account,
+                origin.branch,
+                origin.key_index,
+            ]
+        };
         Self::new(
             origin.seed_fingerprint,
-            origin.coin_type,
-            origin.account,
-            KeyTree::from_parts(origin.zip_number, origin.branch),
-            origin.key_index,
+            origin.zip_number,
+            path,
             origin.scheme,
             origin.mode,
         )
@@ -168,7 +183,6 @@ pub struct Output {
 
 #[derive(Clone, Debug)]
 pub struct Payment {
-    pub mainnet: bool,
     pub inputs: Vec<Input>,
     pub coins: Vec<Coin>,
     pub outputs: Vec<Output>,
@@ -195,14 +209,25 @@ pub struct Unsigned {
 }
 
 pub struct PqWallet {
+    network: NetworkType,
     seed: SecretVec<u8>,
 }
 
 impl PqWallet {
     /// The public entropy-zero BIP-39 vector. It holds no funds.
     pub fn public(passphrase: &str) -> Result<Self> {
+        Self::public_on(NetworkId::Testnet, passphrase)
+    }
+
+    /// All keys and transaction construction use the same network.
+    pub fn public_on(network: NetworkId, passphrase: &str) -> Result<Self> {
+        let network = match network {
+            NetworkId::Mainnet => NetworkType::Main,
+            NetworkId::Testnet => NetworkType::Test,
+        };
         let mnemonic = bip39::Mnemonic::from_entropy(&[0; 32]).map_err(|e| anyhow!("{e}"))?;
         Ok(Self {
+            network,
             seed: SecretVec::new(mnemonic.to_seed_normalized(passphrase).to_vec()),
         })
     }
@@ -211,7 +236,7 @@ impl PqWallet {
         self.seed.expose_secret()
     }
 
-    /// The origin of a Testnet key of this wallet: ZIP 333, account 0, external.
+    /// The origin of a key of this wallet: ZIP 333, account 0, external.
     pub fn origin(&self, key_index: u32) -> Result<Origin> {
         let policy = PqKeyPolicy::first_slice();
         Ok(Origin {
@@ -219,7 +244,7 @@ impl PqWallet {
             seed_fingerprint: SeedFingerprint::from_seed(self.seed())
                 .context("seed length")?
                 .to_bytes(),
-            coin_type: 1,
+            coin_type: self.network.coin_type(),
             account: 0,
             zip_number: 333,
             branch: PqKeyScope::External.code().into(),
@@ -229,14 +254,9 @@ impl PqWallet {
         })
     }
 
-    /// Upstream derives no Mainnet key yet, so a Mainnet payment uses Testnet ones.
     fn signer(&self) -> Result<SeedPqSigner<'_>> {
-        SeedPqSigner::new(
-            &self.seed,
-            &Schedule(NetworkType::Test),
-            TARGET_HEIGHT.into(),
-        )
-        .map_err(|e| anyhow!("{e}"))
+        SeedPqSigner::new(&self.seed, &Schedule(self.network), TARGET_HEIGHT.into())
+            .map_err(|e| anyhow!("{e}"))
     }
 
     fn public_key(&self, key_index: u32) -> Result<[u8; 40]> {
@@ -252,7 +272,7 @@ impl PqWallet {
             .public_key)
     }
 
-    /// What upstream's own signer derives for a range of Testnet keys.
+    /// What upstream's own signer derives for a range of keys.
     pub fn public_keys(&self, start: u32, count: u32) -> Result<Vec<[u8; 40]>> {
         (start..start + count)
             .map(|index| self.public_key(index))
@@ -266,7 +286,7 @@ impl PqWallet {
         }
     }
 
-    /// What a Testnet output to this wallet's key commits to.
+    /// What an output to this wallet's key commits to.
     pub fn commitment(&self, key_index: u32) -> Result<[u8; 32]> {
         key_commitment(&self.public_key(key_index)?)
     }
@@ -299,40 +319,47 @@ impl PqWallet {
         ))
     }
 
-    /// The Testnet account public key, as viewing data holds it.
+    /// The account public key, as viewing data holds it.
     pub fn account_public_key(&self) -> Result<[u8; 65]> {
-        self.transparent_account(NetworkType::Test)?
+        self.transparent_account(self.network)?
             .to_account_pubkey()
             .serialize()
             .try_into()
             .map_err(|_| anyhow!("account public key"))
     }
 
-    /// The wallet's own Testnet address at a scope and child.
+    /// The wallet's own address at a scope and child.
     pub fn own_address(&self, scope: u32, child: u32) -> Result<Receiver> {
-        match self.transparent_address(NetworkType::Test, (scope, child))? {
+        match self.transparent_address(self.network, (scope, child))? {
             TransparentAddress::PublicKeyHash(hash) => Ok(Receiver::PublicKeyHash(hash)),
             TransparentAddress::ScriptHash(_) => Err(anyhow!("script address")),
         }
     }
 
-    /// Where the wallet's own Testnet key at a scope and child comes from.
+    /// Where the wallet's own key at a scope and child comes from.
     pub fn derivation(&self, scope: u32, child: u32) -> Result<Derivation> {
-        let key = self.transparent_key(NetworkType::Test, (scope, child))?;
+        let key = self.transparent_key(self.network, (scope, child))?;
         Ok(Derivation {
             public_key: key.public_key().serialize(),
             seed_fingerprint: self.origin(0)?.seed_fingerprint,
-            path: vec![44 | HARDENED, 1 | HARDENED, HARDENED, scope, child],
+            path: vec![
+                44 | HARDENED,
+                self.network.coin_type() | HARDENED,
+                HARDENED,
+                scope,
+                child,
+            ],
         })
     }
 
     fn orchard(&self) -> Result<FullViewingKey> {
-        let key = SpendingKey::from_zip32_seed(self.seed(), TESTNET_COIN_TYPE, AccountId::ZERO)
-            .map_err(|e| anyhow!("{e:?}"))?;
+        let key =
+            SpendingKey::from_zip32_seed(self.seed(), self.network.coin_type(), AccountId::ZERO)
+                .map_err(|e| anyhow!("{e:?}"))?;
         Ok(FullViewingKey::from(&key))
     }
 
-    /// The Testnet account's Orchard viewing key, as viewing data holds it.
+    /// The account's Orchard viewing key, as viewing data holds it.
     pub fn orchard_viewing_key(&self) -> Result<[u8; 96]> {
         Ok(self.orchard()?.to_bytes())
     }
@@ -378,7 +405,6 @@ impl PqWallet {
     /// the first post-quantum key.
     pub fn move_in(&self, coins: u32) -> Result<Payment> {
         Ok(Payment {
-            mainnet: false,
             inputs: vec![],
             coins: (0..coins)
                 .map(|child| self.coin(0, child))
@@ -410,7 +436,6 @@ impl PqWallet {
     /// the spent key.
     pub fn payment(&self) -> Result<Payment> {
         Ok(Payment {
-            mainnet: false,
             inputs: vec![self.input(0)?],
             coins: vec![],
             outputs: vec![
@@ -460,11 +485,26 @@ impl PqWallet {
 
     /// Funds the payment's coins and writes its unsigned PCZT.
     pub fn build(&self, payment: &Payment) -> Result<Unsigned> {
-        let network = if payment.mainnet {
-            NetworkType::Main
-        } else {
-            NetworkType::Test
-        };
+        self.build_with_rule(payment, &FeeRule::standard())
+    }
+
+    /// Builds valid commitments at an explicit fee for fee-warning boundary tests.
+    pub fn build_with_fee(&self, payment: &Payment, fee: u64) -> Result<Unsigned> {
+        self.build_with_rule(
+            payment,
+            &zcash_primitives::transaction::fees::fixed::FeeRule::non_standard(zatoshis(fee)?),
+        )
+    }
+
+    fn build_with_rule<FR: zcash_primitives::transaction::fees::FeeRule>(
+        &self,
+        payment: &Payment,
+        rule: &FR,
+    ) -> Result<Unsigned>
+    where
+        FR::Error: std::fmt::Debug,
+    {
+        let network = self.network;
         let coins = payment
             .coins
             .iter()
@@ -553,8 +593,7 @@ impl PqWallet {
             }
             Ok(builder)
         };
-        let rule = request_fee_rule()?;
-        let fee = u64::from(add(1)?.get_fee(&rule).map_err(|e| anyhow!("{e:?}"))?);
+        let fee = u64::from(add(1)?.get_fee(rule).map_err(|e| anyhow!("{e:?}"))?);
         let available = payment
             .inputs
             .iter()
@@ -572,7 +611,7 @@ impl PqWallet {
             .checked_sub(spent + fee)
             .context("payment exceeds its inputs")?;
         let mut parts = add(remainder)?
-            .build_for_pczt(rand::rng(), &rule)
+            .build_for_pczt(rand::rng(), rule)
             .map_err(|e| anyhow!("{e:?}"))?
             .pczt_parts;
         // A finished PCZT cannot be edited, so derivations go into its parts.
@@ -602,19 +641,11 @@ impl PqWallet {
                     .map_err(|e| anyhow!("{e:?}"))?;
             }
         }
-        // A Mainnet payment's origins name Mainnet's coin type, as its global does.
-        let on_network = |origin: Origin| match (payment.mainnet, origin.coin_type) {
-            (true, 1) => Origin {
-                coin_type: 133,
-                ..origin
-            },
-            _ => origin,
-        };
         if let Some(section) = parts.pq_transparent.as_mut() {
             for (built, input) in section.inputs_mut().iter_mut().zip(&payment.inputs) {
                 if let Some(origin) = input.origin {
                     built
-                        .set_key_origin(&self.input_key(input)?, on_network(origin).into())
+                        .set_key_origin(&self.input_key(input)?, origin.into())
                         .map_err(|e| anyhow!("{e:?}"))?;
                 }
             }
@@ -625,7 +656,7 @@ impl PqWallet {
             for (built, output) in section.outputs_mut().iter_mut().zip(paid) {
                 if let Some(origin) = output.origin {
                     built
-                        .set_key_origin(&origin.public_key, on_network(origin).into())
+                        .set_key_origin(&origin.public_key, origin.into())
                         .map_err(|e| anyhow!("{e:?}"))?;
                 }
             }
@@ -652,6 +683,7 @@ impl PqWallet {
     /// What upstream's own signer makes of the ordinary coins: its signatures, and
     /// the transaction it accepts them in.
     pub fn sign_coins_itself(&self, unsigned: &Unsigned) -> Result<(Vec<[u8; 64]>, Vec<u8>)> {
+        ensure!(unsigned.network == self.network, "wrong wallet network");
         let keys = unsigned
             .coin_keys
             .iter()
@@ -724,13 +756,23 @@ impl PqWallet {
 
     /// Signs with this wallet's own seed, without any signer.
     pub fn sign_itself(&self, unsigned: &Unsigned) -> Result<Vec<u8>> {
+        ensure!(unsigned.network == self.network, "wrong wallet network");
         let mut signer = self.signer()?;
         let keys = unsigned.parse()?;
         let indices: Vec<_> = keys
             .pq_transparent()
             .inputs()
             .iter()
-            .map(|input| input.key_origins().values().next().map(KeyOrigin::index))
+            .map(|input| {
+                input
+                    .key_origins()
+                    .values()
+                    .next()
+                    .and_then(|origin| match origin.path() {
+                        [_, _, _, index] => Some(*index),
+                        _ => None,
+                    })
+            })
             .collect();
         unsigned.finish(|request| {
             let index = indices[request.pq_input()]
@@ -882,7 +924,7 @@ impl Unsigned {
     fn finish(
         &self,
         sign: impl FnMut(
-            &pq_primitives::transaction::builder::PqSigningRequest,
+            &zcash_primitives::transaction::builder::PqSigningRequest,
         ) -> Result<Option<Vec<u8>>, &'static str>,
     ) -> Result<Vec<u8>> {
         let funding = self
@@ -932,21 +974,6 @@ pub fn without_signatures(transaction: &[u8]) -> Result<([u8; 32], Vec<u8>)> {
 
 fn key_commitment(key: &[u8; 40]) -> Result<[u8; 32]> {
     single_key::commitment(ParameterSet::Bonsai, key).map_err(|e| anyhow!("{e}"))
-}
-
-/// ZIP 317 before NU8, 5,000 zatoshis for each 150-byte unit: the reference that the
-/// Vault's review compares with. Upstream's standard rule counts 160-byte units from NU8.
-fn request_fee_rule() -> Result<FeeRule> {
-    use pq_primitives::transaction::fees::zip317::{
-        GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_INPUT_SIZE, P2PKH_STANDARD_OUTPUT_SIZE,
-    };
-    FeeRule::non_standard(
-        MARGINAL_FEE,
-        GRACE_ACTIONS,
-        P2PKH_STANDARD_INPUT_SIZE,
-        P2PKH_STANDARD_OUTPUT_SIZE,
-    )
-    .context("fee rule")
 }
 
 fn zatoshis(value: u64) -> Result<Zatoshis> {

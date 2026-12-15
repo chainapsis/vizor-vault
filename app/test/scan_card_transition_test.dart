@@ -92,7 +92,7 @@ void main() {
               tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
             );
             final signer = VaultController(CustodyObservationNative());
-            final service = RecordingUnifiedScanService(timed: false);
+            final service = RecordingUnifiedScanService();
             final account = RecordingAccountService();
             if (action == VaultSemanticIds.homeShowMyAddress) {
               account.onReceiveAddressReveal = () async =>

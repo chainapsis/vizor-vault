@@ -44,7 +44,7 @@ libc = "=0.2.189"
 
 [dev-dependencies]
 # Parses and updates synthetic PCZT fixtures in tests. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-pczt = { package = "zakura-pczt", version = "=0.1.0-rc9.1", default-features = false, features = ["signer"] }
+pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", default-features = false, features = ["signer"] }
 # File descriptor and FIFO setup for the vault file removal tests. rust-lang; MIT OR Apache-2.0.
 libc = "=0.2.189"
 # Synthetic seed and PCZT fixture builders; also enables vault-store test-authorization for test builds only. This workspace.

@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Source guard for the device-private QR persona boundary; python3 -I only.
+
+These checks constrain wiring/storage/FFI shape. They are not a proof of
+platform secrecy or of every possible future persistence path.
+"""
+from pathlib import Path
+import re
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+def production(path):
+    return (ROOT/path).read_text().split('#[cfg(test)]\nmod tests')[0]
+
+
+class NameBoundary(unittest.TestCase):
+    def test_persona_derivation_has_no_persistence_or_extra_entropy_read(self):
+        source=production('crates/vault-store/src/multi_wallet/name.rs')
+        for token in ('std::fs', 'write_all', 'serde', 'getrandom', 'from_protected', 'derive_seed', 'persist', 'println!', 'dbg!'):
+            self.assertNotIn(token,source)
+        store=production('crates/vault-store/src/multi_wallet/mod.rs')
+        self.assertIn('bytes[173..].iter().any(|b| *b != 0)',store)
+        self.assertNotIn('NAME_USER_SET_OFFSET',store)
+        owner=production('crates/vault-mobile/src/viewing_api.rs')
+        context=owner.split('struct ActiveHiddenContext {',1)[1].split('\n}',1)[0]
+        self.assertNotIn('name',context)
+
+    def test_keys_and_hmac_are_private_and_only_a_string_can_leave_store(self):
+        source=production('crates/vault-store/src/multi_wallet/name.rs')
+        self.assertRegex(source,r'\nfn hmac_sha256\(key: &\[u8; 32\]')
+        self.assertNotRegex(source,r'pub[^\n]*hmac_sha256')
+        for value in ('ipad','opad','digest','name_key','message','block'):
+            self.assertRegex(source,r'let mut '+value+r' = Zeroizing::new')
+        store=production('crates/vault-store/src/multi_wallet/mod.rs')
+        self.assertRegex(store,r'pub fn derived_account_qr_name\([\s\S]*?&self,[\s\S]*?\) -> Result<String, MultiWalletError>')
+        for path in (ROOT/'app').rglob('*'):
+            if path.suffix in {'.dart','.swift','.kt','.h'}:
+                text=path.read_text()
+                self.assertFalse(any(t in text for t in ('NAME_KEY_DOMAIN','derived_account_qr_name','name_key')),str(path))
+
+    def test_derived_paint_stays_in_the_live_context_projection(self):
+        controller=(ROOT/'app/lib/app/app_controller.dart').read_text()
+        for assignment in re.findall(r'_homePresentationName = ([\s\S]*?);',controller):
+            self.assertNotIn('accountDisplayName',assignment)
+            self.assertNotIn('walletDisplayIdentity',assignment)
+        owner=(ROOT/'app/lib/features/wallet/state/wallet_display_owner.dart').read_text()
+        discard=owner.split('void discardIdentity() {',1)[1].split('\n  }',1)[0]
+        self.assertIn('_displayIdentity = null;',discard)
+        session=controller.split('void onNativeSessionState(SessionState state) {',1)[1].split('\n  }',1)[0]
+        changed_context=session.split('if (previous != null && previous.context != state.context) {',1)[1].split('\n    }',1)[0]
+        self.assertIn('displayOwner.discardIdentity();',changed_context)
+        self.assertNotIn("? 'Wallet' : 'Vault $selectedWalletNumber'",controller)
+        settings=(ROOT/'app/lib/features/settings/screens/settings_screen.dart').read_text()
+        self.assertIn('_networkProfile = controller.accountNames.value.isDefault',settings)
+        dart=(ROOT/'app/lib/core/wallet/wallet_display_identity.dart').read_text()
+        self.assertIn("final name = value?['name'];",dart)
+        self.assertNotIn('save(',dart)
+        self.assertNotIn('log(',dart)
+        for path in ('app/ios/Runner/NativeBridge.swift',
+                     'app/android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt'):
+            self.assertIn('display.name' if path.endswith('.swift') else '"name" to name',(ROOT/path).read_text())
+
+    def test_native_origin_selects_stored_base_before_any_prf_call(self):
+        source=production('crates/vault-mobile/src/viewing_api.rs')
+        body=source.split('fn account_name_for_origin(',1)[1].split('\npub(super) fn selected_origin',1)[0]
+        self.assertIn('if origin == SelectedOrigin::Base',body)
+        self.assertIn('let Some(name) = wallet.account_qr_name()',body)
+        self.assertLess(body.index('return Ok'),body.index('derived_account_qr_name'))
+        self.assertIn('seed_fingerprint()',body)
+        self.assertNotIn('account_commitment.as_bytes()',body)
+        for path in ('crates/vault-mobile/src/export_api.rs','crates/vault-mobile/src/pq_transparent_api.rs'):
+            self.assertIn('.account_export()?',(ROOT/path).read_text())
+
+
+if __name__=='__main__':unittest.main(verbosity=2)

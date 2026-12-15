@@ -8,16 +8,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use bip39::{Language, Mnemonic};
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{AccountExport, SeedFingerprint};
-use zcash_address::unified::{Encoding, Fvk, Ufvk};
+use zcash_address::unified::{Encoding, Fvk, Revision, Ufvk, Uitem};
 use zcash_protocol::consensus::Parameters as _;
 use zeroize::{Zeroize, Zeroizing};
+
+#[cfg(test)]
+use crate::zeroize_probe::QuizRandomBytes;
+#[cfg(not(test))]
+type QuizRandomBytes = [u8; 2];
 
 use crate::spend::SaplingKeyScope;
 use crate::{
     FullViewingKey, native_operation::CompletedSigningRound,
-    native_operation::ComputedSigningPrefix, native_operation::NativeSigningRoundOperation,
-    native_operation::PreparedSigningRound, native_operation::SigningRoundFinishError,
-    transparent_inputs::TransparentChildId,
+    native_operation::NativeSigningRoundOperation, native_operation::PreparedSigningRound,
+    native_operation::SigningRoundFinishError, transparent_inputs::TransparentChildId,
 };
 use vault_core::{
     NetworkId,
@@ -127,6 +131,7 @@ impl VerifiedVaultCustody {
 pub struct VaultProcessViewingIdentity {
     signing_account: SigningAccountContext,
     binding: VaultViewingIdentityBinding,
+    prepared_pq_address: Option<Zeroizing<String>>,
 }
 
 /// Secret material for exactly one freshly authorized signing finish.
@@ -440,6 +445,12 @@ pub(crate) struct VaultViewingIdentityBinding {
 }
 
 impl VaultProcessViewingIdentity {
+    /// The public key-0 address prepared with this viewing identity. No seed or
+    /// account public-key array is retained. Signing identities stay unprepared.
+    pub fn prepared_pq_receive_address(&self) -> Option<&str> {
+        self.prepared_pq_address.as_deref().map(String::as_str)
+    }
+
     pub fn signing_account(&self) -> &SigningAccountContext {
         &self.signing_account
     }
@@ -448,11 +459,14 @@ impl VaultProcessViewingIdentity {
     /// No seed or passphrase is retained or re-derived for account connection.
     fn viewing_export(&self) -> Result<AccountExport, VaultError> {
         let binding = &self.binding;
-        let canonical = Ufvk::try_from_items(vec![
-            Fvk::Orchard(binding.orchard_fvk),
-            Fvk::Sapling(binding.sapling_dfvk),
-            Fvk::P2pkh(binding.transparent_account_pubkey),
-        ])
+        let canonical = Ufvk::try_from_items(
+            Revision::R0,
+            vec![
+                Uitem::Data(Fvk::Orchard(binding.orchard_fvk)),
+                Uitem::Data(Fvk::Sapling(binding.sapling_dfvk)),
+                Uitem::Data(Fvk::P2pkh(binding.transparent_account_pubkey)),
+            ],
+        )
         .map_err(|_| VaultError::DerivationFailed)?
         .encode(&crate::network_params(binding.network).network_type());
         let mut export = AccountExport::new(
@@ -487,32 +501,15 @@ impl VaultProcessViewingIdentity {
         self.binding.clone()
     }
 
-    /// Prepares a complete round-zero review from the selected process identity.
-    /// This grants no signing or prefix-publication authority.
-    pub fn prepare_signing_round_zero(
+    /// Prepares one independent review from the selected process identity.
+    /// This grants no signing or publication authority.
+    pub fn prepare_signing_request(
         &self,
         policy: vault_core::spend::SpendPolicy,
         request: vault_protocol::signing_round::SigningRoundRequest,
         limits: SigningRoundLimits,
     ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
-        crate::native_operation::prepare_signing_round_zero(self, policy, request, limits)
-    }
-
-    /// Prepares the exact next round from a native-owned computed candidate.
-    /// The caller's separate lifecycle owner is responsible for proving that
-    /// this exact candidate was accepted and retained. The digest carried by
-    /// the request is only compared with the opaque candidate and cannot
-    /// recreate or import continuation authority.
-    pub fn prepare_signing_round_continuation(
-        &self,
-        policy: vault_core::spend::SpendPolicy,
-        request: vault_protocol::signing_round::SigningRoundRequest,
-        prior: std::sync::Arc<ComputedSigningPrefix>,
-        limits: SigningRoundLimits,
-    ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
-        crate::native_operation::prepare_signing_round_continuation(
-            self, policy, request, prior, limits,
-        )
+        crate::native_operation::prepare_signing_request(self, policy, request, limits)
     }
 }
 
@@ -682,9 +679,17 @@ impl VaultDraft {
     }
 
     fn quiz_random_sample() -> Result<u16, VaultError> {
-        let mut bytes = [0; 2];
-        getrandom::fill(&mut bytes).map_err(|_| VaultError::EntropyUnavailable)?;
-        Ok(u16::from_be_bytes(bytes))
+        let mut bytes = Zeroizing::new(QuizRandomBytes::default());
+        Self::fill_quiz_random(&mut bytes[..])?;
+        Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
+    }
+
+    fn fill_quiz_random(bytes: &mut [u8]) -> Result<(), VaultError> {
+        #[cfg(test)]
+        if let Some(result) = crate::zeroize_probe::fill_quiz(bytes) {
+            return result;
+        }
+        getrandom::fill(bytes).map_err(|_| VaultError::EntropyUnavailable)
     }
 
     pub fn prepare_restored_storage(&self) -> Result<VaultMaterial, VaultError> {
@@ -783,9 +788,12 @@ impl VaultMaterial {
         let key = crate::derive_spending_key(self.network, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
         let params = crate::network_params(self.network);
-        let ufvk = Ufvk::try_from_items(vec![Fvk::Orchard(
-            FullViewingKey::from(key.as_ref()).to_bytes(),
-        )])
+        let ufvk = Ufvk::try_from_items(
+            Revision::R0,
+            vec![Uitem::Data(Fvk::Orchard(
+                FullViewingKey::from(key.as_ref()).to_bytes(),
+            ))],
+        )
         .map_err(|_| VaultError::DerivationFailed)?
         .encode(&params.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
@@ -818,11 +826,14 @@ impl VaultMaterial {
             .map_err(|_| VaultError::DerivationFailed)?;
         let sapling = crate::derive_sapling_dfvk(self.network, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
-        let ufvk = Ufvk::try_from_items(vec![
-            Fvk::Orchard(FullViewingKey::from(key).to_bytes()),
-            Fvk::Sapling(sapling.to_bytes()),
-            Fvk::P2pkh(transparent_account_pubkey),
-        ])
+        let ufvk = Ufvk::try_from_items(
+            Revision::R0,
+            vec![
+                Uitem::Data(Fvk::Orchard(FullViewingKey::from(key).to_bytes())),
+                Uitem::Data(Fvk::Sapling(sapling.to_bytes())),
+                Uitem::Data(Fvk::P2pkh(transparent_account_pubkey)),
+            ],
+        )
         .map_err(|_| VaultError::DerivationFailed)?
         .encode(&params.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
@@ -872,7 +883,9 @@ impl VaultMaterial {
         self,
         passphrase: &crate::passphrase::NativePassphrase,
     ) -> Result<VaultProcessViewingIdentity, VaultError> {
-        let identity = self.process_viewing_identity_with_passphrase(passphrase);
+        let seed = self.seed_with_passphrase(passphrase)?;
+        let identity = self.prepared_viewing_identity_from_seed(seed.as_slice());
+        drop(seed);
         drop(self);
         identity
     }
@@ -925,11 +938,30 @@ impl VaultMaterial {
         Ok(VaultProcessViewingIdentity {
             signing_account,
             binding,
+            prepared_pq_address: None,
         })
     }
 
     pub fn into_process_viewing_identity(self) -> Result<VaultProcessViewingIdentity, VaultError> {
-        self.process_viewing_identity()
+        let seed = self.seed()?;
+        let identity = self.prepared_viewing_identity_from_seed(seed.as_slice());
+        drop(seed);
+        drop(self);
+        identity
+    }
+
+    fn prepared_viewing_identity_from_seed(
+        &self,
+        seed: &[u8],
+    ) -> Result<VaultProcessViewingIdentity, VaultError> {
+        let mut identity = self.process_viewing_identity_from_seed(seed)?;
+        // Prepare with the same seed before the whole identity can be published.
+        identity.prepared_pq_address = Some(Zeroizing::new(
+            identity
+                .pq_receive_address_from_seed(seed)
+                .map_err(|_| VaultError::DerivationFailed)?,
+        ));
+        Ok(identity)
     }
 
     /// Consumes authenticated material into a local viewing context. This grants
@@ -1085,6 +1117,27 @@ pub fn english_word(index: u16) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn quiz_random_sample_clears_bytes_on_success() {
+        let probe = crate::zeroize_probe::Probe::begin(false);
+        assert_eq!(VaultDraft::quiz_random_sample(), Ok(0x1234));
+        probe
+            .finish()
+            .assert_cleared(crate::zeroize_probe::Kind::Quiz, 1);
+    }
+
+    #[test]
+    fn quiz_random_sample_clears_bytes_on_entropy_error() {
+        let probe = crate::zeroize_probe::Probe::begin(true);
+        assert_eq!(
+            VaultDraft::quiz_random_sample(),
+            Err(VaultError::EntropyUnavailable)
+        );
+        probe
+            .finish()
+            .assert_cleared(crate::zeroize_probe::Kind::Quiz, 1);
+    }
+
     fn verify_fixture_response(
         export: &AccountExport,
         request: &vault_protocol::SigningRequest,
@@ -1092,16 +1145,13 @@ mod tests {
         response: &vault_protocol::SigningResponse,
         proof_keys: &[vault_protocol::ScopedSaplingProofKey],
     ) -> Result<(), vault_core::signing_round_verification::SigningRoundVerificationError> {
-        use vault_core::signing_round_verification::{SigningRoundLimits, prepare_round_zero};
+        use vault_core::signing_round_verification::{SigningRoundLimits, prepare_request};
         use vault_protocol::{
             ReviewHash,
-            logical_manifest::{
-                LogicalManifestChild, LogicalManifestRound, LogicalOperationId,
-                LogicalSigningManifest,
-            },
+            logical_manifest::LogicalOperationId,
             signing_round::{
-                AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild,
-                SigningRoundResponse, SigningRoundResponseItem,
+                SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+                SigningRoundResponseItem,
             },
         };
         assert_eq!(&response.request_id, validated.request_id());
@@ -1111,36 +1161,24 @@ mod tests {
         );
         assert_eq!(&response.request_digest, validated.request_digest());
         assert_eq!(&response.review_hash, validated.review_hash());
-        let manifest = LogicalSigningManifest::new(
+        let round = SigningRoundRequest::new(
             LogicalOperationId::new([0x96; 32]),
             request.network,
             request.account_commitment,
-            vec![LogicalManifestChild::new(
-                0,
-                request.request_id,
-                request.request_digest,
-            )],
-            vec![LogicalManifestRound::new(0, 0, 1)],
-            vec![],
-        )
-        .unwrap();
-        let round = SigningRoundRequest::round_zero(
-            manifest,
             vec![SigningRoundRequestChild::new(0, request.clone())],
         )
         .unwrap();
         let context = SigningAccountContext::from_account_export(export).unwrap();
-        let prepared = prepare_round_zero(
+        let prepared = prepare_request(
             &context,
             vault_core::spend::SpendPolicy::provisional(request.network),
             round.clone(),
-            SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap(),
+            SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 64).unwrap(),
         )
         .unwrap();
         let response = SigningRoundResponse::new_with_sapling_proof_keys(
             &round,
             ReviewHash::new(*prepared.review().binding().as_bytes()),
-            AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
             vec![SigningRoundResponseItem::new(response.signatures.clone())],
             proof_keys
                 .iter()
@@ -1332,6 +1370,100 @@ mod tests {
                 "70af7a4d73245cafa9c3cca8d561a7c3de6f5d4a10be8ed2a5e608d68f92fcc8"
             ))
         );
+    }
+
+    #[test]
+    fn prepared_pq_address_uses_the_existing_seed_once_for_base_and_hidden() {
+        use transparent::pq::{ParameterSet, single_key};
+        use zcash_address::unified::{PqScheme, pq_lookup};
+
+        let hidden = native_passphrase("TREZOR");
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let material = || confirmed_for_network(&synthetic_words(), network);
+            for passphrase in [None, Some(&hidden)] {
+                let raw = match passphrase {
+                    None => material().process_viewing_identity(),
+                    Some(value) => material().process_viewing_identity_with_passphrase(value),
+                }
+                .unwrap();
+                assert!(raw.prepared_pq_receive_address().is_none());
+                let before = seed_derivations_on_this_thread();
+                let prepared = match passphrase {
+                    None => material().into_process_viewing_identity(),
+                    Some(value) => material().into_process_viewing_identity_with_passphrase(value),
+                }
+                .unwrap();
+                assert!(prepared.matches(&raw));
+                assert_eq!(prepared.account_export().unwrap().network, network);
+                let address = prepared
+                    .prepared_pq_receive_address()
+                    .expect("key 0 prepared");
+                let expected = crate::network_params(network).network_type();
+                let parsed = pq_lookup::parse(address, expected).unwrap();
+                assert_eq!(parsed.scheme(), PqScheme::Bonsai);
+                assert!(parsed.canonical() == address);
+                assert!(prepared.prepared_pq_receive_address() == Some(address));
+                assert_eq!(seed_derivations_on_this_thread(), before + 1);
+
+                let keys = material().pq_account_keys(passphrase, &prepared).unwrap();
+                assert_eq!((keys.start_index(), keys.public_keys().len()), (0, 2));
+                let commitment =
+                    single_key::commitment(ParameterSet::Bonsai, &keys.public_keys()[0]).unwrap();
+                assert!(parsed.commitment() == &commitment);
+                assert_eq!(seed_derivations_on_this_thread(), before + 2);
+                let explicit = Zeroizing::new(
+                    material()
+                        .pq_receive_address(passphrase, &prepared)
+                        .unwrap(),
+                );
+                assert!(explicit.as_str() == address);
+                assert_eq!(seed_derivations_on_this_thread(), before + 3);
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_pq_addresses_follow_their_identity_and_clear_on_retirement() {
+        use crate::zeroize_probe::{self, Kind, Probe};
+
+        let record = confirmed_for_network(&synthetic_words(), NetworkId::Mainnet)
+            .protected_payload()
+            .unwrap();
+        let select = |network| {
+            VerifiedVaultCustody::from_protected_payload(record.as_slice())
+                .unwrap()
+                .derive_network_material(network)
+        };
+        let hidden = native_passphrase("TREZOR");
+        let [main, test] = [NetworkId::Mainnet, NetworkId::Testnet].map(|network| {
+            let base = select(network).into_process_viewing_identity().unwrap();
+            let other = select(network)
+                .into_process_viewing_identity_with_passphrase(&hidden)
+                .unwrap();
+            assert!(!base.matches(&other));
+            assert!(base.prepared_pq_receive_address() != other.prepared_pq_receive_address());
+            (base, other)
+        });
+        let before = seed_derivations_on_this_thread();
+        let probe = Probe::begin(false);
+        for identity in [&main.0, &main.1, &test.0, &test.1] {
+            let address = identity.prepared_pq_receive_address().unwrap();
+            zeroize_probe::watch(Kind::PreparedPqAddress, address.as_bytes());
+        }
+        assert!(!main.0.matches(&test.0) && !main.1.matches(&test.1));
+        assert!(main.0.prepared_pq_receive_address() != test.0.prepared_pq_receive_address());
+        assert!(main.1.prepared_pq_receive_address() != test.1.prepared_pq_receive_address());
+        drop(main.1);
+        drop(test);
+        assert!(
+            main.0
+                .prepared_pq_receive_address()
+                .unwrap()
+                .starts_with("tu1")
+        );
+        drop(main.0);
+        probe.finish().assert_cleared(Kind::PreparedPqAddress, 4);
+        assert_eq!(seed_derivations_on_this_thread(), before);
     }
 
     #[test]
@@ -1586,7 +1718,7 @@ mod tests {
             assert_eq!(
                 vault_core::address_check::verify_address(
                     &parsed,
-                    &Address::Unified(all_receivers).encode(&params),
+                    &Address::Unified(Box::new(all_receivers)).encode(&params),
                     |_| true
                 )
                 .unwrap()
@@ -1618,14 +1750,7 @@ mod tests {
                     .unwrap();
             let orchard = Fvk::Orchard(decoded.orchard().unwrap().to_bytes());
             let sapling = Fvk::Sapling(decoded.sapling().unwrap().to_bytes());
-            let transparent = Fvk::P2pkh(
-                decoded
-                    .transparent()
-                    .unwrap()
-                    .serialize()
-                    .try_into()
-                    .unwrap(),
-            );
+            let transparent = Fvk::P2pkh(decoded.p2pkh().unwrap().serialize().try_into().unwrap());
             assert!(crate::AccountContext::from_account_export(&export).is_ok());
             for items in [
                 vec![orchard.clone(), transparent.clone()],
@@ -1642,9 +1767,12 @@ mod tests {
                     },
                 ],
             ] {
-                let canonical = Ufvk::try_from_items(items)
-                    .unwrap()
-                    .encode(&params.network_type());
+                let canonical = Ufvk::try_from_items(
+                    Revision::R0,
+                    items.into_iter().map(Uitem::Data).collect(),
+                )
+                .unwrap()
+                .encode(&params.network_type());
                 let invalid =
                     AccountExport::new(network, 0, export.seed_fingerprint, canonical).unwrap();
                 assert!(crate::AccountContext::from_account_export(&invalid).is_err());
@@ -1700,11 +1828,17 @@ mod tests {
             // Fresh identity comparison must still reject that substitution.
             let mut changed = expected.to_bytes();
             changed[96] ^= 1;
-            let changed_ufvk = Ufvk::try_from_items(vec![
-                Fvk::Orchard(context.orchard_fvk_bytes()),
-                Fvk::Sapling(changed),
-                Fvk::P2pkh(context.transparent_account_pubkey()),
-            ])
+            let changed_ufvk = Ufvk::try_from_items(
+                zcash_address::unified::Revision::R0,
+                vec![
+                    Fvk::Orchard(context.orchard_fvk_bytes()),
+                    Fvk::Sapling(changed),
+                    Fvk::P2pkh(context.transparent_account_pubkey()),
+                ]
+                .into_iter()
+                .map(zcash_address::unified::Uitem::Data)
+                .collect(),
+            )
             .unwrap()
             .encode(&crate::network_params(network).network_type());
             let commitment =
@@ -2116,9 +2250,9 @@ mod tests {
         assert_eq!(
             hash,
             [
-                0x36, 0x27, 0x5e, 0x6a, 0xaf, 0x63, 0x96, 0xce, 0x51, 0x71, 0x92, 0xd4, 0x0b, 0x37,
-                0x94, 0x14, 0x26, 0x7b, 0x79, 0x03, 0xdf, 0xec, 0x6c, 0x9a, 0xcd, 0xea, 0xe2, 0xfb,
-                0x45, 0x48, 0xa6, 0x25,
+                0x01, 0xd9, 0xa5, 0xfd, 0x29, 0x47, 0xba, 0x9a, 0x95, 0x3a, 0xf5, 0xcf, 0xb0, 0x2f,
+                0xad, 0xb9, 0xf3, 0xe1, 0xbe, 0x40, 0x33, 0xc1, 0x79, 0x36, 0x8d, 0x41, 0xe9, 0xf0,
+                0x6f, 0xc3, 0x57, 0x50,
             ]
         );
     }

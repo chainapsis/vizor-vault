@@ -47,20 +47,18 @@ class RoundDetailsScreen extends StatelessWidget {
         return spend.outputs.where(
           (output) =>
               output.amountZat > 0 &&
-              !round.isIntermediateOutput(member.globalOrdinal, output),
+              !round.isIntermediateOutput(member.ordinal, output),
         );
       }
       final payments = spend.paymentDestinations
           .where(
-            (output) =>
-                !round.isIntermediateOutput(member.globalOrdinal, output),
+            (output) => !round.isIntermediateOutput(member.ordinal, output),
           )
           .toList();
       return payments.isNotEmpty
           ? payments
           : spend.internalOutputs.where(
-              (output) =>
-                  !round.isIntermediateOutput(member.globalOrdinal, output),
+              (output) => !round.isIntermediateOutput(member.ordinal, output),
             );
     }
 
@@ -212,7 +210,7 @@ class RoundDetailsScreen extends StatelessWidget {
                   member.review.review,
                   move: owned,
                   isIntermediate: (output) =>
-                      round.isIntermediateOutput(member.globalOrdinal, output),
+                      round.isIntermediateOutput(member.ordinal, output),
                 ),
                 DetailRow(
                   label: 'Tx fee',

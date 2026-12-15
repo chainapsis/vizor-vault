@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "effects_sha256": "f93a5c7bffe1f9c304393f8f162f17b00f7eb32ea2af3ccaebec34c81b341e14",
+      "pczt_sha256": "8e672a861a3a9ec2cd39a2fb98d175abbb62a2b9444ec0196a5c29adba39c5a9",
+      "snapshot_height": 4465025
+    },
+    {
+      "effects_sha256": "d3bd25a8b9f7f53a8d9a86d56f241d0bb15afcde15743b0be899d237918da47f",
+      "pczt_sha256": "5c31ba82960415e5ce470203156805f848ff40d183780481ce3e6359493b807b",
+      "snapshot_height": 4465026
+    },
+    {
+      "effects_sha256": "524de3a1b62c65d208d191c5a877274c5dd887b22391d7151fb1f505c84ff96d",
+      "pczt_sha256": "3dce496d4fb8ad7752f56ebc05e587d8f9101c9044170cdc5e50adc0d5324192",
+      "snapshot_height": 4465027
+    },
+    {
+      "effects_sha256": "7d683485b88cb495070c0126b207519292bb436c2b3aedce984edec690a69c05",
+      "pczt_sha256": "e280c1aef765ca2dbc26d7d07c76683f93a364437377fbc81514113a5acd4eca",
+      "snapshot_height": 4725999
+    },
+    {
+      "effects_sha256": "0bbde0c3069e07fd9f1697328de6f9c59ba5826c72c10960af33ab10bc5296a2",
+      "pczt_sha256": "24297e12b14385ce79ede0d5d3737db7f45af46bf6091da909d4c9f766c1987b",
+      "snapshot_height": 4726000
+    },
+    {
+      "effects_sha256": "32e92e695fe828167b20701bf57ea93f3afe30aac530cdf8f6998dd722d8885c",
+      "pczt_sha256": "d39d15564bcfc2e3502315505991d7ab4059219aebfcf166cd1a36a9e996434d",
+      "snapshot_height": 4726001
+    }
+  ],
+  "schema": "vault.governance-tx1-profile-corpus.v1",
+  "sdk_revision": "d09147a20ff07b6dfbc21be63403558d67a0675a",
+  "synthetic_only": true
+}

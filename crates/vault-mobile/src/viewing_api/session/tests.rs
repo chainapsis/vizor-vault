@@ -69,7 +69,7 @@ fn open_hidden(payload: &[u8]) {
     unsafe {
         assert_eq!(
             vault_passphrase_context_submit(
-                begun.context,
+                begun.context.clone(),
                 phrase.as_ptr(),
                 phrase.len(),
                 phrase.as_ptr(),
@@ -79,7 +79,7 @@ fn open_hidden(payload: &[u8]) {
         );
         assert_eq!(
             vault_custody_passphrase_context_prepare(
-                begun.context,
+                begun.context.clone(),
                 payload.as_ptr(),
                 payload.len()
             ),
@@ -164,7 +164,7 @@ fn lock_review_install_begin_cannot_repopulate_the_final_fence_window() {
     let completed = worker.join().unwrap();
     if begun.status == VaultNativeStatus::Ok {
         assert_eq!(
-            vault_viewing_install_cancel(begun.install),
+            vault_viewing_install_cancel(begun.install.clone()),
             VaultNativeStatus::Ok
         );
     }
@@ -249,7 +249,11 @@ fn lock_review_install_commit_cannot_publish_after_a_lock_fence() {
     // SAFETY: The public synthetic payload remains readable for this exact ABI call.
     unsafe {
         assert_eq!(
-            vault_custody_viewing_install_prepare(install.install, payload.as_ptr(), payload.len()),
+            vault_custody_viewing_install_prepare(
+                install.install.clone(),
+                payload.as_ptr(),
+                payload.len()
+            ),
             VaultNativeStatus::Ok
         );
     }
@@ -274,12 +278,16 @@ fn lock_review_cleanup_fault_refuses_install_commit_and_fresh_begin() {
     // SAFETY: The public synthetic payload remains readable for this exact ABI call.
     unsafe {
         assert_eq!(
-            vault_custody_viewing_install_prepare(install.install, payload.as_ptr(), payload.len()),
+            vault_custody_viewing_install_prepare(
+                install.install.clone(),
+                payload.as_ptr(),
+                payload.len()
+            ),
             VaultNativeStatus::Ok
         );
     }
     call(SESSION_CLEANUP_FAILED, 0, 0);
-    let committed = vault_viewing_install_commit(install.install);
+    let committed = vault_viewing_install_commit(install.install.clone());
     if committed != VaultNativeStatus::Ok {
         assert_eq!(
             vault_viewing_install_cancel(install.install),
@@ -403,7 +411,7 @@ fn check_late_lock_preserves_successor(trusted: bool) {
     assert!(owner.active_hidden.is_some());
     assert!(!owner.session_control.lock_pending);
     drop(owner);
-    let words = crate::vault_custody_words(fresh.lease);
+    let words = crate::vault_custody_words(fresh.lease.clone());
     let status = words.status;
     // SAFETY: This exact native result owns the allocation and it is released once.
     unsafe { crate::vault_mobile_free(words.response) };

@@ -268,7 +268,6 @@ void main() {
             controller.operationId!,
             uniqueFragments: 1,
             expectedFragments: 9,
-            remainingMs: 120000,
           );
           await _frames(tester);
           expect(
@@ -289,7 +288,7 @@ void main() {
             greaterThanOrEqualTo(tester.getRect(camera).bottom),
           );
           await _capture(tester, boundary, name, 'receiving');
-          service.emitScanReady(controller.operationId!, remainingMs: 120000);
+          service.emitScanReady(controller.operationId!);
           await _frames(tester);
           expect(controller.phase, RequestPhase.verifying);
           expect(tester.widget<ScanProgressBar>(progress).progress, 1);
@@ -344,7 +343,7 @@ void main() {
                 review = repeatIndependentRoundMembers(review, count: 40);
               }
               if (scenario == 'voting') review = service.votingRoundReview(id);
-              return {...review, 'roundCount': 2, 'final_round': false};
+              return {...review};
             },
           )..installChannel();
           final finish = Completer<SharedSpendResponse>();

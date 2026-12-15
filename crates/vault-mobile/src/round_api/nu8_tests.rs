@@ -44,7 +44,7 @@ fn product_begin() -> RoundScanHandle {
     // The public product ABI, including its supported-era admission capture.
     let result = crate::vault_custody_round_scan_begin();
     assert_eq!(result.status, VaultNativeStatus::Ok);
-    RoundScanHandle(result.scan.bytes)
+    RoundScanHandle::from_token(result.scan)
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn sign_and_verify(
             .unwrap()
     };
     let identity = selection.material.process_viewing_identity().unwrap();
-    let prepared = vault_core::signing_round_verification::prepare_round_zero(
+    let prepared = vault_core::signing_round_verification::prepare_request(
         identity.signing_account(),
         SpendPolicy::provisional_exact(crate::selected_network(), branch),
         request,
@@ -105,7 +105,6 @@ fn sign_and_verify(
             64,
             4096,
             64,
-            8 * 1024 * 1024,
             8 * 1024 * 1024,
             64,
         )
@@ -118,7 +117,7 @@ fn sign_and_verify(
         .iter()
         .map(|s| s.pool)
         .collect();
-    assert_ne!(finished.response.handle, [0; HANDLE_BYTES]);
+    assert_ne!(finished.response.handle, VaultNativeToken::default());
     terminal_cancel(terminal).unwrap();
     pools
 }
@@ -137,30 +136,10 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
             u32::from(SupportedConsensusBranch::Nu7),
         ),
     );
-    let manifest = vault_protocol::logical_manifest::LogicalSigningManifest::new(
+    let mixed = SigningRoundRequest::new(
         vault_protocol::logical_manifest::LogicalOperationId::new([0x75; 32]),
         first.network,
         first.account_commitment,
-        vec![
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                0,
-                first.request_id,
-                first.request_digest,
-            ),
-            vault_protocol::logical_manifest::LogicalManifestChild::new(
-                1,
-                second.request_id,
-                second.request_digest,
-            ),
-        ],
-        vec![vault_protocol::logical_manifest::LogicalManifestRound::new(
-            0, 0, 2,
-        )],
-        vec![],
-    )
-    .unwrap();
-    let mixed = SigningRoundRequest::round_zero(
-        manifest,
         vec![
             vault_protocol::signing_round::SigningRoundRequestChild::new(0, first),
             vault_protocol::signing_round::SigningRoundRequestChild::new(1, second),
@@ -203,7 +182,7 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
     // The core exact-policy seam must also reject every mismatched member.
     let identity = selection.material.process_viewing_identity().unwrap();
     assert!(
-        vault_core::signing_round_verification::prepare_round_zero(
+        vault_core::signing_round_verification::prepare_request(
             identity.signing_account(),
             SpendPolicy::provisional_exact(
                 crate::selected_network(),
@@ -214,7 +193,6 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
                 64,
                 4096,
                 64,
-                8 * 1024 * 1024,
                 8 * 1024 * 1024,
                 64
             )
@@ -262,13 +240,11 @@ fn select(network: vault_protocol::NetworkId) -> fixture_tests::InstalledSelecti
     selection
 }
 
-/// The lowest NU8 expiry: NU8 activation on Testnet, and NU7 on Mainnet, which has
-/// no NU8 height.
+/// The lowest NU8 expiry from each standard network's configured activation.
+/// The fresh Builder fixture uses a separate synthetic NU8 activation.
 fn nu8_floor(network: vault_protocol::NetworkId) -> u32 {
-    match network {
-        vault_protocol::NetworkId::Mainnet => 3_543_405,
-        vault_protocol::NetworkId::Testnet => 4_726_000,
-    }
+    vault_test_host::fixture::standard_nu8_activation_height(network)
+        .expect("configured standard NU8 activation")
 }
 
 #[test]
@@ -293,17 +269,17 @@ fn nu8_expiry_outside_the_floor_and_node_maximum_is_refused_before_review() {
                 changed_global(fresh_pczt(), "expiry_height", expiry),
             ));
             let scan = product_begin();
-            intake_tests::feed(scan, &request);
-            let hidden = camera_stopped(scan).unwrap().hidden;
-            let outcome = acknowledge_hidden(hidden).map(|_| ());
+            intake_tests::feed(&scan, &request);
+            let hidden = camera_stopped(&scan).unwrap().hidden;
+            let outcome = acknowledge_hidden(&hidden).map(|_| ());
             assert_eq!(outcome, Err(expected), "{network:?} expiry={expiry}");
             assert!(matches!(
-                scan_status(scan),
+                scan_status(&scan),
                 Err(VaultNativeStatus::InvalidHandle)
             ));
             // Failure grants no lease and drains enough to admit a fresh exchange.
             let again = product_begin();
-            cancel_intake(again).unwrap();
+            cancel_intake(&again).unwrap();
         }
     }
 }
@@ -346,13 +322,13 @@ fn nu7_pczt_relabelled_as_nu8_is_admitted_as_nu8_and_then_refused_by_its_own_sig
     let policy = admission.resolve(&request).unwrap();
     assert_eq!(policy.consensus_branch, SupportedConsensusBranch::Nu8);
     let scan = product_begin();
-    intake_tests::feed(scan, &request);
-    let hidden = camera_stopped(scan).unwrap().hidden;
-    let outcome = acknowledge_hidden(hidden).map(|_| ());
+    intake_tests::feed(&scan, &request);
+    let hidden = camera_stopped(&scan).unwrap().hidden;
+    let outcome = acknowledge_hidden(&hidden).map(|_| ());
     eprintln!("NU7 PCZT relabelled NU8: {outcome:?}");
     assert!(outcome.is_err());
     let again = product_begin();
-    cancel_intake(again).unwrap();
+    cancel_intake(&again).unwrap();
 }
 
 #[test]
@@ -363,13 +339,13 @@ fn newer_pczt_encoding_asks_for_an_update_before_review() {
     bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
     let request = final_one_child_round(child(selection.account_commitment, 0x79, bytes));
     let scan = product_begin();
-    intake_tests::feed(scan, &request);
-    let hidden = camera_stopped(scan).unwrap().hidden;
+    intake_tests::feed(&scan, &request);
+    let hidden = camera_stopped(&scan).unwrap().hidden;
     assert!(matches!(
-        acknowledge_hidden(hidden),
+        acknowledge_hidden(&hidden),
         Err(VaultNativeStatus::UnsupportedVersion)
     ));
     // Failure grants no lease and drains enough to admit a fresh exchange.
     let again = product_begin();
-    cancel_intake(again).unwrap();
+    cancel_intake(&again).unwrap();
 }

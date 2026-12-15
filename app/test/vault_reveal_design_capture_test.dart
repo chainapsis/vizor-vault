@@ -1,7 +1,6 @@
 import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'dart:async';
 
@@ -58,10 +57,7 @@ void main() {
         addTearDown(tester.view.resetViewPadding);
         final signer = VaultController(CustodyObservationNative());
         final account = RecordingAccountService();
-        account.onReveal = () async => AccountDisplay.fromNative(
-          fixture(),
-          lifetime: const UntimedQrLifetime(),
-        );
+        account.onReveal = () async => AccountDisplay.fromNative(fixture());
         final presentation = _Presentation();
         if (scene == 'account-preparing') {
           presentation.pending = Completer<void>();
@@ -108,7 +104,7 @@ void main() {
             ),
             findsOneWidget,
           );
-          expect(find.text('Show account QR').hitTestable(), findsOneWidget);
+          expect(find.text('Show QR').hitTestable(), findsOneWidget);
           expect(find.byType(SlideToApprove), findsNothing);
           expect(
             app.accountDisplay,
@@ -146,10 +142,7 @@ void main() {
           scenario: 'reveal-$scene',
           viewport: viewport,
           primaryControls: [
-            if (scene == 'account-consent')
-              'Show account QR'
-            else
-              ScreenCopy.done,
+            if (scene == 'account-consent') 'Show QR' else ScreenCopy.done,
           ],
           evidence: const {
             'scope': 'production widgets; public synthetic account and presentation lease',
@@ -173,7 +166,7 @@ void main() {
             boundaryKey: boundary,
             scenario: 'reveal-$scene-guidance',
             viewport: viewport,
-            primaryControls: ["I'm ready, show my QR code"],
+            primaryControls: ['Show QR'],
           );
         }
         if (presentation.pending case final pending?) pending.complete();

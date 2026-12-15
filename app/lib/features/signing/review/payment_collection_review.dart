@@ -28,10 +28,7 @@ enum CollectionReviewKind {
   transactions;
 
   static CollectionReviewKind? fromRound(NativeSigningRoundReview? round) {
-    if (round == null ||
-        !round.isPayment ||
-        round.roundCount != 1 ||
-        round.intermediates.isNotEmpty) {
+    if (round == null || !round.isPayment || round.intermediates.isNotEmpty) {
       return null;
     }
     final members = round.members.map((member) => member.review.review);

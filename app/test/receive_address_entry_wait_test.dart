@@ -12,7 +12,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/motion/reveal.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
@@ -28,7 +27,7 @@ AccountDisplay _display(String symbol) => AccountDisplay.fromReceiveAddress({
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${symbol * 76}',
   'frame': {'size': 21, 'modules': '1' * (21 * 21)},
-}, lifetime: const UntimedQrLifetime());
+});
 
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
 

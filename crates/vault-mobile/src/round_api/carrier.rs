@@ -5,7 +5,7 @@
 //! The post-quantum review has its own purpose in a single-round operation.
 
 use super::*;
-use crate::pq_transparent_api::{self, PqPrepared, PqSigned};
+use crate::pq_transparent_api::{PqApproved, PqPrepared, PqSigned};
 use vault_protocol::{
     ReassemblyLifetime, RequestDigest, RequestId, ReviewHash, UrMessageType,
     pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus, PqTransparentRequest},
@@ -18,23 +18,20 @@ pub(super) enum RoundRequest {
     Pq(PqTransparentRequest),
 }
 
-/// A post-quantum request as the only round of its own operation.
-fn single_round(
+/// Independent identity for the separate post-quantum wire family.
+fn independent_pq_identity(
     id: RequestId,
     network: NetworkId,
     account_commitment: AccountCommitment,
     digest: RequestDigest,
 ) -> RoundRequestIdentity {
     RoundRequestIdentity {
+        family: UrMessageType::PqRequest,
         operation_id: LogicalOperationId::new(*id.as_bytes()),
         network,
         account_commitment,
-        manifest_digest: LogicalManifestDigest::new(*digest.as_bytes()),
-        round_index: 0,
-        expected_prefix: None,
-        round_digest: SigningRoundDigest::new(*digest.as_bytes()),
-        first_ordinal: 0,
-        end_ordinal: 1,
+        request_digest: SigningRoundDigest::new(*digest.as_bytes()),
+        member_count: 1,
     }
 }
 
@@ -42,7 +39,7 @@ impl RoundRequest {
     pub(super) fn identity(&self) -> Result<RoundRequestIdentity, VaultNativeStatus> {
         match self {
             Self::Round(request) => RoundRequestIdentity::from_request(request),
-            Self::Pq(request) => Ok(single_round(
+            Self::Pq(request) => Ok(independent_pq_identity(
                 request.request_id(),
                 request.network(),
                 request.account_commitment(),
@@ -66,7 +63,6 @@ pub(super) enum RoundReceived {
 
 /// The first fragment's type selects one kind for the rest of the scan.
 pub(super) struct RoundReassembler {
-    lifetime: ReassemblyLifetime,
     selected: Option<SelectedReassembler>,
 }
 
@@ -99,15 +95,8 @@ fn pq_received<T>(
 }
 
 impl RoundReassembler {
-    pub(super) fn new(lifetime: qr_lifetime::QrLifetime) -> Self {
-        Self {
-            lifetime: if lifetime.deadline().is_some() {
-                ReassemblyLifetime::Timed
-            } else {
-                ReassemblyLifetime::Untimed
-            },
-            selected: None,
-        }
+    pub(super) fn new() -> Self {
+        Self { selected: None }
     }
 
     pub(super) fn receive(
@@ -116,18 +105,14 @@ impl RoundReassembler {
         now: Duration,
     ) -> Result<RoundReceived, VaultNativeStatus> {
         let kind = vault_protocol::ur_message_type(fragment);
-        if kind == UrMessageType::PqRequest {
-            pq_transparent_api::admit_scan()?;
-        }
-        let lifetime = self.lifetime;
+        // The header selects a decoder. The complete request binds the network and account.
         let received = match self.selected.get_or_insert_with(|| match kind {
-            UrMessageType::PqRequest => {
-                SelectedReassembler::Pq(Box::new(PqTransparentReassembler::requests(lifetime)))
+            UrMessageType::PqRequest => SelectedReassembler::Pq(Box::new(
+                PqTransparentReassembler::requests(ReassemblyLifetime::Untimed),
+            )),
+            _ => {
+                SelectedReassembler::Round(Box::new(SigningRoundRequestReassembler::new_untimed()))
             }
-            _ => SelectedReassembler::Round(Box::new(match lifetime {
-                ReassemblyLifetime::Timed => SigningRoundRequestReassembler::new(),
-                ReassemblyLifetime::Untimed => SigningRoundRequestReassembler::new_untimed(),
-            })),
         }) {
             SelectedReassembler::Round(reassembler) => {
                 reassembler
@@ -181,12 +166,6 @@ impl RoundReviewBinding {
 pub(super) struct ApprovalLease(Box<[u8; HANDLE_BYTES]>);
 
 impl ApprovalLease {
-    fn fresh() -> Result<Self, VaultNativeStatus> {
-        let mut lease = Self(Box::new([0; HANDLE_BYTES]));
-        crate::fill_random_handle(&mut lease.0).map_err(|_| VaultNativeStatus::Unavailable)?;
-        Ok(lease)
-    }
-
     fn copy_of(bytes: &[u8; HANDLE_BYTES]) -> Self {
         let mut lease = Self(Box::new([0; HANDLE_BYTES]));
         lease.0.copy_from_slice(bytes);
@@ -235,11 +214,10 @@ impl RoundPrepared {
                 let lease = ApprovalLease::copy_of(operation.lease_bytes());
                 Ok((RoundOperation::Round(Box::new(operation)), lease))
             }
-            (Self::Pq(prepared), RoundReviewBinding::Pq(observed))
-                if observed == prepared.review().hash() =>
-            {
-                let lease = ApprovalLease::fresh()?;
-                Ok((RoundOperation::Pq(prepared), lease))
+            (Self::Pq(prepared), RoundReviewBinding::Pq(observed)) => {
+                let operation = prepared.approve(observed)?;
+                let lease = ApprovalLease::copy_of(operation.lease_bytes());
+                Ok((RoundOperation::Pq(Box::new(operation)), lease))
             }
             _ => Err(VaultNativeStatus::BindingMismatch),
         }
@@ -248,20 +226,19 @@ impl RoundPrepared {
 
 pub(super) enum RoundOperation {
     Round(Box<NativeSigningRoundOperation>),
-    Pq(Box<PqPrepared>),
+    Pq(Box<PqApproved>),
 }
 
 /// A signed response, before it is published.
 pub(super) struct RoundCompleted {
     pub(super) response: RoundResponse,
-    pub(super) prefix: RoundPrefix,
 }
 
 impl RoundOperation {
     pub(super) fn into_prepared(self) -> RoundPrepared {
         match self {
             Self::Round(operation) => RoundPrepared::Round(Box::new(operation.into_prepared())),
-            Self::Pq(prepared) => RoundPrepared::Pq(prepared),
+            Self::Pq(operation) => RoundPrepared::Pq(Box::new(operation.into_prepared())),
         }
     }
 
@@ -275,15 +252,14 @@ impl RoundOperation {
         let identity = authorization.identity_arc();
         let operation = match self {
             Self::Round(operation) => *operation,
-            Self::Pq(prepared) => {
-                let digest = *prepared.request().request_digest().as_bytes();
+            Self::Pq(operation) => {
                 return Ok(RoundCompleted {
-                    response: RoundResponse::Pq(prepared.sign(
+                    response: RoundResponse::Pq(operation.sign(
                         material,
+                        lease,
                         authorization.passphrase(),
                         &identity,
                     )?),
-                    prefix: RoundPrefix::Pq(digest),
                 });
             }
         };
@@ -312,10 +288,9 @@ impl RoundOperation {
             return Err(VaultNativeStatus::ResponseLimit);
         }
         drop(canonical);
-        let (response, prefix) = completed.into_publication_parts();
+        let response = completed.into_response();
         Ok(RoundCompleted {
             response: RoundResponse::Round(response),
-            prefix: RoundPrefix::Round(Arc::new(prefix)),
         })
     }
 }
@@ -379,29 +354,6 @@ impl RoundResponse {
         match self {
             Self::Round(response) => response.response(),
             Self::Pq(_) => panic!("ordinary round response"),
-        }
-    }
-}
-
-/// What a later round would have to continue from. Nothing continues a
-/// post-quantum request; its digest only identifies it.
-pub(super) enum RoundPrefix {
-    Round(Arc<ComputedSigningPrefix>),
-    Pq([u8; 32]),
-}
-
-impl RoundPrefix {
-    pub(super) fn digest(&self) -> [u8; 32] {
-        match self {
-            Self::Round(prefix) => prefix.digest(),
-            Self::Pq(digest) => *digest,
-        }
-    }
-
-    pub(super) fn continuation(&self) -> Option<Arc<ComputedSigningPrefix>> {
-        match self {
-            Self::Round(prefix) => Some(Arc::clone(prefix)),
-            Self::Pq(_) => None,
         }
     }
 }

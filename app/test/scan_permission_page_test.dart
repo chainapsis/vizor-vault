@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,7 +33,14 @@ SemanticsData closeButtonData(WidgetTester tester, Finder close) {
 
 void main() {
   setUpAll(loadCaptureFonts);
+  const fold = Size(864, 800);
   for (final viewport in [
+    (
+      name: 'fold-light',
+      size: fold,
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ),
     (
       name: '390-light',
       size: const Size(390, 844),
@@ -62,6 +71,16 @@ void main() {
         'request permission $state stays fullscreen ${viewport.name}',
         (tester) async {
           configureCaptureViewport(tester, viewport, safeArea: true);
+          if (viewport.size == fold) {
+            tester.view.displayFeatures = [
+              ui.DisplayFeature(
+                bounds: const Rect.fromLTWH(420, 0, 24, 800),
+                type: ui.DisplayFeatureType.hinge,
+                state: ui.DisplayFeatureState.postureHalfOpened,
+              ),
+            ];
+            addTearDown(tester.view.resetDisplayFeatures);
+          }
           var closes = 0, actions = 0;
           final pending = state == 'pending';
           final denied = state == 'denied';
@@ -94,6 +113,12 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byType(ScanPermissionPage), findsOneWidget);
+          if (viewport.size == fold) {
+            expect(
+              tester.getRect(find.byType(ScanPermissionPage)),
+              const Rect.fromLTWH(0, 0, 420, 800),
+            );
+          }
           expect(find.byType(VaultFloatingSheet), findsNothing);
           expect(find.text('Details for support'), findsNothing);
           expect(find.text('Close request'), findsNothing);

@@ -97,40 +97,14 @@ internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (cod
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
-    VaultFailureCode.PQ_TRANSPARENT_SIGNING_DISABLED -> "pq_transparent_signing_disabled"
-    VaultFailureCode.PQ_TRANSPARENT_SIGNING_SETTING_UNAVAILABLE -> "pq_transparent_signing_setting_unavailable"
     VaultFailureCode.UNSUPPORTED_REQUEST -> "vault_unsupported_request"
     VaultFailureCode.UNSUPPORTED_VERSION -> "vault_unsupported_version"
     else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
 }
 
-internal fun publishQrWithLifetime(
-    lifetime: AndroidQrLifetime,
-    now: () -> Long,
-    retire: (((Result<Unit>) -> Unit) -> Unit),
-    publish: (Map<String, Any>) -> Unit,
-    failed: (VaultFailureCode) -> Unit,
-) {
-    val value = lifetime.channelValue(now())
-    if (value != null) publish(value)
-    else {
-        var callbackEntered = false
-        try {
-            retire { cleanup ->
-                callbackEntered = true
-                failed(if (cleanup.isSuccess) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE)
-            }
-        } catch (_: Exception) {
-            if (!callbackEntered) failed(VaultFailureCode.STORAGE)
-        }
-    }
-}
-
 internal fun publishAccountDisplayAfterRetirement(
     nativeDisplay: ByteArray,
     id: String,
-    lifetime: AndroidQrLifetime,
-    now: () -> Long = SystemClock::elapsedRealtime,
     discardResponse: (((Result<Unit>) -> Unit) -> Unit),
     deliveryFailure: () -> VaultFailureCode?,
     result: MethodChannel.Result,
@@ -147,13 +121,12 @@ internal fun publishAccountDisplayAfterRetirement(
             callbackEntered = true
             try {
                 val failure = if (cleanup.isFailure) VaultFailureCode.STORAGE else deliveryFailure()
-                val lifetimeValue = lifetime.channelValue(now())
-                if (failure != null || lifetimeValue == null) {
-                    failed(failure ?: VaultFailureCode.EXPIRED)
+                if (failure != null) {
+                    failed(failure)
                 } else {
                     beforePublish()
                     if (runCatching {
-                            result.success(mapOf("version" to 1, "id" to id, "display" to display, "lifetime" to lifetimeValue))
+                            result.success(mapOf("version" to 1, "id" to id, "display" to display))
                         }.isFailure) {
                         channelFailure()
                     }
@@ -322,6 +295,10 @@ open class MainActivity : FlutterActivity() {
         "version" to 1, "kind" to "sharedSpend", "id" to id,
         "phase" to "error", "result" to mapOf("code" to code),
     )
+    private fun sharedSpendError(id: String, failure: VaultFailure) = mapOf(
+        "version" to 1, "kind" to "sharedSpend", "id" to id,
+        "phase" to "error", "result" to failure.signingErrorResult(),
+    )
     private val probeExecutor = Executors.newSingleThreadExecutor()
     internal var sessionSelection: SessionSelection = AndroidSessionSelection.process
     internal var privacyTransitionDriver: PrivacyTransitionDriver = RustPrivacyTransitionDriver
@@ -340,12 +317,6 @@ open class MainActivity : FlutterActivity() {
         experimentalSettings(ExperimentalPreference.ONE_TIME_ADDRESS_VERIFICATION,
             VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
             oneTimeVerificationProcessState, NativeBridge::oneTimeAddressVerificationPolicySet)
-    }
-    // Post-quantum scans, reviews and signing, and the Quantum-Safe address and account QR, admit on this policy.
-    private val pqTransparentSigning by lazy {
-        experimentalSettings(ExperimentalPreference.PQ_TRANSPARENT_SIGNING,
-            VaultFailureCode.PQ_TRANSPARENT_SIGNING_SETTING_UNAVAILABLE,
-            pqTransparentSigningProcessState, NativeBridge::pqTransparentSigningPolicySet)
     }
     private fun experimentalSettings(preference: ExperimentalPreference, unavailableCode: VaultFailureCode,
                                      state: ExperimentalSettings.State, nativeSet: (Int) -> Int): ExperimentalSettings =
@@ -376,6 +347,7 @@ open class MainActivity : FlutterActivity() {
     }
     // This is a native worker resource, not selected-session authority.
     private var sessionLockTask: SessionSelection.Lease? = null
+    private var lifecycleFenceAfterTaskPending = false
     // Scheduling only: retain one foreground request behind the current executor.
     private var lifecycleLockForegroundRetryPending = false
     // Exact executor reply fan-out only; Rust still owns admission and success.
@@ -415,22 +387,34 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun retryWalletLockOnForeground() {
-        lifecycleLockForegroundRetryPending = sessionSelection.isDraining()
+        lifecycleLockForegroundRetryPending = sessionSelection.isDraining() && !sessionSelection.requiresExplicitLockRetry()
         if (lifecycleLockForegroundRetryPending) lockWalletForLifecycle()
     }
 
     private fun shutdownLifecycleLockOwner() {
         lifecycleLockForegroundRetryPending = false
+        lifecycleFenceAfterTaskPending = false
         sessionLockTask?.let(sessionSelection::abandon)
         sessionLockTask = null
         probeExecutor.shutdownNow()
+    }
+
+    private fun settleSessionLockTask(lease: SessionSelection.Lease): Boolean {
+        if (sessionLockTask?.id != lease.id) return false
+        sessionLockTask = null
+        if (lifecycleFenceAfterTaskPending) {
+            lifecycleFenceAfterTaskPending = false
+            accountHandler.post {
+                if (!probeExecutor.isShutdown && sessionSelection.isDraining()) lockWalletForLifecycle()
+            }
+        }
+        return true
     }
 
     /** One scheduled executor drives exact Rust steps. Deadline and completion
      * are Rust facts; no guard or native authority flag survives between polls. */
     private fun driveSessionLock(
         lease: SessionSelection.Lease,
-        synchronousFirst: Boolean,
         completion: (SessionTransitionResult) -> Unit,
     ) {
         sessionLockReply?.takeIf { it.first == lease.id }?.let { completion(it.second); return }
@@ -444,19 +428,17 @@ open class MainActivity : FlutterActivity() {
                 callbacks.forEach { runCatching { it(result) } }
             }
         }
-        val first = if (synchronousFirst) sessionSelection.step(lease) else null
-        if (first != null && first.status != 4) { terminal(first); return }
         try {
             probeExecutor.execute {
-                val result = runCatching {
-                    var next = first ?: sessionSelection.step(lease)
+                try {
+                    var next = sessionSelection.step(lease, ::terminal)
                     while (next.status == 4) {
                         sessionSelection.pause(10)
-                        next = sessionSelection.step(lease)
+                        next = sessionSelection.step(lease, ::terminal)
                     }
-                    next
-                }.getOrDefault(SessionTransitionResult.unavailable())
-                terminal(result)
+                } catch (_: Exception) {
+                    terminal(SessionTransitionResult.unavailable())
+                }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             terminal(SessionTransitionResult.unavailable())
@@ -466,16 +448,25 @@ open class MainActivity : FlutterActivity() {
     private fun lockWalletForLifecycle() {
         requestKeepAwake.revokeAll()
         qrPresentation.revokeAll()
+        // Native completion may precede its main-thread terminal callback.
+        // Join that still-owned task instead of claiming a second Lock in the gap.
+        if (sessionSelection.requiresExplicitLockRetry()) return
+        sessionLockTask?.let { task ->
+            // A completed Rust receipt can still be joining native cleanup.
+            // Preserve a distinct new fence until that exact task settles.
+            if (sessionLockReply?.let { it.first == task.id && it.second.status == 0 } == true &&
+                sessionSelection.isDraining()) lifecycleFenceAfterTaskPending = true
+            return
+        }
         val lease = try { sessionSelection.begin() } catch (_: Exception) {
             runOnUiThread(::showWalletLockFailureGuidance); return
         } ?: return
         sessionLockTask = lease
         lifecycleLockForegroundRetryPending = false
         runOnUiThread { privateWorkEffects.applyRetirements(); publishSessionRetirement() }
-        driveSessionLock(lease, synchronousFirst = true) { result ->
+        driveSessionLock(lease) { result ->
             runOnUiThread {
-                if (sessionLockTask?.id != lease.id) return@runOnUiThread
-                sessionLockTask = null
+                if (!settleSessionLockTask(lease)) return@runOnUiThread
                 if (result.status == 0) {
                     if (sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                 } else if (result.status != 15) {
@@ -508,13 +499,14 @@ open class MainActivity : FlutterActivity() {
     private fun lockWalletExplicitly(result: MethodChannel.Result, publicFramePainted: Boolean = false) {
         // A completed Rust receipt can outlive its native cleanup. Newly admitted
         // work needs a new Rust fence rather than joining that earlier receipt.
-        val lease = try { sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork } ?: sessionSelection.begin() } catch (_: Exception) {
+        val lease = try { sessionSelection.beginExplicit(sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork }) } catch (_: Exception) {
             privateWorkEffects.applyRetirements()
             result.error("vault_storage", "Wallet lock did not complete.", null); return
         }
         if (lease == null) {
             result.error("vault_busy", "Wallet lock is unavailable now.", null); return
         }
+        lifecycleLockForegroundRetryPending = false
         sessionLockTask = lease
         val skipPlate = publicFramePainted && isForeground && !appPrivacyCover.held && !privateWorkEffects.hasWork
         if (!skipPlate) appPrivacyCover.selectionTransition(selectionRetired = true)
@@ -536,7 +528,7 @@ open class MainActivity : FlutterActivity() {
             replied = true
             deadline?.let(accountHandler::removeCallbacks)
             val replaced = sessionLockTask != null && sessionLockTask?.id != lease.id
-            if (sessionLockTask?.id == lease.id) sessionLockTask = null
+            settleSessionLockTask(lease)
             if (replaced || closed.status == 15 ||
                 closed.status == 0 && !sessionSelection.current(lease)) {
                 result.error("vault_inactive", "Wallet lock was interrupted.", null); return
@@ -558,7 +550,7 @@ open class MainActivity : FlutterActivity() {
                 expire?.invoke()
                 if (!replied) {
                     replied = true
-                    if (sessionLockTask?.id == lease.id) sessionLockTask = null
+                    settleSessionLockTask(lease)
                     sessionSelection.failed(lease)
                     showWalletLockFailureGuidance()
                     result.error(if (cleanup == true && !custodyFault) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
@@ -566,7 +558,7 @@ open class MainActivity : FlutterActivity() {
             }
         }
         if (!replied) accountHandler.postDelayed(checkNotNull(deadline), 120_000)
-        driveSessionLock(lease, synchronousFirst = false) { closed -> receipt = closed; finish() }
+        driveSessionLock(lease) { closed -> receipt = closed; finish() }
     }
 
     private fun screenIsInteractive(): Boolean =
@@ -624,6 +616,8 @@ open class MainActivity : FlutterActivity() {
         { NativeBridge.signerNetwork() }, RustPrivateWork(RustPrivateWork.ADDRESS_SCAN),
         { id -> checkNotNull(nativeScope?.takeIf { it.kind == ScopeKind.ADDRESS && it.id == id }?.owner?.privateWork) },
     ) }
+    internal open fun signingRoundNative(): SigningRoundNative = DirectSigningRoundNative
+
     private val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
         SystemVaultScheduler(), nativeVault, { isForeground },
         { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle, CameraPurpose.SHARED_SPEND) } },
@@ -632,6 +626,7 @@ open class MainActivity : FlutterActivity() {
         beginKeepAwake = requestKeepAwake::begin,
         endKeepAwake = { requestKeepAwake.end(it) },
         approvalPresentationClear = frozenPreview::absent,
+        native = signingRoundNative(),
     ) }
     private val unifiedScans: AndroidUnifiedScanCoordinator by lazy { AndroidUnifiedScanCoordinator(
         SystemVaultScheduler(),
@@ -649,17 +644,15 @@ open class MainActivity : FlutterActivity() {
                 activate: Boolean): Result<Map<String, Any?>> = rustAdmission.transition {
                 sharedSpends.adoptUnifiedRound(id, round, capture, activate).map { adopted ->
                     mapOf("version" to 1, "id" to id, "handle" to adopted.handle, "phase" to "scanning",
-                        "lifetime" to (adopted.lifetime.channelValue(SystemClock.elapsedRealtime()) ?: throw VaultFailure(VaultFailureCode.EXPIRED)),
-                        "stagedFinalCandidate" to false, "signingRound" to true)
+                        "replacementCandidate" to false, "signingRound" to true)
                 }
             }
-            override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
+            override fun address(id: String, lease: NativeLease, address: ByteArray,
                 stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = rustAdmission.transition {
                 val parentWork = nativeScope?.takeIf { it.id == id }?.owner?.privateWork
                     ?: throw VaultFailure(VaultFailureCode.STORAGE)
                 addressScans.adoptCandidate(id, lease, address, stop, network, parentWork).map { adopted ->
-                    mapOf("version" to 1, "id" to id, "handle" to adopted.handle,
-                        "lifetime" to (adopted.lifetime.channelValue(SystemClock.elapsedRealtime()) ?: throw VaultFailure(VaultFailureCode.EXPIRED)))
+                    mapOf("version" to 1, "id" to id, "handle" to adopted.handle)
                 }
             }
             override fun current(id: String, selection: String, handle: String) = when (selection) {
@@ -671,7 +664,13 @@ open class MainActivity : FlutterActivity() {
                 sharedSpends.ownsUnifiedRound(id, handle) && sharedSpends.cameraStopped(handle)
             }
             override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean, completion: (Result<Unit>) -> Unit) {
-                if (handle == null || !current(id, selection, handle)) { completion(Result.success(Unit)); return }
+                // Address adoption can already have started retirement; its
+                // exact alias must still join the outstanding native cleanup.
+                val owned = handle != null && when (selection) {
+                    "address" -> addressScans.ownsHandle(handle)
+                    else -> current(id, selection, handle)
+                }
+                if (!owned) { completion(Result.success(Unit)); return }
                 if (selection == "request") {
                     sharedSpends.terminateRound(id) { completion(it.map { Unit }) }
                 } else addressScans.cancelAndDrain(id, userCancelled, completion)
@@ -1053,14 +1052,11 @@ open class MainActivity : FlutterActivity() {
             }
         scope.committed = true
         try { addressScans.start(id) { scan ->
-            val outcome = scan.map { value -> value.handle to value.lifetime }
+            val outcome = scan.map { value -> value.handle }
             fun deliver() = outcome.fold(
                 { accepted ->
-                    val lifetime = accepted.second.channelValue(SystemClock.elapsedRealtime())
-                    if (lifetime == null) result.error("vault_expired", "Scan expired. Start a new scan.", null)
-                    else result.success(buildMap {
-                        put("version", 1); put("id", id); put("handle", accepted.first)
-                        put("lifetime", lifetime)
+                    result.success(buildMap {
+                        put("version", 1); put("id", id); put("handle", accepted)
                     })
                 },
                 { error -> result.error("vault_${((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Scan did not complete.", null) },
@@ -1074,7 +1070,7 @@ open class MainActivity : FlutterActivity() {
                     finishScope(scope, cleanup.isSuccess && !custodyFault)
                 }
                 val unpublished = outcome.isFailure || outcome.getOrNull()?.let { accepted ->
-                    addressScans.allowsCamera(accepted.first)
+                    addressScans.allowsCamera(accepted)
                 } == true
                 if (!unpublished) {
                     addressScans.cancel(id)
@@ -1108,25 +1104,14 @@ open class MainActivity : FlutterActivity() {
         val started = runCatching { rustAdmission.transition { sharedSpends.startRound(id) } }
             .getOrElse { Result.failure(VaultFailure(VaultFailureCode.NATIVE)) }
         started.fold(
-            { started -> publishQrWithLifetime(
-                started.lifetime, SystemClock::elapsedRealtime,
-                retire = { completion -> sharedSpends.cancelRoundScan(id, started.handle) { completion(it.map { Unit }) } },
-                publish = { lifetime -> result.success(mapOf(
-                    "version" to 1, "id" to id, "handle" to started.handle,
-                    "phase" to "scanning", "lifetime" to lifetime,
-                    "stagedFinalCandidate" to started.stagedFinalCandidate,
-                    "signingRound" to true,
-                )) },
-                failed = { code ->
-                    val deliver = { result.success(sharedSpendError(id, code.name.lowercase(java.util.Locale.ROOT))) }
-                    if (sharedSpends.hasOwner) deliver()
-                    else finishScope(scope, !sharedSpends.hasCleanupFault && code != VaultFailureCode.STORAGE, deliver)
-                },
-            ) },
+            { started -> result.success(mapOf(
+                "version" to 1, "id" to id, "handle" to started.handle,
+                "phase" to "scanning", "replacementCandidate" to started.replacementCandidate,
+                "signingRound" to true,
+            )) },
             { failure ->
                 val deliver = {
-                    val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                    result.success(sharedSpendError(id, code.name.lowercase(java.util.Locale.ROOT)))
+                    result.success(sharedSpendError(id, (failure as? VaultFailure) ?: VaultFailure(VaultFailureCode.NATIVE)))
                 }
                 if (sharedSpends.hasOwner) deliver() else finishScope(scope, !sharedSpends.hasCleanupFault, deliver)
             },
@@ -1162,7 +1147,14 @@ open class MainActivity : FlutterActivity() {
         if (!selected) return false
         fun invalid() = result.error("invalid_argument", "Invalid signing request.", null)
         fun failed(error: Throwable) {
-            val code = (error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+            val failure = error as? VaultFailure
+            val code = failure?.code ?: VaultFailureCode.NATIVE
+            if (failure?.nativeStatus != null) {
+                val fields = mutableMapOf<String, Any?>("nativeStatus" to failure.nativeStatus)
+                failure.diagnostic?.let { fields["diagnostic"] = it.wire() }
+                result.error("vault_native_status", "The signing request did not complete.", fields)
+                return
+            }
             result.error(vaultChannelCode(code), vaultChannelMessage(code, "The signing request did not complete."),
                 (error as? VaultFailure)?.diagnostic?.wire())
         }
@@ -1176,7 +1168,10 @@ open class MainActivity : FlutterActivity() {
         }
         fun exact(vararg extras: String) = source?.keys == (setOf("version", "id") + extras)
         if (id == null) { invalid(); return true }
-        val cleanupScope = nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id }
+        val cleanupId = if (call.method == "cancelSigningScan") {
+            (source?.get("handle") as? String)?.let { sharedSpends.roundScanCleanupOwner(id, it) } ?: id
+        } else id
+        val cleanupScope = nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == cleanupId }
         fun finishClosed(delivery: () -> Unit) {
             if (cleanupScope != null) finishScope(cleanupScope, !sharedSpends.hasCleanupFault, delivery)
             else delivery()
@@ -1203,7 +1198,29 @@ open class MainActivity : FlutterActivity() {
                 val handle = source?.get("handle") as? String
                 if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle)) invalid()
                 else if (!retireDirectCapture(id, handle)) failed(VaultFailure(VaultFailureCode.STORAGE))
-                else sharedSpends.acknowledgeRoundHidden(id, handle) { it.fold(::reply, ::failed) }
+                else {
+                    val scope = cleanupScope
+                    if (scope == null) failed(VaultFailure(VaultFailureCode.CANCELLED))
+                    else {
+                        val acquired = runCatching { scope.owner.acquireUse() }
+                        val use = acquired.getOrNull()
+                        if (use == null) failed(checkNotNull(acquired.exceptionOrNull()))
+                        else try {
+                            sharedSpends.acknowledgeRoundHidden(id, handle,
+                                { nativeScope === scope && scope.owner.isCurrent && scope.id == id }) { outcome ->
+                                if (outcome.isFailure && !sharedSpends.hasOwner && nativeScope === scope) {
+                                    // Native terminal cleanup is confirmed. Release this use before
+                                    // closing its exact root, whose drain may wait for the use.
+                                    use.close()
+                                    finishScope(scope, !sharedSpends.hasCleanupFault) { outcome.fold(::reply, ::failed) }
+                                } else try { outcome.fold(::reply, ::failed) } finally { use.close() }
+                            }
+                        } catch (error: Throwable) {
+                            use.close()
+                            throw error
+                        }
+                    }
+                }
             }
             "finishSharedSpend" -> {
                 val review = source?.get("reviewId") as? String
@@ -1238,25 +1255,61 @@ open class MainActivity : FlutterActivity() {
             "redisplaySharedSpendResponse" -> if (!exact()) invalid() else sharedSpends.redisplayRound(id).fold(::reply, ::failed)
             "cancelSigningScan" -> {
                 val handle = source?.get("handle") as? String
-                if (exact() && !round && !capturedRound) {
-                    finishClosed { result.success(mapOf("version" to 1, "id" to id, "status" to "absent")) }
+                if (sharedSpends.hasCleanupFault) failed(VaultFailure(VaultFailureCode.STORAGE))
+                else if (exact() && !round && !capturedRound) {
+                    finishClosed { result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id)) }
+                }
+                else if (exact("handle") && handle != null && CameraFramePolicy.isValidHandle(handle) &&
+                    !round && !capturedRound && nativeScope == null && !sharedSpends.hasOwner &&
+                    !sharedSpends.hasCleanupFault && currentCapture?.let { record ->
+                        record.source.id == id && record.closedAndDrained && record.presentationReleased &&
+                            !record.hasCleanupFault && (record.selectedBinding?.handle ?: record.source.handle) == handle &&
+                            (record.source.admission.purpose == CameraPurpose.SHARED_SPEND ||
+                                record.selectedBinding?.transportBounds == SelectedScanTransportBounds.ROUND)
+                    } == true) {
+                    result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
                 }
                 else if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle) ||
-                    (!round && !capturedRound && !sharedSpends.ownsUnifiedRound(id, handle))) invalid()
+                    (!round && !capturedRound && cleanupId == id && !sharedSpends.ownsUnifiedRound(id, handle))) invalid()
                 else if (cleanupScope != null && currentCapture?.let { it.source.rootGeneration == cleanupScope.captureRootGeneration &&
                     it.source.id == id && (it.selectedBinding?.handle ?: it.source.handle) != handle } == true &&
                     !sharedSpends.ownsUnifiedRound(id, handle)) {
-                    result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
+                    result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
                 }
-                else joinCaptureCancellation(id, handle, { record, done ->
-                    if (record != null) sharedSpends.cancelCapturedRoundScan(id, handle, record, done)
-                    else sharedSpends.cancelRoundScan(id, handle, done)
-                }) { outcome -> outcome.fold(
-                    { retained ->
-                        val deliver = { result.success(mapOf("version" to 1, "id" to id, "status" to if (retained) "revoked" else "absent")) }
-                        if (sharedSpends.hasOwner) deliver() else finishClosed(deliver)
-                    }, ::failed,
-                ) }
+                else {
+                    val scope = cleanupScope
+                    val acquired = runCatching { scope?.owner?.acquireUse() }
+                    if (acquired.isFailure) failed(checkNotNull(acquired.exceptionOrNull()))
+                    else {
+                        val use = acquired.getOrNull()
+                        val capture = currentCapture
+                        val ownerCurrent = {
+                            scope != null && nativeScope === scope && scope.owner.isCurrent &&
+                                scope.id == cleanupId && currentCapture === capture &&
+                                capture?.hasCleanupFault != true
+                        }
+                        try {
+                            joinCaptureCancellation<SigningScanCancelOutcome>(id, handle, { record, done ->
+                                if (record != null) sharedSpends.cancelCapturedRoundScan(id, handle, record, ownerCurrent, done)
+                                else sharedSpends.cancelRoundScan(id, handle, ownerCurrent, done)
+                            }) { outcome ->
+                                // Revalidate after BOTH cleanup halves settle, while the
+                                // exact storage use still fences this delivery. Failures
+                                // remain failures; only successful retention is reconciled.
+                                val reconciled = try {
+                                    outcome.fold({ cancelled ->
+                                        if (capture?.hasCleanupFault == true) Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+                                        else sharedSpends.reconcileRoundScanCancellation(id, handle, cancelled, ownerCurrent)
+                                    }, { Result.failure(it) })
+                                } finally { use?.close() }
+                                reconciled.fold({ cancelled ->
+                                    val deliver = { result.success(cancelled.wire(id)) }
+                                    if (sharedSpends.hasOwner) deliver() else finishClosed(deliver)
+                                }, ::failed)
+                            }
+                        } catch (error: Throwable) { use?.close(); failed(error) }
+                    }
+                }
             }
             "cancelSharedSpendReview" -> {
                 val review = source?.get("reviewId") as? String
@@ -1379,10 +1432,10 @@ open class MainActivity : FlutterActivity() {
                 val mailbox = record?.selectedMailbox
                 val value = runCatching { if (call.method == "readSelectedScanState") {
                     if (binding == null || mailbox == null) mapOf("version" to 1, "id" to command.id, "handle" to command.handle, "status" to "absent")
-                    else mailbox.read(binding, SystemClock.elapsedRealtime())
+                    else mailbox.read(binding)
                 } else if (binding == null || mailbox == null) mapOf("version" to 1, "id" to command.id,
                     "handle" to command.handle, "revision" to command.revision, "status" to "changed")
-                else mailbox.consume(binding, command.revision!!, SystemClock.elapsedRealtime())
+                else mailbox.consume(binding, command.revision!!)
                 }
                 value.fold(result::success, ::failed)
             }
@@ -2180,9 +2233,9 @@ open class MainActivity : FlutterActivity() {
         ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffReceiverRegistered = true
-        autoLockOwner = AndroidAutoLock.process(this, sessionSelection::fence).also { owner ->
+        autoLockOwner = AndroidAutoLock.process(this, sessionSelection).also { owner ->
             owner.attach(this) {
-                // A resume may already have drained this request synchronously.
+                // A foreground retry may already have drained this exact fence.
                 if (sessionSelection.isDraining()) lockWalletForLifecycle()
                 walletFlow?.close()
             }
@@ -2336,7 +2389,6 @@ open class MainActivity : FlutterActivity() {
         keyboardFrame?.dispose()
         keyboardFrame = KeyboardFrame(this, flutterEngine.dartExecutor.binaryMessenger)
         oneTimeVerification.bootstrap()
-        pqTransparentSigning.bootstrap()
         MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, registry::transportFailed), CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { incoming, originalResult ->
@@ -2418,7 +2470,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (handleExperimentalSettingCall(call, result)) return@setMethodCallHandler
-                if (!experimentalSettingsAdmitStart(oneTimeVerification, pqTransparentSigning) &&
+                if (!experimentalSettingsAdmitStart(oneTimeVerification) &&
                     (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress",
                         "revealQuantumSafeAddress", "revealQuantumSafeAccount"))) {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
@@ -2597,7 +2649,7 @@ open class MainActivity : FlutterActivity() {
                                         nativeVault.exportAccount(id, AndroidAccountExportKind.ACCOUNT, completion)
                                     "revealReceiveAddress" ->
                                         nativeVault.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS, completion)
-                                    // Same owner, id, lifetime and concealment; a fresh protected read.
+                                    // Same owner, id and concealment; a fresh protected read.
                                     "revealQuantumSafeAddress" -> nativeVault.revealPqReceiveAddress(id, completion)
                                     else -> nativeVault.revealPqAccountQr(id, completion)
                                 }
@@ -2710,8 +2762,8 @@ open class MainActivity : FlutterActivity() {
                         if (!isForeground || request == null) {
                             result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
                         } else try {
-                            val (shortId, avatar) = WalletPresentation.selectedDisplayIdentity(request.first, request.second)
-                            result.success(mapOf("version" to 2, "shortId" to shortId, "avatar" to avatar))
+                            val (shortId, avatar, name) = WalletPresentation.selectedDisplayIdentity(request.first, request.second)
+                            result.success(mapOf("version" to 2, "shortId" to shortId, "avatar" to avatar, "name" to name))
                         } catch (_: Exception) {
                             result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
                         } finally { request.first.fill(0) }
@@ -2991,7 +3043,7 @@ open class MainActivity : FlutterActivity() {
     private fun revealAccount(
         id: String,
         result: MethodChannel.Result,
-        export: ((Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit) -> Unit,
+        export: ((Result<ByteArray?>) -> Unit) -> Unit,
     ) {
         val scope = try { reserveScope(ScopeKind.ACCOUNT, id) }
             catch (error: Exception) {
@@ -3053,13 +3105,11 @@ open class MainActivity : FlutterActivity() {
             if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@export }
             if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@export }
             val accepted = completion.getOrThrow()
-            val lifetime = accepted.second
             val display = runCatching {
                 if (scope.owner.privateWork?.phase(PrivateWorkPhase.PRIVATE) != true)
                     throw VaultFailure(VaultFailureCode.CANCELLED)
                 if (!isForeground) throw VaultFailure(VaultFailureCode.CANCELLED)
-                lifetime.failure(SystemClock.elapsedRealtime())?.let { throw VaultFailure(it) }
-                accepted.first ?: throw VaultFailure(VaultFailureCode.NATIVE)
+                accepted ?: throw VaultFailure(VaultFailureCode.NATIVE)
             }
             if (display.isFailure) {
                 nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }
@@ -3068,18 +3118,16 @@ open class MainActivity : FlutterActivity() {
             publishAccountDisplayAfterRetirement(
                 nativeDisplay = display.getOrThrow(),
                 id = id,
-                lifetime = lifetime,
                 discardResponse = nativeVault::discardResponse,
                 deliveryFailure = {
                     when {
                         accountRevealId != id || !isForeground -> VaultFailureCode.CANCELLED
-                        lifetime.failure(SystemClock.elapsedRealtime()) != null -> VaultFailureCode.EXPIRED
                         else -> null
                     }
                 },
                 result = object : MethodChannel.Result {
                     override fun success(value: Any?) {
-                        observation.completed(value as? Map<*, *> ?: throw VaultFailure(VaultFailureCode.NATIVE), lifetime)
+                        observation.completed(value as? Map<*, *> ?: throw VaultFailure(VaultFailureCode.NATIVE))
                         result.success(null)
                     }
                     override fun error(code: String, message: String?, details: Any?) = result.error(code, message, details)
@@ -3259,7 +3307,7 @@ open class MainActivity : FlutterActivity() {
             unregisterReceiver(screenOffReceiver)
             screenOffReceiverRegistered = false
         }
-        if (autoLockOwner?.detach(this) != false) lockWalletForLifecycle()
+        if (autoLockOwner == null) lockWalletForLifecycle() else autoLockOwner?.detach(this)
         autoLockOwner = null
         walletFlow?.close()
         qrPresentation.revokeAll()
@@ -3283,7 +3331,6 @@ open class MainActivity : FlutterActivity() {
 
     private fun experimentalSettingFor(method: String): ExperimentalSettings? = when (method) {
         "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet" -> oneTimeVerification
-        "pqTransparentSigningRead", "pqTransparentSigningSet" -> pqTransparentSigning
         else -> null
     }
 
@@ -3947,14 +3994,14 @@ open class MainActivity : FlutterActivity() {
             unifiedScans.cameraFailure(record.source.handle, VaultFailureCode.STORAGE)
     }
 
-    private fun joinCaptureCancellation(id: String, handle: String?,
-        nativeCleanup: (ScanCaptureRecord?, (Result<Boolean>) -> Unit) -> Unit, completion: (Result<Boolean>) -> Unit) {
+    private fun <T> joinCaptureCancellation(id: String, handle: String?,
+        nativeCleanup: (ScanCaptureRecord?, (Result<T>) -> Unit) -> Unit, completion: (Result<T>) -> Unit) {
         val scope = nativeScope
         val record = currentCapture?.takeIf { it.source.id == id && it.source.rootGeneration == scope?.captureRootGeneration &&
             (handle == null || it.selectedBinding?.handle == handle || it.source.admission.purpose == CameraPurpose.SHARED_SPEND && it.source.handle == handle) }
         if (record == null) { nativeCleanup(null, completion); return }
         var captureResult: Result<Unit>? = null
-        var nativeResult: Result<Boolean>? = null
+        var nativeResult: Result<T>? = null
         var delivered = false
         fun deliverIfJoined() {
             if (delivered || captureResult == null || nativeResult == null) return
@@ -4003,10 +4050,10 @@ open class MainActivity : FlutterActivity() {
     internal fun observeSelectedPreview(admission: CameraAdmission, preview: androidx.camera.view.PreviewView): Boolean =
         isCameraActive(admission) && frozenPreview.observeSelected(admission, preview)
 
-    internal fun cameraLifetime(admission: CameraAdmission): AndroidQrLifetime? = when (admission.purpose) {
-        CameraPurpose.UNIFIED -> unifiedScans.cameraLifetime(admission.handle)
-        CameraPurpose.SHARED_SPEND -> sharedSpends.cameraLifetime(admission.handle)
-        CameraPurpose.RECEIVE_ADDRESS -> addressScans.cameraLifetime(admission.handle)
+    internal fun ownsCamera(admission: CameraAdmission): Boolean = when (admission.purpose) {
+        CameraPurpose.UNIFIED -> unifiedScans.ownsCamera(admission.handle)
+        CameraPurpose.SHARED_SPEND -> sharedSpends.ownsCamera(admission.handle)
+        CameraPurpose.RECEIVE_ADDRESS -> addressScans.ownsCamera(admission.handle)
     }
 
     internal fun acceptUnifiedCamera(admission: CameraAdmission, bytes: ByteArray): Boolean = rustAdmission.transition {
@@ -4295,7 +4342,6 @@ open class MainActivity : FlutterActivity() {
     private companion object {
         const val CLEARED_FAILURE_RETRIES = 20
         val oneTimeVerificationProcessState = ExperimentalSettings.State()
-        val pqTransparentSigningProcessState = ExperimentalSettings.State()
         const val CHANNEL_NAME = "com.keplr.vizor.vault/native"
         const val CAMERA_CHANNEL_NAME = "com.keplr.vizor.vault/camera"
         const val CAMERA_VIEW_TYPE = "com.keplr.vizor.vault/qr-camera"

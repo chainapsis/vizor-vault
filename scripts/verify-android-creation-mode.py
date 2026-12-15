@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ACCOUNT_EVIDENCE = runpy.run_path(str(ROOT / "scripts/account-export-evidence.py"))
 PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 RUNNER = TEST_PACKAGE + "/com.keplr.vizor.vault.CreationModeInstrumentation"
@@ -41,7 +43,7 @@ def digest(path: Path) -> str:
 def source_identity() -> dict[str, str]:
     listing = run([
         "git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
-        "app/android", "app/lib", "app/assets", "crates", "third_party", "fixtures/native-vault",
+        "app/android", "app/lib", "app/assets", "crates", "fixtures/native-vault",
         "app/.fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
         "app/pubspec.yaml", "app/pubspec.lock",
         "scripts/verify-android-creation-mode.py",
@@ -235,13 +237,29 @@ def parse_account_export(raw: str) -> bytes:
     return value
 
 
-def verify_phase_account(phase: str, account: bytes, public_oracle: bytes, created: bytes | None) -> None:
+def parse_account_name(raw: str) -> str:
+    values = re.findall(r"^INSTRUMENTATION_STATUS: creationAccountName=(.+)$", raw, re.MULTILINE)
+    if len(values) != 1 or len(values[0]) > 88:
+        raise RuntimeError("Expected one bounded independently selected name")
+    name = base64.b64decode(values[0], validate=True).decode("utf-8")
+    if not 1 <= len(name.encode("utf-8")) <= 64:
+        raise RuntimeError("Selected name exceeds the account wire bound")
+    return name
+
+
+def verify_phase_account(phase: str, account: bytes, public_oracle: bytes,
+                         created: bytes | None, expected_name: str) -> None:
     if phase not in PHASES:
         raise RuntimeError("Unknown creation phase")
     if phase == "relaunch" and (created is None or account != created):
         raise RuntimeError("Restarted account differs from the created account")
-    if phase == "restore" and account != public_oracle:
-        raise RuntimeError("Restored account differs from the independent public oracle")
+    try:
+        identity, _ = ACCOUNT_EVIDENCE["account_parts"](account)
+        ACCOUNT_EVIDENCE["verify_named_export"](
+            account, public_oracle if phase == "restore" else identity, expected_name,
+        )
+    except (AssertionError, ValueError, UnicodeError) as error:
+        raise RuntimeError("Account identity or independently selected name differs") from error
 
 
 def find_build_tools():
@@ -369,7 +387,8 @@ def main() -> None:
         parsed = parse_phase(raw, phase)
         expected_frame_count = parsed["qrFrames"]
         account = parse_account_export(raw)
-        verify_phase_account(phase, account, compiled_account, created_account if phase != "create" else None)
+        verify_phase_account(phase, account, compiled_account,
+                             created_account if phase != "create" else None, parse_account_name(raw))
         if phase == "create":
             created_account = account
         pids.append(parsed["pid"])

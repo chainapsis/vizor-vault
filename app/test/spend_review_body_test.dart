@@ -20,6 +20,7 @@ import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/independent_native_review_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -205,17 +206,73 @@ void main() {
     }
   }
 
+  test(
+    'historical mixed producer fixture retains provenance and is refused',
+    () {
+      final capture = independentNativeReview('mixed.json');
+      NativeSigningRoundReview.fromNative(
+        capture.review,
+        expectedBinding: capture.binding,
+      );
+      addTearDown(capture.verifyUnchanged);
+      const filename = 'signing_round_one_time_mixed_review.json';
+      final file = File('../fixtures/app/$filename');
+      final source = file.readAsStringSync();
+      final provenance = jsonDecode(
+        File(
+          '../fixtures/app/signing_round_one_time_mixed_review.provenance.json',
+        ).readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final publication = jsonDecode(
+        File('../fixtures/app/wire-compaction-provenance.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final projection = (publication['files'] as List).cast<Map>().singleWhere(
+        (entry) => entry['path'] == 'app/test/fixtures/$filename',
+      );
+      final checksum = Process.runSync('python3', [
+        '-c',
+        'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+        file.path,
+      ]);
+      expect(checksum.exitCode, 0);
+      const expected =
+          '26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542';
+      expect((checksum.stdout as String).trim(), expected);
+      expect(provenance['sha256'], expected);
+      expect(provenance['source'], 'wire-compaction-provenance.json');
+      expect(provenance['publicFixturesOnly'], isTrue);
+      expect(publication['publicFixturesOnly'], isTrue);
+      expect(publication['factsEdited'], isFalse);
+      expect(projection['sha256'], expected);
+      expect(projection['bytes'], file.lengthSync());
+      final historical = jsonDecode(source) as Map<String, dynamic>;
+      expect(historical['schema_version'], 2);
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          historical,
+          expectedBinding: historical['review_binding'] as String,
+        ),
+        throwsFormatException,
+      );
+      expect(file.readAsStringSync(), source);
+    },
+  );
+
   testWidgets(
     'actual mixed producer fixture renders every source with exact amounts',
     (tester) async {
-      final source = jsonDecode(
-        File('../fixtures/app/signing_round_one_time_mixed_review.json')
-            .readAsStringSync(),
-      ) as Map<String, dynamic>;
+      final capture = independentNativeReview('mixed.json');
+      addTearDown(capture.verifyUnchanged);
       final review = NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: source['review_binding'] as String,
+        capture.review,
+        expectedBinding: capture.binding,
       );
+      expect(review.operationId, capture.ownerId);
+      expect(review.reviewBinding, capture.binding);
+      expect(review.requestDigest, capture.review['request_digest']);
+      expect(review.network, SpendNetwork.testnet);
+      expect(review.members.single.ordinal, 0);
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),

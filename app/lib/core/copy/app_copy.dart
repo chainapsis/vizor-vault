@@ -28,6 +28,8 @@ abstract final class AppCopy {
 
     AppMessage.accountQrExpired =>
       'Account QR expired. Tap Show account QR to show a new QR.',
+    AppMessage.accountQrChoiceExpired =>
+      'Account QR expired. Choose a QR again.',
     AppMessage.setupCompleted =>
       'Vault setup completed. Keep your secret passphrase safe.',
     AppMessage.appSettingsUnavailable =>

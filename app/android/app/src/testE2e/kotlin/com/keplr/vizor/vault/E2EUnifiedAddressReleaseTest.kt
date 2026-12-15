@@ -30,8 +30,8 @@ class E2EUnifiedAddressReleaseTest {
             override fun main(body: () -> Unit) = body()
             override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable = error("Untimed fixture")
         }
-        private fun lease(token: Byte) = ByteBuffer.allocate(44).putInt(0)
-            .put(ByteArray(32) { token }).putInt(2).putInt(0).array()
+        private fun lease(token: Byte) = ByteBuffer.allocate(36).putInt(0)
+            .put(ByteArray(32) { token }).array()
         private val native = object : UnifiedScanNative {
             override fun begin() = lease(1)
             override fun messageType(fragment: ByteArray) = 0
@@ -42,11 +42,10 @@ class E2EUnifiedAddressReleaseTest {
             override fun cancel(neutral: ByteArray) = error("No logical cancellation")
         }
         private val target = object : UnifiedScanTarget {
-            override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
+            override fun address(id: String, lease: NativeLease, address: ByteArray,
                 stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = runCatching {
                 stop.claim(selectedHandle); logicalAddressOwned = true
-                mapOf("version" to 1, "id" to id, "handle" to selectedHandle,
-                    "lifetime" to lease.lifetime.channelValue(scheduler.now()))
+                mapOf("version" to 1, "id" to id, "handle" to selectedHandle)
             }
             override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean): Result<Map<String, Any?>> = error("Address only")

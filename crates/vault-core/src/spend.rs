@@ -50,13 +50,15 @@ use zeroize::Zeroizing;
 mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
 
-pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 3;
-pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = 64 * 1024;
-pub const PROVISIONAL_MAX_ACTIONS_PER_POOL: usize = 64;
-pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = 128;
-pub const PROVISIONAL_MAX_REQUIRED_SIGNATURES: usize = 64;
-pub const PROVISIONAL_MAX_REVIEW_ITEMS: usize = 128;
-pub const PROVISIONAL_MAX_REVIEW_CBOR_BYTES: usize = 64 * 1024;
+pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 1;
+pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = vault_protocol::MAX_PCZT_BYTES;
+pub const PROVISIONAL_MAX_ACTIONS_PER_POOL: usize =
+    vault_protocol::signing_limits::MAX_ACTIONS_PER_POOL;
+pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = vault_protocol::signing_limits::MAX_TOTAL_ACTIONS;
+pub const PROVISIONAL_MAX_REQUIRED_SIGNATURES: usize = vault_protocol::MAX_ACTION_SIGNATURES;
+pub const PROVISIONAL_MAX_REVIEW_ITEMS: usize = vault_protocol::signing_limits::MAX_REVIEW_ITEMS;
+pub const PROVISIONAL_MAX_REVIEW_CBOR_BYTES: usize =
+    vault_protocol::signing_limits::MAX_REVIEW_CBOR_BYTES;
 /// Fixed ZIP-317 revision-0 comparison baseline, not a signing fee limit.
 pub const ZIP317_REV0_MARGINAL_FEE_ZAT: u64 = 5_000;
 const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
@@ -282,7 +284,7 @@ pub struct SpendReview {
     pub shielded_sighash: [u8; 32],
     pub inputs: Vec<SpendInput>,
     /// Outpoints and per-input sighashes are distinct from shielded nullifiers.
-    /// Present only in the separately authorized schema-3 operation profile.
+    /// Present only in the separately authorized schema-1 operation profile.
     pub transparent_inputs: Vec<ReviewedTransparentInput>,
     pub outputs: Vec<SpendOutput>,
     pub opaque_zero_outputs: Vec<OpaqueZeroOutputCount>,
@@ -1843,15 +1845,14 @@ fn sum_outputs(outputs: &[SpendOutput], pool: ReviewPool) -> Result<u64, SpendEr
 fn hash_review(review: &SpendReview) -> Result<[u8; 32], SpendError> {
     let encoded = encode_review_cbor(review)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"zcash-offline-signer/spend-review/v3");
-    hasher.update([0]);
+    hasher.update(vault_protocol::hash_domains::SPEND_REVIEW);
     hasher.update(encoded);
     Ok(hasher.finalize().into())
 }
 
 type CborError = minicbor::encode::Error<std::convert::Infallible>;
 
-/// Canonical schema-3 review encoding. Fixed arrays avoid map ordering and field-name
+/// Canonical schema-1 review encoding. Fixed arrays avoid map ordering and field-name
 /// ambiguities; enum discriminants are frozen by the schema handoff.
 fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
     if review.schema_version != SPEND_REVIEW_SCHEMA_VERSION {
@@ -2258,13 +2259,19 @@ mod tests {
         let orchard: [u8; 43] = receiver.try_into().unwrap();
         let mut within = None;
         for unknown_bytes in 0..MAX_REVIEW_ADDRESS_BYTES {
-            let address = Address::try_from_items(vec![
-                Receiver::Orchard(orchard),
-                Receiver::Unknown {
-                    typecode: 16,
-                    data: vec![0x42; unknown_bytes],
-                },
-            ])
+            let address = Address::try_from_items(
+                zcash_address::unified::Revision::R0,
+                vec![
+                    Receiver::Orchard(orchard),
+                    Receiver::Unknown {
+                        typecode: 16,
+                        data: vec![0x42; unknown_bytes],
+                    },
+                ]
+                .into_iter()
+                .map(zcash_address::unified::Uitem::Data)
+                .collect(),
+            )
             .unwrap()
             .encode(&network_params(network).network_type());
             if address.len() <= MAX_REVIEW_ADDRESS_BYTES {
@@ -2321,14 +2328,14 @@ mod tests {
             "preparation-multi-stage-0",
         ] {
             let validated = fixture(name);
-            assert_eq!(validated.review.schema_version, 3, "{name}");
+            assert_eq!(validated.review.schema_version, 1, "{name}");
         }
     }
 
     #[test]
-    fn obsolete_review_schemas_are_not_reinterpreted_as_schema_three() {
+    fn rejects_unknown_review_schemas() {
         let validated = fixture("ordinary-positive-change");
-        for schema in [0, 1, 2, 4, u8::MAX] {
+        for schema in [0, 2, 3, 4, u8::MAX] {
             let mut review = validated.review().clone();
             review.schema_version = schema;
             assert_eq!(encode_review_cbor(&review), Err(SpendError::ReviewBinding));
@@ -2337,7 +2344,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_three_review_hash_has_a_golden_value() {
+    fn spend_review_hash_has_a_golden_value() {
         let review = fixture("ordinary-positive-change");
         let encoded = encode_review_cbor(review.review()).unwrap();
         assert_eq!(encoded[0], 0x96); // fixed array(22), without a schema-version element
@@ -2349,6 +2356,22 @@ mod tests {
         crate::wire_binding_vectors::assert_vector(
             "spend-review-hash",
             review.review_hash().as_bytes(),
+        );
+        let frozen = include_bytes!("../../../fixtures/wire-binding-vectors/spend-review-cbor.bin");
+        assert_eq!(
+            Sha256::digest(frozen).as_slice(),
+            include_bytes!("../../../fixtures/wire-binding-vectors/spend-review-cbor-sha256.bin")
+        );
+        let domain = vault_protocol::hash_domains::SPEND_REVIEW;
+        assert_eq!(domain.last(), Some(&0));
+        assert_eq!(domain.iter().filter(|&&b| b == 0).count(), 1);
+        assert_eq!(
+            Sha256::new()
+                .chain_update(domain)
+                .chain_update(&encoded)
+                .finalize()
+                .as_slice(),
+            review.review_hash().as_bytes()
         );
         let mut enriched = review.review().clone();
         let input = enriched
@@ -2370,6 +2393,14 @@ mod tests {
         assert_ne!(refund, one_time);
         enriched.inputs[input].address_source = AddressSource::Standard;
         assert_eq!(encode_review_cbor(&enriched).unwrap(), encoded);
+
+        let mut flag_only = review.review().clone();
+        flag_only.change_index_unusual = !flag_only.change_index_unusual;
+        assert_eq!(encode_review_cbor(&flag_only).unwrap(), encoded);
+        assert_eq!(
+            hash_review(&flag_only).unwrap(),
+            *review.review_hash().as_bytes()
+        );
 
         let mut display_only = review.review().clone();
         let mut zero_output = display_only.outputs[0].clone();
@@ -2399,7 +2430,7 @@ mod tests {
             "transparent zero-value outputs were already part of the frozen v1 preimage",
         );
 
-        display_only.schema_version = 3;
+        display_only.schema_version = 1;
         assert_eq!(encode_review_cbor(&display_only).unwrap()[0], 0x96); // fixed array(22)
     }
 
