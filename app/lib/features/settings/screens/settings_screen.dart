@@ -50,6 +50,7 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/settings_toggle.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -1036,7 +1037,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       );
-      return page;
+      return VaultTaskFrame(
+        backgroundColor: c.canvas,
+        // Reserve the title bar and a visible row of the scrolling list.
+        minimum: Size(272, 52 + MediaQuery.textScalerOf(context).scale(60)),
+        child: page,
+      );
     },
   );
 }
