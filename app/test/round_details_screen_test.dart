@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show BackChevron;
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/review_format.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
@@ -105,6 +108,89 @@ void main() {
     );
     expect(file.readAsStringSync(), source);
   });
+
+  for (final voting in [false, true]) {
+    testWidgets(
+      '${voting ? 'Voting' : 'Batch'} details keep warnings, scroll and Back in one pane',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(864, 800);
+        addTearDown(tester.view.reset);
+        final service = RecordingSharedSpendService(canonicalRound: true);
+        addTearDown(service.dispose);
+        final source = voting
+            ? service.votingRoundReview('ab' * 32, memberCount: 2)
+            : _syntheticOrdinaryPair().source;
+        final round = NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        );
+        var returned = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: RoundDetailsScreen(
+              round: round,
+              walletName: 'Vault 1',
+              fromBatchSummary: !voting,
+              onBack: () => returned++,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final back = find.byType(BackChevron);
+        final dock = find.text(voting ? 'Back to review' : 'Back to summary');
+        final note = find.text(
+          voting ? ScreenCopy.snapshotFromWallet : ScreenCopy.crossPoolPrivacy,
+        );
+        final address = find.byType(AddressBlock).last;
+        final scroll = find.byType(Scrollable);
+        final state = tester.state<ScrollableState>(scroll);
+        for (final (hinge, pane) in [
+          (
+            const Rect.fromLTWH(420, 0, 24, 800),
+            const Rect.fromLTWH(0, 0, 420, 800),
+          ),
+          (
+            const Rect.fromLTWH(360, 0, 24, 800),
+            const Rect.fromLTWH(384, 0, 480, 800),
+          ),
+          (
+            const Rect.fromLTWH(0, 388, 864, 24),
+            const Rect.fromLTWH(0, 0, 864, 388),
+          ),
+        ]) {
+          tester.view.displayFeatures = [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+          await tester.pumpAndSettle();
+          expect(tester.state<ScrollableState>(scroll), same(state));
+          for (final target in [scroll, back, dock]) {
+            final rect = tester.getRect(target);
+            expect(rect.intersect(pane), rect);
+          }
+          for (final target in [note, address]) {
+            await tester.ensureVisible(target);
+            await tester.pumpAndSettle();
+            final rect = tester.getRect(target);
+            expect(rect.intersect(tester.getRect(scroll)), rect);
+          }
+          expect(back.hitTestable(), findsOneWidget);
+          expect(dock.hitTestable(), findsOneWidget);
+          expect(returned, 0);
+          expect(tester.takeException(), isNull);
+        }
+        expect(state.position.pixels, greaterThan(0));
+        await tester.tap(voting ? back : dock);
+        expect(returned, 1);
+      },
+    );
+  }
 
   for (final fromBatch in [false, true]) {
     testWidgets(
