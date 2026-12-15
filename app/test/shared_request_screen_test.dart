@@ -13,6 +13,7 @@ import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -4857,6 +4858,81 @@ void main() {
     await closing;
     expect(find.text(ScreenCopy.requestVerificationFailed), findsOneWidget);
     expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
+  });
+
+  testWidgets('signed response stays in one window segment on resize', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, (
+      name: 'phone',
+      size: const Size(390, 844),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ), safeArea: true);
+    addTearDown(tester.view.resetDisplayFeatures);
+    final value = rig();
+    final fixture = jsonDecode(
+      File('../fixtures/native-vault/response-display.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final frame = Map<String, dynamic>.from(
+      (fixture['frames'] as List).single as Map,
+    );
+    // Reuse the public frame to exercise playback controls on resize.
+    value.captureFrames = [frame, frame];
+    await _reachReview(tester, value);
+    await value.controller.approve();
+    await value.flush();
+    await _pumpFrames(tester, count: 8);
+    const hinge = Rect.fromLTWH(420, 0, 24, 800);
+    final plate = find.byKey(const ValueKey('qr-plate-square'));
+    final done = vaultControl(VaultSemanticIds.responseDone);
+    final player = tester.state(find.byType(LazyQrFramePlayer));
+    for (final width in [390.0, 864.0, 320.0]) {
+      if (width == 864) {
+        tester.view.physicalSize = const Size(864, 800);
+        tester.view.displayFeatures = [
+          ui.DisplayFeature(
+            bounds: hinge,
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      } else if (width == 320) {
+        tester.view.resetDisplayFeatures();
+        tester.view.physicalSize = const Size(320, 740);
+      }
+      await _pumpFrames(tester);
+      expect(tester.state(find.byType(LazyQrFramePlayer)), same(player));
+      expect(
+        tester.getSize(plate),
+        Size.square(width == 320 ? VaultQrPlate.responseSide : 327),
+      );
+      expect(done.hitTestable(), findsOneWidget);
+      final matrix = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is QrMatrixPainter,
+      );
+      expect(tester.getRect(matrix), tester.getRect(plate).deflate(16));
+      final painter =
+          tester.widget<CustomPaint>(matrix).painter! as QrMatrixPainter;
+      expect(painter.quietZoneOutside, 16);
+      for (final target in [
+        find.text(ScreenCopy.scanResponse),
+        find.text(ScreenCopy.signed),
+        plate,
+        find.text(ScreenCopy.scanNotWorking),
+        find.text(ScreenCopy.responseInstruction),
+        done,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(
+          rect.right,
+          lessThanOrEqualTo(width == 864 ? hinge.left : width),
+        );
+      }
+    }
+    expect(value.finishCalls, 1);
+    await _closeController(tester, value.controller);
   });
 
   testWidgets('untimed response shows no time-left pill', (tester) async {
