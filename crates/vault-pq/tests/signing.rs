@@ -133,46 +133,156 @@ fn unclaimed_outputs_are_payments_shown_with_their_address() {
 }
 
 #[test]
-fn mainnet_is_refused_at_review_and_at_signing() {
-    let wallet = wallet();
+fn mainnet_public_account_spends_its_own_coin() {
+    let (wallet, account) = selected(NetworkId::Mainnet);
+    let (other, test) = selected(NetworkId::Testnet);
+    assert_ne!(account.commitment, test.commitment);
+    assert_eq!(wallet.origin(0).unwrap().coin_type, 133);
+    assert!(wallet.commitment(0).unwrap() != other.commitment(0).unwrap());
     let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
-    let testnet = account();
-    let mainnet = PqAccount {
-        network: NetworkId::Mainnet,
-        ..testnet
-    };
-    let on = |network, unsigned: &Unsigned| {
-        PqTransparentRequest::new(
-            RequestId::new([9; 32]),
-            network,
-            COMMITMENT,
-            &unsigned.pczt,
-            &[&unsigned.funding[0]],
-        )
-        .unwrap()
-    };
-    let approved = accept(&export(&unsigned)).hash();
-    for (account, request) in [
-        (mainnet, on(NetworkId::Mainnet, &unsigned)),
-        (mainnet, on(NetworkId::Testnet, &unsigned)),
-        (testnet, on(NetworkId::Mainnet, &unsigned)),
+    let request = envelope(&account, &unsigned);
+    // Independently observe all three admissions on this same public seed.
+    let reviewed = review(account, &request);
+    let keys = vault_pq::account_keys(wallet.seed(), &account);
+    let address = vault_pq::receive_address(wallet.seed(), &account);
+    assert_eq!(
+        [
+            reviewed.as_ref().err(),
+            keys.as_ref().err(),
+            address.as_ref().err()
+        ],
+        [None; 3],
+        "Mainnet review, account keys, receive address"
+    );
+    let reviewed = reviewed.unwrap();
+    assert!(reviewed.outputs()[0].address().starts_with("t1"));
+    assert_eq!(reviewed.outputs()[1].address(), address.unwrap());
+    assert!(keys.unwrap().public_keys() == wallet.public_keys(0, 2).unwrap());
+    let response = sign(wallet.seed(), account, &request, reviewed.hash()).unwrap();
+    response.verify_binding(&request).unwrap();
+    assert!(complete(&unsigned, &response).unwrap() == wallet.sign_itself(&unsigned).unwrap());
+}
+
+#[test]
+fn cross_network_requests_and_mislabeled_pczts_are_refused() {
+    for (network, opposite) in [
+        (NetworkId::Mainnet, NetworkId::Testnet),
+        (NetworkId::Testnet, NetworkId::Mainnet),
     ] {
-        assert_eq!(refusal_for(account, &request), PqError::WrongNetwork);
-        // A genuine Testnet approval does not carry over.
+        let (wallet, account) = selected(network);
+        let (_, foreign) = selected(opposite);
+        let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
+        let original = envelope(&account, &unsigned);
+        let approved = review(account, &original).unwrap().hash();
+        let relabeled = envelope(&foreign, &unsigned);
+        for request in [&original, &relabeled] {
+            assert_eq!(refusal_for(foreign, request), PqError::WrongNetwork);
+            assert_eq!(
+                sign(wallet.seed(), foreign, request, approved).unwrap_err(),
+                PqError::WrongNetwork
+            );
+        }
         assert_eq!(
-            sign(wallet.seed(), account, &request, approved).unwrap_err(),
-            PqError::WrongNetwork
+            refusal_for(
+                PqAccount {
+                    commitment: foreign.commitment,
+                    ..account
+                },
+                &original
+            ),
+            PqError::WrongAccount
         );
     }
-    // A Mainnet transaction in a Testnet envelope, then in a Mainnet one.
-    let mut payment = wallet.payment().unwrap();
-    payment.mainnet = true;
-    let unsigned = wallet.build(&payment).unwrap();
-    for (account, network) in [(testnet, NetworkId::Testnet), (mainnet, NetworkId::Mainnet)] {
+}
+
+#[test]
+fn input_and_claimed_output_origins_must_each_match_the_account() {
+    for (network, other_coin) in [(NetworkId::Mainnet, 1u32), (NetworkId::Testnet, 133)] {
+        let (wallet, account) = selected(network);
+        let mut payment = wallet.payment().unwrap();
+        // Different indices let us replace one origin at a time.
+        payment.inputs[0] = wallet.input(1).unwrap();
+        let unsigned = wallet.build(&payment).unwrap();
+        let approved = review(account, &envelope(&account, &unsigned))
+            .unwrap()
+            .hash();
+        let prefix = |coin, scope, index| {
+            [
+                account.seed_fingerprint.to_vec(),
+                varint(333u32),
+                vec![4],
+                varint(coin),
+                vec![0, scope, index],
+            ]
+            .concat()
+        };
+        let coin = wallet.origin(0).unwrap().coin_type;
+        for index in [0, 1] {
+            let original = prefix(coin, 0, index);
+            for changed in [prefix(other_coin, 0, index), prefix(coin, 1, index)] {
+                let pczt = replace_once(&unsigned.pczt, &original, &changed);
+                assert_eq!(
+                    refusal_for(account, &with_pczt(&account, &unsigned, &pczt)),
+                    PqError::KeyOrigin
+                );
+            }
+        }
+        // A plausible but false index is only disproven by deriving its key.
+        let changed = replace_once(&unsigned.pczt, &prefix(coin, 0, 0), &prefix(coin, 0, 1));
+        let request = with_pczt(&account, &unsigned, &changed);
+        let fresh = review(account, &request).unwrap().hash();
         assert_eq!(
-            refusal_for(account, &on(network, &unsigned)),
-            PqError::WrongNetwork
+            sign(wallet.seed(), account, &request, approved).unwrap_err(),
+            PqError::ReviewChanged
         );
+        assert_eq!(
+            sign(wallet.seed(), account, &request, fresh).unwrap_err(),
+            PqError::NotOwned
+        );
+    }
+}
+
+#[test]
+fn declared_transparent_addresses_must_match_the_script_and_network() {
+    use zcash_address::{ToAddress as _, ZcashAddress};
+    use zcash_protocol::consensus::NetworkType;
+
+    for (network, expected, other) in [
+        (NetworkId::Mainnet, NetworkType::Main, NetworkType::Test),
+        (NetworkId::Testnet, NetworkType::Test, NetworkType::Main),
+    ] {
+        let (wallet, account) = selected(network);
+        for to in [Receiver::P2sh, Receiver::PublicKeyHash([3; 20])] {
+            let mut payment = wallet.payment().unwrap();
+            payment.outputs[0].to = to;
+            let unsigned = wallet.build(&payment).unwrap();
+            let address = |net| {
+                match to {
+                    Receiver::P2sh => ZcashAddress::from_transparent_p2sh(net, [3; 20]),
+                    _ => ZcashAddress::from_transparent_p2pkh(net, [3; 20]),
+                }
+                .encode()
+            };
+            // After the script, skip the absent redeem script and empty BIP 32 map.
+            let script_end =
+                find(&unsigned.pczt, &[3; 20]) + 20 + if to == Receiver::P2sh { 1 } else { 2 };
+            let at = script_end + 2;
+            assert_eq!(&unsigned.pczt[script_end..=at], &[0; 3]);
+            let declared = |net| {
+                let text = address(net);
+                let pczt = [
+                    &unsigned.pczt[..at],
+                    &[1, text.len() as u8],
+                    text.as_bytes(),
+                    &unsigned.pczt[at + 1..],
+                ]
+                .concat();
+                with_pczt(&account, &unsigned, &pczt)
+            };
+            let shown = review(account, &declared(expected)).unwrap();
+            assert!(shown.outputs()[0].address() == address(expected));
+            assert_eq!(refusal_for(account, &declared(other)), PqError::Unsupported);
+        }
     }
 }
 
@@ -453,48 +563,62 @@ fn the_spent_coin_must_be_in_the_funding_transaction() {
 }
 
 #[test]
-fn expiry_is_bounded() {
-    let wallet = wallet();
-    let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
-    let expiring = |height| {
-        let pczt = replace_once(&unsigned.pczt, &varint(EXPIRY_HEIGHT), &varint(height));
-        request(&pczt, &unsigned.funding[0])
-    };
-    for (height, expected) in [
-        (0, PqError::ExpiryOutOfRange),
-        (500_000_000, PqError::ExpiryOutOfRange),
-        (u32::MAX, PqError::ExpiryOutOfRange),
-        (1, PqError::ExpiresBeforeActivation),
-        (TESTNET_NU8 - 1, PqError::ExpiresBeforeActivation),
+fn expiry_and_branch_are_bounded_on_each_network() {
+    for (network, floor) in [
+        (NetworkId::Mainnet, 3_685_000),
+        (NetworkId::Testnet, TESTNET_NU8),
     ] {
-        assert_eq!(refusal_for(account(), &expiring(height)), expected);
+        let (wallet, account) = selected(network);
+        let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
+        let expiring = |height| {
+            let pczt = replace_once(&unsigned.pczt, &varint(EXPIRY_HEIGHT), &varint(height));
+            with_pczt(&account, &unsigned, &pczt)
+        };
+        for (height, expected) in [
+            (0, PqError::ExpiryOutOfRange),
+            (500_000_000, PqError::ExpiryOutOfRange),
+            (u32::MAX, PqError::ExpiryOutOfRange),
+            (1, PqError::ExpiresBeforeActivation),
+            (floor - 1, PqError::ExpiresBeforeActivation),
+        ] {
+            assert_eq!(refusal_for(account, &expiring(height)), expected);
+        }
+        for height in [floor, 499_999_999] {
+            assert_eq!(
+                review(account, &expiring(height)).unwrap().expiry_height(),
+                height
+            );
+        }
+        // Too large for the 32-bit field: upstream's parser cannot read it.
+        let oversized = replace_once(&unsigned.pczt, &varint(EXPIRY_HEIGHT), &varint(1u64 << 32));
+        assert_eq!(
+            refusal_for(account, &with_pczt(&account, &unsigned, &oversized)),
+            PqError::Malformed
+        );
+        // With more than one field wrong, upstream's parser decides which is reported. It
+        // reads the transaction version before the expiry, so an unsupported version wins
+        // over an expiry past the node's maximum. Both are refused before review.
+        let mut both = replace_once(
+            &unsigned.pczt,
+            &varint(EXPIRY_HEIGHT),
+            &varint(500_000_000u32),
+        );
+        assert_eq!(
+            both[8], 7,
+            "the global starts with the v7 transaction version"
+        );
+        both[8] = 6;
+        assert_eq!(
+            refusal_for(account, &with_pczt(&account, &unsigned, &both)),
+            PqError::Unsupported
+        );
+        let nu8 = u32::from(zcash_protocol::consensus::BranchId::Nu8);
+        let wrong = replace_once(&unsigned.pczt, &varint(nu8), &varint(nu8 ^ 1));
+        assert_eq!(
+            refusal_for(account, &with_pczt(&account, &unsigned, &wrong)),
+            PqError::Unsupported
+        );
     }
-    for height in [TESTNET_NU8, 499_999_999] {
-        assert_eq!(accept(&expiring(height)).expiry_height(), height);
-    }
-    // Too large for the 32-bit field: upstream's parser cannot read it.
-    let oversized = replace_once(&unsigned.pczt, &varint(EXPIRY_HEIGHT), &varint(1u64 << 32));
-    assert_eq!(
-        refusal_for(account(), &request(&oversized, &unsigned.funding[0])),
-        PqError::Malformed
-    );
-    // With more than one field wrong, upstream's parser decides which is reported. It
-    // reads the transaction version before the expiry, so an unsupported version wins
-    // over an expiry past the node's maximum. Both are refused before review.
-    let mut both = replace_once(
-        &unsigned.pczt,
-        &varint(EXPIRY_HEIGHT),
-        &varint(500_000_000u32),
-    );
-    assert_eq!(
-        both[8], 7,
-        "the global starts with the v7 transaction version"
-    );
-    both[8] = 6;
-    assert_eq!(
-        refusal_for(account(), &request(&both, &unsigned.funding[0])),
-        PqError::Unsupported
-    );
 }
 
 #[test]

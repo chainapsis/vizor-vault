@@ -1445,34 +1445,41 @@ class MultiWalletInstrumentation : Instrumentation() {
                         owner = gate::reserveOwner, onCustodyAdmission = {},
                     )
                     runOnMainSync { coordinator.resume() }
-                    val rootReads = keys.loads
-                    val selectedReads = successfulSelectedPayloadReads
-                    val grants = successfulReauthorizationGrants
-                    var previous: ByteArray? = null
-                    for (id in listOf("6a".repeat(32), "6b".repeat(32))) {
-                        var result: Result<ByteArray?>? = null
-                        runOnMainSync { coordinator.revealPqReceiveAddress(id) { result = it } }
-                        awaitCondition("prepared-address-native-display") { result != null }
-                        val display = checkNotNull(checkNotNull(result).getOrThrow())
-                        val decoded = JSONObject(display.decodeToString())
-                        check(decoded.getString("kind") == "pqReceiveAddress")
-                        check(decoded.getString("network") == "testnet")
-                        // Public key-0 vector from fixtures/mobile/pq-public-vault-testnet.json.
-                        check(decoded.getString("address") ==
-                            "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy")
-                        previous?.let { check(it.contentEquals(display)); it.fill(0) }
-                        previous = display.copyOf()
-                        var retired: Result<Unit>? = null
-                        runOnMainSync { coordinator.discardResponse { retired = it } }
-                        awaitCondition("prepared-address-display-retired") { retired != null }
-                        checkNotNull(retired).getOrThrow()
-                        check(display.all { it == 0.toByte() })
-                        check(keys.loads == rootReads)
-                        check(successfulSelectedPayloadReads == selectedReads)
-                        check(successfulReauthorizationGrants == grants)
+                    fun verifyPreparedAddress(network: String, ids: List<String>) {
+                        val rootReads = keys.loads
+                        val selectedReads = successfulSelectedPayloadReads
+                        val grants = successfulReauthorizationGrants
+                        var previous: ByteArray? = null
+                        for (id in ids.map { it.repeat(32) }) {
+                            var result: Result<ByteArray?>? = null
+                            runOnMainSync { coordinator.revealPqReceiveAddress(id) { result = it } }
+                            awaitCondition("prepared-address-native-display") { result != null }
+                            val display = checkNotNull(checkNotNull(result).getOrThrow())
+                            val decoded = JSONObject(display.decodeToString())
+                            check(decoded.getString("kind") == "pqReceiveAddress")
+                            check(decoded.getString("network") == network)
+                            if (network == "mainnet") {
+                                check(decoded.getString("address").startsWith("tu1"))
+                            } else {
+                                // Public key-0 vector from fixtures/mobile/pq-public-vault-testnet.json.
+                                check(decoded.getString("address") ==
+                                    "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy")
+                            }
+                            previous?.let { check(it.contentEquals(display)); it.fill(0) }
+                            previous = display.copyOf()
+                            var retired: Result<Unit>? = null
+                            runOnMainSync { coordinator.discardResponse { retired = it } }
+                            awaitCondition("prepared-address-display-retired") { retired != null }
+                            checkNotNull(retired).getOrThrow()
+                            check(display.all { it == 0.toByte() })
+                            check(keys.loads == rootReads)
+                            check(successfulSelectedPayloadReads == selectedReads)
+                            check(successfulReauthorizationGrants == grants)
+                        }
+                        previous?.fill(0)
+                        check(!coordinator.hasCleanupFault)
                     }
-                    previous?.fill(0)
-                    check(!coordinator.hasCleanupFault)
+                    verifyPreparedAddress("testnet", listOf("6a", "6b"))
                     val restored = NativeBridge.networkSwitchBegin(1, generation, ByteArray(0))
                     val restoreToken = try {
                         check(restored.size == 40 && ByteBuffer.wrap(restored).int == 0)
@@ -1481,6 +1488,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     } finally { restored.fill(0) }
                     try { check(NativeBridge.networkSwitchCommit(restoreToken) == 0) }
                     finally { restoreToken.fill(0) }
+                    verifyPreparedAddress("mainnet", listOf("6c", "6d"))
                 } finally {
                     generation.fill(0); authorization.fill(0); lifetime.cancel(ticket)
                 }

@@ -12,7 +12,7 @@ starting and ending with a letter or digit. The current UR types are:
   [post-quantum transparent messages](#vv-pq-request-and-vv-pq-response)
 
 The families above are the SDK codecs. The Vault accepts `vv-round-request` for
-signing intake, and `vv-pq-request` on Testnet without a signing setting. The retired flat
+signing intake, and `vv-pq-request` on either network without a signing setting. The retired flat
 `vv-sign-*` and `vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
@@ -155,11 +155,11 @@ or index a key belongs to. Signing independently derives each claimed key.
 
 The keys are information, outside the account ID and account equality: an
 account QR with them and the same one without import as the same account. An
-account QR without key 23 keeps its exact bytes. The Vault sends key 23 only on
-Testnet when the user chooses Quantum storage, and then sends keys 0 and 1
+account QR without key 23 keeps its exact bytes. The Vault sends key 23 on either
+network when the user chooses Quantum storage, and then sends keys 0 and 1
 under fresh purpose-6 authorization. The plain choice remains available on
 Testnet and Mainnet with verification-only account authorization (kind 8).
-The separate key-0 receive address is prepared during Testnet viewing
+The separate key-0 receive address is prepared during viewing
 installation and disclosed by viewing export kind 3 without a seed read or
 fresh authentication; no account keys are cached for either export.
 
@@ -367,8 +367,8 @@ unreviewed extra operation.
 
 ### `vv-pq-request` and `vv-pq-response`
 
-One experimental post-quantum transparent transaction, currently limited to
-[Testnet](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+One experimental post-quantum transparent transaction, available on
+[Mainnet and Testnet](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
 A *payment* spends 1 to 3 post-quantum coins, and may shield value to the account
 itself.
 A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the
@@ -412,7 +412,7 @@ fragment geometry for the entire scan.
 
 Review refuses, without the seed, and signing refuses again:
 
-- Mainnet, in the envelope, the selected account or the PCZT; any other account.
+- a mismatch with the selected network or account in the envelope or key origins.
   Version 3 has no network byte and Regtest shares Testnet's coin type, so a Regtest
   PCZT is the same bytes as a Testnet one and is reviewed as Testnet; its coins are
   not Testnet coins;
@@ -429,7 +429,7 @@ Review refuses, without the seed, and signing refuses again:
 - a null or repeated outpoint, or a post-quantum coin that its funding transaction
   does not contain;
 - a post-quantum input without exactly one key origin, or whose origin names another
-  seed, a ZIP other than 333, a coin type other than Testnet's, an account or scope
+  seed, a ZIP other than 333, a coin type other than the selected network's (133 Mainnet, 1 Testnet), an account or scope
   other than 0, or a scheme or mode other than regular Bonsai;
 - an output origin for this account's seed under ZIP 333 that fails the same checks,
   names a key the output does not pay, or has a key index above every spent key's.
@@ -439,7 +439,7 @@ Review refuses, without the seed, and signing refuses again:
 - a transparent output with BIP 32 derivations, unless the request is a payment and
   the output has exactly one, which proves the address the account's own as a
   move-in's input is proven below;
-- expiry 0, above 499,999,999, or below Testnet's NU8 height.
+- expiry 0, above 499,999,999, or below the selected network's NU8 height.
 
 A post-quantum output's body, when present, establishes less than a key. Vault checks
 only that it is 42 bytes long. Upstream's parser checks that it matches the output's
@@ -734,7 +734,7 @@ authorizations.
 Orchard, Ironwood or Sapling input contributes value, a TEX output is refused
 as `InvalidInput` (`1`); there is no direct shielded-to-TEX payment.
 
-Ordinary receive addresses use only Orchard. The experimental Testnet
+Ordinary receive addresses use only Orchard. The experimental
 Quantum-Safe address uses post-quantum key 0. All note commitments, values,
 nullifiers, randomized keys, required signature coordinates and the existing
 resource/fee/binding checks remain mandatory.

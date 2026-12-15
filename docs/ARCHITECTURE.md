@@ -641,9 +641,8 @@ Nonzero NU7 expiry before that network's activation is
 invalid; zero keeps its consensus no-expiry meaning. NU8 expiry must be at least
 the selected network's NU8 activation height from `zakura-protocol` 7.0.0:
 4,726,000 on Testnet and 3,685,000 on Mainnet.
-Zero or a height above 499,999,999 is refused as out of range. Scheduling
-ordinary NU8 does not enable PQ/Bonsai on Mainnet; those flows remain
-[Testnet-only](SECURITY.md#experimental-post-quantum-transparent-signing).
+Zero or a height above 499,999,999 is refused as out of range. The same floors apply to
+[PQ signing](SECURITY.md#experimental-post-quantum-transparent-signing).
 Signer-side NU7 and NU8 support does not establish support in the pinned online
 voting producer.
 
@@ -664,15 +663,14 @@ Use the canonical [message schemas](../crates/vault-protocol/PROTOCOL.md#message
 and [Vault-owned v1 hash domains](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
 Do not redeclare preimages or invent compatibility formats here. Mobile signing
 intake admits `vv-round-request` and `vv-pq-request` on
-[Testnet](SECURITY.md#experimental-post-quantum-transparent-signing);
+[both networks](SECURITY.md#experimental-post-quantum-transparent-signing);
 one round owner carries each. TEX dependencies travel inside rounds.
 Account export uses `vv-account`. Plain address verification has its own native
 purpose and preserves complete receiver coverage.
 
 The existing Rust viewing identity owns its optional zeroizing PQ receive
-address. Consuming viewing derivation prepares Testnet key 0 from the same seed
-and erases seed/material before publication; ordinary Mainnet viewing carries
-no PQ address. Base, hidden, staged and retained network contexts keep that
+address. Consuming viewing derivation prepares the selected network's key 0 from the same seed
+and erases seed/material before publication. Base, hidden, staged and retained network contexts keep that
 exact identity/address pair. Cache activation and base restoration rebind it to
 the current generation; cleanup drops it with its identity. There is no address
 persistence, second seed derivation, cached PQ key or cached QR.
@@ -685,11 +683,11 @@ concealment and hidden-frame ACK remain. The former purpose-5 read ABI and
 signing setting are removed; raw status 32 is unknown. See the
 [viewing lifetime contract](SECURITY.md#one-custody-record-and-derived-networks).
 
-On Testnet, Connect preserves both Quantum-storage and Shielded-only choices
+On both networks, Connect preserves both Quantum-storage and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes
 purpose 6 on every reveal and emits optional key 23 (keys 0/1); ordinary
-`revealAccount` preserves verification-only kind 8 and omits key 23. Mainnet
-keeps the plain choice only. Neither account disclosure is authorized by
+`revealAccount` preserves verification-only kind 8 and omits key 23.
+Neither account disclosure is authorized by
 having the prepared receive address. The one-time setting remains independent.
 
 Response action indices are untrusted selectors: the host matches its original

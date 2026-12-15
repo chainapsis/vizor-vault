@@ -115,7 +115,6 @@ Future<_Harness> _open(
     await account.privacy.close();
   });
   await controller.refreshInventory();
-  // Testnet offers both account QRs; Mainnet remains plain-only.
   controller.openAccountReveal();
   final boundary = GlobalKey();
   await tester.pumpWidget(
@@ -151,21 +150,6 @@ Future<Uint8List> _pixels(WidgetTester tester, GlobalKey boundary) async {
   }))!;
 }
 
-void _expectPlainPage() {
-  expect(find.text('Show account QR'), findsOneWidget);
-  expect(find.text('Tap Show account QR below.'), findsOneWidget);
-  expect(find.text(ScreenCopy.chooseAccountQr), findsNothing);
-  expect(find.text(ScreenCopy.quantumAccountContents), findsNothing);
-  expect(find.text(ScreenCopy.shieldedAccountContents), findsNothing);
-  expect(find.text(ScreenCopy.showQrWithQuantumStorage), findsNothing);
-  expect(find.text(ScreenCopy.shieldedOnly), findsNothing);
-  expect(find.text(ScreenCopy.quantumStoragePublic), findsNothing);
-  expect(
-    vaultControl(VaultSemanticIds.accountExportShieldedOnly),
-    findsNothing,
-  );
-}
-
 void main() {
   tearDown(() => _selectNetwork(1));
 
@@ -185,12 +169,11 @@ void main() {
         expect(
           find
               .text(
-                network == 2 ? 'Account QR expired. Choose a QR again.' : 'Account QR expired. Tap Show account QR to show a new QR.',
+                'Account QR expired. Choose a QR again.',
               )
               .hitTestable(),
           findsOneWidget,
         );
-        if (network == 1) _expectPlainPage();
       },
     );
   }
@@ -307,7 +290,7 @@ void main() {
     expect(harness.controller.accountDisplay!.carriesQuantumStorage, isFalse);
   });
 
-  test('a Quantum storage receipt is a Testnet account display', () async {
+  test('Quantum storage must match the selected network', () async {
     await _selectNetwork(2);
     final plain = _display(quantumStorage: false);
     expect(plain.carriesQuantumStorage, isFalse);
@@ -325,9 +308,11 @@ void main() {
       );
     }
     await _selectNetwork(1);
+    expect(_display(quantumStorage: true).carriesQuantumStorage, isTrue);
     expect(
       () => AccountDisplay.fromNative({
         ...currentAccountDisplayFixture(),
+        'network': 'testnet',
         'quantumStorage': true,
       }),
       throwsA(isA<NativeFailure>()),
@@ -342,15 +327,15 @@ void main() {
       tester,
     ) async {
       final harness = await _open(tester, network: network);
-      final split = network == 2;
-      expect(harness.controller.accountQuantumStorageAvailable, split);
-      if (!split) _expectPlainPage();
+      expect(harness.controller.accountQuantumStorageAvailable, isTrue);
+      expect(find.text(ScreenCopy.showQrWithQuantumStorage), findsOneWidget);
+      expect(find.text(ScreenCopy.shieldedOnly), findsOneWidget);
       rendered['$network'] = await _pixels(tester, harness.boundary);
     });
   }
 
-  test('Testnet offers the choice while Mainnet stays plain-only', () {
-    expect(rendered['2'], isNot(rendered['1']!));
+  test('Both networks show the same account QR choices', () {
+    expect(rendered['2'], equals(rendered['1']!));
   });
 
   testWidgets('Testnet splits the two account QRs', (tester) async {
@@ -442,9 +427,9 @@ void main() {
       expect(find.text(ScreenCopy.carriesQuantumStorage), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     }
-    // On the plain page, the account QR keeps no pills.
+    // Mainnet shielded-only export carries no keys.
     final plain = await _open(tester, network: 1);
-    await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
+    await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
     await tester.pumpAndSettle();
     expect(plain.account.reveals, hasLength(1));
     expect(plain.controller.accountDisplay!.carriesQuantumStorage, isFalse);
@@ -484,14 +469,12 @@ void main() {
     },
   );
 
-  testWidgets('the controller asks for keys only where the page offers them', (
-    tester,
-  ) async {
+  testWidgets('Mainnet can reveal the account QR with keys', (tester) async {
     final harness = await _open(tester, network: 1);
-    harness.controller.acknowledgeAccount(true);
-    await harness.controller.revealAccount(quantumStorage: true);
-    expect(harness.account.quantumStorageReveals, isEmpty);
+    await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
+    await tester.pumpAndSettle();
+    expect(harness.account.quantumStorageReveals, hasLength(1));
     expect(harness.account.reveals, isEmpty);
-    expect(harness.controller.accountDisplay, isNull);
+    expect(harness.controller.accountDisplay!.carriesQuantumStorage, isTrue);
   });
 }

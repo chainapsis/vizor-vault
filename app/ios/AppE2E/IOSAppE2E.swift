@@ -881,9 +881,7 @@ private enum IOSUnifiedScanE2E {
 
   static func selectedTail(_ frames: [String]) -> [String] {
     guard let first = prefix else {
-      precondition(IOSSigningRoundE2E.isRetainedContinuationFixture)
-      precondition(NativeBridge.shared.appE2ERuntimeSnapshot().canonicalSigningOwner)
-      return frames
+      preconditionFailure("Every signing request requires a fresh unified scan")
     }
     precondition(frames.first == first && records.last?["selectedAckObserved"] as? Bool == true)
     let tail = Array(frames.dropFirst())
@@ -1409,9 +1407,6 @@ private enum IOSSigningRoundE2E {
   private static var expectedSigningCycles: Int { includesSaplingCycle ? 3 : (usesSingleReview ? 1 : 2) }
   static var enabled: Bool { profile != nil }
   static var usesHiddenContext: Bool { profile == .hiddenContext }
-  static var isRetainedContinuationFixture: Bool {
-    Thread.isMainThread && scans == 2 && (profile == .twoRound || profile == .hiddenContext)
-  }
   // Setup reads Root64 once for the PIN check and once for slot staging.
   // Enabling Testnet reads once for selected-wallet credential verification
   // and once more to derive the target network.
@@ -1621,12 +1616,12 @@ private enum IOSSigningRoundE2E {
     let frames = source["frames"] as! [String]
     let expected: Int
     switch selected.caseName {
-    case "voting-single": expected = 12
-    case "voting-multi": expected = 23
-    case "base-ordinary-ironwood": expected = 9
-    case "base-owned-sapling-ironwood": expected = 30
-    case "base-external-sapling-ironwood": expected = 31
-    default: expected = selected.round == 0 ? 10 : 3
+    case "voting-single": expected = 11
+    case "voting-multi": expected = 21
+    case "base-ordinary-ironwood": expected = 8
+    case "base-owned-sapling-ironwood": expected = 29
+    case "base-external-sapling-ironwood": expected = 30
+    default: expected = selected.round == 0 ? 8 : 3
     }
     precondition(frames.count == expected && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
     let urType = source["urType"] as! String
@@ -3109,6 +3104,8 @@ enum IOSAppE2E {
     }
 
     private static func projectReview(_ review: [String: Any]) -> [String: Any] {
+      // This Testnet oracle uses the wire ID only at the root. Members keep their labels.
+      precondition(review["network"] as? String == IOSVaultNetwork.testnet.label)
       let geometry = review["projected_response_geometry"] as! [String: Any]
       let content = review["content"] as! [String: Any]
       let pools = (content["pools"] as! [[String: Any]]).map { pool in [
@@ -3136,7 +3133,7 @@ enum IOSAppE2E {
       return [
         "schema": "seal.signing-round-review-oracle.v1", "profile": review["profile"]!,
         "purpose": review["purpose"]!, "operationId": review["operation_id"]!,
-        "requestDigest": review["request_digest"]!, "network": review["network"]!,
+        "requestDigest": review["request_digest"]!, "network": IOSVaultNetwork.testnet.rawValue,
         "accountCommitment": review["account_commitment"]!, "memberCount": review["member_count"]!,
         "reviewBinding": review["review_binding"]!,
         "projectedResponse": [
