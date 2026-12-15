@@ -936,15 +936,56 @@ pub fn verify_captured_signing_round_response(
     round_index: u32,
     response_bytes: &[u8],
 ) -> Result<CapturedSigningRoundVerification> {
-    let root = captured_signing_round_fixture_root(env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT"));
+    let root = app_capture_root(false)?;
     verify_captured_signing_round_response_at(&root, case_name, round_index, response_bytes)
 }
 
-fn captured_signing_round_fixture_root(staged_root: Option<std::ffi::OsString>) -> PathBuf {
-    staged_root.map_or_else(
-        || workspace_root().join(FIXTURE_RELATIVE_DESTINATION),
-        |root| PathBuf::from(root).join(FIXTURE_RELATIVE_DESTINATION),
-    )
+/// The packager alone can initialize the shared capture. Both host binaries
+/// run from the same Cargo profile directory. Explicit stages are read-only.
+pub fn app_capture_for_packaging() -> Result<PathBuf> {
+    app_capture_root(true)
+}
+
+fn staged_app_capture(stage: std::ffi::OsString) -> Result<PathBuf> {
+    ensure!(!stage.is_empty(), "empty staged root");
+    Ok(PathBuf::from(stage).join(FIXTURE_RELATIVE_DESTINATION))
+}
+
+fn app_capture_root(packaging: bool) -> Result<PathBuf> {
+    if let Some(stage) = env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
+        let root = staged_app_capture(stage)?;
+        verify_tree_integrity(&root)?;
+        return Ok(root);
+    }
+    let binary = env::current_exe()?;
+    let directory = binary.parent().context("host binary directory")?;
+    pinned_app_capture(directory, packaging)
+}
+
+fn pinned_app_capture(directory: &Path, packaging: bool) -> Result<PathBuf> {
+    let capture = directory.join("signing-round-app-authority-v1");
+    let root = capture.join("originals");
+    let pin = capture.join("inventory.sha256");
+    if packaging && !path_exists(&capture) {
+        // Reserve once. Never repair or replace an existing authority.
+        fs::create_dir(&capture).context("reserve app capture")?;
+        let result = (|| -> Result<()> {
+            generate_to_absent_destination(&root, InjectedFailure::None)?;
+            fs::write(&pin, sha256_hex(&fs::read(root.join("SHA256SUMS"))?))?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            fs::remove_dir_all(&capture)?;
+            return Err(error);
+        }
+    }
+    let expected = fs::read_to_string(pin).context("missing app capture pin")?;
+    ensure!(
+        expected == sha256_hex(&fs::read(root.join("SHA256SUMS"))?),
+        "app capture inventory changed"
+    );
+    verify_tree_integrity(&root)?;
+    Ok(root)
 }
 
 /// Verifies a captured response against one explicit, integrity-checked fixture authority.
@@ -1595,6 +1636,7 @@ fn debug_error(error: impl std::fmt::Debug) -> anyhow::Error {
     anyhow::anyhow!("{error:?}")
 }
 
+#[cfg(test)]
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -1628,11 +1670,11 @@ mod tests {
 
     #[test]
     fn captured_response_fixture_authority_is_explicit_and_strict() {
-        let frozen = workspace_root().join(FIXTURE_RELATIVE_DESTINATION);
-        assert_eq!(captured_signing_round_fixture_root(None), frozen);
-
         let staged = tempfile::tempdir().unwrap();
-        let selected = captured_signing_round_fixture_root(Some(staged.path().as_os_str().into()));
+        assert!(pinned_app_capture(staged.path(), false).is_err());
+        assert_eq!(fs::read_dir(staged.path()).unwrap().count(), 0);
+        assert!(staged_app_capture("".into()).is_err());
+        let selected = staged_app_capture(staged.path().as_os_str().into()).unwrap();
         assert_eq!(selected, staged.path().join(FIXTURE_RELATIVE_DESTINATION));
 
         let ordinary = fs::read(

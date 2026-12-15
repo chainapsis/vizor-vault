@@ -1261,7 +1261,7 @@ fn direct_preparation_has_no_scan_capability_link() {
 }
 
 #[test]
-fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
+fn next_request_rotates_authority_only_after_hidden_ack() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
     let rounds = independent_rounds();
@@ -1300,14 +1300,6 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
         }))
         .is_err()
     );
-    let promoted = reviewed(acknowledge_hidden(&hidden).unwrap());
-    assert_eq!(promoted.terminal_cancel(), terminal);
-    assert_ne!(promoted.request_retire(), old_retire);
-    assert_eq!(
-        conceal_request(old_retire),
-        Err(VaultNativeStatus::InvalidHandle)
-    );
-    assert!(redisplay(&old_response).is_err());
     {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
@@ -1318,6 +1310,44 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
         ));
         assert_eq!(accepted.generation, generation);
         assert_eq!(accepted.origin, origin);
+    }
+    let RoundHiddenOutcome::ReviewedReplacement(promoted) = acknowledge_hidden(&hidden).unwrap()
+    else {
+        panic!("expected independent replacement")
+    };
+    assert_ne!(promoted.terminal_cancel(), terminal);
+    assert_eq!(
+        terminal_cancel(terminal),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
+    assert_ne!(promoted.request_retire(), old_retire);
+    assert_eq!(
+        conceal_request(old_retire),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
+    assert_eq!(
+        redisplay(&old_response).err(),
+        Some(VaultNativeStatus::ViewingStale)
+    );
+    {
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.round.accepted.is_none());
+        assert!(Arc::ptr_eq(
+            &viewing_api::selected_identity(&viewing).unwrap(),
+            &selected_identity
+        ));
+        assert_eq!(viewing.generation, generation);
+        assert_eq!(viewing_api::selected_origin(&viewing), Some(origin));
+    }
+    let wrong = RoundResponseHandle {
+        handle: old_response.acknowledgement.clone(),
+        acknowledgement: old_response.handle.clone(),
+    };
+    for pair in [&old_response, &wrong] {
+        assert_eq!(
+            mark_delivery_lost(pair),
+            Err(VaultNativeStatus::ViewingStale)
+        );
     }
     assert!(review(promoted.review()).is_ok());
     assert_eq!(conceal_request(promoted.request_retire()), Ok(()));
@@ -2678,20 +2708,35 @@ fn next_request_promotion_makes_old_and_wrong_delivery_pairs_stale() {
         limits(),
     )
     .unwrap();
-    feed(&staged.scan, &later_request(&rounds));
-    let hidden = camera_stopped(&staged.scan).unwrap().hidden;
-    let reviewed = reviewed(acknowledge_hidden(&hidden).unwrap());
-    assert_eq!(
-        mark_delivery_lost(&old),
-        Err(VaultNativeStatus::InvalidHandle)
-    );
+    assert_eq!(mark_delivery_lost(&old), Err(VaultNativeStatus::Pending));
     assert_eq!(
         mark_delivery_lost(&wrong),
         Err(VaultNativeStatus::InvalidHandle)
     );
-    assert_eq!(reviewed.terminal_cancel(), terminal);
+    feed(&staged.scan, &later_request(&rounds));
+    let hidden = camera_stopped(&staged.scan).unwrap().hidden;
+    let reviewed = reviewed(acknowledge_hidden(&hidden).unwrap());
+    assert_ne!(reviewed.terminal_cancel(), terminal);
+    assert_eq!(
+        terminal_cancel(terminal),
+        Err(VaultNativeStatus::InvalidHandle)
+    );
+    for pair in [&old, &wrong] {
+        assert_eq!(
+            mark_delivery_lost(pair),
+            Err(VaultNativeStatus::ViewingStale)
+        );
+    }
     assert!(review(reviewed.review()).is_ok());
-    assert_eq!(conceal_request(reviewed.request_retire()), Ok(()));
+    let current = sign_response(&reviewed, &selection);
+    for pair in [&old, &wrong] {
+        assert_eq!(
+            mark_delivery_lost(pair),
+            Err(VaultNativeStatus::InvalidHandle)
+        );
+    }
+    assert!(redisplay(&current).is_ok());
+    terminal_cancel(reviewed.terminal_cancel()).unwrap();
 }
 
 #[test]
