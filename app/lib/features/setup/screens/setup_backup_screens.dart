@@ -74,19 +74,24 @@ class SetupBackupConfirmedScreen extends StatelessWidget {
   final VoidCallback? onBack;
 
   @override
-  Widget build(BuildContext context) => ResultScaffold(
-    progress: SetupStage.backup.at(1),
-    title: 'Backup confirmed',
-    hero: const ResultBadge(tone: ResultTone.ok),
-    detail: 'Protect your vault on this device to finish setup. Keep your written backup somewhere safe.',
-    showBack: !saving && onBack != null,
-    onBack: saving ? null : onBack,
-    handlesSystemBack: false,
-    actions: [
-      _PublicWidth(
-        child: SetupCommitAction.save(busy: saving, onPressed: onSave),
-      ),
-    ],
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the progress bar, save action and one line of guidance.
+    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(22)),
+    child: ResultScaffold(
+      progress: SetupStage.backup.at(1),
+      title: 'Backup confirmed',
+      hero: const ResultBadge(tone: ResultTone.ok),
+      detail: 'Protect your vault on this device to finish setup. Keep your written backup somewhere safe.',
+      showBack: !saving && onBack != null,
+      onBack: saving ? null : onBack,
+      handlesSystemBack: false,
+      actions: [
+        _PublicWidth(
+          child: SetupCommitAction.save(busy: saving, onPressed: onSave),
+        ),
+      ],
+    ),
   );
 }
 
