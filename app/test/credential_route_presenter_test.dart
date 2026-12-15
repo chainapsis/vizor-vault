@@ -131,6 +131,62 @@ void main() {
 
   Future<void> activate(WidgetTester tester) => _paint(tester);
 
+  for (final (size, hinge, pane) in const [
+    (
+      Size(864, 800),
+      Rect.fromLTWH(420, 0, 24, 800),
+      Rect.fromLTWH(0, 0, 420, 800),
+    ),
+    (
+      Size(1114, 720),
+      Rect.fromLTWH(500, 0, 34, 720),
+      Rect.fromLTWH(534, 0, 580, 720),
+    ),
+  ]) {
+    testWidgets(
+      'admitted PIN keeps dots, keys and method switch together at $size',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = size
+          ..displayFeatures = [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        addTearDown(tester.view.reset);
+        await mount(tester);
+        await present(tester, _frame());
+        await tester.pump(const Duration(seconds: 1));
+        final dots = find.byType(VaultPinDots);
+        final keypad = find.byType(VaultPinKeypad);
+        final method = find.text('Use a password');
+        final digit = find.bySemanticsIdentifier(
+          VaultSemanticIds.credentialPinKeys[2],
+        );
+        final delete = find.bySemanticsIdentifier(
+          VaultSemanticIds.credentialPinDelete,
+        );
+        expect(tester.widget<VaultPinDots>(dots).length, 0);
+        expect(tester.widget<VaultPinKeypad>(keypad).enabled, isTrue);
+        await tester.tap(digit);
+        await tester.pump();
+        expect(tester.widget<VaultPinDots>(dots).length, 1);
+        for (final target in [dots, keypad, method, delete]) {
+          final rect = tester.getRect(target);
+          expect(rect.intersect(pane), rect);
+        }
+        expect(method.hitTestable(), findsOneWidget);
+        await tester.tap(delete);
+        await tester.pump();
+        expect(tester.widget<VaultPinDots>(dots).length, 0);
+        expect(submissions, isEmpty);
+      },
+    );
+  }
+
   for (final (flow, purpose, copy) in [
     ('account', 'authorize', "To show the account QR for Vault."),
     ('phrase', 'authorize', 'To show the secret passphrase for Vault.'),
