@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +21,7 @@ import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 
 import 'support/design_capture.dart';
+import 'support/independent_adapter_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 
 const _payee = 'tmBsTi2xWTjUdEXnuTceL7fecEQKeWaPDJd';
@@ -34,9 +33,19 @@ const _fee = 265000;
 const _sent = 500000;
 const _returned = 735000;
 
-final _fixture = jsonDecode(
-  File('../fixtures/app/pq-transparent-reviews.json').readAsStringSync(),
-) as Map<String, dynamic>;
+final _corpus = independentAdapterCorpus('pq-review.json');
+final _captures = {
+  for (final family
+      in (_corpus['families'] as List).cast<Map<String, dynamic>>())
+    family['family'] as String: (
+      binding: family['binding_proof']['review_binding'] as String,
+      review:
+          (family['cases'] as List).singleWhere(
+                (entry) => entry['id'] == 'valid',
+              )['review']
+              as Map<String, dynamic>,
+    ),
+};
 
 Map<String, dynamic> _output(
   String kind,
@@ -80,7 +89,7 @@ Map<String, dynamic> _review({
   bool feeAboveStandard = false,
   bool changeIndexUnusual = false,
 }) {
-  final source = _fixture['cases']['payment'] as Map<String, dynamic>;
+  final source = _captures['send']!.review;
   return {
     ...source,
     'content': {
@@ -180,8 +189,13 @@ Map<String, dynamic> _moveWithin() => _review(
   ],
 );
 
-NativeSigningRoundReview _parse(Map<String, dynamic> source) =>
-    NativeSigningRoundReview.fromNative(source, expectedBinding: '54' * 32);
+NativeSigningRoundReview _parse(
+  Map<String, dynamic> source, {
+  String family = 'send',
+}) => NativeSigningRoundReview.fromNative(
+  source,
+  expectedBinding: _captures[family]!.binding,
+);
 
 final class _AllowedCamera implements CameraPermissionClient {
   @override
@@ -192,15 +206,14 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('every review Rust shows parses as its own kind of request', () {
-    expect(_fixture['schema'], 'vizor.pq-transparent-reviews.v2');
-    final cases = _fixture['cases'] as Map<String, dynamic>;
+    expect(_corpus['schema'], 'vault.pq-review-adapter-contract.v1');
     expect(
-      cases.keys,
-      unorderedEquals(['payment', 'move_in', 'move_out', 'shielding']),
+      _captures.keys,
+      unorderedEquals(['send', 'move_in', 'move_out', 'shielding']),
     );
-    for (final MapEntry(:key, :value) in cases.entries) {
-      expect(value['purpose'], 'pq_transparent', reason: key);
-      final review = _parse(value as Map<String, dynamic>);
+    for (final MapEntry(:key, :value) in _captures.entries) {
+      expect(value.review['purpose'], 'pq_transparent', reason: key);
+      final review = _parse(value.review, family: key);
       final request = review.pqTransparent!;
       expect(
         review.purpose,
@@ -208,7 +221,7 @@ void main() {
         reason: key,
       );
       final expected = {
-        'payment': (PqReviewAction.send, 1450000, 0, 1500000),
+        'send': (PqReviewAction.send, 1450000, 0, 1500000),
         'move_in': (PqReviewAction.moveIn, 2485000, 500000, 2500000),
         'move_out': (PqReviewAction.moveOut, 1450000, 1450000, 50000),
         'shielding': (PqReviewAction.shielding, 1440000, 1440000, 60000),
@@ -233,7 +246,7 @@ void main() {
       );
       expect(
         request.recipientCount,
-        key == 'payment'
+        key == 'send'
             ? 2
             : key == 'move_in'
             ? 1
@@ -275,6 +288,7 @@ void main() {
   test(
     'PQ keeps closed fields, types, resource bounds and the carrier binding',
     () {
+      expect(_parse(_review()).pqTransparent, isNotNull);
       final changes = <String, void Function(Map<String, dynamic>)>{
         'unknown network': (v) => v['network'] = 'regtest',
         'account': (v) => v['account_commitment'] = 'ab',
@@ -314,11 +328,20 @@ void main() {
       }
       for (final change in [
         {'purpose': 'payment'},
-        {'roundCount': 2, 'final_round': false},
-        {'first_ordinal': 1, 'end_ordinal': 2},
+        {'member_count': 2},
+        {'network': 'mainnet'},
+        {'account_commitment': '00' * 32},
+        {'roundCount': 2},
+        {'final_round': false},
+        {'first_ordinal': 1},
+        {'end_ordinal': 2},
         {'review_binding': '00' * 32},
       ]) {
-        expect(() => _parse({..._review(), ...change}), throwsFormatException);
+        expect(
+          () => _parse({..._review(), ...change}),
+          throwsFormatException,
+          reason: change.keys.single,
+        );
       }
     },
   );
@@ -326,6 +349,7 @@ void main() {
   Future<void> pumpReview(
     WidgetTester tester,
     Map<String, dynamic> source, {
+    String family = 'send',
     double scale = 1.0,
     VoidCallback? onOpenDetails,
   }) async {
@@ -341,7 +365,7 @@ void main() {
         home: Scaffold(
           body: SingleChildScrollView(
             child: PqTransparentReview(
-              review: _parse(source).pqTransparent!,
+              review: _parse(source, family: family).pqTransparent!,
               onOpenDetails: onOpenDetails,
             ),
           ),
@@ -397,8 +421,9 @@ void main() {
     testWidgets(
       'the Rust $name review shows the bound amount and destination',
       (tester) async {
-        final source = _fixture['cases'][name] as Map<String, dynamic>;
-        await pumpReview(tester, source);
+        final family = name == 'payment' ? 'send' : name;
+        final source = _captures[family]!.review;
+        await pumpReview(tester, source, family: family);
         expect(headline(tester).action, verb);
         expect(headline(tester).amountZat, amount);
         expect(row(tester, 'Total leaving').value, startsWith('$total '));
@@ -415,13 +440,19 @@ void main() {
     );
   }
 
-  testWidgets('Mainnet transaction details show the network and ZEC', (tester) async {
+  testWidgets('Mainnet transaction details show the network and ZEC', (
+    tester,
+  ) async {
     const channel = MethodChannel('com.keplr.vizor.vault/native');
     final messenger = tester.binding.defaultBinaryMessenger;
     Future<void> select(int network) async {
       messenger.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'networkState');
-        return {'version': 1, 'network': network, 'epoch': signerNetworkState.epoch + 1};
+        return {
+          'version': 1,
+          'network': network,
+          'epoch': signerNetworkState.epoch + 1,
+        };
       });
       await verifyNativeSignerNetwork();
       messenger.setMockMethodCallHandler(channel, null);
@@ -431,15 +462,18 @@ void main() {
     addTearDown(() => select(previous));
     await select(1);
     final source = _review();
+    source['network'] = 'mainnet';
     source['content']['network'] = 'mainnet';
-    await tester.pumpWidget(MaterialApp(
-      theme: buildAppTheme(Brightness.light),
-      home: PqTransparentDetailsScreen(
-        review: _parse(source).pqTransparent!,
-        walletName: 'Public vault',
-        onBack: () {},
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: PqTransparentDetailsScreen(
+          review: _parse(source).pqTransparent!,
+          walletName: 'Public vault',
+          onBack: () {},
+        ),
       ),
-    ));
+    );
     expect(row(tester, ScreenCopy.networkLabel).value, ScreenCopy.zcashMainnet);
     expect(row(tester, 'Fee').value, '0.00265 ZEC');
     expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
