@@ -23,9 +23,6 @@ class VaultWindowLayout {
     BuildContext context, {
     required Size primaryMinimum,
     Size? companionMinimum,
-    // A scan target can use the full clear width and needs a second
-    // pane only at a physical book separator, even on smaller folds.
-    bool qr = false,
   }) {
     final media = MediaQuery.of(context);
     final edges = media.viewPadding;
@@ -60,16 +57,6 @@ class VaultWindowLayout {
       }
     }
 
-    if (qr && areas.length == 2 && regions.length == 2) {
-      final left = areas.first;
-      final right = areas.last;
-      if (left.right <= right.left &&
-          _fits(left, primaryMinimum, split: false) &&
-          right.shortestSide >= primaryMinimum.width) {
-        return VaultWindowLayout._(VaultWindowMode.sideBySide, left, right);
-      }
-    }
-
     if (companionMinimum != null && areas.isNotEmpty && areas.length <= 2) {
       final first = areas.first;
       final last = areas.last;
@@ -92,11 +79,10 @@ class VaultWindowLayout {
     }
 
     bool fitsTask(Rect r) => _fits(r, primaryMinimum, split: false);
-    Rect single(Rect area) => qr ? area : _center(area);
-    var frames = areas.map(single);
+    var frames = areas.map(_center);
     if (cutouts.isNotEmpty && !frames.any(fitsTask)) {
       // These alternatives can overlap. Only the single task may use one.
-      frames = _clearAlternatives(regions, cutouts).map(single);
+      frames = _clearAlternatives(regions, cutouts).map(_center);
     }
     if (frames.isEmpty) {
       return const VaultWindowLayout._(VaultWindowMode.compact, Rect.zero);
@@ -229,13 +215,11 @@ class VaultTaskFrame extends StatelessWidget {
   const VaultTaskFrame({
     super.key,
     required this.minimum,
-    this.layout,
     required this.backgroundColor,
     required this.child,
   });
 
   final Size minimum;
-  final VaultWindowLayout? layout;
   final Color backgroundColor;
   final Widget child;
 
@@ -243,9 +227,10 @@ class VaultTaskFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final window = media.size;
-    final frame =
-        (layout ?? VaultWindowLayout.of(context, primaryMinimum: minimum))
-            .primary;
+    final frame = VaultWindowLayout.of(
+      context,
+      primaryMinimum: minimum,
+    ).primary;
     // Return the vertical system strips to StepScaffold only where this
     // segment touches them. Its bar, IME resize and platform-specific dock
     // then apply the original insets exactly once. Side insets are consumed.

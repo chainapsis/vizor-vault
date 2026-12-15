@@ -29,7 +29,6 @@ class LazyQrFramePlayer extends StatefulWidget {
     this.semanticsIdentifierForPosition,
     this.helpOpen = false,
     this.onHelp,
-    this.layoutBuilder,
   });
 
   final QrFrameSource source;
@@ -42,9 +41,6 @@ class LazyQrFramePlayer extends StatefulWidget {
   final String Function(int position)? semanticsIdentifierForPosition;
   final bool helpOpen;
   final VoidCallback? onHelp;
-
-  /// Keep one player and frame source as the plate and controls move between panes.
-  final Widget Function(Widget plate, Widget controls)? layoutBuilder;
 
   /// Admission limit from the already validated response profile.
   final int maximumFrameCount;
@@ -464,13 +460,11 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         final visible =
             _eligible && !_failed && !_sourceClosed() && frame != null;
         if (!visible && !widget.preparing && (!_eligible || _failed)) {
-          final hidden = SizedBox(
+          return SizedBox(
             key: const ValueKey('lazy-qr-frame-hidden'),
             width: side,
             height: side + controlsExtent,
           );
-          return widget.layoutBuilder?.call(hidden, const SizedBox.shrink()) ??
-              hidden;
         }
         final showPreparing = _preparingLabelDelay == null;
         final plate = Semantics(
@@ -493,7 +487,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
               heightFactor: 1,
               child: VaultQrPlate(
                 key: widget.plateKey,
-                size: widget.layoutBuilder == null ? side : double.infinity,
+                size: side,
                 padding: widget.platePadding,
                 child: visible
                     ? CustomPaint(
@@ -510,9 +504,9 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
             ),
           ),
         );
-        final playback = QrHelpPlayback(
+        return QrHelpPlayback(
           key: const ValueKey('response-qr-card'),
-          plate: widget.layoutBuilder == null ? plate : const SizedBox.shrink(),
+          plate: plate,
           index: _labelIndex,
           count: _frameCount,
           playing: _playing,
@@ -522,7 +516,6 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
           onTogglePlaying: visible ? _togglePlaying : null,
           onNext: visible ? _showNext : null,
         );
-        return widget.layoutBuilder?.call(plate, playback) ?? playback;
       },
     );
   }

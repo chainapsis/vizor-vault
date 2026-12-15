@@ -785,16 +785,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           });
         }
 
-        const minimum = Size(
-          VaultQrPlate.responseSide,
-          VaultQrPlate.responseSide + kToolbarHeight + VaultSizing.action,
-        );
-        final window = showingResponse
-            ? VaultWindowLayout.of(context, primaryMinimum: minimum, qr: true)
-            : null;
-        final companion = window?.companion;
-
-        Widget page(Widget? plate, Widget? controls) => ScanPresentationCommit(
+        final page = ScanPresentationCommit(
           binding:
               showingReview &&
                   presentationReady &&
@@ -870,7 +861,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                 ? 40
                                 : 20,
                           );
-
+                          const responseMaxSide = 327.0;
                           Widget? responseHeading;
                           if (showingResponse) {
                             const responseLabel = ScreenCopy.signed;
@@ -940,7 +931,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                       children: [
                                         if (showingResponse)
                                           _ResponseQrContent(
-                                            mode: window!.mode,
                                             availableHeight:
                                                 bounds.maxHeight -
                                                 contentPadding.vertical,
@@ -950,14 +940,89 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   bounds.maxWidth - inset * 2,
                                                 ),
                                             heading: responseHeading!,
-                                            qr: companion != null
-                                                ? controls!
-                                                : Column(
-                                                    children: [
-                                                      Expanded(child: plate!),
-                                                      controls!,
-                                                    ],
+                                            qr: QrPresentationSurface(
+                                              boostBrightness: true,
+                                              key: ValueKey(response.displayId),
+                                              service:
+                                                  widget.presentationService ??
+                                                  _platformPresentation,
+                                              id: response.displayId,
+                                              onUnavailable: (failure) =>
+                                                  _qrUnavailable(
+                                                    response.id,
+                                                    response.displayId,
+                                                    ResponseFailureBoundary
+                                                        .presentationLease,
+                                                    failure,
                                                   ),
+                                              preparing: LazyQrFramePlayer(
+                                                helpOpen: responseHelpOpen,
+                                                onHelp: openResponseHelp,
+                                                source: source,
+
+                                                label:
+                                                    ScreenCopy.signedResponseQr,
+                                                maximumFrameCount:
+                                                    response.isSigningRound
+                                                    ? ResponseLimits
+                                                          .maximumPlaybackFrames
+                                                    : 12,
+                                                frameInterval: Duration(
+                                                  milliseconds:
+                                                      response.isSigningRound
+                                                      ? 167
+                                                      : 500,
+                                                ),
+                                                maxSide: responseMaxSide,
+                                                platePadding: 16,
+                                                preparing: true,
+                                                semanticsIdentifierForPosition:
+                                                    VaultSemanticIds
+                                                        .qrResponseFrame,
+                                                onUnavailable: (failure) =>
+                                                    _qrUnavailable(
+                                                      response.id,
+                                                      response.displayId,
+                                                      ResponseFailureBoundary
+                                                          .responseFrame,
+                                                      failure,
+                                                    ),
+                                              ),
+                                              child: LazyQrFramePlayer(
+                                                helpOpen: responseHelpOpen,
+                                                onHelp: openResponseHelp,
+                                                plateKey:
+                                                    widget.responsePlateKey,
+                                                source: source,
+
+                                                maxSide: responseMaxSide,
+                                                platePadding: 16,
+                                                label:
+                                                    ScreenCopy.signedResponseQr,
+                                                maximumFrameCount:
+                                                    response.isSigningRound
+                                                    ? ResponseLimits
+                                                          .maximumPlaybackFrames
+                                                    : 12,
+                                                frameInterval: Duration(
+                                                  milliseconds:
+                                                      response.isSigningRound
+                                                      ? 167
+                                                      : 500,
+                                                ),
+                                                semanticsIdentifierForPosition:
+                                                    VaultSemanticIds
+                                                        .qrResponseFrame,
+                                                onUnavailable: (failure) =>
+                                                    _qrUnavailable(
+                                                      response.id,
+                                                      response.displayId,
+                                                      ResponseFailureBoundary
+                                                          .responseFrame,
+                                                      failure,
+                                                    ),
+                                              ),
+                                            ),
                                             details: Column(
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.stretch,
@@ -1260,68 +1325,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             ),
           ),
         );
-        if (!showingResponse) return page(null, null);
-
-        Widget layout(Widget plate, Widget controls) {
-          final task = VaultTaskFrame(
-            backgroundColor: context.colors.canvas,
-            minimum: minimum,
-            layout: window,
-            child: page(plate, controls),
-          );
-          if (companion == null) return task;
-          // Use the physical right pane for the scan target in both text directions.
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              task,
-              Positioned.fromRect(
-                rect: companion,
-                child: Center(child: plate),
-              ),
-            ],
-          );
-        }
-
-        Widget player({required bool preparing}) => LazyQrFramePlayer(
-          source: source,
-          preparing: preparing,
-          layoutBuilder: layout,
-          helpOpen: responseHelpOpen,
-          onHelp: openResponseHelp,
-          plateKey: preparing ? null : widget.responsePlateKey,
-          platePadding: 16,
-          label: ScreenCopy.signedResponseQr,
-          maximumFrameCount: response.isSigningRound
-              ? ResponseLimits.maximumPlaybackFrames
-              : 12,
-          frameInterval: Duration(
-            milliseconds: response.isSigningRound ? 167 : 500,
+        if (!showingResponse) return page;
+        // Keep the plate and Done in one pane. The heading, help and
+        // instructions can scroll when the window is short.
+        return VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          minimum: const Size(
+            VaultQrPlate.responseSide,
+            VaultQrPlate.responseSide + kToolbarHeight + VaultSizing.action,
           ),
-          semanticsIdentifierForPosition: VaultSemanticIds.qrResponseFrame,
-          onUnavailable: (failure) => _qrUnavailable(
-            response.id,
-            response.displayId,
-            ResponseFailureBoundary.responseFrame,
-            failure,
-          ),
-        );
-
-        return QrPresentationSurface(
-          key: ValueKey(response.displayId),
-          service: widget.presentationService ?? _platformPresentation,
-          id: response.displayId,
-          onUnavailable: (failure) => _qrUnavailable(
-            response.id,
-            response.displayId,
-            ResponseFailureBoundary.presentationLease,
-            failure,
-          ),
-          // Keep Done available even when the route cannot present QR content.
-          hiddenBuilder: (_) =>
-              layout(const SizedBox.shrink(), const SizedBox.shrink()),
-          preparing: player(preparing: true),
-          child: player(preparing: false),
+          child: page,
         );
       });
     },
@@ -1331,23 +1344,21 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
 /// Allocate the QR after measuring the actual heading and optional footer.
 class _ResponseQrContent extends MultiChildRenderObjectWidget {
   _ResponseQrContent({
-    required this.mode,
     required this.availableHeight,
     required this.controlsHeight,
     required Widget heading,
     required Widget qr,
     required Widget details,
   }) : super(children: [heading, qr, details]);
-  final VaultWindowMode mode;
   final double availableHeight, controlsHeight;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _ResponseQrContentBox(availableHeight, controlsHeight, mode);
+      _ResponseQrContentBox(availableHeight, controlsHeight);
 
   @override
   void updateRenderObject(BuildContext context, _ResponseQrContentBox box) =>
-      box.update(availableHeight, controlsHeight, mode);
+      box.update(availableHeight, controlsHeight);
 }
 
 class _ResponseQrParentData extends ContainerBoxParentData<RenderBox> {}
@@ -1362,21 +1373,13 @@ class _ResponseQrContentBox extends RenderBox
           RenderBox,
           ContainerBoxParentData<RenderBox>
         > {
-  _ResponseQrContentBox(
-    this._availableHeight,
-    this._controlsHeight,
-    this._mode,
-  );
-  VaultWindowMode _mode;
+  _ResponseQrContentBox(this._availableHeight, this._controlsHeight);
   double _availableHeight, _controlsHeight;
 
-  void update(double height, double controls, VaultWindowMode mode) {
-    if (_availableHeight == height &&
-        _controlsHeight == controls &&
-        _mode == mode) {
+  void update(double height, double controls) {
+    if (_availableHeight == height && _controlsHeight == controls) {
       return;
     }
-    _mode = mode;
     _availableHeight = height;
     _controlsHeight = controls;
     markNeedsLayout();
@@ -1399,13 +1402,9 @@ class _ResponseQrContentBox extends RenderBox
     heading.layout(columnWidth, parentUsesSize: true);
     details.layout(columnWidth, parentUsesSize: true);
     final remaining = _availableHeight - heading.size.height;
-    final largest = _mode == VaultWindowMode.centered
-        ? width
-        : math.min(327.0, width);
+    final largest = math.min(327.0, width);
     final minimum = math.min(VaultQrPlate.responseSide, largest);
-    final side = _mode == VaultWindowMode.sideBySide
-        ? 0.0
-        : remaining.clamp(minimum, largest).toDouble();
+    final side = remaining.clamp(minimum, largest).toDouble();
     qr.layout(
       BoxConstraints.tightFor(width: width, height: side + _controlsHeight),
       parentUsesSize: true,
