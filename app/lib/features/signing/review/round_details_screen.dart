@@ -9,6 +9,7 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
@@ -84,7 +85,7 @@ class RoundDetailsScreen extends StatelessWidget {
         (spend) => spend.movesSaplingToIronwood,
       ),
     );
-    return StepScaffold(
+    final page = StepScaffold(
       title: vote == null
           ? ScreenCopy.transactionDetails
           : ScreenCopy.delegationDetails,
@@ -253,6 +254,12 @@ class RoundDetailsScreen extends StatelessWidget {
           onPressed: onBack,
         ),
       ],
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Reserve the title bar, Back dock and a visible row of details.
+      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+      child: page,
     );
   }
 }
