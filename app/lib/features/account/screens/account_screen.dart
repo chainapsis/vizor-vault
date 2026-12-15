@@ -87,7 +87,15 @@ class _AccountScreenState extends State<AccountScreen> {
           ],
         );
       }
-      return ConnectWalletPage(controller: controller);
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Reserve the bar, action dock and one visible row of the guide.
+        minimum: Size(
+          272,
+          52 + 74 + MediaQuery.textScalerOf(context).scale(54),
+        ),
+        child: ConnectWalletPage(controller: controller),
+      );
     }
     final offersCoarserDensity = display.coarserFrames.isNotEmpty;
     final frames = _density == 0

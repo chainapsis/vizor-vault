@@ -18,6 +18,8 @@ import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show BackChevron;
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -493,6 +495,70 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await rig.dispose();
   });
+
+  testWidgets(
+    'Connect keeps the selected QR option when the active pane moves',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800);
+      addTearDown(tester.view.reset);
+      final quantum = vaultControl(VaultSemanticIds.accountExportQuantumSafe);
+      final shielded = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
+      final show = vaultControl(VaultSemanticIds.accountExportApprove);
+      void expectChecked(Finder option) => expect(
+        tester
+            .getSemantics(option)
+            .getSemanticsData()
+            .flagsCollection
+            .isChecked,
+        ui.CheckedState.isTrue,
+      );
+
+      for (final (x, left, right) in [
+        (420.0, 0.0, 420.0),
+        (360.0, 384.0, 864.0),
+      ]) {
+        tester.view.displayFeatures = [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(x, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+        if (left == 0) await tester.pumpWidget(_host(rig));
+        await tester.pumpAndSettle();
+        for (final target in [
+          find.byType(BackChevron),
+          find.text('Connect Vizor Wallet'),
+          find.text('Scan the QR.'),
+          find.text(_connectWarning),
+          quantum,
+          shielded,
+          show,
+        ]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(left));
+          expect(rect.right, lessThanOrEqualTo(right));
+        }
+        expect(tester.getRect(show).width, right - left - 48);
+        expect(show.hitTestable(), findsOneWidget);
+        if (left == 0) {
+          expectChecked(quantum);
+          await tester.ensureVisible(shielded);
+          await tester.pumpAndSettle();
+          await tester.tap(shielded);
+          await tester.pumpAndSettle();
+        }
+        expectChecked(shielded);
+        expect(rig.account.reveals, isEmpty);
+      }
+      await tester.tap(show);
+      await _pump(tester);
+      expect(rig.account.reveals, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('account QR and playback stay together across a hinge resize', (
     tester,
