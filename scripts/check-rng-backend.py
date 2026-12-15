@@ -77,6 +77,9 @@ def evaluate(platform, detected_format, symbols, data):
     """Return the evidence that proves the platform backend, or raise."""
     if detected_format != FORMATS[platform]:
         raise AssertionError(f"{platform} library is {detected_format}, not {FORMATS[platform]}")
+    # Inspect the unstripped library before Android packaging or iOS dead stripping.
+    if b"qr_bench" in data or any("qr_bench" in symbol for symbol, _ in symbols):
+        raise AssertionError(f"{platform} library contains a QR bench entry point")
     custom = sorted({symbol for symbol, _ in symbols
                      if any(forbidden in symbol for forbidden in FORBIDDEN_SYMBOLS)}
                     | {forbidden for forbidden in FORBIDDEN_SYMBOLS if forbidden.encode() in data})

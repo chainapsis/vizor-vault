@@ -6,9 +6,6 @@
 ))]
 compile_error!("native-test-isolation is restricted to the iOS Simulator test host");
 
-// Fail closed even if Cargo unifies features across multiple selected packages.
-const _: () = assert!(!vault_protocol::QR_SIGNING_BENCH);
-
 #[cfg(test)]
 mod adapter_contracts;
 mod address_api;

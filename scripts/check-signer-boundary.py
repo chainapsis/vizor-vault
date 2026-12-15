@@ -13,9 +13,9 @@ FORBIDDEN_PACKAGES = {
     "zakura-client-backend", "zakura-client-sqlite", "zcash_client_backend",
     "zcash_client_sqlite", "rusqlite", "libsqlite3-sys", "redb", "sqlx",
     "tokio", "tonic", "reqwest", "ureq", "hyper", "hyper-util", "curl",
-    "vault-test-host",
+    "vault-test-host", "vault_qr_bench", "vault-qr-bench",
 }
-FORBIDDEN_FEATURES = {"circuit", "circuits", "prover", "tx-extractor", "local-prover"}
+FORBIDDEN_FEATURES = {"circuit", "circuits", "prover", "tx-extractor", "local-prover", "qr-signing-bench"}
 
 # Mobile intentionally depends on store. Keep these core-only exclusions out of
 # FORBIDDEN_PACKAGES, which the mobile graph checker imports.

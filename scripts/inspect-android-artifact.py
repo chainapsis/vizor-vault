@@ -450,6 +450,13 @@ def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, a
         libraries = sorted(
             name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")
         )
+        for name in archive.namelist():
+            if any(marker in name.lower() for marker in ("vaultbench", "qr_bench", "main_bench", "benchlibs")):
+                raise RuntimeError(f"QR bench file in APK: {name}")
+            if name.endswith((".so", ".dex")):
+                contents = archive.read(name)
+                if b"qr_bench" in contents or b"vaultbench" in contents:
+                    raise RuntimeError(f"QR bench marker in APK: {name}")
         test_components_absent = all(
             marker not in archive.read(name)
             for name in archive.namelist() if re.fullmatch(r"classes[0-9]*\.dex", name)

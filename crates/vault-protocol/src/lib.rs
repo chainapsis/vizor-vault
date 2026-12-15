@@ -52,14 +52,15 @@ pub const MAX_SEQUENCE_NUMBER: u32 = 1024;
 pub const MAX_UNIQUE_FRAGMENTS: usize = 256;
 pub const MAX_INGEST_ATTEMPTS: usize = 512;
 pub const MAX_CUMULATIVE_UR_BYTES: usize = 512 * 1024;
-pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = ACTIVE_SIGNING.request.source_parts;
+pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = PRODUCT_SIGNING.request.source_parts;
 pub const MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS: usize =
-    ACTIVE_SIGNING.request.unique_fragments;
-pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = ACTIVE_SIGNING.request.ingest_attempts;
+    PRODUCT_SIGNING.request.unique_fragments;
+pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize =
+    PRODUCT_SIGNING.request.ingest_attempts;
 pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
-    ACTIVE_SIGNING.request.cumulative_ur_bytes;
-pub const MAX_SIGNING_ENVELOPE_BYTES: usize = ACTIVE_SIGNING.request.envelope_bytes;
-pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = ACTIVE_SIGNING.total_pczt;
+    PRODUCT_SIGNING.request.cumulative_ur_bytes;
+pub const MAX_SIGNING_ENVELOPE_BYTES: usize = PRODUCT_SIGNING.request.envelope_bytes;
+pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = PRODUCT_SIGNING.total_pczt;
 /// Shared display ceilings. Typed round admission retains its smaller limits.
 pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
 pub const MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS: usize = UNIFIED_TRANSPORT.unique_fragments;
@@ -113,7 +114,7 @@ const STANDARD_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits {
 };
 
 #[cfg(test)]
-const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = ACTIVE_SIGNING.request;
+const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = PRODUCT_SIGNING.request;
 
 #[derive(Clone, Copy)]
 struct SigningLimits {
@@ -191,21 +192,9 @@ const PRODUCT_SIGNING: SigningLimits = if UNIFIED_SIGNING_QUALIFIED {
     }
 };
 
-/// A product binary must reject feature unification with the debug bench.
-pub const QR_SIGNING_BENCH: bool = cfg!(feature = "qr-signing-bench");
-
-#[cfg(all(feature = "qr-signing-bench", not(debug_assertions)))]
-compile_error!("the QR signing bench requires a debug build");
-
-const ACTIVE_SIGNING: SigningLimits = if QR_SIGNING_BENCH {
-    UNIFIED_SIGNING
-} else {
-    PRODUCT_SIGNING
-};
-
 /// Shared signing policy for SDK consumers and the generated mobile adapters.
 pub mod signing_limits {
-    use super::{ACTIVE_SIGNING, ResponseLimit};
+    use super::{PRODUCT_SIGNING, ResponseLimit};
 
     pub use super::{
         MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES as SIGNATURES, MAX_SIGNING_ROUND_MEMBERS as MEMBERS,
@@ -230,15 +219,15 @@ pub mod signing_limits {
     // Wallet plans the request with the same limits as the typed PQ decoder.
     pub const COMPACT_RESPONSE_FRAMES: usize = 24_000 / RESPONSE_FRAGMENT_BYTES;
     pub const COMPACT_RESPONSE_UNIQUE: usize =
-        super::ACTIVE_SIGNING.round_response.unique_fragments;
+        super::PRODUCT_SIGNING.round_response.unique_fragments;
     pub const PQ_ENVELOPE_BYTES: usize = super::UNIFIED_TRANSPORT.envelope_bytes;
     pub const PQ_SOURCE_PARTS: u32 = super::UNIFIED_TRANSPORT.source_parts;
     pub const PQ_UNIQUE_FRAGMENTS: usize = super::UNIFIED_TRANSPORT.unique_fragments;
     pub const PQ_INGEST_ATTEMPTS: usize = super::UNIFIED_TRANSPORT.ingest_attempts;
     pub const PQ_CUMULATIVE_UR_BYTES: usize = super::UNIFIED_TRANSPORT.cumulative_ur_bytes;
     pub const RESPONSE_FRAGMENT_BYTES: usize = 600;
-    pub const ORDINARY_RESPONSE: ResponseLimit = ACTIVE_SIGNING.ordinary_response;
-    pub const PQ_RESPONSE: ResponseLimit = ACTIVE_SIGNING.pq_response;
+    pub const ORDINARY_RESPONSE: ResponseLimit = PRODUCT_SIGNING.ordinary_response;
+    pub const PQ_RESPONSE: ResponseLimit = PRODUCT_SIGNING.pq_response;
     pub const COARSER_PIECE_BYTES: [usize; 2] = [200, 100];
     pub const MAX_SIDE: usize = 117;
     pub const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
@@ -262,7 +251,7 @@ fn signing_limits() -> SigningLimits {
     if let Some(limits) = signing_capacity_tests::MEASUREMENT.get() {
         return limits;
     }
-    ACTIVE_SIGNING
+    PRODUCT_SIGNING
 }
 
 /// Unique repair allowance for one signing response. Charge all coarser
@@ -337,9 +326,9 @@ pub enum ReassemblyLifetime {
 /// supported-device bound remains subject to physical performance measurement.
 pub const MAX_ACTION_SIGNATURES: usize = 64;
 /// Maximum number of child transactions in one logical signing round.
-pub const MAX_SIGNING_ROUND_MEMBERS: usize = ACTIVE_SIGNING.members;
+pub const MAX_SIGNING_ROUND_MEMBERS: usize = PRODUCT_SIGNING.members;
 /// Maximum number of action signatures across one logical signing-round response.
-pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = ACTIVE_SIGNING.signatures;
+pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = PRODUCT_SIGNING.signatures;
 pub const MAX_UFVK_BYTES: usize = 1024;
 pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
