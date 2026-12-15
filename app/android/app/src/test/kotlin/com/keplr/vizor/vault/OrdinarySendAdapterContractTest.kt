@@ -72,14 +72,6 @@ class OrdinarySendAdapterContractTest {
         assertFalse(adapter.hasOwner)
         assertFalse(adapter.hasCleanupFault)
     }
-    @Test fun typedProjectionMatchesTheActualCapturedValidReview() {
-        val corpus = IndependentAdapterCaptures.load("ordinary-send-review.json")
-        val cases = corpus.getJSONArray("cases")
-        val actual = (0 until cases.length()).map { cases.getJSONObject(it) }
-            .single { it.getString("id") == "valid" }.getJSONObject("review")
-        assertEquals(actual.toString(), JSONObject(currentIndependentPaymentReviewProjection()).toString())
-    }
-
     @Test fun capturedOrdinarySendPasses() = runCase("valid", true)
     @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false,
         producerTest = "producer_row_05_payment_schema_booleans")

@@ -1,12 +1,10 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
+import 'support/independent_adapter_fixtures.dart';
 import 'support/wallet_context_fixture.dart';
 
 void main() {
@@ -34,6 +32,7 @@ void main() {
       final args = call.arguments as Map;
       expect(args['id'], id);
       if (call.method == 'startSigningScan') return session;
+      if (call.method == 'redisplaySharedSpendResponse') return reply;
       expect(
         call.method,
         anyOf('acknowledgeSigningScanHidden', 'cancelSigningScan'),
@@ -44,12 +43,46 @@ void main() {
   });
   tearDown(() => mockWalletMethods(messenger, channel, null));
 
+  final metadata = independentAdapterCorpus('response-metadata.json');
+  final rows = (metadata['cases'] as List).cast<Map<String, dynamic>>();
+  for (final row in rows) {
+    test('Rust response metadata ${row['family']} ${row['id']}', () async {
+      final facts = row['metadata'] as Map;
+      // Native retains the binding and canonical bytes. Only the schedule
+      // crosses the channel alongside opaque presentation aliases.
+      reply = {
+        'version': facts['protocolVersion'],
+        'id': id,
+        'phase': 'response',
+        'displayId': alias,
+        'frameCount': facts['frameCount'],
+        'coarserFrameCounts': facts['coarserFrameCounts'],
+        'repairFrameCount': facts['repairFrameCount'],
+      };
+      final result = client.redisplayResponse(id, signingRound: true);
+      if (row['accepted'] == true) {
+        final response = await result;
+        expect(response.frameCount, facts['frameCount']);
+        expect(response.coarserFrameCounts, facts['coarserFrameCounts']);
+        expect(response.repairFrameCount, facts['repairFrameCount']);
+      } else {
+        await expectLater(
+          result,
+          throwsA(
+            isA<NativeFailure>().having(
+              (error) => error.code,
+              'code',
+              'invalid_shared_spend_response',
+            ),
+          ),
+        );
+      }
+    });
+  }
+
   // The same unmodified Rust exports are resources of the iOS adapter tests.
   for (final file in ['ordinary-send', 'batch', 'voting', 'pq']) {
-    final corpus = jsonDecode(
-      File('../fixtures/independent-adapter-contracts/$file-review.json')
-          .readAsStringSync(),
-    ) as Map;
+    final corpus = independentAdapterCorpus('$file-review.json');
     final families = (corpus['families'] as List?) ?? [corpus];
     for (final family in families.cast<Map>()) {
       final proof = family['binding_proof'] as Map;

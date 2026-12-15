@@ -1,34 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-const _captureHashes = {
-  'ordinary-send-review.json':
-      'b020a575d8a7570980a894667bb6e48a7dd5dd7fd10c27167b75761983557784',
-  'batch-review.json':
-      '0e242c609e7b1a35793cc1a21296d1c0ca9c177b35c1cbb66dae2060f2bdfe14',
-  'voting-review.json':
-      'eb8f19155d1ad4495e47e10d59f5510f888ab47372d1587cabf59f294f6c9bcb',
-  'pq-review.json':
-      'da3bc291e736920b373cd3e4e9c34c11ca0c780b258accb8776df515724c8fcf',
-};
-
-/// Lossless current producer captures. A missing dependency/export is an error;
-/// historical review JSON is never upgraded or substituted for these bytes.
+/// The required Rust checks compare these files byte-for-byte to the live producers.
 Map<String, dynamic> independentAdapterCorpus(String name) {
-  final expected = _captureHashes[name];
-  if (expected == null) throw ArgumentError.value(name, 'name');
-  final file = File('../fixtures/independent-adapter-contracts/$name');
-  final checksum = Process.runSync('python3', [
-    '-c',
-    'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
-    file.path,
-  ]);
-  if (checksum.exitCode != 0 ||
-      (checksum.stdout as String).trim() != expected) {
-    throw StateError(
-      'Current public adapter capture is missing or changed: $name',
-    );
-  }
+  final file = File('../fixtures/hash-domains-v1/adapter-contracts/$name');
   final corpus = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
   if (corpus['public_fixture'] != true ||
       (corpus['normalized_fields'] as List).isNotEmpty) {

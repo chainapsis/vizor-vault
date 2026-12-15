@@ -1905,70 +1905,67 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun `producer schema refusal preserves the original replacement owner and response`() {
-        val f = Fixture()
-        val old = f.response()
-        f.conceal(old["displayId"] as String)
-        val originalNativeId = f.native.nativeId
-        val originalBinding = f.native.binding.copyOf()
-        val source = currentIndependentPaymentReviewProjection()
-        val binding = source["review_binding"] as String
-        assertTrue(validSigningRoundReview(source, binding) { "mainnet" })
-        @Suppress("UNCHECKED_CAST")
-        val content = source["content"] as Map<String, Any?>
-        @Suppress("UNCHECKED_CAST")
-        val members = content["members"] as List<Map<String, Any?>>
-        @Suppress("UNCHECKED_CAST")
-        val memberReview = members[0]["review"] as Map<String, Any?>
-        val malformed = source + ("content" to content + ("members" to
-            (listOf(members[0] + ("review" to memberReview + ("schema_version" to 99))) + members.drop(1))))
-        // Keep c0's schema99 counterexample. The real Rust proof is
-        // producer_row_05_payment_schema_booleans; model its prepare refusal here.
-        f.native.reviewProjectionOverride = malformed
-        f.native.hiddenStatus = 8
-        val precedingReads = f.native.reviewArguments.size
-        val precedingCommits = f.native.commits
-        binding.chunked(2).map { it.toInt(16).toByte() }.toByteArray().copyInto(f.native.binding)
-        f.native.nativeId = source["operation_id"] as String
-        assertNotEquals(originalNativeId, f.native.nativeId)
-        f.native.beginState = 4
-        f.native.outcome = 3
-        f.native.scan.fill(10)
-        f.native.review.fill(12)
-        f.native.terminal = ByteArray(32) { 9 }
-        val alias = f.capture()
-        var result: Result<Map<String, Any?>>? = null
-        f.coordinator.acknowledgeHidden(f.id, alias) { result = it }
-        f.scheduler.drain()
-        assertEquals(precedingReads, f.native.reviewArguments.size)
-        assertEquals(precedingCommits, f.native.commits)
-        assertEquals(8L, (result!!.exceptionOrNull() as VaultFailure).nativeStatus)
-        val forwarded = result!!.getOrNull()
-        if (forwarded != null) {
-            // SharedRequestController still owns the original id and scan alias
-            // when SharedRoundReviewReady decoding fails.
-            f.coordinator.cancelScan(f.id, alias) {}
+    @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+    @org.robolectric.annotation.Config(manifest = org.robolectric.annotation.Config.NONE, sdk = [35])
+    class ProducerSchemaRefusalTest {
+        @Test fun `producer schema refusal preserves the original replacement owner and response`() {
+            val f = Fixture()
+            val old = f.response()
+            f.conceal(old["displayId"] as String)
+            val originalNativeId = f.native.nativeId
+            val originalBinding = f.native.binding.copyOf()
+            val source = IndependentAdapterCaptures.review("ordinary-send")
+            val binding = source["review_binding"] as String
+            assertTrue(validSigningRoundReview(source, binding) { "mainnet" })
+            val malformed = IndependentAdapterCaptures.review("ordinary-send", id = "wrong_member_schema")
+            // Keep c0's schema99 counterexample. The real Rust proof is
+            // producer_row_05_payment_schema_booleans; model its prepare refusal here.
+            f.native.reviewProjectionOverride = malformed
+            f.native.hiddenStatus = 8
+            val precedingReads = f.native.reviewArguments.size
+            val precedingCommits = f.native.commits
+            binding.chunked(2).map { it.toInt(16).toByte() }.toByteArray().copyInto(f.native.binding)
+            f.native.nativeId = source["operation_id"] as String
+            assertNotEquals(originalNativeId, f.native.nativeId)
+            f.native.beginState = 4
+            f.native.outcome = 3
+            f.native.scan.fill(10)
+            f.native.review.fill(12)
+            f.native.terminal = ByteArray(32) { 9 }
+            val alias = f.capture()
+            var result: Result<Map<String, Any?>>? = null
+            f.coordinator.acknowledgeHidden(f.id, alias) { result = it }
             f.scheduler.drain()
-        }
-        f.native.nativeId = originalNativeId
-        // The fake has one metadata backing store, unlike Rust's distinct
-        // candidate and retained-response owners. Restore both original facts.
-        originalBinding.copyInto(f.native.binding)
-        originalBinding.fill(0)
-        val originalOwner = f.coordinator.owns(f.id)
-        val originalReplay = f.coordinator.redisplay(f.id).isSuccess
-        println("review-rejection forwarded=${forwarded != null} originalOwner=$originalOwner originalReplay=$originalReplay hasOwner=${f.coordinator.hasOwner} reads=${f.protected.reads}")
-        try {
-            assertNull("A native rejection must not forward a replacement review", forwarded)
-            assertTrue("A rejected replacement must preserve the caller's original owner", originalOwner)
-            assertTrue("A rejected replacement must preserve the exact prior response", originalReplay)
-            assertFalse(f.coordinator.hasCleanupFault)
-            assertEquals(1, f.protected.reads)
-            assertEquals(1, f.native.approvals)
-        } finally {
-            forwarded?.let {
-                f.coordinator.terminate(it["ownerId"] as String) {}
+            assertEquals(precedingReads, f.native.reviewArguments.size)
+            assertEquals(precedingCommits, f.native.commits)
+            assertEquals(8L, (result!!.exceptionOrNull() as VaultFailure).nativeStatus)
+            val forwarded = result!!.getOrNull()
+            if (forwarded != null) {
+                // SharedRequestController still owns the original id and scan alias
+                // when SharedRoundReviewReady decoding fails.
+                f.coordinator.cancelScan(f.id, alias) {}
                 f.scheduler.drain()
+            }
+            f.native.nativeId = originalNativeId
+            // The fake has one metadata backing store, unlike Rust's distinct
+            // candidate and retained-response owners. Restore both original facts.
+            originalBinding.copyInto(f.native.binding)
+            originalBinding.fill(0)
+            val originalOwner = f.coordinator.owns(f.id)
+            val originalReplay = f.coordinator.redisplay(f.id).isSuccess
+            println("review-rejection forwarded=${forwarded != null} originalOwner=$originalOwner originalReplay=$originalReplay hasOwner=${f.coordinator.hasOwner} reads=${f.protected.reads}")
+            try {
+                assertNull("A native rejection must not forward a replacement review", forwarded)
+                assertTrue("A rejected replacement must preserve the caller's original owner", originalOwner)
+                assertTrue("A rejected replacement must preserve the exact prior response", originalReplay)
+                assertFalse(f.coordinator.hasCleanupFault)
+                assertEquals(1, f.protected.reads)
+                assertEquals(1, f.native.approvals)
+            } finally {
+                forwarded?.let {
+                    f.coordinator.terminate(it["ownerId"] as String) {}
+                    f.scheduler.drain()
+                }
             }
         }
     }

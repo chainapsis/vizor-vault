@@ -34,6 +34,7 @@ class PqReviewAdapterContractTest {
                 "headline_conflict", "own_role_conflict", "wrong_fee_type", "oversized_outputs")
             val selected = values.single { it.getString("id") == id }
             val proof = family.getJSONObject("binding_proof")
+            assertEquals(1, proof.getInt("review_hash_version"))
             val bindingHex = proof.getString("review_binding")
             val binding = bindingHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
             val native = RoundNativeFake().apply { network = 2 }

@@ -1170,6 +1170,11 @@ and voting members use ordinals local to the request. The
 [standalone display-only payment reviews](../app/lib/core/review/spend_review.dart#L4-L5)
 use schema 2.
 
+Regenerate the shared [review and response samples](../fixtures/hash-domains-v1/adapter-contracts)
+with `VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test -p vault-mobile --lib adapter_contract_matches`.
+The required Rust checks compare the same bytes used by Kotlin, Swift and Dart.
+Dart receives only the response schedule and opaque aliases from native.
+
 The [signing limits](../crates/vault-protocol/src/lib.rs)
 limit the review to 5,120 facts and 2,787,347 accounted bytes independently
 of member and signature counts. The [serialized review limits](QR_TRANSPORT.md#bounds)

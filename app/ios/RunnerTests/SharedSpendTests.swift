@@ -440,23 +440,14 @@ enum NativePaymentFixtures {
 
 enum IndependentAdapterCaptures {
   static func load(_ name: String) throws -> [String: Any] {
-    let hashes = [
-      "ordinary-send-review": "b020a575d8a7570980a894667bb6e48a7dd5dd7fd10c27167b75761983557784",
-      "batch-review": "0e242c609e7b1a35793cc1a21296d1c0ca9c177b35c1cbb66dae2060f2bdfe14",
-      "voting-review": "eb8f19155d1ad4495e47e10d59f5510f888ab47372d1587cabf59f294f6c9bcb",
-      "pq-review": "da3bc291e736920b373cd3e4e9c34c11ca0c780b258accb8776df515724c8fcf",
-    ]
-    let expected = try XCTUnwrap(hashes[name])
     let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
       forResource: name, withExtension: "json"
     ))
     let data = try Data(contentsOf: url)
-    let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    guard actual == expected else {
-      XCTFail("Current public adapter capture hash mismatch: \(name)")
-      throw IOSVaultFailure.native
-    }
-    return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
+    XCTAssertEqual(corpus["normalized_fields"] as? [String], [])
+    return corpus
   }
 }
 
@@ -557,6 +548,7 @@ enum PqReviewAdapterContract {
       XCTAssertEqual(cases.count, ids.count)
       XCTAssertEqual(Set(cases.compactMap { $0["id"] as? String }), ids)
       let proof = try XCTUnwrap(family["binding_proof"] as? [String: Any])
+      XCTAssertEqual(proof["review_hash_version"] as? Int, 1)
       let hex = try XCTUnwrap(proof["review_binding"] as? String)
       let binding = try stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
         let start = hex.index(hex.startIndex, offsetBy: offset)
@@ -804,11 +796,21 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  private func isRefusal(_ item: [String: Any]) throws -> Bool {
+    let status = try XCTUnwrap(item["status"] as? UInt32)
+    guard status != 0 else { return false }
+    XCTAssertEqual(item["id"] as? String, "status_\(status)")
+    let failure = IOSVaultFailure.ownerFailure(status) ?? .native
+    XCTAssertEqual(failure, status == 32 ? .native : .rustStatus(status))
+    return true
+  }
+
   func testActualPqAdapterMutations() throws {
     let accepted = Set(["valid", "obsolete_role", "unknown_output_field", "total_leaving_conflict",
       "headline_conflict", "own_role_conflict", "oversized_outputs"])
     for family in try PqReviewAdapterContract.load() {
-      for item in family.cases where item["status"] as? Int == 0 {
+      for item in family.cases {
+        if try isRefusal(item) { continue }
         let id = try XCTUnwrap(item["id"] as? String)
         let review = try XCTUnwrap(item["review"] as? [String: Any])
         let parsed = parseRequestReview(review, binding: family.binding)
@@ -824,7 +826,8 @@ final class SharedSpendTests: XCTestCase {
 
   func testActualSingleAndMultiVotingAdapterMutations() throws {
     for family in try VotingReviewAdapterContract.load() {
-      for item in family.cases where item["status"] as? Int == 0 {
+      for item in family.cases {
+        if try isRefusal(item) { continue }
         let id = try XCTUnwrap(item["id"] as? String)
         let review = try XCTUnwrap(item["review"] as? [String: Any])
         let parsed = parseRequestReview(review, binding: family.binding)
@@ -840,7 +843,8 @@ final class SharedSpendTests: XCTestCase {
 
   func testActualIndependentBatchAdapterMutations() throws {
     let corpus = try BatchReviewAdapterContract.load()
-    for item in corpus.cases where item["status"] as? Int == 0 {
+    for item in corpus.cases {
+      if try isRefusal(item) { continue }
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRequestReview(review, binding: corpus.binding)
@@ -857,7 +861,8 @@ final class SharedSpendTests: XCTestCase {
 
   func testLiveOrdinarySendAdapterMutations() throws {
     let corpus = try OrdinarySendAdapterContract.load()
-    for item in corpus.cases where item["status"] as? Int == 0 {
+    for item in corpus.cases {
+      if try isRefusal(item) { continue }
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       if id == "valid" {
@@ -984,94 +989,36 @@ final class SharedSpendTests: XCTestCase {
     canonicalBytes: Int = 1
   ) -> IOSSigningRoundReview {
     let approvalBinding = [UInt8](repeating: 7, count: 32)
-    let digest = String(repeating: "ab", count: 32)
-    let member: [String: Any] = [
-      "schema_version": 1, "request_id": digest, "request_digest": digest,
-      "review_hash": digest, "network": IOSVaultNetwork.selected.label,
-      "account_commitment": digest, "transaction_version": 5,
-      "consensus_branch_id": 0, "expiry_height": 1,
-      "scope": ["kind": "single"], "effect_hash": digest,
-      "shielded_sighash": digest,
-      "inputs": [[
-        "pool": "orchard", "action_index": 0, "value_zat": 10_001,
-        "nullifier": String(repeating: "11", count: 32),
-        "randomized_key": String(repeating: "22", count: 32),
-        "authorization": "required", "address_source": "standard",
-      ]],
-      "transparent_inputs": [Any](), "outputs": [["pool": "orchard"]],
-      "opaque_zero_outputs": [Any](), "pool_balances": [["pool": "orchard"]],
-      "fee_zat": 10_000, "conventional_fee_zat": 10_000,
-      "fee_overpay_zat": 0, "fee_above_standard": false,
-      "change_index_unusual": false, "external_payment_zat": 1,
-      "external_debit_zat": 10_001,
-      "required_signatures": [["pool": "orchard"]],
-      "action_counts": [["pool": "orchard"]],
-      "resource_usage": ["signer_pczt_bytes": 1],
-    ]
-    let value: [String: Any] = [
-      "schema_version": 1, "profile": "signing_request", "purpose": "payment",
-      "operation_id": operationId, "request_digest": digest, "member_count": 1,
-      "network": IOSVaultNetwork.selected.label, "account_commitment": digest,
-      "review_binding": IOSSharedSpendBytes.hex(approvalBinding),
-      "projected_response_geometry": [
-        "canonical_bytes": canonicalBytes, "fragment_count": fragmentCount,
-        "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
-      ],
-      "content": [
-      "fee_zat": 10_000, "fee_above_standard": false, "change_index_unusual": false, "total_leaving_zat": 10_001,
-      "pools": [[
-        "pool": "orchard", "input_zat": 10_001, "owned_output_zat": 0,
-        "external_output_zat": 1, "net_zat": "10001",
-      ]],
-      "verified_intermediates": [],
-      "members": [["ordinal": 0, "change_index_unusual": false, "review": member]],
-      ],
-    ]
-    let data = try! JSONSerialization.data(withJSONObject: value)
-    return data.withUnsafeBytes {
-      IOSSigningRoundReview(bytes: UnsafeBufferPointer(
-        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-      ), binding: approvalBinding)!
-    }
+    // Lifecycle tests control the fake lease identity and geometry.
+    var value = currentPaymentFixture().review
+    value["operation_id"] = operationId
+    value["request_digest"] = String(repeating: "ab", count: 32)
+    value["review_binding"] = IOSSharedSpendBytes.hex(approvalBinding)
+    var geometry = value["projected_response_geometry"] as! [String: Any]
+    geometry["canonical_bytes"] = canonicalBytes
+    geometry["fragment_count"] = fragmentCount
+    value["projected_response_geometry"] = geometry
+    return parseRequestReview(value, binding: approvalBinding)!
   }
 
   private func votingRoundProjection() -> [String: Any] {
-    let digest = String(repeating: "12", count: 32)
-    let receiver = String(repeating: "13", count: 43)
-    func member(_ ordinal: Int) -> [String: Any] {
-      [
-        "ordinal": ordinal,
-        "review": [
-          "schema_version": 2, "request_id": digest, "request_digest": digest,
-          "review_hash": digest, "network": IOSVaultNetwork.selected.label,
-          "account_commitment": digest, "consensus_branch_id": 1,
-          "round_id": digest, "round_name": "Public synthetic round",
-          "snapshot_height": 3_500_000,
-          "raw_amount_zat": 19_000_000, "delegated_amount_zat": 12_500_000,
-          "ballot_count": 1, "hotkey_address": "utest1publicsynthetic",
-          "hotkey_receiver": receiver, "effect_hash": digest,
-          "shielded_sighash": digest, "context_digest": digest,
-          "required_signatures": [["pool": "ironwood", "action_index": 0]],
-        ] as [String: Any],
-      ]
+    let family = try! VotingReviewAdapterContract.load().first { $0.name == "multi" }!
+    var value = family.cases.first { $0["id"] as? String == "valid" }!["review"] as! [String: Any]
+    // Two fractional units distinguish per-member flooring from aggregate flooring.
+    value["review_binding"] = String(repeating: "12", count: 32)
+    var content = value["content"] as! [String: Any]
+    content["raw_amount_zat"] = 38_000_000
+    content["delegated_amount_zat"] = 2 * IOSSigningRoundLimits.votingUnitZat
+    content["ballot_count"] = 2
+    value["content"] = content
+    for index in 0..<2 {
+      mutateVotingMember(&value, index: index) {
+        $0["raw_amount_zat"] = 19_000_000
+        $0["delegated_amount_zat"] = IOSSigningRoundLimits.votingUnitZat
+        $0["ballot_count"] = 1
+      }
     }
-    return [
-      "schema_version": 1, "profile": "signing_request",
-      "purpose": "voting_delegation", "operation_id": digest, "request_digest": digest,
-      "network": IOSVaultNetwork.selected.label, "account_commitment": digest, "member_count": 2,
-      "review_binding": digest,
-      "projected_response_geometry": [
-        "canonical_bytes": 500, "fragment_count": 2,
-        "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
-      ],
-      "content": [
-        "round_id": digest, "round_name": "Public synthetic round",
-        "snapshot_height": 3_500_000,
-        "hotkey_address": "utest1publicsynthetic", "hotkey_receiver": receiver,
-        "raw_amount_zat": 38_000_000, "delegated_amount_zat": 25_000_000,
-        "ballot_count": 2, "members": [member(0), member(1)],
-      ] as [String: Any],
-    ]
+    return value
   }
 
   private func parseVotingRound(_ value: [String: Any]) -> IOSSigningRoundReview? {
@@ -1333,28 +1280,37 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testSyntheticPqResponseFamilyByteAndFrameBoundaries() throws {
-    // Explicitly synthetic common-DTO controls on the selected network. The
-    // immutable Testnet producer captures remain untouched; this is not PQ
-    // cryptographic acceptance or a Mainnet policy claim.
-    let digest = String(repeating: "12", count: 32)
-    let value: [String: Any] = [
-      "schema_version": 1, "profile": "signing_request", "purpose": "pq_transparent",
-      "operation_id": digest, "request_digest": digest, "review_binding": digest,
-      "network": IOSVaultNetwork.selected.label, "account_commitment": digest, "member_count": 1,
-      "projected_response_geometry": [
-        "canonical_bytes": 1, "fragment_count": 1,
-        "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
-      ],
-      "content": [
-        "network": IOSVaultNetwork.selected.label, "account_commitment": digest,
-        "expiry_height": 1, "input_kind": "transparent", "input_zat": 10_001,
-        "action": "move_in", "headline_zat": 1, "recipient_count": 1,
-        "fee_zat": 10_000, "fee_above_standard": false, "change_index_unusual": false,
-        "total_leaving_zat": 10_001, "kept_zat": 0, "outputs": [Any](),
-      ],
-    ]
-    try assertResponseFamilyBounds(value, binding: [UInt8](repeating: 0x12, count: 32),
+    let family = try XCTUnwrap(PqReviewAdapterContract.load().first { $0.name == "move_in" })
+    let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
+    var value = try XCTUnwrap(valid["review"] as? [String: Any])
+    // Exercise geometry on the selected network. The unmodified Testnet
+    // capture is tested separately by testActualPqAdapterMutations.
+    var content = try XCTUnwrap(value["content"] as? [String: Any])
+    content["network"] = IOSVaultNetwork.selected.label
+    value["network"] = IOSVaultNetwork.selected.label
+    value["content"] = content
+    try assertResponseFamilyBounds(value, binding: family.binding,
       bytes: IOSSigningRoundLimits.pqResponseBytes, frames: IOSSigningRoundLimits.pqResponseFrames)
+  }
+
+  func testResponseMetadataMatchesRust() throws {
+    let corpus = try IndependentAdapterCaptures.load("response-metadata")
+    let cases = try XCTUnwrap(corpus["cases"] as? [[String: Any]])
+    var accepted = Set<String>()
+    for row in cases {
+      let raw = try XCTUnwrap(row["metadata"] as? [String: Any])
+      let parsed = parseRoundFrames(raw)
+      let expected = try XCTUnwrap(row["accepted"] as? Bool)
+      let id = try XCTUnwrap(row["id"] as? String)
+      XCTAssertEqual(parsed != nil, expected, id)
+      if let parsed {
+        accepted.insert(try XCTUnwrap(row["family"] as? String))
+        XCTAssertEqual(parsed.count, raw["frameCount"] as? Int)
+        XCTAssertEqual(parsed.identity.coarserFrameCounts, raw["coarserFrameCounts"] as? [Int])
+        XCTAssertEqual(parsed.identity.repairFrameCount, raw["repairFrameCount"] as? Int)
+      }
+    }
+    XCTAssertEqual(accepted, ["ordinary", "pq"])
   }
 
   func testSigningRoundIndexedCFrameChecksASCIIShapeAndDisposesOnce() {
@@ -1557,7 +1513,7 @@ final class SharedSpendTests: XCTestCase {
         return member
       }
       content["raw_amount_zat"] = 19_000_000 * memberCount
-      content["delegated_amount_zat"] = 12_500_000 * memberCount
+      content["delegated_amount_zat"] = IOSSigningRoundLimits.votingUnitZat * memberCount
       content["ballot_count"] = memberCount
       value["member_count"] = memberCount
       value["content"] = content
@@ -3797,9 +3753,10 @@ final class SharedSpendTests: XCTestCase {
         ))
         XCTAssertEqual(
           (events.last?["result"] as? [String: Any])?["nativeStatus"] as? UInt32,
-          status
+          status == 32 ? nil : status
         )
-        XCTAssertNil((events.last?["result"] as? [String: Any])?["code"])
+        XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String,
+                       status == 32 ? "native" : nil)
         XCTAssertFalse(events.contains { $0["phase"] as? String == "response" })
         XCTAssertFalse(coordinator.hasOwner)
 
