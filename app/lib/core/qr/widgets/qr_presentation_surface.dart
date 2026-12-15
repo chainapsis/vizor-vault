@@ -16,6 +16,7 @@ class QrPresentationSurface extends StatefulWidget {
     required this.onUnavailable,
     this.onAvailable,
     this.preparing,
+    this.hiddenBuilder,
     this.boostBrightness = true,
   });
 
@@ -26,6 +27,9 @@ class QrPresentationSurface extends StatefulWidget {
   final void Function(NativeFailure failure) onUnavailable;
   final VoidCallback? onAvailable;
   final Widget? preparing;
+
+  /// Non-QR navigation only. Never mount the player without a confirmed lease.
+  final WidgetBuilder? hiddenBuilder;
 
   @override
   State<QrPresentationSurface> createState() => _QrPresentationSurfaceState();
@@ -267,7 +271,8 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
             ),
           );
     }
-    return const SizedBox.shrink(key: ValueKey('qr-presentation-hidden'));
+    return widget.hiddenBuilder?.call(context) ??
+        const SizedBox.shrink(key: ValueKey('qr-presentation-hidden'));
   }
 }
 

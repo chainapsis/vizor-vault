@@ -13,6 +13,7 @@ import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -4866,7 +4867,7 @@ void main() {
     expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
   });
 
-  testWidgets('signed response stays in one window segment on resize', (
+  testWidgets('signed response adapts to flat, hinged and half-open windows', (
     tester,
   ) async {
     configureCaptureViewport(tester, (
@@ -4889,43 +4890,50 @@ void main() {
     await value.controller.approve();
     await value.flush();
     await _pumpFrames(tester, count: 8);
-    const hinge = Rect.fromLTWH(420, 0, 24, 800);
+    const duo = ui.DisplayFeature(
+      bounds: Rect.fromLTWH(420, 0, 24, 800),
+      type: ui.DisplayFeatureType.hinge,
+      state: ui.DisplayFeatureState.postureFlat,
+    );
+    const book = ui.DisplayFeature(
+      bounds: Rect.fromLTWH(384, 0, 0, 884),
+      type: ui.DisplayFeatureType.fold,
+      state: ui.DisplayFeatureState.postureHalfOpened,
+    );
     final plate = find.byKey(const ValueKey('qr-plate-square'));
     final done = vaultControl(VaultSemanticIds.responseDone);
     final player = tester.state(find.byType(LazyQrFramePlayer));
-    for (final width in [390.0, 864.0, 320.0]) {
-      if (width == 864) {
-        tester.view.physicalSize = const Size(864, 800);
-        tester.view.displayFeatures = [
-          ui.DisplayFeature(
-            bounds: hinge,
-            type: ui.DisplayFeatureType.hinge,
-            state: ui.DisplayFeatureState.postureHalfOpened,
-          ),
-        ];
-      } else if (width == 320) {
-        tester.view.resetDisplayFeatures();
-        tester.view.physicalSize = const Size(320, 740);
-      }
+    for (final (size, feature) in const [
+      (Size(390, 844), null),
+      (Size(768, 884), null),
+      (Size(1024, 1366), null),
+      (Size(864, 800), duo),
+      (Size(768, 884), book),
+      (Size(320, 740), null),
+    ]) {
+      tester.view.physicalSize = size;
+      tester.view.displayFeatures = [?feature];
       await _pumpFrames(tester);
       expect(tester.state(find.byType(LazyQrFramePlayer)), same(player));
-      expect(
-        tester.getSize(plate),
-        Size.square(width == 320 ? VaultQrPlate.responseSide : 327),
-      );
+      expect(value.presentation.beginIds, hasLength(1));
+      expect(value.presentation.endIds, isEmpty);
       expect(done.hitTestable(), findsOneWidget);
+      final square = tester.getRect(plate);
+      expect(square.width, square.height);
       final matrix = find.byWidgetPredicate(
         (w) => w is CustomPaint && w.painter is QrMatrixPainter,
       );
-      expect(tester.getRect(matrix), tester.getRect(plate).deflate(16));
+      expect(tester.getRect(matrix), square.deflate(16));
       final painter =
           tester.widget<CustomPaint>(matrix).painter! as QrMatrixPainter;
       expect(painter.quietZoneOutside, 16);
+
+      final heading = find.text(ScreenCopy.signed);
+      final help = find.text(ScreenCopy.scanNotWorking);
       for (final target in [
         find.text(ScreenCopy.scanResponse),
-        find.text(ScreenCopy.signed),
-        plate,
-        find.text(ScreenCopy.scanNotWorking),
+        heading,
+        help,
         find.text(ScreenCopy.responseInstruction),
         done,
       ]) {
@@ -4933,11 +4941,68 @@ void main() {
         expect(rect.left, greaterThanOrEqualTo(0));
         expect(
           rect.right,
-          lessThanOrEqualTo(width == 864 ? hinge.left : width),
+          lessThanOrEqualTo(feature?.bounds.left ?? size.width),
         );
       }
+      if (feature != null) {
+        final pane = Rect.fromLTRB(
+          feature.bounds.right,
+          47,
+          size.width,
+          size.height - 34,
+        );
+        expect(
+          square,
+          Rect.fromCenter(
+            center: pane.center,
+            width: pane.shortestSide,
+            height: pane.shortestSide,
+          ),
+        );
+        expect(help.hitTestable(), findsOneWidget);
+      } else {
+        final scroll = tester.getRect(
+          find.byKey(const ValueKey('shared-request-scroll')),
+        );
+        expect(square.center.dx, size.width / 2);
+        expect(
+          square.top,
+          greaterThanOrEqualTo(tester.getRect(heading).bottom),
+        );
+        expect(square.bottom, lessThanOrEqualTo(scroll.bottom));
+        if (size.width >= 600) {
+          expect(square.width, greaterThan(327));
+          expect(
+            square.width,
+            math.min(size.width - 48, scroll.bottom - 8 - square.top),
+          );
+        } else {
+          expect(
+            square.width,
+            size.width == 320 ? VaultQrPlate.responseSide : 327,
+          );
+        }
+      }
     }
+    tester.view.physicalSize = const Size(864, 800);
+    tester.view.displayFeatures = [duo];
+    await _pumpFrames(tester);
+    await tester.tap(find.text(ScreenCopy.scanNotWorking));
+    await _pumpFrames(tester);
+    final pause = vaultControl(VaultSemanticIds.qrPause);
+    expect(tester.getRect(pause).right, lessThanOrEqualTo(duo.bounds.left));
+    await tester.tap(pause);
+    await tester.pump();
+    expect(find.bySemanticsLabel(ScreenCopy.playQr), findsOneWidget);
+    expect(tester.getRect(plate).left, duo.bounds.right);
+    expect(value.presentation.beginIds, hasLength(1));
     expect(value.finishCalls, 1);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await _pumpFrames(tester);
+    expect(plate, findsNothing);
+    expect(find.byType(LazyQrFramePlayer), findsNothing);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _pumpFrames(tester);
     await _closeController(tester, value.controller);
   });
 
@@ -4982,6 +5047,10 @@ void main() {
     expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
     expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
     expect(find.textContaining('Part '), findsNothing);
+    // On a short tablet the full square precedes the scrollable help row.
+    await tester.ensureVisible(find.text(ScreenCopy.scanNotWorking));
+    await tester.pump();
+    expect(find.text(ScreenCopy.scanNotWorking).hitTestable(), findsOneWidget);
     await tester.tap(find.text(ScreenCopy.scanNotWorking));
     await _pumpFrames(tester);
     expect(find.textContaining('Part '), findsOneWidget);

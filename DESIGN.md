@@ -567,7 +567,7 @@ radius and a 3-point stroke.
   ordinary rows. Remove duplicate summaries and hashes. Error-screen support
   details and all native review/approval facts remain unchanged.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
-  across density changes. Account and response QR use a 327pt square plate when space
+  across density changes. Account and compact response QR use a 327pt square plate when space
   permits, shrinking toward the canonical compact plate on constrained layouts.
   Its reserved row initially shows **Scan not working?** only. That action
   selects the first coarser level once and replaces the row with Previous,
@@ -1396,10 +1396,14 @@ design and keep their recovery presentation.
   the row, retain **Screen stays awake. Scan this with Vizor Wallet to finish
   this request.**, followed by the Sapling warning when applicable. Signed
   labels use the existing positive ink in both themes. Size the plate from
-  the body height left after the rendered heading, capped at 327pt. Preserve
-  the 272pt compact minimum (or the available width when narrower). Reserve
-  the help/playback row below the plate and place the instruction and warning
-  after it; this footer does not shrink the plate. When the complete content
+  the body height left after the rendered heading. Keep the 327pt cap below
+  600pt of clear width. On wider flat windows use the largest square that fits
+  between the heading and dock within the page gutters. On a separating vertical
+  hinge or half-open book fold with two usable panes, center the largest square
+  in the right pane. Keep the heading, help, instructions and Done in the left
+  pane. Preserve the 272pt compact minimum (or the available width when narrower).
+  In a single pane, reserve the help/playback row below the plate and place the
+  instruction and warning after it. This footer does not shrink the plate. When the complete content
   exceeds the available body height, scroll it above the fixed action Dock.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
