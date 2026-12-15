@@ -476,7 +476,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     listenable: _draft,
     builder: (context, _) {
       if (_invalidWords) {
-        return ResultScaffold(
+        final result = ResultScaffold(
           hero: const ResultBadge(tone: ResultTone.warn),
           title: "These words don't work",
           detail: 'A word may be wrong or out of order. Enter all 24 again.',
@@ -492,6 +492,15 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
               onPressed: _current && !_concealed ? _restart : null,
             ),
           ],
+        );
+        return VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          // Keep the bar, restart action and a line of guidance visible.
+          minimum: Size(
+            272,
+            52 + 74 + MediaQuery.textScalerOf(context).scale(22),
+          ),
+          child: result,
         );
       }
       final count = _submitted ? 24 : _draft.count;
