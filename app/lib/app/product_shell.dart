@@ -14,6 +14,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/design/widgets/vault_text_link.dart';
+import '../core/design/widgets/vault_window_layout.dart';
 
 import '../features/setup/screens/how_it_works_screen.dart';
 import '../features/setup/screens/setup_lock_screen.dart';
@@ -1621,10 +1622,15 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       },
     );
-    return Semantics(
-      identifier: VaultSemanticIds.screenHome,
-      container: true,
-      child: home,
+    return VaultTaskFrame(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      // Fit Scan below the shortest lock slot. Home scrolls the shortcuts.
+      minimum: const Size(243, 160 + 36 + VaultSizing.primaryAction),
+      child: Semantics(
+        identifier: VaultSemanticIds.screenHome,
+        container: true,
+        child: home,
+      ),
     );
   }
 }
