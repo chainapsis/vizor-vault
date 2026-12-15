@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
@@ -81,6 +83,88 @@ void main() {
     );
     expect(vaultControl(VaultSemanticIds.settingsBiometrics), findsNothing);
     expect(vaultControl(VaultSemanticIds.actionBack), findsNothing);
+  }
+
+  for (final viaSigning in [false, true]) {
+    testWidgets(
+      'folded unlock method blocks input and returns to ${viaSigning ? 'signing' : 'settings'}',
+      (tester) async {
+        final rig = RetirementRig();
+        final pending = Completer<void>();
+        var requests = 0;
+        rig.vault.onConfigureBiometrics = () {
+          requests++;
+          return pending.future;
+        };
+        await _mount(tester, rig, TargetPlatform.android);
+        Future<void> open(Finder row) async {
+          await tester.ensureVisible(row);
+          await tester.pumpAndSettle();
+          await tester.tap(row);
+          await tester.pumpAndSettle();
+        }
+
+        final origin = vaultControl(
+          viaSigning
+              ? VaultSemanticIds.settingsSigningUnlockMethod
+              : VaultSemanticIds.settingsUnlockMethod,
+        );
+        if (viaSigning) {
+          await open(vaultControl(VaultSemanticIds.settingsSigning));
+        }
+        await open(origin);
+
+        const hinge = Rect.fromLTWH(420, 0, 24, 240);
+        tester.view
+          ..physicalSize = const Size(864, 240)
+          ..displayFeatures = const [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        await tester.pumpAndSettle();
+        final title = find.text('Unlock method');
+        final back = vaultControl(VaultSemanticIds.actionBack);
+        final change = vaultControl(VaultSemanticIds.settingsChangePasscode);
+        final toggle = vaultControl(VaultSemanticIds.settingsBiometrics);
+        for (final target in [title, back, change, toggle]) {
+          expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+        }
+        expect(
+          find.ancestor(of: title, matching: find.byType(VaultTaskFrame)),
+          findsOneWidget,
+        );
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        expect(
+          Scrollable.of(tester.element(toggle)).position.pixels,
+          greaterThan(0),
+        );
+        expect(toggle.hitTestable(), findsOneWidget);
+        await tester.tap(toggle);
+        await tester.pump();
+        for (final target in [back, change, toggle]) {
+          expect(_properties(tester, target).enabled, isFalse);
+        }
+        await tester.tapAt(tester.getCenter(toggle));
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(requests, 1);
+        expect(toggle, findsOneWidget);
+
+        pending.complete();
+        await tester.pumpAndSettle();
+        expect(_properties(tester, toggle).enabled, isTrue);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(toggle, findsNothing);
+        expect(origin, findsOneWidget);
+        expect(rig.vault.signingSettingsChanges, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
