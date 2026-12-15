@@ -97,16 +97,24 @@ void main() {
     });
   }
 
-  for (final mismatch in ['frame_below', 'frame_above', 'piece_geometry']) {
+  for (final (scenario, actualFrames) in [
+    ('frame_below', 1),
+    ('frame_above', 3),
+    ('piece_geometry', 2),
+  ]) {
     test(
-      'response publication requires captured projection and 600-byte geometry: $mismatch',
+      // Keep the contract test ID stable. Rust owns the 600-byte geometry
+      // and Dart compares the returned count with the bound review.
+      'response publication requires captured projection and 600-byte geometry: $scenario',
       () async {
         late final RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
           canonicalRound: true,
           roundReviewBuilder: (id) {
             final review = service.defaultRoundReview(id);
-            if (mismatch == 'piece_geometry') {
+            // Rust rejects 1201 bytes in two frames before review. Inject
+            // this geometry after export to catch duplicate Dart arithmetic.
+            if (scenario == 'piece_geometry') {
               review['projected_response_geometry'] = {
                 'canonical_bytes': 1201,
                 'fragment_count': 2,
@@ -118,8 +126,8 @@ void main() {
           },
         )..installChannel();
         service.transformReply = (method, value) =>
-            method == 'finishSharedSpend' && mismatch != 'piece_geometry'
-            ? {...value as Map, 'frameCount': mismatch == 'frame_below' ? 1 : 3}
+            method == 'finishSharedSpend'
+            ? {...value as Map, 'frameCount': actualFrames}
             : value;
         final controller = SharedRequestController(
           service,
@@ -136,10 +144,23 @@ void main() {
         service.emitScanReady(id);
         await _flush();
         expect(controller.phase, RequestPhase.reviewing);
+        final ready = controller.review! as SharedRoundReviewReady;
+        expect(ready.review.projectedResponseFragments, 2);
+        expect(ready.review.reviewBinding, ready.binding.reviewBinding);
+        if (scenario == 'piece_geometry') {
+          expect(ready.review.projectedResponseBytes, 1201);
+        }
         await controller.approve();
-        expect(controller.phase, isNot(RequestPhase.responded));
-        expect(controller.response, isNull);
-        expect(controller.responseSource, isNull);
+        if (scenario == 'piece_geometry') {
+          expect(controller.phase, RequestPhase.responded);
+          expect(controller.review, same(ready));
+          expect(controller.response!.frameCount, 2);
+          expect(controller.responseSource!.frameCount, 2);
+        } else {
+          expect(controller.phase, RequestPhase.idle);
+          expect(controller.response, isNull);
+          expect(controller.responseSource, isNull);
+        }
         expect(service.approvals, [id]);
         expect(service.frameRequests, isEmpty);
       },

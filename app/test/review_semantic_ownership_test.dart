@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
+import 'package:vizor_vault/core/review/spend_review.dart';
 
 import 'support/independent_adapter_fixtures.dart';
 
@@ -221,7 +222,6 @@ void main() {
     ('pool external type', ['content', 'pools', 0, 'external_output_zat'], '0'),
     ('pool net invalid decimal', ['content', 'pools', 0, 'net_zat'], 'invalid'),
     ('pool unknown field', ['content', 'pools', 0, 'unexpected'], true),
-    ('pool Sapling without input', ['content', 'pools', 0, 'pool'], 'sapling'),
     for (final (name, value) in <(String, Object?)>[
       ('parent_ordinal', '0'),
       ('pool', 'unknown'),
@@ -261,7 +261,6 @@ void main() {
       ['content', 'raw_amount_zat'],
       2100000000000001,
     ),
-    ('voting delegated contradiction', ['content', 'delegated_amount_zat'], 1),
     ('voting ballots zero', ['content', 'ballot_count'], 0),
     ('voting ballots above cap', ['content', 'ballot_count'], 168000001),
     ('voting content unknown field', ['content', 'unexpected'], true),
@@ -305,28 +304,12 @@ void main() {
       [...member, 'hotkey_receiver'],
       '11' * 43,
     ),
-    ('voting member raw quantization', [...member, 'raw_amount_zat'], 1),
-    (
-      'voting member delegated quantization',
-      [...member, 'delegated_amount_zat'],
-      1,
-    ),
     ('voting member ballots zero', [...member, 'ballot_count'], 0),
     ('voting member ballots above cap', [...member, 'ballot_count'], 168000001),
     (
       'voting member no signature',
       [...member, 'required_signatures'],
       <Object>[],
-    ),
-    (
-      'voting member signature pool',
-      [...member, 'required_signatures', 0, 'pool'],
-      'orchard',
-    ),
-    (
-      'voting member signature action',
-      [...member, 'required_signatures', 0, 'action_index'],
-      1,
     ),
     (
       'voting member signature keys',
@@ -340,53 +323,139 @@ void main() {
     ),
   ];
 
+  Map<String, dynamic> derive(
+    String parent,
+    Map<String, dynamic> review,
+    Mutation mutation,
+  ) {
+    final (name, path, value) = mutation;
+    final binding = review['review_binding'] as String;
+    // Prove the unmodified parent still parses before changing one field.
+    NativeSigningRoundReview.fromNative(review, expectedBinding: binding);
+    final copy = jsonDecode(jsonEncode(review)) as Map<String, dynamic>;
+    dynamic target = copy;
+    for (final key in path.take(path.length - 1)) {
+      target = target[key];
+    }
+    target[path.last] = value;
+    expect(
+      copy,
+      isNot(equals(review)),
+      reason: 'Mutation must change its parent',
+    );
+    record('$parent/derived:$name', copy, binding);
+    return copy;
+  }
+
   void rejects(
     String parent,
     Map<String, dynamic> review,
     List<Mutation> mutations,
   ) {
+    final binding = review['review_binding'] as String;
     test('$parent unmodified capture parses', () {
       expect(review['schema_version'], 1);
-      NativeSigningRoundReview.fromNative(
+      final parsed = NativeSigningRoundReview.fromNative(
         review,
-        expectedBinding: review['review_binding'] as String,
+        expectedBinding: binding,
+      );
+      expect(parsed.reviewBinding, binding);
+      final foreign =
+          (binding.startsWith('0') ? '1' : '0') + binding.substring(1);
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          review,
+          expectedBinding: foreign,
+        ),
+        throwsFormatException,
       );
     });
-    for (final (name, path, value) in mutations) {
-      test('$parent derived mutation: $name', () {
-        // Every mutant has its own accepted current control, so rejection
-        // cannot pass solely because the parent envelope is obsolete.
-        NativeSigningRoundReview.fromNative(
-          review,
-          expectedBinding: review['review_binding'] as String,
-        );
-        final copy = jsonDecode(jsonEncode(review)) as Map<String, dynamic>;
-        dynamic target = copy;
-        for (final key in path.take(path.length - 1)) {
-          target = target[key];
-        }
-        target[path.last] = value;
-        expect(
-          copy,
-          isNot(equals(review)),
-          reason: 'Mutation must change its parent',
-        );
-        record(
-          '$parent/derived:$name',
-          copy,
-          review['review_binding'] as String,
-        );
+    for (final mutation in mutations) {
+      test('$parent derived mutation: ${mutation.$1}', () {
+        final copy = derive(parent, review, mutation);
         expect(
           () => NativeSigningRoundReview.fromNative(
             copy,
-            expectedBinding: review['review_binding'] as String,
+            expectedBinding: binding,
           ),
           throwsFormatException,
-          reason:
-              'The downstream owner must reject this native display mutation',
+          reason: 'Dart must reject this malformed display projection',
         );
       });
     }
+  }
+
+  // Rust rejects these edits before export (producer rows 13, 21–23).
+  // Inject them after export to verify exactly what Dart projects.
+  void projects(
+    String parent,
+    Map<String, dynamic> review,
+    Mutation mutation,
+    void Function(NativeSigningRoundReview) verify,
+  ) {
+    test('$parent derived mutation: ${mutation.$1}', () {
+      final copy = derive(parent, review, mutation);
+      final binding = review['review_binding'] as String;
+      final parsed = NativeSigningRoundReview.fromNative(
+        copy,
+        expectedBinding: binding,
+      );
+      expect(parsed.reviewBinding, binding);
+      verify(parsed);
+    });
+  }
+
+  projects('ordinary-send/valid', ordinary, (
+    'pool Sapling without input',
+    ['content', 'pools', 0, 'pool'],
+    'sapling',
+  ), (round) => expect(round.pools.first.pool, SpendPool.sapling));
+  const voteParent = 'voting/multi/valid';
+  projects(voteParent, voting, (
+    'voting delegated contradiction',
+    ['content', 'delegated_amount_zat'],
+    1,
+  ), (round) => expect(round.voting!.delegatedAmountZat, 1));
+  projects(voteParent, voting, (
+    'voting member raw quantization',
+    [...member, 'raw_amount_zat'],
+    1,
+  ), (round) => expect(round.voting!.members.first.rawAmountZat, 1));
+  projects(voteParent, voting, (
+    'voting member delegated quantization',
+    [...member, 'delegated_amount_zat'],
+    1,
+  ), (round) => expect(round.voting!.members.first.delegatedAmountZat, 1));
+  for (final (name, key, value, malformed) in [
+    ('pool', 'pool', 'orchard', 'unknown'),
+    ('action', 'action_index', 1, -1),
+  ]) {
+    final path = [...member, 'required_signatures', 0, key];
+    projects(
+      voteParent,
+      voting,
+      ('voting member signature $name', path, value),
+      (round) {
+        // Dart retains the displayed member and checks the wire types.
+        // Rust verifies the exact signature pool and action.
+        final original = voting['content']['members'][0]['review'] as Map;
+        final first = round.voting!.members.first;
+        expect(first.reviewHashHex, original['review_hash']);
+        expect(first.delegatedAmountZat, original['delegated_amount_zat']);
+        final invalid = derive(voteParent, voting, (
+          'invalid signature $name',
+          path,
+          malformed,
+        ));
+        expect(
+          () => NativeSigningRoundReview.fromNative(
+            invalid,
+            expectedBinding: round.reviewBinding,
+          ),
+          throwsFormatException,
+        );
+      },
+    );
   }
 
   rejects('ordinary-send/valid', ordinary, [...common, ...payment]);
@@ -395,7 +464,7 @@ void main() {
     ('member order', ['content', 'members', 0, 'ordinal'], 2),
     ('mixed payment network', [...second, 'network'], 'testnet'),
   ]);
-  rejects('voting/multi/valid', voting, [...common, ...vote]);
+  rejects(voteParent, voting, [...common, ...vote]);
   rejects('pq/send/valid', pq, [
     ...common,
     ('content unknown field', ['content', 'unexpected'], true),

@@ -793,6 +793,10 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
             }
         }
         21 => {
+            // Match the one-zat member edits in the Dart projection tests.
+            for field in ["raw_amount_zat", "delegated_amount_zat"] {
+                cases.push(leaf(&format!("{r}/{field}"), json!(1)));
+            }
             for wrong in [json!(0), json!(12_499_999), json!(u64::MAX)] {
                 cases.push(set(&format!("{r}/raw_amount_zat"), wrong));
             }
@@ -812,6 +816,7 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
             cases.push(set(&format!("{path}/0"), extra));
         }
         23 => {
+            cases.push(leaf("/content/delegated_amount_zat", json!(1)));
             for parent in [c, r, "/content/members/1/review"] {
                 for key in ["raw_amount_zat", "delegated_amount_zat", "ballot_count"] {
                     alter(&mut cases, value, format!("{parent}/{key}"));
