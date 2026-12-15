@@ -48,71 +48,11 @@ void main() {
         addTearDown(service.dispose);
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        mockCredentialMethods(messenger, _sharedChannel, (call) async {
-          final display = accountDisplayNativeReply(call);
-          if (display != null) return display;
-          calls.add(call);
-          final arguments = Map<String, dynamic>.from(call.arguments as Map);
-          final id = arguments['id'] as String;
-          return switch (call.method) {
-            'startSigningScan' => {
-              'version': 1,
-              'id': id,
-              'handle': sharedSpendFixtureHandle,
-              'phase': 'scanning',
-              'replacementCandidate': false,
-              'signingRound': true,
-            },
-            'acknowledgeSigningScanHidden' => service.adoptedReviewReply(id),
-            'finishSharedSpend' => {
-              'version': 1,
-              'id': id,
-              'phase': 'response',
-              'displayId': sharedSpendFixtureDisplayId,
-              'frameCount': 1,
-              'coarserFrameCounts': <int>[],
-              'repairFrameCount': 0,
-            },
-            'sharedSpendResponseFrame' => {
-              'version': 1,
-              'id': id,
-              'displayId': sharedSpendFixtureDisplayId,
-              'index': arguments['index'],
-              'count': 1,
-              'size': 21,
-              'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
-            },
-            'beginQrPresentation' => {
-              'version': 1,
-              'id': id,
-              'status': 'active',
-            },
-            'endQrPresentation' => {'version': 1, 'id': id, 'status': 'ended'},
-            'cancelSigningScan' => {
-              'version': 1,
-              'id': id,
-              'status': 'revoked',
-            },
-            'concealSharedSpendResponse' => {
-              'version': 1,
-              'id': id,
-              'status': 'hidden',
-            },
-            'acknowledgeSharedSpendHidden' => {
-              'version': 1,
-              'id': id,
-              'status': 'closed',
-            },
-            'terminateSigningOperation' => {
-              'version': 1,
-              'id': id,
-              'status': 'closed',
-            },
-            _ => throw StateError(
-              'Unexpected shared route call ${call.method}',
-            ),
-          };
-        });
+        mockCredentialMethods(
+          messenger,
+          _sharedChannel,
+          (call) => _sharedReply(call, calls, service),
+        );
         addTearDown(
           () => mockCredentialMethods(messenger, _sharedChannel, null),
         );
@@ -192,7 +132,7 @@ void main() {
               'phase=${app.requests.phase} message=${app.requests.message} calls=${calls.map((call) => call.method).toList()}',
         );
         await _pumpSharedRoute(tester);
-        expect(find.byType(LazyQrFramePlayer), findsOneWidget);
+        await _expectResponseFrames(tester, service);
         expect(find.text('Done').hitTestable(), findsOneWidget);
         expect(find.text('Scan next request'), findsNothing);
         expect(find.text('Sign next round'), findsNothing);
@@ -223,7 +163,7 @@ void main() {
         );
         expect(service.cancellations, isEmpty);
         expect(
-          service.channelCalls.map((call) => call.method),
+          calls.map((call) => call.method),
           isNot(contains('acknowledgeSharedSpendHidden')),
         );
         expect(service.terminated, [firstId]);
@@ -344,7 +284,7 @@ void main() {
       expect(service.terminated, [scanningId]);
       expect(service.cancellations, isEmpty);
       expect(
-        service.channelCalls.map((call) => call.method),
+        calls.map((call) => call.method),
         isNot(contains('acknowledgeSharedSpendHidden')),
       );
 
@@ -376,11 +316,7 @@ void main() {
       semantics.dispose();
       await _pumpSharedRoute(tester);
       await _pumpSharedRoute(tester);
-      expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-      final visibleQr = find.byWidgetPredicate(
-        (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
-      );
-      expect(visibleQr, findsOneWidget);
+      await _expectResponseFrames(tester, service);
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await _pumpSharedRoute(tester);
@@ -390,12 +326,12 @@ void main() {
       await _pumpUntilRequestRouteCloses(tester);
       await _pumpSharedRoute(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
-      expect(visibleQr, findsNothing);
+      expect(_visibleQr, findsNothing);
       expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
       expect(service.cancellations, isEmpty);
       expect(
-        service.channelCalls.map((call) => call.method),
+        calls.map((call) => call.method),
         isNot(contains('acknowledgeSharedSpendHidden')),
       );
       expect(
@@ -445,6 +381,27 @@ void main() {
   );
 }
 
+Finder get _visibleQr => find.byWidgetPredicate(
+  (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
+);
+
+Future<void> _expectResponseFrames(
+  WidgetTester tester,
+  RecordingSharedSpendService service,
+) async {
+  final player = tester.widget<LazyQrFramePlayer>(
+    find.byType(LazyQrFramePlayer),
+  );
+  expect(player.source.frameCount, 2);
+  await tester.pump(player.frameInterval);
+  await tester.pump();
+  expect(
+    service.frameRequests.map((frame) => frame.index),
+    containsAllInOrder([0, 1]),
+  );
+  expect(_visibleQr, findsOneWidget);
+}
+
 Future<Object?> _sharedReply(
   MethodCall call,
   List<MethodCall> calls,
@@ -470,7 +427,7 @@ Future<Object?> _sharedReply(
       'id': id,
       'phase': 'response',
       'displayId': sharedSpendFixtureDisplayId,
-      'frameCount': 1,
+      'frameCount': service.reviewedFrameCount(id),
       'coarserFrameCounts': <int>[],
       'repairFrameCount': 0,
     },
@@ -479,13 +436,18 @@ Future<Object?> _sharedReply(
       'id': id,
       'displayId': sharedSpendFixtureDisplayId,
       'index': arguments['index'],
-      'count': 1,
+      'count': service.reviewedFrameCount(id),
       'size': 21,
       'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
     },
     'beginQrPresentation' => {'version': 1, 'id': id, 'status': 'active'},
     'endQrPresentation' => {'version': 1, 'id': id, 'status': 'ended'},
     'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
+    'concealSharedSpendResponse' => {
+      'version': 1,
+      'id': id,
+      'status': 'hidden',
+    },
     'acknowledgeSharedSpendHidden' => {
       'version': 1,
       'id': id,

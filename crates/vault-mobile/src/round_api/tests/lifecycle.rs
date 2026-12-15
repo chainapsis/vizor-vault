@@ -6,7 +6,7 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
         for invalidate in [false, true] {
             let _guard = crate::lock_process_owner_for_test();
             let setup = setup(case);
-            let reviewed = tolerant_intake(&fragments(&setup.request), false);
+            let reviewed = tolerant_intake(&setup, false);
             let snapshot = crate::vault_custody_round_review(reviewed.review.clone());
             let _bytes = Buffer(snapshot.review_json);
             assert_eq!(snapshot.status, VaultNativeStatus::Ok);
