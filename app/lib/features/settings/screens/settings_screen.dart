@@ -1197,7 +1197,7 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
           widget.controller.isActive &&
           !widget.controller.busy &&
           !preference.busy;
-      return _SettingsLayout(
+      final page = _SettingsLayout(
         current: false,
         child: StepScaffold(
           title: 'Auto-lock',
@@ -1252,6 +1252,12 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
             ],
           ],
         ),
+      );
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Keep the title bar and a scrollable delay option in a clear pane.
+        minimum: Size(272, 52 + MediaQuery.textScalerOf(context).scale(60)),
+        child: page,
       );
     },
   );

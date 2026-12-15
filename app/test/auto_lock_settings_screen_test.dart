@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -89,6 +90,7 @@ void main() {
               },
             );
           }
+          final offset = Scrollable.of(tester.element(row)).position.pixels;
           await tester.tap(row);
           await tester.pump(const Duration(milliseconds: 500));
           final immediate = vaultControl(
@@ -118,15 +120,81 @@ void main() {
             );
           }
           final result = Completer<AutoLockDelay>();
-          preference.onSet = (_) => result.future;
+          final writes = <AutoLockDelay>[];
+          preference.onSet = (delay) {
+            writes.add(delay);
+            return result.future;
+          };
           await tester.tap(immediate);
           await tester.pump();
           expect(app.autoLock.delay, AutoLockDelay.thirtySeconds);
           expect(app.autoLock.changing, isTrue);
+
+          // Fold while the native write is outstanding.
+          const hinge = Rect.fromLTWH(420, 0, 24, 800);
+          tester.view
+            ..physicalSize = const Size(864, 800)
+            ..displayFeatures = const [
+              ui.DisplayFeature(
+                bounds: hinge,
+                type: ui.DisplayFeatureType.hinge,
+                state: ui.DisplayFeatureState.postureHalfOpened,
+              ),
+            ];
+          addTearDown(tester.view.resetDisplayFeatures);
+          await tester.pumpAndSettle();
+          final minute = vaultControl('vault.settings.auto_lock.oneMinute');
+          final note = find.textContaining('Locking this phone');
+          for (final target in [
+            find.text('Auto-lock'),
+            immediate,
+            vaultControl('vault.settings.auto_lock.thirtySeconds'),
+            minute,
+            note,
+          ]) {
+            expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+          }
+          await tester.ensureVisible(minute);
+          await tester.pumpAndSettle();
+          expect(
+            tester
+                .getSemantics(minute)
+                .getSemanticsData()
+                .hasAction(ui.SemanticsAction.tap),
+            isFalse,
+          );
+          await tester.tapAt(tester.getCenter(minute));
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(minute, findsOneWidget);
+          expect(writes, [AutoLockDelay.immediately]);
+          expect(app.autoLock.delay, AutoLockDelay.thirtySeconds);
+
           result.complete(AutoLockDelay.immediately);
           await tester.pump();
           expect(app.autoLock.delay, AutoLockDelay.immediately);
           expect(app.autoLock.changing, isFalse);
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(of: immediate, matching: find.text('Selected')),
+            findsOneWidget,
+          );
+          await tester.ensureVisible(note);
+          await tester.pumpAndSettle();
+          expect(tester.getRect(note).bottom, lessThanOrEqualTo(800));
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(app.section, AppSection.settings);
+          // Wider rows can shorten the list and clamp the saved offset.
+          final list = Scrollable.of(tester.element(row)).position;
+          expect(list.pixels, offset.clamp(0, list.maxScrollExtent));
+          await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+          await tester.pumpAndSettle();
+          expect(row.hitTestable(), findsOneWidget);
+          expect(
+            find.descendant(of: row, matching: find.text('Immediately')),
+            findsOneWidget,
+          );
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         },
