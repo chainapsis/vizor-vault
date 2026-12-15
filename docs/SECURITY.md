@@ -1170,8 +1170,8 @@ and voting members use ordinals local to the request. The
 [standalone display-only payment reviews](../app/lib/core/review/spend_review.dart#L4-L5)
 use schema 2.
 
-The [native review reservation](../crates/vault-mobile/src/round_abi.rs#L40-L55)
-limits the review to 5,120 facts and 2,787,347 accounted bytes independently
+The [signing limits](../crates/vault-protocol/src/lib.rs)
+limit the review to 5,120 facts and 2,787,347 accounted bytes independently
 of member and signature counts. The [serialized review limits](QR_TRANSPORT.md#bounds)
 apply separately to individual payment reviews and the complete envelope.
 The [response schedule](../crates/vault-protocol/src/lib.rs#L184-L216)

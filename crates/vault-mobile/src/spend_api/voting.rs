@@ -5,8 +5,7 @@ use vault_core::{
     signing_round_verification::{SigningMemberReview, SigningRoundVotingReview},
 };
 
-const MAX_VOTING_ADDRESS_BYTES: usize = 128;
-const MAX_VOTING_BALLOTS: u64 = MAX_MONEY / BALLOT_DIVISOR;
+use vault_protocol::signing_limits::{MAX_ROUND_ADDRESS_BYTES, MAX_VOTING_BALLOTS};
 
 #[derive(Serialize)]
 struct VotingMemberJson<'a> {
@@ -204,7 +203,7 @@ fn strict_voting_review(
     let envelope = decode_round_envelope::<StrictVotingContent>(bytes, facts, "voting_delegation")?;
     let content = envelope.content;
     if content.hotkey_address.is_empty()
-        || content.hotkey_address.len() > MAX_VOTING_ADDRESS_BYTES
+        || content.hotkey_address.len() > MAX_ROUND_ADDRESS_BYTES
         || !valid_voting_amounts(
             content.raw_amount_zat,
             content.delegated_amount_zat,
@@ -232,7 +231,7 @@ fn strict_voting_review(
         let r = &actual.review;
         let e = expected.review.source;
         if r.hotkey_address.is_empty()
-            || r.hotkey_address.len() > MAX_VOTING_ADDRESS_BYTES
+            || r.hotkey_address.len() > MAX_ROUND_ADDRESS_BYTES
             || !valid_voting_amounts(r.raw_amount_zat, r.delegated_amount_zat, r.ballot_count)
             || r.raw_amount_zat / BALLOT_DIVISOR != r.ballot_count
             || actual.ordinal != index as u32

@@ -151,13 +151,13 @@ class SigningRoundReviewProjectionTest {
     }
 
     @Test fun derivedProjectionBoundsCurrentRequestMembers() {
-        assertTrue(valid(projection(40)))
-        assertFalse(valid(projection(41)))
+        assertTrue(valid(projection(ResponseLimits.maximumMembers)))
+        assertFalse(valid(projection(ResponseLimits.maximumMembers + 1)))
         assertFalse(valid(projection(0)))
     }
 
     @Test fun paymentAndVotingUseTheirOwnResponseLimits() {
-        for (review in listOf(projection(40), currentIndependentPaymentReviewProjection())) {
+        for (review in listOf(projection(ResponseLimits.maximumMembers), currentIndependentPaymentReviewProjection())) {
             fun accepts(bytes: Any, frames: Any): Boolean {
                 val geometry = mapOf("canonical_bytes" to bytes, "fragment_count" to frames,
                     "max_qr_side" to null, "qr_payload_bytes" to null)
@@ -165,11 +165,13 @@ class SigningRoundReviewProjectionTest {
                     review["review_binding"] as String) { review["network"] as String }
             }
             // Structural ceilings are independent. Rust computes the exact fragment count.
-            for (count in listOf(1, 12, 13, 22, 32)) assertTrue(accepts(12_800, count))
-            for (bad in listOf<Any>(0, -1, 33, 40, 41, 32.0, true, Long.MAX_VALUE)) {
-                assertFalse(accepts(12_800, bad))
+            val bytes = ResponseLimits.ordinaryResponseBytes
+            val frames = ResponseLimits.ordinaryResponseFrames
+            for (count in listOf(1, 12, 13, 22, frames)) assertTrue(accepts(bytes, count))
+            for (bad in listOf<Any>(0, -1, frames + 1, frames.toDouble(), true, Long.MAX_VALUE)) {
+                assertFalse(accepts(bytes, bad))
             }
-            for (bad in listOf<Any>(0, -1, 12_801, 24_000, 70 * 1024, 12_800.0, true, Long.MAX_VALUE)) {
+            for (bad in listOf<Any>(0, -1, bytes + 1, bytes.toDouble(), true, Long.MAX_VALUE)) {
                 assertFalse(accepts(bad, 22))
             }
         }

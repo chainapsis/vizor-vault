@@ -69,7 +69,8 @@ pub use vault_protocol::{
 pub const MAX_PCZT_BYTES: usize = 64 * 1024;
 pub const ACCOUNT_INDEX: u32 = 0;
 /// Maximum encoded printable-ASCII address retained in a transaction review.
-pub const MAX_REVIEW_ADDRESS_BYTES: usize = 512;
+pub const MAX_REVIEW_ADDRESS_BYTES: usize =
+    vault_protocol::signing_limits::MAX_REVIEW_ADDRESS_BYTES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReviewAddressInputError {

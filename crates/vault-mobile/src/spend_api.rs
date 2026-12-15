@@ -18,7 +18,7 @@ use vault_core::{
 };
 
 const SIGNING_REVIEW_SCHEMA_VERSION: u8 = 1;
-const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
+const MAX_REVIEW_JSON_BYTES: usize = vault_protocol::signing_limits::MEMBER_JSON_BYTES;
 #[cfg(test)]
 #[derive(Clone, Copy)]
 pub(super) enum RoundProjectionTestFault {

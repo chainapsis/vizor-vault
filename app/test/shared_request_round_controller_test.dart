@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
@@ -339,7 +340,8 @@ void main() {
             );
             review['projected_response_geometry'] = {
               ...review['projected_response_geometry'] as Map<String, dynamic>,
-              'canonical_bytes': primaryCount * 600,
+              'canonical_bytes':
+                  primaryCount * ResponseLimits.responseFragmentBytes,
               'fragment_count': primaryCount,
             };
             return review;
@@ -464,7 +466,7 @@ void main() {
         final review = service.defaultRoundReview(id);
         review['projected_response_geometry'] = {
           ...review['projected_response_geometry'] as Map<String, dynamic>,
-          'canonical_bytes': 600,
+          'canonical_bytes': ResponseLimits.responseFragmentBytes,
           'fragment_count': 1,
         };
         return review;

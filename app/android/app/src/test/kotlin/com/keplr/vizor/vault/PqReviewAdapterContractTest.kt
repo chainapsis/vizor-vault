@@ -93,9 +93,11 @@ class PqReviewAdapterContractTest {
             return validSigningRoundReview(review + ("content" to fields) +
                 ("projected_response_geometry" to geometry), source.getString("review_binding")) { "testnet" }
         }
-        assertTrue(accepts(24_000, 40))
-        assertFalse(accepts(24_001, 40))
-        assertFalse(accepts(24_000, 41))
+        val bytes = ResponseLimits.pqResponseBytes
+        val frames = ResponseLimits.pqResponseFrames
+        assertTrue(accepts(bytes, frames))
+        assertFalse(accepts(bytes + 1, frames))
+        assertFalse(accepts(bytes, frames + 1))
         assertFalse(accepts(0, 1))
         assertFalse(accepts(1, 0))
     }

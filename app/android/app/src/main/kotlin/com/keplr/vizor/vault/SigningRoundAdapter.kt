@@ -1297,7 +1297,7 @@ internal fun validSigningRoundReview(
     expectedBinding: String,
     selectedNetwork: () -> String = { VaultNetwork.selected().label },
 ): Boolean {
-    val money = 2_100_000_000_000_000L
+    val money = ResponseLimits.maximumMoney
     fun uint(value: Any?, max: Long = money): Long? = when (value) {
         is Int -> value.toLong().takeIf { it in 0..max }
         is Long -> value.takeIf { it in 0..max }
@@ -1321,8 +1321,8 @@ internal fun validSigningRoundReview(
     val geometry = obj(root["projected_response_geometry"]) ?: return false
     // Unclassified metadata has wider structural limits. The captured review already knows its purpose.
     val (maxBytes, maxFrames) = when (root["purpose"]) {
-        "payment", "voting_delegation" -> 12_800L to 32L
-        "pq_transparent" -> 24_000L to 40L
+        "payment", "voting_delegation" -> ResponseLimits.ordinaryResponseBytes.toLong() to ResponseLimits.ordinaryResponseFrames.toLong()
+        "pq_transparent" -> ResponseLimits.pqResponseBytes.toLong() to ResponseLimits.pqResponseFrames.toLong()
         else -> return false
     }
     if (geometry.keys != setOf("canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes") ||
@@ -1350,27 +1350,27 @@ internal fun validSigningRoundReview(
         "payment" -> {
             if (members.any { member ->
                 val review = obj(member["review"]) ?: return false
-                val inputs = objects(review["inputs"], 128) ?: return false
+                val inputs = objects(review["inputs"], ResponseLimits.maximumTotalActions) ?: return false
                 inputs.any { !validateShieldedInputAddressSource(it) }
             }) return false
             if (content.keys != setOf("fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members")) return false
-            val intermediates = objects(content["verified_intermediates"], 64) ?: return false
+            val intermediates = objects(content["verified_intermediates"], ResponseLimits.maximumIntermediates) ?: return false
             return intermediates.all { it.keys == setOf("parent_ordinal", "pool", "action_index", "value_zat") &&
                 uint(it["parent_ordinal"], 0xffff_ffffL) != null && uint(it["action_index"], 0xffff_ffffL) != null && uint(it["value_zat"]) != null && it["pool"] in setOf("transparent", "sapling", "orchard", "ironwood") }
         }
         "voting_delegation" -> {
             if (content.keys != setOf("round_id", "round_name", "snapshot_height", "hotkey_address", "hotkey_receiver", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "members") || !digest(content["round_id"]) || !digest(content["hotkey_receiver"], 43)) return false
             val title = content["round_name"] as? String ?: return false
-            if (title.toByteArray(Charsets.UTF_8).size !in 1..384 || title.any { c ->
+            if (title.toByteArray(Charsets.UTF_8).size !in 1..ResponseLimits.maximumRoundNameBytes || title.any { c ->
                 c in charArrayOf('\u0000', '\n', '\u000b', '\u000c', '\r', '\u0085', '\u061c', '\u200e', '\u200f', '\u2028', '\u2029') || c in '\u202a'..'\u202e' || c in '\u2066'..'\u2069'
             }) return false
             val snapshot = uint(content["snapshot_height"], 0xffff_ffffL) ?: return false
             val address = content["hotkey_address"] as? String ?: return false
-            if (address.isEmpty() || address.toByteArray(Charsets.UTF_8).size > 128) return false
+            if (address.isEmpty() || address.toByteArray(Charsets.UTF_8).size > ResponseLimits.maximumRoundAddressBytes) return false
             val raw = uint(content["raw_amount_zat"]) ?: return false
             val delegated = uint(content["delegated_amount_zat"]) ?: return false
-            val ballots = uint(content["ballot_count"], 168_000_000) ?: return false
-            if (ballots == 0L || delegated != ballots * 12_500_000) return false
+            val ballots = uint(content["ballot_count"], ResponseLimits.maximumBallots.toLong()) ?: return false
+            if (ballots == 0L || delegated != ballots * ResponseLimits.votingUnitZat) return false
             val memberFields = setOf("schema_version", "request_id", "request_digest", "review_hash", "network", "account_commitment", "consensus_branch_id", "round_id", "round_name", "snapshot_height", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "hotkey_address", "hotkey_receiver", "effect_hash", "shielded_sighash", "context_digest", "required_signatures")
             var account: Any? = null
             var branch: Long? = null
@@ -1385,13 +1385,11 @@ internal fun validSigningRoundReview(
                 account = member["account_commitment"]; branch = nextBranch
                 val memberRaw = uint(member["raw_amount_zat"]) ?: return false
                 val memberDelegated = uint(member["delegated_amount_zat"]) ?: return false
-                val memberBallots = uint(member["ballot_count"], 168_000_000) ?: return false
-                if (memberBallots == 0L || memberRaw / 12_500_000 != memberBallots || memberDelegated != memberBallots * 12_500_000) return false
+                val memberBallots = uint(member["ballot_count"], ResponseLimits.maximumBallots.toLong()) ?: return false
+                if (memberBallots == 0L || memberRaw / ResponseLimits.votingUnitZat != memberBallots || memberDelegated != memberBallots * ResponseLimits.votingUnitZat) return false
                 val signatures = objects(member["required_signatures"], 1) ?: return false
                 if (signatures.size != 1 || signatures[0].keys != setOf("pool", "action_index") || signatures[0]["pool"] != "ironwood" || uint(signatures[0]["action_index"]) != 0L) return false
-                // At most 64 bounded amounts fit Long; require the monetary
-                // ceiling before every retained aggregate addition.
-                if (rawSum > money - memberRaw || delegatedSum > money - memberDelegated || ballotSum > 168_000_000 - memberBallots) return false
+                if (rawSum > money - memberRaw || delegatedSum > money - memberDelegated || ballotSum > ResponseLimits.maximumBallots.toLong() - memberBallots) return false
                 rawSum += memberRaw; delegatedSum += memberDelegated; ballotSum += memberBallots
             }
             return rawSum == raw && delegatedSum == delegated && ballotSum == ballots

@@ -9,9 +9,7 @@ use std::{
 use std::cell::Cell;
 
 use vault_core::signing_round_verification::SigningRoundLimits;
-use vault_protocol::{
-    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS, MAX_UR_FRAGMENT_BYTES,
-};
+use vault_protocol::MAX_UR_FRAGMENT_BYTES;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -36,24 +34,8 @@ mod prepared_tests;
 #[cfg(any(target_os = "android", test))]
 pub(super) mod prepared_packets;
 
-const CLOSED_ROUND_MEMBERS: usize = MAX_SIGNING_ROUND_MEMBERS;
-const CLOSED_ROUND_SIGNATURES: usize = MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES;
-// Independent resource ceilings. The store reserves the review allowance
-// up front, so a structural member or signature increase must not scale it.
-// Original accounting: 71_680 + 40 * (65_536 + 164) + 5 * 96 + 3 * 49 + 17 * 5_120.
-const CLOSED_ROUND_FACTS: usize = 5_120;
-const CLOSED_ROUND_REVIEW_BYTES: usize = 2_787_347;
-const CLOSED_ROUND_RESPONSE_ITEMS: usize = CLOSED_ROUND_MEMBERS;
-
 pub(super) fn closed_round_limits() -> Result<SigningRoundLimits, VaultNativeStatus> {
-    SigningRoundLimits::new(
-        CLOSED_ROUND_MEMBERS,
-        CLOSED_ROUND_FACTS,
-        CLOSED_ROUND_SIGNATURES,
-        CLOSED_ROUND_REVIEW_BYTES,
-        CLOSED_ROUND_RESPONSE_ITEMS,
-    )
-    .map_err(|_| VaultNativeStatus::Internal)
+    SigningRoundLimits::for_signing_request().map_err(|_| VaultNativeStatus::Internal)
 }
 
 #[cfg(test)]
@@ -1014,15 +996,15 @@ mod tests {
     use super::*;
     use crate::SessionState;
     use std::mem::{align_of, offset_of, size_of};
+    use vault_protocol::signing_limits;
 
     #[test]
     fn closed_round_factory_uses_compiled_policy_and_finite_current_caps() {
-        assert_eq!(CLOSED_ROUND_MEMBERS, 40);
-        assert_eq!(CLOSED_ROUND_FACTS, 5_120);
-        assert_eq!(CLOSED_ROUND_SIGNATURES, 96);
+        assert_eq!(signing_limits::MEMBERS, 40);
+        assert_eq!(signing_limits::FACTS, 5_120);
+        assert_eq!(signing_limits::SIGNATURES, 96);
         assert_eq!(closed_round_limits().unwrap().max_review_bytes(), 2_787_347);
-        assert_eq!(CLOSED_ROUND_RESPONSE_ITEMS, 40);
-        assert!(closed_round_limits().is_ok());
+        assert_eq!(signing_limits::MAX_PLAN_ORIGINALS, 64);
 
         let _guard = crate::global_c_abi_test_guard();
         let unavailable = vault_custody_round_scan_begin();

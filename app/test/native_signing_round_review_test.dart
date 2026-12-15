@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
@@ -87,13 +88,9 @@ void main() {
       );
     }
 
-    final fixture = jsonDecode(
-      File('../fixtures/mobile/response-limits.json').readAsStringSync(),
-    );
-    final limit = fixture['platform']['maximumMembers'] as int;
-    expect(limit, 40);
-    expect(parse(40).members, hasLength(40));
-    expect(() => parse(41), throwsFormatException);
+    const limit = ResponseLimits.maximumMembers;
+    expect(parse(limit).members, hasLength(limit));
+    expect(() => parse(limit + 1), throwsFormatException);
   });
 
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -267,35 +264,45 @@ void main() {
     }
   });
 
-  test(
-    'synthetic ordinary geometry admits 32 primary fragments but not 33',
-    () {
-      final source = independentReviewCapture('ordinary-send-review.json');
-      for (final count in [1, 12, 13, 32, 33, 40, 41]) {
-        NativeSigningRoundReview parse() => NativeSigningRoundReview.fromNative(
-          {
-            ...source,
-            'projected_response_geometry': {
-              ...source['projected_response_geometry'] as Map<String, dynamic>,
-              'fragment_count': count,
-            },
-          },
-          expectedBinding: source['review_binding'] as String,
-        );
-        if (count <= 32) {
-          expect(parse().projectedResponseFragments, count);
-        } else {
-          expect(parse, throwsFormatException);
-        }
+  test('synthetic ordinary geometry enforces the primary fragment limit', () {
+    final source = independentReviewCapture('ordinary-send-review.json');
+    const limit = ResponseLimits.ordinaryResponseFrames;
+    for (final count in [1, 12, 13, limit, limit + 1]) {
+      NativeSigningRoundReview parse() => NativeSigningRoundReview.fromNative({
+        ...source,
+        'projected_response_geometry': {
+          ...source['projected_response_geometry'] as Map<String, dynamic>,
+          'fragment_count': count,
+        },
+      }, expectedBinding: source['review_binding'] as String);
+      if (count <= limit) {
+        expect(parse().projectedResponseFragments, count);
+      } else {
+        expect(parse, throwsFormatException);
       }
-    },
-  );
+    }
+  });
 
   test('current purpose selects byte and primary-frame admission bounds', () {
     for (final (name, family, bytes, frames) in [
-      ('ordinary-send-review.json', null, 12_800, 32),
-      ('voting-review.json', 'single', 12_800, 32),
-      ('pq-review.json', 'send', 24_000, 40),
+      (
+        'ordinary-send-review.json',
+        null,
+        ResponseLimits.ordinaryResponseBytes,
+        ResponseLimits.ordinaryResponseFrames,
+      ),
+      (
+        'voting-review.json',
+        'single',
+        ResponseLimits.ordinaryResponseBytes,
+        ResponseLimits.ordinaryResponseFrames,
+      ),
+      (
+        'pq-review.json',
+        'send',
+        ResponseLimits.pqResponseBytes,
+        ResponseLimits.pqResponseFrames,
+      ),
     ]) {
       final source = independentReviewCapture(name, family: family);
       NativeSigningRoundReview parse(int byteCount, int frameCount) =>
@@ -310,7 +317,14 @@ void main() {
           }, expectedBinding: source['review_binding'] as String);
       // Synthetic adapter cap controls, not a re-export or encoder proof.
       expect(parse(bytes, frames).projectedResponseBytes, bytes);
-      expect(parse(bytes, (bytes + 599) ~/ 600).projectedResponseBytes, bytes);
+      expect(
+        parse(
+          bytes,
+          (bytes + ResponseLimits.responseFragmentBytes - 1) ~/
+              ResponseLimits.responseFragmentBytes,
+        ).projectedResponseBytes,
+        bytes,
+      );
       for (final (byteCount, frameCount) in [
         (bytes + 1, frames),
         (bytes, frames + 1),
@@ -496,15 +510,21 @@ void main() {
 
       final atResponseLimit = NativeSigningRoundReview.fromNative({
         ...source,
-        'projected_response_geometry': {...geometry, 'canonical_bytes': 12_800},
+        'projected_response_geometry': {
+          ...geometry,
+          'canonical_bytes': ResponseLimits.ordinaryResponseBytes,
+        },
       }, expectedBinding: sharedSpendFixtureHandle);
-      expect(atResponseLimit.projectedResponseBytes, 12_800);
+      expect(
+        atResponseLimit.projectedResponseBytes,
+        ResponseLimits.ordinaryResponseBytes,
+      );
       expect(
         () => NativeSigningRoundReview.fromNative({
           ...source,
           'projected_response_geometry': {
             ...geometry,
-            'canonical_bytes': 12_800 + 1,
+            'canonical_bytes': ResponseLimits.ordinaryResponseBytes + 1,
           },
         }, expectedBinding: sharedSpendFixtureHandle),
         throwsFormatException,
@@ -536,7 +556,7 @@ void main() {
     },
   );
 
-  test('voting review accepts 40 members and refuses 41', () {
+  test('voting review enforces the round member limit', () {
     final service = RecordingSharedSpendService();
     NativeSigningRoundReview parse(int count) =>
         NativeSigningRoundReview.fromNative(
@@ -544,8 +564,9 @@ void main() {
           expectedBinding: sharedSpendFixtureHandle,
         );
 
-    expect(parse(40).voting?.members, hasLength(40));
-    expect(() => parse(41), throwsFormatException);
+    const limit = ResponseLimits.maximumMembers;
+    expect(parse(limit).voting?.members, hasLength(limit));
+    expect(() => parse(limit + 1), throwsFormatException);
   });
 
   test('decodes voting totals and rejects member or context drift', () {
@@ -684,8 +705,8 @@ void main() {
       (content['members'] as List).single as Map,
     );
     final member = Map<String, dynamic>.from(envelope['review'] as Map);
-    const maximumBallots = 168000000;
-    const maximumDelegated = 2100000000000000;
+    const maximumBallots = ResponseLimits.maximumBallots;
+    const maximumDelegated = ResponseLimits.maximumMoney;
     const overflowingBallots = 1475739525897;
     const wrappedDelegated = 2948384;
 

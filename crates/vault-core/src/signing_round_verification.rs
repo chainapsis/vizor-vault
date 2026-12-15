@@ -54,6 +54,18 @@ pub struct SigningRoundLimits {
 }
 
 impl SigningRoundLimits {
+    /// Explicit policy shared by the Vault adapter and online SDK callers.
+    pub fn for_signing_request() -> Result<Self, SigningRoundLimitError> {
+        use vault_protocol::signing_limits as limits;
+        Self::new(
+            limits::MEMBERS,
+            limits::FACTS,
+            limits::SIGNATURES,
+            limits::ACCOUNTED_REVIEW_BYTES,
+            limits::MEMBERS,
+        )
+    }
+
     pub fn max_review_bytes(&self) -> usize {
         self.max_review_bytes
     }
@@ -661,7 +673,7 @@ pub(crate) fn compute_candidate_review(
                     add_money(delegated_amount_zat, member.review().delegated_amount_zat)?;
                 ballot_count = ballot_count
                     .checked_add(member.review().ballot_count)
-                    .filter(|v| *v <= crate::governance::MAX_MONEY / 12_500_000)
+                    .filter(|v| *v <= vault_protocol::signing_limits::MAX_VOTING_BALLOTS)
                     .ok_or(SigningRoundPrepareError::Arithmetic)?;
             }
             let first = refs[0].1.review();

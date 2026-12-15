@@ -42,7 +42,7 @@ mod current_account;
 mod domain_capture;
 
 const NETWORK: NetworkId = NetworkId::Testnet;
-const REVIEW_BYTES: usize = 2_787_347;
+use vault_protocol::signing_limits::{self, ACCOUNTED_REVIEW_BYTES as REVIEW_BYTES};
 
 fn account() -> SigningAccountContext {
     let bytes = current_account::encoded(include_bytes!(
@@ -67,7 +67,14 @@ fn config() -> BuildConfig {
 }
 
 fn limits(bytes: usize) -> SigningRoundLimits {
-    SigningRoundLimits::new(40, 5120, 96, bytes, 40).unwrap()
+    SigningRoundLimits::new(
+        signing_limits::MEMBERS,
+        signing_limits::FACTS,
+        signing_limits::SIGNATURES,
+        bytes,
+        signing_limits::MEMBERS,
+    )
+    .unwrap()
 }
 
 fn round(

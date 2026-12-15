@@ -180,7 +180,7 @@ enum IOSSigningRoundValidation {
   }
 
   static func validShieldedInputs(_ value: Any?) -> Bool {
-    guard let inputs = value as? [[String: Any]], inputs.count <= 128 else { return false }
+    guard let inputs = value as? [[String: Any]], inputs.count <= IOSSigningRoundLimits.maximumTotalActions else { return false }
     let fields: Set<String> = [
       "pool", "action_index", "value_zat", "nullifier",
       "randomized_key", "authorization", "address_source",
@@ -189,7 +189,7 @@ enum IOSSigningRoundValidation {
       guard Set(input.keys) == fields,
             let pool = input["pool"] as? String, ["sapling", "orchard", "ironwood"].contains(pool),
             let index = integer(input["action_index"]), (0...Int(UInt32.max)).contains(index),
-            let amount = integer(input["value_zat"]), (0...2_100_000_000_000_000).contains(amount),
+            let amount = integer(input["value_zat"]), (0...IOSSigningRoundLimits.maximumMoney).contains(amount),
             let nullifier = input["nullifier"] as? String, IOSSharedSpendBytes.isDigest(nullifier),
             let randomizedKey = input["randomized_key"] as? String, IOSSharedSpendBytes.isDigest(randomizedKey),
             let authorization = input["authorization"] as? String,
@@ -315,8 +315,8 @@ final class IOSSigningRoundReview {
   // cover unclassified metadata and must not replace these admission bounds.
   private static func responseLimits(for purpose: String) -> (bytes: Int, frames: Int)? {
     switch purpose {
-    case "payment", "voting_delegation": return (12_800, 32)
-    case "pq_transparent": return (24_000, 40)
+    case "payment", "voting_delegation": return (IOSSigningRoundLimits.ordinaryResponseBytes, IOSSigningRoundLimits.ordinaryResponseFrames)
+    case "pq_transparent": return (IOSSigningRoundLimits.pqResponseBytes, IOSSigningRoundLimits.pqResponseFrames)
     default: return nil
     }
   }
@@ -407,8 +407,8 @@ final class IOSSigningRoundReview {
     guard let purpose = review["purpose"] as? String,
           purpose == "payment" || purpose == "pq_transparent",
           let content = review["content"] as? [String: Any],
-          let total = Self.uint(content["total_leaving_zat"], maximum: 2_100_000_000_000_000),
-          let fee = Self.uint(content["fee_zat"], maximum: 2_100_000_000_000_000),
+          let total = Self.uint(content["total_leaving_zat"]),
+          let fee = Self.uint(content["fee_zat"]),
           total >= fee else { return nil }
     let fraction = String(format: "%08d", total % 100_000_000)
       .replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
@@ -448,7 +448,7 @@ final class IOSSigningRoundReview {
     return Int(value.stringValue)
   }
 
-  private static func uint(_ value: Any?, maximum: Int = 2_100_000_000_000_000) -> Int? {
+  private static func uint(_ value: Any?, maximum: Int = IOSSigningRoundLimits.maximumMoney) -> Int? {
     guard let value = integer(value), value >= 0, value <= maximum else { return nil }; return value
   }
 
@@ -489,7 +489,7 @@ final class IOSSigningRoundReview {
                     IOSSigningRoundValidation.validOpaqueZeroOutputs(member["opaque_zero_outputs"]) else { return false }
               return IOSSigningRoundValidation.validShieldedInputs(member["inputs"])
             }),
-            let intermediates = content["verified_intermediates"] as? [[String: Any]], intermediates.count <= 64, intermediates.allSatisfy(validIntermediate)
+            let intermediates = content["verified_intermediates"] as? [[String: Any]], intermediates.count <= IOSSigningRoundLimits.maximumIntermediates, intermediates.allSatisfy(validIntermediate)
       else { return false }; return true
     case "voting_delegation": return validVotingContent(content, members: members)
     default: return false
@@ -499,14 +499,14 @@ final class IOSSigningRoundReview {
   private static func validVotingContent(_ content: [String: Any], members: [[String: Any]]) -> Bool {
     let fields: Set<String> = ["round_id", "round_name", "snapshot_height", "hotkey_address", "hotkey_receiver", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "members"]
     guard Set(content.keys) == fields, digest(content["round_id"]),
-          let title = content["round_name"] as? String, (1...384).contains(title.utf8.count),
+          let title = content["round_name"] as? String, (1...IOSSigningRoundLimits.maximumRoundNameBytes).contains(title.utf8.count),
           !title.unicodeScalars.contains(where: { scalar in
             let c = scalar.value; return [0, 10, 11, 12, 13, 0x85, 0x61c, 0x200e, 0x200f, 0x2028, 0x2029].contains(c) || (0x202a...0x202e).contains(c) || (0x2066...0x2069).contains(c)
           }), uint(content["snapshot_height"], maximum: 0xffff_ffff) != nil,
-          let address = content["hotkey_address"] as? String, !address.isEmpty, address.utf8.count <= 128,
+          let address = content["hotkey_address"] as? String, !address.isEmpty, address.utf8.count <= IOSSigningRoundLimits.maximumRoundAddressBytes,
           let receiver = content["hotkey_receiver"] as? String, receiver.count == 86, receiver.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-          let raw = uint(content["raw_amount_zat"]), let delegated = uint(content["delegated_amount_zat"]), let ballots = uint(content["ballot_count"], maximum: 168_000_000), ballots > 0,
-          delegated == ballots * 12_500_000 else { return false }
+          let raw = uint(content["raw_amount_zat"]), let delegated = uint(content["delegated_amount_zat"]), let ballots = uint(content["ballot_count"], maximum: IOSSigningRoundLimits.maximumBallots), ballots > 0,
+          delegated == ballots * IOSSigningRoundLimits.votingUnitZat else { return false }
     let memberFields: Set<String> = ["schema_version", "request_id", "request_digest", "review_hash", "network", "account_commitment", "consensus_branch_id", "round_id", "round_name", "snapshot_height", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "hotkey_address", "hotkey_receiver", "effect_hash", "shielded_sighash", "context_digest", "required_signatures"]
     var rawSum = 0; var delegatedSum = 0; var ballotSum = 0
     var account: String?; var branch: Int?
@@ -517,8 +517,8 @@ final class IOSSigningRoundReview {
             let memberBranch = uint(member["consensus_branch_id"], maximum: 0xffff_ffff),
             member["round_id"] as? String == content["round_id"] as? String, member["round_name"] as? String == title,
             integer(member["snapshot_height"]) == integer(content["snapshot_height"]), member["hotkey_address"] as? String == address, member["hotkey_receiver"] as? String == receiver,
-            let memberRaw = uint(member["raw_amount_zat"]), let memberDelegated = uint(member["delegated_amount_zat"]), let memberBallots = uint(member["ballot_count"], maximum: 168_000_000), memberBallots > 0,
-            memberRaw / 12_500_000 == memberBallots, memberDelegated == memberBallots * 12_500_000,
+            let memberRaw = uint(member["raw_amount_zat"]), let memberDelegated = uint(member["delegated_amount_zat"]), let memberBallots = uint(member["ballot_count"], maximum: IOSSigningRoundLimits.maximumBallots), memberBallots > 0,
+            memberRaw / IOSSigningRoundLimits.votingUnitZat == memberBallots, memberDelegated == memberBallots * IOSSigningRoundLimits.votingUnitZat,
             let signatures = member["required_signatures"] as? [[String: Any]], signatures.count == 1,
             Set(signatures[0].keys) == ["pool", "action_index"], signatures[0]["pool"] as? String == "ironwood", integer(signatures[0]["action_index"]) == 0
       else { return false }
