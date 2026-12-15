@@ -1,24 +1,115 @@
+import 'dart:async';
+import 'dart:ui' as ui;
 import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/badge_note.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/native/word_display_contract.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_backup_screens.dart';
 import 'package:vizor_vault/features/setup/widgets/setup_commit_action.dart';
 
+import 'retirement_controller_test.dart' show RetirementRig;
+import 'setup_backup_flow_test.dart' show BackupClient, completeBackupQuiz;
 import 'support/design_capture.dart';
 import 'support/material_symbols_test_font.dart';
+import 'support/vault_semantic_finders.dart';
+import 'support/word_display_actor.dart';
 
 void main() {
   setUpAll(() async {
     await loadCaptureFonts();
     await loadMaterialSymbolsTestFont();
+  });
+
+  testWidgets('split backup retry stays in one pane until words are ready', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(864, 800)
+      ..displayFeatures = const [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(420, 0, 24, 800),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+    addTearDown(tester.view.reset);
+    final client = BackupClient();
+    final rig = RetirementRig(recoveryClient: client)..empty();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    await rig.app.begin();
+    rig.app.continueSetupIntroduction();
+    await rig.app.inspectProtection();
+    final launched = rig.app.launchRecovery(RecoveryMode.create);
+    await tester.pumpAndSettle();
+    final actor = WordDisplayActor()
+      ..heldConsume = Completer<WordDisplayReply>();
+    addTearDown(actor.dispose);
+    final flow = rig.app.setupFlow;
+    client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
+    await flow.continueFlow();
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
+    await flow.continueBackup(SetupBackupAction.revealWords);
+    await completeBackupQuiz(flow, client, SetupFlowPhase.backupExhausted);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app, wordClient: actor),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final retry = vaultControl(VaultSemanticIds.setupBackupShowWordsAgain);
+    final page = find.byType(SetupBackupExhaustedScreen);
+    final bounds = tester.getRect(retry);
+    expect(retry.hitTestable(), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.actionBack), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(flow.publicFrame!.phase, SetupFlowPhase.backupExhausted);
+    expect(await flow.startQuiz(flow.publicFrame!, () async {}), isFalse);
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 7);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(actor.reads, hasLength(1));
+    expect(tester.widget<SetupBackupExhaustedScreen>(page).onShowWords, isNull);
+    expect(tester.getRect(retry), bounds);
+    await tester.tapAt(bounds.center);
+    await tester.pump();
+    expect(client.actions, [
+      SetupBackupAction.revealWords,
+      SetupBackupAction.beginQuiz,
+      SetupBackupAction.showWordsAgain,
+    ]);
+    expect(flow.publicFrame!.phase, SetupFlowPhase.wordsReady);
+    for (final target in [
+      find.byType(StepProgress),
+      find.text('Check your paper'),
+      find.textContaining('Three choices'),
+      retry,
+    ]) {
+      expect(tester.getRect(target).right, lessThanOrEqualTo(420));
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Discard this setup?'), findsOneWidget);
+    expect(client.cancellations, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await flow.cancel();
+    await tester.pumpAndSettle();
+    await launched;
+    await tester.pump(const Duration(seconds: 5));
   });
 
   Future<void> paint(WidgetTester tester) async {
