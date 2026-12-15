@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/note.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart' as controls;
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -336,6 +337,71 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('split invalid checksum keeps restart and Back in one pane', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(864, 800)
+      ..displayFeatures = const [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(420, 0, 24, 800),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+    addTearDown(tester.view.reset);
+    final (flow, native) = await restoreFlow();
+    final input = InputActor();
+    final credentials = CredentialOperationActor();
+    final privacy = PrivacyCoverController(credentials, clearInput: () {});
+    addTearDown(() async {
+      flow.dispose();
+      privacy.dispose();
+      await credentials.dispose();
+    });
+    await mount(tester, flow, input, privacy: privacy);
+    const first = PrivacyCover(1, 1, PrivacyState.empty);
+    credentials.covers.add(first);
+    await privacy.acknowledgeFrame(first);
+    await tester.pump();
+    await enterPublicFixture(tester);
+    await tester.tap(
+      find.byKey(const ValueKey('vault.recovery.input.continue')),
+    );
+    input.submitReply.complete(RecoveryInputSubmit.invalidWords);
+    await tester.pumpAndSettle();
+    final restart = find.byType(controls.VaultButton);
+    final back = vaultControl(VaultSemanticIds.actionBack);
+    for (final target in [
+      find.text("These words don't work"),
+      find.text('A word may be wrong or out of order. Enter all 24 again.'),
+      restart,
+      back,
+    ]) {
+      final rect = tester.getRect(target);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(420));
+    }
+    expect(find.byType(VaultSecretTextField), findsNothing);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    final startOver = tester.widget<controls.VaultButton>(restart).onPressed!;
+    const cover = PrivacyCover(2, 1, PrivacyState.empty);
+    credentials.covers.add(cover);
+    await tester.pump();
+    expect(tester.widget<controls.VaultButton>(restart).onPressed, isNull);
+    startOver();
+    await tester.pump();
+    expect(input.begins, hasLength(1));
+    await privacy.acknowledgeFrame(cover);
+    await tester.pumpAndSettle();
+    expect(tester.widget<controls.VaultButton>(restart).onPressed, isNotNull);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(native.cancellations, 1);
+    expect(input.begins, hasLength(1));
+  });
 
   testWidgets(
     'invalid checksum offers a fresh input operation with no retained words',
