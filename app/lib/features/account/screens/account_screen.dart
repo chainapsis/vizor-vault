@@ -67,7 +67,7 @@ class _AccountScreenState extends State<AccountScreen> {
     }
     if (display == null) {
       if (controller.accountBiometricPolicyChanged) {
-        return StepScaffold(
+        final notice = StepScaffold(
           title: ShellCopy.notice,
           onBack: controller.closeAccountReveal,
           content: [
@@ -85,6 +85,15 @@ class _AccountScreenState extends State<AccountScreen> {
                   : controller.closeAccountReveal,
             ),
           ],
+        );
+        return VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          // Leave room for the bar, Close dock and scrollable notice.
+          minimum: Size(
+            272,
+            52 + 74 + MediaQuery.textScalerOf(context).scale(54),
+          ),
+          child: notice,
         );
       }
       return VaultTaskFrame(
